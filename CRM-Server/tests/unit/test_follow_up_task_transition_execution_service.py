@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import datetime
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import BigInteger, create_engine, event
@@ -14,8 +13,6 @@ from app.crud.sales_commitment import (
     follow_up_task_crud,
     follow_up_task_event_crud,
 )
-from app.models.agent import AgentMessage, AgentSession
-from app.models.agent_persistence import AgentUIAction
 from app.models.customer import Customer
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_vector_document import (
@@ -73,9 +70,6 @@ def db_session():
     Base.metadata.create_all(
         engine,
         tables=[
-            AgentSession.__table__,
-            AgentMessage.__table__,
-            AgentUIAction.__table__,
             Customer.__table__,
             CustomerActivity.__table__,
             CustomerVectorDocument.__table__,
@@ -225,39 +219,6 @@ def _confirmed_plan(task: FollowUpTask, *, decision: str, proposed_due_at: str |
         forbid_auto_reasons=(),
     )
     return replace(plan, actions=(action,), plan_source="confirmation_case_reply")
-
-
-def test_transition_executor_persists_profile_refresh_intent_in_same_transaction(db_session, monkeypatch):
-    calls = []
-
-    class FakeRefreshService:
-        def enqueue_committed_event_refresh(self, db, *, event, scope):
-            calls.append((event, scope, db))
-            return SimpleNamespace(schedule_error=None)
-
-    monkeypatch.setattr(
-        "app.services.customer_intelligence_refresh_service.customer_intelligence_refresh_service",
-        FakeRefreshService(),
-    )
-
-    task = _create_task(db_session)
-    plan = _plan(task)
-
-    result = FollowUpTaskTransitionExecutionService().execute_action(
-        db_session,
-        team_id=1,
-        action=plan.actions[0],
-        plan=plan,
-        actor_id="2",
-        commit=False,
-    )
-
-    assert result.status == FollowUpTaskTransitionExecutionStatus.EXECUTED
-    assert result.customer_intelligence_error is None
-    assert len(calls) == 1
-    assert calls[0][0].trigger_type == "follow_up_task_completed"
-    assert calls[0][1] == "partial"
-    assert calls[0][2] is db_session
 
 
 def test_transition_executor_executes_an_approved_plan_without_a_runtime_feature_gate(db_session):

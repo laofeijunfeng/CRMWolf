@@ -78,10 +78,6 @@ from app.services.command_execution_service import (
     command_execution_service,
     request_fingerprint,
 )
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeRefreshInput,
-    customer_business_object_intelligence_service,
-)
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.services.payment_record_chart_stats import (
     build_payment_record_chart,
@@ -141,58 +137,6 @@ def _payment_record_last_modified_time(record: PaymentRecord) -> datetime:
     in that case creation time is the stable fallback.
     """
     return getattr(record, "updated_time", None) or record.created_time
-
-
-def _build_payment_plan_intelligence_change(
-    db: Session,
-    plan: PaymentPlan,
-    *,
-    change_type: Literal["created", "updated", "deleted"],
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput | None:
-    return customer_business_object_intelligence_service.build_change(
-        db,
-        source_type="payment_plan",
-        business_object=plan,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-
-
-async def _trigger_payment_plan_intelligence_refresh(
-    db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput | None,
-) -> None:
-    del db  # Keep the two-argument refresh hook contract.
-    if change is None:
-        return
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
-def _build_payment_record_intelligence_change(
-    db: Session,
-    record: PaymentRecord,
-    *,
-    change_type: Literal["created", "updated", "deleted"],
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput | None:
-    return customer_business_object_intelligence_service.build_change(
-        db,
-        source_type="payment_record",
-        business_object=record,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-
-
-async def _trigger_payment_record_intelligence_refresh(
-    db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput | None,
-) -> None:
-    del db  # Keep the two-argument refresh hook contract.
-    if change is None:
-        return
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
 
 
 def _customer_public_id(customer: "Customer | None") -> str | None:
@@ -916,16 +860,6 @@ async def create_payment_plans(
 
     try:
         plans = payment_plan_crud.batch_create(db, contract_id, plans_data.plans, str(current_user.id), team_id)
-        for plan in plans:
-            await _trigger_payment_plan_intelligence_refresh(
-                db,
-                _build_payment_plan_intelligence_change(
-                    db,
-                    plan,
-                    change_type="created",
-                    actor_id=str(current_user.id),
-                ),
-            )
         return [_payment_plan_response(plan) for plan in plans]
     except ValueError as e:
         raise HTTPException(
@@ -1430,15 +1364,6 @@ async def update_payment_plan(
 
     try:
         updated_plan = payment_plan_crud.update(db, plan, plan_data)
-        await _trigger_payment_plan_intelligence_refresh(
-            db,
-            _build_payment_plan_intelligence_change(
-                db,
-                updated_plan,
-                change_type="updated",
-                actor_id=str(current_user.id),
-            ),
-        )
         # Task 1.2: Computed fields are properties on the model, no need to set them
         return _payment_plan_response(updated_plan)
     except ValueError as e:
@@ -1462,23 +1387,13 @@ async def delete_payment_plan(
     db: Session = _db_dependency
 ) -> None:
     try:
-        plan = check_payment_view_permission(plan_id, team_id, current_user, db)
-        change = _build_payment_plan_intelligence_change(
-            db,
-            plan,
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
+        check_payment_view_permission(plan_id, team_id, current_user, db)
         success = payment_plan_crud.delete(db, plan_id, team_id)
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="回款计划不存在"
             )
-        await _trigger_payment_plan_intelligence_refresh(
-            db,
-            change,
-        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1651,14 +1566,6 @@ async def create_payment_record(
             idempotency_key=idempotency_key,
             commit=False,
         )
-        # Build the intelligence change before commit: expire_on_commit would
-        # otherwise detach the live SQLAlchemy instance used by the builder.
-        intelligence_change = _build_payment_record_intelligence_change(
-            db,
-            record,
-            change_type="created",
-            actor_id=str(current_user.id),
-        )
 
         notify_request = None
         if record.approval_id:
@@ -1693,7 +1600,6 @@ async def create_payment_record(
             correlation_id=correlation_id,
         )
         db.commit()
-        await _trigger_payment_record_intelligence_refresh(db, intelligence_change)
         outbound_notification_job_service.kick(notify_request)
         return response
     except PaymentRecordIdempotentReplay as exc:
@@ -2326,15 +2232,6 @@ async def update_payment_record(
 
     try:
         updated_record = payment_record_crud.update(db, record, record_data)
-        await _trigger_payment_record_intelligence_refresh(
-            db,
-            _build_payment_record_intelligence_change(
-                db,
-                updated_record,
-                change_type="updated",
-                actor_id=str(current_user.id),
-            ),
-        )
         return _payment_record_response(updated_record)
     except ValueError as e:
         raise HTTPException(
@@ -2365,22 +2262,12 @@ async def delete_payment_record(
             )
         check_payment_view_permission(record.payment_plan_id, team_id, current_user, db)
 
-        change = _build_payment_record_intelligence_change(
-            db,
-            record,
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
         success = payment_record_crud.delete(db, record_id, team_id)
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="回款记录不存在"
             )
-        await _trigger_payment_record_intelligence_refresh(
-            db,
-            change,
-        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

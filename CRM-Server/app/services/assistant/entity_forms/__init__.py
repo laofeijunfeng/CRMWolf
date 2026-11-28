@@ -7,7 +7,6 @@ sequence; the modules own field rules, provenance and the staged CRM call.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -22,9 +21,6 @@ if TYPE_CHECKING:
     from app.models.assistant import AssistantTask
     from app.models.customer import Customer
     from app.models.user import User
-    from app.services.customer_business_object_intelligence_service import CustomerBusinessObjectSourceType
-
-logger = logging.getLogger(__name__)
 
 SOURCE_LABELS: dict[FieldSource, str] = {
     "ORIGINAL": "来自原文",
@@ -242,25 +238,16 @@ def module_for(kind: str) -> EntityFormModule:
 
 
 def refresh_after_commit(
-    source_type: CustomerBusinessObjectSourceType,
+    source_type: str,
     obj: object,
     actor_id: str,
     *,
     change_type: Literal["created", "updated"] = "created",
 ) -> Callable[[], list[str]]:
-    """Customer intelligence refresh through the same seam the CRM child-record endpoints use."""
+    """No-op hook retained for entity-form call-site compatibility."""
+    del source_type, obj, actor_id, change_type
 
     def run() -> list[str]:
-        from app.services.customer_business_object_intelligence_service import (
-            customer_business_object_intelligence_service as service,
-        )
-
-        try:
-            service.enqueue_object_change_refresh_after_commit(
-                source_type=source_type, business_object=obj, change_type=change_type, actor_id=actor_id,
-            )
-        except Exception:
-            logger.exception("assistant entity intelligence refresh failed source=%s", source_type)
         return []
 
     return run

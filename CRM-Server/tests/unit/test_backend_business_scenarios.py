@@ -9,18 +9,16 @@ parameterized case represents one CRM workflow scenario.
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import BigInteger
 
-from app.api import agent as agent_api
 from app.api import approvals as approvals_api
 from app.api import business_journeys as business_journeys_api
 from app.api import invoices as invoices_api
@@ -30,15 +28,6 @@ from app.constants.approval_phase import ApprovalPhase
 from app.constants.business_types import BusinessType
 from app.core import database, deps
 from app.core.database import Base
-from app.models.agent import (
-    AgentIdempotencyKey,
-    AgentMemoryEntry,
-    AgentMessage,
-    AgentSession,
-    AgentToolCall,
-)
-from app.models.agent_async_operation import AgentAsyncOperation, AgentAsyncOperationEvent
-from app.models.agent_persistence import AgentQueryResultSet, AgentUIAction
 from app.models.ai_config import AIConfig
 from app.models.approval import (
     Approval,
@@ -52,9 +41,7 @@ from app.models.approval import (
 from app.models.contract import Contract, ContractStatus
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
-from app.models.customer_activity_agent_origin import CustomerActivityAgentOrigin
 from app.models.customer_fact import CustomerFact, CustomerFactRevision, CustomerFactSource
-from app.models.customer_intelligence_run import CustomerIntelligenceRun
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
 from app.models.customer_vector_document import CustomerVectorDocument
 from app.models.deal_journey import CustomerDealJourney, CustomerDealJourneyEvent, DealJourneyEventType
@@ -86,56 +73,6 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
-def _create_checkpoint_tables(engine) -> None:
-    with engine.begin() as conn:
-        conn.execute(
-            text("""
-            CREATE TABLE crm_langgraph_checkpoints (
-                thread_id VARCHAR(191) NOT NULL,
-                checkpoint_ns VARCHAR(191) NOT NULL DEFAULT '',
-                checkpoint_id VARCHAR(191) NOT NULL,
-                parent_checkpoint_id VARCHAR(191),
-                checkpoint_type VARCHAR(100) NOT NULL,
-                checkpoint_blob BLOB NOT NULL,
-                metadata_type VARCHAR(100) NOT NULL,
-                metadata_blob BLOB NOT NULL,
-                created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-            )
-        """)
-        )
-        conn.execute(
-            text("""
-            CREATE TABLE crm_langgraph_checkpoint_blobs (
-                thread_id VARCHAR(191) NOT NULL,
-                checkpoint_ns VARCHAR(191) NOT NULL DEFAULT '',
-                channel VARCHAR(191) NOT NULL,
-                version VARCHAR(191) NOT NULL,
-                serde_type VARCHAR(100) NOT NULL,
-                `blob` BLOB NOT NULL,
-                created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (thread_id, checkpoint_ns, channel, version)
-            )
-        """)
-        )
-        conn.execute(
-            text("""
-            CREATE TABLE crm_langgraph_checkpoint_writes (
-                thread_id VARCHAR(191) NOT NULL,
-                checkpoint_ns VARCHAR(191) NOT NULL DEFAULT '',
-                checkpoint_id VARCHAR(191) NOT NULL,
-                task_id VARCHAR(191) NOT NULL,
-                write_idx INTEGER NOT NULL,
-                task_path VARCHAR(255) NOT NULL DEFAULT '',
-                channel VARCHAR(191) NOT NULL,
-                serde_type VARCHAR(100) NOT NULL,
-                `blob` BLOB NOT NULL,
-                created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, write_idx)
-            )
-        """)
-        )
-
 
 @pytest.fixture()
 def scenario_env(monkeypatch):
@@ -156,7 +93,6 @@ def scenario_env(monkeypatch):
         CustomerMember.__table__,
         CustomerProduct.__table__,
         CustomerActivity.__table__,
-        CustomerActivityAgentOrigin.__table__,
         CustomerDealJourney.__table__,
         CustomerDealJourneyEvent.__table__,
         Product.__table__,
@@ -178,21 +114,11 @@ def scenario_env(monkeypatch):
         ApprovalParticipant.__table__,
         ApprovalRecord.__table__,
         OutboundNotificationJob.__table__,
-        AgentSession.__table__,
-        AgentMessage.__table__,
-        AgentToolCall.__table__,
-        AgentIdempotencyKey.__table__,
-        AgentMemoryEntry.__table__,
-        AgentAsyncOperation.__table__,
-        AgentAsyncOperationEvent.__table__,
-        AgentQueryResultSet.__table__,
-        AgentUIAction.__table__,
         AIConfig.__table__,
         CustomerVectorDocument.__table__,
         CustomerFact.__table__,
         CustomerFactSource.__table__,
         CustomerFactRevision.__table__,
-        CustomerIntelligenceRun.__table__,
     ]
     renamed_indexes = []
     for table in tables:
@@ -202,7 +128,6 @@ def scenario_env(monkeypatch):
                 index.name = f"{table.name}_{index.name}"
     try:
         Base.metadata.create_all(engine, tables=tables)
-        _create_checkpoint_tables(engine)
     finally:
         for index, original_name in renamed_indexes:
             index.name = original_name
@@ -249,7 +174,6 @@ def scenario_env(monkeypatch):
     )
 
     app = FastAPI()
-    app.include_router(agent_api.router)
     app.include_router(approvals_api.router)
     app.include_router(business_journeys_api.router)
     app.include_router(invoices_api.invoice_router, prefix="/v1")
@@ -259,7 +183,6 @@ def scenario_env(monkeypatch):
     for module in (
         database,
         deps,
-        agent_api,
         approvals_api,
         business_journeys_api,
         invoices_api,
@@ -273,8 +196,6 @@ def scenario_env(monkeypatch):
         if hasattr(module, "get_current_active_user"):
             app.dependency_overrides[module.get_current_active_user] = lambda: current_user
 
-    monkeypatch.setattr(agent_api.agent_application_service, "session_factory", lambda: Session())
-    monkeypatch.setattr("app.services.agent.checkpointer.agent_checkpoint_saver.engine", engine)
     with TestClient(app) as client:
         yield SimpleNamespace(
             client=client,
@@ -510,45 +431,6 @@ def current_approval(env, entity_type, entity_id):
         )
         .one()
     )
-
-
-def agent_session(env, title="业务验收会话"):
-    response = env.client.post("/v1/agent/sessions", json={"title": title})
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def post_agent(env, session_id, content):
-    return env.client.post(
-        "/v1/agent/chat/stream",
-        json={
-            "session_id": session_id,
-            "client_request_id": str(uuid4()),
-            "input": {"type": "text", "text": content},
-        },
-        headers={"Authorization": "Bearer scenario-token"},
-    )
-
-
-def run_agent_session_created(env):
-    session = agent_session(env, "客户跟进")
-    response = env.client.get("/v1/agent/sessions")
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 1
-    assert response.json()["items"][0]["title"] == session["title"]
-
-
-def run_agent_stream_retired_without_messages(env):
-    session = agent_session(env)
-    response = post_agent(env, session["id"], "帮我创建商机")
-    assert response.status_code == 410, response.text
-    assert response.json() == {"detail": "AI Agent 已下线。请使用销售助手。"}
-    messages_response = env.client.get(
-        f"/v1/agent/sessions/{session['id']}/messages",
-        headers={"Authorization": "Bearer scenario-token"},
-    )
-    assert messages_response.status_code == 200, messages_response.text
-    assert messages_response.json()["items"] == []
 
 
 def run_approval_invoice_submit_pending(env):
@@ -1052,11 +934,6 @@ def run_license_submit_without_flow_configuration_error(env):
     assert "未找到匹配的License审批流程" in response.json()["detail"]
 
 
-AGENT_SCENARIOS = [
-    ("agent_session_created", run_agent_session_created),
-    ("agent_stream_retired_without_messages", run_agent_stream_retired_without_messages),
-]
-
 APPROVAL_SCENARIOS = [
     ("approval_invoice_submit_pending", run_approval_invoice_submit_pending),
     ("approval_invalid_entity_rejected", run_approval_invalid_entity_rejected),
@@ -1118,11 +995,6 @@ PAYMENT_LICENSE_SCENARIOS = [
     ("license_submit_creates_approval", run_license_submit_creates_approval),
     ("license_submit_without_flow_configuration_error", run_license_submit_without_flow_configuration_error),
 ]
-
-
-@pytest.mark.parametrize("scenario_name,runner", AGENT_SCENARIOS, ids=[name for name, _ in AGENT_SCENARIOS])
-def test_agent_backend_business_scenarios(scenario_env, scenario_name, runner):
-    runner(scenario_env)
 
 
 @pytest.mark.parametrize("scenario_name,runner", APPROVAL_SCENARIOS, ids=[name for name, _ in APPROVAL_SCENARIOS])

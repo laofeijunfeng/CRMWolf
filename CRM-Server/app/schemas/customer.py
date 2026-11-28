@@ -584,7 +584,6 @@ class CustomerDetailResponse(BaseModel):
     contacts: list[ContactResponse] = []
     owner_info: OwnerInfo | None = Field(None, description="负责人信息")
     creator_info: OwnerInfo | None = Field(None, description="创建人信息")
-    customer_intelligence_has_inputs: bool = Field(False, description="是否存在可用于整理客户智能档案的业务输入")
     # License 授权字段
     license_expiry_date: date | None = Field(None, description="客户 License 最晚到期时间")
     license_is_permanent: bool = Field(False, description="客户 License 是否永久")
@@ -671,34 +670,6 @@ class CustomerIntelligenceBatchRebuildResponse(BaseModel):
     total: int = Field(..., description="匹配客户数")
     scheduled: int = Field(..., description="已调度客户数")
     customer_ids: list[str] = Field(..., description="已调度的客户对外ID")
-
-
-class CustomerIntelligenceRunDiagnosticResponse(BaseModel):
-    id: int = Field(..., description="运行记录ID")
-    request_id: str = Field(..., description="请求ID")
-    customer_id: str = Field(..., description="客户对外ID")
-    actor_id: str | None = Field(None, description="触发人ID")
-    trigger_type: str = Field(..., description="触发类型")
-    scope: str = Field(..., description="刷新范围")
-    status: str = Field(..., description="运行状态")
-    attempt_count: int = Field(..., description="已尝试次数")
-    max_attempts: int = Field(..., description="最大尝试次数")
-    route_label: str | None = Field(None, description="运行类型")
-    result: JsonObject = Field(default_factory=dict, description="运行结果摘要")
-    visible_trace: list[JsonObject] = Field(default_factory=list, description="用户可见执行轨迹")
-    trace_events: list[JsonObject] = Field(default_factory=list, description="可回放执行事件")
-    error_message: str | None = Field(None, description="错误信息")
-    created_time: datetime | None = Field(None, description="创建时间")
-    started_time: datetime | None = Field(None, description="开始时间")
-    finished_time: datetime | None = Field(None, description="结束时间")
-    next_retry_at: datetime | None = Field(None, description="下次重试时间")
-    last_duration_ms: int | None = Field(None, description="最近一次运行耗时毫秒")
-
-
-class CustomerIntelligenceRunDiagnosticListResponse(BaseModel):
-    items: list[CustomerIntelligenceRunDiagnosticResponse] = Field(default_factory=list, description="运行诊断列表")
-    total: int = Field(..., description="返回数量")
-    limit: int = Field(..., description="查询限制")
 
 
 class CustomerIntelligenceRetryDueResponse(BaseModel):

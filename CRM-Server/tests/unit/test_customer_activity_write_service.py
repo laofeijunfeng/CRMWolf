@@ -7,8 +7,6 @@ import pytest
 
 from app.services.customer_activity_post_commit_job_service import CustomerActivityPostCommitJobRequest
 from app.services.customer_activity_write_service import CustomerActivityWriteService
-from app.services.customer_intelligence_event_service import CustomerIntelligenceEventService
-from app.services.customer_intelligence_refresh_service import CustomerIntelligenceCommittedEventRequest
 
 
 class _FakeSession:
@@ -83,46 +81,6 @@ class _FakePostCommitJobs:
         self.kick_request = request
 
 
-class _FakeOpportunitySuggestionJobs:
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-        self.enqueue_calls = []
-        self.kick_calls = []
-
-    def enqueue_in_transaction(self, db, *, activity):
-        self.enqueue_calls.append((activity.id, activity.team_id, activity.activity_revision))
-        if self.fail:
-            raise RuntimeError("opportunity suggestion outbox unavailable")
-        from app.services.customer_opportunity_suggestion_job_service import CustomerOpportunitySuggestionJobRequest
-
-        return CustomerOpportunitySuggestionJobRequest(
-            job_public_id="cosj_212",
-            team_id=activity.team_id,
-        )
-
-    def kick(self, request):
-        self.kick_calls.append(request)
-
-
-class _FakeIntelligenceRefresh:
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-        self.calls = []
-
-    def enqueue_committed_event_refresh(self, db, *, event, scope):
-        self.calls.append((event, scope))
-        if self.fail:
-            raise RuntimeError("customer intelligence outbox unavailable")
-        return CustomerIntelligenceCommittedEventRequest(
-            request_id=f"business-event-{event.trigger_type}-{event.event_key[:16]}",
-            event=event,
-            scope=scope,
-        )
-
-    def kick_committed_event_refresh(self, request):
-        self.kick_request = request
-
-
 class _FakeConfirmationCleanup:
     def __init__(self) -> None:
         self.calls = []
@@ -150,34 +108,6 @@ class _FakeFollowUpProjectionJobs:
 
 def _activity_create():
     return SimpleNamespace(activity_kind="WECHAT_FOLLOW_UP", source_content="跟进内容")
-
-
-def test_activity_intelligence_event_identity_changes_with_revision_without_changing_source_identity():
-    event_service = CustomerIntelligenceEventService()
-    activity = SimpleNamespace(
-        id=212,
-        team_id=1,
-        customer_id=10,
-        creator_id="1",
-        activity_revision=1,
-        activity_kind="WECHAT_FOLLOW_UP",
-        title="反馈数据分类分级表",
-        summary="第一次结构化结果",
-        source_content="原始跟进",
-        next_action=None,
-        next_follow_time=None,
-        occurred_at=None,
-    )
-
-    revision_one = event_service.from_customer_activity(activity, trigger_type="customer_activity_updated")
-    activity.activity_revision = 2
-    revision_two = event_service.from_customer_activity(activity, trigger_type="customer_activity_updated")
-
-    assert revision_one is not None and revision_two is not None
-    assert revision_one.event_key != revision_two.event_key
-    assert revision_one.source.source_object_id == revision_two.source.source_object_id == "212"
-    assert revision_two.payload["activity_revision"] == 2
-
 
 
 class _FakeAIJobs:
@@ -219,15 +149,10 @@ def test_create_pending_from_form_enqueues_only_durable_ai_job():
     activity_crud = _FakeActivityCRUD()
     ai_jobs = _FakeAIJobs()
     post_commit_jobs = _FakePostCommitJobs()
-    opportunity_suggestion_jobs = _FakeOpportunitySuggestionJobs()
-    intelligence = _FakeIntelligenceRefresh()
     service = CustomerActivityWriteService(
         activity_crud=activity_crud,
         ai_job_service=ai_jobs,
         post_commit_job_service=post_commit_jobs,
-        opportunity_suggestion_job_service=opportunity_suggestion_jobs,
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=intelligence,
     )
 
     result = service.create_pending_from_form(
@@ -243,12 +168,9 @@ def test_create_pending_from_form_enqueues_only_durable_ai_job():
     assert result.activity.processing_status == "PENDING"
     assert result.activity.effectiveness_status == "PENDING"
     assert result.post_commit_job is None
-    assert result.customer_intelligence_request is None
     assert result.ai_job.job_public_id == "caij_212"
-    assert result.opportunity_suggestion_job is None
     assert ai_jobs.enqueue_calls == [(212, 1, 1)]
     assert post_commit_jobs.calls == []
-    assert intelligence.calls == []
     assert activity_crud.calls[0]["submission_source"] == "FORM"
     service.kick(result)
     assert ai_jobs.kicked_request is result.ai_job
@@ -260,14 +182,10 @@ def test_create_final_from_agent_persists_final_score_without_ai_job():
     activity_crud = _FakeActivityCRUD()
     ai_jobs = _FakeAIJobs()
     post_commit_jobs = _FakePostCommitJobs()
-    opportunity_suggestion_jobs = _FakeOpportunitySuggestionJobs()
     service = CustomerActivityWriteService(
         activity_crud=activity_crud,
         ai_job_service=ai_jobs,
         post_commit_job_service=post_commit_jobs,
-        opportunity_suggestion_job_service=opportunity_suggestion_jobs,
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=_FakeIntelligenceRefresh(),
     )
 
     result = service.create_final_from_agent(
@@ -289,12 +207,8 @@ def test_create_final_from_agent_persists_final_score_without_ai_job():
     assert result.activity.effectiveness_reason == "信息完整且下一步明确"
     assert result.ai_job is None
     assert result.post_commit_job.job_public_id == "pcj_212"
-    assert result.opportunity_suggestion_job.job_public_id == "cosj_212"
     assert ai_jobs.enqueue_calls == []
     assert activity_crud.calls[0]["submission_source"] == "AGENT"
-    assert opportunity_suggestion_jobs.enqueue_calls == [(212, 1, 1)]
-    service.kick(result)
-    assert opportunity_suggestion_jobs.kick_calls == [result.opportunity_suggestion_job]
 
 
 def test_assistant2_final_write_registers_durable_follow_up_projection_job():
@@ -305,9 +219,6 @@ def test_assistant2_final_write_registers_durable_follow_up_projection_job():
         activity_crud=activity_crud,
         ai_job_service=_FakeAIJobs(),
         post_commit_job_service=_FakePostCommitJobs(),
-        opportunity_suggestion_job_service=_FakeOpportunitySuggestionJobs(),
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=_FakeIntelligenceRefresh(),
         follow_up_projection_job_service=projection_jobs,
     )
     obj_in = SimpleNamespace(
@@ -357,16 +268,11 @@ def test_assistant2_final_write_is_uncommitted_and_creates_no_legacy_work():
     db = _FakeSession()
     activity_crud = _FakeActivityCRUD()
     post_commit_jobs = _FakePostCommitJobs()
-    suggestion_jobs = _FakeOpportunitySuggestionJobs()
-    intelligence = _FakeIntelligenceRefresh()
     projection_jobs = _FakeFollowUpProjectionJobs()
     service = CustomerActivityWriteService(
         activity_crud=activity_crud,
         ai_job_service=_FakeAIJobs(),
         post_commit_job_service=post_commit_jobs,
-        opportunity_suggestion_job_service=suggestion_jobs,
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=intelligence,
         follow_up_projection_job_service=projection_jobs,
     )
     obj_in = SimpleNamespace(
@@ -383,9 +289,8 @@ def test_assistant2_final_write_is_uncommitted_and_creates_no_legacy_work():
     assert activity_crud.calls[0]["submission_id"] == "assistant-command-1"
     assert result.activity.effectiveness_score == 82
     assert result.follow_up_projection_job is not None
-    assert (result.post_commit_job, result.customer_intelligence_request,
-            result.ai_job, result.opportunity_suggestion_job) == (None, None, None, None)
-    assert not post_commit_jobs.calls and not suggestion_jobs.enqueue_calls and not intelligence.calls
+    assert (result.post_commit_job, result.ai_job) == (None, None)
+    assert not post_commit_jobs.calls
     assert db.commits == db.rollbacks == 0
 
 def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_identity(monkeypatch):
@@ -423,8 +328,7 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
         db.add(Customer(id=10, team_id=1, account_name="客户", city="上海", creator_id="1"))
         db.commit()
         skip_jobs = SimpleNamespace(mark_unfinished_skipped_for_activity=lambda *args, **kwargs: None)
-        service = CustomerActivityWriteService(ai_job_crud=skip_jobs, post_commit_job_crud=skip_jobs,
-                                                opportunity_suggestion_job_crud=skip_jobs)
+        service = CustomerActivityWriteService(ai_job_crud=skip_jobs, post_commit_job_crud=skip_jobs)
         obj_in = CustomerActivityCreate(activity_kind="WECHAT_FOLLOW_UP", source_content="跟进内容",
                                         submission_id="assistant-command-1", submission_fingerprint="a" * 64)
         write = lambda payload, customer_id=10: service.create_final_from_assistant2(
@@ -449,7 +353,7 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
         with pytest.raises(CustomerActivitySubmissionConflictError):
             write(obj_in, customer_id=11)
         deleted = service.delete(db, activity=replayed.activity, actor_id="1")
-        assert deleted.customer_intelligence_request is None
+        assert deleted.activity_id == created_id
         assert db.query(CustomerActivity).count() == 0
         tombstone = db.query(CustomerActivityDeletionTombstone).one()
         assert tombstone.activity_id == created_id
@@ -457,52 +361,6 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
     finally:
         db.close()
         engine.dispose()
-
-
-def test_agent_suggestion_outbox_failure_does_not_rollback_activity():
-    db = _FakeSession()
-    activity_crud = _FakeActivityCRUD()
-    activity_crud.create = lambda db, **kwargs: SimpleNamespace(
-        id=212,
-        team_id=kwargs["team_id"],
-        customer_id=10,
-        creator_id=kwargs["creator_id"],
-        activity_revision=1,
-        submission_source="AGENT",
-        activity_kind="WECHAT_FOLLOW_UP",
-        title="反馈数据分类分级表",
-        summary=None,
-        source_content="跟进内容",
-        next_action=None,
-        next_follow_time=None,
-        occurred_at=None,
-    )
-    suggestion_jobs = _FakeOpportunitySuggestionJobs(fail=True)
-    service = CustomerActivityWriteService(
-        activity_crud=activity_crud,
-        ai_job_service=_FakeAIJobs(),
-        post_commit_job_service=_FakePostCommitJobs(),
-        opportunity_suggestion_job_service=suggestion_jobs,
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=_FakeIntelligenceRefresh(),
-    )
-
-    result = service.create_final_from_agent(
-        db,
-        obj_in=_activity_create(),
-        finalization=_finalization(),
-        customer_id=10,
-        creator_id="1",
-        owner_id="1",
-        team_id=1,
-        post_commit_trigger_type="ACTIVITY_CREATED_DETERMINISTIC",
-        actor_id="1",
-    )
-
-    assert result.activity.id == 212
-    assert result.opportunity_suggestion_job is None
-    assert db.commits == 1
-    assert db.rollbacks == 0
 
 
 class _StructuredContentActivityCRUD(_FakeActivityCRUD):
@@ -581,9 +439,6 @@ def test_finalize_pending_from_ai_commits_score_post_commit_and_job_completion_t
         activity_crud=activity_crud,
         ai_job_service=ai_jobs,
         post_commit_job_service=post_commit_jobs,
-        opportunity_suggestion_job_service=_FakeOpportunitySuggestionJobs(),
-        intelligence_event_service=CustomerIntelligenceEventService(),
-        intelligence_refresh_service=_FakeIntelligenceRefresh(),
         confirmation_cleanup_service=_FakeConfirmationCleanup(),
     )
 

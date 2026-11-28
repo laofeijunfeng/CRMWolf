@@ -51,8 +51,6 @@ from app.api import (
     users,
     view_preferences,
 )
-from app.api.agent import router as agent_router
-from app.api.agent_query import router as agent_query_router
 from app.api.ai_config import router as ai_config_router
 from app.api.assistant import router as assistant_router
 from app.api.customer_ai import router as customer_ai_router
@@ -65,7 +63,6 @@ from app.api.im_bots import router as im_bots_router
 from app.api.license_application import router as license_application_router  # 新增
 from app.api.reminder_rules import router as reminder_rules_router
 from app.api.workflows import router as workflows_router
-from app.core.database import SessionLocal
 from app.core.exceptions import (
     AppException,
     app_exception_handler,
@@ -75,7 +72,6 @@ from app.core.exceptions import (
     sqlalchemy_exception_handler,
     validation_exception_handler,
 )
-from app.services.customer_intelligence_health_service import customer_intelligence_health_service
 
 # 导入初始化服务
 from app.services.init_service import init_roles_permissions
@@ -161,8 +157,6 @@ api_router.include_router(license_application_router)  # 新增:License申请管
 
 # === AI 相关路由 ===
 api_router.include_router(ai_config_router)
-api_router.include_router(agent_router)
-api_router.include_router(agent_query_router)
 api_router.include_router(assistant_router)
 api_router.include_router(im_bots_router)
 api_router.include_router(frontend_logs_router)
@@ -235,16 +229,6 @@ async def startup_event():
     from app.tasks.reminder_rule_scheduler import start_reminder_rule_scheduler
     start_reminder_rule_scheduler()
 
-    logger.info("启动 Agent 商机建议持久任务恢复扫描...")
-    from app.tasks.customer_opportunity_suggestion_recovery import (
-        start_customer_opportunity_suggestion_recovery_scheduler,
-    )
-    start_customer_opportunity_suggestion_recovery_scheduler()
-
-    logger.info("启动 Agent 持久执行恢复扫描...")
-    from app.tasks.agent_turn_execution_recovery import start_agent_turn_execution_recovery_scheduler
-    start_agent_turn_execution_recovery_scheduler()
-
     from app.tasks.assistant_turn_recovery import start_assistant_turn_recovery
     start_assistant_turn_recovery()
 
@@ -274,9 +258,6 @@ async def shutdown_event():
     )
     stop_assistant_follow_up_projection_recovery_scheduler()
     from app.tasks.customer_evidence_sync import stop_customer_evidence_sync_scheduler
-    from app.tasks.customer_opportunity_suggestion_recovery import (
-        stop_customer_opportunity_suggestion_recovery_scheduler,
-    )
     from app.tasks.follow_up_confirmation_delivery_recovery import (
         stop_follow_up_confirmation_delivery_recovery_scheduler,
     )
@@ -292,10 +273,7 @@ async def shutdown_event():
     stop_customer_enrichment_reconciliation_scheduler()
     stop_customer_activity_post_commit_recovery_scheduler()
     stop_outbound_notification_recovery_scheduler()
-    stop_customer_opportunity_suggestion_recovery_scheduler()
     stop_follow_up_confirmation_delivery_recovery_scheduler()
-    from app.tasks.agent_turn_execution_recovery import stop_agent_turn_execution_recovery_scheduler
-    stop_agent_turn_execution_recovery_scheduler()
     from app.tasks.assistant_turn_recovery import stop_assistant_turn_recovery
     stop_assistant_turn_recovery()
     from app.services.assistant.turns import stop_turn_runner
@@ -312,11 +290,3 @@ async def root():
 async def health_check():
     return {"status": "healthy"}
 
-
-@app.get("/health/customer-intelligence")
-async def customer_intelligence_health_check():
-    db = SessionLocal()
-    try:
-        return customer_intelligence_health_service.check(db)
-    finally:
-        db.close()

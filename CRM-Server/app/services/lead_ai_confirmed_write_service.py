@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from app.crud.agent import agent_idempotency_key_crud
+from app.crud.ai_write_idempotency import agent_idempotency_key_crud
 from app.crud.lead import lead_follow_up_crud
-from app.models.agent import AgentIdempotencyStatus
+from app.models.ai_write_idempotency import AgentIdempotencyStatus
 from app.models.lead import FollowUpMethod, LeadFollowUp
-from app.schemas.agent import AgentIdempotencyKeyCreate, AgentIdempotencyKeyUpdate
+from app.schemas.ai_write_idempotency import AgentIdempotencyKeyCreate, AgentIdempotencyKeyUpdate
 from app.schemas.lead import LeadFollowUpCreate
 from app.services.agent.temporal import agent_temporal_resolver
 from app.utils.time import business_now

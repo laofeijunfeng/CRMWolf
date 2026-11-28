@@ -11,7 +11,6 @@ from app.models.customer_activity_deletion import CustomerActivityDeletionTombst
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
 from app.models.opportunity import Opportunity
 from app.models.procurement import OpportunityStageSnapshot
-from app.models.customer_intelligence_run import CustomerIntelligenceRun, CustomerIntelligenceRunStatus
 from app.models.customer_profile_projection import CustomerProfileCurrent, CustomerProfileProjectionVersion
 from app.models.customer_vector_document import CustomerVectorDocument, CustomerVectorDocumentSyncStatus
 from app.models.deal_journey import (
@@ -60,7 +59,6 @@ def _session():
         CustomerDealJourney.__table__,
         CustomerDealJourneyEvent.__table__,
         CustomerVectorDocument.__table__,
-        CustomerIntelligenceRun.__table__,
         CustomerProfileProjectionVersion.__table__,
         CustomerProfileCurrent.__table__,
     ])
@@ -439,61 +437,7 @@ def test_deal_journey_record_event_stages_business_flow_evidence_without_committ
     assert document.source_type == "business_flow"
     assert document.source_object_id == str(event.id)
     assert document.sync_status == CustomerVectorDocumentSyncStatus.PENDING
-    run = db.query(CustomerIntelligenceRun).one()
-    assert run.status == CustomerIntelligenceRunStatus.PENDING
-    assert run.trigger_type == "deal_journey_event_recorded"
-    assert run.customer_id == customer.id
-    assert run.scope == "partial"
-    assert run.event_json["source"]["source_type"] == "deal_journey_event"
 
-
-def test_deal_journey_record_event_does_not_enqueue_duplicate_customer_intelligence_run():
-    db = _session()
-    customer = Customer(team_id=2, account_name="越秀金融", city="广州", creator_id="9")
-    db.add(customer)
-    db.commit()
-    db.refresh(customer)
-    journey = CustomerDealJourney(
-        team_id=2,
-        customer_id=customer.id,
-        name="越秀金融采购项目",
-        status=DealJourneyStatus.ACTIVE,
-    )
-    db.add(journey)
-    db.commit()
-    db.refresh(journey)
-
-    first = deal_journey_service.record_event(
-        db,
-        deal_journey_id=journey.id,
-        team_id=2,
-        customer_id=customer.id,
-        event_type=DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED,
-        source_type="opportunity_stage_snapshot",
-        source_id=301,
-        event_time=datetime(2026, 8, 2, 12, 0, 0),
-        summary="商机阶段推进到 POC",
-        metadata={"stage_name": "POC", "win_probability": 60},
-    )
-    second = deal_journey_service.record_event(
-        db,
-        deal_journey_id=journey.id,
-        team_id=2,
-        customer_id=customer.id,
-        event_type=DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED,
-        source_type="opportunity_stage_snapshot",
-        source_id=301,
-        event_time=datetime(2026, 8, 2, 12, 0, 0),
-        summary="商机阶段推进到 POC",
-        metadata={"stage_name": "POC", "win_probability": 60},
-    )
-
-    assert first is not None
-    assert second is not None
-    assert second.id == first.id
-    assert db.query(CustomerDealJourneyEvent).count() == 1
-    assert db.query(CustomerVectorDocument).count() == 1
-    assert db.query(CustomerIntelligenceRun).count() == 1
 
 
 def test_service_marks_customer_activity_evidence_deleted():

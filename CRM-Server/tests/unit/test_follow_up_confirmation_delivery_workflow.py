@@ -10,8 +10,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.crud.sales_commitment import FollowUpTaskConfirmationPromptDeliveryCRUD, follow_up_task_crud
-from app.models.agent import AgentMessage, AgentSession
-from app.models.agent_persistence import AgentUIAction
 from app.models.customer import Customer, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
@@ -61,9 +59,6 @@ def db_session(monkeypatch):
     Base.metadata.create_all(
         engine,
         tables=[
-            AgentSession.__table__,
-            AgentMessage.__table__,
-            AgentUIAction.__table__,
             Customer.__table__,
             CustomerProduct.__table__,
             CustomerActivity.__table__,

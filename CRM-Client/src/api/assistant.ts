@@ -1,22 +1,18 @@
 import { z } from 'zod'
 
 import {
-  AssistantAsyncOperationSchema,
   AssistantTaskViewSchema,
   ConversationAttachmentRefSchema, ConversationViewSchema, ConversationReplySchema, ConversationRequestStatusSchema,
   AssistantTurnStatusSchema, PendingEntityDraftSchema,
   StopTurnResponseSchema, TextDeltaEventSchema,
 } from '@/schemas/assistant-contracts'
 import type {
-  AssistantAsyncOperation, AssistantAsyncOperationStatus,
   AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationReply, ConversationRequestStatus, ConversationView,
   PendingEntityDraft, StopTurnReason, StopTurnResponse, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
 
 export type {
-  AssistantAsyncOperation,
-  AssistantAsyncOperationStatus,
   ConversationAttachmentRef,
   StopTurnReason,
   StopTurnResponse,
@@ -474,13 +470,5 @@ export const assistantApi = {
       { adapter: 'fetch', fetchOptions: { keepalive: true } }
     )
     return StopTurnResponseSchema.parse(payload)
-  },
-  async listOperations(limit?: number): Promise<AssistantAsyncOperation[]> {
-    // eslint-disable-next-line crmwolf/require-zod-schema -- payload is parsed below
-    const payload: unknown = await request.get(
-      '/v1/assistant/operations',
-      limit !== undefined ? { params: { limit } } : undefined
-    )
-    return z.array(AssistantAsyncOperationSchema).parse(payload)
   },
 }

@@ -41,7 +41,6 @@ async def test_cold_worker_executes_and_completes_accepted_legacy_job(monkeypatc
         "get_by_id",
         lambda db, activity_id, team_id: SimpleNamespace(submission_source="FORM", activity_revision=7),
     )
-    monkeypatch.setattr(module.customer_activity_post_commit_operation_projector, "project_job", lambda db, job: None)
     monkeypatch.setattr(
         module,
         "get_settings",

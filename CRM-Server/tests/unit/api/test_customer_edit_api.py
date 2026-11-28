@@ -57,7 +57,7 @@ def _deny_edit_permission(monkeypatch, customer):
 
 
 def _patch_route_dependencies(monkeypatch, customer):
-    calls = SimpleNamespace(updates=[], logs=[], refreshes=[], notifications=[])
+    calls = SimpleNamespace(updates=[], logs=[], notifications=[])
     _allow_edit_permission(monkeypatch, customer)
     real_update_status = customers_api.customer_crud.update_status_with_version
     crud_db = MagicMock()
@@ -69,11 +69,6 @@ def _patch_route_dependencies(monkeypatch, customer):
 
     monkeypatch.setattr(customers_api.customer_crud, "update_status_with_version", update_status_with_version)
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(
-        customers_api.customer_business_object_intelligence_service,
-        "enqueue_object_change_refresh_after_commit",
-        lambda **kwargs: calls.refreshes.append(kwargs),
-    )
     monkeypatch.setattr(
         customers_api.outbound_notification_job_service,
         "queue_committed",
@@ -108,11 +103,6 @@ async def test_lifecycle_status_following_to_won_updates_audits_refreshes_and_no
         "previous_version": 4,
         "new_version": 5,
     }
-    assert calls.refreshes[0]["payload"] == {
-        "change_type": "status_updated",
-        "previous_status": 0,
-        "new_status": 1,
-    }
     assert calls.notifications[0]["event_type"] == OutboundNotificationEventType.ACCOUNT_STATUS_WON
 
 
@@ -131,7 +121,6 @@ async def test_lifecycle_status_won_to_following_never_queues_lost_notification(
 
     assert response.status == 0
     assert calls.notifications == []
-    assert calls.refreshes[0]["payload"]["new_status"] == 0
 
 
 @pytest.mark.asyncio
@@ -154,7 +143,6 @@ async def test_lifecycle_status_maps_invalid_target_to_bad_request_without_mutat
     assert customer.version == 4
     assert calls.updates == []
     assert calls.logs == []
-    assert calls.refreshes == []
     assert calls.notifications == []
 
 
@@ -181,12 +169,11 @@ async def test_lifecycle_status_maps_stale_version_to_conflict_without_side_effe
     assert customer.status == 0
     assert customer.version == 4
     assert calls.logs == []
-    assert calls.refreshes == []
     assert calls.notifications == []
 
 
 def _patch_snapshot_route_dependencies(monkeypatch, customer):
-    calls = SimpleNamespace(updates=[], logs=[], refreshes=[])
+    calls = SimpleNamespace(updates=[], logs=[])
     _allow_edit_permission(monkeypatch, customer)
     real_update_snapshot = customers_api.customer_crud.update_license_snapshot
     crud_db = MagicMock()
@@ -198,11 +185,6 @@ def _patch_snapshot_route_dependencies(monkeypatch, customer):
 
     monkeypatch.setattr(customers_api.customer_crud, "update_license_snapshot", update_license_snapshot)
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(
-        customers_api.customer_business_object_intelligence_service,
-        "enqueue_object_change_refresh_after_commit",
-        lambda **kwargs: calls.refreshes.append(kwargs),
-    )
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
     return calls
 
@@ -247,12 +229,6 @@ async def test_license_snapshot_updates_audit_and_refreshes(monkeypatch):
         "actor_id": "9",
         "team_id": customer.team_id,
     }
-    assert calls.refreshes[0]["source_type"] == "customer"
-    assert calls.refreshes[0]["summary"] == "客户授权汇总已更新，刷新客户智能档案"
-    assert calls.refreshes[0]["payload"] == {
-        "change_type": "license_snapshot_updated",
-        "changed_fields": ["license_type", "license_expiry_date"],
-    }
 
 
 @pytest.mark.asyncio
@@ -286,10 +262,6 @@ async def test_license_snapshot_accepts_valid_trial_pair(monkeypatch):
         "changed_fields": ["license_type", "license_expiry_date"],
         "actor_id": "9",
         "team_id": customer.team_id,
-    }
-    assert calls.refreshes[0]["payload"] == {
-        "change_type": "license_snapshot_updated",
-        "changed_fields": ["license_type", "license_expiry_date"],
     }
 
 
@@ -336,7 +308,6 @@ async def test_license_snapshot_maps_value_error_to_bad_request_without_side_eff
 
     assert exc_info.value.status_code == 400
     assert calls.logs == []
-    assert calls.refreshes == []
 
 
 @pytest.mark.asyncio
@@ -360,17 +331,15 @@ async def test_license_snapshot_maps_stale_version_to_conflict_without_side_effe
 
     assert exc_info.value.status_code == 409
     assert calls.logs == []
-    assert calls.refreshes == []
 
 
 @pytest.mark.asyncio
 async def test_license_snapshot_permission_failure_has_no_mutation_or_side_effects(monkeypatch):
     customer = _license_customer()
-    calls = SimpleNamespace(updates=[], logs=[], refreshes=[])
+    calls = SimpleNamespace(updates=[], logs=[])
     _deny_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(customers_api.customer_crud, "update_license_snapshot", lambda *args, **kwargs: calls.updates.append(True))
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
 
     with pytest.raises(customers_api.HTTPException) as exc_info:
         await customers_api.update_customer_license_snapshot(
@@ -384,15 +353,13 @@ async def test_license_snapshot_permission_failure_has_no_mutation_or_side_effec
     assert exc_info.value.status_code == 403
     assert calls.updates == []
     assert calls.logs == []
-    assert calls.refreshes == []
 @pytest.mark.asyncio
 async def test_lifecycle_status_permission_denial_has_no_mutation_or_side_effects(monkeypatch):
     customer = _customer(status=0)
-    calls = SimpleNamespace(updates=[], logs=[], refreshes=[])
+    calls = SimpleNamespace(updates=[], logs=[])
     _deny_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(customers_api.customer_crud, "update_status_with_version", lambda *args, **kwargs: calls.updates.append(True))
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
 
     with pytest.raises(customers_api.HTTPException) as exc_info:
         await customers_api.update_customer_lifecycle_status(
@@ -408,7 +375,6 @@ async def test_lifecycle_status_permission_denial_has_no_mutation_or_side_effect
     assert customer.version == 4
     assert calls.updates == []
     assert calls.logs == []
-    assert calls.refreshes == []
 
 
 @pytest.mark.asyncio
@@ -480,7 +446,7 @@ async def test_customer_put_does_not_cross_team_boundary(monkeypatch):
 
 
 def _patch_put_side_effects(monkeypatch, customer, *, before, after, mutate):
-    calls = SimpleNamespace(logs=[], refreshes=[], notifications=[])
+    calls = SimpleNamespace(logs=[], notifications=[])
     _allow_edit_permission(monkeypatch, customer)
 
     def update_with_audit(db, db_customer, payload):
@@ -490,7 +456,6 @@ def _patch_put_side_effects(monkeypatch, customer, *, before, after, mutate):
 
     monkeypatch.setattr(customers_api.customer_crud, "update_with_audit", update_with_audit)
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
     monkeypatch.setattr(customers_api.outbound_notification_job_service, "queue_committed", lambda *args, **kwargs: calls.notifications.append(kwargs))
     monkeypatch.setattr(customers_api, "_customer_response", lambda db_session, value: value)
     return calls
@@ -500,8 +465,6 @@ def _assert_ordinary_put_side_effects(calls, *, version):
     assert version == 5
     assert len(calls.logs) == 1
     assert calls.logs[0]["event_type"] == customers_api.EventTypes.CUSTOMER_UPDATED
-    assert len(calls.refreshes) == 1
-    assert calls.refreshes[0]["scope"] == "partial"
     assert customers_api.EventTypes.CUSTOMER_STATUS_CHANGED not in [entry["event_type"] for entry in calls.logs]
     assert calls.notifications == []
 
@@ -586,7 +549,7 @@ async def test_customer_put_license_pair_audits_once_without_status_or_notificat
 async def test_customer_put_noop_skips_version_audit_and_refresh(monkeypatch):
     customer = _customer(status=0, version=4)
     customer.city = "北京"
-    calls = SimpleNamespace(logs=[], refreshes=[], notifications=[])
+    calls = SimpleNamespace(logs=[], notifications=[])
     _allow_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
@@ -594,7 +557,6 @@ async def test_customer_put_noop_skips_version_audit_and_refresh(monkeypatch):
         lambda db, db_customer, payload: (db_customer, {}, {}),
     )
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
     monkeypatch.setattr(customers_api.outbound_notification_job_service, "queue_committed", lambda *args, **kwargs: calls.notifications.append(kwargs))
     monkeypatch.setattr(customers_api, "_customer_response", lambda db_session, value: value)
 
@@ -608,7 +570,6 @@ async def test_customer_put_noop_skips_version_audit_and_refresh(monkeypatch):
 
     assert response.version == 4
     assert calls.logs == []
-    assert calls.refreshes == []
     assert calls.notifications == []
 
 
@@ -616,7 +577,7 @@ async def test_customer_put_noop_skips_version_audit_and_refresh(monkeypatch):
 async def test_customer_put_rejects_inactive_industry_without_audit_or_refresh(monkeypatch):
     customer = _customer(status=0, version=4)
     customer.industry = "internet_saas"
-    calls = SimpleNamespace(logs=[], refreshes=[], notifications=[])
+    calls = SimpleNamespace(logs=[], notifications=[])
     _allow_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
@@ -624,7 +585,6 @@ async def test_customer_put_rejects_inactive_industry_without_audit_or_refresh(m
         lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("行业代码不存在或已停用")),
     )
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
     monkeypatch.setattr(customers_api.outbound_notification_job_service, "queue_committed", lambda *args, **kwargs: calls.notifications.append(kwargs))
 
     with pytest.raises(customers_api.HTTPException) as exc_info:
@@ -640,7 +600,6 @@ async def test_customer_put_rejects_inactive_industry_without_audit_or_refresh(m
     assert customer.industry == "internet_saas"
     assert customer.version == 4
     assert calls.logs == []
-    assert calls.refreshes == []
     assert calls.notifications == []
 
 
@@ -648,7 +607,7 @@ async def test_customer_put_rejects_inactive_industry_without_audit_or_refresh(m
 async def test_customer_put_emits_changed_values_and_partial_intelligence_refresh(monkeypatch):
     customer = _customer(status=0, version=4)
     customer.city = "北京"
-    calls = SimpleNamespace(updates=[], logs=[], refreshes=[])
+    calls = SimpleNamespace(updates=[], logs=[])
     _allow_edit_permission(monkeypatch, customer)
     def update_with_audit(db, db_customer, payload):
         calls.updates.append(payload)
@@ -659,11 +618,6 @@ async def test_customer_put_emits_changed_values_and_partial_intelligence_refres
     monkeypatch.setattr(customers_api.customer_crud, "update_with_audit", update_with_audit)
 
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(
-        customers_api.customer_business_object_intelligence_service,
-        "enqueue_object_change_refresh_after_commit",
-        lambda **kwargs: calls.refreshes.append(kwargs),
-    )
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
 
     response = customers_api.update_customer(
@@ -683,16 +637,12 @@ async def test_customer_put_emits_changed_values_and_partial_intelligence_refres
         "before": {"city": "北京"},
         "after": {"city": "上海"},
     }
-    assert calls.refreshes[0]["change_type"] == "updated"
-    assert calls.refreshes[0]["scope"] == "partial"
-    assert calls.refreshes[0]["actor_id"] == "9"
-    assert calls.refreshes[0]["payload"] == {"change_type": "updated", "changed_fields": ["city"]}
     assert len(calls.updates) == 1
 @pytest.mark.asyncio
 async def test_customer_put_maps_stale_version_to_conflict_without_side_effects(monkeypatch):
     customer = _customer(status=0)
     customer.city = "北京"
-    calls = SimpleNamespace(logs=[], refreshes=[])
+    calls = SimpleNamespace(logs=[])
     _allow_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
@@ -701,7 +651,6 @@ async def test_customer_put_maps_stale_version_to_conflict_without_side_effects(
     )
 
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
 
     with pytest.raises(customers_api.HTTPException) as exc_info:
         customers_api.update_customer(
@@ -715,7 +664,6 @@ async def test_customer_put_maps_stale_version_to_conflict_without_side_effects(
     assert exc_info.value.status_code == 409
     assert customer.city == "北京"
     assert calls.logs == []
-    assert calls.refreshes == []
 
 
 @pytest.mark.asyncio
@@ -725,7 +673,7 @@ async def test_customer_put_updates_profile_status_industry_and_license_once(mon
     customer.industry = "internet_saas"
     customer.license_type = "TRIAL"
     customer.license_expiry_date = date(2026, 1, 1)
-    calls = SimpleNamespace(logs=[], refreshes=[], notifications=[])
+    calls = SimpleNamespace(logs=[], notifications=[])
     _allow_edit_permission(monkeypatch, customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
@@ -743,7 +691,6 @@ async def test_customer_put_updates_profile_status_industry_and_license_once(mon
         ),
     )
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
     monkeypatch.setattr(customers_api.outbound_notification_job_service, "queue_committed", lambda *args, **kwargs: calls.notifications.append(kwargs))
     monkeypatch.setattr(customers_api, "_customer_response", lambda db_session, value: value)
 
@@ -781,69 +728,14 @@ async def test_customer_put_updates_profile_status_industry_and_license_once(mon
             "license_expiry_date": "2027-01-01",
         },
     }
-    assert calls.refreshes[0]["scope"] == "partial"
     assert calls.notifications == []
     assert customers_api.EventTypes.CUSTOMER_STATUS_CHANGED not in [entry["event_type"] for entry in calls.logs]
 
 
 
-@pytest.mark.asyncio
-async def test_lifecycle_status_sends_canonical_intelligence_event_payload(monkeypatch):
-    customer = _customer(status=0)
-    calls = _patch_route_dependencies(monkeypatch, customer)
-    calls.refreshes.clear()
-
-    await customers_api.update_customer_lifecycle_status(
-        customer_id=customer.public_id,
-        status_update=CustomerLifecycleStatusUpdate(status=1, expected_version=4),
-        team_id=customer.team_id,
-        current_user=SimpleNamespace(id=9, name="操作人"),
-        db=SimpleNamespace(),
-    )
-
-    assert calls.refreshes == [{
-        "source_type": "customer",
-        "business_object": customer,
-        "change_type": "updated",
-        "actor_id": "9",
-        "summary": "客户状态已更新，刷新客户智能档案",
-        "payload": {"change_type": "status_updated", "previous_status": 0, "new_status": 1},
-        "scope": "partial",
-    }]
-
-
-@pytest.mark.asyncio
-async def test_license_snapshot_sends_canonical_intelligence_event_payload(monkeypatch):
-    customer = _license_customer()
-    calls = _patch_snapshot_route_dependencies(monkeypatch, customer)
-    calls.refreshes.clear()
-
-    await customers_api.update_customer_license_snapshot(
-        customer_id=customer.public_id,
-        snapshot_update=CustomerLicenseSnapshotUpdate(
-            expected_version=4,
-            license_type="OFFICIAL",
-            license_expiry_date=date(2027, 1, 1),
-        ),
-        team_id=customer.team_id,
-        current_user=SimpleNamespace(id=9, name="操作人"),
-        db=SimpleNamespace(),
-    )
-
-    assert calls.refreshes == [{
-        "source_type": "customer",
-        "business_object": customer,
-        "change_type": "updated",
-        "actor_id": "9",
-        "summary": "客户授权汇总已更新，刷新客户智能档案",
-        "payload": {"change_type": "license_snapshot_updated", "changed_fields": ["license_type", "license_expiry_date"]},
-        "scope": "partial",
-    }]
-
-
 def test_customer_put_source_audit_uses_public_ids_without_internal_ids(monkeypatch):
     customer = _customer(status=0, version=4)
-    calls = SimpleNamespace(logs=[], refreshes=[])
+    calls = SimpleNamespace(logs=[])
     _allow_edit_permission(monkeypatch, customer)
     old_source = SimpleNamespace(id=11, public_id="src_old", name="旧来源")
     new_source = SimpleNamespace(id=12, public_id="src_new", name="新来源")
@@ -858,7 +750,6 @@ def test_customer_put_source_audit_uses_public_ids_without_internal_ids(monkeypa
     )
 
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: calls.logs.append(kwargs))
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: calls.refreshes.append(kwargs))
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
 
     response = customers_api.update_customer(
@@ -988,11 +879,6 @@ async def test_create_customer_rolls_back_when_contact_write_fails(monkeypatch):
         customers_api.contact_crud,
         "create",
         lambda **kwargs: (_ for _ in ()).throw(ValueError("联系人写入失败")),
-    )
-    monkeypatch.setattr(
-        customers_api.customer_business_object_intelligence_service,
-        "enqueue_object_change_refresh_after_commit",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("失败事务不能刷新客户档案")),
     )
 
     with pytest.raises(customers_api.HTTPException) as exc_info:

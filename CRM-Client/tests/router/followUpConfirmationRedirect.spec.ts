@@ -11,7 +11,7 @@ import router from '@/router'
 
 describe('legacy follow-up confirmation route', () => {
   beforeEach(async () => {
-    await router.replace('/agent')
+    await router.replace('/assistant')
   })
 
   it('redirects to the ordinary customer tracking page without a confirmation module query', async () => {

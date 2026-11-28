@@ -6,9 +6,6 @@ from typing import TYPE_CHECKING
 
 from app.crud.customer import customer_crud
 from app.models.outbound_notification_job import OutboundNotificationEventType
-from app.services.customer_business_object_intelligence_service import (
-    customer_business_object_intelligence_service,
-)
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 
 if TYPE_CHECKING:
@@ -24,18 +21,7 @@ def enqueue_opportunity_loss_side_effects(
     actor_id: str,
     loss_reason: str,
 ) -> None:
-    """Enqueue intelligence refresh and owner notification after loss commits."""
-    change = customer_business_object_intelligence_service.build_change(
-        None,
-        source_type="opportunity",
-        business_object=opportunity,
-        change_type="updated",
-        actor_id=actor_id,
-    )
-    if change is None:
-        raise ValueError("商机缺少客户智能刷新所需字段")
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
+    """Enqueue owner notification after loss commits."""
     customer = customer_crud.get_by_id(db, opportunity.customer_id, opportunity.team_id)
     outbound_notification_job_service.queue_committed(
         db,

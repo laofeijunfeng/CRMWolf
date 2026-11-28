@@ -123,11 +123,6 @@ async def test_contract_file_second_transaction_preserves_source_and_team(
             ),
         )
         monkeypatch.setattr(contracts_api.ApprovalService, "submit_for_approval", lambda db, id: None)
-
-        async def ignore_refresh(db, change):
-            pass
-
-        monkeypatch.setattr(contracts_api, "_trigger_contract_intelligence_refresh", ignore_refresh)
         route_kwargs = {"file": _Upload(), "team_id": 2, "current_user": SimpleNamespace(id=9), "db": db}
         if from_opportunity:
             route = contracts_api.create_contract_from_opportunity

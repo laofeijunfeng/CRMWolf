@@ -17,14 +17,12 @@ from app.crud.sales_commitment import (
     follow_up_task_projection_run_crud,
     sales_commitment_crud,
 )
-from app.models.agent_persistence import AgentUIAction
 from app.models.command_execution import CommandExecution
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
 from app.models.product import Product
-from app.models.customer_intelligence_run import CustomerIntelligenceRun
 from app.models.customer_vector_document import CustomerVectorDocument
 from app.models.sales_commitment import (
     DueAtGranularity,
@@ -78,8 +76,6 @@ def db_session():
         tables=[
             User.__table__,
             CommandExecution.__table__,
-            AgentUIAction.__table__,
-            CustomerIntelligenceRun.__table__,
             Customer.__table__,
             CustomerMember.__table__,
             CustomerActivity.__table__,

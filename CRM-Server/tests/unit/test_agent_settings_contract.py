@@ -27,21 +27,21 @@ RETIRED_AGENT_SETTINGS = (
     "AGENT_MAX_CONCURRENT",
     "AGENT_USER_RATE_LIMIT",
     "AGENT_GLOBAL_RATE_LIMIT",
+    "AGENT_ROOT_DECISION_TIMEOUT",
+    "AGENT_TURN_EXECUTION_LEASE_SECONDS",
+    "AGENT_TURN_EXECUTION_MAX_ATTEMPTS",
+    "AGENT_TURN_RECOVERY_ENABLED",
+    "AGENT_TURN_RECOVERY_INTERVAL_SECONDS",
+    "AGENT_TURN_RECOVERY_BATCH_SIZE",
+    "AGENT_WORKER_TOKEN_SECONDS",
 )
 
 CURRENT_AGENT_DEFAULTS = {
     "AGENT_TIMEOUT": 180,
-    "AGENT_ROOT_DECISION_TIMEOUT": 90.0,
     "AGENT_QUERY_SEMANTIC_TIMEOUT": 90.0,
     "AGENT_STRUCTURED_STREAM_CHUNK_TIMEOUT": 75.0,
     "AGENT_STRUCTURED_MAX_TOKENS": 1024,
     "AGENT_INTERNAL_API_BASE_URL": "http://127.0.0.1:8000/api",
-    "AGENT_TURN_EXECUTION_LEASE_SECONDS": 30,
-    "AGENT_TURN_EXECUTION_MAX_ATTEMPTS": 3,
-    "AGENT_TURN_RECOVERY_ENABLED": True,
-    "AGENT_TURN_RECOVERY_INTERVAL_SECONDS": 10,
-    "AGENT_TURN_RECOVERY_BATCH_SIZE": 20,
-    "AGENT_WORKER_TOKEN_SECONDS": 120,
 }
 
 
@@ -74,17 +74,10 @@ def test_current_agent_defaults_are_preserved() -> None:
 def test_dotenv_ignores_retired_keys_and_loads_all_current_agent_settings(tmp_path: Path) -> None:
     expected = {
         "AGENT_TIMEOUT": 240,
-        "AGENT_ROOT_DECISION_TIMEOUT": 91.5,
         "AGENT_QUERY_SEMANTIC_TIMEOUT": 92.5,
         "AGENT_STRUCTURED_STREAM_CHUNK_TIMEOUT": 76.5,
         "AGENT_STRUCTURED_MAX_TOKENS": 2048,
         "AGENT_INTERNAL_API_BASE_URL": "http://127.0.0.1:9000/api",
-        "AGENT_TURN_EXECUTION_LEASE_SECONDS": 45,
-        "AGENT_TURN_EXECUTION_MAX_ATTEMPTS": 5,
-        "AGENT_TURN_RECOVERY_ENABLED": False,
-        "AGENT_TURN_RECOVERY_INTERVAL_SECONDS": 15,
-        "AGENT_TURN_RECOVERY_BATCH_SIZE": 25,
-        "AGENT_WORKER_TOKEN_SECONDS": 180,
     }
     lines = [f"{name}=not-a-valid-legacy-value" for name in RETIRED_AGENT_SETTINGS]
     lines.extend(f"{name}={value}" for name, value in expected.items())
@@ -114,7 +107,7 @@ def test_process_environment_ignores_retired_keys_and_keeps_current_precedence(
 
 @pytest.mark.parametrize(
     "name",
-    ["AGENT_ROOT_DECISION_TIMEOUT", "AGENT_STRUCTURED_MAX_TOKENS", "AGENT_TURN_RECOVERY_ENABLED"],
+    ["AGENT_TIMEOUT", "AGENT_QUERY_SEMANTIC_TIMEOUT", "AGENT_STRUCTURED_MAX_TOKENS"],
 )
 def test_current_agent_settings_still_reject_invalid_environment_values(
     name: str, monkeypatch: pytest.MonkeyPatch,

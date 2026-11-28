@@ -415,7 +415,6 @@ def crm_session(db_session, monkeypatch):
     from app.models.customer import Customer, CustomerMember, CustomerProduct
     from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
     from app.models.customer_fact import CustomerFact, CustomerFactRevision, CustomerFactSource
-    from app.models.customer_intelligence_run import CustomerIntelligenceRun
     from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
     from app.models.customer_vector_document import CustomerVectorDocument
     from app.models.deal_journey import CustomerDealJourney, CustomerDealJourneyEvent
@@ -444,7 +443,6 @@ def crm_session(db_session, monkeypatch):
             CustomerFactRevision.__table__,
             CustomerFactSource.__table__,
             CustomerVectorDocument.__table__,
-            CustomerIntelligenceRun.__table__,
             Opportunity.__table__,
             OpportunityProductModule.__table__,
             ProcurementMethod.__table__,

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models.agent import AgentIdempotencyStatus
+from app.models.ai_write_idempotency import AgentIdempotencyStatus
 from app.models.lead import FollowUpMethod
 from app.services import lead_ai_confirmed_write_service as write_module
 from app.services.lead_ai_confirmed_write_service import LeadAIConfirmedWriteService

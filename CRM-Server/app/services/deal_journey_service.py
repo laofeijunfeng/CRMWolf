@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import date, datetime, time
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -11,14 +12,10 @@ from app.models.deal_journey import (
     DealJourneySourceType,
     DealJourneyStatus,
 )
-from app.services.customer_intelligence_event_publication_service import (
-    CustomerIntelligenceEventPublicationService,
-    customer_intelligence_event_publication_service,
-)
-from app.services.customer_intelligence_event_service import JsonObject
 from app.utils.time import business_now
 
 logger = logging.getLogger(__name__)
+JsonObject = dict[str, Any]
 
 
 class OpportunityDealJourneyConflictError(ValueError):
@@ -35,13 +32,6 @@ class OpportunityDealJourneyConflictError(ValueError):
 
 
 class DealJourneyService:
-    def __init__(
-        self,
-        *,
-        publication_service: CustomerIntelligenceEventPublicationService | None = None,
-    ) -> None:
-        self.publication_service = publication_service or customer_intelligence_event_publication_service
-
     def ensure_for_opportunity(
         self,
         db: Session,
@@ -358,6 +348,7 @@ class DealJourneyService:
         metadata: JsonObject | None = None,
         enqueue_customer_intelligence: bool = True,
     ) -> CustomerDealJourneyEvent | None:
+        del enqueue_customer_intelligence
         if not deal_journey_id:
             return None
         # Serialize both source lookup and event insertion with legacy publication.
@@ -412,8 +403,6 @@ class DealJourneyService:
                     break
         if existing:
             self._upsert_event_evidence(db, existing)
-            if enqueue_customer_intelligence:
-                self._enqueue_customer_intelligence_refresh(db, existing)
             return existing
 
         event = CustomerDealJourneyEvent(
@@ -431,8 +420,6 @@ class DealJourneyService:
         db.add(event)
         db.flush()
         self._upsert_event_evidence(db, event)
-        if enqueue_customer_intelligence:
-            self._enqueue_customer_intelligence_refresh(db, event)
 
         if journey.last_event_at is None or normalized_event_time > journey.last_event_at:
             journey.last_event_at = normalized_event_time
@@ -449,30 +436,6 @@ class DealJourneyService:
                 customer_vector_document_service.upsert_deal_journey_event(db, event, commit=False)
         except Exception:
             logger.exception("成交旅程事件证据元数据写入失败: event_id=%s", event.id)
-
-    def _enqueue_customer_intelligence_refresh(self, db: Session, event: CustomerDealJourneyEvent) -> None:
-        try:
-            from app.services.customer_intelligence_event_service import customer_intelligence_event_service
-
-            intelligence_event = customer_intelligence_event_service.from_deal_journey_event(event)
-            if intelligence_event is None:
-                return
-            # The journey event remains the source-of-truth business event.
-            # Only the asynchronous profile-refresh enqueue is optional; a
-            # failed enqueue is repaired by reconciliation from the journey
-            # watermark and must not roll back the journey mutation.
-            self.publication_service.persist_in_transaction(
-                db,
-                event=intelligence_event,
-                scope="partial",
-            )
-        except Exception:
-            logger.exception(
-                "成交旅程事件客户智能刷新入队失败,将由对账机制补偿: event_id=%s team_id=%s customer_id=%s",
-                getattr(event, "id", None),
-                getattr(event, "team_id", None),
-                getattr(event, "customer_id", None),
-            )
 
     def record_opportunity_created(self, db: Session, opportunity, actor_id: str | None = None) -> None:
         journey = self.ensure_for_opportunity(db, opportunity, actor_id)

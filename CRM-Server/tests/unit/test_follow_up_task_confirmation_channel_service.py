@@ -8,8 +8,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.crud.sales_commitment import follow_up_task_crud
-from app.models.agent import AgentMessage, AgentSession
-from app.models.agent_persistence import AgentUIAction
 from app.models.customer import Customer
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
@@ -30,7 +28,6 @@ from app.models.sales_commitment import (
     SalesCommitment,
 )
 from app.schemas.sales_commitment import FollowUpTaskInternalCreate
-from app.services.customer_activity_revision_fence import customer_activity_revision_fence
 from app.services.follow_up_confirmation_case_revision_guard import follow_up_confirmation_case_revision_guard
 from app.services.follow_up_task_confirmation_channel_service import (
     FOLLOW_UP_CONFIRMATION_BUSINESS_ACTION,
@@ -66,9 +63,6 @@ def db_session():
     Base.metadata.create_all(
         engine,
         tables=[
-            AgentSession.__table__,
-            AgentMessage.__table__,
-            AgentUIAction.__table__,
             Customer.__table__,
             CustomerActivity.__table__,
             CustomerActivityDeletionTombstone.__table__,
@@ -226,7 +220,7 @@ def _create_confirmation_case(
 
 
 @pytest.mark.parametrize("lookup", ["public_id", "id"])
-def test_confirmation_revision_guard_locks_customer_before_case_and_activity(db_session, lookup):
+def test_confirmation_revision_guard_locks_case_before_activity(db_session, lookup):
     task = _create_task(db_session)
     case = _create_confirmation_case(
         db_session,
@@ -259,7 +253,6 @@ def test_confirmation_revision_guard_locks_customer_before_case_and_activity(db_
         event.remove(engine, "before_cursor_execute", capture_select)
 
     assert result.allowed
-    customer_lock = next(i for i, sql in enumerate(selects) if "FROM crm_customers " in sql)
     case_lock = next(
         i for i, sql in enumerate(selects)
         if "FROM crm_follow_up_task_confirmation_cases " in sql
@@ -269,33 +262,7 @@ def test_confirmation_revision_guard_locks_customer_before_case_and_activity(db_
         i for i, sql in enumerate(selects)
         if "FROM crm_customer_activities " in sql and "crm_customer_activities.activity_revision" in sql
     )
-    assert customer_lock < case_lock < activity_lock
-
-
-def test_activity_revision_fence_locks_customer_before_activity(db_session):
-    db_session.commit()
-    selects = []
-
-    def capture_select(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith("SELECT"):
-            selects.append(statement)
-
-    engine = db_session.get_bind()
-    event.listen(engine, "before_cursor_execute", capture_select)
-    try:
-        result = customer_activity_revision_fence.lock_for_mutation(
-            db_session, team_id=1, activity_id=101, expected_revision=1
-        )
-    finally:
-        event.remove(engine, "before_cursor_execute", capture_select)
-
-    assert result.allowed
-    customer_lock = next(i for i, sql in enumerate(selects) if "FROM crm_customers " in sql)
-    activity_lock = next(
-        i for i, sql in enumerate(selects)
-        if "FROM crm_customer_activities " in sql and "crm_customer_activities.activity_revision" in sql
-    )
-    assert customer_lock < activity_lock
+    assert case_lock < activity_lock
 
 
 def test_confirmation_guard_never_validates_another_customers_activity(db_session):

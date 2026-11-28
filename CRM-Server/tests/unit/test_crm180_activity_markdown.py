@@ -20,7 +20,6 @@ from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_post_commit_job import CustomerActivityPostCommitJob
-from app.models.customer_opportunity_suggestion_job import CustomerOpportunitySuggestionJob
 from app.models.customer_vector_document import CustomerVectorDocument
 from app.models.lead import FollowUpMethod, LeadFollowUp
 from app.models.sales_commitment import FollowUpTaskConfirmationCase
@@ -65,7 +64,6 @@ def db_session():
             CustomerActivity.__table__,
             CustomerActivityAIJob.__table__,
             CustomerActivityPostCommitJob.__table__,
-            CustomerOpportunitySuggestionJob.__table__,
             CustomerVectorDocument.__table__,
             LeadFollowUp.__table__,
             FollowUpTaskConfirmationCase.__table__,
@@ -306,8 +304,6 @@ def test_cutover_migration_enqueues_pending_ai_job_and_enforces_6a_and_q3a(db_se
     assert updated.next_action_source is None
     assert updated.next_follow_time is None
     assert updated.next_follow_time_source is None
-    # Q3-A: no post-commit follow-up task projection job or opportunity suggestion job
+    # Q3-A: no post-commit follow-up task projection job
     assert finalized.post_commit_job is None
-    assert finalized.opportunity_suggestion_job is None
     assert db_session.query(CustomerActivityPostCommitJob).count() == 0
-    assert db_session.query(CustomerOpportunitySuggestionJob).count() == 0

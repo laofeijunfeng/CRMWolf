@@ -75,10 +75,6 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '业务旅程' }
       },
       {
-        path: 'agent',
-        redirect: () => ({ path: '/assistant', query: {}, hash: '' })
-      },
-      {
         path: 'assistant',
         name: 'SalesAssistant',
         component: () => import('@/views/SalesAssistant.vue'),
@@ -242,12 +238,6 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '团队信息与安全', settingsKey: 'team' }
       },
       {
-        path: 'settings/agent-run-log',
-        name: 'NotFound',
-        component: () => import('@/views/NotFound.vue'),
-        meta: { requiresAuth: true, title: '找不到页面', settingsContext: false }
-      },
-      {
         path: 'settings/acquisition-sources',
         name: 'SettingsAcquisitionSources',
         component: () => import('@/views/settings/SettingsAcquisitionSourcesPage.vue'),
@@ -374,6 +364,12 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'finance/payment-confirmations',
         redirect: '/approvals'
+      },
+      {
+        path: ':pathMatch(.*)*',
+        name: 'NotFound',
+        component: () => import('@/views/NotFound.vue'),
+        meta: { requiresAuth: true, title: '找不到页面', settingsContext: false }
       }
     ]
   }

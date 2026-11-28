@@ -128,13 +128,6 @@ def patched_perms(monkeypatch):
 
 @pytest.fixture
 def app(db_session, monkeypatch):
-    # This suite verifies payment approval semantics. Customer intelligence
-    # refresh has its own integration tests and would otherwise require the
-    # full opportunity schema/background database in this focused SQLite app.
-    monkeypatch.setattr(
-        "app.api.payments._build_payment_record_intelligence_change",
-        lambda *args, **kwargs: None,
-    )
     monkeypatch.setattr(
         "app.services.outbound_notification_job_service.OutboundNotificationJobService.kick",
         lambda self, request: None,

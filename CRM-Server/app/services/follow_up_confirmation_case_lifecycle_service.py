@@ -1,4 +1,4 @@
-"""Transactional lifecycle for follow-up confirmation Cases and projections."""
+"""Transactional lifecycle for follow-up confirmation Cases."""
 
 from __future__ import annotations
 
@@ -14,31 +14,17 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from app.models.sales_commitment import FollowUpTaskConfirmationCase
-    from app.services.agent.ui.actions import AgentUIActionRepository
 
 
 class FollowUpConfirmationCaseLifecycleService:
-    """Keep the authoritative Case and its Agent UI projections consistent."""
+    """Manage transactional lifecycle transitions for follow-up confirmation Cases."""
 
     def __init__(
         self,
         *,
         case_crud: object = follow_up_task_confirmation_case_crud,
-        action_repository: AgentUIActionRepository | None = None,
-        enable_action_projection: bool = False,
     ) -> None:
         self.case_crud = case_crud
-        self.action_repository = action_repository
-        self._enable_action_projection = enable_action_projection
-
-    def _action_repository(self) -> AgentUIActionRepository | None:
-        if not self._enable_action_projection:
-            return None
-        if self.action_repository is None:
-            from app.services.agent.ui.actions import AgentUIActionRepository
-
-            self.action_repository = AgentUIActionRepository()
-        return self.action_repository
 
     def expire_locked_case(
         self,
@@ -50,7 +36,7 @@ class FollowUpConfirmationCaseLifecycleService:
         expired_at: datetime | None = None,
         commit: bool = False,
     ) -> FollowUpTaskConfirmationCase:
-        """Expire a caller-locked Case and invalidate its live UI actions."""
+        """Expire a caller-locked Case."""
 
         if case.status != FollowUpTaskConfirmationStatus.PENDING:
             return case
@@ -62,15 +48,7 @@ class FollowUpConfirmationCaseLifecycleService:
             expired_at=effective_time,
             commit=False,
         )
-        action_repository = self._action_repository()
-        if action_repository is not None:
-            action_repository.revoke_for_follow_up_confirmation_case(
-                db,
-                team_id=team_id,
-                case_public_id=str(case.public_id),
-                reason=reason,
-                now=effective_time,
-            )
+        del team_id
         if commit:
             db.commit()
         return updated
@@ -86,11 +64,11 @@ class FollowUpConfirmationCaseLifecycleService:
         cancelled_by_id: str | None = None,
         commit: bool = False,
     ) -> FollowUpTaskConfirmationCase:
-        """Cancel a caller-locked Case and revoke all live UI actions.
+        """Cancel a caller-locked Case.
 
         Callers that select Cases with ``FOR UPDATE`` should use this method so
-        the business transition and projection invalidation share one
-        transaction.  Terminal Cases are idempotent and are never rewritten.
+        the business transition runs in one transaction. Terminal Cases are
+        idempotent and are never rewritten.
         """
 
         if case.status != FollowUpTaskConfirmationStatus.PENDING:
@@ -105,20 +83,10 @@ class FollowUpConfirmationCaseLifecycleService:
             cancelled_reason=reason,
             commit=False,
         )
-        action_repository = self._action_repository()
-        if action_repository is not None:
-            action_repository.revoke_for_follow_up_confirmation_case(
-                db,
-                team_id=team_id,
-                case_public_id=str(case.public_id),
-                reason=reason,
-                now=effective_time,
-            )
+        del team_id
         if commit:
             db.commit()
         return updated
 
 
-follow_up_confirmation_case_lifecycle_service = FollowUpConfirmationCaseLifecycleService(
-    enable_action_projection=True
-)
+follow_up_confirmation_case_lifecycle_service = FollowUpConfirmationCaseLifecycleService()

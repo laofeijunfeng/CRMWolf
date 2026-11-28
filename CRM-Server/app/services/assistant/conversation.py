@@ -1671,7 +1671,7 @@ class ConversationService:
     def _query_model_config(db: Session, *, team_id: int) -> CRMQueryAgentModelConfig:
         from fastapi import HTTPException
 
-        from app.services.agent.application import load_agent_model_configs
+        from app.services.agent.langchain_runtime import load_agent_model_configs
         from app.services.agent.orchestrator.query_executor import QueryExecutionConfigurationError
 
         try:

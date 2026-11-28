@@ -69,10 +69,6 @@ from app.services.contract_change import (
     ContractNotFoundError,
     contract_change_service,
 )
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeRefreshInput,
-    customer_business_object_intelligence_service,
-)
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.utils.public_id import is_opportunity_public_id
@@ -396,31 +392,6 @@ def _content_disposition(filename: str) -> str:
     return f"attachment; filename=\"{fallback_name}\"; filename*=UTF-8''{quoted_name}"
 
 
-def _build_contract_intelligence_change(
-    contract: Contract,
-    *,
-    change_type: Literal["created", "updated", "deleted"],
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput:
-    change = customer_business_object_intelligence_service.build_change(
-        None,
-        source_type="contract",
-        business_object=contract,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is None:
-        raise ValueError("合同缺少客户智能刷新所需字段")
-    return change
-
-
-async def _trigger_contract_intelligence_refresh(
-    _db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput,
-) -> None:
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
 def _lock_created_contract_for_file_commit(
     db: Session, contract: Contract, *, team_id: int,
 ) -> Contract:
@@ -542,14 +513,6 @@ async def create_contract(
         db_contract.contract_file_mime_type = file.content_type
         db.commit()
         db.refresh(db_contract)
-        await _trigger_contract_intelligence_refresh(
-            db,
-            _build_contract_intelligence_change(
-                db_contract,
-                change_type="created",
-                actor_id=str(current_user.id),
-            ),
-        )
 
         # 提交审批并入队通知
         approval = ApprovalService.submit_for_approval(db, db_contract.id)
@@ -699,14 +662,6 @@ async def create_contract_from_opportunity(
         db_contract.contract_file_mime_type = file.content_type
         db.commit()
         db.refresh(db_contract)
-        await _trigger_contract_intelligence_refresh(
-            db,
-            _build_contract_intelligence_change(
-                db_contract,
-                change_type="created",
-                actor_id=str(current_user.id),
-            ),
-        )
 
         # 提交审批并入队通知
         approval = ApprovalService.submit_for_approval(db, db_contract.id)
@@ -1585,14 +1540,6 @@ async def update_contract(
             db_obj=contract,
             obj_in=contract_update
         )
-        await _trigger_contract_intelligence_refresh(
-            db,
-            _build_contract_intelligence_change(
-                updated_contract,
-                change_type="updated",
-                actor_id=str(current_user.id),
-            ),
-        )
         return ContractResponse(**_contract_response_base(db, updated_contract))
     except ValueError as e:
         raise HTTPException(
@@ -1636,16 +1583,7 @@ async def delete_contract(
         )
     
     try:
-        change = _build_contract_intelligence_change(
-            contract,
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
         contract_crud.delete(db, contract_id)
-        await _trigger_contract_intelligence_refresh(
-            db,
-            change,
-        )
         return MessageResponse(message="合同删除成功")
     except ValueError as e:
         raise HTTPException(

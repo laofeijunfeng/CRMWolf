@@ -76,12 +76,14 @@ describe('auth and team route recovery', () => {
     expect(router.currentRoute.value.query).toEqual({ redirect: '/assistant' })
   })
 
-  it('retires old Agent links without carrying their conversation parameters', async () => {
+  it.each(['/agent?session_id=17&session_key=old#turn-3', '/settings/agent-run-log', '/unknown-retired-route'])('renders retired or unknown URL %s as a missing page in the normal CRM shell', async (path) => {
     authState.loggedIn = true
     teamState.hasTeam = true
-    await router.push('/agent?session_id=17&session_key=old#turn-3')
-    expect(router.currentRoute.value.fullPath).toBe('/assistant')
-    expect(router.getRoutes().find(route => route.path === '/agent')?.components).toBeUndefined()
+    await router.push(path)
+    expect(router.currentRoute.value.name).toBe('NotFound')
+    expect(router.currentRoute.value.meta['title']).toBe('找不到页面')
+    expect(router.currentRoute.value.meta['settingsContext']).toBe(false)
+    expect(router.currentRoute.value.meta['settingsKey']).toBeUndefined()
   })
 
   it('keeps query and hash when returning to a business deep link', async () => {
@@ -91,14 +93,5 @@ describe('auth and team route recovery', () => {
     expect(router.currentRoute.value.fullPath).toBe('/opportunities?stage=won#deal-42')
   })
 
-  it('renders the retired run-log URL as a missing page in the normal CRM shell', async () => {
-    authState.loggedIn = true
-    teamState.hasTeam = true
-    await router.push('/settings/agent-run-log')
-    expect(router.currentRoute.value.name).toBe('NotFound')
-    expect(router.currentRoute.value.meta['title']).toBe('找不到页面')
-    expect(router.currentRoute.value.meta['settingsContext']).toBe(false)
-    expect(router.currentRoute.value.meta['settingsKey']).toBeUndefined()
-  })
 
 })

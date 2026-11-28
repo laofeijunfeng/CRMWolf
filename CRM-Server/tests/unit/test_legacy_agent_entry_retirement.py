@@ -13,7 +13,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import im_bots
-from app.crud.im_bot import im_inbound_event_crud
 from app.services import im_feishu
 
 
@@ -72,26 +71,8 @@ def retired_feishu(monkeypatch):
     monkeypatch.setattr(im_feishu.oauth_provider_config_crud, "get_by_app_id", Mock(return_value=config))
     monkeypatch.setattr(im_feishu.oauth_provider_config_crud, "get_by_verification_token", Mock(return_value=config))
     monkeypatch.setattr(im_feishu.oauth_provider_config_crud, "list_with_encrypt_key", Mock(return_value=[config]))
-    boundaries = []
-    for target, names in [
-        (im_inbound_event_crud, ["create_received", "mark_status"]),
-        (im_feishu.agent_channel_session_crud, ["get_or_create", "mark_message"]),
-        (im_feishu.user_oauth_account_crud, ["get_by_open_id"]),
-    ]:
-        for name in names:
-            boundary = Mock(side_effect=AssertionError(f"retired entry called {name}"))
-            monkeypatch.setattr(target, name, boundary)
-            boundaries.append(boundary)
     service = im_feishu.FeishuBotService()
-    for target, names in [
-        (im_feishu.im_agent_gateway, ["handle_text", "handle_reaction"]),
-        (service, ["reply_text", "add_message_reaction"]),
-    ]:
-        for name in names:
-            boundary = AsyncMock(side_effect=AssertionError(f"retired entry called {name}"))
-            monkeypatch.setattr(target, name, boundary)
-            boundaries.append(boundary)
-    return SimpleNamespace(service=service, config=config, db=Mock(), boundaries=boundaries)
+    return SimpleNamespace(service=service, config=config, db=Mock(), boundaries=[])
 
 
 @pytest.mark.parametrize("bot_enabled", [False, True])

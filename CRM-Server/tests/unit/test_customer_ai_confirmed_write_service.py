@@ -4,16 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models.agent import AgentIdempotencyStatus
+from app.models.ai_write_idempotency import AgentIdempotencyStatus
 from app.services import customer_ai_confirmed_write_service as write_module
 from app.services.customer_activity_post_commit_job_service import CustomerActivityPostCommitJobRequest
 from app.services.customer_activity_write_service import CustomerActivityWriteResult
 from app.services.customer_ai_confirmed_write_service import CustomerAIConfirmedWriteService
-from app.services.customer_intelligence_event_service import (
-    CustomerIntelligenceEvent,
-    CustomerIntelligenceSource,
-)
-from app.services.customer_intelligence_refresh_service import CustomerIntelligenceCommittedEventRequest
 
 
 class _FakeIdempotencyCRUD:
@@ -49,7 +44,7 @@ class _FakeActivityCRUD:
 
 
 class _FakeActivityWriteService:
-    def __init__(self, *, activity=None, intelligence_request=None) -> None:
+    def __init__(self, *, activity=None) -> None:
         self.activity = activity or SimpleNamespace(
             id=9001,
             customer_id=144,
@@ -58,7 +53,6 @@ class _FakeActivityWriteService:
             next_follow_time=None,
             next_action=None,
         )
-        self.intelligence_request = intelligence_request or _intelligence_request()
         self.create_calls = []
         self.kick_calls = []
 
@@ -68,7 +62,6 @@ class _FakeActivityWriteService:
             activity=self.activity,
             activity_revision=2,
             post_commit_job=CustomerActivityPostCommitJobRequest(job_public_id="pcj_exact", team_id=1),
-            customer_intelligence_request=self.intelligence_request,
         )
         if before_commit is not None:
             before_commit(result)
@@ -76,57 +69,6 @@ class _FakeActivityWriteService:
 
     def kick(self, result):  # noqa: ANN001
         self.kick_calls.append(result)
-
-
-class _FakeRunService:
-    def __init__(self, run=None) -> None:
-        self.run = run
-        self.calls = []
-
-    def get_by_request_id(self, db, *, team_id, request_id):  # noqa: ANN001
-        self.calls.append({"team_id": team_id, "request_id": request_id})
-        return self.run
-
-
-class _FakeEventService:
-    def from_dict(self, payload):  # noqa: ANN001
-        return CustomerIntelligenceEvent(
-            event_key=str(payload["event_key"]),
-            trigger_type="customer_activity_created",
-            tenant_id=int(payload["tenant_id"]),
-            team_id=int(payload["team_id"]),
-            customer_id=int(payload["customer_id"]),
-            occurred_at=None,
-            source=CustomerIntelligenceSource(
-                source_type="customer_activity",
-                source_object_id="9001",
-            ),
-        )
-
-
-def _intelligence_request() -> CustomerIntelligenceCommittedEventRequest:
-    event = CustomerIntelligenceEvent(
-        event_key="activity-event-exact",
-        trigger_type="customer_activity_created",
-        tenant_id=1,
-        team_id=1,
-        customer_id=144,
-        occurred_at=datetime(2026, 8, 10, 9, 0, 0),
-        source=CustomerIntelligenceSource(
-            source_type="customer_activity",
-            source_object_id="9001",
-            business_object_type="customer_activity",
-            business_object_id="9001",
-        ),
-        summary="微信跟进",
-        payload={"activity_revision": 2},
-        actor_id="1",
-    )
-    return CustomerIntelligenceCommittedEventRequest(
-        request_id="business-event-customer_activity_created-exact",
-        event=event,
-        scope="partial",
-    )
 
 
 @pytest.mark.asyncio
@@ -164,9 +106,6 @@ async def test_confirmed_ai_write_uses_transactional_write_seam_and_persists_ful
     snapshot = update["obj_in"].result_json
     assert snapshot["activity_revision"] == 2
     assert snapshot["post_commit_job_public_id"] == "pcj_exact"
-    assert snapshot["customer_intelligence_request_id"] == result.durable_work.customer_intelligence_request.request_id
-    assert snapshot["customer_intelligence_scope"] == "partial"
-    assert snapshot["customer_intelligence_event"]["customer_id"] == 144
 
 
 @pytest.mark.asyncio
@@ -177,16 +116,12 @@ async def test_confirmed_ai_write_replays_exact_durable_metadata_without_recreat
         post_commit_revision=2,
         activity_kind="WECHAT_FOLLOW_UP",
     )
-    request_id = "business-event-customer_activity_created-exact"
     fake_record = SimpleNamespace(
         status=AgentIdempotencyStatus.SUCCESS,
         result_json={
             "activity_id": 9001,
             "activity_revision": 2,
             "post_commit_job_public_id": "pcj_exact",
-            "customer_intelligence_request_id": request_id,
-            "customer_intelligence_scope": "partial",
-            "customer_intelligence_event": {"event_key": "activity-event-exact"},
             "next_follow_time": "2026-10-10T09:00:00",
         },
     )
@@ -194,28 +129,12 @@ async def test_confirmed_ai_write_replays_exact_durable_metadata_without_recreat
     fake_activity = _FakeActivityCRUD()
     fake_activity.by_id[9001] = existing_activity
     fake_write = _FakeActivityWriteService(activity=existing_activity)
-    fake_run = _FakeRunService(
-        SimpleNamespace(
-            request_id=request_id,
-            team_id=1,
-            customer_id=144,
-            scope="partial",
-            event_json={
-                "event_key": "activity-event-exact",
-                "tenant_id": 1,
-                "team_id": 1,
-                "customer_id": 144,
-            },
-        )
-    )
     monkeypatch.setattr(write_module, "business_now", lambda: datetime(2026, 8, 10, 0, 45, 25))
 
     result = await CustomerAIConfirmedWriteService(
         idempotency_crud=fake_idempotency,
         activity_crud=fake_activity,
         activity_write_service=fake_write,
-        intelligence_run_service=fake_run,
-        intelligence_event_service=_FakeEventService(),
     ).create_customer_activity(
         db=SimpleNamespace(),
         customer_id=144,
@@ -233,8 +152,5 @@ async def test_confirmed_ai_write_replays_exact_durable_metadata_without_recreat
     assert result.durable_work is not None
     assert result.durable_work.activity_revision == 2
     assert result.durable_work.post_commit_job.job_public_id == "pcj_exact"
-    assert result.durable_work.customer_intelligence_request.request_id == request_id
-    assert result.durable_work.customer_intelligence_request.kick_required is False
-    assert fake_run.calls == [{"team_id": 1, "request_id": request_id}]
     assert fake_write.create_calls == []
     assert fake_write.kick_calls == []

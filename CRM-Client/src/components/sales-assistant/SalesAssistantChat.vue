@@ -2,9 +2,9 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { ArrowDown, ArrowUp, AtSign, ChevronDown, ChevronUp, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Square, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, AtSign, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Square, X } from 'lucide-vue-next'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
-import type { AssistantAsyncOperation, AssistantAsyncOperationStatus, AssistantTurn, ConversationAttachmentRef, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
+import type { AssistantTurn, ConversationAttachmentRef, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
 import { getActivePinia } from 'pinia'
 import { useUserStore } from '@/stores/user'
@@ -18,7 +18,6 @@ import AgentUIBanner from '@/components/agent-ui/AgentUIBanner.vue'
 import AgentUIProcessBlock from '@/components/agent-ui/AgentUIProcessBlock.vue'
 import DataViewStatePanel from '@/components/crmwolf/DataViewStatePanel.vue'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
-import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { ProcessBlock, ProcessItemMeta, ProcessItemStatus } from '@/components/agent-ui/agentUIProcess'
 import type { FeedbackError } from '@/types/feedback'
 import type { InteractionNotice } from '@/components/agent-ui/interactionNotice'
@@ -1329,33 +1328,11 @@ const loadPendingDrafts = async (): Promise<void> => {
     // The list is a shortcut; the conversation itself stays usable without it.
   }
 }
-// Module B: Durable Async Operations (strictly isolated from Envelope/Process status enums)
-const ASYNC_OP_STATUS_PRESENTATION: Record<AssistantAsyncOperationStatus, { status: string; label: string }> = {
-  QUEUED: { status: 'inactive', label: '排队中' },
-  RUNNING: { status: 'active', label: '执行中' },
-  DEGRADED: { status: 'warning', label: '已降级' },
-  SUCCEEDED: { status: 'success', label: '已完成' },
-  FAILED: { status: 'danger', label: '失败' },
-}
-const asyncOperations = shallowRef<AssistantAsyncOperation[]>([])
-const asyncOperationsExpanded = ref(true)
-let asyncOperationsRequest = 0
-const loadAsyncOperations = async (): Promise<void> => {
-  const order = ++asyncOperationsRequest
-  try {
-    const items = await assistantApi.listOperations(10)
-    if (!disposed && order === asyncOperationsRequest) asyncOperations.value = items
-  } catch {
-    // Non-blocking background operations strip; silently ignore failures.
-  }
-}
 watch(() => conversation.value?.version, (version) => {
   if (version !== undefined) {
     void loadPendingDrafts()
-    void loadAsyncOperations()
   }
 })
-onMounted(() => { void loadAsyncOperations() })
 
 const handlePagination = async (actionId: string): Promise<void> => {
   if (disposed || busy.value || conversation.value === null || actionId.trim() === '') return
@@ -2948,43 +2925,6 @@ void loadConversation()
         </Button>
       </template>
     </AgentUIBanner>
-
-    <section
-      v-if="asyncOperations.length > 0"
-      class="mt-space-3 rounded-lg border border-border bg-card px-space-3 py-space-2"
-      aria-label="后台异步任务"
-      data-assistant-async-operations
-    >
-      <button
-        type="button"
-        class="flex w-full items-center justify-between gap-space-2 text-left text-caption font-medium text-foreground max-[767px]:min-h-touch-target"
-        :aria-expanded="asyncOperationsExpanded"
-        @click="asyncOperationsExpanded = !asyncOperationsExpanded"
-      >
-        <span>后台异步任务（{{ asyncOperations.length }}）</span>
-        <ChevronUp v-if="asyncOperationsExpanded" class="size-icon-sm text-muted-foreground" aria-hidden="true" />
-        <ChevronDown v-else class="size-icon-sm text-muted-foreground" aria-hidden="true" />
-      </button>
-      <ul v-if="asyncOperationsExpanded" class="m-0 mt-space-2 grid list-none gap-space-2 border-t border-border p-0 pt-space-2">
-        <li
-          v-for="op in asyncOperations"
-          :key="op.public_id"
-          class="flex flex-wrap items-center justify-between gap-space-2 text-caption"
-        >
-          <div class="min-w-0 flex-1">
-            <span class="font-medium text-foreground">{{ op.summary || op.operation_type }}</span>
-            <span v-if="op.current_step" class="ml-space-2 text-muted-foreground">{{ op.current_step }}</span>
-            <span v-else-if="op.error_message" class="ml-space-2 text-destructive">{{ op.error_message }}</span>
-          </div>
-          <StatusBadge
-            type="generic"
-            size="small"
-            :status="ASYNC_OP_STATUS_PRESENTATION[op.status].status"
-            :label="ASYNC_OP_STATUS_PRESENTATION[op.status].label"
-          />
-        </li>
-      </ul>
-    </section>
 
     <nav v-if="visiblePendingDrafts.length > 0" class="mt-space-4 flex flex-wrap items-center gap-space-2" aria-label="待补充" data-assistant-pending-drafts>
       <span class="text-caption text-muted-foreground">待补充</span>

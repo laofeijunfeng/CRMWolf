@@ -221,22 +221,3 @@ class StopTurnResponse(BaseModel):
     reason: Literal["STOPPED", "ALREADY_TERMINAL", "WRITE_IN_PROGRESS"]
     task: AssistantTaskView
 
-
-AssistantAsyncOperationStatusLiteral = Literal["QUEUED", "RUNNING", "DEGRADED", "SUCCEEDED", "FAILED"]
-
-
-class AssistantAsyncOperationResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    public_id: str
-    operation_type: str
-    resource_type: str | None = None
-    resource_public_id: str | None = None
-    status: AssistantAsyncOperationStatusLiteral
-    summary: str | None = None
-    current_step: str | None = None
-    error_message: str | None = None
-    started_time: datetime | None = None
-    finished_time: datetime | None = None
-    updated_time: datetime | None = None
-    created_time: datetime | None = None

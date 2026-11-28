@@ -33,13 +33,6 @@ from app.schemas.sales_commitment import (
     FollowUpTaskProjectionRunInternalCreate,
     SalesCommitmentInternalCreate,
 )
-from app.services.customer_intelligence_event_publication_service import (
-    CustomerIntelligenceEventPublicationService,
-    customer_intelligence_event_publication_service,
-)
-from app.services.customer_intelligence_task_event_service import (
-    customer_intelligence_task_event_service,
-)
 from app.services.customer_vector_document_service import customer_vector_document_service
 from app.services.follow_up_task_confirmation_cleanup_service import (
     FollowUpTaskConfirmationCancelReason,
@@ -88,13 +81,6 @@ class FollowUpTaskProjectionResult:
 
 
 class FollowUpTaskProjectionService:
-    def __init__(
-        self,
-        *,
-        publication_service: CustomerIntelligenceEventPublicationService | None = None,
-    ) -> None:
-        self.publication_service = publication_service or customer_intelligence_event_publication_service
-
     def run_activity_projection(
         self,
         db: Session,
@@ -730,7 +716,6 @@ class FollowUpTaskProjectionService:
                 commitment_hash=commitment_hash,
                 deal_journey_id=_activity_deal_journey_id(activity),
             ):
-                previous_snapshot = _commitment_event_snapshot(commitment)
                 sales_commitment_crud.update(
                     db,
                     commitment,
@@ -747,14 +732,6 @@ class FollowUpTaskProjectionService:
                         "deal_journey_id": _activity_deal_journey_id(activity),
                     },
                     commit=False,
-                )
-                self._enqueue_commitment_change_event(
-                    db,
-                    commitment=commitment,
-                    actor_id=actor_id,
-                    trigger_type="sales_commitment_updated",
-                    change_id=commitment.post_commit_revision,
-                    previous=previous_snapshot,
                 )
                 return [], [commitment.id]
             return [], []
@@ -782,65 +759,7 @@ class FollowUpTaskProjectionService:
             ),
             commit=False,
         )
-        self._enqueue_commitment_change_event(
-            db,
-            commitment=commitment,
-            actor_id=actor_id,
-            trigger_type="sales_commitment_created",
-            change_id=commitment.post_commit_revision,
-            previous=None,
-        )
         return [commitment.id], []
-
-    def _enqueue_commitment_change_event(
-        self,
-        db: Session,
-        *,
-        commitment: SalesCommitment,
-        actor_id: str | None,
-        trigger_type: str,
-        change_id: str,
-        previous: dict[str, Any] | None,
-    ) -> None:
-        try:
-            from app.services.customer_intelligence_event_service import customer_intelligence_event_service
-
-            event = customer_intelligence_event_service.sales_commitment_changed(
-                team_id=int(commitment.team_id),
-                customer_id=int(commitment.customer_id),
-                actor_id=actor_id,
-                trigger_type=trigger_type,
-                commitment_id=int(commitment.id),
-                change_id=change_id,
-                deal_journey_id=_positive_int(getattr(commitment, "deal_journey_id", None)),
-                summary=f"销售承诺状态已记录: {commitment.title}",
-                payload={
-                    "commitment_id": int(commitment.id),
-                    "status": commitment.status,
-                    "previous": previous,
-                    "current": _commitment_event_snapshot(commitment),
-                },
-                occurred_at=getattr(commitment, "updated_time", None),
-            )
-            # Commitment projection is the business-side write. The profile
-            # refresh request is optional read-model work and is isolated in a
-            # savepoint so an unavailable queue/table cannot poison the outer
-            # task/commitment transaction. Reconciliation repairs the profile.
-            self.publication_service.persist_in_transaction(
-                db,
-                event=event,
-                scope="partial",
-            )
-        except Exception:
-            # Commitment projection is a business-side read model.  A missing
-            # refresh table or transient queue error must not roll back the
-            # activity/task projection; reconciliation will repair the profile.
-            logger.exception(
-                "销售承诺客户智能事件入队失败: commitment_id=%s team_id=%s customer_id=%s",
-                getattr(commitment, "id", None),
-                getattr(commitment, "team_id", None),
-                getattr(commitment, "customer_id", None),
-            )
 
     def _create_task(
         self,
@@ -903,14 +822,9 @@ class FollowUpTaskProjectionService:
         previous_status: str | None,
         payload_json: dict[str, Any] | None = None,
     ) -> None:
-        """Record a task event and publish it through the CI boundary.
+        """Record a task status-change event in the current transaction."""
 
-        Task projection is a source-of-truth write.  Customer Intelligence is
-        a read model, so a publish failure is logged by the shared publisher
-        and intentionally does not abort the activity projection.
-        """
-
-        task_event = follow_up_task_event_crud.record_status_change(
+        follow_up_task_event_crud.record_status_change(
             db,
             task=task,
             event_type=event_type,
@@ -919,18 +833,6 @@ class FollowUpTaskProjectionService:
             payload_json=payload_json,
             commit=False,
         )
-        publish_result = customer_intelligence_task_event_service.publish(
-            db,
-            task=task,
-            task_event=task_event,
-        )
-        if publish_result.error:
-            logger.warning(
-                "客户智能任务事件已记录但发布失败: task_id=%s task_event_id=%s error=%s",
-                getattr(task, "id", None),
-                getattr(task_event, "id", None),
-                publish_result.error,
-            )
 
     def _cancel_open_source_state(
         self,
@@ -1029,20 +931,11 @@ class FollowUpTaskProjectionService:
         )
         updated_commitment_ids: list[int] = []
         for commitment in commitments:
-            previous_snapshot = _commitment_event_snapshot(commitment)
             sales_commitment_crud.update(
                 db,
                 commitment,
                 {"status": SalesCommitmentStatus.CANCELLED},
                 commit=False,
-            )
-            self._enqueue_commitment_change_event(
-                db,
-                commitment=commitment,
-                actor_id=actor_id,
-                trigger_type="sales_commitment_cancelled",
-                change_id=commitment.post_commit_revision,
-                previous=previous_snapshot,
             )
             updated_commitment_ids.append(commitment.id)
         return updated_commitment_ids
@@ -1125,17 +1018,6 @@ class FollowUpTaskProjectionService:
             ]
         )
 
-
-def _commitment_event_snapshot(commitment: SalesCommitment) -> dict[str, Any]:
-    return {
-        "title": commitment.title,
-        "content": commitment.content,
-        "status": commitment.status,
-        "due_at": commitment.due_at.isoformat() if commitment.due_at else None,
-        "due_at_text": commitment.due_at_text,
-        "deal_journey_id": commitment.deal_journey_id,
-        "post_commit_revision": getattr(commitment, "post_commit_revision", None),
-    }
 
 
 def _positive_int(value: object) -> int | None:

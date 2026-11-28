@@ -1,11 +1,8 @@
 """Shared types for CRM AI Agent tools."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
-
-from app.services.agent.durable_work_contracts import AgentDurableWorkReceipt
-
 JsonDict = dict[str, object]
 
 
@@ -44,7 +41,6 @@ class AgentToolResult:
     status_code: int | None = None
     tool_call_id: int | None = None
     idempotent_replay: bool = False
-    durable_work: tuple[AgentDurableWorkReceipt, ...] = field(default_factory=tuple)
 
     def to_event(self) -> JsonDict:
         return {
@@ -56,5 +52,4 @@ class AgentToolResult:
             "status_code": self.status_code,
             "tool_call_id": self.tool_call_id,
             "idempotent_replay": self.idempotent_replay,
-            "durable_work": [receipt.model_dump(mode="json") for receipt in self.durable_work],
         }

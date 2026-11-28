@@ -32,8 +32,6 @@ from app.crud.sales_commitment import (
     follow_up_task_reconciliation_run_crud,
     sales_commitment_crud,
 )
-from app.models.agent import AgentMessage, AgentSession
-from app.models.agent_persistence import AgentUIAction
 from app.models.assistant_follow_up_projection_job import (
     AssistantFollowUpProjectionJob,
     AssistantFollowUpProjectionJobStatus,
@@ -118,9 +116,6 @@ def db_session():
     Base.metadata.create_all(
         engine,
         tables=[
-            AgentSession.__table__,
-            AgentMessage.__table__,
-            AgentUIAction.__table__,
             Customer.__table__,
             CustomerProduct.__table__,
             CustomerMember.__table__,
@@ -2097,94 +2092,3 @@ def test_sales_commitment_revision_is_monotonic_and_ignores_noop_updates(db_sess
         {"content": "确认客户预算"},
     )
     assert commitment.post_commit_revision == 3
-
-
-def test_sales_commitment_a_b_a_transitions_have_distinct_customer_intelligence_event_keys(db_session):
-    _seed_customer_and_activity(db_session)
-    commitment = sales_commitment_crud.create(
-        db_session,
-        SalesCommitmentInternalCreate(
-            team_id=1,
-            customer_id=1,
-            owner_id="2",
-            creator_id="1",
-            title="确认预算",
-            content="A",
-            source_type=FollowUpTaskSourceType.CUSTOMER_ACTIVITY,
-            source_activity_id=10,
-            commitment_hash="commitment-a",
-        ),
-    )
-
-    from app.services.customer_intelligence_event_service import customer_intelligence_event_service
-
-    events = []
-    for content in ("A", "B", "A"):
-        if content != commitment.content:
-            previous = commitment.content
-            sales_commitment_crud.update(db_session, commitment, {"content": content})
-        else:
-            previous = None
-        events.append(
-            customer_intelligence_event_service.sales_commitment_changed(
-                team_id=1,
-                customer_id=1,
-                actor_id="2",
-                trigger_type="sales_commitment_updated",
-                commitment_id=commitment.id,
-                change_id=commitment.post_commit_revision,
-                deal_journey_id=None,
-                summary="承诺更新",
-                payload={"previous": previous, "current": content},
-            )
-        )
-
-    assert [event.source.source_version for event in events] == [1, 2, 3]
-    assert len({event.event_key for event in events}) == 3
-
-
-def test_activity_task_projection_publishes_created_updated_and_cancelled_events(db_session, monkeypatch):
-    _seed_customer_and_activity(db_session)
-    published = []
-
-    def _publish(db, *, task, task_event, scope="partial"):
-        published.append((task.id, task_event.event_type, task_event.id, scope))
-        return SimpleNamespace(error=None)
-
-    monkeypatch.setattr(
-        "app.services.customer_intelligence_task_event_service.customer_intelligence_task_event_service.publish",
-        _publish,
-    )
-
-    follow_up_task_projection_service.project_activity(
-        db_session,
-        activity_id=10,
-        trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_STRUCTURED_COMPLETED,
-        actor_id="2",
-    )
-    activity = customer_activity_crud.get_by_id(db_session, 10)
-    activity.next_action = "下周四回访采购进度"
-    activity.next_follow_time = datetime(2026, 8, 13, 10, 0, 0)
-    db_session.commit()
-    follow_up_task_projection_service.project_activity(
-        db_session,
-        activity_id=10,
-        trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_UPDATED,
-        actor_id="2",
-    )
-    activity.next_action = None
-    activity.next_follow_time = None
-    db_session.commit()
-    follow_up_task_projection_service.project_activity(
-        db_session,
-        activity_id=10,
-        trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_UPDATED,
-        actor_id="2",
-    )
-
-    assert [event_type for _, event_type, _, _ in published] == [
-        FollowUpTaskEventType.CREATED,
-        FollowUpTaskEventType.UPDATED,
-        FollowUpTaskEventType.CANCELLED,
-    ]
-    assert all(task_event_id is not None for _, _, task_event_id, _ in published)

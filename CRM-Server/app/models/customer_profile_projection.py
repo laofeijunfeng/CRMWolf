@@ -90,7 +90,6 @@ class CustomerProfileProjectionVersion(Base):
     source_event_key: Mapped[str | None] = mapped_column(String(120), nullable=True, comment="主要触发事件")
     run_id: Mapped[int | None] = mapped_column(
         BigInteger,
-        ForeignKey("crm_customer_intelligence_runs.id", ondelete="SET NULL"),
         nullable=True,
         comment="生成运行ID",
     )
@@ -167,7 +166,6 @@ class CustomerProfileCurrent(Base):
     stale_reason: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="新鲜度说明")
     active_run_id: Mapped[int | None] = mapped_column(
         BigInteger,
-        ForeignKey("crm_customer_intelligence_runs.id", ondelete="SET NULL"),
         nullable=True,
         comment="当前活跃运行ID",
     )

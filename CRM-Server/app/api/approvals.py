@@ -73,10 +73,6 @@ from app.schemas.list_export import ApprovalListExportRequest
 from app.services.approval_adapter import get_adapter, get_approval_customer_id
 from app.services.approval_routing import current_approver_ids, is_participant, snapshot_entry_for_node
 from app.services.approval_transaction_manager import approval_transaction_manager
-from app.services.customer_approval_intelligence_service import (
-    CustomerApprovalChangeRefreshInput,
-    customer_approval_intelligence_service,
-)
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.utils.public_id import is_opportunity_public_id
@@ -84,7 +80,6 @@ from app.utils.public_id import is_opportunity_public_id
 if TYPE_CHECKING:
     from decimal import Decimal
 
-    from app.services.customer_approval_intelligence_service import ApprovalSupportedEntity
     from app.services.outbound_notification_job_service import OutboundNotificationJobRequest
 
 
@@ -295,37 +290,6 @@ def _approval_file_content_disposition(filename: str) -> str:
     encoded = quote(filename)
     ascii_name = filename.encode("ascii", "ignore").decode("ascii") or "attachment"
     return f'inline; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
-
-
-def _enqueue_customer_approval_intelligence(
-    db: Session,
-    *,
-    entity_type: str,
-    entity: "ApprovalSupportedEntity",
-    approval: Approval,
-    actor_id: str,
-    action: str,
-) -> None:
-    try:
-        customer_approval_intelligence_service.enqueue_approval_change_refresh(
-            db,
-            CustomerApprovalChangeRefreshInput(
-                entity_type=entity_type,
-                entity=entity,
-                approval=approval,
-                actor_id=actor_id,
-                action=action,
-            ),
-        )
-    except Exception as refresh_error:
-        db.rollback()
-        logger.error(
-            "[Approval] Customer intelligence refresh enqueue failed: "
-            "entity_type=%s, business_id=%s, error=%s",
-            entity_type,
-            getattr(entity, "id", None),
-            refresh_error,
-        )
 
 
 def log_approval_operation(
@@ -2319,18 +2283,6 @@ async def approve_generic_approval(
 
     # 通知泛化:按审批结果入队 pending/approved/rejected
     notification_status = "skipped"
-    adapter = get_adapter(entity_type)
-    entity = adapter.get_entity(db, cast("int", approval.business_id), cast("int", approval.team_id))
-    if entity is not None:
-        _enqueue_customer_approval_intelligence(
-            db,
-            entity_type=entity_type,
-            entity=entity,
-            approval=approval,
-            actor_id=str(current_user.id),
-            action=action_request.action.value,
-        )
-
     try:
         request = None
         if action_request.action.value == ApprovalAction.APPROVE:
@@ -2459,17 +2411,6 @@ async def cancel_generic_approval(
             detail=str(e),
         ) from e
     outbound_notification_job_service.kick(notify_request)
-    entity = get_adapter(entity_type).get_entity(db, resolved_entity_id, team_id)
-    if entity is not None:
-        _enqueue_customer_approval_intelligence(
-            db,
-            entity_type=entity_type,
-            entity=entity,
-            approval=approval,
-            actor_id=str(current_user.id),
-            action="CANCEL",
-        )
-
     log_approval_operation(
         operation="Cancel",
         approval_id=cast("int", approval.id),

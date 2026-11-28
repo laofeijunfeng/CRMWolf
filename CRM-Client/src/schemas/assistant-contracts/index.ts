@@ -430,27 +430,6 @@ export const StopTurnResponseSchema = z.object({
 }).strict()
 export type StopTurnResponse = z.infer<typeof StopTurnResponseSchema>
 
-export const AssistantAsyncOperationStatusSchema = z.enum([
-  'QUEUED', 'RUNNING', 'DEGRADED', 'SUCCEEDED', 'FAILED',
-])
-export type AssistantAsyncOperationStatus = z.infer<typeof AssistantAsyncOperationStatusSchema>
-
-export const AssistantAsyncOperationSchema = z.object({
-  public_id: z.string().min(1),
-  operation_type: z.string().min(1),
-  resource_type: z.string().nullable(),
-  resource_public_id: z.string().nullable(),
-  status: AssistantAsyncOperationStatusSchema,
-  summary: z.string().nullable(),
-  current_step: z.string().nullable(),
-  error_message: z.string().nullable(),
-  started_time: z.string().nullable(),
-  finished_time: z.string().nullable(),
-  updated_time: z.string().nullable(),
-  created_time: z.string().nullable(),
-}).strict()
-export type AssistantAsyncOperation = z.infer<typeof AssistantAsyncOperationSchema>
-
 export const TextDeltaEventSchema = z.object({
   turn_id: z.string().min(1),
   seq: z.number().int().nonnegative(),

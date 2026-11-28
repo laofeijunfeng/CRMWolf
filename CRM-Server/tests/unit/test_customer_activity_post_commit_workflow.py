@@ -8,8 +8,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.crud.sales_commitment import follow_up_task_confirmation_case_crud, follow_up_task_crud
-from app.models.agent import AgentMessage, AgentSession, AgentWorkflowAction
-from app.models.agent_persistence import AgentUIAction
 from app.models.customer import Customer, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
@@ -95,10 +93,6 @@ def db_session(monkeypatch):
             FollowUpTaskConfirmationCase.__table__,
             FollowUpTaskConfirmationPromptDelivery.__table__,
             FollowUpTaskReconciliationRun.__table__,
-            AgentSession.__table__,
-            AgentMessage.__table__,
-            AgentWorkflowAction.__table__,
-            AgentUIAction.__table__,
         ],
     )
     Session = sessionmaker(bind=engine)
@@ -399,26 +393,6 @@ async def test_post_commit_workflow_completes_old_same_owner_task_without_next_s
     assert event_names.index("transition_execution_finished") > event_names.index("historical_tasks_matched")
     assert event_names.index("confirmation_cases_created") > event_names.index("transition_execution_finished")
     assert event_names[-1] == "post_commit_outcome_built"
-    ledger_actions = _post_commit_ledger_actions(db_session)
-    assert {action.action_type for action in ledger_actions} == {
-        "project_next_follow_up_tasks",
-        "reconcile_historical_follow_up_tasks",
-    }
-    assert {action.workflow_id for action in ledger_actions} == {"wf_pc_190_activity_created_deterministic"}
-    assert {action.action_id for action in ledger_actions} == {
-        "act_pc_proj_190_activity_created_deterministic",
-        "act_pc_recon_190_activity_created_deterministic",
-    }
-    assert all(action.status == "EXECUTED" for action in ledger_actions)
-    assert all(
-        action.dependency_json
-        == {
-            "depends_on": [],
-            "parallel_group": "post_commit_activity_analysis",
-            "join": "execute_transition",
-        }
-        for action in ledger_actions
-    )
 
 
 @pytest.mark.asyncio
@@ -853,15 +827,6 @@ async def test_post_commit_workflow_cancels_case_when_revision_changes_before_de
     ]
     assert state["post_commit"]["needs_user_confirmation"] is False
     assert state["post_commit"]["confirmation_case_public_ids"] == []
-
-
-def _post_commit_ledger_actions(db_session) -> list[AgentWorkflowAction]:
-    return (
-        db_session.query(AgentWorkflowAction)
-        .filter(AgentWorkflowAction.workflow_id.like("wf_pc_%"))
-        .order_by(AgentWorkflowAction.action_type.asc())
-        .all()
-    )
 
 
 class FailOneTransitionExecutionService:

@@ -34,10 +34,6 @@ from app.schemas.license_application import (
     LicenseApplicationResponse,
     LicenseApplicationUpdate,
 )
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeType,
-    customer_business_object_intelligence_service,
-)
 from app.services.license_export_service import export_license_document
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.utils.time import business_now
@@ -105,24 +101,6 @@ def _license_application_response(application: LicenseApplication) -> LicenseApp
     })
 
 
-def _enqueue_license_application_intelligence_refresh(
-    db: Session,
-    application: LicenseApplication,
-    *,
-    change_type: CustomerBusinessObjectChangeType,
-    actor_id: str | None,
-) -> None:
-    change = customer_business_object_intelligence_service.build_change(
-        db,
-        source_type="license_application",
-        business_object=application,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is not None:
-        customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
 @router.post(
     "/",
     response_model=LicenseApplicationResponse,
@@ -155,12 +133,6 @@ def create_application(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
-    _enqueue_license_application_intelligence_refresh(
-        db,
-        created,
-        change_type="created",
-        actor_id=str(current_user.id),
-    )
     return _license_application_response(created)
 
 
@@ -222,12 +194,6 @@ def update_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="License申请不存在"
         )
-    _enqueue_license_application_intelligence_refresh(
-        db,
-        updated,
-        change_type="updated",
-        actor_id=str(current_user.id),
-    )
     return _license_application_response(updated)
 
 
@@ -252,12 +218,6 @@ def delete_application(
         )
     check_customer_edit_permission(existing.customer_id, team_id, current_user, db)
     delete_license_application(db, team_id, application_id)
-    _enqueue_license_application_intelligence_refresh(
-        db,
-        existing,
-        change_type="deleted",
-        actor_id=str(current_user.id),
-    )
 
 
 @router.post("/{application_id}/submit", response_model=LicenseApplicationResponse, summary="提交License申请")
@@ -303,12 +263,6 @@ def submit_application(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="License申请不存在"
             )
-        _enqueue_license_application_intelligence_refresh(
-            db,
-            application,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        )
         return _license_application_response(application)
     except ValueError as e:
         raise HTTPException(
@@ -405,12 +359,6 @@ async def issue_application(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="License申请不存在"
             )
-        _enqueue_license_application_intelligence_refresh(
-            db,
-            issued,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        )
         if approval and approval.submitter_id:
             try:
                 notify_request = outbound_notification_job_service.enqueue_issued(

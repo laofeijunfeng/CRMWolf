@@ -90,7 +90,6 @@ def test_update_customer_logs_only_changed_fields(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: None)
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: logged.append(kwargs))
 
@@ -141,7 +140,6 @@ def test_update_customer_logs_source_public_id_changes(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: None)
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
     monkeypatch.setattr(
         customers_api,
@@ -194,7 +192,6 @@ def test_update_customer_logs_both_submitted_source_fields(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: None)
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
     monkeypatch.setattr(
         customers_api,
@@ -332,14 +329,12 @@ def test_update_customer_skips_audit_and_refresh_for_noop(monkeypatch) -> None:
     )
     user = SimpleNamespace(id=7, name="操作人")
     logged = []
-    refreshes = []
     monkeypatch.setattr(customers_api, "_get_editable_customer", lambda *args: customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
         "update_with_audit",
         lambda db, current, payload: (current, {}, {}),
     )
-    monkeypatch.setattr(customers_api, "_persist_customer_business_object_refresh_after_commit", lambda **kwargs: refreshes.append(kwargs))
     monkeypatch.setattr(customers_api, "_customer_response", lambda db, updated: updated)
     monkeypatch.setattr(customers_api.operation_log_service, "log", lambda **kwargs: logged.append(kwargs))
 
@@ -354,4 +349,3 @@ def test_update_customer_skips_audit_and_refresh_for_noop(monkeypatch) -> None:
     assert result is customer
     assert customer.version == 4
     assert logged == []
-    assert refreshes == []

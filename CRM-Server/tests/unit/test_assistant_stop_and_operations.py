@@ -1,24 +1,16 @@
-"""Stop-generation and Durable Async operation list for /v1/assistant (CRM-182 Modules B and C)."""
+"""Stop-generation for /v1/assistant and 404 retirement check for /v1/assistant/operations."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING
 
 import pytest
 
-from app.core.database import Base
 from app.main import app
-from app.models.agent import AgentSession
-from app.models.agent_async_operation import (
-    AgentAsyncOperation,
-    AgentAsyncOperationEvent,
-    AgentAsyncOperationStatus,
-)
 from app.models.assistant import AssistantTask, AssistantTaskStatus
 from app.models.assistant_turn import AssistantTurn, AssistantTurnEvent
-from app.schemas.assistant import AssistantAsyncOperationStatusLiteral
 from app.services.assistant import turns
 from app.utils.time import business_now
 from tests.unit.test_assistant_api import client as client
@@ -218,54 +210,8 @@ def test_stop_cannot_reach_a_turn_through_another_task(
     assert _done_events(db_session, turn) == []
 
 
-@pytest.fixture
-def operation_tables(db_session: Session) -> Session:
-    Base.metadata.create_all(
-        db_session.get_bind(),
-        tables=[AgentSession.__table__, AgentAsyncOperation.__table__, AgentAsyncOperationEvent.__table__],
-    )
-    return db_session
-
-
-def _seed_operation(db: Session, *, key: str, team_id: int, user_id: int, status: str) -> AgentAsyncOperation:
-    operation = AgentAsyncOperation(
-        public_id=f"aop_{key}",
-        operation_key=f"assistant-ops:{key}",
-        request_id=f"req-{key}",
-        team_id=team_id,
-        user_id=user_id,
-        operation_type="customer_enrichment",
-        resource_type="customer",
-        resource_public_id=f"cus_{key}",
-        status=status,
-        summary=f"后台任务 {key}",
-    )
-    db.add(operation)
-    return operation
-
-
-def test_operations_are_scoped_to_current_user_and_team_with_isolated_statuses(
+def test_assistant_operations_endpoint_is_retired_and_returns_404(
     client: TestClient,
-    operation_tables: Session,
 ) -> None:
-    db = operation_tables
-    raw_statuses = [
-        value for name, value in vars(AgentAsyncOperationStatus).items() if not name.startswith("_")
-    ]
-    for status in raw_statuses:
-        _seed_operation(db, key=f"mine-{status.lower()}", team_id=1, user_id=2, status=status)
-    _seed_operation(db, key="other-user", team_id=1, user_id=99, status="RUNNING")
-    _seed_operation(db, key="other-team", team_id=99, user_id=2, status="RUNNING")
-    db.commit()
-
     response = client.get("/api/v1/assistant/operations")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    returned = {item["public_id"]: item["status"] for item in body}
-    assert set(returned) == {f"aop_mine-{status.lower()}" for status in raw_statuses}
-    allowed = set(get_args(AssistantAsyncOperationStatusLiteral))
-    assert allowed == {"QUEUED", "RUNNING", "DEGRADED", "SUCCEEDED", "FAILED"}
-    assert set(returned.values()) <= allowed
-    for status in allowed:
-        assert returned[f"aop_mine-{status.lower()}"] == status
+    assert response.status_code == 404

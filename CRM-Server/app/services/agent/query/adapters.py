@@ -14,7 +14,12 @@ from app.schemas.customer import ContactResponse, CustomerDetailResponse, Custom
 from app.schemas.customer_activity import CustomerActivityResponse
 from app.schemas.deployment import DeploymentInfoResponse
 from app.schemas.sales_commitment import FollowUpTaskListResponse
-from app.services.agent.query.completed_work_contracts import CompletedWorkQueryResponse
+from app.services.agent.query.completed_work_contracts import (
+    CompletedWorkQueryRequest,
+    CompletedWorkQueryResponse,
+)
+from app.services.agent.tools.api_client import CRMAPIClientError
+from app.services.work_summary_service import WorkSummaryService, work_summary_service
 from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.schemas import (
     CRMFilter,
@@ -389,11 +394,37 @@ class FollowUpTasksAPIAdapter:
         return [{"field": condition.field, "op": operator, "value": condition.value}]
 
 
-class CompletedWorkAPIAdapter:
-    """Map completed-work QuerySpec values to the dedicated read-only endpoint."""
+_COMPLETED_WORK_PUBLIC_FILTER_FIELDS = (
+    "window",
+    "starts_at",
+    "ends_at",
+    "starts_on",
+    "ends_before",
+    "timezone",
+    "customer_id",
+    "include_tasks",
+    "include_activities",
+    "include_business_events",
+)
 
-    def __init__(self, api_client: InternalCRMAPIClient) -> None:
+
+def _project_completed_work_filters(filters: object) -> dict[str, object]:
+    if not isinstance(filters, dict):
+        raise TypeError("completed-work filters must be a mapping")
+    return {field: filters[field] for field in _COMPLETED_WORK_PUBLIC_FILTER_FIELDS if field in filters}
+
+
+class CompletedWorkAPIAdapter:
+    """Map completed-work QuerySpec values directly to the work summary domain service."""
+
+    def __init__(
+        self,
+        api_client: InternalCRMAPIClient | None = None,
+        *,
+        summary_service: WorkSummaryService | None = None,
+    ) -> None:
         self._api_client = api_client
+        self._summary_service = summary_service or work_summary_service
 
     async def execute(self, spec: CRMQuerySpec, context: AgentToolContext) -> CRMQueryAdapterPage:
         params: dict[str, object] = {"window": "this_week", "limit": spec.page_size}
@@ -418,13 +449,42 @@ class CompletedWorkAPIAdapter:
         if spec.cursor is not None:
             params["cursor"] = spec.cursor
 
-        payload = await self._api_client.request(
-            "GET", "/v1/agent-query/completed-work", context.authorization, params=params
-        )
+        request = CompletedWorkQueryRequest.model_validate(params)
         try:
-            page = CompletedWorkQueryResponse.model_validate(payload)
-        except ValidationError as exc:
-            raise CRMQueryAdapterResponseError("completed-work API returned an invalid response") from exc
+            result = self._summary_service.list_completed_work(
+                context.db,
+                team_id=context.team_id,
+                user_id=context.user_id,
+                window=request.window,
+                customer_public_id=request.customer_id,
+                include_tasks=True,
+                include_activities=True,
+                include_business_events=False,
+                start_at=request.start_at,
+                end_at=request.end_at,
+                cursor=request.cursor,
+                limit=request.limit,
+            )
+        except PermissionError as exc:
+            raise CRMAPIClientError(str(exc) or "permission denied", status_code=403) from exc
+
+        try:
+            items = result["items"]
+            page = CompletedWorkQueryResponse.model_validate(
+                {
+                    "items": items,
+                    "available_total": result["available_total"],
+                    "returned_count": len(items),
+                    "truncated": result["truncated"],
+                    "next_cursor": result["next_cursor"],
+                    "source_counts": result["source_counts"],
+                    "source_total_counts": result["source_total_counts"],
+                    "source_status": result["source_status"],
+                    "filters": _project_completed_work_filters(result["filters"]),
+                }
+            )
+        except Exception as exc:
+            raise CRMQueryAdapterResponseError("completed-work service returned an invalid response") from exc
         raw_items = [item.model_dump(mode="json") for item in page.items]
         rows = [_project(item, spec.projection) for item in raw_items]
         try:

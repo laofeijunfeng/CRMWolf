@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 from typing import Literal, TypeVar
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
 from app.services.ai_http_client import managed_ai_http_clients
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from app.services.agent.orchestrator.contracts import RootDecisionModelConfig
+    from app.services.agent.query.agent import CRMQueryAgentModelConfig
+
 
 try:
     from langchain.agents import create_agent
@@ -132,3 +139,57 @@ def _safe_error_message(exc: BaseException, limit: int = 240) -> str:
 
 
 agent_langchain_runtime = AgentLangChainRuntime()
+
+
+def load_agent_model_configs(
+    db: Session,
+    *,
+    team_id: int,
+) -> tuple[RootDecisionModelConfig, CRMQueryAgentModelConfig]:
+    from fastapi import HTTPException
+
+    from app.crud.ai_config import ai_config_crud
+    from app.services.agent.orchestrator.contracts import RootDecisionModelConfig
+    from app.services.agent.query.agent import CRMQueryAgentModelConfig
+
+    config = ai_config_crud.get_config(db, team_id)
+    api_key = ai_config_crud.get_decrypted_api_key(db, team_id)
+    if config is None or not isinstance(api_key, str) or not api_key.strip():
+        raise HTTPException(
+            status_code=503,
+            detail="AI 模型配置不可用。请先完成团队 AI 配置。",
+        )
+    api_host = getattr(config, "api_host", None)
+    model_name = getattr(config, "model_name", None)
+    temperature = getattr(config, "temperature", None)
+    if not isinstance(api_host, str) or not api_host.strip():
+        raise HTTPException(status_code=503, detail="AI 模型地址配置无效。")
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise HTTPException(status_code=503, detail="AI 模型名称配置无效。")
+    if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+        raise HTTPException(status_code=503, detail="AI 模型温度配置无效。")
+    enable_thinking = agent_model_enable_thinking(model_name)
+    raw_max_tokens = getattr(config, "max_tokens", None)
+    max_tokens = (
+        raw_max_tokens
+        if isinstance(raw_max_tokens, int) and not isinstance(raw_max_tokens, bool) and raw_max_tokens > 0
+        else None
+    )
+    return (
+        RootDecisionModelConfig(
+            api_host=api_host,
+            api_key=api_key,
+            model=model_name,
+            temperature=0,
+            enable_thinking=enable_thinking,
+            max_tokens=max_tokens,
+        ),
+        CRMQueryAgentModelConfig(
+            api_host=api_host,
+            api_key=api_key,
+            model=model_name,
+            temperature=float(temperature),
+            enable_thinking=enable_thinking,
+            max_tokens=max_tokens,
+        ),
+    )

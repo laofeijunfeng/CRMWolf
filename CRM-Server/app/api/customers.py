@@ -81,8 +81,6 @@ from app.schemas.customer import (
     CustomerDetailResponse,
     CustomerIdentityResolutionResponse,
     CustomerIndustryOption,
-    CustomerIntelligenceRunDiagnosticListResponse,
-    CustomerIntelligenceRunDiagnosticResponse,
     CustomerLicensePermanentError,
     CustomerLicenseSnapshotUpdate,
     CustomerLifecycleStatusUpdate,
@@ -120,11 +118,6 @@ from app.services.command_execution_service import (
     command_execution_service,
     request_fingerprint,
 )
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeType,
-    CustomerBusinessObjectSourceType,
-    customer_business_object_intelligence_service,
-)
 from app.services.customer_derived_status import (
     CUSTOMER_DERIVED_STATUS_LABELS,
     CustomerLike,
@@ -133,11 +126,6 @@ from app.services.customer_derived_status import (
 from app.services.customer_identity_resolution_application_service import (
     customer_identity_resolution_application_service,
 )
-from app.services.customer_intelligence_event_service import JsonObject, JsonValue
-from app.services.customer_intelligence_refresh_service import (
-    CustomerIntelligenceCommittedEventRequest,
-)
-from app.services.customer_intelligence_run_service import CustomerIntelligenceRunDiagnostic
 from app.services.customer_lifecycle_post_commit_coordinator import (
     customer_lifecycle_post_commit_coordinator,
 )
@@ -350,34 +338,6 @@ def _get_editable_customer(db: Session, customer_id: str | int, team_id: int, cu
     return cast("Customer", check_customer_edit_permission(cast("str", customer_id), team_id, current_user, db))
 
 
-def _persist_customer_business_object_refresh_after_commit(
-    *,
-    business_object: object,
-    source_type: CustomerBusinessObjectSourceType,
-    actor_id: str | None,
-    change_type: CustomerBusinessObjectChangeType = "updated",
-    summary: str | None = None,
-    payload: JsonObject | None = None,
-    scope: Literal["full", "partial"] = "partial",
-) -> CustomerIntelligenceCommittedEventRequest | None:
-    """Register a committed change through the shared object registry.
-
-    CRUD endpoints only provide the changed domain object and an optional
-    business-specific delta.  Source identity, default payload, event key and
-    trigger type stay in CustomerBusinessObjectIntelligenceService.
-    """
-
-    return customer_business_object_intelligence_service.enqueue_object_change_refresh_after_commit(
-        source_type=source_type,
-        business_object=business_object,
-        change_type=change_type,
-        actor_id=actor_id,
-        summary=summary,
-        payload=payload,
-        scope=scope,
-    )
-
-
 def _get_user_basic_info(db: Session, user_id: str | None) -> dict[str, str | None] | None:
     if not user_id:
         return None
@@ -512,50 +472,6 @@ def _customer_response(db: Session, customer: Customer) -> CustomerResponse:
         **product_intent_payload(customer.product_links),
         **_derived_status_payload(db, customer),
     })
-
-
-def _customer_intelligence_run_response(
-    db: Session,
-    team_id: int,
-    diagnostic: CustomerIntelligenceRunDiagnostic,
-) -> CustomerIntelligenceRunDiagnosticResponse:
-    result_summary: dict[str, object] = dict(diagnostic.result)
-    result_summary.pop("route", None)
-    customer = customer_crud.get_by_id(db, diagnostic.customer_id, team_id)
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="客户智能任务关联客户数据异常",
-        )
-    return CustomerIntelligenceRunDiagnosticResponse(
-        id=diagnostic.id,
-        request_id=diagnostic.request_id,
-        customer_id=customer.public_id,
-        actor_id=diagnostic.actor_id,
-        trigger_type=diagnostic.trigger_type,
-        scope=diagnostic.scope,
-        status=diagnostic.status,
-        attempt_count=diagnostic.attempt_count,
-        max_attempts=diagnostic.max_attempts,
-        route_label=_customer_intelligence_route_label(diagnostic.route),
-        result=result_summary,
-        visible_trace=cast("list[dict[str, object]]", diagnostic.visible_trace),
-        trace_events=cast("list[dict[str, object]]", diagnostic.trace_events),
-        error_message=diagnostic.error_message,
-        created_time=diagnostic.created_time,
-        started_time=diagnostic.started_time,
-        finished_time=diagnostic.finished_time,
-        next_retry_at=diagnostic.next_retry_at,
-        last_duration_ms=diagnostic.last_duration_ms,
-    )
-
-
-def _customer_intelligence_route_label(route: str | None) -> str | None:
-    if route == "refresh_profile":
-        return "刷新客户档案"
-    if route == "answer_customer_question":
-        return "回答客户问题"
-    return None
 
 
 @router.get("/industries", response_model=list[CustomerIndustryOption], summary="获取客户所属行业选项", description="""
@@ -2222,21 +2138,6 @@ def add_customer_member(
         obj_in=member_in,
         created_by=str(current_user.id),
     )
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=member,
-        source_type="customer_member",
-        summary="客户访问成员已更新\uff0c刷新客户智能档案可见性",
-        change_type="created",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "member_upserted",
-            "member_id": member.id,
-            "user_id": member.user_id,
-            "access_level": member.access_level,
-            "member_role": member.member_role,
-            "is_active": bool(member.is_active),
-        },
-    )
     return _build_customer_member_response(db, member, customer.public_id, True)
 
 
@@ -2257,20 +2158,6 @@ def update_customer_member(
             detail="客户团队成员不存在"
         )
     updated = customer_member_crud.update(db, member, member_in)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated,
-        source_type="customer_member",
-        summary="客户访问成员权限已更新\uff0c刷新客户智能档案可见性",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "member_updated",
-            "member_id": updated.id,
-            "user_id": updated.user_id,
-            "access_level": updated.access_level,
-            "member_role": updated.member_role,
-            "is_active": bool(updated.is_active),
-        },
-    )
     return _build_customer_member_response(db, updated, customer.public_id, True)
 
 
@@ -2290,19 +2177,6 @@ def remove_customer_member(
             detail="客户团队成员不存在"
         )
     customer_member_crud.deactivate(db, member)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=member,
-        source_type="customer_member",
-        summary="客户访问成员已移除\uff0c刷新客户智能档案可见性",
-        change_type="deleted",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "member_deactivated",
-            "member_id": member.id,
-            "user_id": member.user_id,
-            "is_active": False,
-        },
-    )
     return MessageResponse(message="移除成功")
 
 
@@ -2348,17 +2222,6 @@ async def update_customer_lifecycle_status(
             "new_status": decision.new_status,
             "previous_version": previous_version,
             "new_version": updated_customer.version,
-        },
-    )
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_customer,
-        source_type="customer",
-        summary="客户状态已更新\uff0c刷新客户智能档案",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "status_updated",
-            "previous_status": decision.previous_status,
-            "new_status": decision.new_status,
         },
     )
     if decision.notification_event is not None:
@@ -2420,16 +2283,6 @@ async def update_customer_license_snapshot(
             "changed_fields": changed_fields,
             "actor_id": str(current_user.id),
             "team_id": team_id,
-        },
-    )
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_customer,
-        source_type="customer",
-        summary="客户授权汇总已更新\uff0c刷新客户智能档案",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "license_snapshot_updated",
-            "changed_fields": cast("list[JsonValue]", changed_fields),
         },
     )
     return _customer_response(db, updated_customer)
@@ -2527,7 +2380,6 @@ def get_customer(
         creator_info=creator_info,
         default_procurement_method_info=procurement_method_info,
         industry_info=industry_info,
-        customer_intelligence_has_inputs=False,
     ))
 
 
@@ -2577,14 +2429,6 @@ def update_customer(
                 "after": {field: _audit_value(after[field]) for field in changed_fields},
             },
         )
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=updated,
-            source_type="customer",
-            summary="客户主数据已更新\uff0c刷新客户智能档案",
-            actor_id=str(current_user.id),
-            payload={"change_type": "updated", "changed_fields": cast("list[JsonValue]", changed_fields)},
-            scope="partial",
-        )
 
     return _customer_response(db, updated)
 
@@ -2606,13 +2450,6 @@ async def update_customer_status(
     new_status = status_update.status
     previous_status = customer.status
     updated_customer = customer_crud.update_status(db, customer, new_status)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_customer,
-        source_type="customer",
-        summary="客户状态已更新\uff0c刷新客户智能档案",
-        actor_id=str(current_user.id),
-        payload={"change_type": "status_updated", "previous_status": previous_status, "new_status": new_status},
-    )
 
     if new_status == 1:
         event_type = OutboundNotificationEventType.ACCOUNT_STATUS_WON
@@ -2657,18 +2494,6 @@ async def mark_customer_as_lost(
     previous_status = customer.status
     updated_customer = customer_crud.mark_as_lost(
         db, customer, lose_data.loss_reason, str(current_user.id), current_user.name
-    )
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_customer,
-        source_type="customer",
-        summary="客户已标记输单\uff0c刷新客户智能档案",
-        actor_id=str(current_user.id),
-        payload={
-            "change_type": "lost",
-            "previous_status": previous_status,
-            "new_status": updated_customer.status,
-            "loss_reason": lose_data.loss_reason,
-        },
     )
 
     outbound_notification_job_service.queue_committed(
@@ -2723,12 +2548,6 @@ async def create_contact(
     customer = _get_editable_customer(db, customer_id, team_id, current_user)
 
     created_contact = contact_crud.create(db, contact, customer.id, team_id)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=created_contact,
-        source_type="customer_contact",
-        change_type="created",
-        actor_id=str(current_user.id),
-    )
     return _contact_response(created_contact, customer.public_id)
 
 
@@ -2770,12 +2589,6 @@ async def update_contact(
     customer = _get_editable_customer(db, contact.customer_id, team_id, current_user)
 
     updated_contact = contact_crud.update(db, contact, contact_update)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_contact,
-        source_type="customer_contact",
-        change_type="updated",
-        actor_id=str(current_user.id),
-    )
     return _contact_response(updated_contact, customer.public_id)
 
 
@@ -2798,12 +2611,6 @@ async def set_primary_contact(
     customer = _get_editable_customer(db, contact.customer_id, team_id, current_user)
 
     updated_contact = contact_crud.set_primary(db, contact, team_id)
-    _persist_customer_business_object_refresh_after_commit(
-        business_object=updated_contact,
-        source_type="customer_contact",
-        change_type="updated",
-        actor_id=str(current_user.id),
-    )
     return _contact_response(updated_contact, customer.public_id)
 
 
@@ -2824,12 +2631,6 @@ async def delete_contact(
 
     try:
         contact_crud.delete(db, contact)
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=contact,
-            source_type="customer_contact",
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
         return MessageResponse(message="删除成功")
     except ValueError as e:
         raise HTTPException(
@@ -2962,18 +2763,6 @@ async def return_customer_to_pool(
                 detail={"code": code, "message": message},
             ) from exc
 
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=updated_customer,
-            source_type="customer",
-            summary="客户已退回公海\uff0c刷新客户智能档案",
-            actor_id=str(current_user.id),
-            payload={
-                "change_type": "returned_to_pool",
-                "previous_owner_id": previous_owner,
-                "new_owner_id": None,
-                "return_reason": updated_customer.return_reason,
-            },
-        )
         _queue_customer_returned_notification(
             db,
             team_id=team_id,
@@ -3158,23 +2947,6 @@ async def return_customer_to_pool(
             },
         ) from exc
 
-    try:
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=updated_customer,
-            source_type="customer",
-            summary="客户已退回公海\uff0c刷新客户智能档案",
-            actor_id=str(current_user.id),
-            payload={
-                "change_type": "returned_to_pool",
-                "previous_owner_id": previous_owner,
-                "new_owner_id": None,
-                "return_reason": updated_customer.return_reason,
-            },
-        )
-    except Exception:
-        # The customer ownership fact is already committed. A projection
-        # enqueue failure must not turn a successful command into a 500.
-        logger.exception("客户退回公海后的智能档案刷新入队失败", extra={"operation_id": command_operation_id})
     _queue_customer_returned_notification(
         db,
         team_id=team_id,
@@ -3479,22 +3251,6 @@ def claim_customer(
             },
         ) from exc
 
-    try:
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=updated_customer,
-            source_type="customer",
-            summary="客户已被领取\uff0c刷新客户智能档案",
-            actor_id=str(current_user.id),
-            payload={
-                "change_type": "claimed",
-                "previous_owner_id": None,
-                "new_owner_id": updated_customer.owner_id,
-            },
-        )
-    except Exception:
-        # Projection refresh is an after-commit side effect and must not
-        # invalidate the committed customer claim.
-        logger.exception("客户领取后的智能档案刷新入队失败", extra={"operation_id": command_operation_id})
     return command_execution_service.to_response_payload(execution)
 
 
@@ -3584,20 +3340,6 @@ def assign_customer(
                 team_id=team_id,
                 remark=assign_data.normalized_reason(),
                 content={
-                    "previous_owner_id": previous_owner,
-                    "new_owner_id": updated_customer.owner_id,
-                    "opportunity_transfer_scope": legacy_scope,
-                    "transferred_opportunities": transferred_opportunities,
-                    "transferred_contracts": transferred_contracts,
-                },
-            )
-            _persist_customer_business_object_refresh_after_commit(
-                business_object=updated_customer,
-                source_type="customer",
-                summary="客户负责人已变更\uff0c刷新客户智能档案",
-                actor_id=str(_current_user.id),
-                payload={
-                    "change_type": "assigned",
                     "previous_owner_id": previous_owner,
                     "new_owner_id": updated_customer.owner_id,
                     "opportunity_transfer_scope": legacy_scope,
@@ -3728,7 +3470,7 @@ def assign_customer(
                 "transferred_opportunities": assignment["transferred_opportunities"],
                 "transferred_contracts": assignment["transferred_contracts"],
                 "updated_objects": assignment["updated_objects"],
-                "skipped_objects": cast("list[JsonValue]", assignment["skipped_objects"]),
+                "skipped_objects": assignment["skipped_objects"],
             },
         )
         command_execution_service.succeed(
@@ -3827,27 +3569,6 @@ def assign_customer(
             },
         ) from exc
 
-    try:
-        _persist_customer_business_object_refresh_after_commit(
-            business_object=updated_customer,
-            source_type="customer",
-            summary="客户负责人已变更\uff0c刷新客户智能档案",
-            actor_id=str(_current_user.id),
-            payload={
-                "change_type": "assigned",
-                "previous_owner_id": assignment["previous_owner_id"],
-                "new_owner_id": assignment["new_owner_id"],
-                "transfer_scope": normalized_scope.value,
-                "transferred_opportunities": assignment["transferred_opportunities"],
-                "transferred_contracts": assignment["transferred_contracts"],
-                "skipped_objects": cast("list[JsonValue]", assignment["skipped_objects"]),
-            },
-        )
-    except Exception:
-        # Ownership and related-object updates are already committed; keep the
-        # command result successful and let observability/retry handle the
-        # non-critical projection side effect.
-        logger.exception("客户移交后的智能档案刷新入队失败", extra={"operation_id": command_operation_id})
     queue_customer_transfer_notifications(
         db,
         team_id=team_id,
@@ -3864,66 +3585,4 @@ def assign_customer(
         idempotency_key=f"{team_id}:customer_transferred:{command_operation_id}",
     )
     return command_execution_service.to_response_payload(execution)
-
-
-@router.get(
-    "/intelligence/runs",
-    response_model=CustomerIntelligenceRunDiagnosticListResponse,
-    summary="查询客户智能运行诊断",
-    description="查询客户智能 LangGraph 运行审计和用户可见执行轨迹",
-)
-def list_customer_intelligence_runs(
-    customer_id: str | None = Query(None, description="客户对外ID"),
-    request_id: str | None = Query(None, min_length=1, max_length=120, description="请求ID"),
-    run_status: str | None = Query(None, alias="status", min_length=1, max_length=30, description="运行状态"),
-    limit: int = Query(20, ge=1, le=100, description="返回记录数"),
-    team_id: int = _team_dependency,
-    current_user: User = _customer_edit_all_dependency,
-    db: Session = _db_dependency,
-) -> CustomerIntelligenceRunDiagnosticListResponse:
-    del current_user
-    from app.services.customer_intelligence_run_service import customer_intelligence_run_service
-
-    customer = _get_customer_or_404(db, customer_id, team_id) if customer_id else None
-    diagnostics = customer_intelligence_run_service.list_diagnostics(
-        db,
-        team_id=team_id,
-        customer_id=customer.id if customer else None,
-        request_id=request_id,
-        status=run_status,
-        limit=limit,
-    )
-    return CustomerIntelligenceRunDiagnosticListResponse(
-        items=[_customer_intelligence_run_response(db, team_id, diagnostic) for diagnostic in diagnostics],
-        total=len(diagnostics),
-        limit=limit,
-    )
-
-
-@router.get(
-    "/intelligence/runs/{run_id}",
-    response_model=CustomerIntelligenceRunDiagnosticResponse,
-    summary="查询客户智能运行详情",
-    description="查询单次客户智能 LangGraph 运行审计和可回放执行轨迹",
-)
-def get_customer_intelligence_run(
-    run_id: int,
-    team_id: int = _team_dependency,
-    current_user: User = _customer_edit_all_dependency,
-    db: Session = _db_dependency,
-) -> CustomerIntelligenceRunDiagnosticResponse:
-    del current_user
-    from app.services.customer_intelligence_run_service import customer_intelligence_run_service
-
-    diagnostic = customer_intelligence_run_service.get_diagnostic(
-        db,
-        team_id=team_id,
-        run_id=run_id,
-    )
-    if diagnostic is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="客户智能运行记录不存在",
-        )
-    return _customer_intelligence_run_response(db, team_id, diagnostic)
 

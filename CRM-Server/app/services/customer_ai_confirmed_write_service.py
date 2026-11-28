@@ -11,12 +11,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
-from app.crud.agent import AgentIdempotencyKeyCRUD, agent_idempotency_key_crud
+from app.crud.ai_write_idempotency import AgentIdempotencyKeyCRUD, agent_idempotency_key_crud
 from app.crud.customer_activity import CustomerActivityCRUD, customer_activity_crud
-from app.models.agent import AgentIdempotencyStatus
-from app.schemas.agent import AgentIdempotencyKeyCreate, AgentIdempotencyKeyUpdate
+from app.models.ai_write_idempotency import AgentIdempotencyStatus
+from app.schemas.ai_write_idempotency import AgentIdempotencyKeyCreate, AgentIdempotencyKeyUpdate
 from app.schemas.customer_activity import CustomerActivityCreate
 from app.services.agent.temporal import agent_temporal_resolver
 from app.services.customer_activity_kinds import infer_activity_kind
@@ -25,18 +25,6 @@ from app.services.customer_activity_write_service import (
     CustomerActivityWriteResult,
     CustomerActivityWriteService,
     customer_activity_write_service,
-)
-from app.services.customer_intelligence_event_service import (
-    CustomerIntelligenceEventService,
-    customer_intelligence_event_service,
-)
-from app.services.customer_intelligence_refresh_service import (
-    CustomerIntelligenceCommittedEventRequest,
-    CustomerIntelligenceRefreshScope,
-)
-from app.services.customer_intelligence_run_service import (
-    CustomerIntelligenceRunService,
-    customer_intelligence_run_service,
 )
 from app.utils.time import business_now
 
@@ -62,14 +50,10 @@ class CustomerAIConfirmedWriteService:
         activity_write_service: CustomerActivityWriteService | None = None,
         activity_crud: CustomerActivityCRUD | None = None,
         idempotency_crud: AgentIdempotencyKeyCRUD | None = None,
-        intelligence_run_service: CustomerIntelligenceRunService | None = None,
-        intelligence_event_service: CustomerIntelligenceEventService | None = None,
     ) -> None:
         self.activity_write_service = activity_write_service or customer_activity_write_service
         self.activity_crud = activity_crud or customer_activity_crud
         self.idempotency_crud = idempotency_crud or agent_idempotency_key_crud
-        self.intelligence_run_service = intelligence_run_service or customer_intelligence_run_service
-        self.intelligence_event_service = intelligence_event_service or customer_intelligence_event_service
 
     async def create_customer_activity(
         self,
@@ -153,7 +137,6 @@ class CustomerAIConfirmedWriteService:
                 next_follow_time_source="AI_EXTRACTED" if resolved_next_follow_time else None,
             )
             def complete_idempotency(write_result: CustomerActivityWriteResult) -> None:
-                intelligence = write_result.customer_intelligence_request
                 result_json = {
                     "activity_id": write_result.activity.id,
                     "activity_revision": write_result.activity_revision,
@@ -164,15 +147,6 @@ class CustomerAIConfirmedWriteService:
                         write_result.post_commit_job.job_public_id
                         if write_result.post_commit_job is not None
                         else None
-                    ),
-                    "customer_intelligence_request_id": (
-                        intelligence.request_id if intelligence is not None else None
-                    ),
-                    "customer_intelligence_scope": (
-                        intelligence.scope if intelligence is not None else None
-                    ),
-                    "customer_intelligence_event": (
-                        intelligence.event.to_dict() if intelligence is not None else None
                     ),
                 }
                 self.idempotency_crud.update(
@@ -284,36 +258,10 @@ class CustomerAIConfirmedWriteService:
                 team_id=team_id,
             )
 
-        intelligence_request = None
-        request_id = result_json.get("customer_intelligence_request_id")
-        if isinstance(request_id, str) and request_id:
-            run = self.intelligence_run_service.get_by_request_id(
-                db,
-                team_id=team_id,
-                request_id=request_id,
-            )
-            if run is None or int(run.customer_id) != int(activity.customer_id):
-                raise ValueError("幂等回放的客户智能运行不存在或客户不匹配")
-            event_json = run.event_json if isinstance(run.event_json, dict) else {}
-            event = self.intelligence_event_service.from_dict(event_json)
-            if event is None or int(event.team_id) != int(team_id) or int(event.tenant_id) != int(team_id):
-                raise ValueError("幂等回放的客户智能事件快照无效")
-            scope = str(run.scope)
-            if scope not in {"full", "partial"}:
-                raise ValueError("幂等回放的客户智能刷新范围无效")
-            intelligence_request = CustomerIntelligenceCommittedEventRequest(
-                request_id=request_id,
-                event=event,
-                scope=cast("CustomerIntelligenceRefreshScope", scope),
-                scheduled=True,
-                kick_required=False,
-            )
-
         return CustomerActivityWriteResult(
             activity=activity,
             activity_revision=activity_revision,
             post_commit_job=post_commit_job,
-            customer_intelligence_request=intelligence_request,
         )
 
     def _build_action_key(

@@ -155,7 +155,7 @@ class DefaultCRMQueryExecutor:
             "customer_activities_api": CustomerActivitiesAPIAdapter(client),
             "deployment_infos_api": DeploymentInfosAPIAdapter(client),
             "follow_up_tasks_api": FollowUpTasksAPIAdapter(client),
-            "completed_work_api": CompletedWorkAPIAdapter(client),
+            "completed_work_api": CompletedWorkAPIAdapter(),
         }
 
     async def execute(

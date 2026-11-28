@@ -148,7 +148,6 @@ class FollowUpTaskConfirmationCleanupService:
             if confirmation_case_crud is follow_up_task_confirmation_case_crud
             else FollowUpConfirmationCaseLifecycleService(
                 case_crud=confirmation_case_crud,
-                action_repository=None,
             )
         )
 

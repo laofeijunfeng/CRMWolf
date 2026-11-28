@@ -229,7 +229,7 @@ def test_repeating_same_association_is_idempotent_and_does_not_bump_version(monk
     assert recorded == []
 
 
-def test_real_association_events_are_persisted_for_a_to_b_to_a_and_enqueue_failure_isolated(monkeypatch):
+def test_real_association_events_are_persisted_for_a_to_b_to_a():
     db = _session()
     customer = Customer(
         team_id=2,
@@ -250,15 +250,6 @@ def test_real_association_events_are_persisted_for_a_to_b_to_a_and_enqueue_failu
     opportunity = _opportunity(customer, journey_a)
     journey_a.primary_opportunity_id = opportunity.id
     db.flush()
-
-    class FailingRefresh:
-        def enqueue_committed_event_refresh(self, *args, **kwargs):
-            raise RuntimeError("refresh outbox unavailable")
-
-    monkeypatch.setattr(
-        "app.services.customer_intelligence_refresh_service.customer_intelligence_refresh_service",
-        FailingRefresh(),
-    )
 
     deal_journey_service.associate_opportunity(
         db, opportunity, deal_journey_id=journey_b.id, actor_id="9", expected_version=7

@@ -65,7 +65,6 @@
   - 单一进度锚点：实时过程块可见时，输入区上方不再重复展示旋转中的处理中条；安抚说明收口在过程块下方的反馈条内。
   - 运行态步骤标题使用语义色微光（`.text-shimmer`），`prefers-reduced-motion: reduce` 下停止动画并回退前景色；无详情步骤保持纯静态文本不进 Tab 序，有详情步骤以单步 `Collapsible`（`aria-expanded`、`unmount-on-hide="false"`）渐进披露。
   - 运行态基于服务端 `step_started_at` 在本地按 1s 刷新 `tabular-nums` 实时耗时，结束或卸载时清理定时器。
-- 持久化异步操作条（Durable Async）独立展示 `QUEUED / RUNNING / DEGRADED / SUCCEEDED / FAILED` 状态徽标，不与 Envelope 或执行过程状态混用。
 - 空态、加载、失败使用 crmwolf [DataViewStatePanel](../components/data-view-state-panel.md) 与 `FeedbackAlert`；空态可提供典型录入建议按钮，点击仅回填并聚焦输入框，不得自动发送。
 
 ## 表单与输入区

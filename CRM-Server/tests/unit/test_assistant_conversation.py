@@ -140,7 +140,7 @@ def query_model(monkeypatch):
     """Resolve the team's query model without a configured provider."""
 
     monkeypatch.setattr(
-        "app.services.agent.application.load_agent_model_configs",
+        "app.services.agent.langchain_runtime.load_agent_model_configs",
         lambda _db, *, team_id: (None, QUERY_MODEL_CONFIG),
     )
     return QUERY_MODEL_CONFIG
@@ -2333,7 +2333,7 @@ async def test_query_failure_fails_closed_without_write_copy_or_error_code(
     db, monkeypatch, query_model, authorization, load_model, respond
 ):
     if load_model is not None:
-        monkeypatch.setattr("app.services.agent.application.load_agent_model_configs", load_model)
+        monkeypatch.setattr("app.services.agent.langchain_runtime.load_agent_model_configs", load_model)
     agent = QueryAgent(respond or (lambda _request: answered("不应出现")))
     service = query_service(agent)
     initial = service.open(db, team_id=1, user_id=2)

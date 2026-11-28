@@ -19,9 +19,6 @@ from app.models.customer_activity_post_commit_job import (
     CustomerActivityPostCommitJobStatus,
 )
 from app.services.customer_activity_contracts import CustomerActivitySubmissionSource
-from app.services.customer_activity_post_commit_operation_projector import (
-    customer_activity_post_commit_operation_projector,
-)
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -118,7 +115,6 @@ class CustomerActivityPostCommitJobService:
             if existing is None:
                 raise ValueError("客户活动后提交任务不存在")
             if existing.status in CustomerActivityPostCommitJobStatus.TERMINAL:
-                self._project_bound_operation(db, existing)
                 return dict(existing.result_json or {})
             activity = customer_activity_crud.get_by_id(db, existing.activity_id, existing.team_id)
             if (
@@ -130,7 +126,6 @@ class CustomerActivityPostCommitJobService:
                     db, team_id=request.team_id, public_id=request.job_public_id,
                     result_json=result,
                 )
-                self._project_bound_operation(db, skipped or existing)
                 return result
             max_attempts = max(1, settings.CUSTOMER_ACTIVITY_POST_COMMIT_MAX_ATTEMPTS)
             if int(existing.attempt_count or 0) >= max_attempts:
@@ -147,7 +142,6 @@ class CustomerActivityPostCommitJobService:
                     now=claimed_at,
                 )
                 if finalized is not None and finalized.status in CustomerActivityPostCommitJobStatus.TERMINAL:
-                    self._project_bound_operation(db, finalized)
                     return dict(finalized.result_json or terminal_result)
                 return self._busy_result(existing.activity_id)
             job = customer_activity_post_commit_job_crud.claim_for_execution(
@@ -173,7 +167,6 @@ class CustomerActivityPostCommitJobService:
                     result_json=result,
                     skipped=True,
                 )
-                self._project_bound_operation(db, updated or job)
                 return result
             if activity.submission_source == CustomerActivitySubmissionSource.ASSISTANT_2.value:
                 result = self._skipped_result(job.activity_id, "ASSISTANT_2_SOURCE")
@@ -181,7 +174,6 @@ class CustomerActivityPostCommitJobService:
                     db, team_id=job.team_id, public_id=job.public_id,
                     lease_token=lease_token, result_json=result, skipped=True,
                 )
-                self._project_bound_operation(db, updated or job)
                 return result
             if int(activity.activity_revision or 1) != int(job.activity_revision):
                 result = self._skipped_result(job.activity_id, "SUPERSEDED_ACTIVITY_REVISION")
@@ -193,7 +185,6 @@ class CustomerActivityPostCommitJobService:
                     result_json=result,
                     skipped=True,
                 )
-                self._project_bound_operation(db, updated or job)
                 return result
             activity_id = int(job.activity_id)
             team_id = int(job.team_id)
@@ -203,7 +194,6 @@ class CustomerActivityPostCommitJobService:
             graph_thread_id = str(job.graph_thread_id)
             activity_revision = int(job.activity_revision)
             attempt_count = int(job.attempt_count or 1)
-            self._project_bound_operation(db, job)
         finally:
             db.close()
         try:
@@ -273,25 +263,9 @@ class CustomerActivityPostCommitJobService:
                     request.job_public_id,
                 )
                 return self._lease_lost_result(activity_id)
-            self._project_bound_operation(db, updated)
             return result
         finally:
             db.close()
-
-    @staticmethod
-    def _project_bound_operation(db: Session, job: CustomerActivityPostCommitJob | None) -> None:
-        if job is None:
-            return
-        try:
-            projected = customer_activity_post_commit_operation_projector.project_job(db, job)
-            if projected is not None:
-                db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception(
-                "投影客户活动后提交异步操作失败: job=%s",
-                getattr(job, "public_id", None),
-            )
 
     def kick(self, request: CustomerActivityPostCommitJobRequest) -> None:
         """Best-effort latency optimization; durable recovery remains authoritative."""
@@ -340,7 +314,6 @@ class CustomerActivityPostCommitJobService:
                     error_message=str(exc),
                 )
                 if updated is not None:
-                    self._project_bound_operation(db, updated)
                     return result
             else:
                 updated = customer_activity_post_commit_job_crud.mark_failed_if_lease_owner(
@@ -352,7 +325,6 @@ class CustomerActivityPostCommitJobService:
                     next_attempt_at=self._next_attempt_at(attempt_count),
                 )
                 if updated is not None:
-                    self._project_bound_operation(db, updated)
                     return None
             logger.warning(
                 "客户活动后提交任务失败结果因租约已变更被忽略: job=%s",

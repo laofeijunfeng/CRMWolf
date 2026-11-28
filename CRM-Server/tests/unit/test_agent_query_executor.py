@@ -549,9 +549,21 @@ async def test_executor_maps_server_owned_task_semantics_to_semantic_retrieval()
     assert "filters" not in params
 
 
+class _FakeWorkSummaryService:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._payload = payload
+        self.calls: list[dict[str, object]] = []
+
+    def list_completed_work(self, db: object, **kwargs: object) -> dict[str, object]:
+        self.calls.append(dict(kwargs))
+        return self._payload
+
+
 @pytest.mark.asyncio
-async def test_executor_passes_completed_work_cursor_through_without_offset_decoding() -> None:
-    client = FakeAPIClient(
+async def test_executor_passes_completed_work_cursor_through_without_offset_decoding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary_service = _FakeWorkSummaryService(
         {
             "items": [],
             "available_total": 0,
@@ -579,7 +591,8 @@ async def test_executor_passes_completed_work_cursor_through_without_offset_deco
             },
         }
     )
-    executor = DefaultCRMQueryExecutor(api_client=client)
+    monkeypatch.setattr("app.services.agent.query.adapters.work_summary_service", summary_service)
+    executor = DefaultCRMQueryExecutor(api_client=FakeAPIClient({}))
     spec = CRMQuerySpec(
         resource="completed_work",
         projection=["fact_id", "fact_type", "occurred_at", "customer", "title", "payload"],
@@ -598,26 +611,23 @@ async def test_executor_passes_completed_work_cursor_through_without_offset_deco
 
     result = await executor.execute(spec, _context())
 
-    assert client.calls[0] == {
-        "method": "GET",
-        "path": "/v1/agent-query/completed-work",
-        "authorization": "Bearer signed-token",
-        "params": {
-            "window": "custom",
-            "customer_id": "cus_01",
-            "start_at": "2026-08-01T00:00:00",
-            "end_at": "2026-08-22T00:00:00",
-            "cursor": "work-summary-opaque-cursor",
-            "limit": 20,
-        },
-    }
+    assert len(summary_service.calls) == 1
+    call = summary_service.calls[0]
+    assert call["window"] == "custom"
+    assert call["customer_public_id"] == "cus_01"
+    assert call["cursor"] == "work-summary-opaque-cursor"
+    assert call["limit"] == 20
+    assert call["start_at"] == "2026-08-01T00:00:00"
+    assert call["end_at"] == "2026-08-22T00:00:00"
     assert result.status == "EMPTY"
     assert result.total == 0
 
 
 @pytest.mark.asyncio
-async def test_executor_exposes_completed_work_facts_for_answer_grounding() -> None:
-    client = FakeAPIClient(
+async def test_executor_exposes_completed_work_facts_for_answer_grounding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary_service = _FakeWorkSummaryService(
         {
             "items": [
                 {
@@ -685,7 +695,8 @@ async def test_executor_exposes_completed_work_facts_for_answer_grounding() -> N
             },
         }
     )
-    executor = DefaultCRMQueryExecutor(api_client=client)
+    monkeypatch.setattr("app.services.agent.query.adapters.work_summary_service", summary_service)
+    executor = DefaultCRMQueryExecutor(api_client=FakeAPIClient({}))
 
     result = await executor.execute(
         CRMQuerySpec(
@@ -707,11 +718,13 @@ async def test_executor_exposes_completed_work_facts_for_answer_grounding() -> N
 
 
 @pytest.mark.asyncio
-async def test_executor_accepts_completed_work_fact_ids_allowed_by_http_contract() -> None:
+async def test_executor_accepts_completed_work_fact_ids_allowed_by_http_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A long server-issued fact id is data, not an invalid QuerySpec."""
 
     long_fact_id = "customer_activity:" + "x" * 180 + ":2026-09-02T23:48:36"
-    client = FakeAPIClient(
+    summary_service = _FakeWorkSummaryService(
         {
             "items": [
                 {
@@ -766,7 +779,8 @@ async def test_executor_accepts_completed_work_fact_ids_allowed_by_http_contract
             },
         }
     )
-    executor = DefaultCRMQueryExecutor(api_client=client)
+    monkeypatch.setattr("app.services.agent.query.adapters.work_summary_service", summary_service)
+    executor = DefaultCRMQueryExecutor(api_client=FakeAPIClient({}))
 
     result = await executor.execute(
         CRMQuerySpec(

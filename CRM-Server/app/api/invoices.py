@@ -68,11 +68,6 @@ from app.schemas.invoice import (
     PaymentPlanInvoiceSummary,
 )
 from app.schemas.list_export import InvoiceListExportRequest
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeRefreshInput,
-    CustomerBusinessObjectChangeType,
-    customer_business_object_intelligence_service,
-)
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 
@@ -130,58 +125,6 @@ def _invoice_title_response(
     })
 
 
-def _build_invoice_title_intelligence_change(
-    title: InvoiceTitle,
-    *,
-    change_type: Literal["created", "updated", "deleted"],
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput:
-    change = customer_business_object_intelligence_service.build_change(
-        None,
-        source_type="invoice_title",
-        business_object=title,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is None:
-        raise ValueError("开票抬头缺少客户智能刷新所需字段")
-    return change
-
-
-def _enqueue_invoice_business_object_intelligence_refresh(
-    _db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput | None,
-) -> None:
-    if change is None:
-        return
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
-def _build_invoice_application_intelligence_change(
-    application: InvoiceApplication | None,
-    *,
-    change_type: CustomerBusinessObjectChangeType,
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput:
-    change = customer_business_object_intelligence_service.build_change(
-        None,
-        source_type="invoice_application",
-        business_object=application,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is None:
-        raise ValueError("发票申请缺少客户智能刷新所需字段")
-    return change
-
-
-def _enqueue_invoice_application_intelligence_refresh(
-    db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput,
-) -> None:
-    _enqueue_invoice_business_object_intelligence_refresh(db, change)
-
-
 @router.post("", response_model=InvoiceTitleResponse, summary="添加开票抬头", description="为指定客户添加开票抬头信息")
 def create_invoice_title(
     customer_id: str = Query(..., description="客户对外ID"),
@@ -192,14 +135,6 @@ def create_invoice_title(
 ) -> InvoiceTitleResponse:
     customer = check_customer_edit_permission(customer_id, team_id, current_user, db)
     title = invoice_title_crud.create(db, customer.id, title_data, team_id)
-    _enqueue_invoice_business_object_intelligence_refresh(
-        db,
-        _build_invoice_title_intelligence_change(
-            title,
-            change_type="created",
-            actor_id=str(current_user.id),
-        ),
-    )
     return _invoice_title_response(db, title, team_id)
 
 
@@ -264,14 +199,6 @@ def update_invoice_title(
     check_customer_edit_permission(title.customer_id, team_id, current_user, db)
 
     updated_title = invoice_title_crud.update(db, title, title_data)
-    _enqueue_invoice_business_object_intelligence_refresh(
-        db,
-        _build_invoice_title_intelligence_change(
-            updated_title,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        ),
-    )
     return _invoice_title_response(db, updated_title, team_id)
 
 
@@ -301,14 +228,6 @@ def set_default_invoice_title(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="设置默认抬头失败"
         )
-    _enqueue_invoice_business_object_intelligence_refresh(
-        db,
-        _build_invoice_title_intelligence_change(
-            updated_title,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        ),
-    )
     return _invoice_title_response(db, updated_title, team_id)
 
 
@@ -327,18 +246,12 @@ def delete_invoice_title(
         )
     check_customer_edit_permission(title.customer_id, team_id, current_user, db)
 
-    change = _build_invoice_title_intelligence_change(
-        title,
-        change_type="deleted",
-        actor_id=str(current_user.id),
-    )
     success = invoice_title_crud.delete(db, title_id, team_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="删除开票抬头失败"
         )
-    _enqueue_invoice_business_object_intelligence_refresh(db, change)
     return {"message": "删除成功"}
 
 
@@ -733,14 +646,6 @@ def create_invoice_application(
             str(current_user.id),
             team_id
         )
-        _enqueue_invoice_application_intelligence_refresh(
-            db,
-            _build_invoice_application_intelligence_change(
-                application,
-                change_type="created",
-                actor_id=str(current_user.id),
-            ),
-        )
         return _populate_application_info(db, application, team_id)
     except ValueError as e:
         raise HTTPException(
@@ -1111,14 +1016,6 @@ def update_invoice_application(
 
     try:
         updated_application = invoice_application_crud.update(db, application, application_data)
-        _enqueue_invoice_application_intelligence_refresh(
-            db,
-            _build_invoice_application_intelligence_change(
-                updated_application,
-                change_type="updated",
-                actor_id=str(current_user.id),
-            ),
-        )
         return _populate_application_info(db, updated_application, team_id)
     except ValueError as e:
         raise HTTPException(
@@ -1187,16 +1084,8 @@ async def mark_invoice_issued(
             invoice_file_path=invoice_file_path,
             invoice_number=normalized_invoice_number,
         )
-        _enqueue_invoice_application_intelligence_refresh(
-            db,
-            _build_invoice_application_intelligence_change(
-                issued_application,
-                change_type="updated",
-                actor_id=str(current_user.id),
-            ),
-        )
-        # Building the refresh requires a persisted invoice and raises if the CRUD returned None.
-        issued_application = cast("InvoiceApplication", issued_application)
+        if issued_application is None:
+            raise ValueError("发票申请不存在")
         try:
             notify_request = outbound_notification_job_service.enqueue_issued(
                 db,
@@ -1287,19 +1176,13 @@ def delete_invoice_application(
     db: Session = _DB
 ) -> dict[str, str]:
     try:
-        application = check_invoice_edit_permission(application_id, team_id, current_user, db)
-        change = _build_invoice_application_intelligence_change(
-            application,
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
+        check_invoice_edit_permission(application_id, team_id, current_user, db)
         success = invoice_application_crud.delete(db, application_id, team_id)
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="发票申请不存在"
             )
-        _enqueue_invoice_application_intelligence_refresh(db, change)
         return {"message": "删除成功"}
     except ValueError as e:
         raise HTTPException(

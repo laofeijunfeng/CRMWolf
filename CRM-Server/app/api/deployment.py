@@ -25,10 +25,6 @@ from app.schemas.deployment import (
     DeploymentInfoResponse,
     DeploymentInfoUpdate,
 )
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeType,
-    customer_business_object_intelligence_service,
-)
 
 router = APIRouter(prefix="/v1/deployment-infos", tags=["部署信息管理"])
 
@@ -52,24 +48,6 @@ def _deployment_response(deployment: DeploymentInfo) -> DeploymentInfoResponse:
     })
 
 
-def _enqueue_deployment_intelligence_refresh(
-    db: Session,
-    deployment: DeploymentInfo,
-    *,
-    change_type: CustomerBusinessObjectChangeType,
-    actor_id: str | None,
-) -> None:
-    change = customer_business_object_intelligence_service.build_change(
-        db,
-        source_type="deployment_info",
-        business_object=deployment,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is not None:
-        customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
 @router.post("/", response_model=DeploymentInfoResponse, status_code=status.HTTP_201_CREATED, summary="创建部署信息")
 def create_deployment(
     deployment: DeploymentInfoCreate,
@@ -90,12 +68,6 @@ def create_deployment(
         created = create_deployment_info(db, team_id, deployment_data)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    _enqueue_deployment_intelligence_refresh(
-        db,
-        created,
-        change_type="created",
-        actor_id=str(current_user.id),
-    )
     return _deployment_response(created)
 
 
@@ -152,12 +124,6 @@ def update_deployment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="部署信息不存在"
         )
-    _enqueue_deployment_intelligence_refresh(
-        db,
-        updated,
-        change_type="updated",
-        actor_id=str(current_user.id),
-    )
     return _deployment_response(updated)
 
 
@@ -181,12 +147,6 @@ def delete_deployment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="部署信息不存在"
         )
-    _enqueue_deployment_intelligence_refresh(
-        db,
-        deployment,
-        change_type="deleted",
-        actor_id=str(current_user.id),
-    )
 
 
 @router.patch("/{deployment_id}/set-default", response_model=DeploymentInfoResponse, summary="设置默认部署")
@@ -205,10 +165,4 @@ def set_default_deployment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="部署信息不存在"
         )
-    _enqueue_deployment_intelligence_refresh(
-        db,
-        deployment,
-        change_type="updated",
-        actor_id=str(current_user.id),
-    )
     return _deployment_response(deployment)

@@ -62,10 +62,6 @@ from app.schemas.opportunity import (
 from app.services import opportunity_chart_stats
 from app.services.approval_transaction_manager import approval_transaction_manager
 from app.services.assistant.crm_effects import AssistantCRMCommand
-from app.services.customer_business_object_intelligence_service import (
-    CustomerBusinessObjectChangeRefreshInput,
-    customer_business_object_intelligence_service,
-)
 from app.services.opportunity_loss_side_effect_service import enqueue_opportunity_loss_side_effects
 from app.services.opportunity_presenter import (
     customer_public_id as _customer_public_id,
@@ -177,31 +173,6 @@ def _ensure_opportunity_approved(db: Session, opportunity: Opportunity, team_id:
 
 
 
-def _build_opportunity_intelligence_change(
-    opportunity: Opportunity,
-    *,
-    change_type: Literal["created", "updated", "deleted"],
-    actor_id: str | None,
-) -> CustomerBusinessObjectChangeRefreshInput:
-    change = customer_business_object_intelligence_service.build_change(
-        None,
-        source_type="opportunity",
-        business_object=opportunity,
-        change_type=change_type,
-        actor_id=actor_id,
-    )
-    if change is None:
-        raise ValueError("商机缺少客户智能刷新所需字段")
-    return change
-
-
-async def _trigger_opportunity_intelligence_refresh(
-    db: Session,
-    change: CustomerBusinessObjectChangeRefreshInput,
-) -> None:
-    customer_business_object_intelligence_service.enqueue_change_refresh_after_commit(change)
-
-
 
 
 async def create_opportunity(
@@ -248,14 +219,6 @@ async def create_opportunity(
         )
 
     opportunity_crud.log_created(db, entity, submitter_id, team_id)
-    await _trigger_opportunity_intelligence_refresh(
-        db,
-        _build_opportunity_intelligence_change(
-            entity,
-            change_type="created",
-            actor_id=submitter_id,
-        ),
-    )
     return OpportunityResponse(**_opportunity_response_dict(db, entity, team_id))
 
 @router.post(
@@ -964,14 +927,6 @@ async def update_opportunity(
         updated_opportunity = opportunity_crud.update(db, db_opportunity, opportunity)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    await _trigger_opportunity_intelligence_refresh(
-        db,
-        _build_opportunity_intelligence_change(
-            updated_opportunity,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        ),
-    )
     return OpportunityResponse(**_opportunity_response_dict(db, updated_opportunity, db_opportunity.team_id))
 
 
@@ -1073,14 +1028,6 @@ async def move_opportunity_stage(
         target_stage_template_id=stage_move.stage_template_id,
         operator_id=str(current_user.id),
         assistant_command=assistant_command,
-    )
-    await _trigger_opportunity_intelligence_refresh(
-        db,
-        _build_opportunity_intelligence_change(
-            updated_opportunity,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        ),
     )
     
     procurement_stage_info = None
@@ -1203,14 +1150,6 @@ async def mark_opportunity_as_won(
     _ensure_opportunity_approved(db, db_opportunity, team_id)
 
     updated_opportunity = opportunity_crud.mark_as_won(db, db_opportunity, win_data, str(current_user.id))
-    await _trigger_opportunity_intelligence_refresh(
-        db,
-        _build_opportunity_intelligence_change(
-            updated_opportunity,
-            change_type="updated",
-            actor_id=str(current_user.id),
-        ),
-    )
 
     customer = customer_crud.get_by_id(db, db_opportunity.customer_id, team_id)
     outbound_notification_job_service.queue_committed(
@@ -1264,16 +1203,7 @@ async def delete_opportunity(
     db: Session = Depends(get_db)
 ):
     try:
-        change = _build_opportunity_intelligence_change(
-            db_opportunity,
-            change_type="deleted",
-            actor_id=str(current_user.id),
-        )
         opportunity_crud.delete(db, db_opportunity.id)
-        await _trigger_opportunity_intelligence_refresh(
-            db,
-            change,
-        )
         return MessageResponse(message="删除成功")
     except ValueError as e:
         raise HTTPException(

@@ -21,11 +21,9 @@ from app.crud.sales_commitment import (
     follow_up_task_confirmation_case_crud,
     follow_up_task_crud,
 )
-from app.models.agent import AgentWorkflowActionStatus
 from app.models.sales_commitment import (
     FollowUpTaskConfirmationDeliveryPurpose,
 )
-from app.services.agent import workflow_action_ledger
 from app.services.customer_activity_ai.checkpointer import customer_activity_checkpoint_saver
 from app.services.customer_activity_revision_fence import (
     CustomerActivityRevisionFence,
@@ -170,10 +168,6 @@ class _TransitionExecutionService(Protocol):
         expected_owner_id: str | None = None,
         commit: bool = True,
     ) -> FollowUpTaskTransitionExecutionResult: ...
-
-    def kick_customer_intelligence_refresh(
-        self, result: FollowUpTaskTransitionExecutionResult
-    ) -> None: ...
 
 
 class _ConfirmationService(Protocol):
@@ -364,14 +358,7 @@ class CustomerActivityPostCommitWorkflow:
         try:
             fence = self._lock_expected_revision(db, state)
             if not fence.allowed:
-                self._record_fenced_system_action(
-                    db,
-                    state=state,
-                    action_type="project_next_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_PROJECTION,
-                    fence=fence,
-                )
-                db.commit()
+                db.rollback()
                 return {
                     "projection_result": {
                         "success": False,
@@ -393,38 +380,12 @@ class CustomerActivityPostCommitWorkflow:
                 )
             except Exception as exc:
                 logger.exception("客户活动后提交任务投影失败: activity_id=%s", state["activity_id"])
-                _record_post_commit_system_action(
-                    db,
-                    state=state,
-                    action_type="project_next_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_PROJECTION,
-                    status=AgentWorkflowActionStatus.FAILED,
-                    result={"success": False, "error": str(exc)},
-                    reason=str(exc)[:300],
-                    commit=False,
-                )
-                db.commit()
+                db.rollback()
                 return {
                     "projection_result": {"success": False, "error": str(exc)},
                     "events": [{"event": "next_step_projection_failed", "error": str(exc)[:300]}],
                 }
             projection_payload = _projection_payload(result)
-            _record_post_commit_system_action(
-                db,
-                state=state,
-                action_type="project_next_follow_up_tasks",
-                source_type=workflow_action_ledger.SOURCE_POST_COMMIT_PROJECTION,
-                status=AgentWorkflowActionStatus.EXECUTED
-                if result.projection_run_status != "FAILED"
-                else AgentWorkflowActionStatus.FAILED,
-                payload={
-                    "activity_id": state["activity_id"],
-                    "trigger_type": state["trigger_type"],
-                },
-                result=projection_payload,
-                reason=result.skip_reason or result.error_message,
-                commit=False,
-            )
             db.commit()
             return {
                 "projection_result": projection_payload,
@@ -477,15 +438,6 @@ class CustomerActivityPostCommitWorkflow:
                 )
             except TaskReconciliationUnavailableError as exc:
                 reason_code = exc.reason_code
-                _record_post_commit_system_action(
-                    db,
-                    state=state,
-                    action_type="reconcile_historical_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_RECONCILIATION,
-                    status=AgentWorkflowActionStatus.BLOCKED,
-                    result={"success": False, "reason_code": reason_code},
-                    reason=reason_code,
-                )
                 return {
                     "match_result": None,
                     "transition_plan": None,
@@ -499,15 +451,6 @@ class CustomerActivityPostCommitWorkflow:
                     ],
                 }
             except ValueError as exc:
-                _record_post_commit_system_action(
-                    db,
-                    state=state,
-                    action_type="reconcile_historical_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_RECONCILIATION,
-                    status=AgentWorkflowActionStatus.BLOCKED,
-                    result={"success": False, "error": str(exc)},
-                    reason=str(exc)[:300],
-                )
                 return {
                     "match_result": None,
                     "transition_plan": None,
@@ -517,15 +460,6 @@ class CustomerActivityPostCommitWorkflow:
                 }
             except Exception as exc:
                 logger.exception("客户活动后提交历史任务对账失败: activity_id=%s", state["activity_id"])
-                _record_post_commit_system_action(
-                    db,
-                    state=state,
-                    action_type="reconcile_historical_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_RECONCILIATION,
-                    status=AgentWorkflowActionStatus.FAILED,
-                    result={"success": False, "error": str(exc)},
-                    reason=str(exc)[:300],
-                )
                 return {
                     "match_result": None,
                     "transition_plan": None,
@@ -537,14 +471,7 @@ class CustomerActivityPostCommitWorkflow:
             plan_payload = plan.to_dict()
             fence = self._lock_expected_revision(db, state)
             if not fence.allowed:
-                self._record_fenced_system_action(
-                    db,
-                    state=state,
-                    action_type="reconcile_historical_follow_up_tasks",
-                    source_type=workflow_action_ledger.SOURCE_POST_COMMIT_RECONCILIATION,
-                    fence=fence,
-                )
-                db.commit()
+                db.rollback()
                 return {
                     "match_result": None,
                     "transition_plan": None,
@@ -554,23 +481,6 @@ class CustomerActivityPostCommitWorkflow:
                         fence=fence,
                     ),
                 }
-            _record_post_commit_system_action(
-                db,
-                state=state,
-                action_type="reconcile_historical_follow_up_tasks",
-                source_type=workflow_action_ledger.SOURCE_POST_COMMIT_RECONCILIATION,
-                status=AgentWorkflowActionStatus.EXECUTED,
-                payload={
-                    "activity_id": state["activity_id"],
-                    "include_cross_owner": False,
-                },
-                result={
-                    "match_result": match_payload,
-                    "transition_plan": plan_payload,
-                },
-                reason="TASK_RECONCILIATION_PLANNED",
-                commit=False,
-            )
             db.commit()
             return {
                 "match_result": match_payload,
@@ -607,7 +517,6 @@ class CustomerActivityPostCommitWorkflow:
                     **self._revision_fence_failure(state, node="execute_transition", fence=fence),
                 }
             result_payloads: list[dict[str, Any]] = []
-            execution_results: list[FollowUpTaskTransitionExecutionResult] = []
             for action in plan.actions:
                 task_public_id = str(action.task_public_id or "")
                 task = self._task_by_public_id(db, state["team_id"], action.task_public_id)
@@ -641,7 +550,6 @@ class CustomerActivityPostCommitWorkflow:
                         }
                     )
                     continue
-                execution_results.append(result)
                 result_payloads.append(
                     {
                         **result.to_dict(),
@@ -649,24 +557,6 @@ class CustomerActivityPostCommitWorkflow:
                     }
                 )
             db.commit()
-            kick_customer_intelligence_refresh = getattr(
-                self.execution_service,
-                "kick_customer_intelligence_refresh",
-                None,
-            )
-            if callable(kick_customer_intelligence_refresh):
-                for result in execution_results:
-                    if result.status == "EXECUTED":
-                        try:
-                            kick_customer_intelligence_refresh(result)
-                        except Exception:
-                            # The durable run was committed above. Low-latency
-                            # kicking is best effort and must not turn a
-                            # successful post-commit workflow into a failure.
-                            logger.exception(
-                                "任务状态迁移后的客户智能刷新 kick 失败: task_public_id=%s",
-                                result.task_public_id,
-                            )
             return {
                 "execution_results": result_payloads,
                 "events": [
@@ -985,31 +875,6 @@ class CustomerActivityPostCommitWorkflow:
             "events": [{"event": event, "reason": reason}],
         }
 
-    def _record_fenced_system_action(
-        self,
-        db: Session,
-        *,
-        state: CustomerActivityPostCommitState,
-        action_type: str,
-        source_type: str,
-        fence: CustomerActivityRevisionFenceResult,
-    ) -> None:
-        _record_post_commit_system_action(
-            db,
-            state=state,
-            action_type=action_type,
-            source_type=source_type,
-            status=AgentWorkflowActionStatus.BLOCKED,
-            result={
-                "success": False,
-                "skip_reason": fence.reason,
-                "expected_activity_revision": fence.expected_revision,
-                "actual_activity_revision": fence.actual_revision,
-            },
-            reason=fence.reason,
-            commit=False,
-        )
-
     def _build_post_commit_outcome(self, state: CustomerActivityPostCommitState) -> CustomerActivityPostCommitState:
         confirmation_cases = [
             case
@@ -1093,76 +958,6 @@ def _activity_payload(activity: CustomerActivity) -> dict[str, Any]:
         "next_follow_time_source": activity.next_follow_time_source,
         "occurred_at": activity.occurred_at.isoformat() if activity.occurred_at else None,
     }
-
-
-def _record_post_commit_system_action(
-    db: Session,
-    *,
-    state: CustomerActivityPostCommitState,
-    action_type: str,
-    source_type: str,
-    status: str,
-    payload: dict[str, Any] | None = None,
-    result: dict[str, Any] | None = None,
-    reason: str | None = None,
-    commit: bool = True,
-) -> None:
-    activity = state.get("activity") or {}
-    activity_id = state.get("activity_id")
-    trigger_type = str(state.get("trigger_type") or "unknown")
-    workflow_action_ledger.record_system_action(
-        db,
-        team_id=state["team_id"],
-        user_id=_actor_id_as_int(state.get("actor_id")),
-        workflow_id=_post_commit_workflow_id(activity_id, trigger_type),
-        action_id=_post_commit_action_id(action_type, activity_id, trigger_type),
-        action_type=action_type,
-        source_type=source_type,
-        status=status,
-        target_type="customer",
-        target_id=activity.get("customer_id") if isinstance(activity.get("customer_id"), int) else None,
-        dependency={
-            "depends_on": [],
-            "parallel_group": "post_commit_activity_analysis",
-            "join": "execute_transition",
-        },
-        payload=payload
-        or {
-            "activity_id": activity_id,
-            "activity_public_id": activity.get("public_id"),
-            "trigger_type": state.get("trigger_type"),
-        },
-        result=result,
-        reason=reason,
-        commit=commit,
-    )
-
-
-def _actor_id_as_int(value: object) -> int | None:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    return None
-
-
-def _post_commit_workflow_id(activity_id: object, trigger_type: str) -> str:
-    return f"wf_pc_{activity_id}_{_stable_identifier_part(trigger_type)}"[:64]
-
-
-def _post_commit_action_id(action_type: str, activity_id: object, trigger_type: str) -> str:
-    prefix_by_action = {
-        "project_next_follow_up_tasks": "proj",
-        "reconcile_historical_follow_up_tasks": "recon",
-    }
-    prefix = prefix_by_action.get(action_type, "sys")
-    trigger = _stable_identifier_part(trigger_type)
-    return f"act_pc_{prefix}_{activity_id}_{trigger}"[:64]
-
-
-def _stable_identifier_part(value: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() else "_" for ch in value.strip().lower())
-    return cleaned.strip("_") or "unknown"
 
 
 def _projection_payload(result: FollowUpTaskProjectionResult) -> dict[str, Any]:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -125,14 +124,6 @@ def api_env(monkeypatch):
     monkeypatch.setattr(
         "app.crud.operation_log.operation_log_crud.migrate_lead_logs_to_customer",
         lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        "app.services.customer_intelligence_refresh_service.customer_intelligence_refresh_service.trigger_customer_created_refresh",
-        AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(
-        "app.services.customer_intelligence_refresh_service.customer_intelligence_refresh_service.has_customer_business_data",
-        lambda *args, **kwargs: False,
     )
     monkeypatch.setattr(
         "app.services.outbound_notification_job_service.OutboundNotificationJobService.queue_committed",

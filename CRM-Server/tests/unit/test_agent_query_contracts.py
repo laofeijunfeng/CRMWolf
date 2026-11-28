@@ -1,4 +1,4 @@
-"""Contract tests for the CRM Agent root router and deterministic query seam."""
+"""Contract tests for the deterministic CRM query seam."""
 
 from __future__ import annotations
 
@@ -7,12 +7,6 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from app.services.agent.orchestrator import (
-    ContextPolicy,
-    ResultSetContext,
-    RootContextSnapshot,
-    RootDecision,
-)
 from app.services.agent.query import (
     CRMFilter,
     CRMMetric,
@@ -24,58 +18,6 @@ from app.services.agent.query import (
     QueryError,
     QueryWarning,
 )
-from app.services.agent.semantic_plan import AgentSemanticPlan
-
-
-def test_root_decision_and_context_snapshot_use_explicit_context_policy() -> None:
-    entity_ref = EntityRef(
-        ref_id="eref_01J1",
-        resource="customer",
-        public_id="cus_01J1",
-        display_name="示例科技有限公司",
-        result_set_id="rs_01JEXAMPLE",
-    )
-    query = CRMQuerySpec(
-        resource="customer",
-        projection=["public_id", "account_name", "city", "owner"],
-        filters=[CRMFilter(field="city", operator="eq", value="上海")],
-        sorts=[CRMSort(field="last_modified_time", direction="desc")],
-    )
-
-    decision = RootDecision(
-        task_relation="NEW_TASK",
-        route="QUERY",
-        risk="READ_ONLY",
-        context_policy=ContextPolicy(
-            selected_entity="IGNORE",
-            previous_query="IGNORE",
-            result_set="IGNORE",
-            active_workflow="NONE",
-        ),
-        confidence=0.98,
-        reason_code="NEW_READ_ONLY_QUERY",
-        evidence=["用户明确指定上海客户"],
-        semantic_plan=AgentSemanticPlan(
-            speech_act="ASK_FACT",
-            business_object="CUSTOMER",
-            operation="READ",
-            confidence=0.98,
-        ),
-    )
-    context = RootContextSnapshot(
-        previous_query=query,
-        result_set=ResultSetContext(
-            result_set_id="rs_01JEXAMPLE",
-            ordered_entity_refs=[entity_ref],
-        ),
-    )
-
-    assert decision.route == "QUERY"
-    assert decision.context_policy.selected_entity == "IGNORE"
-    assert context.previous_query == query
-    assert context.result_set is not None
-    assert context.result_set.ordered_entity_refs == [entity_ref]
-
 
 def test_query_contract_rejects_unknown_fields_and_invalid_limits() -> None:
     with pytest.raises(ValidationError):
@@ -85,24 +27,6 @@ def test_query_contract_rejects_unknown_fields_and_invalid_limits() -> None:
                 "projection": ["public_id"],
                 "page_size": 101,
                 "raw_sql": "select * from customers",
-            }
-        )
-
-    with pytest.raises(ValidationError):
-        RootDecision.model_validate(
-            {
-                "task_relation": "NEW_TASK",
-                "route": "QUERY",
-                "risk": "READ_ONLY",
-                "context_policy": {
-                    "selected_entity": "IGNORE",
-                    "previous_query": "IGNORE",
-                    "result_set": "IGNORE",
-                    "active_workflow": "NONE",
-                },
-                "confidence": 1.1,
-                "reason_code": "NEW_READ_ONLY_QUERY",
-                "evidence": [],
             }
         )
 
@@ -181,20 +105,3 @@ def test_query_contracts_do_not_coerce_transport_scalars() -> None:
             }
         )
 
-    with pytest.raises(ValidationError):
-        RootDecision.model_validate(
-            {
-                "task_relation": "NEW_TASK",
-                "route": "QUERY",
-                "risk": "READ_ONLY",
-                "context_policy": {
-                    "selected_entity": "IGNORE",
-                    "previous_query": "IGNORE",
-                    "result_set": "IGNORE",
-                    "active_workflow": "NONE",
-                },
-                "confidence": "0.98",
-                "reason_code": "NEW_READ_ONLY_QUERY",
-                "evidence": [],
-            }
-        )

@@ -26,10 +26,6 @@ from app.crud.customer_activity_post_commit_job import (
     CustomerActivityPostCommitJobCRUD,
     customer_activity_post_commit_job_crud,
 )
-from app.crud.customer_opportunity_suggestion_job import (
-    CustomerOpportunitySuggestionJobCRUD,
-    customer_opportunity_suggestion_job_crud,
-)
 from app.services.assistant_follow_up_projection_job_service import (
     AssistantFollowUpProjectionJobRequest,
     AssistantFollowUpProjectionJobService,
@@ -50,20 +46,6 @@ from app.services.customer_activity_post_commit_job_service import (
     CustomerActivityPostCommitJobRequest,
     CustomerActivityPostCommitJobService,
     customer_activity_post_commit_job_service,
-)
-from app.services.customer_intelligence_event_service import (
-    CustomerIntelligenceEventService,
-    customer_intelligence_event_service,
-)
-from app.services.customer_intelligence_refresh_service import (
-    CustomerIntelligenceCommittedEventRequest,
-    CustomerIntelligenceRefreshService,
-    customer_intelligence_refresh_service,
-)
-from app.services.customer_opportunity_suggestion_job_service import (
-    CustomerOpportunitySuggestionJobRequest,
-    CustomerOpportunitySuggestionJobService,
-    customer_opportunity_suggestion_job_service,
 )
 from app.services.follow_up_task_confirmation_cleanup_service import (
     FollowUpTaskConfirmationCancelReason,
@@ -104,16 +86,13 @@ class CustomerActivityWriteResult:
     activity: CustomerActivity
     activity_revision: int
     post_commit_job: CustomerActivityPostCommitJobRequest | None
-    customer_intelligence_request: CustomerIntelligenceCommittedEventRequest | None
     ai_job: CustomerActivityAIJobRequest | None = None
-    opportunity_suggestion_job: CustomerOpportunitySuggestionJobRequest | None = None
     follow_up_projection_job: AssistantFollowUpProjectionJobRequest | None = None
 
 
 @dataclass(frozen=True)
 class CustomerActivityDeleteResult:
     activity_id: int
-    customer_intelligence_request: CustomerIntelligenceCommittedEventRequest | None
 
 
 class CustomerActivityDurableWorkPolicy(StrEnum):
@@ -164,32 +143,20 @@ class CustomerActivityWriteService:
         activity_crud: CustomerActivityCRUD | None = None,
         ai_job_crud: CustomerActivityAIJobCRUD | None = None,
         post_commit_job_crud: CustomerActivityPostCommitJobCRUD | None = None,
-        opportunity_suggestion_job_crud: CustomerOpportunitySuggestionJobCRUD | None = None,
         follow_up_projection_job_crud: AssistantFollowUpProjectionJobCRUD | None = None,
-        opportunity_suggestion_job_service: CustomerOpportunitySuggestionJobService | None = None,
         ai_job_service: CustomerActivityAIJobService | None = None,
         post_commit_job_service: CustomerActivityPostCommitJobService | None = None,
-        intelligence_event_service: CustomerIntelligenceEventService | None = None,
-        intelligence_refresh_service: CustomerIntelligenceRefreshService | None = None,
         confirmation_cleanup_service: FollowUpTaskConfirmationCleanupService | None = None,
         follow_up_projection_job_service: AssistantFollowUpProjectionJobService | None = None,
     ) -> None:
         self.activity_crud = activity_crud or customer_activity_crud
         self.ai_job_crud = ai_job_crud or customer_activity_ai_job_crud
         self.post_commit_job_crud = post_commit_job_crud or customer_activity_post_commit_job_crud
-        self.opportunity_suggestion_job_crud = (
-            opportunity_suggestion_job_crud or customer_opportunity_suggestion_job_crud
-        )
         self.follow_up_projection_job_crud = (
             follow_up_projection_job_crud or assistant_follow_up_projection_job_crud
         )
-        self.opportunity_suggestion_job_service = (
-            opportunity_suggestion_job_service or customer_opportunity_suggestion_job_service
-        )
         self.ai_job_service = ai_job_service or customer_activity_ai_job_service
         self.post_commit_job_service = post_commit_job_service or customer_activity_post_commit_job_service
-        self.intelligence_event_service = intelligence_event_service or customer_intelligence_event_service
-        self.intelligence_refresh_service = intelligence_refresh_service or customer_intelligence_refresh_service
         self.confirmation_cleanup_service = confirmation_cleanup_service or follow_up_task_confirmation_cleanup_service
         self.follow_up_projection_job_service = (
             follow_up_projection_job_service or assistant_follow_up_projection_job_service
@@ -242,7 +209,6 @@ class CustomerActivityWriteService:
                     activity=existing,
                     activity_revision=int(existing.activity_revision or 1),
                     post_commit_job=None,
-                    customer_intelligence_request=None,
                     ai_job=CustomerActivityAIJobRequest(
                         job_public_id=ai_job.public_id,
                         team_id=team_id,
@@ -279,7 +245,6 @@ class CustomerActivityWriteService:
                 activity=activity,
                 activity_revision=int(activity.activity_revision or 1),
                 post_commit_job=None,
-                customer_intelligence_request=None,
                 ai_job=ai_job,
             )
             if before_commit is not None:
@@ -337,10 +302,8 @@ class CustomerActivityWriteService:
             db,
             mutate=mutate,
             post_commit_trigger_type=post_commit_trigger_type,
-            intelligence_trigger_type="customer_activity_created",
             actor_id=actor_id,
             durable_work_policy=CustomerActivityDurableWorkPolicy.ALWAYS,
-            enqueue_opportunity_suggestion=True,
             before_commit=before_commit,
         )
 
@@ -388,7 +351,6 @@ class CustomerActivityWriteService:
                 activity=existing,
                 activity_revision=int(existing.activity_revision or 1),
                 post_commit_job=None,
-                customer_intelligence_request=None,
                 follow_up_projection_job=request,
             )
         else:
@@ -413,7 +375,6 @@ class CustomerActivityWriteService:
                 activity=activity,
                 activity_revision=int(activity.activity_revision or 1),
                 post_commit_job=None,
-                customer_intelligence_request=None,
                 follow_up_projection_job=request,
             )
         if before_commit is not None:
@@ -483,7 +444,6 @@ class CustomerActivityWriteService:
             db,
             mutate=mutate,
             post_commit_trigger_type=post_commit_trigger_type,
-            intelligence_trigger_type="customer_activity_ai_finalized",
             actor_id=actor_id,
             durable_work_policy=CustomerActivityDurableWorkPolicy.ALWAYS,
             previous_revision=expected_activity_revision,
@@ -532,7 +492,6 @@ class CustomerActivityWriteService:
                         activity=current,
                         activity_revision=int(current.activity_revision or 1),
                         post_commit_job=None,
-                        customer_intelligence_request=None,
                     )
                 raise ValueError("当前客户活动已完成整理，无需重新整理")
 
@@ -556,7 +515,6 @@ class CustomerActivityWriteService:
                 activity=current,
                 activity_revision=int(current.activity_revision or 1),
                 post_commit_job=None,
-                customer_intelligence_request=None,
                 ai_job=ai_job,
             )
         except Exception:
@@ -647,11 +605,6 @@ class CustomerActivityWriteService:
                     team_id=int(activity.team_id),
                     commit=False,
                 )
-            intelligence_request = (
-                None if is_assistant2 else self._enqueue_customer_intelligence(
-                    db, activity=activity, trigger_type="customer_activity_deleted"
-                )
-            )
             # Preserve durable task evidence and close every still-runnable
             # activity-owned job before hard-deleting the source row. This is
             # deliberately in the same transaction as the tombstone/delete.
@@ -663,13 +616,6 @@ class CustomerActivityWriteService:
                 commit=False,
             )
             self.post_commit_job_crud.mark_unfinished_skipped_for_activity(
-                db,
-                team_id=int(activity.team_id),
-                activity_id=activity_id,
-                reason="SOURCE_ACTIVITY_DELETED",
-                commit=False,
-            )
-            self.opportunity_suggestion_job_crud.mark_unfinished_skipped_for_activity(
                 db,
                 team_id=int(activity.team_id),
                 activity_id=activity_id,
@@ -692,31 +638,22 @@ class CustomerActivityWriteService:
             db.commit()
             return CustomerActivityDeleteResult(
                 activity_id=activity_id,
-                customer_intelligence_request=intelligence_request,
             )
         except Exception:
             db.rollback()
             raise
 
     def kick_delete(self, result: CustomerActivityDeleteResult) -> None:
-        """Kick intelligence work only after the delete transaction commits."""
-
-        if result.customer_intelligence_request is not None:
-            self.intelligence_refresh_service.kick_committed_event_refresh(
-                result.customer_intelligence_request
-            )
+        """No-op hook retained for delete endpoint compatibility."""
+        del result
 
     def kick(self, result: CustomerActivityWriteResult, *, include_post_commit: bool = True) -> None:
         """Kick already-committed work without making process liveness a correctness dependency."""
 
         if result.ai_job is not None:
             self.ai_job_service.kick(result.ai_job)
-        if result.opportunity_suggestion_job is not None:
-            self.opportunity_suggestion_job_service.kick(result.opportunity_suggestion_job)
         if include_post_commit and result.post_commit_job is not None:
             self.post_commit_job_service.kick(result.post_commit_job)
-        if result.customer_intelligence_request is not None:
-            self.intelligence_refresh_service.kick_committed_event_refresh(result.customer_intelligence_request)
         if result.follow_up_projection_job is not None:
             self.follow_up_projection_job_service.kick(result.follow_up_projection_job)
 
@@ -726,12 +663,10 @@ class CustomerActivityWriteService:
         *,
         mutate: Callable[[], CustomerActivity],
         post_commit_trigger_type: str,
-        intelligence_trigger_type: str,
         actor_id: str | None,
         durable_work_policy: CustomerActivityDurableWorkPolicy,
         previous_revision: int | None = None,
         enqueue_post_commit: bool = True,
-        enqueue_opportunity_suggestion: bool = False,
         before_commit: CustomerActivityBeforeCommit | None = None,
     ) -> CustomerActivityWriteResult:
         try:
@@ -752,8 +687,6 @@ class CustomerActivityWriteService:
                 or activity_revision != previous_revision
             )
             post_commit_job = None
-            intelligence_request = None
-            opportunity_suggestion_job = None
             if should_enqueue:
                 if enqueue_post_commit:
                     post_commit_job = self.post_commit_job_service.enqueue_in_transaction(
@@ -762,23 +695,10 @@ class CustomerActivityWriteService:
                         trigger_type=post_commit_trigger_type,
                         actor_id=actor_id,
                     )
-                intelligence_request = self._enqueue_customer_intelligence(
-                    db,
-                    activity=activity,
-                    trigger_type=intelligence_trigger_type,
-                )
-            if (
-                enqueue_opportunity_suggestion
-                and str(getattr(activity, "submission_source", ""))
-                == CustomerActivitySubmissionSource.AGENT.value
-            ):
-                opportunity_suggestion_job = self._enqueue_opportunity_suggestion_safely(db, activity)
             result = CustomerActivityWriteResult(
                 activity=activity,
                 activity_revision=activity_revision,
                 post_commit_job=post_commit_job,
-                customer_intelligence_request=intelligence_request,
-                opportunity_suggestion_job=opportunity_suggestion_job,
             )
             if before_commit is not None:
                 before_commit(result)
@@ -789,70 +709,6 @@ class CustomerActivityWriteService:
             db.rollback()
             raise
 
-    def _enqueue_opportunity_suggestion_safely(
-        self,
-        db: Session,
-        activity: CustomerActivity,
-    ) -> CustomerOpportunitySuggestionJobRequest | None:
-        """Register Agent-only suggestion work without making it activity-critical."""
-
-        try:
-            with db.begin_nested():
-                return self.opportunity_suggestion_job_service.enqueue_in_transaction(
-                    db, activity=activity
-                )
-        except Exception:
-            # Activity, PostCommitJob and intelligence commitment must survive a
-            # suggestion-outbox outage. A later reconciliation can enqueue the
-            # missing Agent revision from the committed activity.
-            logger.exception(
-                "客户活动商机建议任务入队失败,不回滚活动: activity_id=%s team_id=%s",
-                getattr(activity, "id", None),
-                getattr(activity, "team_id", None),
-            )
-            return None
-
-    def _enqueue_customer_intelligence(
-        self,
-        db: Session,
-        *,
-        activity: CustomerActivity,
-        trigger_type: str,
-    ) -> CustomerIntelligenceCommittedEventRequest | None:
-        event = self.intelligence_event_service.from_customer_activity(
-            activity,
-            trigger_type=trigger_type,
-        )
-        if event is None:
-            return None
-        try:
-            # Customer intelligence is an asynchronous read model. Keep its
-            # durable enqueue inside a savepoint so a missing/temporarily
-            # unavailable intelligence table cannot roll back the activity
-            # write or its task/commitment projection. Reconciliation repairs
-            # the missed enqueue from the committed business state.
-            with db.begin_nested():
-                return self.intelligence_refresh_service.enqueue_committed_event_refresh(
-                    db,
-                    event=event,
-                    scope="partial",
-                )
-        except Exception as exc:
-            schedule_error = f"{type(exc).__name__}: {exc}"
-            logger.exception(
-                "客户活动客户智能事件入队失败,将由对账机制补偿: activity_id=%s team_id=%s customer_id=%s",
-                getattr(activity, "id", None),
-                getattr(activity, "team_id", None),
-                getattr(activity, "customer_id", None),
-            )
-            return CustomerIntelligenceCommittedEventRequest(
-                request_id=f"business-event-{event.trigger_type}-{event.event_key[:16]}",
-                event=event,
-                scope="partial",
-                scheduled=False,
-                kick_required=False,
-                schedule_error=schedule_error,
-            )
 
 
 customer_activity_write_service = CustomerActivityWriteService()

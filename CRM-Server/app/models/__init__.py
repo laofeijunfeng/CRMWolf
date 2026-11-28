@@ -1,29 +1,9 @@
 from app.models.acquisition_source import AcquisitionSource
-from app.models.agent import (
+from app.models.ai_config import AIConfig
+from app.models.ai_write_idempotency import (
     AgentIdempotencyKey,
     AgentIdempotencyStatus,
-    AgentMemoryEntry,
-    AgentMessage,
-    AgentMessageRole,
-    AgentSession,
-    AgentSessionStatus,
-    AgentToolCall,
-    AgentToolCallStatus,
 )
-from app.models.agent_async_operation import (
-    AgentAsyncOperation,
-    AgentAsyncOperationEvent,
-    AgentAsyncOperationStatus,
-)
-from app.models.agent_persistence import (
-    AgentQueryResultSet,
-    AgentUIAction,
-    AgentUIActionConsumptionMode,
-    AgentUIActionStatus,
-)
-from app.models.agent_turn_execution import AgentTurnExecution as AgentTurnExecution
-from app.models.agent_turn_execution import AgentTurnExecutionStatus as AgentTurnExecutionStatus
-from app.models.ai_config import AIConfig
 from app.models.approval import Approval, ApprovalFlow, ApprovalNode, ApprovalRecord
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus, AssistantWaitingType
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
@@ -41,7 +21,6 @@ from app.models.contract_change import ContractChangeRequest
 from app.models.conversation_log import ConversationLog
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
-from app.models.customer_activity_agent_origin import CustomerActivityAgentOrigin
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_cutover_run import CustomerActivityCutoverRun
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
@@ -64,9 +43,7 @@ from app.models.customer_identity_term import (
     CustomerIdentityTermStatus,
     CustomerIdentityTermType,
 )
-from app.models.customer_intelligence_run import CustomerIntelligenceRun, CustomerIntelligenceRunStatus
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
-from app.models.customer_opportunity_suggestion_job import CustomerOpportunitySuggestionJob
 from app.models.customer_profile_projection import (
     CustomerProfileCurrent,
     CustomerProfileProjectionVersion,
@@ -87,13 +64,7 @@ from app.models.deal_journey import (
 )
 from app.models.deployment import DeploymentInfo
 from app.models.email_verification_code import EmailVerificationCode, VerificationPurpose
-from app.models.im_bot import (
-    AgentChannelSession,
-    IMBotProvider,
-    IMBotStatus,
-    IMInboundEvent,
-    IMInboundEventStatus,
-)
+from app.models.im_bot import IMBotProvider
 from app.models.invoice import (
     InvoiceApplication,
     InvoiceApplicationStatus,
@@ -172,23 +143,8 @@ __all__ = [
     "VALID_TRANSITIONS",
     "AIConfig",
     "AcquisitionSource",
-    "AgentAsyncOperation",
-    "AgentAsyncOperationEvent",
-    "AgentAsyncOperationStatus",
-    "AgentChannelSession",
     "AgentIdempotencyKey",
     "AgentIdempotencyStatus",
-    "AgentMemoryEntry",
-    "AgentMessage",
-    "AgentMessageRole",
-    "AgentQueryResultSet",
-    "AgentSession",
-    "AgentSessionStatus",
-    "AgentToolCall",
-    "AgentToolCallStatus",
-    "AgentUIAction",
-    "AgentUIActionConsumptionMode",
-    "AgentUIActionStatus",
     "Approval",
     "ApprovalFlow",
     "ApprovalNode",
@@ -215,7 +171,6 @@ __all__ = [
     "Customer",
     "CustomerActivity",
     "CustomerActivityAIJob",
-    "CustomerActivityAgentOrigin",
     "CustomerActivityCutoverRun",
     "CustomerActivityDeletionTombstone",
     "CustomerActivityPostCommitJob",
@@ -233,11 +188,8 @@ __all__ = [
     "CustomerIdentityTermSource",
     "CustomerIdentityTermStatus",
     "CustomerIdentityTermType",
-    "CustomerIntelligenceRun",
-    "CustomerIntelligenceRunStatus",
     "CustomerLegacySourceProgress",
     "CustomerMember",
-    "CustomerOpportunitySuggestionJob",
     "CustomerProduct",
     "CustomerProfileCurrent",
     "CustomerProfileProjectionVersion",
@@ -277,9 +229,6 @@ __all__ = [
     "FollowUpTaskStatus",
     "FollowUpTaskTransitionPolicyDecisionLog",
     "IMBotProvider",
-    "IMBotStatus",
-    "IMInboundEvent",
-    "IMInboundEventStatus",
     "InvoiceApplication",
     "InvoiceApplicationStatus",
     "InvoiceRedOffset",

@@ -19,12 +19,12 @@ from app.crud.sales_commitment import (
     follow_up_task_event_crud,
     follow_up_task_projection_run_crud,
 )
+from app.models.assistant_follow_up_projection_job import AssistantFollowUpProjectionJob
 from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.customer_activity_post_commit_job import CustomerActivityPostCommitJob
-from app.models.customer_opportunity_suggestion_job import CustomerOpportunitySuggestionJob
 from app.models.customer_vector_document import CustomerVectorDocument
 from app.models.sales_commitment import (
     FollowUpTask,
@@ -70,7 +70,7 @@ def db_session():
             CustomerActivity.__table__,
             CustomerActivityAIJob.__table__,
             CustomerActivityPostCommitJob.__table__,
-            CustomerOpportunitySuggestionJob.__table__,
+            AssistantFollowUpProjectionJob.__table__,
             CustomerActivityDeletionTombstone.__table__,
             CustomerVectorDocument.__table__,
             SalesCommitment.__table__,
@@ -142,11 +142,6 @@ def client(db_session, monkeypatch):
         customer_activities.customer_activity_write_service,
         "kick",
         _kick_post_commit_workflow,
-    )
-    monkeypatch.setattr(
-        customer_activities.customer_activity_write_service.intelligence_refresh_service,
-        "enqueue_committed_event_refresh",
-        lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
         "app.crud.customer_activity._upsert_customer_activity_evidence",
@@ -377,48 +372,3 @@ def test_submit_and_complete_tracking_rolls_back_activity_when_task_cannot_be_co
     db_session.refresh(task)
     assert task.status == FollowUpTaskStatus.OPEN
 
-
-def test_activity_projection_emits_sales_commitment_created_event(monkeypatch, client, db_session):
-    from app.services.customer_intelligence_event_service import customer_intelligence_event_service
-    from app.services.customer_intelligence_refresh_service import customer_intelligence_refresh_service
-
-    emitted = []
-
-    def _build_event(**kwargs):
-        emitted.append(kwargs)
-        return object()
-
-    monkeypatch.setattr(customer_intelligence_event_service, "sales_commitment_changed", _build_event)
-    monkeypatch.setattr(
-        customer_intelligence_refresh_service,
-        "enqueue_committed_event_refresh",
-        lambda *args, **kwargs: None,
-    )
-
-    response = client.post(
-        "/api/v1/customer-activities/cus_11111111111111111111111111111111",
-        json={
-            "activity_kind": "OTHER_FOLLOW_UP",
-            "source_content": "客户要求周五发试用账号。",
-            "next_action": "周五发送试用账号",
-            "next_follow_time": "2026-08-07T15:00:00",
-            "next_follow_time_source": "USER",
-            "occurred_at": "2026-08-06T10:00:00",
-        },
-    )
-
-    assert response.status_code == 201
-    activity_id = response.json()["id"]
-    follow_up_task_projection_service.run_activity_projection(
-        db_session,
-        activity_id=activity_id,
-        team_id=1,
-        trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_STRUCTURED_COMPLETED,
-        actor_id="1",
-    )
-    assert len(emitted) == 1
-    assert emitted[0]["trigger_type"] == "sales_commitment_created"
-    assert emitted[0]["customer_id"] == 1
-    assert emitted[0]["payload"]["current"]["status"] == "OPEN"
-    assert emitted[0]["payload"]["previous"] is None
-    assert db_session.query(SalesCommitment).count() == 1

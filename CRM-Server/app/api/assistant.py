@@ -20,8 +20,6 @@ from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_turn import AssistantTurn
 from app.models.team import UserTeam
 from app.schemas.assistant import (
-    AssistantAsyncOperationResponse,
-    AssistantAsyncOperationStatusLiteral,
     AssistantTaskReconcileResponse,
     AssistantTaskView,
     AssistantTurnEventView,
@@ -583,83 +581,6 @@ def stop_task_turn(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="轮次不存在") from exc
     db.refresh(task)
     return StopTurnResponse(stopped=stopped, reason=reason, task=task_view(task, db))
-
-
-_ASYNC_OPERATION_STATUS_MAP: dict[str, AssistantAsyncOperationStatusLiteral] = {
-    "QUEUED": "QUEUED",
-    "RETRY_SCHEDULED": "QUEUED",
-    "RUNNING": "RUNNING",
-    "WAITING_USER": "RUNNING",
-    "DEGRADED": "DEGRADED",
-    "SUCCEEDED": "SUCCEEDED",
-    "FAILED": "FAILED",
-    "CANCELLED": "FAILED",
-}
-
-
-def _normalize_async_operation_status(raw_status: str) -> AssistantAsyncOperationStatusLiteral:
-    return _ASYNC_OPERATION_STATUS_MAP.get(raw_status, "QUEUED")
-
-
-@router.get("/operations", response_model=list[AssistantAsyncOperationResponse])
-def list_assistant_operations(
-    limit: int = Query(default=10, ge=1, le=50),
-    team_id: int = Depends(get_current_user_team),
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-) -> list[AssistantAsyncOperationResponse]:
-    """List this user's durable async operations with read-repair, strictly scoped to team + user."""
-    from app.api.agent import (
-        _read_repair_customer_activity_post_commit_operations,
-        _read_repair_customer_intelligence_operations,
-        _read_repair_customer_opportunity_suggestion_operations,
-    )
-    from app.models.agent_async_operation import AgentAsyncOperation
-    from app.services.agent.async_operation_service import (
-        AgentAsyncOperationProjection,
-        agent_async_operation_service,
-    )
-
-    user_id = int(current_user.id)
-
-    def _query_projections() -> list[AgentAsyncOperationProjection]:
-        rows = (
-            db.query(AgentAsyncOperation)
-            .filter(
-                AgentAsyncOperation.team_id == team_id,
-                AgentAsyncOperation.user_id == user_id,
-            )
-            .order_by(AgentAsyncOperation.updated_time.desc(), AgentAsyncOperation.id.desc())
-            .limit(limit)
-            .all()
-        )
-        return [agent_async_operation_service._projection(row) for row in rows]
-
-    operations = _query_projections()
-    repaired = _read_repair_customer_intelligence_operations(db, operations)
-    if _read_repair_customer_activity_post_commit_operations(db, operations):
-        repaired = True
-    if _read_repair_customer_opportunity_suggestion_operations(db, operations):
-        repaired = True
-    if repaired:
-        operations = _query_projections()
-    return [
-        AssistantAsyncOperationResponse(
-            public_id=op.public_id,
-            operation_type=op.operation_type,
-            resource_type=op.resource_type,
-            resource_public_id=op.resource_public_id,
-            status=_normalize_async_operation_status(op.status),
-            summary=op.summary,
-            current_step=op.current_step,
-            error_message=op.error_message,
-            started_time=op.started_time,
-            finished_time=op.finished_time,
-            updated_time=op.updated_time,
-            created_time=op.created_time,
-        )
-        for op in operations
-    ]
 
 
 @router.post("/tasks/{public_id}/submit")

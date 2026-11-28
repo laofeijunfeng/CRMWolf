@@ -59,11 +59,6 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions", lambda *args: permissions,
     )
-    monkeypatch.setattr(
-        "app.services.customer_business_object_intelligence_service."
-        "customer_business_object_intelligence_service.enqueue_object_change_refresh_after_commit",
-        lambda **kwargs: None,
-    )
     monkeypatch.setattr("app.api.assistant._coordinator", AssistantCoordinator(NoChooser()))
     monkeypatch.setattr(turns.DurableProgressReporter, "_record", lambda self, payload: None)
     monkeypatch.setattr(turns, "schedule_turn", lambda *args, **kwargs: None)
