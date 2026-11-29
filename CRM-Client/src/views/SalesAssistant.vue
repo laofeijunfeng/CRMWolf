@@ -37,7 +37,7 @@ onUnmounted(clearHeader)
 .sales-assistant-page {
   display: flex;
   flex-direction: column;
-  height: min(100vh, 100dvh);
+  height: 100%;
   flex: 1;
   min-height: 0;
   padding: var(--page-padding) var(--page-padding) calc(var(--page-padding) + var(--safe-bottom));

@@ -2665,10 +2665,10 @@ void loadConversation()
 </script>
 
 <template>
-  <div class="mx-auto flex h-full min-h-0 w-full min-w-0 max-w-[var(--assistant-column)] flex-col overflow-x-hidden">
+  <div class="mx-auto flex h-full min-h-0 w-full min-w-0 max-w-[var(--assistant-column)] flex-col overflow-hidden">
     <FeedbackAlert
       v-if="historyErrorFeedback"
-      class="mb-space-2"
+      class="mb-space-2 shrink-0"
       density="compact"
       :error="historyErrorFeedback"
     >
@@ -2680,7 +2680,7 @@ void loadConversation()
     <DataViewStatePanel v-if="loadingConversation" class="flex-1" state="loading" loading-type="list" :loading-rows="3" />
 
     <div v-else class="relative flex min-h-0 flex-1 flex-col">
-      <div ref="scrollId" class="min-h-0 flex-1 overflow-y-auto pr-space-1" @scroll="onScroll">
+      <div ref="scrollId" class="relative min-h-0 flex-1 overflow-y-auto pr-space-1" @scroll="onScroll">
       <div class="flex flex-col py-space-2">
         <Button v-if="olderCursor !== null" variant="ghost" size="sm" class="self-start" :disabled="submitting" @click="loadOlder">查看更早对话</Button>
         <DataViewStatePanel
@@ -2836,7 +2836,7 @@ void loadConversation()
       </Button>
     </div>
 
-    <section v-if="showProcessCard && liveProcess" class="mt-space-4 grid gap-space-2" aria-label="执行过程">
+    <section v-if="showProcessCard && liveProcess" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="执行过程">
       <AgentUIProcessBlock
         :block="liveProcess"
         :running="processingInFlight"
@@ -2857,7 +2857,7 @@ void loadConversation()
 
     <div
       v-if="canStopGeneration"
-      class="mt-space-3 flex flex-wrap items-center justify-between gap-space-2 rounded-lg border border-border bg-card px-space-3 py-space-2"
+      class="mt-space-3 flex shrink-0 flex-wrap items-center justify-between gap-space-2 rounded-lg border border-border bg-card px-space-3 py-space-2"
       role="status"
       aria-live="polite"
       data-assistant-streaming-bar
@@ -2892,7 +2892,7 @@ void loadConversation()
 
     <AgentUIBanner
       v-if="stopWriteInProgressNotice !== ''"
-      class="mt-space-3"
+      class="mt-space-3 shrink-0"
       tone="warning"
       :icon="Info"
       :title="stopWriteInProgressNotice"
@@ -2902,7 +2902,7 @@ void loadConversation()
 
     <AgentUIBanner
       v-if="stoppedGeneration !== null"
-      class="mt-space-3"
+      class="mt-space-3 shrink-0"
       tone="neutral"
       :icon="Info"
       title="已停止本次生成"
@@ -2926,7 +2926,7 @@ void loadConversation()
       </template>
     </AgentUIBanner>
 
-    <nav v-if="visiblePendingDrafts.length > 0" class="mt-space-4 flex flex-wrap items-center gap-space-2" aria-label="待补充" data-assistant-pending-drafts>
+    <nav v-if="visiblePendingDrafts.length > 0" class="mt-space-4 flex shrink-0 flex-wrap items-center gap-space-2" aria-label="待补充" data-assistant-pending-drafts>
       <span class="text-caption text-muted-foreground">待补充</span>
       <Button
         v-for="draft in visiblePendingDrafts"
@@ -2944,7 +2944,7 @@ void loadConversation()
 
     <AgentUIBanner
       v-if="reconciliationRequired && reconcilePhase === 'checking'"
-      class="mt-space-4"
+      class="mt-space-4 shrink-0"
       tone="info"
       :icon="Info"
       :title="RECONCILE_BANNER_TITLE"
@@ -2956,7 +2956,7 @@ void loadConversation()
 
     <AgentUIBanner
       v-if="draftRestoredAt !== null"
-      class="mt-space-3"
+      class="mt-space-3 shrink-0"
       tone="info"
       :icon="Info"
       :title="`已恢复上次未发送的本地草稿（${draftRestoredAt} 自动保存）`"
@@ -2975,7 +2975,7 @@ void loadConversation()
       </template>
     </AgentUIBanner>
 
-    <div class="relative mt-space-4 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input">
+    <div class="relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input">
       <div
         v-if="mentionOpen"
         class="absolute bottom-full left-0 right-0 z-20 mb-space-2 rounded-lg border border-border bg-card p-space-2 shadow-2"
