@@ -27,6 +27,7 @@ from app.schemas.assistant_conversation import (
     ConversationKindRequest,
     ConversationLink,
     ConversationMessage,
+    ConversationMessageAttachment,
     ConversationPaginationRequest,
     ConversationProjection,
     ConversationReply,
@@ -35,6 +36,7 @@ from app.schemas.assistant_conversation import (
     ConversationView,
     PreparedSubmission,
 )
+from app.services import file_storage as file_storage_module
 from app.services.agent.principal import AgentPrincipal
 from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.result_sets import sign_query_results
@@ -79,6 +81,7 @@ from app.services.assistant.vision import (
     VisionUnsupportedError,
     compose_multimodal_text,
 )
+from app.services.file_storage import ASSISTANT_ATTACHMENT_RETENTION_DAYS
 from app.utils.public_id import generate_public_id
 from app.utils.time import business_now
 
@@ -129,6 +132,21 @@ def _stored_attachments(raw: object) -> list[ConversationAttachmentRef]:
         except ValidationError:
             continue
     return result
+
+
+def _message_attachments(row: AssistantConversationEntry) -> list[ConversationMessageAttachment]:
+    """Expired = past retention AND purged; a young missing file stays `expired=False` and fails to load."""
+    refs = _stored_attachments(row.command_json.get("attachments"))
+    if not refs:
+        return []
+    retained = row.created_time > business_now() - timedelta(days=ASSISTANT_ATTACHMENT_RETENTION_DAYS)
+    storage = file_storage_module.file_storage_service
+    return [
+        ConversationMessageAttachment(
+            **ref.model_dump(), expired=not retained and not storage.file_exists(ref.file_url)
+        )
+        for ref in refs
+    ]
 
 
 def _effective_text(entry: AssistantConversationEntry) -> str:
@@ -276,7 +294,7 @@ class ConversationService:
     ) -> list[ConversationMessage]:
         at = row.created_time.isoformat()
         result: list[ConversationMessage] = []
-        attachments = _stored_attachments(row.command_json.get("attachments"))
+        attachments = _message_attachments(row)
         if row.user_text or attachments:
             result.append(
                 ConversationMessage(
@@ -467,7 +485,7 @@ class ConversationService:
     def _unavailable_messages(row: AssistantConversationEntry) -> list[ConversationMessage]:
         at = row.created_time.isoformat()
         messages: list[ConversationMessage] = []
-        attachments = _stored_attachments(row.command_json.get("attachments"))
+        attachments = _message_attachments(row)
         if row.user_text or attachments:
             messages.append(
                 ConversationMessage(

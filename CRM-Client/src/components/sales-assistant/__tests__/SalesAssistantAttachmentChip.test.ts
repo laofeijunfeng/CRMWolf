@@ -74,7 +74,7 @@ it('allows image-only submission and renders the image preview inside the user b
       messages: [
         {
           id: 'acm_1:user', role: 'user', text: '', at: '2026-11-28T10:00:00',
-          task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [stored],
+          task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [{ ...stored, expired: false }],
         },
       ],
     },
@@ -127,7 +127,7 @@ it('loads authenticated blob previews for persisted user attachments and revokes
     messages: [
       {
         id: 'acm_9:user', role: 'user', text: '这是刚才的截图', at: '2026-11-28T10:05:00',
-        task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [stored],
+        task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [{ ...stored, expired: false }],
       },
     ],
   })
@@ -160,7 +160,7 @@ it('renders filename fallback chip when authenticated attachment preview fetch f
     messages: [
       {
         id: 'acm_10:user', role: 'user', text: '', at: '2026-11-28T10:10:00',
-        task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [stored],
+        task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [{ ...stored, expired: false }],
       },
     ],
   })
@@ -173,4 +173,41 @@ it('renders filename fallback chip when authenticated attachment preview fetch f
   expect(mounted.find('[data-assistant-user-attachment-img]').exists()).toBe(false)
   const fallback = mounted.get('[data-assistant-user-attachment-fallback]')
   expect(fallback.text()).toContain('broken.png')
+  expect(fallback.text()).toContain('图片加载失败')
+  expect(fallback.text()).not.toContain('已过期')
+  expect(fallback.attributes('title')).toBe('broken.png · 图片加载失败')
+})
+
+it('labels server-expired attachments without fetching them and keeps the message text', async () => {
+  const expired = {
+    file_url: 'assistant_attachments/1/2/old.png',
+    file_name: LONG_NAME,
+    mime_type: 'image/png' as const,
+    size_bytes: 64,
+    expired: true,
+  }
+  openConversation.mockResolvedValue({
+    public_id: 'asc_1', version: 7, focused_task: null, pending_choice: null, has_pending_request: false,
+    older_cursor: null,
+    messages: [
+      {
+        id: 'acm_11:user', role: 'user', text: '三个月前的截图', at: '2026-08-28T10:10:00',
+        task: null, boundary: null, outcome: null, ui: null, links: [], attachments: [expired],
+      },
+    ],
+  })
+
+  const mounted = mount(SalesAssistantChat)
+  wrapper = mounted
+  await flushPromises()
+
+  expect(fetchAttachmentBlobUrl).not.toHaveBeenCalled()
+  expect(mounted.find('[data-assistant-user-attachment-img]').exists()).toBe(false)
+  const label = mounted.get('[data-assistant-user-attachment-fallback]')
+  expect(label.text()).toContain('图片已过期（保留 90 天）')
+  expect(label.text()).not.toContain('加载失败')
+  expect(label.attributes('title')).toBe(`${LONG_NAME} · 图片已过期（保留 90 天）`)
+  expect(label.get(`span.truncate`).text()).toBe(LONG_NAME)
+  expect(label.find('button').exists()).toBe(false)
+  expect(mounted.text()).toContain('三个月前的截图')
 })

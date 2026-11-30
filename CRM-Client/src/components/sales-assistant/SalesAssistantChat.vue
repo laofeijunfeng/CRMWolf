@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { ArrowDown, ArrowUp, AtSign, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Square, X } from 'lucide-vue-next'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
-import type { AssistantTurn, ConversationAttachmentRef, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
+import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
 import { getActivePinia } from 'pinia'
 import { useUserStore } from '@/stores/user'
@@ -48,7 +48,7 @@ interface ChatEntry {
   outcome?: NonNullable<ConversationView['messages'][number]['outcome']> | undefined
   ui?: AgentUIEnvelope | null | undefined
   links?: ConversationLink[] | undefined
-  attachments?: ConversationAttachmentRef[] | undefined
+  attachments?: ConversationMessageAttachment[] | undefined
   projection?: ConversationProjection | null | undefined
 }
 
@@ -274,7 +274,9 @@ const pushEntry = (
   seq.value += 1
   entries.value.push(shallowReactive<ChatEntry>({
     id: seq.value, role, text, waiting: entryWaiting, replayed, at: new Date(), ownTask: task.value,
-    ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+    ...(attachments !== undefined && attachments.length > 0
+      ? { attachments: attachments.map((ref) => ({ ...ref, expired: false })) }
+      : {}),
   }))
   if (role === 'user') scrollToBottomForce()
   else scrollIfPinned()
@@ -1686,6 +1688,12 @@ const registerAttachmentPreviewUrl = (fileUrl: string, objectUrl: string): void 
   attachmentPreviewUrls.value = { ...attachmentPreviewUrls.value, [fileUrl]: objectUrl }
 }
 
+/** Server expiry wins over fetch state; while a preview is still loading the chip shows only the name. */
+const attachmentStatusText = (att: ConversationMessageAttachment): string => {
+  if (att.expired) return '图片已过期（保留 90 天）'
+  return attachmentPreviewFailed.value[att.file_url] === true ? '图片加载失败' : ''
+}
+
 const ensureAttachmentPreviews = (items: ChatEntry[]): void => {
   if (typeof assistantApi.fetchAttachmentBlobUrl !== 'function') return
   for (const entry of items) {
@@ -1693,7 +1701,8 @@ const ensureAttachmentPreviews = (items: ChatEntry[]): void => {
     for (const att of entry.attachments) {
       const url = att.file_url
       if (
-        attachmentPreviewUrls.value[url] !== undefined
+        att.expired
+        || attachmentPreviewUrls.value[url] !== undefined
         || attachmentPreviewFailed.value[url] === true
         || loadingAttachmentUrls.has(url)
       ) {
@@ -2725,11 +2734,13 @@ void loadConversation()
                   />
                   <span
                     v-else
-                    class="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-space-2 py-space-1 text-caption text-muted-foreground"
-                    :title="att.file_name"
+                    class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-space-2 py-space-1 text-caption text-muted-foreground"
+                    :title="attachmentStatusText(att) === '' ? att.file_name : `${att.file_name} · ${attachmentStatusText(att)}`"
+                    :data-assistant-user-attachment-expired="att.expired ? '' : undefined"
                     data-assistant-user-attachment-fallback
                   >
                     <span class="max-w-40 truncate">{{ att.file_name }}</span>
+                    <span v-if="attachmentStatusText(att) !== ''" class="shrink-0">· {{ attachmentStatusText(att) }}</span>
                   </span>
                 </template>
               </div>

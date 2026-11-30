@@ -8,12 +8,13 @@ import {
 } from '@/schemas/assistant-contracts'
 import type {
   AssistantInputKind, AssistantRejectReason, AssistantTaskView,
-  ConversationAttachmentRef, ConversationReply, ConversationRequestStatus, ConversationView,
+  ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
   PendingEntityDraft, StopTurnReason, StopTurnResponse, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
 
 export type {
   ConversationAttachmentRef,
+  ConversationMessageAttachment,
   StopTurnReason,
   StopTurnResponse,
   TextDeltaEvent,

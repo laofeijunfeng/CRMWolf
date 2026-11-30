@@ -2,6 +2,7 @@
 """HTTP contract for assistant image attachments: upload, GET ownership, vision extraction, and fail-closed reuse."""
 
 import base64
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.schemas.assistant_conversation import ConversationAttachmentRef, ConversationDecision
+from app.services import file_storage as file_storage_module
 from app.services.assistant import conversation as conversation_module
 from app.services.assistant import turns
 from app.services.assistant import vision as vision_module
@@ -33,6 +35,7 @@ from app.services.assistant.vision import (
     VisionUnsupportedError,
 )
 from app.services.file_storage import FileStorageService
+from app.utils.time import business_now
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 UPLOAD_URL = "/api/v1/assistant/attachments"
@@ -100,7 +103,9 @@ def db_session():
 
 @pytest.fixture
 def upload_dir(tmp_path, monkeypatch) -> Path:
-    monkeypatch.setattr(api, "file_storage_service", FileStorageService(base_dir=str(tmp_path)))
+    storage = FileStorageService(base_dir=str(tmp_path))
+    monkeypatch.setattr(api, "file_storage_service", storage)
+    monkeypatch.setattr(file_storage_module, "file_storage_service", storage)
     return tmp_path
 
 
@@ -252,7 +257,7 @@ def test_image_only_message_runs_vision_and_exposes_user_attachments(client, db_
     user_messages = [msg for msg in messages if msg["role"] == "user"]
     assert len(user_messages) == 1
     assert user_messages[0]["text"] == ""
-    assert user_messages[0]["attachments"] == [uploaded]
+    assert user_messages[0]["attachments"] == [uploaded | {"expired": False}]
     assert db_session.query(AssistantTurn).count() == 1
 
 
@@ -320,3 +325,55 @@ async def test_openai_vision_extractor_sends_base64_data_uri_and_maps_protocol_e
     captured["status_code"] = 400
     with pytest.raises(VisionUnsupportedError, match="暂不支持图片识别"):
         await extractor.extract(None, team_id=1, user_id=2, attachments=[ref], user_text="")
+
+
+def _age_entry(db_session, days: int) -> None:
+    entry = db_session.query(AssistantConversationEntry).one()
+    entry.created_time = business_now() - timedelta(days=days)
+    db_session.commit()
+
+
+def _history_attachments(client: TestClient) -> list[dict[str, object]]:
+    messages = client.post("/api/v1/assistant/conversation/open").json()["messages"]
+    return [att for msg in messages if msg["role"] == "user" for att in msg["attachments"]]
+
+
+@pytest.mark.parametrize(
+    ("age_days", "file_deleted", "expired"),
+    [(90, True, True), (90, False, False), (89, True, False)],
+    ids=["old-and-purged", "old-but-still-on-disk", "young-but-missing"],
+)
+def test_history_marks_attachment_expired_only_when_past_retention_and_purged(
+    client, db_session, upload_dir, age_days, file_deleted, expired
+):
+    uploaded = client.post(UPLOAD_URL, files={"file": ("card.png", PNG_BYTES, "image/png")}).json()
+    assert _send_text(client, uploaded, "attachment-age-0001").status_code == 200
+    _age_entry(db_session, age_days)
+    if file_deleted:
+        (upload_dir / uploaded["file_url"]).unlink()
+
+    assert _history_attachments(client) == [uploaded | {"expired": expired}]
+
+
+def test_get_purged_attachment_is_indistinguishable_from_never_existing(client, db_session, upload_dir):
+    uploaded = client.post(UPLOAD_URL, files={"file": ("card.png", PNG_BYTES, "image/png")}).json()
+    assert _send_text(client, uploaded, "attachment-purged-0001").status_code == 200
+    _age_entry(db_session, 120)
+    (upload_dir / uploaded["file_url"]).unlink()
+    assert _history_attachments(client)[0]["expired"] is True
+
+    purged = client.get(f"{UPLOAD_URL}/{uploaded['file_url'].split('/')[-1]}")
+    never = client.get(f"{UPLOAD_URL}/never-uploaded.png")
+
+    assert (purged.status_code, purged.json()) == (never.status_code, never.json()) == (
+        404,
+        {"detail": "附件不存在或无权访问"},
+    )
+
+
+def test_text_request_rejects_client_supplied_expired_flag(client, upload_dir):
+    uploaded = client.post(UPLOAD_URL, files={"file": ("card.png", PNG_BYTES, "image/png")}).json()
+
+    response = _send_text(client, uploaded | {"expired": False}, "attachment-expired-flag-0001")
+
+    assert response.status_code == 422

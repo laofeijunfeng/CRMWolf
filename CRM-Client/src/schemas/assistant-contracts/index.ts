@@ -381,12 +381,17 @@ export const ConversationAttachmentRefSchema = z.object({
   size_bytes: z.number().int().min(1).max(10_485_760),
 }).strict()
 export type ConversationAttachmentRef = z.infer<typeof ConversationAttachmentRefSchema>
+/** History view of a stored ref; `expired` is server-computed (past retention and purged). */
+export const ConversationMessageAttachmentSchema = ConversationAttachmentRefSchema.extend({
+  expired: z.boolean(),
+}).strict()
+export type ConversationMessageAttachment = z.infer<typeof ConversationMessageAttachmentSchema>
 export const ConversationMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'assistant']), text: z.string(), at: z.string(),
   task: AssistantTaskViewSchema.nullable(), boundary: ConversationBoundarySchema.nullable(),
   outcome: z.enum(['activity_written', 'failure', 'follow_up_disposition', 'task_completed', 'proposal_unavailable']).nullable(),
   ui: AgentUIEnvelopeSchema.nullable(), links: z.array(ConversationLinkSchema).max(4).optional(),
-  attachments: z.array(ConversationAttachmentRefSchema).max(3).optional(),
+  attachments: z.array(ConversationMessageAttachmentSchema).max(3).optional(),
   projection: ConversationProjectionSchema.nullable().optional()
 }).strict()
 export const ConversationViewSchema = z.object({

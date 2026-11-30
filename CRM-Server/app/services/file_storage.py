@@ -1,11 +1,16 @@
 """文件存储服务\uff1a本地存储发票文件\uff0c支持团队隔离和路径安全校验。"""
 
 import os
+import stat
 import uuid
+from dataclasses import dataclass
 from typing import Literal
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.utils.time import business_now
+
+logger = get_logger(__name__)
 
 
 class FileStorageError(Exception):
@@ -35,6 +40,8 @@ ASSISTANT_ATTACHMENT_EXTENSIONS_BY_MIME: dict[AssistantImageMime, str] = {
     "image/webp": ".webp",
 }
 ASSISTANT_ATTACHMENT_ROOT = "assistant_attachments"
+# 销售助手附件保留期:文件 mtime 满该天数即被清理,历史消息同一口径判定「已过期」
+ASSISTANT_ATTACHMENT_RETENTION_DAYS = 90
 
 # 最大文件大小(10MB)
 MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -49,6 +56,13 @@ def detect_image_mime(content: bytes) -> AssistantImageMime | None:
     if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+@dataclass(frozen=True)
+class AssistantAttachmentPurgeStats:
+    scanned: int
+    deleted: int
+    failed: int
 
 
 class FileStorageService:
@@ -254,6 +268,50 @@ class FileStorageService:
             return False
         except FileStorageError:
             return False
+
+    def purge_expired_assistant_attachments(self, *, now: float) -> AssistantAttachmentPurgeStats:
+        """删除 mtime 已满保留期的销售助手附件。
+
+        只处理 assistant_attachments 下的普通文件(不跟随、不删除符号链接),保留目录;
+        幂等,单个文件失败只记日志并继续。
+        """
+        root = os.path.join(self.base_dir, ASSISTANT_ATTACHMENT_ROOT)
+        cutoff = now - ASSISTANT_ATTACHMENT_RETENTION_DAYS * 86400
+        scanned = deleted = failed = 0
+        if not os.path.isdir(root):
+            return AssistantAttachmentPurgeStats(scanned, deleted, failed)
+
+        def on_walk_error(error: OSError) -> None:
+            nonlocal failed
+            failed += 1
+            logger.warning("销售助手附件目录读取失败: %s", error.filename, exc_info=error)
+
+        for dirpath, _dirnames, filenames in os.walk(root, onerror=on_walk_error, followlinks=False):
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    failed += 1
+                    logger.warning("销售助手附件状态读取失败: %s", path, exc_info=True)
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                scanned += 1
+                if info.st_mtime > cutoff:
+                    continue
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass  # 已被并发删除,目标状态已达成
+                except OSError:
+                    failed += 1
+                    logger.warning("销售助手附件清理失败: %s", path, exc_info=True)
+                    continue
+                deleted += 1
+        return AssistantAttachmentPurgeStats(scanned, deleted, failed)
 
 
 # 单例实例

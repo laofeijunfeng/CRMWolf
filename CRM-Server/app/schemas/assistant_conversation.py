@@ -54,6 +54,12 @@ class AssistantAttachmentUploadResponse(ConversationAttachmentRef):
     """Server-issued reference to an uploaded image; sent back verbatim in ConversationTextRequest.attachments."""
 
 
+class ConversationMessageAttachment(ConversationAttachmentRef):
+    """History view of a stored ref; `expired` is server-computed and never accepted from clients."""
+
+    expired: bool
+
+
 class ConversationTextRequest(ConversationModel):
     text: str = Field(default="", max_length=100_000)
     client_request_id: str = Field(min_length=8, max_length=128)
@@ -146,7 +152,7 @@ class ConversationMessage(ConversationModel):
     ] | None = None
     ui: AgentUIEnvelope | None = None
     links: list[ConversationLink] = Field(default_factory=list, max_length=4)
-    attachments: list[ConversationAttachmentRef] = Field(default_factory=list, max_length=3)
+    attachments: list[ConversationMessageAttachment] = Field(default_factory=list, max_length=3)
     projection: ConversationProjection | None = None
     proposal_receipt: AcceptedProposalReceipt | None = Field(default=None, exclude=True)
     entity_receipt: EntityCreateReceipt | None = Field(default=None, exclude=True)
