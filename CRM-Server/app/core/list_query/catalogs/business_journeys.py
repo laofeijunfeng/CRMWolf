@@ -10,12 +10,16 @@ from app.models.opportunity import Opportunity
 from app.models.product import Product
 
 
-def _derived_stage_predicate(condition, field, context, parsed_value):  # noqa: ARG001
+def _derived_stage_predicate(
+    _condition: object, _field: object, _context: object, _parsed_value: object
+) -> None:
     """Advertise derived-stage operators; the query service applies them in Python."""
     return None
 
 
-def _derived_progress_predicate(condition, field, context, parsed_value):  # noqa: ARG001
+def _derived_progress_predicate(
+    _condition: object, _field: object, _context: object, _parsed_value: object
+) -> None:
     """Advertise derived-progress operators; the query service applies them in Python."""
     return None
 
