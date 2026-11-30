@@ -67,15 +67,6 @@ def scalar_number(value: SupportsFloat | str | None) -> float:
 def opportunity_amount(opportunity: Opportunity | None) -> float:
     if opportunity is None:
         return 0.0
-    if opportunity.actual_amount is not None:
-        return scalar_number(opportunity.actual_amount)
-    return scalar_number(opportunity.total_amount)
-
-
-
-def customer_opportunity_amount(opportunity: Opportunity | None) -> float:
-    if opportunity is None:
-        return 0.0
     return scalar_number(opportunity.total_amount)
 
 
@@ -121,7 +112,7 @@ def customer_journey_response(
         status=journey.status,
         current_board_stage=stage,
         current_board_stage_label=BOARD_STAGE_LABELS[stage],
-        amount=customer_opportunity_amount(opportunity),
+        amount=opportunity_amount(opportunity),
         purchase_type=opportunity.purchase_type if opportunity is not None else None,
         started_at=journey.started_at,
         closed_at=journey.closed_at,
@@ -238,7 +229,6 @@ def list_items(
             cumulative_progress_percent=row.cumulative_progress_percent,
         )
         base_data = base.model_dump()
-        base_data["amount"] = opportunity_amount(row.opportunity)
         product = getattr(row.opportunity, "product", None) if row.opportunity is not None else None
         items.append(
             BusinessJourneyListItem(
@@ -387,7 +377,6 @@ __all__ = [
     "board_response",
     "customer_journey_response",
     "customer_journey_responses",
-    "customer_opportunity_amount",
     "customer_opportunity_summary",
     "list_items",
     "opportunity_amount",

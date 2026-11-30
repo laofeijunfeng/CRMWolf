@@ -442,14 +442,110 @@ def test_board_uses_public_ids_and_unified_opportunity_amount(api_env):
 
     list_body = api_env.client.get("/v1/business-journeys").json()
     board_body = api_env.client.get("/v1/business-journeys/board").json()
-    card = next(card for column in board_body["columns"] for card in column["cards"])
+    column = next(col for col in board_body["columns"] if col["cards"])
+    card = column["cards"][0]
 
     assert card["public_id"] == journey.public_id
     assert "journey_id" not in card
     assert card["customer_id"].startswith("cus_")
     assert card["primary_opportunity"]["public_id"].startswith("opp_")
-    assert card["amount"] == 7500.0
-    assert list_body["items"][0]["amount"] == 7500.0
+    assert card["amount"] == 10000.0
+    assert column["amount"] == 10000.0
+    assert board_body["summary"]["total_amount"] == 10000.0
+    assert list_body["items"][0]["amount"] == 10000.0
+
+
+def test_won_opportunity_total_amount_syncs_across_all_journey_views(api_env):
+    won_journey = seed_journey(
+        api_env,
+        status=DealJourneyStatus.WON,
+        total_amount="10000",
+        actual_amount="7500",
+    )
+    other_journey = seed_journey(
+        api_env,
+        status=DealJourneyStatus.ACTIVE,
+        total_amount="20000",
+        actual_amount=None,
+    )
+    won_customer = api_env.db.get(Customer, won_journey.customer_id)
+    won_opp = api_env.db.get(Opportunity, won_journey.primary_opportunity_id)
+
+    # Edit won opportunity's current total_amount while historical actual_amount remains unchanged.
+    won_opp.total_amount = Decimal("150000")
+    api_env.db.commit()
+
+    # List view + amount filter + amount sort
+    list_body = api_env.client.get("/v1/business-journeys").json()
+    list_amounts = {item["public_id"]: item["amount"] for item in list_body["items"]}
+    assert list_amounts[won_journey.public_id] == 150000.0
+    assert list_amounts[other_journey.public_id] == 20000.0
+
+    filtered_new = api_env.client.get(
+        "/v1/business-journeys",
+        params={"filters": json.dumps([{"field": "amount", "op": "eq", "value": 150000}])},
+    ).json()
+    assert [item["public_id"] for item in filtered_new["items"]] == [won_journey.public_id]
+
+    filtered_old_actual = api_env.client.get(
+        "/v1/business-journeys",
+        params={"filters": json.dumps([{"field": "amount", "op": "eq", "value": 7500}])},
+    ).json()
+    assert filtered_old_actual["items"] == []
+
+    sorted_desc = api_env.client.get(
+        "/v1/business-journeys",
+        params={"sorts": json.dumps([{"field": "amount", "direction": "desc"}])},
+    ).json()
+    assert [item["public_id"] for item in sorted_desc["items"]] == [
+        won_journey.public_id,
+        other_journey.public_id,
+    ]
+
+    sorted_asc = api_env.client.get(
+        "/v1/business-journeys",
+        params={"sorts": json.dumps([{"field": "amount", "direction": "asc"}])},
+    ).json()
+    assert [item["public_id"] for item in sorted_asc["items"]] == [
+        other_journey.public_id,
+        won_journey.public_id,
+    ]
+
+    # Board view (card, column total, top summary)
+    board_body = api_env.client.get("/v1/business-journeys/board").json()
+    won_column = next(
+        col
+        for col in board_body["columns"]
+        if any(card["public_id"] == won_journey.public_id for card in col["cards"])
+    )
+    won_card = next(card for card in won_column["cards"] if card["public_id"] == won_journey.public_id)
+    assert won_card["amount"] == 150000.0
+    assert won_column["amount"] == 150000.0
+    assert board_body["summary"]["total_amount"] == 170000.0
+
+    # Journey detail view
+    detail_resp = api_env.client.get(f"/v1/business-journeys/{won_journey.public_id}")
+    assert detail_resp.status_code == 200, detail_resp.text
+    detail_body = detail_resp.json()
+    assert detail_body["journey"]["amount"] == 150000.0
+    assert float(detail_body["primary_opportunity"]["total_amount"]) == 150000.0
+
+    # Customer detail deal journeys view
+    customer_journeys_resp = api_env.client.get(f"/v1/customers/{won_customer.public_id}/deal-journeys")
+    assert customer_journeys_resp.status_code == 200, customer_journeys_resp.text
+    customer_journeys = customer_journeys_resp.json()
+    assert len(customer_journeys) == 1
+    assert customer_journeys[0]["amount"] == 150000.0
+
+    # Chart view (summary total_amount and amount_band)
+    chart_resp = api_env.client.get("/v1/business-journeys/chart")
+    assert chart_resp.status_code == 200, chart_resp.text
+    chart_body = chart_resp.json()
+    assert chart_body["summary"]["total_amount"] == 170000.0
+    amount_band_card = next(card for card in chart_body["cards"] if card["key"] == "amount_band")
+    band_100k_500k = next(seg for seg in amount_band_card["segments"] if seg["key"] == "100k_500k")
+    assert band_100k_500k["count"] == 1
+    assert band_100k_500k["amount"] == 150000.0
 
 
 def test_owner_options_contain_only_owners_present_in_visible_rows(api_env):

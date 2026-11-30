@@ -477,7 +477,7 @@ def test_search_and_filters_apply_before_count(db):
         db,
         request=_request(
             search="Hifox Alias",
-            filters=[FilterCondition(field="amount", op="eq", value=120)],
+            filters=[FilterCondition(field="amount", op="eq", value=1200)],
         ),
         skip=0,
         limit=50,
@@ -485,6 +485,19 @@ def test_search_and_filters_apply_before_count(db):
 
     assert [row.journey.id for row in rows] == [seeded["customer_owned"].id]
     assert total == 1
+
+    stale_rows, stale_total = service.paginate(
+        db,
+        request=_request(
+            search="Hifox Alias",
+            filters=[FilterCondition(field="amount", op="eq", value=120)],
+        ),
+        skip=0,
+        limit=50,
+    )
+
+    assert stale_rows == []
+    assert stale_total == 0
 
 
 @pytest.mark.parametrize(
@@ -545,9 +558,18 @@ def test_explicit_sort_resets_default_order_and_uses_id_tie_break(db):
     rows, _ = service.paginate(db, request=request, skip=0, limit=50)
 
     assert rows[0].journey.id == seeded["no_opportunity"].id
-    assert [row.journey.id for row in rows[-2:]] == sorted(
-        [seeded["completed"].id, seeded["lost"].id]
+    assert [row.journey.id for row in rows[-2:]] == [
+        seeded["lost"].id,
+        seeded["customer_owned"].id,
+    ]
+
+    desc_rows, _ = service.paginate(
+        db,
+        request=_request(sorts=[SortCondition(field="amount", direction="desc")]),
+        skip=0,
+        limit=50,
     )
+    assert desc_rows[0].journey.id == seeded["customer_owned"].id
 
 
 def test_board_limit_reports_untruncated_total(db):

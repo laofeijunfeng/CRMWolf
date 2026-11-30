@@ -42,7 +42,6 @@ BUSINESS_JOURNEYS_LIST_QUERY_CATALOG = ListQueryCatalog(
             key="amount",
             type="number",
             expression=func.coalesce(
-                Opportunity.actual_amount,
                 Opportunity.total_amount,
                 0,
             ),
