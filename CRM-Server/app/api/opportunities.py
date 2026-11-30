@@ -886,7 +886,7 @@ def get_opportunity_procurement_stages(
     if not opportunity.procurement_method_id:
         return []
     
-    stages = procurement_stage_template_crud.get_by_method(db, opportunity.procurement_method_id)
+    stages = procurement_stage_template_crud.get_by_method(db, opportunity.procurement_method_id, team_id)
     
     result = []
     for stage in stages:
@@ -924,7 +924,9 @@ async def update_opportunity(
 ):
     _ensure_opportunity_not_pending(db, db_opportunity, db_opportunity.team_id)
     try:
-        updated_opportunity = opportunity_crud.update(db, db_opportunity, opportunity)
+        updated_opportunity = opportunity_crud.update(
+            db, db_opportunity, opportunity, operator_id=str(current_user.id),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return OpportunityResponse(**_opportunity_response_dict(db, updated_opportunity, db_opportunity.team_id))

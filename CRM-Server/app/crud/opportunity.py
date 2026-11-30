@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Integer, and_, cast, func, or_
 from sqlalchemy.orm import Query, Session, selectinload
@@ -38,6 +39,9 @@ from app.services.business_number_generator import BusinessNumberGenerator
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.time import business_now
 
+if TYPE_CHECKING:
+    from app.models.procurement import OpportunityStageSnapshot, ProcurementStageTemplate
+
 
 def _split_csv(value: str | None) -> list[str]:
     if value is None:
@@ -73,6 +77,67 @@ def _lock_opportunity(db: Session, opportunity_id: int, team_id: int | None = No
         if opportunity is None or opportunity.customer_id != binding.customer_id:
             raise ValueError("商机客户归属已变更，请重试")
         return opportunity
+
+
+def _procurement_start_stage(
+    db: Session, opportunity: Opportunity, method_id: int | None
+) -> "ProcurementStageTemplate":
+    """Resolve the stage an opportunity enters when its procurement method changes."""
+    from app.crud.procurement import procurement_stage_template_crud
+    from app.models.procurement import ProcurementMethod
+
+    if method_id is None:
+        raise ValueError("采购方式不能为空")
+    if opportunity.status != OpportunityStatus.FOLLOWING.value:
+        raise ValueError("只有跟进中的商机可以修改采购方式")
+    team_id = int(opportunity.team_id)
+    method = db.query(ProcurementMethod).filter(
+        ProcurementMethod.id == method_id,
+        or_(ProcurementMethod.team_id == team_id, ProcurementMethod.team_id.is_(None)),
+    ).one_or_none()
+    if method is None:
+        raise ValueError("采购方式不存在")
+    if method.is_active != 1:
+        raise ValueError("所选采购方式已停用，无法切换")
+    stages = procurement_stage_template_crud.get_by_method(db, method_id, team_id)
+    if not stages:
+        raise ValueError("所选采购方式未配置阶段，无法切换")
+    return next((stage for stage in stages if stage.is_default_start), stages[0])
+
+
+def _enter_stage(
+    db: Session,
+    opportunity: Opportunity,
+    stage: "ProcurementStageTemplate",
+    current_snapshot: "OpportunityStageSnapshot | None",
+    operator_id: str | None,
+) -> "OpportunityStageSnapshot":
+    """Close the current snapshot and make `stage` current; the caller bumps the version and commits."""
+    from app.models.procurement import OpportunityStageSnapshot
+    from app.services.deal_journey_service import deal_journey_service
+
+    if current_snapshot is not None:
+        current_snapshot.exited_at = business_now()
+    snapshot = OpportunityStageSnapshot(
+        team_id=opportunity.team_id,
+        opportunity_id=opportunity.id,
+        procurement_stage_template_id=stage.id,
+        stage_name=stage.stage_name,
+        win_probability=stage.win_probability,
+        template_sort_order=stage.sort_order,
+        template_code=stage.template_code,
+        snapshot_version=stage.version,
+        entered_at=business_now(),
+    )
+    db.add(snapshot)
+    db.flush()
+    opportunity.current_stage_snapshot_id = snapshot.id
+    opportunity.current_stage_name = snapshot.stage_name
+    opportunity.current_win_probability = snapshot.win_probability
+    opportunity.current_stage_entered_at = snapshot.entered_at
+    opportunity.win_probability = snapshot.win_probability
+    deal_journey_service.record_opportunity_stage_changed(db, opportunity, snapshot, operator_id)
+    return snapshot
 
 
 
@@ -545,7 +610,9 @@ class OpportunityCRUD:
             team_id=team_id
         )
 
-    def update(self, db: Session, db_obj: Opportunity, obj_in: OpportunityUpdate) -> Opportunity:
+    def update(
+        self, db: Session, db_obj: Opportunity, obj_in: OpportunityUpdate, operator_id: str | None = None,
+    ) -> Opportunity:
         update_data = obj_in.model_dump(exclude_unset=True)
         if "product_public_id" in update_data or "product_module_public_ids" in update_data:
             from app.crud.product import product_crud
@@ -554,6 +621,13 @@ class OpportunityCRUD:
         db_obj = _lock_opportunity(db, db_obj.id, team_id=int(db_obj.team_id))
         if db_obj is None:
             raise ValueError("商机不存在")
+        start_stage = None
+        if (
+            "procurement_method_id" in update_data
+            and update_data["procurement_method_id"] != db_obj.procurement_method_id
+        ):
+            # Validate before mutating so a rejected switch leaves method and stage untouched.
+            start_stage = _procurement_start_stage(db, db_obj, update_data["procurement_method_id"])
         from app.services.pricing import pricing_service
 
         product_fields_set = "product_public_id" in update_data or "product_module_public_ids" in update_data
@@ -586,6 +660,14 @@ class OpportunityCRUD:
 
         for field, value in update_data.items():
             setattr(db_obj, field, value)
+        if start_stage is not None:
+            from app.models.procurement import OpportunityStageSnapshot
+
+            current_snapshot = db.query(OpportunityStageSnapshot).filter(
+                OpportunityStageSnapshot.id == db_obj.current_stage_snapshot_id,
+                OpportunityStageSnapshot.team_id == db_obj.team_id,
+            ).one_or_none()
+            _enter_stage(db, db_obj, start_stage, current_snapshot, operator_id)
         previous_product_id = db_obj.product_id
         previous_module_ids = {link.product_module_id for link in db_obj.module_links} if product_fields_set else set()
         if product_fields_set:
@@ -771,32 +853,8 @@ class OpportunityCRUD:
                 raise ValueError("商机起始阶段只能设置为采购流程的默认起始阶段")
         previous_snapshot_id = opportunity.current_stage_snapshot_id
         previous_version = opportunity.version
-        if current_snapshot:
-            current_snapshot.exited_at = business_now()
-
-        new_snapshot = OpportunityStageSnapshot(
-            team_id=opportunity.team_id,
-            opportunity_id=opportunity.id,
-            procurement_stage_template_id=target_stage.id,
-            stage_name=target_stage.stage_name,
-            win_probability=target_stage.win_probability,
-            template_sort_order=target_stage.sort_order,
-            template_code=target_stage.template_code,
-            snapshot_version=target_stage.version,
-            entered_at=business_now()
-        )
-        db.add(new_snapshot)
-        db.flush()
-        
-        opportunity.current_stage_snapshot_id = new_snapshot.id
-        opportunity.current_stage_name = new_snapshot.stage_name
-        opportunity.current_win_probability = new_snapshot.win_probability
-        opportunity.current_stage_entered_at = new_snapshot.entered_at
-        opportunity.win_probability = new_snapshot.win_probability
+        new_snapshot = _enter_stage(db, opportunity, target_stage, current_snapshot, operator_id)
         _bump_opportunity_version(opportunity)
-
-        from app.services.deal_journey_service import deal_journey_service
-        deal_journey_service.record_opportunity_stage_changed(db, opportunity, new_snapshot, operator_id)
         
         if assistant_command is not None:
             try:
