@@ -983,7 +983,12 @@ class ConversationService:
         ):
             if waiting.type == "ENTITY_FORM" and (supplementing or is_defer_text(text)):
                 return self._accept_text(db, conversation, entry, focused, waiting, lease_version=lease_version)
-            if waiting.field == "customer" and (supplementing or decision.field_answer):
+            if (
+                waiting.field == "customer"
+                and waiting.type in {"FIELD", "OBJECT_SELECTION"}
+                and (supplementing or decision.field_answer)
+                and text.strip()
+            ):
                 # The reply to 「存到哪个客户」: the name it carries is looked up next (CRM-195).
                 return self._accept_text(
                     db, conversation, entry, focused, waiting, kind="submit_field", lease_version=lease_version
