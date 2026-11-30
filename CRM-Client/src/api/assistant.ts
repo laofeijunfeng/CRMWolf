@@ -9,7 +9,7 @@ import {
 import type {
   AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
-  PendingEntityDraft, StopTurnReason, StopTurnResponse, TextDeltaEvent,
+  PendingEntityDraft, StopTurnReason, StopTurnResponse, TaskKind, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
 
 export type {
@@ -359,6 +359,7 @@ export const assistantApi = {
     expected_version: number
     mentioned_customer_public_id?: string | null | undefined
     attachments?: ConversationAttachmentRef[] | undefined
+    explicit_action?: TaskKind | null | undefined
   }): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/messages', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })

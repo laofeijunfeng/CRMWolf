@@ -19,18 +19,18 @@ from sqlalchemy import update as sql_update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus, AssistantWaitingType
+from app.services.assistant.contact_matching import (
+    extract_contact_signals,
+    list_customer_contacts,
+    mask_mobile,
+    match_existing_contact,
+)
 from app.services.assistant.contracts import (
     EntityCreateReceipt,
     EntityDraft,
     EntityFieldValue,
     EntityQuote,
     TaskWaiting,
-)
-from app.services.assistant.contact_matching import (
-    extract_contact_signals,
-    list_customer_contacts,
-    mask_mobile,
-    match_existing_contact,
 )
 from app.services.assistant.crm_effects import AssistantCRMCommand, checked_effect, record_effect
 from app.services.assistant.entity_forms import (
@@ -49,6 +49,7 @@ from app.services.assistant.task_state import (
     TaskStateConflictError,
     TaskUpdate,
     apply_task_update,
+    load_authority,
     load_draft,
     load_waiting,
 )
@@ -330,19 +331,27 @@ async def _intake(
     from app.services.assistant.llm import AssistantLLMError
 
     source = text[:20000]
-    started = monotonic()
-    step = stage("structure", module.LABEL)
-    reporter.stage_start(step)
     hint: str | None = None
-    try:
-        extraction = await extract_entity(db, task, module, source)
-        reporter.stage_done(step, ms=int((monotonic() - started) * 1000))
-    except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError):
-        logger.warning("assistant entity extraction failed task=%s", task.public_id, exc_info=True)
-        reporter.stage_failed(step)
+    if source.strip():
+        started = monotonic()
+        step = stage("structure", module.LABEL)
+        reporter.stage_start(step)
+        try:
+            extraction = await extract_entity(db, task, module, source)
+            reporter.stage_done(step, ms=int((monotonic() - started) * 1000))
+        except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError):
+            logger.warning("assistant entity extraction failed task=%s", task.public_id, exc_info=True)
+            reporter.stage_failed(step)
+            extraction = EntityExtraction()
+            hint = "没能自动整理，请直接填写"
+        quotes, customer_name = _verified(module, source, extraction)
+    else:
         extraction = EntityExtraction()
-        hint = "没能自动整理，请直接填写"
-    quotes, customer_name = _verified(module, source, extraction)
+        quotes, customer_name = {}, None
+    bound_customer_id = load_authority(task).customer_public_id
+    bound_customer = _customer(db, task, bound_customer_id) if bound_customer_id is not None else None
+    if customer_name is None and bound_customer is not None:
+        customer_name = str(bound_customer.account_name)
     entity = EntityDraft(
         kind=module.KIND, customer_name=customer_name, extracted=quotes, source_text=source,
         credentials_mentioned=extraction.credentials_mentioned,
@@ -354,6 +363,8 @@ async def _intake(
         ctx = FormContext(db, task, user, None, entity)
         entity = entity.model_copy(update={"fields": module.prepare(ctx, quotes)})
         return _issue_form(db, task, module, user, entity, hint=hint, action_name="issue_entity_form")
+    if bound_customer is not None and not extraction.customer_name:
+        return _bind_and_issue(db, task, module, user, entity, bound_customer)
     return _resolve_customer(db, task, module, user, entity)
 
 

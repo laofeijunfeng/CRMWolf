@@ -9,9 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.assistant import AssistantTaskView, SubmitInputRequest  # noqa: TC001 -- Pydantic runtime models.
 from app.services.agent.semantic_plan import AgentSemanticPlan  # noqa: TC001 -- Pydantic runtime model.
 from app.services.agent.ui.schemas import AgentUIEnvelope  # noqa: TC001 -- Pydantic runtime model.
-from app.services.assistant.contracts import (  # noqa: TC001 -- Pydantic runtime models.
+from app.services.assistant.contracts import (
+    ENTITY_KINDS,
     AcceptedProposalReceipt,
     EntityCreateReceipt,
+    TaskKind,
 )
 
 
@@ -66,10 +68,11 @@ class ConversationTextRequest(ConversationModel):
     expected_version: int = Field(ge=0)
     mentioned_customer_public_id: str | None = Field(default=None, max_length=64)
     attachments: list[ConversationAttachmentRef] = Field(default_factory=list, max_length=3)
+    explicit_action: TaskKind | None = None
 
     @model_validator(mode="after")
     def _require_text_or_attachments(self) -> ConversationTextRequest:
-        if not self.text.strip() and not self.attachments:
+        if not self.text.strip() and not self.attachments and self.explicit_action not in ENTITY_KINDS:
             raise ValueError("text or attachments is required")
         return self
 

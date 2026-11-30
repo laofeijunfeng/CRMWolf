@@ -39,7 +39,7 @@ from app.services.assistant.intake_flow import (
     kind_waiting,
     raise_quality_gate_failure,
 )
-from app.services.assistant.intent import INTENT_FIELD
+from app.services.assistant.intent import INTENT_FIELD, not_written
 from app.services.assistant.llm import AssistantLLMError
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT
 from app.services.assistant.task_operations import activity_commit_is_unknown
@@ -241,6 +241,28 @@ class AssistantCoordinator:
     ) -> CoordinatorOutcome:
         """The user settles entity-vs-activity once; the original sentence then runs on the chosen path."""
 
+        if user_input.choice == "cancel":
+            task = apply_task_update(
+                db,
+                task,
+                TaskUpdate(
+                    status=AssistantTaskStatus.CANCELLED,
+                    clear_waiting=True,
+                    action_actor="USER",
+                    action_name="select_intent",
+                    action_result={"choice": "cancel"},
+                ),
+            ).task
+            db.commit()
+            return CoordinatorOutcome(
+                CoordinatorReply(
+                    task_public_id=task.public_id,
+                    status=task.status,
+                    message=not_written("好的，这次不记录"),
+                    waiting=None,
+                ),
+                task,
+            )
         task = apply_task_update(
             db,
             task,

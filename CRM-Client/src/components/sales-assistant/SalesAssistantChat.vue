@@ -2,7 +2,7 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { ArrowDown, ArrowUp, AtSign, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Square, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, AtSign, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
 import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
@@ -25,7 +25,7 @@ import type { EntityRef, JsonObject } from '@/schemas/agent-contracts/common'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { AssistantRejectReasonSchema } from '@/schemas/assistant-contracts'
 import type {
-  AssistantTaskView, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
+  AssistantTaskView, TaskKind, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
   ConversationLink, PendingEntityDraft
 } from '@/schemas/assistant-contracts'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
@@ -959,12 +959,13 @@ const runPrepared = async (prepared: NonNullable<ConversationReply['submission']
 
 const submitText = async (): Promise<void> => {
   const text = inputText.value.trim()
-  if ((!text && pendingAttachments.value.length === 0) || sendingText.value || loadingConversation.value || busy.value || conversation.value === null || conversation.value.pending_choice !== null) return
+  if ((!text && pendingAttachments.value.length === 0 && !canSubmitWithAction.value) || sendingText.value || loadingConversation.value || busy.value || conversation.value === null || conversation.value.pending_choice !== null) return
   reconcileNotWrittenNotice.value = ''
   stopWriteInProgressNotice.value = ''
   stoppedGeneration.value = null
   attachmentError.value = ''
   closeMentionPopover()
+  closeSlashPopover()
   sendingText.value = true
   try {
     if (explicitNone.value && waiting.value?.type === 'FIELD' && waiting.value.field === 'next_action') {
@@ -985,14 +986,17 @@ const submitText = async (): Promise<void> => {
     lastSubmittedText.value = text
     unacceptedText.value = text
     const mentioned = mentionedCustomer.value
+    const action = selectedAction.value
     const attachments = pendingAttachments.value
-    const fingerprint = `text:${text}:${mentioned?.public_id ?? ''}:${attachments.map((a) => a.file_name).join(',')}`
+    const displayText = text || (action !== null ? `/${action.label}` : '')
+    const fingerprint = `text:${text}:${mentioned?.public_id ?? ''}:${action?.kind ?? ''}:${attachments.map((a) => a.file_name).join(',')}`
     const request = {
       text,
       client_request_id: requestKey(fingerprint),
       expected_version: conversation.value.version,
       ...(mentioned !== null ? { mentioned_customer_public_id: mentioned.public_id } : {}),
       ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+      ...(action !== null ? { explicit_action: action.kind } : {}),
     }
     if (typeof window.URL.createObjectURL === 'function') {
       for (const item of attachments) {
@@ -1001,18 +1005,20 @@ const submitText = async (): Promise<void> => {
         }
       }
     }
-    pushEntry('user', text, null, false, uploadedAttachments)
+    pushEntry('user', displayText, null, false, uploadedAttachments)
     inputText.value = ''
     mentionedCustomer.value = null
+    selectedAction.value = null
     pendingAttachments.value = []
     clearStoredDraft()
-    await dispatchConversation(() => assistantApi.conversationText(request), text, {
+    await dispatchConversation(() => assistantApi.conversationText(request), displayText, {
       key: request.client_request_id,
       fingerprint,
       cardNotice: false,
       onNotSaved: () => {
         restoreUnacceptedText()
         if (mentioned !== null && mentionedCustomer.value === null) mentionedCustomer.value = mentioned
+        if (action !== null && selectedAction.value === null) selectedAction.value = action
         if (attachments.length > 0 && pendingAttachments.value.length === 0) pendingAttachments.value = attachments
       }
     })
@@ -1029,6 +1035,33 @@ const onInputEnter = (event: KeyboardEvent): void => {
 }
 
 const onComposerKeydown = (event: KeyboardEvent): void => {
+  if (slashOpen.value) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (filteredSlashActions.value.length > 0) {
+        slashActiveIndex.value = (slashActiveIndex.value + 1) % filteredSlashActions.value.length
+      }
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (filteredSlashActions.value.length > 0) {
+        slashActiveIndex.value = (slashActiveIndex.value - 1 + filteredSlashActions.value.length) % filteredSlashActions.value.length
+      }
+      return
+    }
+    if ((event.key === 'Enter' || event.keyCode === 13) && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault()
+      const selected = filteredSlashActions.value[slashActiveIndex.value]
+      if (selected !== undefined) selectSlashAction(selected)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeSlashPopover()
+      return
+    }
+  }
   if (mentionOpen.value) {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -1424,12 +1457,40 @@ interface MentionedCustomer {
   public_id: string
   account_name: string
 }
+interface SlashActionItem {
+  kind: TaskKind
+  label: string
+  description: string
+  keywords: readonly string[]
+}
+const SLASH_ACTIONS: readonly SlashActionItem[] = [
+  { kind: 'customer_activity', label: '记跟进', description: '记录客户沟通、技术排查或会议跟进', keywords: ['跟进', '记录', 'activity', 'followup', 'jgj'] },
+  { kind: 'contact_create', label: '新建联系人', description: '为客户新增联系人信息', keywords: ['联系人', '新建', 'contact', 'lxr'] },
+  { kind: 'contact_supplement', label: '补充联系人', description: '为已有联系人补充电话、职位等资料', keywords: ['补充', '联系人', 'contact', 'supplement', 'bclxr'] },
+  { kind: 'invoice_title_create', label: '新建开票抬头', description: '登记客户开票抬头与税号', keywords: ['开票', '抬头', '发票', 'invoice', 'kp'] },
+  { kind: 'deployment_create', label: '新建部署信息', description: '记录客户环境或部署配置', keywords: ['部署', '环境', 'deployment', 'bs'] },
+  { kind: 'opportunity_create', label: '新建商机', description: '为客户创建新的销售商机', keywords: ['商机', '机会', 'opportunity', 'sj'] },
+  { kind: 'customer_create', label: '新建客户', description: '录入新客户档案', keywords: ['客户', '新建', 'customer', 'kh'] },
+]
+const ENTITY_ACTION_KINDS: ReadonlySet<TaskKind> = new Set([
+  'contact_create',
+  'contact_supplement',
+  'invoice_title_create',
+  'deployment_create',
+  'opportunity_create',
+  'customer_create',
+])
+const findSlashAction = (kind: unknown): SlashActionItem | null => (
+  typeof kind === 'string' ? (SLASH_ACTIONS.find((item) => item.kind === kind) ?? null) : null
+)
 interface StoredAssistantDraft {
   text: string
   mentionedCustomer: MentionedCustomer | null
+  explicitAction?: TaskKind | null
   updatedAt: string
 }
 const mentionedCustomer = shallowRef<MentionedCustomer | null>(null)
+const selectedAction = shallowRef<SlashActionItem | null>(null)
 const draftRestoredAt = ref<string | null>(null)
 let draftSaveTimer: ReturnType<typeof setTimeout> | null = null
 let restoringDraft = false
@@ -1469,6 +1530,7 @@ const clearDraft = (): void => {
   restoringDraft = true
   inputText.value = ''
   mentionedCustomer.value = null
+  selectedAction.value = null
   clearStoredDraft()
   restoringDraft = false
 }
@@ -1483,13 +1545,15 @@ const scheduleDraftSave = (): void => {
     if (disposed || draftStorageKey.value !== key) return
     const text = inputText.value
     const customer = mentionedCustomer.value
+    const action = selectedAction.value
     try {
-      if (text.trim() === '' && customer === null) {
+      if (text.trim() === '' && customer === null && action === null) {
         window.localStorage.removeItem(key)
       } else {
         const payload: StoredAssistantDraft = {
           text,
           mentionedCustomer: customer,
+          explicitAction: action?.kind ?? null,
           updatedAt: new Date().toISOString(),
         }
         window.localStorage.setItem(key, JSON.stringify(payload))
@@ -1500,7 +1564,7 @@ const scheduleDraftSave = (): void => {
   }, 300)
 }
 
-watch([inputText, mentionedCustomer], () => {
+watch([inputText, mentionedCustomer, selectedAction], () => {
   scheduleDraftSave()
 })
 
@@ -1513,10 +1577,11 @@ watch(draftStorageKey, (nextKey, prevKey) => {
     restoringDraft = true
     inputText.value = ''
     mentionedCustomer.value = null
+    selectedAction.value = null
     draftRestoredAt.value = null
     restoringDraft = false
   }
-  if (nextKey === null || inputText.value !== '' || mentionedCustomer.value !== null) return
+  if (nextKey === null || inputText.value !== '' || mentionedCustomer.value !== null || selectedAction.value !== null) return
   try {
     const raw = window.localStorage.getItem(nextKey)
     if (raw === null) return
@@ -1535,11 +1600,13 @@ watch(draftStorageKey, (nextKey, prevKey) => {
         }
       }
     }
+    const savedAction = findSlashAction(record['explicitAction'])
     const updatedAt = typeof record['updatedAt'] === 'string' ? record['updatedAt'] : ''
-    if (savedText.trim() === '' && savedCustomer === null) return
+    if (savedText.trim() === '' && savedCustomer === null && savedAction === null) return
     restoringDraft = true
     inputText.value = savedText
     mentionedCustomer.value = savedCustomer
+    selectedAction.value = savedAction
     draftRestoredAt.value = formatDraftTime(updatedAt) || '刚刚'
     restoringDraft = false
   } catch {
@@ -1601,6 +1668,7 @@ const scheduleMentionSearch = (search: string): void => {
 
 const openMentionPopover = (): void => {
   if (inputDisabled.value) return
+  closeSlashPopover()
   mentionTriggerStart.value = null
   mentionQuery.value = ''
   mentionOpen.value = true
@@ -1630,6 +1698,7 @@ const detectMentionTrigger = (): void => {
 
 watch(inputText, () => {
   detectMentionTrigger()
+  detectSlashTrigger()
 })
 
 const selectMentionCustomer = (customer: CustomerResponse): void => {
@@ -1649,6 +1718,80 @@ const selectMentionCustomer = (customer: CustomerResponse): void => {
 
 const removeMentionedCustomer = (): void => {
   mentionedCustomer.value = null
+}
+
+// / explicit action picker
+const slashOpen = ref(false)
+const slashQuery = ref('')
+const slashActiveIndex = ref(0)
+const slashTriggerStart = ref<number | null>(null)
+
+const filteredSlashActions = computed<readonly SlashActionItem[]>(() => {
+  const q = slashQuery.value.trim().toLowerCase()
+  if (q === '') return SLASH_ACTIONS
+  return SLASH_ACTIONS.filter((item) => (
+    item.label.toLowerCase().includes(q)
+    || item.description.toLowerCase().includes(q)
+    || item.kind.toLowerCase().includes(q)
+    || item.keywords.some((kw) => kw.toLowerCase().includes(q))
+  ))
+})
+
+const closeSlashPopover = (): void => {
+  slashOpen.value = false
+  slashTriggerStart.value = null
+  slashQuery.value = ''
+  slashActiveIndex.value = 0
+}
+
+const openSlashPopover = (): void => {
+  if (inputDisabled.value) return
+  closeMentionPopover()
+  slashTriggerStart.value = null
+  slashQuery.value = ''
+  slashActiveIndex.value = 0
+  slashOpen.value = true
+  void nextTick(() => { getComposerEl()?.focus({ preventScroll: true }) })
+}
+
+const detectSlashTrigger = (): void => {
+  if (inputDisabled.value) {
+    if (slashOpen.value) closeSlashPopover()
+    return
+  }
+  const el = getComposerEl()
+  const caretPos = el?.selectionStart ?? inputText.value.length
+  const beforeCaret = inputText.value.slice(0, caretPos)
+  const match = /(?:^|\s)\/([^\s/]*)$/.exec(beforeCaret)
+  if (match !== null) {
+    if (mentionOpen.value) closeMentionPopover()
+    const query = match[1] ?? ''
+    slashTriggerStart.value = caretPos - query.length - 1
+    slashQuery.value = query
+    slashActiveIndex.value = 0
+    slashOpen.value = true
+  } else if (slashTriggerStart.value !== null) {
+    closeSlashPopover()
+  }
+}
+
+const selectSlashAction = (action: SlashActionItem): void => {
+  selectedAction.value = action
+  const start = slashTriggerStart.value
+  if (start !== null) {
+    const el = getComposerEl()
+    const caretPos = el?.selectionStart ?? inputText.value.length
+    const end = Math.max(start + 1, caretPos)
+    const before = inputText.value.slice(0, start)
+    const after = inputText.value.slice(end)
+    inputText.value = `${before}${after}`.replace(/^\s+/, '')
+  }
+  closeSlashPopover()
+  void nextTick(() => { getComposerEl()?.focus({ preventScroll: true }) })
+}
+
+const removeSelectedAction = (): void => {
+  selectedAction.value = null
 }
 
 onUnmounted(() => {
@@ -2053,7 +2196,8 @@ const entrySpacing = (index: number): string => {
 // 等待待办卡片时输入框被禁用；用一行文字说明原因，不靠边框变色。
 const cardLocked = computed(() => conversation.value?.pending_choice != null)
 const inputDisabled = computed(() => loadingConversation.value || busy.value || conversation.value?.pending_choice != null)
-const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim() === '' && pendingAttachments.value.length === 0))
+const canSubmitWithAction = computed(() => selectedAction.value !== null && ENTITY_ACTION_KINDS.has(selectedAction.value.kind))
+const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim() === '' && pendingAttachments.value.length === 0 && !canSubmitWithAction.value))
 const applyEmptySuggestion = (suggestion: string): void => {
   if (inputDisabled.value) return
   inputText.value = suggestion
@@ -3015,6 +3159,35 @@ void loadConversation()
           </li>
         </ul>
       </div>
+      <div
+        v-if="slashOpen"
+        class="absolute bottom-full left-0 right-0 z-20 mb-space-2 rounded-lg border border-border bg-card p-space-2 shadow-2"
+        role="listbox"
+        aria-label="选择快捷操作"
+        data-assistant-slash-popover
+      >
+        <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
+          选择快捷操作 · 输入关键词筛选（↑↓ 选择，Enter 确认）
+        </div>
+        <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的操作</div>
+        <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
+          <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
+            <button
+              type="button"
+              role="option"
+              :aria-selected="idx === slashActiveIndex"
+              :data-assistant-slash-option="action.kind"
+              class="flex w-full items-center justify-between gap-space-2 rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
+              :class="idx === slashActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+              @mousedown.prevent="selectSlashAction(action)"
+              @mouseenter="slashActiveIndex = idx"
+            >
+              <span class="shrink-0 font-medium">/ {{ action.label }}</span>
+              <span class="truncate text-caption text-muted-foreground">{{ action.description }}</span>
+            </button>
+          </li>
+        </ul>
+      </div>
       <p v-if="reconciliationRequired" class="mb-space-2 flex items-center gap-space-2 text-caption text-muted-foreground" data-assistant-reconcile-lock>
         <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
         <span>{{ RECONCILE_LOCKED_HINT }}</span>
@@ -3059,10 +3232,25 @@ void loadConversation()
         {{ attachmentError }}
       </p>
       <div
-        v-if="mentionedCustomer !== null || pendingAttachments.length > 0"
+        v-if="selectedAction !== null || mentionedCustomer !== null || pendingAttachments.length > 0"
         class="mb-space-2 flex flex-wrap items-center gap-space-2"
         data-assistant-composer-chips
       >
+        <span
+          v-if="selectedAction !== null"
+          class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-secondary px-space-2 py-space-1 text-caption text-secondary-foreground"
+          data-assistant-slash-chip
+        >
+          <span class="max-w-[160px] truncate" :title="selectedAction.label">/ {{ selectedAction.label }}</span>
+          <button
+            type="button"
+            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+            aria-label="移除操作"
+            @click="removeSelectedAction"
+          >
+            <X class="size-icon-sm" aria-hidden="true" />
+          </button>
+        </span>
         <span
           v-if="mentionedCustomer !== null"
           class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-secondary px-space-2 py-space-1 text-caption text-secondary-foreground"
@@ -3130,6 +3318,19 @@ void loadConversation()
             @click="openMentionPopover"
           >
             <AtSign class="size-icon-sm" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+            title="/ 指定操作"
+            aria-label="/ 指定操作"
+            :disabled="inputDisabled"
+            data-assistant-slash-trigger
+            @click="openSlashPopover"
+          >
+            <Slash class="size-icon-sm" aria-hidden="true" />
           </Button>
           <Button
             type="button"

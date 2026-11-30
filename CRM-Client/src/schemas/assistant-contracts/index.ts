@@ -18,6 +18,7 @@ export const EntityKindSchema = z.enum([
 ])
 export type EntityKind = z.infer<typeof EntityKindSchema>
 export const TaskKindSchema = z.enum(['customer_activity', ...EntityKindSchema.options])
+export type TaskKind = z.infer<typeof TaskKindSchema>
 
 const EntityFieldValueSchema = z.object({
   value: z.union([z.string().max(2000), z.number(), z.array(z.string().max(64))]).nullable().optional(),

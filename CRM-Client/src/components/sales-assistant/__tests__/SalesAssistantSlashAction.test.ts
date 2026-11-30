@@ -1,0 +1,212 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as AssistantApiModule from '@/api/assistant'
+
+const openConversation = vi.hoisted(() => vi.fn())
+const conversationText = vi.hoisted(() => vi.fn())
+const pendingDrafts = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/assistant', async (importOriginal) => ({
+  ...(await importOriginal<typeof AssistantApiModule>()),
+  assistantApi: {
+    openConversation,
+    conversationText,
+    pendingDrafts,
+    getConversation: vi.fn(),
+    resumeConversation: vi.fn(),
+  },
+  submitInputStream: vi.fn(),
+}))
+
+import SalesAssistantChat from '../SalesAssistantChat.vue'
+import type { TeamResponse } from '@/api/team'
+import type { UserResponse } from '@/schemas/auth'
+import type { ConversationView } from '@/schemas/assistant-contracts'
+import { useTeamStore } from '@/stores/team'
+import { useUserStore } from '@/stores/user'
+
+const DRAFT_KEY = 'crmwolf:assistant:draft:1:12:asc_1'
+const team: TeamResponse = { id: 1, name: '演示', code: 'DEMO', owner_id: '12', created_at: '2026-01-01T00:00:00Z' }
+const owner: UserResponse = {
+  id: 12, name: '所有者', email: 'owner@example.com', mobile: null, avatar_url: null, employee_no: null,
+  region: null, status: 'active', created_at: null, updated_at: null, roles: null,
+}
+const baseView = (overrides: Partial<ConversationView> = {}): ConversationView => ({
+  public_id: 'asc_1',
+  version: 3,
+  focused_task: null,
+  pending_choice: null,
+  has_pending_request: false,
+  older_cursor: null,
+  messages: [],
+  ...overrides,
+})
+
+let wrapper: VueWrapper | undefined
+
+const mountChat = async (overrides: Partial<ConversationView> = {}): Promise<VueWrapper> => {
+  setActivePinia(createPinia())
+  useTeamStore().currentTeam = team
+  useUserStore().userInfo = owner
+  openConversation.mockResolvedValue(baseView(overrides))
+  pendingDrafts.mockResolvedValue([])
+  conversationText.mockResolvedValue({
+    conversation: baseView({ version: 4 }),
+    submission: null,
+  })
+  wrapper = mount(SalesAssistantChat)
+  await flushPromises()
+  return wrapper
+}
+
+describe('SalesAssistantChat / explicit action picker', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = undefined
+    vi.useRealTimers()
+    window.localStorage.clear()
+  })
+
+  it('opens all 7 actions from the / toolbar button and selects one as a removable chip', async () => {
+    const w = await mountChat()
+    const trigger = w.find('[data-assistant-slash-trigger]')
+    expect(trigger.exists()).toBe(true)
+
+    await trigger.trigger('click')
+    const popover = w.find('[data-assistant-slash-popover]')
+    expect(popover.exists()).toBe(true)
+    const options = popover.findAll('[role="option"]')
+    expect(options).toHaveLength(7)
+
+    const supplementOption = popover.find('[data-assistant-slash-option="contact_supplement"]')
+    expect(supplementOption.exists()).toBe(true)
+    await supplementOption.trigger('mousedown')
+
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)
+    const chip = w.find('[data-assistant-composer-chips] [data-assistant-slash-chip]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toContain('补充联系人')
+
+    await chip.find('button[aria-label="移除操作"]').trigger('click')
+    expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
+  })
+
+  it('triggers on / at start-of-line or after whitespace, filters by keyword, and supports keyboard navigation', async () => {
+    const w = await mountChat()
+    const textarea = w.find('textarea[aria-label="客户沟通内容"]')
+
+    await textarea.setValue('/开票')
+    const popover = w.find('[data-assistant-slash-popover]')
+    expect(popover.exists()).toBe(true)
+    expect(popover.findAll('[role="option"]')).toHaveLength(1)
+    expect(popover.text()).toContain('新建开票抬头')
+
+    await textarea.trigger('keydown', { key: 'Enter' })
+    expect(w.find('[data-assistant-slash-chip]').text()).toContain('新建开票抬头')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('')
+
+    // Trigger after whitespace and navigate with ArrowDown + Escape
+    await textarea.setValue('睿狐科技 /')
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(true)
+    await textarea.trigger('keydown', { key: 'ArrowDown' })
+    expect(w.findAll('[data-assistant-slash-popover] [role="option"]')[1]?.attributes('aria-selected')).toBe('true')
+    await textarea.trigger('keydown', { key: 'Escape' })
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)
+  })
+
+  it('does not misfire on dates, URLs, or mid-word slashes', async () => {
+    const w = await mountChat()
+    const textarea = w.find('textarea[aria-label="客户沟通内容"]')
+
+    for (const text of ['2026/11/30', 'https://example.com/path', '技术/售后支持']) {
+      await textarea.setValue(text)
+      expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)
+    }
+  })
+
+  it('keeps at most 1 action chip and replaces previous action on re-select', async () => {
+    const w = await mountChat()
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="customer_activity"]').trigger('mousedown')
+    expect(w.findAll('[data-assistant-slash-chip]')).toHaveLength(1)
+    expect(w.find('[data-assistant-slash-chip]').text()).toContain('记跟进')
+
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="opportunity_create"]').trigger('mousedown')
+    expect(w.findAll('[data-assistant-slash-chip]')).toHaveLength(1)
+    expect(w.find('[data-assistant-slash-chip]').text()).toContain('新建商机')
+  })
+
+  it('requires text or attachment for /记跟进, but allows empty submit for the 6 entity actions', async () => {
+    const w = await mountChat()
+    const sendBtn = w.find('button[aria-label="发送"]')
+
+    // Select /记跟进 without text -> send stays disabled
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="customer_activity"]').trigger('mousedown')
+    expect(sendBtn.attributes('disabled')).toBeDefined()
+
+    // Add text -> send enabled and sends explicit_action: 'customer_activity'
+    await w.find('textarea[aria-label="客户沟通内容"]').setValue('和客户确认了排查进展')
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
+    await sendBtn.trigger('click')
+    await flushPromises()
+    expect(conversationText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: '和客户确认了排查进展',
+        explicit_action: 'customer_activity',
+      })
+    )
+    expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
+
+    // Select an entity action without text -> send enabled and submits empty text + explicit_action
+    conversationText.mockClear()
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="contact_create"]').trigger('mousedown')
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
+    await sendBtn.trigger('click')
+    await flushPromises()
+    expect(conversationText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: '',
+        explicit_action: 'contact_create',
+      })
+    )
+  })
+
+  it('persists and restores selected explicit_action in localStorage draft', async () => {
+    const w = await mountChat()
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="deployment_create"]').trigger('mousedown')
+    vi.advanceTimersByTime(350)
+
+    const stored = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? '{}') as Record<string, unknown>
+    expect(stored['explicitAction']).toBe('deployment_create')
+
+    w.unmount()
+    wrapper = undefined
+
+    const w2 = await mountChat()
+    expect(w2.find('[data-assistant-slash-chip]').text()).toContain('新建部署信息')
+  })
+
+  it('disables / trigger when composer inputDisabled is true', async () => {
+    const w = await mountChat({
+      pending_choice: {
+        entry_id: 'e_1',
+        prompt: '请选择',
+      },
+    })
+    const trigger = w.find('[data-assistant-slash-trigger]')
+    expect(trigger.attributes('disabled')).toBeDefined()
+    await trigger.trigger('click')
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)
+  })
+})

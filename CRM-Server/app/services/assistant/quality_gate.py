@@ -66,9 +66,16 @@ class AssistantQualityResponse(BaseModel):
 
 def quality_system_prompt(kind: str) -> str:
     rubric = get_activity_evaluation_rubric("meeting" if kind != "FOLLOW_UP" else "follow_up")
+    extra = (
+        "技术支持、排障或售后答疑类跟进，只要记录了具体问题、技术排查/解决进展与待客户验证或后续动作，"
+        "即属于有效推进，不得因缺少商务/采购阶段信息而扣分。"
+        if kind == "FOLLOW_UP"
+        else ""
+    )
     return (
         f"你是 CRM 客户活动质检员。按{rubric.title}评分。\n"
         f"{rubric.principles}\n重点：{rubric.emphasis}\n"
+        f"{extra}"
         "只根据用户原文与最终稿事实评分，不得编造。score 为 0-100 整数；"
         "principle_scores 数组逐维列出 name、score、max_score、comment；低分只提一个最重要的补充问题。"
     )

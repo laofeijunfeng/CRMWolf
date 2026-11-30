@@ -92,7 +92,15 @@ def _refuse(message: str, *links: ConversationLink) -> IntentVerdict:
     return IntentVerdict(route="refuse", message=not_written(message), links=links)
 
 
-def judge_intent(plan: AgentSemanticPlan, confidence: float) -> IntentVerdict:
+def verdict_for_explicit_action(action: TaskKind) -> IntentVerdict:
+    """Authoritative server verdict when the user explicitly selects a `/` action."""
+
+    if action == "customer_activity":
+        return IntentVerdict(route="activity", task_kind="customer_activity")
+    return IntentVerdict(route="entity", task_kind=action)
+
+
+def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments: bool = False) -> IntentVerdict:
     """The single rule set deciding what a root sentence may become."""
 
     sure = min(confidence, plan.confidence)
@@ -105,6 +113,8 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float) -> IntentVerdict:
     if sure < CONFIDENT:
         if entity_kind is not None and plan.speech_act in _WRITE_ACTS and sure >= INTENT_QUESTION_FLOOR:
             return IntentVerdict(route="intent_question", task_kind=entity_kind)
+        if has_attachments:
+            return IntentVerdict(route="intent_question", task_kind="customer_activity")
         return _refuse(UNCLEAR_MESSAGE)
     if plan.speech_act == "ASK_FACT" and operation == "READ":
         return IntentVerdict(route="query")
@@ -141,7 +151,13 @@ def open_verdict_task(
     task = accept_create(db, team_id=team_id, user_id=user_id, key=key, goal=goal, task_kind=verdict.task_kind)
     if verdict.route != "intent_question" or task.version != 0:
         return task
-    label = ENTITY_LABELS[verdict.task_kind]
+    if verdict.task_kind == "customer_activity":
+        prompt = "这张图需要记成一条客户跟进，还是这次先不记录？"
+        candidates = [{"id": "activity", "label": "记一条跟进"}, {"id": "cancel", "label": "这次不记录"}]
+    else:
+        label = ENTITY_LABELS[verdict.task_kind]
+        prompt = f"这句要存为{label}，还是记一条跟进？"
+        candidates = [{"id": "entity", "label": f"存为{label}"}, {"id": "activity", "label": "记一条跟进"}]
     task = apply_task_update(
         db,
         task,
@@ -150,8 +166,8 @@ def open_verdict_task(
                 type="OBJECT_SELECTION",
                 field=INTENT_FIELD,
                 question_id=f"q_{task.public_id}_intent",
-                prompt=f"这句要存为{label}，还是记一条跟进？",
-                candidates=[{"id": "entity", "label": f"存为{label}"}, {"id": "activity", "label": "记一条跟进"}],
+                prompt=prompt,
+                candidates=candidates,
             ),
             action_actor="SYSTEM",
             action_name="ask_entity_intent",

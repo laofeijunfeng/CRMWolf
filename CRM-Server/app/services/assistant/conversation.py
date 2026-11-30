@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from functools import cached_property
 from time import monotonic
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -41,13 +41,16 @@ from app.services.agent.principal import AgentPrincipal
 from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.result_sets import sign_query_results
 from app.services.agent.query.schemas import CRMQuerySpec, EntityRef
+from app.services.agent.semantic_plan import AgentSemanticPlan, BusinessObject, Operation, SpeechAct
 from app.services.agent.ui.schemas import PaginationBlock
 from app.services.assistant.contracts import (
+    ENTITY_KINDS,
     AcceptedProposalReceipt,
     DraftField,
     EntityCreateReceipt,
     TaskAuthority,
     TaskDraft,
+    TaskKind,
 )
 from app.services.assistant.conversation_router import ConversationRootClassifier
 from app.services.assistant.failure_contract import (
@@ -62,7 +65,13 @@ from app.services.assistant.failure_contract import (
     root_failure_presentation,
     root_failure_retryable,
 )
-from app.services.assistant.intent import IntentVerdict, judge_intent, not_written, open_verdict_task
+from app.services.assistant.intent import (
+    IntentVerdict,
+    judge_intent,
+    not_written,
+    open_verdict_task,
+    verdict_for_explicit_action,
+)
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.presentation import task_view
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT
@@ -602,13 +611,15 @@ class ConversationService:
     ) -> ConversationReply:
         conversation = self._conversation(db, team_id, user_id)
         raw = request.text.strip()
-        if not raw and not request.attachments:
+        if not raw and not request.attachments and request.explicit_action not in ENTITY_KINDS:
             raise crud.ConversationConflict("请输入这次客户沟通的内容。")
         payload: dict[str, object] = {"operation": "text", "text": raw}
         if request.mentioned_customer_public_id:
             payload["mentioned_customer_public_id"] = request.mentioned_customer_public_id
         if request.attachments:
             payload["attachments"] = [item.model_dump(mode="json") for item in request.attachments]
+        if request.explicit_action:
+            payload["explicit_action"] = request.explicit_action
         entry, execute, lease_version = crud.claim(
             db,
             conversation,
@@ -704,41 +715,45 @@ class ConversationService:
                     }
                     crud.save(db, conversation, entry, lease_version=lease_version)
                 effective_text = _effective_text(entry)
-                decision = await self._classify_root(
-                    db,
-                    conversation,
-                    entry,
-                    lease_version=lease_version,
-                    text=effective_text,
-                    tasks=tasks,
-                    recent_messages=recent_messages,
-                )
-                plan = decision.semantic_plan
-                if (
-                    decision.task_relation == "CONTINUE_TASK"
-                    and decision.boundary == "CONTINUE"
-                    and decision.target_task_public_id is None
-                    and decision.route in {"WORKFLOW", "CLARIFY"}
-                    and min(decision.confidence, plan.confidence) >= 0.8
-                    and plan.speech_act == "PROVIDE_SUPPLEMENT"
-                    and plan.business_object == "CUSTOMER_ACTIVITY"
-                    and plan.operation == "CREATE"
-                    and plan.customer_reference
-                ):
-                    referenced = crud.referenced_candidates(
-                        db, conversation, customer_reference=plan.customer_reference
+                explicit_action = _stored_explicit_action(entry.command_json.get("explicit_action"))
+                if explicit_action is not None:
+                    decision = _explicit_action_decision(explicit_action)
+                else:
+                    decision = await self._classify_root(
+                        db,
+                        conversation,
+                        entry,
+                        lease_version=lease_version,
+                        text=effective_text,
+                        tasks=tasks,
+                        recent_messages=recent_messages,
                     )
-                    if referenced:
-                        tasks = referenced
-                        decision = await self._classify_root(
-                            db,
-                            conversation,
-                            entry,
-                            lease_version=lease_version,
-                            text=effective_text,
-                            tasks=tasks,
-                            recent_messages=recent_messages,
+                    plan = decision.semantic_plan
+                    if (
+                        decision.task_relation == "CONTINUE_TASK"
+                        and decision.boundary == "CONTINUE"
+                        and decision.target_task_public_id is None
+                        and decision.route in {"WORKFLOW", "CLARIFY"}
+                        and min(decision.confidence, plan.confidence) >= 0.8
+                        and plan.speech_act == "PROVIDE_SUPPLEMENT"
+                        and plan.business_object == "CUSTOMER_ACTIVITY"
+                        and plan.operation == "CREATE"
+                        and plan.customer_reference
+                    ):
+                        referenced = crud.referenced_candidates(
+                            db, conversation, customer_reference=plan.customer_reference
                         )
+                        if referenced:
+                            tasks = referenced
+                            decision = await self._classify_root(
+                                db,
+                                conversation,
+                                entry,
+                                lease_version=lease_version,
+                                text=effective_text,
+                                tasks=tasks,
+                                recent_messages=recent_messages,
+                            )
             except crud.ConversationConflict:
                 raise
             except AssistantLLMError as exc:
@@ -897,10 +912,18 @@ class ConversationService:
                 lease_version=lease_version,
             )
         plan = decision.semantic_plan
-        supplemented = self._route_entity_text(db, conversation, entry, decision, lease_version=lease_version)
-        if supplemented is not None:
-            return supplemented
-        verdict = judge_intent(plan, decision.confidence)
+        explicit_action = _stored_explicit_action(entry.command_json.get("explicit_action"))
+        if explicit_action is not None:
+            verdict = verdict_for_explicit_action(explicit_action)
+        else:
+            supplemented = self._route_entity_text(db, conversation, entry, decision, lease_version=lease_version)
+            if supplemented is not None:
+                return supplemented
+            verdict = judge_intent(
+                plan,
+                decision.confidence,
+                has_attachments=bool(_stored_attachments(entry.command_json.get("attachments"))),
+            )
         if verdict.route == "refuse":
             return self._finish_message(
                 db, conversation, entry, verdict.message, lease_version=lease_version, links=verdict.links
@@ -1292,6 +1315,29 @@ class ConversationService:
             waiting = load_waiting(task)
             prompt = waiting.prompt if waiting is not None else "已按你的选择继续处理。"
             return self._finish_message(db, conversation, entry, prompt, task, lease_version=lease_version)
+        if load_authority(task).customer_public_id is None:
+            mentioned_id = entry.command_json.get("mentioned_customer_public_id")
+            mentioned = self._resolve_mentioned_customer(
+                db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                public_id=mentioned_id if isinstance(mentioned_id, str) else None,
+                require_write=True,
+            )
+            if mentioned is not None:
+                task = apply_task_update(
+                    db,
+                    task,
+                    TaskUpdate(
+                        draft=TaskDraft(
+                            customer=DraftField(status="ACCEPTED", value=str(mentioned.account_name))
+                        ),
+                        authority=TaskAuthority(customer_public_id=str(mentioned.public_id)),
+                        action_actor="SYSTEM",
+                        action_name="bind_mentioned_customer",
+                    ),
+                ).task
+                db.commit()
         return self._accept(
             db,
             conversation,
@@ -1410,6 +1456,8 @@ class ConversationService:
                 text_payload["mentioned_customer_public_id"] = stored["mentioned_customer_public_id"]
             if isinstance(stored.get("attachments"), list):
                 text_payload["attachments"] = stored["attachments"]
+            if isinstance(stored.get("explicit_action"), str):
+                text_payload["explicit_action"] = stored["explicit_action"]
             return await self.submit_text(
                 db,
                 team_id=team_id,
@@ -1908,6 +1956,39 @@ class ConversationService:
                 if isinstance(spec, dict):
                     return spec
         return None
+
+
+_EXPLICIT_ACTION_SPECS: dict[TaskKind, tuple[SpeechAct, BusinessObject, Operation]] = {
+    "customer_activity": ("ASSERT_EVENT", "CUSTOMER_ACTIVITY", "CREATE"),
+    "contact_create": ("REQUEST_ACTION", "CONTACT", "CREATE"),
+    "contact_supplement": ("REQUEST_ACTION", "CONTACT", "TRANSITION"),
+    "invoice_title_create": ("REQUEST_ACTION", "INVOICE_TITLE", "CREATE"),
+    "deployment_create": ("REQUEST_ACTION", "DEPLOYMENT_INFO", "CREATE"),
+    "opportunity_create": ("REQUEST_ACTION", "OPPORTUNITY", "CREATE"),
+    "customer_create": ("REQUEST_ACTION", "CUSTOMER", "CREATE"),
+}
+
+
+def _stored_explicit_action(raw: object) -> TaskKind | None:
+    if isinstance(raw, str) and raw in _EXPLICIT_ACTION_SPECS:
+        return cast("TaskKind", raw)
+    return None
+
+
+def _explicit_action_decision(action: TaskKind) -> ConversationDecision:
+    speech_act, business_object, operation = _EXPLICIT_ACTION_SPECS[action]
+    return ConversationDecision(
+        semantic_plan=AgentSemanticPlan(
+            speech_act=speech_act,
+            business_object=business_object,
+            operation=operation,
+            confidence=1.0,
+        ),
+        task_relation="NEW_TASK",
+        route="WORKFLOW",
+        boundary="NEW",
+        confidence=1.0,
+    )
 
 
 _STAGE_TITLES: dict[str, str] = {
