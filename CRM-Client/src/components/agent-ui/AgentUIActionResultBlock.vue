@@ -75,8 +75,7 @@ const toneByStatus = {
         v-if="openableEntity"
         type="button"
         variant="link"
-        size="sm"
-        class="max-w-full justify-start"
+        class="h-auto w-fit max-w-full justify-start p-0 text-left whitespace-normal [overflow-wrap:anywhere]"
         :aria-label="`打开${openableEntity.display_name}详情`"
         @click="emit('open-entity', openableEntity)"
       >

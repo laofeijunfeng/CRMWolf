@@ -409,14 +409,24 @@ def settle_activity_confirmation_receipt(
     draft_update = None
     if not already_committed:
         current_draft = TaskDraft.model_validate(task.draft_json or {})
-        draft_update = current_draft.model_copy(
-            update={
-                "content": DraftField(
-                    status="ACCEPTED",
-                    value=current_draft.content.value,
-                ),
-            }
+        raw_customer_name = command.get("customer_name")
+        confirmed_customer_name = (
+            raw_customer_name.strip()
+            if isinstance(raw_customer_name, str) and raw_customer_name.strip()
+            else (current_draft.customer.value.strip() if isinstance(current_draft.customer.value, str) else "")
         )
+        draft_updates: dict[str, object] = {
+            "content": DraftField(
+                status="ACCEPTED",
+                value=current_draft.content.value,
+            ),
+        }
+        if confirmed_customer_name:
+            draft_updates["customer"] = DraftField(
+                status="ACCEPTED",
+                value=confirmed_customer_name,
+            )
+        draft_update = current_draft.model_copy(update=draft_updates)
     committed_entries: list[dict[str, object]] | None = (
         None
         if already_committed

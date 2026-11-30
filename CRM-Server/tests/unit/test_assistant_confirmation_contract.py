@@ -189,6 +189,10 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
                 "customer_public_id": customer.public_id,
             }
         ]
+        assert confirmed.task.draft_json["customer"] == {
+            "status": "ACCEPTED",
+            "value": customer.account_name,
+        }
 
 
 @pytest.mark.asyncio
@@ -1826,3 +1830,26 @@ async def test_restore_rejects_unbound_direct_confirmation(db):
     }
     with pytest.raises(ValueError, match="confirmation does not match the frozen activity"):
         restore_activity_confirmation(session, task, action_name="no_change_activity_edit")
+
+
+@pytest.mark.asyncio
+async def test_confirmation_promotes_candidate_customer_alias_to_canonical_frozen_name(db):
+    """Raw-text candidate alias is promoted to ACCEPTED with canonical frozen customer_name on settle."""
+    session, _, _ = db
+    outcome, customer, _ = await freeze(db)
+    task = outcome.task
+    task.draft_json = {
+        **task.draft_json,
+        "customer": {"status": "CANDIDATE", "value": "睿狐"},
+    }
+    session.commit()
+
+    confirmed = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+        session, task, AssistantInput(kind="confirm", choice="confirm")
+    )
+    session.commit()
+
+    assert confirmed.task.draft_json["customer"] == {
+        "status": "ACCEPTED",
+        "value": customer.account_name,
+    }

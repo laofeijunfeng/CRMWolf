@@ -488,6 +488,11 @@ async def test_reconcile_written_settles_receipt_creates_followup_and_entry_with
     assert len(written_msgs) == 1
     assert written_msgs[0].projection is not None
     assert written_msgs[0].projection.activity_public_id == str(activity.id)
+    env.db.refresh(task)
+    assert task.draft_json["customer"] == {"status": "ACCEPTED", "value": customer.account_name}
+    assert written_msgs[0].ui is not None
+    result_block = next(block for block in written_msgs[0].ui.blocks if block.type == "action_result")
+    assert result_block.message == f"客户：{customer.account_name}\n活动类型：跟进"
 
 
 @pytest.mark.asyncio

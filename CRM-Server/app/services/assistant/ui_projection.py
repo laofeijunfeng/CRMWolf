@@ -1298,7 +1298,7 @@ def _proposal_facts(candidate: ProposalCandidate, message: ConversationMessage) 
             _add_fact(facts, "due_date", "截止时间", due)
         _add_fact(facts, "owner", "负责人", _string(payload.get("owner_name")) or _string(payload.get("owner")))
     elif candidate.kind == "opportunity_create" and message.task is not None:
-        _add_fact(facts, "customer", "客户", _accepted_value(message.task.draft.customer))
+        _add_fact(facts, "customer", "客户", _committed_customer_name(message.task))
     _add_fact(facts, "evidence", "证据", candidate.evidence_quote, group="context")
     return facts
 
@@ -1539,7 +1539,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
     if message.outcome == "failure" or message.error_code is not None:
         return None
     proposal = message.proposal_receipt
-    customer_name = _accepted_value(message.task.draft.customer) if message.task is not None else ""
+    customer_name = _committed_customer_name(message.task)
     if proposal is not None and proposal.kind in _PROPOSAL_LABELS:
         title, fallback = {
             "opportunity_stage": ("商机阶段已推进", "商机阶段"),
@@ -1677,6 +1677,23 @@ def _accepted_value(field: object) -> str:
     return _plain(value) if isinstance(value, str) else ""
 
 
+def _committed_customer_name(task: AssistantTaskView | None) -> str:
+    """Return accepted customer name, or fall back to CANDIDATE value once an activity is already committed."""
+
+    if task is None:
+        return ""
+    accepted = _accepted_value(task.draft.customer)
+    if accepted:
+        return accepted
+    if (
+        task.draft.customer.status == "CANDIDATE"
+        and any(receipt.kind == "customer_activity" for receipt in task.committed)
+        and isinstance(task.draft.customer.value, str)
+    ):
+        return _plain(task.draft.customer.value)
+    return ""
+
+
 def _result_message(message: ConversationMessage) -> str:
     """Facts already on the write snapshot. Never a second success sentence."""
 
@@ -1684,7 +1701,7 @@ def _result_message(message: ConversationMessage) -> str:
     if task is None:
         return "客户活动"
     lines: list[str] = []
-    customer = _accepted_value(task.draft.customer)
+    customer = _committed_customer_name(task)
     if customer:
         lines.append(f"客户：{customer}")
     kind = _KIND_LABELS.get(task.activity_kind or "")

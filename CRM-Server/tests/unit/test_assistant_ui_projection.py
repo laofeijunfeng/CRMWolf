@@ -1958,3 +1958,73 @@ def test_finalize_assistant_ui_enforces_at_most_one_active_interaction_across_co
     first_interaction = next(block for block in m1.ui.blocks if block.type == "interaction")
     assert first_interaction.state == "RESOLVED"
     assert first_interaction.submit_action_id is None
+
+def test_activity_written_replays_candidate_customer_name_when_activity_already_committed() -> None:
+    """Historical tasks settled before customer promotion still show full customer name on replay."""
+    task = _task(
+        activity_kind="ONLINE_MEETING",
+        draft=TaskDraft(
+            customer=DraftField(status="CANDIDATE", value="示例保险股份有限公司"),
+            content=DraftField(status="ACCEPTED", value="确认测试方案"),
+        ),
+        committed=[
+            {
+                "kind": "customer_activity",
+                "public_id": "1001",
+                "customer_id": 1,
+                "customer_public_id": _CUSTOMER_ID,
+            }
+        ],
+    )
+    msg = _message("m_written", "活动已写入", task, outcome="activity_written")
+    envelope = project_assistant_message(msg, active_waiting=False, active_boundary=False)
+    assert envelope is not None
+    result = next(block for block in envelope.blocks if block.type == "action_result")
+    assert result.title == "活动已写入"
+    assert result.message == "客户：示例保险股份有限公司\n活动类型：线上会议"
+    assert result.entity_ref is not None
+    assert result.entity_ref.display_name == "示例保险股份有限公司"
+    assert result.subject is not None
+    assert result.subject.display_name == "示例保险股份有限公司"
+
+
+def test_opportunity_create_proposal_after_committed_activity_uses_candidate_customer_name() -> None:
+    task = _task(
+        activity_kind="ONLINE_MEETING",
+        draft=TaskDraft(
+            customer=DraftField(status="CANDIDATE", value="示例保险股份有限公司"),
+            content=DraftField(status="ACCEPTED", value="确认测试方案"),
+        ),
+        waiting=_proposal_wait("opportunity_create", {"name": "年度合作商机"}),
+        committed=[
+            {
+                "kind": "customer_activity",
+                "public_id": "1001",
+                "customer_id": 1,
+                "customer_public_id": _CUSTOMER_ID,
+            }
+        ],
+    )
+    msg = _message("m_prop", "是否确认建议？", task)
+    envelope = project_assistant_message(msg, active_waiting=True, active_boundary=False)
+    assert envelope is not None
+    interaction = next(block for block in envelope.blocks if block.type == "interaction")
+    assert any(fact.label == "客户" and fact.value == "示例保险股份有限公司" for fact in interaction.facts)
+
+
+def test_uncommitted_candidate_customer_is_not_treated_as_committed() -> None:
+    """Pre-commit CANDIDATE customer must remain unaccepted until a customer_activity receipt exists."""
+    task = _task(
+        activity_kind="ONLINE_MEETING",
+        draft=TaskDraft(
+            customer=DraftField(status="CANDIDATE", value="未确认客户"),
+            content=DraftField(status="CANDIDATE", value="确认测试方案"),
+        ),
+        committed=[],
+    )
+    msg = _message("m_uncommitted", "活动已写入", task, outcome="activity_written")
+    envelope = project_assistant_message(msg, active_waiting=False, active_boundary=False)
+    assert envelope is not None
+    result = next(block for block in envelope.blocks if block.type == "action_result")
+    assert result.message == "活动类型：线上会议"
+    assert result.entity_ref is None

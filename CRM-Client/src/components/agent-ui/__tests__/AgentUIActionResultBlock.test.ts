@@ -90,4 +90,75 @@ describe('AgentUIActionResultBlock customer line', () => {
     expect(wrapper.text().match(/睿狐科技/g)).toEqual(['睿狐科技'])
     expect(wrapper.text()).not.toContain('部署信息部署')
   })
+
+  it('renders activity_written customer inline with unified text-body typography and no fallback link', async () => {
+    const activityCustomer = {
+      ref_id: 'customer:cus_123456',
+      resource: 'customer' as const,
+      public_id: 'cus_123456',
+      display_name: '示例保险股份有限公司',
+      result_set_id: null,
+      attributes: { customer_tab: 'activities' },
+    }
+    const wrapper = mount(AgentUIActionResultBlock, {
+      props: {
+        block: {
+          id: 'b_result_1',
+          type: 'action_result',
+          action_id: 'm_written',
+          status: 'SUCCESS',
+          title: '活动已写入',
+          message: '客户：示例保险股份有限公司\n活动类型：线上会议',
+          entity_ref: activityCustomer,
+          subject: activityCustomer,
+        },
+      },
+    })
+
+    const paragraphs = wrapper.findAll('p')
+    expect(paragraphs.map(p => p.text())).toEqual([
+      '活动已写入',
+      '客户：示例保险股份有限公司',
+      '活动类型：线上会议',
+    ])
+    for (const p of paragraphs.slice(1)) {
+      expect(p.classes()).toContain('text-body')
+      expect(p.classes()).toContain('text-foreground')
+    }
+
+    const buttons = wrapper.findAll('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]?.text()).toBe('示例保险股份有限公司')
+    await buttons[0]?.trigger('click')
+    expect(wrapper.emitted('open-entity')).toEqual([[activityCustomer]])
+  })
+
+  it('aligns fallback entity link flush left without sm button padding or fixed height', () => {
+    const wrapper = mount(AgentUIActionResultBlock, {
+      props: {
+        block: {
+          id: 'result-fallback',
+          type: 'action_result',
+          action_id: 'action-fallback',
+          status: 'SUCCESS',
+          title: '客户事实已写入',
+          message: '已更新客户事实',
+          entity_ref: customer,
+          subject: customer,
+        },
+      },
+    })
+
+    const button = wrapper.get('button')
+    expect(button.text()).toBe('睿狐科技')
+    expect(button.classes()).toContain('h-auto')
+    expect(button.classes()).toContain('p-0')
+    expect(button.classes()).toContain('w-fit')
+    expect(button.classes()).toContain('justify-start')
+    expect(button.classes()).toContain('text-left')
+    expect(button.classes()).toContain('whitespace-normal')
+    expect(button.classes()).toContain('[overflow-wrap:anywhere]')
+    expect(button.classes()).not.toContain('px-control-sm')
+    expect(button.classes()).not.toContain('h-control-sm')
+  })
 })
