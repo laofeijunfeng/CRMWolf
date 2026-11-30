@@ -1336,3 +1336,141 @@ it('renders structured Markdown in confirm_activity_write summary fact safely', 
   expect(summary.find('strong').text()).toBe('预算确认')
   expect(summary.html()).not.toContain('<script>')
 })
+
+it('renders inline customer input and new-customer exit for not-found entity select_customer', async () => {
+  const block = InteractionBlockSchema.parse({
+    id: 'b_customer_not_found',
+    type: 'interaction',
+    interaction_id: 'int_customer_not_found',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'ACTIVE',
+    prompt: '没有找到「星河测试有限公司」，请说明要存到哪个已有客户，或新建客户。',
+    fields: [],
+    options: [
+      { value: 'new_customer', label: '新建客户', description: null, disabled: false },
+    ],
+    submit_label: '提交',
+    submit_action_id: 'act_select_customer',
+  })
+
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  expect(wrapper.find('[data-agent-ui-choice]').exists()).toBe(false)
+  expect(wrapper.find('[data-agent-ui-customer-input]').exists()).toBe(true)
+  expect(wrapper.get('label').text()).toBe('存到已有客户')
+
+  const submitBtn = wrapper.findAll('button').find(btn => btn.text() === '查找并绑定')
+  expect(submitBtn?.attributes('disabled')).toBeDefined()
+
+  const input = wrapper.get('input')
+  await input.setValue('光大证券股份有限公司')
+  await input.trigger('keydown.enter')
+  expect(wrapper.emitted('submit')).toEqual([
+    ['act_select_customer', { text: '光大证券股份有限公司' }],
+  ])
+
+  // Clicking 新建客户 on a fresh instance emits choice: new_customer
+  const wrapper2 = mount(AgentUIInteractionBlock, { props: { block } })
+  await wrapper2.get('[data-agent-ui-new-customer]').trigger('click')
+  expect(wrapper2.emitted('submit')).toEqual([
+    ['act_select_customer', { choice: 'new_customer' }],
+  ])
+})
+
+it('renders existing candidates separately from inline input and new_customer for multi-match entity select_customer', async () => {
+  const block = InteractionBlockSchema.parse({
+    id: 'b_customer_multi',
+    type: 'interaction',
+    interaction_id: 'int_customer_multi',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'ACTIVE',
+    prompt: '找到多个匹配「光大」的客户，请选择一个，或新建客户。',
+    fields: [],
+    options: [
+      { value: '101', label: '光大证券股份有限公司', description: null, disabled: false },
+      { value: '102', label: '光大银行总行', description: null, disabled: false },
+      { value: 'new_customer', label: '新建客户', description: null, disabled: false },
+    ],
+    submit_label: '提交',
+    submit_action_id: 'act_select_customer_multi',
+  })
+
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  const choiceSection = wrapper.get('[data-agent-ui-choice]')
+  expect(choiceSection.text()).toContain('光大证券股份有限公司')
+  expect(choiceSection.text()).toContain('光大银行总行')
+  expect(choiceSection.text()).not.toContain('新建客户')
+  expect(wrapper.get('label').text()).toBe('以上都不是？输入其他客户名称')
+
+  const input = wrapper.get('input')
+  await input.setValue('星辰科技')
+  await wrapper.findAll('button').find(btn => btn.text() === '查找')?.trigger('click')
+  expect(wrapper.emitted('submit')).toEqual([
+    ['act_select_customer_multi', { text: '星辰科技' }],
+  ])
+})
+
+it('does not render inline customer input for non-entity select_customer without new_customer option', () => {
+  const block = InteractionBlockSchema.parse({
+    id: 'b_activity_customer',
+    type: 'interaction',
+    interaction_id: 'int_activity_customer',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'ACTIVE',
+    prompt: '找到多个客户，请选择。',
+    fields: [],
+    options: [
+      { value: '101', label: '光大证券股份有限公司', description: null, disabled: false },
+      { value: '102', label: '光大银行总行', description: null, disabled: false },
+    ],
+    submit_label: '提交',
+    submit_action_id: 'act_activity_customer',
+  })
+
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  expect(wrapper.find('[data-agent-ui-choice]').exists()).toBe(true)
+  expect(wrapper.find('[data-agent-ui-customer-input]').exists()).toBe(false)
+  expect(wrapper.find('[data-agent-ui-new-customer]').exists()).toBe(false)
+})
+
+it('collapses entity select_customer cleanly when READ_ONLY without inputs or buttons', () => {
+  const block = InteractionBlockSchema.parse({
+    id: 'b_customer_readonly',
+    type: 'interaction',
+    interaction_id: 'int_customer_readonly',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'READ_ONLY',
+    prompt: '没有找到「星河测试有限公司」，请说明要存到哪个已有客户，或新建客户。',
+    fields: [],
+    options: [
+      { value: 'new_customer', label: '新建客户', description: null, disabled: false },
+    ],
+    submit_label: '提交',
+    submit_action_id: null,
+  })
+
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  expect(wrapper.find('[data-agent-ui-customer-input]').exists()).toBe(false)
+  expect(wrapper.find('[data-agent-ui-new-customer]').exists()).toBe(false)
+  expect(wrapper.find('input').exists()).toBe(false)
+  expect(wrapper.find('button').exists()).toBe(false)
+})
