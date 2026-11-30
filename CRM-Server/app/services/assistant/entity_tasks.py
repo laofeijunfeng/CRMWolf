@@ -312,10 +312,13 @@ async def handle_entity_task(
         if reopened is None or reopened.type != AssistantWaitingType.ENTITY_FORM:
             return resumed
         return await _supplement(db, resumed.task, reopened, module, user, user_input.text, reporter)
-    if waiting.field == CUSTOMER_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
+    if waiting.field == CUSTOMER_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION and (
+        user_input.choice is not None or not (user_input.text or "").strip()
+    ):
         return _select_customer(db, task, module, user, user_input.choice)
-    if waiting.field == CUSTOMER_FIELD and waiting.type == AssistantWaitingType.FIELD and user_input.text:
-        entity = _entity(task).model_copy(update={"customer_name": user_input.text.strip()[:200]})
+    if waiting.field == CUSTOMER_FIELD and (user_input.text or "").strip():
+        # Typed beside the candidates (or answering 「存到哪个客户」): the name to look up next.
+        entity = _entity(task).model_copy(update={"customer_name": (user_input.text or "").strip()[:200]})
         return _resolve_customer(db, task, module, user, entity)
     if waiting.field == CONTACT_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
         return _select_contact(db, task, module, user, user_input.choice)
@@ -347,6 +350,11 @@ async def _intake(
         kind=module.KIND, customer_name=customer_name, extracted=quotes, source_text=source,
         credentials_mentioned=extraction.credentials_mentioned,
     )
+    if module.KIND == "invoice_title_create" and not customer_name:
+        from app.services.assistant.entity_forms.invoice_title import customer_lookup
+
+        # A company title is usually the customer's own name: try it before asking (CRM-195).
+        entity = entity.model_copy(update={"customer_name": customer_lookup(quotes)})
     if module.KIND == _CUSTOMER_KIND:
         refusal = _permission_refusal(db, task, module.KIND, None)
         if refusal is not None:
@@ -401,13 +409,15 @@ def _resolve_customer(
     if resolution.status == "RESOLVED" and resolution.customer is not None:
         return _bind_and_issue(db, task, module, user, entity, resolution.customer)
     if resolution.status == "AMBIGUOUS":
-        return _offer_customers(db, task, entity, f"“{name}”对应多个客户，存到哪一个？", [
+        return _offer_customers(db, task, entity, f"「{name}」对应多个客户，存到哪一个？", [
             {"id": item["id"], "label": item["account_name"]} for item in resolution.candidates
         ])
     if resolution.status == "DEPENDENCY_FAILURE":
         return _ask_customer(db, task, entity, "客户查询暂时失败，请再说一次客户名称。")
     # NOT_FOUND and PERMISSION_DENIED read the same: a denied match is never revealed.
-    return _offer_customers(db, task, entity, f"没找到可用的客户“{name}”。要新建这个客户吗？", [])
+    return _offer_customers(db, task, entity, (
+        f"没找到可用的客户「{name}」。可以直接回复要存到的已有客户名称，或新建这个客户。"
+    ), [])
 
 
 def _select_customer(

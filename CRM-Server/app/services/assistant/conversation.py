@@ -980,9 +980,14 @@ class ConversationService:
         if (
             focused is not None and waiting is not None and focused.status == "ACTIVE"
             and focused.task_kind != "customer_activity" and focused.active_turn_id is None
-            and waiting.type == "ENTITY_FORM" and (supplementing or is_defer_text(text))
         ):
-            return self._accept_text(db, conversation, entry, focused, waiting, lease_version=lease_version)
+            if waiting.type == "ENTITY_FORM" and (supplementing or is_defer_text(text)):
+                return self._accept_text(db, conversation, entry, focused, waiting, lease_version=lease_version)
+            if waiting.field == "customer" and (supplementing or decision.field_answer):
+                # The reply to 「存到哪个客户」: the name it carries is looked up next (CRM-195).
+                return self._accept_text(
+                    db, conversation, entry, focused, waiting, kind="submit_field", lease_version=lease_version
+                )
         if plan.speech_act != "PROVIDE_SUPPLEMENT" or (
             focused is not None and focused.status == "ACTIVE" and focused.task_kind == "customer_activity"
         ):
@@ -1010,10 +1015,11 @@ class ConversationService:
 
     def _accept_text(
         self, db: Session, conversation: AssistantConversation, entry: AssistantConversationEntry,
-        task: AssistantTask, waiting: TaskWaiting, *, lease_version: int,
+        task: AssistantTask, waiting: TaskWaiting, *, kind: Literal["text", "submit_field"] = "text",
+        lease_version: int,
     ) -> ConversationReply:
         return self._accept(db, conversation, entry, task, SubmitInputRequest(
-            kind="text", text=_effective_text(entry), client_request_id=f"conv-turn-{entry.public_id}",
+            kind=kind, text=_effective_text(entry), client_request_id=f"conv-turn-{entry.public_id}",
             action_id=waiting.action_id, expected_version=waiting.expected_version,
         ), lease_version=lease_version)
 
