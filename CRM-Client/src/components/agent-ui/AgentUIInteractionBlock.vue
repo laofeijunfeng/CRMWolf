@@ -13,6 +13,8 @@ import MultiSelectField from '@/components/crmwolf/MultiSelectField.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import type { AgentUIBlock, EntityRef, JsonObject, JsonValue } from '@/schemas/agent-contracts'
 import { isAgentEntityOpenable } from '@/components/agent/agentEntityNavigation'
 import { ENTITY_FORM_ACTIONS } from '@/schemas/agent-contracts/ui-interactions'
@@ -58,6 +60,7 @@ const openableSubject = computed<EntityRef | null>(() => (
 const interactionRef = ref<HTMLElement | null>(null)
 const selectedValues = ref<string[]>([])
 const manualDate = ref('')
+const manualCustomer = ref('')
 const fieldValues = ref<Record<string, JsonValue>>({})
 const validationAttempted = ref(false)
 const submitting = ref(false)
@@ -100,6 +103,7 @@ const resetFieldValues = (): void => {
   editedFieldErrors.value = {}
   validationAttempted.value = false
   manualDate.value = ''
+  manualCustomer.value = ''
 }
 const resetSelection = (): void => {
   const failedChoice = props.notice?.kind === 'failed' ? props.notice.choice : null
@@ -125,7 +129,7 @@ watch(() => props.block.fields, resetFieldValues)
 watch(() => props.locked, (locked, previous) => {
   if (previous !== true || locked === true || props.block.state !== 'ACTIVE') return
   const releaseForm = props.block.interaction_type === 'form' && props.block.allow_cancel
-  if (props.block.interaction_type === 'text_input' || releaseForm || isOpenFollowUpDisposition.value) submitting.value = false
+  if (props.block.interaction_type === 'text_input' || releaseForm || isOpenFollowUpDisposition.value || isEntityCustomerChoice.value) submitting.value = false
 })
 
 const isActive = computed(() => props.block.state === 'ACTIVE' && props.block.submit_action_id !== null)
@@ -257,6 +261,15 @@ const submitManualDate = (): void => {
   emit('submit', actionId, { text: value })
 }
 
+const submitManualCustomer = (): void => {
+  const actionId = props.block.submit_action_id
+  const value = manualCustomer.value.trim()
+  if (controlsDisabled.value || actionId === null || value === '') return
+  selectedValues.value = []
+  submitting.value = true
+  emit('submit', actionId, { text: value })
+}
+
 const kindEditorOpen = ref(false)
 const activityHistoryHeadingRef = ref<HTMLElement | null>(null)
 const isActivityConfirmation = computed(() => props.block.business_action === 'confirm_activity_write')
@@ -322,6 +335,14 @@ const kindHintChannels = computed((): string[] => {
 
 const choiceOptions = computed(() => (
   isActivityConfirmation.value ? activityActionOptions.value : props.block.options
+))
+const isEntityCustomerChoice = computed(() => (
+  props.block.interaction_type === 'choice'
+  && props.block.business_action === 'select_customer'
+  && props.block.options.some(option => option.value === 'new_customer')
+))
+const newCustomerOption = computed<InteractionOption | null>(() => (
+  props.block.options.find(option => option.value === 'new_customer') ?? null
 ))
 const showsChoiceOptions = computed(() => (
   isActive.value
@@ -395,6 +416,9 @@ const tileOption = (option: InteractionOption): TileOption => ({
   disabled: option.disabled
 })
 const choiceTileOptions = computed<TileOption[]>(() => choiceOptions.value.map(tileOption))
+const entityCustomerTileOptions = computed<TileOption[]>(() => (
+  choiceOptions.value.filter(option => option.value !== 'new_customer').map(tileOption)
+))
 // 活动类型的候选也走同一种瓦片语气。
 const kindTileOptions = (options: InteractionOption[] | undefined): TileOption[] => (options ?? []).map((option) => tileOption(option))
 const kindTileValue = (fact: InteractionBlock['facts'][number]): string => (
@@ -1204,7 +1228,77 @@ const submit = async (): Promise<void> => {
         >
           {{ block.hint }}
         </p>
-        <div class="grid gap-space-2" data-agent-ui-choice>
+        <template v-if="isEntityCustomerChoice">
+          <div v-if="entityCustomerTileOptions.length > 0" class="grid gap-space-2" data-agent-ui-choice>
+            <SegmentedChoiceControl
+              :model-value="selectedValues[0] ?? ''"
+              :options="entityCustomerTileOptions"
+              :disabled="controlsDisabled"
+              :labelled-by="`${block.id}-prompt`"
+              :id-prefix="`${block.id}-option`"
+              :invalid="selectionError !== null"
+              :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
+              wrap
+              class="[--segmented-choice-columns:2]"
+              @update:model-value="handleOptionClick"
+            />
+          </div>
+          <div class="grid gap-space-2" data-agent-ui-customer-input>
+            <Label :for="`${block.id}-manual-customer`" class="text-caption font-medium text-muted-foreground">
+              {{ entityCustomerTileOptions.length > 0 ? '以上都不是？输入其他客户名称' : '存到已有客户' }}
+            </Label>
+            <div class="flex flex-col gap-space-2 sm:flex-row sm:items-center">
+              <Input
+                :id="`${block.id}-manual-customer`"
+                :model-value="manualCustomer"
+                placeholder="输入已有客户名称，例如：光大证券股份有限公司"
+                :disabled="controlsDisabled"
+                :aria-describedby="entityCustomerTileOptions.length === 0 ? `${block.id}-manual-customer-hint` : undefined"
+                class="h-11 min-h-11 flex-1"
+                @update:model-value="manualCustomer = String($event)"
+                @keydown.enter.prevent="submitManualCustomer"
+              />
+              <Button
+                type="button"
+                class="min-h-11 shrink-0"
+                :loading="submitting && selectedValues.length === 0"
+                :disabled="controlsDisabled || manualCustomer.trim() === ''"
+                @click="submitManualCustomer"
+              >
+                {{ entityCustomerTileOptions.length > 0 ? '查找' : '查找并绑定' }}
+              </Button>
+            </div>
+            <p
+              v-if="entityCustomerTileOptions.length === 0"
+              :id="`${block.id}-manual-customer-hint`"
+              class="m-0 text-caption text-muted-foreground"
+            >
+              按 Enter 提交，也可直接在下方对话框回复客户名称
+            </p>
+          </div>
+          <div
+            v-if="newCustomerOption !== null"
+            class="flex items-center gap-space-3 text-caption text-muted-foreground"
+            aria-hidden="true"
+          >
+            <span class="h-px flex-1 bg-border" />
+            <span>或</span>
+            <span class="h-px flex-1 bg-border" />
+          </div>
+          <Button
+            v-if="newCustomerOption !== null"
+            type="button"
+            variant="outline"
+            class="min-h-11 w-full"
+            data-agent-ui-new-customer
+            :loading="submitting && optionSelected(newCustomerOption.value)"
+            :disabled="controlsDisabled || newCustomerOption.disabled"
+            @click="handleOptionClick(newCustomerOption.value)"
+          >
+            {{ newCustomerOption.label }}
+          </Button>
+        </template>
+        <div v-else class="grid gap-space-2" data-agent-ui-choice>
           <SegmentedChoiceControl
             v-if="block.selection_mode === 'multiple'"
             multiple

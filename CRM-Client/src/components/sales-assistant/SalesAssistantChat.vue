@@ -261,6 +261,12 @@ const inputPlaceholder = computed(() => {
       ? active.fields[0]?.placeholder ?? '请按当前问题补充信息'
       : '请按当前问题补充信息'
   }
+  if (waiting.value?.field === 'customer' && (waiting.value.type === 'FIELD' || waiting.value.type === 'OBJECT_SELECTION')) {
+    const hasNewCustomer = (waiting.value.candidates ?? []).some((candidate) => candidate.id === 'new_customer')
+    return hasNewCustomer
+      ? '输入要存到的已有客户名称，或点击上方「新建客户」…'
+      : '输入客户名称…'
+  }
   return '描述一次客户沟通，我来整理成跟进或会议纪要…'
 })
 
@@ -2326,7 +2332,12 @@ const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: Json
       return
     }
     const typed = typeof values['text'] === 'string' ? values['text'].trim() : ''
-    if (typed !== '') void submit({ kind: 'submit_field', text: typed }, entry.waiting)
+    if (typed !== '') {
+      holdAction(actionId)
+      void submit({ kind: 'submit_field', text: typed }, entry.waiting).then((started) => {
+        if (!started) releaseAction(actionId)
+      })
+    }
     return
   }
   if (block.interaction_type === 'text_input') {

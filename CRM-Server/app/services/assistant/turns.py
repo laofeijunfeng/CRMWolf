@@ -308,7 +308,17 @@ def accept_submit(
             if not isinstance(choice, str) or choice not in offered_ids or text is not None:
                 raise AssistantStateConflict("请从卡片给出的活动类型中选择。")
         elif waiting.type == "OBJECT_SELECTION":
-            if (
+            from app.services.assistant.entity_forms import ACTIONS as ENTITY_ACTIONS
+
+            # An entity task's customer question also takes a typed customer name (CRM-195).
+            typed_customer = (
+                task.task_kind in ENTITY_ACTIONS
+                and waiting.field == "customer"
+                and choice is None
+                and isinstance(text, str)
+                and bool(text.strip())
+            )
+            if not typed_customer and (
                 not isinstance(choice, str)
                 or choice not in {candidate.get("id") for candidate in waiting.candidates}
                 or text is not None

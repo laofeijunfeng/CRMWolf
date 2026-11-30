@@ -292,6 +292,162 @@ async def test_customer_the_user_cannot_access_reads_as_not_found_and_offers_cre
     assert session.query(Contact).count() == 0
 
 
+# ---------------------------------------------------------------------------
+# CRM-195 开票抬头按单位抬头匹配客户
+# ---------------------------------------------------------------------------
+
+TAX_ID = "91310000987654321Y"
+
+
+def _invoice(title: str, *, title_type: str | None = None, customer: str | None = None) -> EntityExtraction:
+    fields = [
+        {"key": "title", "value": title, "quote": title},
+        {"key": "taxpayer_id", "value": TAX_ID, "quote": TAX_ID},
+    ]
+    if title_type is not None:
+        fields.insert(0, {"key": "title_type", "value": title_type, "quote": f"{title_type}抬头"})
+    named = {"customer_name": {"value": customer, "quote": customer}} if customer else {}
+    return EntityExtraction.model_validate({**named, "fields": fields})
+
+
+async def _start_invoice(db, monkeypatch, title: str, *, title_type: str | None = None,
+                         customer: str | None = None) -> AssistantTask:
+    db[2].append(SimpleNamespace(code="invoice:title:create"))
+    lead = f"{customer}的" if customer else ""
+    kind = f"{title_type}抬头" if title_type else "开票信息"
+    source = f"记个{lead}{kind}\n{title}\n{TAX_ID}"
+    return await _start(db, monkeypatch, _invoice(title, title_type=title_type, customer=customer), source=source,
+                        kind="invoice_title_create")
+
+
+def _bound(task: AssistantTask) -> str | None:
+    from app.services.assistant.task_state import load_draft
+
+    return load_draft(task).entity.customer_public_id
+
+
+@pytest.mark.asyncio
+async def test_company_title_matching_one_customer_opens_the_bound_form_without_writing(db, monkeypatch):
+    session, _, _ = db
+    task = await _start_invoice(db, monkeypatch, "睿狐科技")
+
+    assert _form(task)["title"]["default_value"] == "睿狐科技"
+    assert _bound(task) == "cus_ruihu"
+    assert "抬头与客户名称不同" not in (load_waiting(task).hint or "")
+    assert _claims(session) == []
+    assert session.query(AssistantCRMEffect).count() == 0
+
+
+@pytest.mark.asyncio
+async def test_company_title_matching_several_customers_offers_each_and_new_customer(db, monkeypatch):
+    from app.services.customer_identity_resolution_service import customer_identity_resolution_service
+
+    session, _, _ = db
+    session.add(Customer(team_id=1, account_name="睿狐网络", public_id="cus_ruihu2", city="杭州", creator_id="2",
+                         owner_id="2"))
+    session.commit()
+    monkeypatch.setattr(customer_identity_resolution_service, "resolve", lambda *args, **kwargs: SimpleNamespace(
+        items=[{"id": "cus_ruihu"}, {"id": "cus_ruihu2"}], metadata={"identity_decision": "needs_choice"},
+    ))
+    task = await _start_invoice(db, monkeypatch, "睿狐")
+
+    waiting = load_waiting(task)
+    assert (waiting.type, waiting.prompt) == ("OBJECT_SELECTION", "「睿狐」对应多个客户，存到哪一个？")
+    ids = [item["id"] for item in waiting.candidates]
+    assert sorted(ids[:-1]) == ["cus_ruihu", "cus_ruihu2"] and ids[-1] == entity_tasks.NEW_CUSTOMER
+    assert _bound(task) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title", ["星河运动华东分公司", "别家科技"])
+async def test_unmatched_or_denied_title_reads_the_same_and_offers_only_new_customer(db, monkeypatch, title):
+    task = await _start_invoice(db, monkeypatch, title)
+
+    waiting = load_waiting(task)
+    assert (waiting.type, waiting.field) == ("OBJECT_SELECTION", "customer")
+    assert waiting.prompt == f"没找到可用的客户「{title}」。可以直接回复要存到的已有客户名称，或新建这个客户。"
+    assert [item["id"] for item in waiting.candidates] == [entity_tasks.NEW_CUSTOMER]
+    assert "cus_other" not in str(task.draft_json), "a denied match is never revealed or bound"
+
+
+@pytest.mark.asyncio
+async def test_composer_reply_to_unmatched_title_binds_that_customer_in_the_same_task(db, monkeypatch):
+    from app.services.assistant.conversation import ConversationService
+    from tests.unit.test_assistant_conversation import Classifier, decision, text
+
+    session, factory, _ = db
+    task = await _start_invoice(db, monkeypatch, "星河运动华东分公司")
+    service = ConversationService(classifier=Classifier(
+        decision(boundary="CONTINUE", target=task.public_id, speech="PROVIDE_SUPPLEMENT"),
+    ))
+    initial = service.open(session, team_id=1, user_id=2)
+
+    response = await service.submit_text(session, team_id=1, user_id=2, request=text(initial.version, "睿狐科技"))
+
+    assert response.submission is not None and response.submission.task_public_id == task.public_id
+    assert session.query(AssistantTask).count() == 1
+    turn = session.query(AssistantTurn).filter_by(task_id=task.id).order_by(AssistantTurn.id.desc()).first()
+    await turns.execute_turn(turn.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+    assert _bound(task) == "cus_ruihu"
+    assert _form(task)["title"]["default_value"] == "星河运动华东分公司"
+    assert "抬头与客户名称不同，请核对" in load_waiting(task).hint
+
+
+@pytest.mark.asyncio
+async def test_typed_text_is_still_refused_on_a_non_customer_entity_selection(db, monkeypatch):
+    from app.services.assistant.entity_tasks import CONTACT_FIELD
+    from app.services.assistant.task_state import TaskUpdate, TaskWaiting, apply_task_update
+
+    session, _, _ = db
+    task = await _start_invoice(db, monkeypatch, "星河运动华东分公司")
+    apply_task_update(session, task, TaskUpdate(waiting=TaskWaiting(
+        type="OBJECT_SELECTION", field=CONTACT_FIELD, question_id="q_contact", prompt="选联系人",
+        candidates=[{"id": "c1", "label": "王敏"}],
+    ), action_actor="SYSTEM", action_name="offer_contacts"))
+    session.commit()
+    waiting = load_waiting(task)
+
+    with pytest.raises(AssistantStateConflict):
+        turns.accept_submit(
+            session, task=task, key="typed-contact",
+            input_data={"kind": "submit_field", "text": "王敏", "choice": None},
+            action_id=waiting.action_id, expected_version=waiting.expected_version,
+        )
+
+
+@pytest.mark.asyncio
+async def test_new_customer_from_unmatched_title_prefills_the_title_as_account_name(db, monkeypatch):
+    from collections import defaultdict
+
+    # Option lists come from setup tables outside this fixture; they play no part in the prefill.
+    monkeypatch.setattr("app.services.assistant.entity_forms.customer._options", lambda ctx: defaultdict(list))
+    db[2].append(SimpleNamespace(code="customer:create"))
+    task = await _start_invoice(db, monkeypatch, "星河运动华东分公司")
+
+    await _submit(db, task, "pick-new", {"kind": "submit_field", "choice": entity_tasks.NEW_CUSTOMER})
+
+    assert _form(task)["account_name"]["default_value"] == "星河运动华东分公司"
+    assert db[0].query(Customer).count() == 2, "nothing is created before the rep saves"
+
+
+@pytest.mark.asyncio
+async def test_personal_title_is_never_looked_up_as_a_customer(db, monkeypatch):
+    task = await _start_invoice(db, monkeypatch, "睿狐科技", title_type="个人")
+
+    waiting = load_waiting(task)
+    assert (waiting.type, waiting.prompt) == ("FIELD", "存到哪个客户？")
+    assert _bound(task) is None
+
+
+@pytest.mark.asyncio
+async def test_named_customer_wins_over_a_different_title(db, monkeypatch):
+    task = await _start_invoice(db, monkeypatch, "星河运动华东分公司", customer="睿狐科技")
+
+    assert _bound(task) == "cus_ruihu"
+    assert "抬头与客户名称不同，请核对" in load_waiting(task).hint
+
 @pytest.mark.asyncio
 async def test_failed_write_without_effect_keeps_the_form_and_can_be_resubmitted(db, monkeypatch):
     session, _, _ = db

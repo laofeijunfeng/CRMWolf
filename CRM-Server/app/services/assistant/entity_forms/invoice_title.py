@@ -33,6 +33,20 @@ _TYPE_OPTIONS = [{"value": "COMPANY", "label": "单位"}, {"value": "PERSONAL", 
 _DIFF_LABELS = {"title": "抬头", "bank_name": "开户行", "bank_account": "开户账号", "address": "地址", "phone": "电话"}
 
 
+def customer_lookup(extracted: list[EntityQuote]) -> str | None:
+    """The customer name to look up when none was named: a company title usually is the customer's name.
+
+    A personal title names a person, never a customer. First occurrence wins, as in ``prepare``.
+    """
+
+    first: dict[str, str] = {}
+    for item in extracted:
+        first.setdefault(item.key, item.value.strip())
+    if first.get("title_type") == "个人":
+        return None
+    return first.get("title", "")[:200] or None
+
+
 class InvoiceTitleForm:
     KIND = "invoice_title_create"
     LABEL = "开票抬头"
