@@ -4,6 +4,7 @@ import { CalendarDate, getLocalTimeZone, today, type DateValue } from '@internat
 import { CalendarDays, Circle, Filter, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Slider } from '@/components/ui/slider'
 import Calendar from '@/components/ui/calendar/Calendar.vue'
 import TableToolbarButton from './TableToolbarButton.vue'
 import {
@@ -21,7 +22,8 @@ import {
 import type {
   ListFilterCondition,
   ListFilterField,
-  ListFilterOperator
+  ListFilterOperator,
+  ListFilterRangeConfig
 } from './listFilterTypes'
 
 const NARROW_QUERY = '(max-width: 767px)'
@@ -46,6 +48,10 @@ const narrow = ref(false)
 const optionQuery = ref('')
 const textDraft = ref('')
 const numberDraft = ref('')
+const rangeMinDraft = ref('')
+const rangeMaxDraft = ref('')
+const rangeSliderValue = ref<[number, number]>([0, 100])
+const rangeDirty = ref(false)
 const draftOperator = ref<ListFilterOperator | ''>('')
 const pendingRangeStart = ref('')
 const calendarPlaceholder = shallowRef<DateValue>(today(getLocalTimeZone()))
@@ -75,13 +81,34 @@ function getField(fieldKey: string): ListFilterField | undefined {
 function conditionFor(fieldKey: string): ListFilterCondition | undefined {
   return [...activeConditions.value].reverse().find((condition) => condition.field === fieldKey)
 }
-function activeOperator(field: ListFilterField): ListFilterOperator {
-  if (draftOperator.value !== '' && activeFieldKey.value === field.key) return draftOperator.value
-  const current = conditionFor(field.key)
-  if (current === undefined) return listFilterOperatorsByType[field.type][0]?.value ?? 'eq'
-  return normalizeListFilterOperator(field.type, current.op) ?? listFilterOperatorsByType[field.type][0]?.value ?? 'eq'
+function isRangeNumberField(
+  field: ListFilterField | undefined
+): field is ListFilterField & { range: ListFilterRangeConfig } {
+  return field !== undefined && field.type === 'number' && field.range !== undefined
 }
 
+function orderedNumberRange(
+  value: ListFilterCondition['value'],
+  range: ListFilterRangeConfig
+): [number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined
+  const first = Number(value[0])
+  const second = Number(value[1])
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return undefined
+  const clampedFirst = Math.min(range.max, Math.max(range.min, first))
+  const clampedSecond = Math.min(range.max, Math.max(range.min, second))
+  return clampedFirst <= clampedSecond
+    ? [clampedFirst, clampedSecond]
+    : [clampedSecond, clampedFirst]
+}
+
+function activeOperator(field: ListFilterField): ListFilterOperator {
+  if (draftOperator.value !== '' && activeFieldKey.value === field.key) return draftOperator.value
+  const defaultOp = field.operators?.[0] ?? listFilterOperatorsByType[field.type][0]?.value ?? 'eq'
+  const current = conditionFor(field.key)
+  if (current === undefined) return defaultOp
+  return normalizeListFilterOperator(field.type, current.op, field.operators) ?? defaultOp
+}
 function selectedEnumValues(field: ListFilterField): string[] {
   const current = conditionFor(field.key)
   if (current === undefined || !Array.isArray(current.value)) return []
@@ -134,14 +161,16 @@ function normalizeConditions(conditions: ListFilterCondition[]): ListFilterCondi
     const field = getField(condition.field)
     if (!field) continue
     const allowed = field.operators
-    const op = normalizeListFilterOperator(field.type, condition.op)
+    const op = normalizeListFilterOperator(field.type, condition.op, allowed)
     if (op === undefined || (allowed !== undefined && !allowed.includes(op))) continue
     if (!operatorNeedsValue(op)) {
       result.push({ field: field.key, op, value: null })
       continue
     }
     if (op === 'between') {
-      const ordered = orderedDateRange(condition.value)
+      const ordered = isRangeNumberField(field)
+        ? orderedNumberRange(condition.value, field.range)
+        : orderedDateRange(condition.value)
       if (ordered === undefined) continue
       result.push({ field: field.key, op, value: ordered })
       continue
@@ -168,7 +197,14 @@ function syncDrafts(field: ListFilterField, keepOperator = false): void {
       ? String(current.value ?? '')
       : ''
   }
-  if (field.type === 'number') {
+  if (isRangeNumberField(field)) {
+    const ordered = current?.op === 'between' ? orderedNumberRange(current.value, field.range) : undefined
+    const [minVal, maxVal] = ordered ?? [field.range.min, field.range.max]
+    rangeSliderValue.value = [minVal, maxVal]
+    rangeMinDraft.value = String(minVal)
+    rangeMaxDraft.value = String(maxVal)
+    rangeDirty.value = false
+  } else if (field.type === 'number') {
     numberDraft.value = current !== undefined && operatorNeedsValue(operator) && !Array.isArray(current.value)
       ? String(current.value ?? '')
       : ''
@@ -258,7 +294,11 @@ function showField(fieldKey: string): void {
   const previous = activeField.value
   if (previous !== undefined && previous.key !== fieldKey) {
     if (previous.type === 'text') commitText(previous)
-    if (previous.type === 'number') commitNumber(previous)
+    if (isRangeNumberField(previous)) {
+      if (rangeDirty.value) commitRangeNumber(previous)
+    } else if (previous.type === 'number') {
+      commitNumber(previous)
+    }
   }
   activeFieldKey.value = fieldKey
   const field = getField(fieldKey)
@@ -316,6 +356,90 @@ function commitNumber(field: ListFilterField): void {
   const parsed = Number(numberDraft.value)
   if (!Number.isFinite(parsed)) return
   replaceField(field.key, { field: field.key, op, value: parsed })
+}
+
+function handleRangeSliderInput(
+  field: ListFilterField & { range: ListFilterRangeConfig },
+  values: number[] | undefined
+): void {
+  const ordered = orderedNumberRange(values, field.range)
+  if (ordered === undefined) return
+  rangeDirty.value = true
+  rangeSliderValue.value = ordered
+  rangeMinDraft.value = String(ordered[0])
+  rangeMaxDraft.value = String(ordered[1])
+}
+
+function handleRangeSliderCommit(
+  field: ListFilterField & { range: ListFilterRangeConfig },
+  values: number[] | undefined
+): void {
+  const ordered = orderedNumberRange(values, field.range)
+  if (ordered === undefined) return
+  rangeSliderValue.value = ordered
+  rangeMinDraft.value = String(ordered[0])
+  rangeMaxDraft.value = String(ordered[1])
+  rangeDirty.value = false
+  replaceField(field.key, { field: field.key, op: 'between', value: ordered })
+}
+
+function handleRangeInputChange(
+  field: ListFilterField & { range: ListFilterRangeConfig },
+  bound: 'min' | 'max',
+  raw: string
+): void {
+  rangeDirty.value = true
+  if (bound === 'min') rangeMinDraft.value = raw
+  else rangeMaxDraft.value = raw
+  const trimmed = raw.trim()
+  if (trimmed === '') return
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed)) return
+  const clamped = Math.min(field.range.max, Math.max(field.range.min, parsed))
+  if (bound === 'min') {
+    const nextMin = Math.min(clamped, rangeSliderValue.value[1])
+    rangeSliderValue.value = [nextMin, rangeSliderValue.value[1]]
+  } else {
+    const nextMax = Math.max(clamped, rangeSliderValue.value[0])
+    rangeSliderValue.value = [rangeSliderValue.value[0], nextMax]
+  }
+}
+
+function commitRangeNumber(
+  field: ListFilterField & { range: ListFilterRangeConfig },
+  edited?: 'min' | 'max'
+): void {
+  if (!rangeDirty.value) return
+  const minRaw = rangeMinDraft.value.trim()
+  const maxRaw = rangeMaxDraft.value.trim()
+  if (minRaw === '' && maxRaw === '') {
+    rangeDirty.value = false
+    rangeSliderValue.value = [field.range.min, field.range.max]
+    rangeMinDraft.value = String(field.range.min)
+    rangeMaxDraft.value = String(field.range.max)
+    replaceField(field.key, null)
+    return
+  }
+  const parsedMin = minRaw === '' ? field.range.min : Number(minRaw)
+  const parsedMax = maxRaw === '' ? field.range.max : Number(maxRaw)
+  if (!Number.isFinite(parsedMin) || !Number.isFinite(parsedMax)) {
+    rangeMinDraft.value = String(rangeSliderValue.value[0])
+    rangeMaxDraft.value = String(rangeSliderValue.value[1])
+    rangeDirty.value = false
+    return
+  }
+  let nextMin = Math.min(field.range.max, Math.max(field.range.min, parsedMin))
+  let nextMax = Math.min(field.range.max, Math.max(field.range.min, parsedMax))
+  if (nextMin > nextMax) {
+    if (edited === 'min') nextMin = nextMax
+    else if (edited === 'max') nextMax = nextMin
+    else [nextMin, nextMax] = [nextMax, nextMin]
+  }
+  rangeSliderValue.value = [nextMin, nextMax]
+  rangeMinDraft.value = String(nextMin)
+  rangeMaxDraft.value = String(nextMax)
+  rangeDirty.value = false
+  replaceField(field.key, { field: field.key, op: 'between', value: [nextMin, nextMax] })
 }
 
 function handleOperatorChange(field: ListFilterField, op: ListFilterOperator): void {
@@ -410,9 +534,19 @@ watch([activeFieldKey, draftOperator, calendarPlaceholder], () => {
 
 watch(open, (isOpen) => {
   if (!isOpen) {
+    if (isRangeNumberField(activeField.value) && rangeDirty.value) {
+      commitRangeNumber(activeField.value)
+    }
     activeFieldKey.value = ''
     pendingRangeStart.value = ''
     draftOperator.value = ''
+    rangeDirty.value = false
+  }
+})
+
+watch(() => props.modelValue, () => {
+  if (open.value && isRangeNumberField(activeField.value)) {
+    syncDrafts(activeField.value)
   }
 })
 </script>
@@ -466,7 +600,7 @@ watch(open, (isOpen) => {
           @mouseenter="cancelHover"
         >
           <h3>{{ activeField.label }}</h3>
-          <div class="filter-operator-list" role="group" :aria-label="`${activeField.label}判断`">
+          <div v-if="!isRangeNumberField(activeField)" class="filter-operator-list" role="group" :aria-label="`${activeField.label}判断`">
             <button
               v-for="operator in activeOperatorOptions"
               :key="operator.value"
@@ -514,6 +648,78 @@ watch(open, (isOpen) => {
               @blur="commitText(activeField)"
             />
           </form>
+
+          <div
+            v-else-if="isRangeNumberField(activeField)"
+            class="filter-range-panel"
+          >
+            <div class="filter-range-header">
+              <span class="filter-range-header-label">当前区间</span>
+              <span class="filter-range-header-value">
+                {{ rangeSliderValue[0] }}{{ activeField.range.unit ?? '' }} – {{ rangeSliderValue[1] }}{{ activeField.range.unit ?? '' }}
+              </span>
+            </div>
+
+            <div class="filter-range-slider-wrap">
+              <Slider
+                :model-value="rangeSliderValue"
+                :min="activeField.range.min"
+                :max="activeField.range.max"
+                :step="activeField.range.step ?? 1"
+                :min-steps-between-thumbs="0"
+                class="filter-range-slider"
+                @update:model-value="handleRangeSliderInput(activeField, $event)"
+                @value-commit="handleRangeSliderCommit(activeField, $event)"
+              />
+              <div
+                v-if="activeField.range.ticks && activeField.range.ticks.length > 0"
+                class="filter-range-ticks"
+                aria-hidden="true"
+              >
+                <span
+                  v-for="tick in activeField.range.ticks"
+                  :key="tick"
+                  class="filter-range-tick"
+                >{{ tick }}{{ activeField.range.unit ?? '' }}</span>
+              </div>
+            </div>
+
+            <div class="filter-range-inputs">
+              <div class="filter-range-input-wrap">
+                <Input
+                  :model-value="rangeMinDraft"
+                  type="number"
+                  :min="activeField.range.min"
+                  :max="activeField.range.max"
+                  :step="activeField.range.step ?? 1"
+                  inputmode="numeric"
+                  class="filter-range-input"
+                  :aria-label="`${activeField.label}最小值`"
+                  @update:model-value="handleRangeInputChange(activeField, 'min', String($event))"
+                  @keydown.enter.prevent="commitRangeNumber(activeField, 'min')"
+                  @blur="commitRangeNumber(activeField, 'min')"
+                />
+                <span v-if="activeField.range.unit" class="filter-range-unit" aria-hidden="true">{{ activeField.range.unit }}</span>
+              </div>
+              <span class="filter-range-separator" aria-hidden="true">至</span>
+              <div class="filter-range-input-wrap">
+                <Input
+                  :model-value="rangeMaxDraft"
+                  type="number"
+                  :min="activeField.range.min"
+                  :max="activeField.range.max"
+                  :step="activeField.range.step ?? 1"
+                  inputmode="numeric"
+                  class="filter-range-input"
+                  :aria-label="`${activeField.label}最大值`"
+                  @update:model-value="handleRangeInputChange(activeField, 'max', String($event))"
+                  @keydown.enter.prevent="commitRangeNumber(activeField, 'max')"
+                  @blur="commitRangeNumber(activeField, 'max')"
+                />
+                <span v-if="activeField.range.unit" class="filter-range-unit" aria-hidden="true">{{ activeField.range.unit }}</span>
+              </div>
+            </div>
+          </div>
 
           <form
             v-else-if="activeField.type === 'number' && operatorNeedsValue(activeOperator(activeField))"
@@ -702,6 +908,81 @@ watch(open, (isOpen) => {
 
 .filter-option-empty {
   color: hsl(var(--muted-foreground));
+}
+
+.filter-range-panel {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
+  width: 248px;
+  padding-top: $space-1;
+}
+
+.filter-range-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+  font-size: var(--font-size-caption);
+}
+
+.filter-range-header-label {
+  color: hsl(var(--muted-foreground));
+}
+
+.filter-range-header-value {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-range-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: $space-1;
+  padding: $space-1 0;
+}
+
+.filter-range-ticks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+}
+
+.filter-range-input-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+}
+
+.filter-range-input {
+  padding-right: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-range-unit {
+  position: absolute;
+  right: $space-2;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  pointer-events: none;
+}
+
+.filter-range-separator {
+  flex: 0 0 auto;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
 }
 
 @media (max-width: 767px) {

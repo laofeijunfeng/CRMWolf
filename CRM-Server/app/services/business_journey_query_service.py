@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from sqlalchemy import Row, and_, case, exists, false, func, or_
@@ -50,6 +51,7 @@ JourneyScopeTab = Literal["all", "active", "completed", "lost", "approval_reject
 _JourneyRow = Row[tuple[CustomerDealJourney, Customer, Opportunity]]
 _JourneyQuery = Query[_JourneyRow]
 _STAGE_FILTER_OPS = frozenset({"eq", "neq", "in", "not_in"})
+_PROGRESS_FILTER_OPS = frozenset({"between"})
 _VIEW_ACCESS_LEVELS = tuple(
     level for level, rank in ACCESS_LEVEL_RANK.items() if rank >= ACCESS_LEVEL_RANK["VIEW"]
 )
@@ -122,7 +124,9 @@ class BusinessJourneyQueryService:
             team_id=request.team_id,
             current_user_id=str(request.user_id),
         )
-        stage_filters, ordinary_filters = self._split_stage_filters(request.filters or [])
+        stage_filters, progress_ranges, ordinary_filters = self._split_derived_filters(
+            request.filters or []
+        )
         query = apply_search(
             query,
             BUSINESS_JOURNEYS_LIST_QUERY_CATALOG,
@@ -135,12 +139,13 @@ class BusinessJourneyQueryService:
             ordinary_filters,
             context=context,
         )
-        if stage_filters:
-            query = self._apply_stage_filters(
+        if stage_filters or progress_ranges:
+            query = self._apply_derived_filters(
                 db,
                 query=query,
                 request=request,
-                filters=stage_filters,
+                stage_filters=stage_filters,
+                progress_ranges=progress_ranges,
             )
         return query
 
@@ -597,11 +602,17 @@ class BusinessJourneyQueryService:
             raise ListQueryError(f"未知业务旅程范围: {tab}")
         return query
 
-    @staticmethod
-    def _split_stage_filters(
+    @classmethod
+    def _split_derived_filters(
+        cls,
         filters: list[FilterCondition],
-    ) -> tuple[list[FilterCondition], list[FilterCondition]]:
+    ) -> tuple[
+        list[FilterCondition],
+        list[tuple[Decimal, Decimal]],
+        list[FilterCondition],
+    ]:
         stage_filters: list[FilterCondition] = []
+        progress_ranges: list[tuple[Decimal, Decimal]] = []
         ordinary_filters: list[FilterCondition] = []
         for condition in filters:
             if condition.field == "stage":
@@ -610,17 +621,50 @@ class BusinessJourneyQueryService:
                         f"字段 stage 不支持操作符 {condition.op}"
                     )
                 stage_filters.append(condition)
+            elif condition.field == "cumulative_progress_percent":
+                if condition.op not in _PROGRESS_FILTER_OPS:
+                    raise ListQueryError(
+                        f"字段 cumulative_progress_percent 不支持操作符 {condition.op}"
+                    )
+                parsed_range = cls._parse_progress_range(condition.value)
+                if parsed_range is not None:
+                    progress_ranges.append(parsed_range)
             else:
                 ordinary_filters.append(condition)
-        return stage_filters, ordinary_filters
+        return stage_filters, progress_ranges, ordinary_filters
 
-    def _apply_stage_filters(
+    @staticmethod
+    def _parse_progress_range(value: object) -> tuple[Decimal, Decimal] | None:
+        if value is None or value == "" or value == []:
+            return None
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            raise ListQueryError("字段 cumulative_progress_percent 的区间必须包含起止两个百分比")
+        bounds: list[Decimal] = []
+        for item in value:
+            if isinstance(item, bool) or item is None:
+                raise ListQueryError("字段 cumulative_progress_percent 的区间值必须为 0-100 的数字")
+            try:
+                parsed = Decimal(str(item).strip())
+            except (InvalidOperation, ValueError) as exc:
+                raise ListQueryError(
+                    "字段 cumulative_progress_percent 的区间值必须为 0-100 的数字"
+                ) from exc
+            if not parsed.is_finite() or parsed < Decimal(0) or parsed > Decimal(100):
+                raise ListQueryError("字段 cumulative_progress_percent 的区间值必须在 0-100 之间")
+            bounds.append(parsed)
+        low, high = bounds[0], bounds[1]
+        if low > high:
+            raise ListQueryError("字段 cumulative_progress_percent 的最小值不能大于最大值")
+        return low, high
+
+    def _apply_derived_filters(
         self,
         db: Session,
         *,
         query: _JourneyQuery,
         request: BusinessJourneyQueryRequest,
-        filters: list[FilterCondition],
+        stage_filters: list[FilterCondition],
+        progress_ranges: list[tuple[Decimal, Decimal]],
     ) -> _JourneyQuery:
         candidate_ids = [
             int(journey_id)
@@ -646,26 +690,55 @@ class BusinessJourneyQueryService:
             )
             .all()
         )
-        contract_map = load_contract_summaries(db, request.team_id, candidate_ids)
-        payment_map = load_payment_summaries(db, request.team_id, candidate_ids)
-        invoice_map = load_invoice_summaries(db, request.team_id, candidate_ids)
+        contract_map = (
+            load_contract_summaries(db, request.team_id, candidate_ids)
+            if stage_filters
+            else {}
+        )
+        payment_map = (
+            load_payment_summaries(db, request.team_id, candidate_ids)
+            if stage_filters
+            else {}
+        )
+        invoice_map = (
+            load_invoice_summaries(db, request.team_id, candidate_ids)
+            if stage_filters
+            else {}
+        )
+        progress_map = (
+            load_cumulative_progress_percentages(
+                db,
+                request.team_id,
+                [journey for journey, _ in journey_rows],
+                primary_opportunity_by_journey={
+                    int(journey.id): opportunity for journey, opportunity in journey_rows
+                },
+            )
+            if progress_ranges
+            else {}
+        )
         matching_ids = []
         for journey, opportunity in journey_rows:
             journey_id = int(journey.id)
-            stage = infer_board_stage(
-                journey,
-                opportunity,
-                contract_map.get(journey_id, self._empty_contract()),
-                payment_map.get(journey_id, self._empty_payment()),
-                invoice_map.get(journey_id, self._empty_invoice()),
-            )
-            if all(self._stage_matches(stage, condition) for condition in filters):
-                matching_ids.append(journey_id)
+            if stage_filters:
+                stage = infer_board_stage(
+                    journey,
+                    opportunity,
+                    contract_map.get(journey_id, self._empty_contract()),
+                    payment_map.get(journey_id, self._empty_payment()),
+                    invoice_map.get(journey_id, self._empty_invoice()),
+                )
+                if not all(self._stage_matches(stage, condition) for condition in stage_filters):
+                    continue
+            if progress_ranges:
+                progress = Decimal(progress_map.get(journey_id, 0))
+                if not all(low <= progress <= high for low, high in progress_ranges):
+                    continue
+            matching_ids.append(journey_id)
 
         if not matching_ids:
             return query.filter(false())
         return query.filter(CustomerDealJourney.id.in_(matching_ids))
-
     @staticmethod
     def _stage_matches(stage: BoardStageKey, condition: FilterCondition) -> bool:
         raw_values = condition.value if isinstance(condition.value, list) else [condition.value]

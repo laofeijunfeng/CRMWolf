@@ -148,4 +148,30 @@ describe('list view state summaries', () => {
     expect(first.map((item) => item.id)).toEqual(second.map((item) => item.id))
     expect(new Set(first.map((item) => item.id)).size).toBe(2)
   })
+
+  it('formats numeric range between filters with plainValue and unit', () => {
+    const rangeFields: ListFilterField[] = [
+      {
+        key: 'cumulative_progress_percent',
+        label: '累计进度',
+        type: 'number',
+        operators: ['between'],
+        range: { min: 0, max: 100, step: 1, unit: '%', ticks: [0, 25, 50, 75, 100] },
+      },
+    ]
+
+    expect(buildFilterSummaryItems([
+      { field: 'cumulative_progress_percent', op: 'between', value: [50, 80] },
+    ], rangeFields)).toEqual([
+      expect.objectContaining({
+        field: 'cumulative_progress_percent',
+        fieldLabel: '累计进度',
+        operator: 'between',
+        operatorLabel: '',
+        valueLabel: '50% – 80%',
+        plainValue: true,
+        removable: true,
+      }),
+    ])
+  })
 })

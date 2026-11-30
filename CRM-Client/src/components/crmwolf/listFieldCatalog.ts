@@ -1,4 +1,4 @@
-import type { ListFilterField, ListFilterFieldType, ListFilterOperator } from './listFilterTypes'
+import type { ListFilterField, ListFilterFieldType, ListFilterOperator, ListFilterRangeConfig } from './listFilterTypes'
 import type { ListSortField } from './listSortTypes'
 
 export type ListFieldType = ListFilterFieldType
@@ -24,6 +24,7 @@ export interface ListFieldQueryConfig {
   label?: string
   options?: ListFieldOption[]
   operators?: readonly ListFilterOperator[]
+  range?: ListFilterRangeConfig
 }
 
 /**
@@ -209,6 +210,9 @@ function projectQueryField(
   }
   if (config.operators !== undefined) {
     projected.operators = config.operators
+  }
+  if (config.range !== undefined) {
+    projected.range = config.range
   }
   return projected
 }

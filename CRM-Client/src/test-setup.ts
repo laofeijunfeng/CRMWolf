@@ -47,6 +47,18 @@ if (typeof window.CSS?.escape !== 'function') {
   }
 }
 
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  class JsdomResizeObserver {
+    observe = vi.fn()
+    unobserve = vi.fn()
+    disconnect = vi.fn()
+  }
+  Object.defineProperty(globalThis, 'ResizeObserver', {
+    configurable: true,
+    writable: true,
+    value: JsdomResizeObserver,
+  })
+}
 afterEach(() => {
   vi.unstubAllGlobals()
 })

@@ -76,8 +76,12 @@ export const listFilterOperatorsByType: Record<
 
 export function normalizeListFilterOperator(
   type: ListFilterFieldType,
-  operator: ListFilterOperator
+  operator: ListFilterOperator,
+  allowedOperators?: readonly ListFilterOperator[]
 ): ListFilterOperator | undefined {
+  if (allowedOperators !== undefined && allowedOperators.includes(operator)) {
+    return operator
+  }
   if (listFilterOperatorsByType[type].some((option) => option.value === operator)) {
     return operator
   }
@@ -110,12 +114,21 @@ export interface ListFilterOption {
   label: string
 }
 
+export interface ListFilterRangeConfig {
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  ticks?: readonly number[]
+}
+
 export interface ListFilterField {
   key: string
   label: string
   type: ListFilterFieldType
   options?: ListFilterOption[]
   operators?: readonly ListFilterOperator[]
+  range?: ListFilterRangeConfig
 }
 
 export interface ListFilterCondition {

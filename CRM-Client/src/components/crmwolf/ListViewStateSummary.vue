@@ -45,7 +45,10 @@ const emit = defineEmits<{
 }>()
 
 function getFilterSummaryTitle(filter: FilterSummaryItem): string {
-  return filter.valueLabel !== null && filter.valueLabel !== ''
+  if (filter.plainValue === true && filter.valueLabel !== undefined && filter.valueLabel !== '') {
+    return `${filter.fieldLabel} ${filter.valueLabel}`
+  }
+  return filter.valueLabel !== undefined && filter.valueLabel !== ''
     ? `${filter.fieldLabel} ${filter.operatorLabel} “${filter.valueLabel}”`
     : `${filter.fieldLabel} ${filter.operatorLabel}`
 }
@@ -68,7 +71,8 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
           role="group"
           tabindex="0"
         >
-          <span class="list-view-state-summary-label">{{ filter.fieldLabel }} {{ filter.operatorLabel }}<span v-if="filter.valueLabel" class="list-view-state-summary-value">“{{ filter.valueLabel }}”</span></span>
+          <span v-if="filter.plainValue" class="list-view-state-summary-label">{{ filter.fieldLabel }} <span v-if="filter.valueLabel" class="list-view-state-summary-value">{{ filter.valueLabel }}</span></span>
+          <span v-else class="list-view-state-summary-label">{{ filter.fieldLabel }} {{ filter.operatorLabel }}<span v-if="filter.valueLabel" class="list-view-state-summary-value">“{{ filter.valueLabel }}”</span></span>
           <!-- title="" 阻断标签原生 title 继承，悬停 x 时只出现一个提示 -->
           <Tooltip v-if="filter.removable">
             <TooltipTrigger as-child>

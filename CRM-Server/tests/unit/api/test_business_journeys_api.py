@@ -681,3 +681,76 @@ def test_board_opportunity_dates_and_last_event_date_are_anded(api_env):
     assert _journey_public_ids(response.json()) == {march.public_id}
     assert april.public_id not in _journey_public_ids(response.json())
     assert march_early_close.public_id not in _journey_public_ids(response.json())
+
+
+def test_cumulative_progress_range_filters_table_board_chart_and_segment_uniformly(api_env):
+    j0 = seed_journey(api_env, win_probability=0)     # 0%
+    j20 = seed_journey(api_env, win_probability=40)   # 20%
+    j40 = seed_journey(api_env, win_probability=80)   # 40%
+    j49 = seed_journey(api_env, win_probability=100)  # 49%
+    params = {
+        "filters": json.dumps(
+            [{"field": "cumulative_progress_percent", "op": "between", "value": [20, 40]}]
+        )
+    }
+
+    table_resp = api_env.client.get("/v1/business-journeys", params=params)
+    assert table_resp.status_code == 200, table_resp.text
+    table_body = table_resp.json()
+    assert table_body["total"] == 2
+    assert {item["public_id"] for item in table_body["items"]} == {j20.public_id, j40.public_id}
+
+    board_resp = api_env.client.get("/v1/business-journeys/board", params=params)
+    assert board_resp.status_code == 200, board_resp.text
+    assert _journey_public_ids(board_resp.json()) == {j20.public_id, j40.public_id}
+
+    chart_resp = api_env.client.get("/v1/business-journeys/chart", params=params)
+    assert chart_resp.status_code == 200, chart_resp.text
+    assert chart_resp.json()["summary"]["total_count"] == 2
+
+    segment_resp = api_env.client.get(
+        "/v1/business-journeys/chart/segment",
+        params={**params, "card": "amount_band", "segment": "under_100k"},
+    )
+    assert segment_resp.status_code == 200, segment_resp.text
+    segment_body = segment_resp.json()
+    assert segment_body["total"] == 2
+    assert {item["public_id"] for item in segment_body["items"]} == {j20.public_id, j40.public_id}
+    assert j0.public_id not in {item["public_id"] for item in segment_body["items"]}
+    assert j49.public_id not in {item["public_id"] for item in segment_body["items"]}
+
+
+def test_cumulative_progress_range_combines_with_stage_and_rejects_invalid_inputs(api_env):
+    j_early = seed_journey(api_env, win_probability=20)    # early_communication, 10%
+    j_closing = seed_journey(api_env, win_probability=80)  # closing_soon, 40%
+    combined_params = {
+        "filters": json.dumps(
+            [
+                {"field": "stage", "op": "in", "value": ["closing_soon"]},
+                {"field": "cumulative_progress_percent", "op": "between", "value": [10, 40]},
+            ]
+        )
+    }
+
+    resp = api_env.client.get("/v1/business-journeys", params=combined_params)
+    assert resp.status_code == 200, resp.text
+    assert [item["public_id"] for item in resp.json()["items"]] == [j_closing.public_id]
+    assert j_early.public_id not in [item["public_id"] for item in resp.json()["items"]]
+
+    for bad_filter in (
+        {"field": "cumulative_progress_percent", "op": "between", "value": [-1, 50]},
+        {"field": "cumulative_progress_percent", "op": "between", "value": [0, 101]},
+        {"field": "cumulative_progress_percent", "op": "between", "value": [80, 50]},
+        {"field": "cumulative_progress_percent", "op": "gte", "value": 50},
+    ):
+        bad_resp = api_env.client.get(
+            "/v1/business-journeys",
+            params={"filters": json.dumps([bad_filter])},
+        )
+        assert bad_resp.status_code == 400, f"Expected 400 for {bad_filter}, got {bad_resp.status_code}"
+
+    sort_resp = api_env.client.get(
+        "/v1/business-journeys",
+        params={"sorts": json.dumps([{"field": "cumulative_progress_percent", "direction": "desc"}])},
+    )
+    assert sort_resp.status_code == 400

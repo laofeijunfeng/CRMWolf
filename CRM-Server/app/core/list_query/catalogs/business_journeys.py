@@ -15,6 +15,11 @@ def _derived_stage_predicate(condition, field, context, parsed_value):  # noqa: 
     return None
 
 
+def _derived_progress_predicate(condition, field, context, parsed_value):  # noqa: ARG001
+    """Advertise derived-progress operators; the query service applies them in Python."""
+    return None
+
+
 BUSINESS_JOURNEYS_LIST_QUERY_CATALOG = ListQueryCatalog(
     name="business_journeys",
     fields=[
@@ -33,6 +38,12 @@ BUSINESS_JOURNEYS_LIST_QUERY_CATALOG = ListQueryCatalog(
             type="enum",
             allowed_ops=("eq", "neq", "in", "not_in"),
             predicate_builder=_derived_stage_predicate,
+        ),
+        ListQueryField(
+            key="cumulative_progress_percent",
+            type="number",
+            allowed_ops=("between",),
+            predicate_builder=_derived_progress_predicate,
         ),
         person_field(
             "owner_id",

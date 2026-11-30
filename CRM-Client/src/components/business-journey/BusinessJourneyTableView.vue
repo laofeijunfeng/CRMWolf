@@ -12,6 +12,7 @@ import type { BusinessJourneyListItem } from '@/schemas/dealJourney'
 import type { FeedbackError } from '@/types/feedback'
 import { businessJourneyStageTone } from './businessJourneyStagePresentation'
 import { getStatusPresentation } from '@/utils/statusPresentation'
+import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 
 interface Props {
   fields: ListFieldDefinition[]
@@ -69,22 +70,11 @@ const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   columns: props.columns
 }))
 
-const stageLabels = new Map([
-  ['early_communication', '早期沟通'],
-  ['active_progress', '积极推进'],
-  ['closing_soon', '即将成交'],
-  ['contract_processing', '合同处理中'],
-  ['payment_processing', '回款处理中'],
-  ['invoice_processing', '开票处理中'],
-  ['completed', '已完成'],
-  ['lost', '已流失'],
-  ['approval_rejected', '已驳回']
-])
 const getStageLabel = (stage: BusinessJourneyListItem['current_board_stage'], serverLabel?: string): string => {
   if (serverLabel !== undefined && serverLabel !== '') return serverLabel
   const stageLabel = stage === 'approval_rejected'
     ? getStatusPresentation('businessJourney', stage).label
-    : stageLabels.get(stage)
+    : DEAL_JOURNEY_BOARD_STAGE_LABELS[stage]
   return stageLabel ?? '-'
 }
 const formatDate = (value: string | null | undefined): string => value?.slice(0, 10) ?? '-'

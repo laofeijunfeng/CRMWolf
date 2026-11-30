@@ -5,6 +5,7 @@ import {
   type ListFilterCondition,
   type ListFilterField,
   type ListFilterOption,
+  type ListFilterRangeConfig,
 } from './listFilterTypes'
 import type { ListSortCondition, ListSortField } from './listSortTypes'
 
@@ -17,6 +18,7 @@ export interface FilterSummaryItem {
   valueLabel?: string
   value?: ListFilterCondition['value']
   removable: boolean
+  plainValue?: boolean
 }
 
 export interface SortSummaryItem {
@@ -61,6 +63,20 @@ function formatDateRange(value: ListFilterCondition['value']): string | undefine
   return `${start} 至 ${end}`
 }
 
+function formatNumberRange(
+  value: ListFilterCondition['value'],
+  range?: ListFilterRangeConfig,
+): string | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined
+  const first = Number(value[0])
+  const second = Number(value[1])
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return undefined
+  const [start, end] = first <= second ? [first, second] : [second, first]
+  const formatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+  const unit = range?.unit ?? ''
+  return `${formatter.format(start)}${unit} – ${formatter.format(end)}${unit}`
+}
+
 export function formatFilterValue(
   field: ListFilterField,
   value: ListFilterCondition['value'],
@@ -69,6 +85,10 @@ export function formatFilterValue(
 
   if (field.type === 'date' && Array.isArray(value)) {
     return formatDateRange(value)
+  }
+
+  if (field.type === 'number' && Array.isArray(value)) {
+    return formatNumberRange(value, field.range)
   }
 
   if (Array.isArray(value)) {
@@ -113,10 +133,18 @@ export function buildFilterSummaryItems(
     const field = fieldByKey.get(condition.field)
     if (!field) return []
 
-    const operatorLabel = operatorLabelByType.get(`${field.type}:${condition.op}`)
+    const isNumberRangeBetween = field.type === 'number' && condition.op === 'between' && field.range !== undefined
+    const operatorLabel = isNumberRangeBetween
+      ? ''
+      : operatorLabelByType.get(`${field.type}:${condition.op}`)
     if (operatorLabel === undefined) return []
 
-    if (condition.op === 'between' && formatDateRange(condition.value) === undefined) return []
+    if (condition.op === 'between') {
+      const validBetween = isNumberRangeBetween
+        ? formatNumberRange(condition.value, field.range) !== undefined
+        : formatDateRange(condition.value) !== undefined
+      if (!validBetween) return []
+    }
 
     if (!isValuelessOperator(condition.op) && !isMeaningfulValue(condition.value)) return []
 
@@ -133,6 +161,7 @@ export function buildFilterSummaryItems(
       operatorLabel,
       ...(valueLabel === undefined ? {} : { valueLabel }),
       value: condition.value,
+      ...(isNumberRangeBetween ? { plainValue: true } : {}),
       removable: true,
     }]
   })

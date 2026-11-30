@@ -1,17 +1,23 @@
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition, ListFieldOption } from '@/components/crmwolf/listFieldCatalog'
+import { DEAL_JOURNEY_BOARD_STAGE_LABELS, type DealJourneyBoardStage } from '@/utils/dealJourney'
 
-export const businessJourneyStageOptions: ListFieldOption[] = [
-  { value: 'early_communication', label: '早期沟通' },
-  { value: 'active_progress', label: '积极推进' },
-  { value: 'closing_soon', label: '即将成交' },
-  { value: 'contract_processing', label: '合同处理中' },
-  { value: 'payment_processing', label: '回款处理中' },
-  { value: 'invoice_processing', label: '开票处理中' },
-  { value: 'completed', label: '已完成' },
-  { value: 'lost', label: '已流失' },
-  { value: 'approval_rejected', label: '已驳回' }
+const CANONICAL_BOARD_STAGES: readonly DealJourneyBoardStage[] = [
+  'early_communication',
+  'active_progress',
+  'closing_soon',
+  'contract_processing',
+  'payment_processing',
+  'invoice_processing',
+  'completed',
+  'lost',
+  'approval_rejected'
 ]
+
+export const businessJourneyStageOptions: ListFieldOption[] = CANONICAL_BOARD_STAGES.map((stage) => ({
+  value: stage,
+  label: DEAL_JOURNEY_BOARD_STAGE_LABELS[stage]
+}))
 
 export const businessJourneyPurchaseTypeOptions: ListFieldOption[] = [
   { value: 'NEW', label: '新购' },
@@ -27,10 +33,19 @@ export function createBusinessJourneyListFields(ownerOptions: ListFieldOption[])
     {
       key: 'progress',
       label: '累计进度',
-      role: 'decoration',
+      type: 'number',
       column: { width: '96px' },
-      filter: false,
-      filterDisabledReason: '累计进度由当前有效里程碑即时计算，不支持筛选',
+      filter: {
+        apiKey: 'cumulative_progress_percent',
+        operators: ['between'],
+        range: {
+          min: 0,
+          max: 100,
+          step: 1,
+          unit: '%',
+          ticks: [0, 25, 50, 75, 100]
+        }
+      },
       sort: false,
       sortDisabledReason: '累计进度由当前有效里程碑即时计算，不支持排序',
       export: false

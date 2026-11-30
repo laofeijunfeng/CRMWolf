@@ -206,4 +206,32 @@ describe('ListViewStateSummary', () => {
     expect(hiddenOnly.text()).not.toContain('清除筛选')
     expect(hiddenOnly.text()).toContain('另存为视图')
   })
+
+  it('renders plainValue range summary pills without operator label or quotes', async () => {
+    const wrapper = mount(ListViewStateSummary, {
+      props: {
+        filters: [
+          {
+            id: 'filter:0:cumulative_progress_percent:between',
+            field: 'cumulative_progress_percent',
+            fieldLabel: '累计进度',
+            operator: 'between',
+            operatorLabel: '',
+            valueLabel: '50% – 80%',
+            value: [50, 80],
+            plainValue: true,
+            removable: true,
+          },
+        ],
+        sorts: [],
+        hiddenColumnCount: 0,
+      },
+    })
+
+    const pill = wrapper.get('.list-view-state-summary-filter')
+    expect(pill.text()).toBe('累计进度 50% – 80%')
+    expect(pill.attributes('title')).toBe('累计进度 50% – 80%')
+    await wrapper.get('.list-view-state-summary-remove').trigger('click')
+    expect(wrapper.emitted('remove-filter')).toEqual([['filter:0:cumulative_progress_percent:between']])
+  })
 })

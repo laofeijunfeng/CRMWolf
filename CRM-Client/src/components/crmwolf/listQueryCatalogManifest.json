@@ -156,6 +156,14 @@
         "previous_year"
       ]
     },
+    "cumulative_progress_percent": {
+      "type": "number",
+      "filterable": true,
+      "sortable": false,
+      "ops": [
+        "between"
+      ]
+    },
     "customer_name": {
       "type": "text",
       "filterable": true,

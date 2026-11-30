@@ -65,8 +65,11 @@ def apply_filters(
             parsed_value = _prepare_value(field, condition.value, ctx)
             if parsed_value is None:
                 continue
-            if condition.op == "between" and _closed_date_pair(parsed_value) is None:
-                continue
+            if condition.op == "between":
+                if field.type == "date" and _closed_date_pair(parsed_value) is None:
+                    continue
+                if field.type == "number" and _closed_number_pair(parsed_value) is None:
+                    raise ListQueryError(f"字段 {field.key} 的区间筛选值无效")
         query = _apply_joins(query, field.joins, joined_keys)
         if field.predicate_builder is not None:
             clause = field.predicate_builder(condition, field, ctx, parsed_value)
@@ -348,6 +351,19 @@ def _closed_date_pair(value: object) -> tuple[datetime, datetime] | None:
     return right, left
 
 
+def _closed_number_pair(value: object) -> tuple[Decimal | int, Decimal | int] | None:
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    left, right = value
+    if isinstance(left, bool) or isinstance(right, bool):
+        return None
+    if not isinstance(left, (int, Decimal)) or not isinstance(right, (int, Decimal)):
+        return None
+    if left > right:
+        return None
+    return left, right
+
+
 def parse_date_value(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return value
@@ -423,6 +439,12 @@ def _build_clause(
         return expression < comparable[0]
     if op == "lte":
         return expression <= comparable[0]
+    if op == "between" and field.type == "number":
+        pair = _closed_number_pair(parsed_value)
+        if pair is None:
+            raise ListQueryError(f"字段 {field.key} 的介于需要两个数字")
+        start, end = pair
+        return and_(expression >= start, expression <= end)
     if op == "contains" and field.type == "text":
         return expression.like(f"%{parsed_value}%")
     if op == "not_contains" and field.type == "text":

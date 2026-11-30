@@ -716,3 +716,38 @@ def test_sorts_only_unified_query_does_not_mix_in_legacy_filters(db_session):
 
     assert total == 3
     assert [row.name for row in query.all()] == ["Acme", "Beta Co", "Trial Co"]
+
+
+def test_number_between_allowed_only_when_explicitly_declared(db_session):
+    range_catalog = ListQueryCatalog(
+        name="range_items",
+        fields=(
+            ListQueryField(key="amount", type="number", expression=Item.amount, allowed_ops=("between",)),
+            ListQueryField(key="default_amount", type="number", expression=Item.amount),
+        ),
+    )
+
+    query, total = apply_optional_list_query(
+        db_session.query(Item),
+        range_catalog,
+        filters=[{"field": "amount", "op": "between", "value": [10, 20]}],
+        sorts=[],
+    )
+    assert total == 2
+    assert sorted(row.name for row in query.all()) == ["Acme", "Beta Co"]
+
+    with pytest.raises(ListQueryError):
+        apply_optional_list_query(
+            db_session.query(Item),
+            range_catalog,
+            filters=[{"field": "amount", "op": "between", "value": [300, 100]}],
+            sorts=[],
+        )
+
+    with pytest.raises(ListQueryError):
+        apply_optional_list_query(
+            db_session.query(Item),
+            range_catalog,
+            filters=[{"field": "default_amount", "op": "between", "value": [100, 300]}],
+            sorts=[],
+        )
