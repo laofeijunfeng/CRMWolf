@@ -88,10 +88,11 @@ def _confirmation(preview: ActivityPreview | None = None, **overrides: object) -
 
 
 def test_plain_reply_is_only_a_text_block() -> None:
-    message = _message("m1", "今天先记到这里。")
+    message = _message("m1", "今天先记到这里。", reply_category="chitchat")
     envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
     assert [block.type for block in envelope.blocks] == ["text"]
     assert envelope.blocks[0].text == "今天先记到这里。"
+    assert envelope.metadata.route == "CHITCHAT"
     assert envelope.schema_version == "crm.agent.ui.v1"
 
 
@@ -188,7 +189,7 @@ def test_repeated_completed_snapshots_and_finalization_keep_one_marker_per_task(
 
 def test_completed_snapshot_on_a_rejected_command_does_not_move_completion_or_hide_the_warning() -> None:
     task = _task(status="COMPLETED")
-    warning = _message("rejected:reply", "这张卡片状态已变化；这次没有新增写入。", task)
+    warning = _message("rejected:reply", "这张卡片状态已变化；这次没有新增写入。", task, reply_category="cannot_handle")
     messages = [_message("terminal", "收尾", task, outcome="task_completed"), warning]
 
     finalize_assistant_ui(messages, focused_task=task, pending_choice=None)
@@ -201,10 +202,10 @@ def test_noncompletion_snapshots_never_borrow_the_focused_tasks_completion() -> 
     completed = _task(status="COMPLETED")
     waiting = _confirmation()
     messages = [
-        _message("no_snapshot", "本次任务已完成。"),
-        _message("active", "本次任务已完成。", _task()),
-        _message("cancelled", "本次任务已完成。", _task(status="CANCELLED")),
-        _message("failed", "本次任务已完成。", _task(status="FAILED")),
+        _message("no_snapshot", "本次任务已完成。", reply_category="saved"),
+        _message("active", "本次任务已完成。", _task(), reply_category="saved"),
+        _message("cancelled", "本次任务已完成。", _task(status="CANCELLED"), reply_category="cancelled"),
+        _message("failed", "本次任务已完成。", _task(status="FAILED"), reply_category="cannot_handle"),
         _message("waiting", waiting.prompt, _task(status="COMPLETED", waiting=waiting)),
         _message(
             "boundary",
@@ -336,7 +337,7 @@ def test_confirmation_uses_frozen_preview_not_the_later_draft() -> None:
         content=DraftField(status="CANDIDATE", value="新摘要"),
         next_action=DraftField(status="CANDIDATE", value="新行动"),
     )
-    message = _message("m1", "会议确认", _task(draft=draft, waiting=waiting, activity_kind="ONLINE_MEETING"))
+    message = _message("m1", waiting.prompt, _task(draft=draft, waiting=waiting, activity_kind="ONLINE_MEETING"))
     envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
     values = {fact.key: fact.value for fact in interaction.facts}
@@ -356,7 +357,7 @@ def test_missing_meeting_action_does_not_fall_back_to_the_draft() -> None:
         content=DraftField(status="CANDIDATE", value="后来讨论"),
         next_action=DraftField(status="CANDIDATE", value="后来行动"),
     )
-    message = _message("m1", "确认？", _task(draft=draft, waiting=waiting))
+    message = _message("m1", waiting.prompt, _task(draft=draft, waiting=waiting))
     envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
     values = {fact.key: fact.value for fact in interaction.facts}
@@ -370,8 +371,8 @@ def test_missing_meeting_action_does_not_fall_back_to_the_draft() -> None:
 def test_only_the_latest_matching_wait_stays_active() -> None:
     waiting = _confirmation()
     task = _task(waiting=waiting)
-    older = _message("old", "旧提示", task)
-    newer = _message("new", "当前提示", task)
+    older = _message("old", waiting.prompt, task)
+    newer = _message("new", waiting.prompt, task)
     user = ConversationMessage(id="user", role="user", text="你好", at="2026-10-28T10:00:00")
     finalize_assistant_ui([older, user, newer], focused_task=task, pending_choice=None)
     older_block = next(block for block in older.ui.blocks if block.type == "interaction")
@@ -539,9 +540,9 @@ def test_different_prose_stays_beside_the_field_prompt() -> None:
     waiting = TaskWaiting(
         type="FIELD", field="customer", question_id="q1", prompt="请补充客户名称", action_id="act_1", expected_version=1
     )
-    message = _message("m1", "整理暂时没有完成，请稍后重试。", _task(waiting=waiting))
+    message = _message("m1", "整理暂时没有完成，请稍后重试。", _task(waiting=waiting), reply_category="needs_info")
     envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
-    assert [block.type for block in envelope.blocks] == ["text", "interaction"]
+    assert [block.type for block in envelope.blocks] == ["notice", "interaction"]
     assert envelope.blocks[0].text == "整理暂时没有完成，请稍后重试。"
     assert envelope.blocks[1].prompt == "请补充客户名称"
 
@@ -1391,7 +1392,7 @@ def test_verified_comparison_keeps_both_sources_and_score_with_full_details() ->
         next_follow_time="2026-11-13T09:00:00", next_follow_time_granularity="DATE",
     )
     envelope = project_assistant_message(
-        _message("comparison", "确认", _task(waiting=_confirmation(preview))),
+        _message("comparison", "确认", _task(waiting=_confirmation(preview)), reply_category="needs_info"),
         active_waiting=True, active_boundary=False,
     )
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
@@ -1409,7 +1410,7 @@ def test_verified_comparison_keeps_both_sources_and_score_with_full_details() ->
 def test_legacy_signal_is_not_promoted_to_an_unverified_comparison() -> None:
     preview = _preview(change_signal="推进", change_summary="旧判断", opportunity_name="旧商机")
     envelope = project_assistant_message(
-        _message("legacy", "确认", _task(waiting=_confirmation(preview))),
+        _message("legacy", "确认", _task(waiting=_confirmation(preview)), reply_category="needs_info"),
         active_waiting=False, active_boundary=False,
     )
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
@@ -1798,13 +1799,13 @@ def test_overflow_is_a_warning_and_missing_batch_does_not_invent_a_card() -> Non
     message = _message("overflow", "未完成任务超过 100 条，请到任务列表处理", task, outcome="follow_up_disposition")
     envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
     assert [block.type for block in envelope.blocks] == ["notice"] and envelope.blocks[0].tone == "warning"
-    no_batch = _message("absent", "没有新任务", _task())
+    no_batch = _message("absent", "没有新任务", _task(), reply_category="needs_info")
     no_batch_blocks = project_assistant_message(
         no_batch,
         active_waiting=False,
         active_boundary=False,
     ).blocks
-    assert [block.type for block in no_batch_blocks] == ["text"]
+    assert [block.type for block in no_batch_blocks] == ["notice"]
 
 
 _CUSTOMER_ID = "cus_" + "a" * 32
@@ -1857,7 +1858,7 @@ def test_receipt_links_open_the_written_record_and_stay_bound_to_its_customer() 
     written = _message("written", "已记录", task, outcome="activity_written")
     created = _message("created", "已创建", task, proposal_receipt=follow_up_receipt)
     won = _message("created_opportunity", "已创建", task, proposal_receipt=opportunity_receipt)
-    ordinary = _message("ordinary", "接下来再记一条", task)
+    ordinary = _message("ordinary", "接下来再记一条", task, reply_category="needs_info")
     failed = _message("failed", "结果待核对", task, outcome="failure", error_code="UNKNOWN_COMMIT_RESULT",
                       proposal_receipt=follow_up_receipt)
     unbound = _message("unbound", "已创建", task, proposal_receipt={**follow_up_receipt, "customer_public_id": None})
@@ -1872,7 +1873,7 @@ def test_receipt_links_open_the_written_record_and_stay_bound_to_its_customer() 
     assert (follow_up.title, follow_up.message, follow_up.entity_ref.display_name) == ("跟进任务已创建", "发方案", "发方案")
     assert (opportunity.entity_ref.resource, opportunity.entity_ref.display_name) == ("opportunity", "睿狐 CRM 项目")
     assert opportunity.entity_ref.attributes == {"customer_public_id": _CUSTOMER_ID}
-    assert [block.type for block in ordinary.ui.blocks] == ["text"]
+    assert [block.type for block in ordinary.ui.blocks] == ["notice"]
     assert [block.type for block in failed.ui.blocks] == ["notice"]
     assert unbound.ui.blocks[0].entity_ref is None
 

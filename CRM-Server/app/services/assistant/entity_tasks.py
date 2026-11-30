@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from app.services.assistant.contracts import ProfileProposalItem
     from app.services.assistant.coordinator import AssistantInput, CoordinatorOutcome
     from app.services.assistant.events import ProgressReporter
+    from app.services.assistant.reply_cards import ReplyCategory
 
 logger = logging.getLogger(__name__)
 
@@ -199,12 +200,21 @@ def _verified(
     return quotes, (None if module.KIND == _CUSTOMER_KIND else name)
 
 
-def _outcome(task: AssistantTask, message: str) -> CoordinatorOutcome:
+def _outcome(
+    task: AssistantTask,
+    message: str,
+    *,
+    reply_category: ReplyCategory | None = None,
+) -> CoordinatorOutcome:
     from app.services.assistant.coordinator import CoordinatorOutcome, CoordinatorReply
 
     return CoordinatorOutcome(
         reply=CoordinatorReply(
-            task_public_id=task.public_id, status=task.status, message=message[:2000], waiting=load_waiting(task),
+            task_public_id=task.public_id,
+            status=task.status,
+            message=message[:2000],
+            waiting=load_waiting(task),
+            reply_category=reply_category,
         ),
         task=task,
     )
@@ -263,7 +273,11 @@ def _refuse(db: Session, task: AssistantTask, reason: str, *, code: str = "PERMI
         action_actor="SYSTEM", action_name="entity_permission_denied" if denied else "entity_refused",
         action_result={"code": code},
     ))
-    return _outcome(result.task, not_written(f"{reason}，请联系管理员确认权限" if denied else reason))
+    return _outcome(
+        result.task,
+        not_written(f"{reason}，请联系管理员确认权限" if denied else reason),
+        reply_category="cannot_handle",
+    )
 
 
 def _user(db: Session, task: AssistantTask) -> User | None:
@@ -307,7 +321,7 @@ async def handle_entity_task(
             return _resume(db, task, waiting, module, user)
     if waiting.type == AssistantWaitingType.ENTITY_DEFERRED and user_input.kind == "text" and user_input.text:
         if is_defer_text(user_input.text):
-            return _outcome(task, not_written(waiting.prompt))
+            return _outcome(task, not_written(waiting.prompt), reply_category="needs_info")
         resumed = _resume(db, task, waiting, module, user)
         reopened = load_waiting(resumed.task)
         if reopened is None or reopened.type != AssistantWaitingType.ENTITY_FORM:
@@ -763,7 +777,7 @@ def _defer(db: Session, task: AssistantTask, waiting: TaskWaiting, module: Entit
         ),
         action_actor="USER", action_name="defer_entity_form",
     ))
-    return _outcome(result.task, not_written(f"{prompt}，在「待补充」里找到它"))
+    return _outcome(result.task, not_written(f"{prompt}，在「待补充」里找到它"), reply_category="needs_info")
 
 
 def _resume(
@@ -894,9 +908,9 @@ def cancel_entity_task(db: Session, task: AssistantTask) -> CoordinatorOutcome:
         action_input={"source": "explicit_user_cancel", "input_kind": "submit_form"},
     ))
     if task.task_kind == _CONTACT_SUPPLEMENT_KIND:
-        return _outcome(result.task, not_written("已取消补充联系人资料"))
+        return _outcome(result.task, not_written("已取消补充联系人资料"), reply_category="cancelled")
     label = module_for(task.task_kind).LABEL if task.task_kind in ACTIONS else "资料"
-    return _outcome(result.task, not_written(f"已取消新建{label}"))
+    return _outcome(result.task, not_written(f"已取消新建{label}"), reply_category="cancelled")
 
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1080,11 @@ def _write(
         if customer is None:
             raise InvalidTaskTransitionError("inline customer vanished after commit")
         return _bind_and_issue(db, task, module, user, _entity(task), customer)
-    return _outcome(task, _saved_message(kind, form.LABEL, result.name, outcome=result.outcome, summary=result.summary))
+    return _outcome(
+        task,
+        _saved_message(kind, form.LABEL, result.name, outcome=result.outcome, summary=result.summary),
+        reply_category="saved",
+    )
 
 
 _OPPORTUNITY_DUPLICATE = "已存在相同或无法区分的商机，未创建新商机，请到商机页查看"
@@ -1159,7 +1177,7 @@ async def _write_opportunity(
     except SQLAlchemyError:
         _publish_unknown(db, task, kind, module.LABEL)
     reporter.stage_done(step, ms=int((monotonic() - started) * 1000))
-    return _outcome(task, f"商机已创建，待审批：{name}")
+    return _outcome(task, f"商机已创建，待审批：{name}", reply_category="saved")
 
 
 def _attach_inline_customer(db: Session, parent: AssistantTask, receipt: dict[str, object]) -> None:
@@ -1263,7 +1281,7 @@ def _settle_duplicate(
         action_result={"kind": form.KIND, "public_id": receipt["public_id"]},
     ))
     message = "；".join(part for part in (f"{form.LABEL}“{name}”已存在，未重复创建", detail) if part)
-    return _outcome(result.task, message)
+    return _outcome(result.task, message, reply_category="cannot_handle")
 
 
 # ---------------------------------------------------------------------------

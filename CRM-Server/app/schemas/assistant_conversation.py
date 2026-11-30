@@ -15,6 +15,7 @@ from app.services.assistant.contracts import (
     EntityCreateReceipt,
     TaskKind,
 )
+from app.services.assistant.reply_cards import ReplyCategory  # noqa: TC001 -- Pydantic runtime model.
 
 
 class ConversationModel(BaseModel):
@@ -164,6 +165,7 @@ class ConversationMessage(ConversationModel):
     retryable: bool | None = Field(default=None, exclude=True)
     query_ui: dict[str, object] | None = Field(default=None, exclude=True)
     process_steps: list[dict[str, object]] = Field(default_factory=list, exclude=True)
+    reply_category: ReplyCategory | None = Field(default=None, exclude=True)
 
 
 class ConversationView(ConversationModel):

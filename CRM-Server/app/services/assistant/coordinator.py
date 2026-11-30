@@ -41,6 +41,7 @@ from app.services.assistant.intake_flow import (
 )
 from app.services.assistant.intent import INTENT_FIELD, not_written
 from app.services.assistant.llm import AssistantLLMError
+from app.services.assistant.reply_cards import ReplyCategory  # noqa: TC001
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT
 from app.services.assistant.task_operations import activity_commit_is_unknown
 from app.services.assistant.task_state import (
@@ -93,6 +94,7 @@ class CoordinatorReply(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     waiting: TaskWaiting | None = None
     card: str | None = None
+    reply_category: ReplyCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,7 @@ class AssistantCoordinator:
                             status=task.status,
                             message=message,
                             waiting=paused_waiting,
+                            reply_category="cannot_handle" if failed else None,
                         ),
                         task=task,
                     )
@@ -260,6 +263,7 @@ class AssistantCoordinator:
                     status=task.status,
                     message=not_written("好的，这次不记录"),
                     waiting=None,
+                    reply_category="cancelled",
                 ),
                 task,
             )
@@ -313,6 +317,7 @@ class AssistantCoordinator:
                 task_public_id=result.task.public_id,
                 status=result.task.status,
                 message=cancelled_message,
+                reply_category="cancelled",
             ),
             task=result.task,
         )
@@ -583,6 +588,7 @@ class AssistantCoordinator:
                 task_public_id=task.public_id,
                 status=task.status,
                 message="没有权限记录该客户活动，请联系管理员确认客户访问权限。",
+                reply_category="cannot_handle",
             ),
             result.task,
         )
@@ -857,7 +863,11 @@ class AssistantCoordinator:
             if failed or paused is not None:
                 return CoordinatorOutcome(
                     CoordinatorReply(
-                        task_public_id=updated.public_id, status=updated.status, message=message, waiting=paused
+                        task_public_id=updated.public_id,
+                        status=updated.status,
+                        message=message,
+                        waiting=paused,
+                        reply_category="cannot_handle" if failed else None,
                     ),
                     updated,
                 )
@@ -1142,6 +1152,7 @@ class AssistantCoordinator:
                         status=updated.status,
                         message=message,
                         waiting=paused,
+                        reply_category="cannot_handle" if failed else None,
                     ),
                     updated,
                 )
@@ -1374,6 +1385,7 @@ class AssistantCoordinator:
                     status=task.status,
                     message=waiting.prompt if waiting else "请按当前提示继续。",
                     waiting=waiting,
+                    reply_category="needs_info",
                 ),
                 task,
             )
@@ -1393,6 +1405,7 @@ class AssistantCoordinator:
                         status=task.status,
                         message="请先选择活动类型。",
                         waiting=load_waiting(task),
+                        reply_category="needs_info",
                     ),
                     task,
                 )
@@ -1425,6 +1438,7 @@ class AssistantCoordinator:
                 task_public_id=result.task.public_id,
                 status=result.task.status,
                 message="未写入客户活动；可补充内容后重新整理。",
+                reply_category="cancelled",
             ),
             result.task,
         )
@@ -1469,6 +1483,7 @@ class AssistantCoordinator:
                     status=result.task.status,
                     message="请从卡片给出的活动类型中选择。",
                     waiting=load_waiting(result.task),
+                    reply_category="needs_info",
                 ),
                 task=result.task,
             )
@@ -1520,7 +1535,11 @@ class AssistantCoordinator:
         if failed or paused_waiting is not None:
             return CoordinatorOutcome(
                 reply=CoordinatorReply(
-                    task_public_id=task.public_id, status=task.status, message=message, waiting=paused_waiting
+                    task_public_id=task.public_id,
+                    status=task.status,
+                    message=message,
+                    waiting=paused_waiting,
+                    reply_category="cannot_handle" if failed else None,
                 ),
                 task=task,
             )
@@ -1555,13 +1574,22 @@ class AssistantCoordinator:
         if not finished:
             return CoordinatorOutcome(
                 CoordinatorReply(
-                    task_public_id=updated.public_id, status=updated.status, message=message,
-                    waiting=load_waiting(updated), card="profile_proposals",
+                    task_public_id=updated.public_id,
+                    status=updated.status,
+                    message=message,
+                    waiting=load_waiting(updated),
+                    card="profile_proposals",
+                    reply_category="needs_info",
                 ),
                 updated,
             )
         following = await self._advance(db, updated, reporter)
-        reply = following.reply.model_copy(update={"message": f"{message}。{following.reply.message}"[:2000]})
+        reply = following.reply.model_copy(
+            update={
+                "message": f"{message}。{following.reply.message}"[:2000],
+                "reply_category": following.reply.reply_category or "needs_info",
+            }
+        )
         return replace(following, reply=reply)
 
     async def _open_follow_up_or_none(
@@ -1657,6 +1685,7 @@ class AssistantCoordinator:
                     task_public_id=result.task.public_id,
                     status=result.task.status,
                     message="自动处理次数已用完，请人工处理；本次没有写入新活动。",
+                    reply_category="cannot_handle",
                 ),
                 result.task,
             )
@@ -1688,6 +1717,7 @@ class AssistantCoordinator:
                     task_public_id=result.task.public_id,
                     status=result.task.status,
                     message="自动处理暂不可用，请稍后重试；本次没有写入新活动。",
+                    reply_category="cannot_handle",
                 ),
                 result.task,
             )
@@ -1709,6 +1739,7 @@ class AssistantCoordinator:
                     task_public_id=result.task.public_id,
                     status=result.task.status,
                     message="尚未写入客户活动，无法结束；请补充所需内容。",
+                    reply_category="cannot_handle",
                 ),
                 result.task,
             )
@@ -1758,6 +1789,7 @@ class AssistantCoordinator:
                 task_public_id=result.task.public_id,
                 status=result.task.status,
                 message="我暂时不确定下一步该怎么处理，请稍后再试。",
+                reply_category="cannot_handle",
             ),
             task=result.task,
         )
@@ -1864,6 +1896,7 @@ class AssistantCoordinator:
                     status=task.status,
                     message="这个活动类型不在可修改范围内。",
                     waiting=load_waiting(task),
+                    reply_category="cannot_handle",
                 ),
                 task,
             )
@@ -1955,7 +1988,11 @@ class AssistantCoordinator:
             if failed or paused is not None:
                 return CoordinatorOutcome(
                     CoordinatorReply(
-                        task_public_id=updated.public_id, status=updated.status, message=message, waiting=paused
+                        task_public_id=updated.public_id,
+                        status=updated.status,
+                        message=message,
+                        waiting=paused,
+                        reply_category="cannot_handle" if failed else None,
                     ),
                     updated,
                 )
@@ -1986,6 +2023,7 @@ class AssistantCoordinator:
                         task_public_id=result.task.public_id,
                         status=result.task.status,
                         message="客户暂时没有识别出来，请稍后重试。",
+                        reply_category="cannot_handle",
                     ),
                     result.task,
                 )
@@ -2080,7 +2118,11 @@ class AssistantCoordinator:
         if failed or paused is not None:
             return CoordinatorOutcome(
                 CoordinatorReply(
-                    task_public_id=updated.public_id, status=updated.status, message=message, waiting=paused
+                    task_public_id=updated.public_id,
+                    status=updated.status,
+                    message=message,
+                    waiting=paused,
+                    reply_category="cannot_handle" if failed else None,
                 ),
                 updated,
             )
@@ -2110,7 +2152,11 @@ class AssistantCoordinator:
             if failed or paused is not None:
                 return CoordinatorOutcome(
                     CoordinatorReply(
-                        task_public_id=updated.public_id, status=updated.status, message=message, waiting=paused
+                        task_public_id=updated.public_id,
+                        status=updated.status,
+                        message=message,
+                        waiting=paused,
+                        reply_category="cannot_handle" if failed else None,
                     ),
                     updated,
                 )

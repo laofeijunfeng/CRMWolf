@@ -305,7 +305,9 @@ async def test_query_and_unsupported_writes_never_create_activity_task(db, query
         assert reply.ui.metadata.route == "QUERY"
         assert [block.type for block in reply.ui.blocks] == ["process", "text"]
     else:
-        assert [block.type for block in reply.ui.blocks] == ["text"]
+        assert [block.type for block in reply.ui.blocks] == ["notice"]
+        assert reply.ui.blocks[0].tone == "warning"
+        assert reply.ui.blocks[0].title == "无法处理"
 
 async def test_root_cannot_route_to_another_team_task(db):
     foreign = task(db, team_id=9)
@@ -884,7 +886,11 @@ def test_proposal_confirmation_does_not_forge_another_activity_written_receipt(d
                 turn_id=turn.id,
                 seq=1,
                 event="waiting",
-                data_json={"task": task_view(old, db).model_dump(mode="json"), "message": f"结果{i}"},
+                data_json={
+                    "task": task_view(old, db).model_dump(mode="json"),
+                    "message": f"结果{i}",
+                    "reply_category": "saved",
+                },
             )
         )
     db.commit()

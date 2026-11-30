@@ -1344,6 +1344,9 @@ async def execute_turn(turn_id: int, *, factory: sessionmaker | None = None) -> 
             card = getattr(outcome.reply, "card", None)
             if card:
                 data["card"] = card
+            reply_category = getattr(outcome.reply, "reply_category", None)
+            if reply_category:
+                data["reply_category"] = reply_category
             if followup is not None:
                 data["next_turn_id"] = followup.public_id
             add_event(db, turn, "waiting", data)

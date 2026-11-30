@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from app.models.assistant import AssistantTask
     from app.services.agent.semantic_plan import AgentSemanticPlan
     from app.services.assistant.contracts import TaskKind
+    from app.services.assistant.reply_cards import ReplyCategory
 
 NOT_WRITTEN_SUFFIX = "这次没有写入。"
 CAPABILITIES = "我可以记跟进，也可以新建联系人、开票抬头、部署信息、商机、客户"
@@ -86,10 +87,17 @@ class IntentVerdict:
     task_kind: TaskKind = "customer_activity"
     message: str = ""
     links: tuple[ConversationLink, ...] = ()
+    reply_category: ReplyCategory | None = None
 
 
-def _refuse(message: str, *links: ConversationLink) -> IntentVerdict:
-    return IntentVerdict(route="refuse", message=not_written(message), links=links)
+def _refuse(
+    message: str,
+    *links: ConversationLink,
+    reply_category: ReplyCategory = "cannot_handle",
+) -> IntentVerdict:
+    return IntentVerdict(
+        route="refuse", message=not_written(message), links=links, reply_category=reply_category
+    )
 
 
 def verdict_for_explicit_action(action: TaskKind) -> IntentVerdict:
@@ -115,7 +123,7 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments:
             return IntentVerdict(route="intent_question", task_kind=entity_kind)
         if has_attachments:
             return IntentVerdict(route="intent_question", task_kind="customer_activity")
-        return _refuse(UNCLEAR_MESSAGE)
+        return _refuse(UNCLEAR_MESSAGE, reply_category="unclear_intent")
     if plan.speech_act == "ASK_FACT" and operation == "READ":
         return IntentVerdict(route="query")
     if obj == "CUSTOMER_MEMBER":

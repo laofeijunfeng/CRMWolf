@@ -987,7 +987,9 @@ async def test_first_deployment_defaults_unchecked_and_collapses_without_hint(db
     after_view = task_view(task, session)
     form_msg = ConversationMessage(id="d1", role="assistant", text="", at="2026-01-01T00:00:00", task=before_view)
     user_msg = ConversationMessage(id="d2", role="user", text="提交", at="2026-01-01T00:00:01")
-    done_msg = ConversationMessage(id="d3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=after_view)
+    done_msg = ConversationMessage(
+        id="d3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=after_view, reply_category="saved"
+    )
     finalize_assistant_ui([form_msg, user_msg, done_msg], focused_task=None, pending_choice=None)
 
     collapsed = form_msg.ui.blocks[-1]
@@ -1015,7 +1017,9 @@ async def test_submitted_contact_and_invoice_summaries_skip_select_and_boolean_v
 
     form_msg = ConversationMessage(id="c1", role="assistant", text="", at="2026-01-01T00:00:00", task=before_view)
     user_msg = ConversationMessage(id="c2", role="user", text="提交", at="2026-01-01T00:00:01")
-    done_msg = ConversationMessage(id="c3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=after_view)
+    done_msg = ConversationMessage(
+        id="c3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=after_view, reply_category="saved"
+    )
     finalize_assistant_ui([form_msg, user_msg, done_msg], focused_task=None, pending_choice=None)
 
     collapsed = form_msg.ui.blocks[-1]
@@ -1032,7 +1036,7 @@ async def test_submitted_contact_and_invoice_summaries_skip_select_and_boolean_v
     }
     empty_form = ConversationMessage(id="e1", role="assistant", text="", at="2026-01-01T00:00:00", task=before_view)
     empty_done = ConversationMessage(
-        id="e3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=empty_after,
+        id="e3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=empty_after, reply_category="saved",
     )
     finalize_assistant_ui([empty_form, user_msg, empty_done], focused_task=None, pending_choice=None)
     assert empty_form.ui.blocks[-1].prompt == "已提交 · 新建联系人"
@@ -1064,7 +1068,9 @@ async def test_submitted_contact_and_invoice_summaries_skip_select_and_boolean_v
         "title_type": "COMPANY", "title": "睿狐科技有限公司", "taxpayer_id": "91310000123456789X",
     }
     inv_form = ConversationMessage(id="i1", role="assistant", text="", at="2026-01-01T00:00:00", task=inv_before)
-    inv_done = ConversationMessage(id="i3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=inv_after)
+    inv_done = ConversationMessage(
+        id="i3", role="assistant", text="已保存", at="2026-01-01T00:00:02", task=inv_after, reply_category="saved"
+    )
     finalize_assistant_ui([inv_form, user_msg, inv_done], focused_task=None, pending_choice=None)
     assert inv_form.ui.blocks[-1].prompt == "已提交 · 新建开票抬头 · 睿狐科技有限公司 · 91310000123456789X"
 

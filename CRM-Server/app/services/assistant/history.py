@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from app.models.assistant import AssistantAction, AssistantTask
     from app.schemas.assistant import SubmitInputRequest
     from app.services.assistant.contracts import ProfileProposalItem
+    from app.services.assistant.reply_cards import ReplyCategory
 
 KIND_LABELS = {
     "FOLLOW_UP": "普通跟进",
@@ -182,6 +183,7 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
         text = data.get("prompt")
         role: Literal['user', 'assistant'] = "assistant"
         frozen = None
+        reply_category: ReplyCategory | None = None
         if action.event_type in {"follow_up_card", "meeting_card"}:
             try:
                 waiting = TaskWaiting.model_validate(data.get("confirmation"))
@@ -204,6 +206,7 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
                 text = waiting.prompt
             except (ValidationError, ValueError):
                 text = "这条历史结果暂时无法显示"
+                reply_category = "cannot_handle"
         elif action.event_type == "receipt" and isinstance(data.get("activity_public_id"), str):
             text = data.get("label")
         elif action.actor == "USER":
@@ -218,6 +221,11 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
                 # The old audit did not store a customer label; never expose an opaque ID.
                 text = "已选择客户"
         if isinstance(text, str) and text:
+            is_receipt = action.event_type == "receipt" and isinstance(data.get("activity_public_id"), str) and bool(
+                data["activity_public_id"]
+            )
+            if role == "assistant" and frozen is None and not is_receipt and reply_category is None:
+                reply_category = "needs_info"
             result.append(
                 ConversationMessage(
                     id=f"{prefix}:legacy:{action.public_id}",
@@ -225,13 +233,11 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
                     text=text,
                     at=action.created_time.isoformat(),
                     task=frozen,
-                    outcome="activity_written"
-                    if action.event_type == "receipt" and data.get("activity_public_id")
-                    else None,
+                    outcome="activity_written" if is_receipt else None,
                     projection=ConversationProjection(activity_public_id=data["activity_public_id"])
-                    if action.event_type == "receipt" and isinstance(data.get("activity_public_id"), str)
-                    and data["activity_public_id"]
+                    if is_receipt
                     else None,
+                    reply_category=reply_category,
                 )
             )
     return result

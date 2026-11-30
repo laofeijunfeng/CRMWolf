@@ -8,6 +8,7 @@ model the Web UI is allowed to render.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard, cast
@@ -61,6 +62,13 @@ from app.services.assistant.failure_contract import (
     root_failure_code,
     root_failure_presentation,
 )
+from app.services.assistant.reply_cards import (
+    FALLBACK_REPLY_CARD_SPEC,
+    REPLY_CARD_SPECS,
+    UnmappedBusinessReplyError,
+    dedupe_reply_text,
+    is_strict_reply_guard_enabled,
+)
 from app.services.customer_activity_kinds import ACTIVITY_KIND_META
 from app.utils.public_id import is_follow_up_task_public_id, is_opportunity_public_id
 
@@ -73,6 +81,7 @@ if TYPE_CHECKING:
         TaskWaiting,
     )
 
+logger = logging.getLogger(__name__)
 _RAW_HTML_RE = re.compile(r"<(?:[A-Za-z][^>]*|/[A-Za-z][^>]*|![^>]*|\?[^>]*)>")
 _FIELD_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _CUSTOMER_PUBLIC_ID_RE = re.compile(r"cus_[0-9a-f]{32}")
@@ -577,7 +586,9 @@ def _project_message_blocks(
     if result is not None:
         return _envelope(message, prefix, route="WORKFLOW")
     text = _plain(message.text) or _UNAVAILABLE
-    return _envelope(message, (*prefix, _text_block(text)), route="WORKFLOW" if message.task else "CHITCHAT")
+    block = _project_reply_block(message, text)
+    route: Literal["WORKFLOW", "CHITCHAT"] = "CHITCHAT" if message.reply_category == "chitchat" else "WORKFLOW"
+    return _envelope(message, (*prefix, block), route=route)
 
 
 def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
@@ -819,13 +830,47 @@ def _waiting_blocks(
     prose = _plain(message.text)
     # An entity form's title already says what is being created; the prose would repeat it.
     if include_prose and prose and prose != prompt and waiting.type != "ENTITY_FORM":
-        blocks.append(_text_block(prose))
+        blocks.append(_project_reply_block(message, prose))
     if message.task is not None and waiting.type == "FIELD":
         notice = _accepted_notice(message.task.draft)
         if notice is not None:
             blocks.append(notice)
     blocks.append(interaction)
     return tuple(blocks)
+
+
+def _project_reply_block(message: ConversationMessage, text: str) -> TextBlock | NoticeBlock:
+    """Project a standalone or waiting-attached prose reply; only explicit chitchat may be plain text."""
+
+    category = message.reply_category
+    if category == "chitchat":
+        return _text_block(text)
+    if category is not None:
+        spec = REPLY_CARD_SPECS[category]
+        return NoticeBlock(
+            id="b_notice_reply_1",
+            type="notice",
+            tone=spec.tone,
+            title=spec.title,
+            text=dedupe_reply_text(spec, text),
+        )
+    if is_strict_reply_guard_enabled():
+        raise UnmappedBusinessReplyError(
+            f"Unmapped assistant business reply reached UI projection without reply_category "
+            f"(message_id={message.id!r}, text={text[:80]!r})"
+        )
+    logger.warning(
+        "assistant_unmapped_business_reply_fallback message_id=%s text=%s",
+        message.id,
+        text[:80],
+    )
+    return NoticeBlock(
+        id="b_notice_reply_1",
+        type="notice",
+        tone=FALLBACK_REPLY_CARD_SPEC.tone,
+        title=FALLBACK_REPLY_CARD_SPEC.title,
+        text=text,
+    )
 
 
 def _form_interaction(

@@ -74,6 +74,7 @@ from app.services.assistant.intent import (
 )
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.presentation import task_view
+from app.services.assistant.reply_cards import ReplyCategory, parse_reply_category
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT
 from app.services.assistant.task_operations import activity_commit_is_unknown
 from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_authority, load_draft, load_waiting
@@ -348,6 +349,7 @@ class ConversationService:
                     projection=self._activity_projection(snapshot) if reconcile_activity else None,
                     query_ui=raw_query_ui if isinstance(raw_query_ui, dict) else None,
                     process_steps=raw_process_steps if isinstance(raw_process_steps, list) else [],
+                    reply_category=parse_reply_category(row.command_json.get("reply_category")),
                 )
             )
         next_id = row.turn_public_id
@@ -419,6 +421,7 @@ class ConversationService:
                             process_steps=list(turn_stage_steps.values())
                             if any(step.get("key") != "route" for step in turn_stage_steps.values())
                             else [],
+                            reply_category=parse_reply_category(data.get("reply_category")),
                         )
                     )
                     followup = data.get("next_turn_id")
@@ -586,14 +589,21 @@ class ConversationService:
         *,
         lease_version: int,
         links: tuple[ConversationLink, ...] = (),
+        reply_category: ReplyCategory | None = None,
     ) -> ConversationReply:
         if task is not None:
             entry.task_public_id = task.public_id
         entry.reply_text = message
         entry.state = "READY"
+        command_updates: dict[str, object] = {}
         if links:
             # Stored with the text it belongs to, so history projects the same links.
-            entry.command_json = {**entry.command_json, "links": [link.model_dump(mode="json") for link in links]}
+            command_updates["links"] = [link.model_dump(mode="json") for link in links]
+        if reply_category is not None:
+            # Persisted so history replay projects the exact same reply card without inference.
+            command_updates["reply_category"] = reply_category
+        if command_updates:
+            entry.command_json = {**entry.command_json, **command_updates}
         entry.task_snapshot_json = task_view(task, db).model_dump(mode="json") if task else None
         crud.save(
             db, conversation, entry, finish=True, focus=task.public_id if task else None, lease_version=lease_version
@@ -901,7 +911,12 @@ class ConversationService:
             task = crud.owned_task(db, conversation, entry.task_public_id)
             if task is None:
                 return self._finish_message(
-                    db, conversation, entry, not_written("原沟通已不可用"), lease_version=lease_version
+                    db,
+                    conversation,
+                    entry,
+                    not_written("原沟通已不可用"),
+                    lease_version=lease_version,
+                    reply_category="cannot_handle",
                 )
             return self._accept(
                 db,
@@ -926,7 +941,13 @@ class ConversationService:
             )
         if verdict.route == "refuse":
             return self._finish_message(
-                db, conversation, entry, verdict.message, lease_version=lease_version, links=verdict.links
+                db,
+                conversation,
+                entry,
+                verdict.message,
+                lease_version=lease_version,
+                links=verdict.links,
+                reply_category=verdict.reply_category,
             )
         if verdict.route == "query":
             return await self._handle_query(
@@ -942,7 +963,13 @@ class ConversationService:
             correction = decision.correction
             if target is not None and activity_commit_is_unknown(target):
                 return self._finish_message(
-                    db, conversation, entry, ACTIVITY_COMMIT_UNKNOWN_MESSAGE, target, lease_version=lease_version,
+                    db,
+                    conversation,
+                    entry,
+                    ACTIVITY_COMMIT_UNKNOWN_MESSAGE,
+                    target,
+                    lease_version=lease_version,
+                    reply_category="cannot_handle",
                 )
             waiting = load_waiting(target) if target else None
             if (
@@ -953,21 +980,44 @@ class ConversationService:
                 or any(r.get("kind") == "customer_activity" for r in target.committed_json or [])
             ):
                 return self._finish_message(
-                    db, conversation, entry, not_written("这项不能在这里修改"), lease_version=lease_version,
+                    db,
+                    conversation,
+                    entry,
+                    not_written("这项不能在这里修改"),
+                    lease_version=lease_version,
+                    reply_category="cannot_handle",
                 )
             if decision.route == "CLARIFY" or correction is None:
                 # "Not sure what to change" is not a refusal: keep the card and ask once.
                 return self._finish_message(
-                    db, conversation, entry, CORRECTION_UNCLEAR_MESSAGE, target, lease_version=lease_version,
+                    db,
+                    conversation,
+                    entry,
+                    CORRECTION_UNCLEAR_MESSAGE,
+                    target,
+                    lease_version=lease_version,
+                    reply_category="needs_info",
                 )
             effective = _effective_text(entry)
             if not correction.quote.strip() or correction.quote not in effective:
                 return self._finish_message(
-                    db, conversation, entry, CORRECTION_UNCLEAR_MESSAGE, target, lease_version=lease_version,
+                    db,
+                    conversation,
+                    entry,
+                    CORRECTION_UNCLEAR_MESSAGE,
+                    target,
+                    lease_version=lease_version,
+                    reply_category="needs_info",
                 )
             if correction.field not in EDITABLE_ACTIVITY_FIELDS:
                 return self._finish_message(
-                    db, conversation, entry, not_written("这项不能在这里修改"), target, lease_version=lease_version,
+                    db,
+                    conversation,
+                    entry,
+                    not_written("这项不能在这里修改"),
+                    target,
+                    lease_version=lease_version,
+                    reply_category="cannot_handle",
                 )
             entry.command_json = {**entry.command_json, "correction": correction.model_dump(mode="json")}
             return self._accept(db, conversation, entry, target, SubmitInputRequest(
@@ -978,7 +1028,12 @@ class ConversationService:
             target is None or not isinstance(supplied_ids, list) or decision.target_task_public_id not in supplied_ids
         ):
             return self._finish_message(
-                db, conversation, entry, not_written("请说明要接回哪次客户沟通"), lease_version=lease_version
+                db,
+                conversation,
+                entry,
+                not_written("请说明要接回哪次客户沟通"),
+                lease_version=lease_version,
+                reply_category="needs_info",
             )
         if decision.boundary == "AMBIGUOUS" and target:
             name = load_draft(target).customer.value
@@ -993,6 +1048,7 @@ class ConversationService:
                 entry,
                 not_written("请补充这次沟通的客户和要记录的内容"),
                 lease_version=lease_version,
+                reply_category="needs_info",
             )
         return self._dispatch(
             db,
@@ -1050,9 +1106,14 @@ class ConversationService:
             listed = "、".join(
                 f"{_draft_customer(task) or '未定客户'}的{ENTITY_LABELS[task.task_kind]}" for task in drafts[:5]
             )
-            return self._finish_message(db, conversation, entry, not_written(
-                f"待补充里有几份草稿：{listed}。要补到哪一份？请先在「待补充」里打开它"
-            ), lease_version=lease_version)
+            return self._finish_message(
+                db,
+                conversation,
+                entry,
+                not_written(f"待补充里有几份草稿：{listed}。要补到哪一份？请先在「待补充」里打开它"),
+                lease_version=lease_version,
+                reply_category="needs_info",
+            )
         task = drafts[0]
         parked = load_waiting(task)
         if task.active_turn_id is not None or parked is None:
@@ -1101,13 +1162,23 @@ class ConversationService:
             return self._reply(db, conversation, entry)
         if request.choice == "CANCEL":
             return self._finish_message(
-                db, conversation, entry, "当前这件已停下，之前的对话仍保留。", lease_version=lease_version
+                db,
+                conversation,
+                entry,
+                "当前这件已停下，之前的对话仍保留。",
+                lease_version=lease_version,
+                reply_category="cancelled",
             )
         decision = ConversationDecision.model_validate(source.decision_json)
         target = crud.owned_task(db, conversation, decision.target_task_public_id)
         if request.choice == "CONTINUE" and target is None:
             return self._finish_message(
-                db, conversation, entry, "原沟通状态已变化，请重新说明客户和沟通内容。", lease_version=lease_version
+                db,
+                conversation,
+                entry,
+                "原沟通状态已变化，请重新说明客户和沟通内容。",
+                lease_version=lease_version,
+                reply_category="cannot_handle",
             )
         source_text = _effective_text(source)
         entry.command_json = {
@@ -1141,7 +1212,12 @@ class ConversationService:
         if ConversationDecision.model_validate(entry.decision_json).resume_only:
             if target is None:
                 return self._finish_message(
-                    db, conversation, entry, not_written("请说明要接回哪次客户沟通"), lease_version=lease_version
+                    db,
+                    conversation,
+                    entry,
+                    not_written("请说明要接回哪次客户沟通"),
+                    lease_version=lease_version,
+                    reply_category="needs_info",
                 )
             waiting = load_waiting(target)
             return self._finish_message(
@@ -1151,12 +1227,18 @@ class ConversationService:
                 waiting.prompt if waiting else "已接回这次沟通；原记录保持不变，可以继续描述补充内容。",
                 target,
                 lease_version=lease_version,
+                reply_category="needs_info",
             )
         if entry.task_public_id and isinstance(entry.command_json.get("prepared_input"), dict):
             prepared_task = crud.owned_task(db, conversation, entry.task_public_id)
             if prepared_task is None:
                 return self._finish_message(
-                    db, conversation, entry, not_written("原沟通已不可用"), lease_version=lease_version
+                    db,
+                    conversation,
+                    entry,
+                    not_written("原沟通已不可用"),
+                    lease_version=lease_version,
+                    reply_category="cannot_handle",
                 )
             return self._accept(
                 db,
@@ -1168,7 +1250,13 @@ class ConversationService:
             )
         if target is not None and activity_commit_is_unknown(target):
             return self._finish_message(
-                db, conversation, entry, ACTIVITY_COMMIT_UNKNOWN_MESSAGE, target, lease_version=lease_version,
+                db,
+                conversation,
+                entry,
+                ACTIVITY_COMMIT_UNKNOWN_MESSAGE,
+                target,
+                lease_version=lease_version,
+                reply_category="cannot_handle",
             )
         if (
             target is None
@@ -1236,7 +1324,13 @@ class ConversationService:
         waiting = load_waiting(target)
         if target.active_turn_id is not None:
             return self._finish_message(
-                db, conversation, entry, "这次沟通仍在处理中，请同步后继续。", target, lease_version=lease_version
+                db,
+                conversation,
+                entry,
+                "这次沟通仍在处理中，请同步后继续。",
+                target,
+                lease_version=lease_version,
+                reply_category="cannot_handle",
             )
         decision = ConversationDecision.model_validate(entry.decision_json)
         from app.services.assistant.temporal_evidence import (
@@ -1292,7 +1386,13 @@ class ConversationService:
                 waiting = None
             else:
                 return self._finish_message(
-                    db, conversation, entry, waiting.prompt, target, lease_version=lease_version
+                    db,
+                    conversation,
+                    entry,
+                    waiting.prompt,
+                    target,
+                    lease_version=lease_version,
+                    reply_category="needs_info",
                 )
         payload = SubmitInputRequest(
             kind="text" if temporal_correction else "submit_field" if waiting else "text",
@@ -1325,7 +1425,9 @@ class ConversationService:
         if verdict.route == "intent_question":
             waiting = load_waiting(task)
             prompt = waiting.prompt if waiting is not None else "已按你的选择继续处理。"
-            return self._finish_message(db, conversation, entry, prompt, task, lease_version=lease_version)
+            return self._finish_message(
+                db, conversation, entry, prompt, task, lease_version=lease_version, reply_category="needs_info"
+            )
         if load_authority(task).customer_public_id is None:
             mentioned_id = entry.command_json.get("mentioned_customer_public_id")
             mentioned = self._resolve_mentioned_customer(
@@ -1401,6 +1503,7 @@ class ConversationService:
                 "这张卡片状态已变化，请按当前提示继续；这次没有新增写入。",
                 task,
                 lease_version=lease_version,
+                reply_category="cannot_handle",
             )
         entry.turn_public_id = turn.public_id
         entry.state = "READY"
@@ -1569,6 +1672,7 @@ class ConversationService:
                 "这张卡片状态已变化，请按当前提示继续；这次没有新增写入。",
                 task,
                 lease_version=lease_version,
+                reply_category="cannot_handle",
             )
         entry.task_public_id = task.public_id
         return self._finish_message(
@@ -1578,6 +1682,7 @@ class ConversationService:
             f"已切换为{KIND_LABELS[request.kind]}，请重新描述这次沟通。",
             task,
             lease_version=lease_version,
+            reply_category="needs_info",
         )
 
     async def paginate(
