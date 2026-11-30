@@ -14,6 +14,11 @@ from app.services.customer_activity_ai.schemas import (
     FollowUpStructuringResult,
     MeetingStructuringResult,
 )
+from app.services.customer_activity_meeting_markdown import (
+    build_meeting_markdown_summary,
+    is_degraded_meeting_summary,
+    strip_internal_action_ids,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -55,15 +60,18 @@ class ActivityStructuringAgent:
             payload = result.model_dump(mode="json")
         except AgentLangChainStructuredOutputError as exc:
             raise ActivityStructuringError(str(exc)) from exc
-        payload["summary"] = self._normalize_markdown_text(payload.get("summary"))[:4000] or None
+        raw_summary = self._normalize_markdown_text(payload.get("summary"))
+        if category == "MEETING":
+            raw_summary = strip_internal_action_ids(raw_summary)
+        payload["summary"] = raw_summary[:4000] or None
         payload["title"] = (payload.get("title") or "").strip() or None
-        payload["next_action"] = (payload.get("next_action") or "").strip() or None
+        payload["next_action"] = strip_internal_action_ids(payload.get("next_action") or "").strip() or None
         if category != "MEETING":
             self._clean_follow_up_content(payload)
             if source_content:
                 self._validate_follow_up_payload(payload)
         elif source_content:
-            self._validate_meeting_payload(payload)
+            self._validate_meeting_payload(payload, source_content)
         return payload
 
     def _system_prompt(self, category: str) -> str:
@@ -77,11 +85,11 @@ class ActivityStructuringAgent:
 - 可以去重、纠错、归类、补全字段名，但不能编造原文没有的信息。
 - 必须同时填写 summary 与 content_json（meeting_subject、meeting_background、key_minutes、requirements、concerns_or_objections、risks、decisions_or_commitments、action_items、next_step_summary 等），绝不能只填 summary 而留空 content_json。
 - summary 格式规范：
-  - 当原文包含多个议题/要点或篇幅较长（如超过 80 字或包含多条进展/结论/风险/待办）时，必须使用清晰的结构化 Markdown（如 `### 会议要点`、`### 核心结论`、`- **主题**：详情`），使用真实换行符分段分点，禁止压平成一整段纯文本。
+  - 有值才分节：当原文包含多个议题/要点或篇幅较长（如超过 80 字或包含多条进展/结论/风险/待办）时，必须使用清晰的结构化 Markdown（优先使用 `### 会议要点`、`### 风险与关注点`、`### 行动计划`，空字段直接省略不输出占位符），使用真实换行符分段分点，禁止压平成一整段纯文本。
+  - 行动计划条目仅写人类可读信息（如 `- **负责人**（截止时间）：行动事项`），严禁输出任何系统内部追踪编号（如 `act_...`）。
   - 若原文已经包含标题、编号或无序列表等 Markdown 结构，必须保留并优化其结构。
-  - 若原文非常简短（1-2 句单一事实），保持简洁自然，不要强行拆成冗长模板。
+  - 若原文非常简短（1-2 句单一事实且无风险/待办），保持简洁自然，不要强行拆成冗长模板。
   - 禁止输出原始 HTML 标签（如 <script>、<div> 等）。
-- 不确定的单个子字段用空字符串、空数组或 null，但绝不能省略 content_json 对象本身。
 - 整体输出必须严格符合结构化 JSON schema，不要在 JSON 外包裹代码块或解释文字。"""
         return """你是 CRM 系统中的客户活动整理 Agent。
 
@@ -167,11 +175,17 @@ class ActivityStructuringAgent:
         return False
 
     @classmethod
-    def _validate_meeting_payload(cls, payload: dict[str, Any]) -> None:
-        summary = str(payload.get("summary") or "").strip()
+    def _validate_meeting_payload(cls, payload: dict[str, Any], source_content: str = "") -> None:
+        content_json = payload.get("content_json")
+        if not cls._has_meaningful_meeting_content(content_json):
+            raise ActivityStructuringError("会议纪要整理结果缺少有效结构化 content_json")
+        summary = strip_internal_action_ids(str(payload.get("summary") or "")).strip()
+        if not summary or is_degraded_meeting_summary(summary, content_json):
+            rebuilt = build_meeting_markdown_summary(content_json, source_content)
+            if rebuilt:
+                summary = rebuilt
         if not summary:
             raise ActivityStructuringError("会议纪要整理结果缺少有效 summary")
-        if not cls._has_meaningful_meeting_content(payload.get("content_json")):
-            raise ActivityStructuringError("会议纪要整理结果缺少有效结构化 content_json")
+        payload["summary"] = summary[:4000]
 
 activity_structuring_agent = ActivityStructuringAgent()

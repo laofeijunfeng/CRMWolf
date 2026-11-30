@@ -1063,12 +1063,20 @@ def _activity_facts(preview: ActivityPreview, *, editable: bool) -> list[Interac
     _add_fact(facts, "customer", "客户", preview.customer_name, group="write")
     if preview.title and preview.title != kind_label:
         _add_fact(facts, "title", "标题", preview.title, group="write")
-    _add_fact(facts, "summary", "摘要", preview.summary, group="write", preserve_markdown=True)
+    from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
+
+    summary_text = strip_internal_action_ids(preview.summary) if preview.summary else None
+    _add_fact(facts, "summary", "摘要", summary_text, group="write", preserve_markdown=True)
     participants = _participants(preview.content_json)
-    _add_fact(facts, "participants", "参会角色", participants, group="write")
+    summary_already_has_participants = bool(
+        summary_text and ("**参会人员**" in summary_text or "参会人员：" in summary_text)
+    )
+    if not summary_already_has_participants:
+        _add_fact(facts, "participants", "参会角色", participants, group="write")
     _add_communication_time_fact(facts, preview.content_json)
-    if preview.next_action:
-        _add_fact(facts, "next_action", "下一步", preview.next_action, group="write")
+    clean_next_action = strip_internal_action_ids(preview.next_action) if preview.next_action else ""
+    if clean_next_action:
+        _add_fact(facts, "next_action", "下一步", clean_next_action, group="write")
     elif preview.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}:
         _add_fact(facts, "next_action", "下一步", "未提供行动项", group="write")
     from app.services.assistant.temporal_evidence import confirmation_time_labels

@@ -157,6 +157,7 @@ def build_activity_confirmation(
     from app.services.assistant.activity_channel import CANONICAL_KINDS, MEETING_KINDS
     from app.services.assistant.activity_edit import edited_activity_summary
     from app.services.assistant.noise import ignored_noise_summary
+    from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
     if draft.quality_score.status != "CANDIDATE" or not draft.score_reason:
         raise ValueError("activity cannot be confirmed without a final quality score")
@@ -171,7 +172,8 @@ def build_activity_confirmation(
     if channel_status == "required":
         kind = None
     source_content = "\n".join(draft.source_segments)
-    next_action = None if draft.next_action.status == "EXPLICITLY_NONE" else draft.next_action.value
+    raw_next_action = None if draft.next_action.status == "EXPLICITLY_NONE" else draft.next_action.value
+    next_action = strip_internal_action_ids(raw_next_action) or None if isinstance(raw_next_action, str) else raw_next_action
     next_follow_time_text = (draft.next_follow_time.value or "").strip()
     command: dict[str, object] = {
         "team_id": task.team_id,
@@ -183,8 +185,14 @@ def build_activity_confirmation(
         "source_segments": draft.source_segments,
         "source_content": source_content,
         "title": customer_activity_crud.build_title(kind, draft.content_json) if kind is not None else None,
-        "summary": edited_activity_summary(draft.content_json)
-        or customer_activity_crud.build_summary(kind or "OTHER_FOLLOW_UP", draft.content_json, source_content),
+        "summary": strip_internal_action_ids(
+            edited_activity_summary(draft.content_json)
+            or customer_activity_crud.build_summary(
+                kind or (task.activity_kind if task.activity_kind in MEETING_KINDS else "OTHER_FOLLOW_UP"),
+                draft.content_json,
+                source_content,
+            )
+        )[:4000],
         "channel_status": channel_status,
         "channel_status_label": draft.channel_status_label
         or ("未识别 · 需要确认" if channel_status == "required" else None),

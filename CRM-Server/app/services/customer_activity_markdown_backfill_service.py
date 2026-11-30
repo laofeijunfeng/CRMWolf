@@ -1,7 +1,8 @@
-"""Idempotent historical customer-activity Markdown upgrade service (CRM-180)."""
+"""Idempotent historical customer-activity Markdown upgrade service (CRM-180 / CRM-198)."""
 
 from __future__ import annotations
 
+import json
 import asyncio
 import logging
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from app.core.database import SessionLocal
 from app.crud.ai_config import ai_config_crud
 from app.crud.customer_activity import (
     ACTIVITY_MARKDOWN_FORMAT_VERSION,
+    MEETING_MARKDOWN_FORMAT_VERSION,
     CustomerActivityCRUD,
     customer_activity_crud,
     has_markdown_format_version,
@@ -26,7 +28,11 @@ from app.services.customer_activity_contracts import (
     CustomerActivityProcessingStatus,
     CustomerActivitySubmissionSource,
 )
-from app.services.customer_activity_kinds import get_activity_kind_meta
+from app.services.customer_activity_kinds import ACTIVITY_KIND_META, get_activity_kind_meta
+from app.services.customer_activity_meeting_markdown import (
+    build_meeting_markdown_summary,
+    has_structured_meeting_content,
+)
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -44,6 +50,8 @@ class CustomerActivityMarkdownBackfillResult:
     scanned: int = 0
     candidates: int = 0
     upgraded: int = 0
+    deterministic_upgraded: int = 0
+    llm_upgraded: int = 0
     skipped_already_upgraded: int = 0
     skipped_assistant_2: int = 0
     skipped_empty: int = 0
@@ -56,9 +64,12 @@ class CustomerActivityMarkdownBackfillResult:
         return {
             "dry_run": self.dry_run,
             "target_markdown_format_version": ACTIVITY_MARKDOWN_FORMAT_VERSION,
+            "target_meeting_markdown_format_version": MEETING_MARKDOWN_FORMAT_VERSION,
             "scanned": self.scanned,
             "candidates": self.candidates,
             "upgraded": self.upgraded,
+            "deterministic_upgraded": self.deterministic_upgraded,
+            "llm_upgraded": self.llm_upgraded,
             "skipped_already_upgraded": self.skipped_already_upgraded,
             "skipped_assistant_2": self.skipped_assistant_2,
             "skipped_empty": self.skipped_empty,
@@ -67,7 +78,6 @@ class CustomerActivityMarkdownBackfillResult:
             "activity_ids": self.activity_ids,
             "errors": self.errors,
         }
-
 
 class CustomerActivityMarkdownBackfillService:
     """Safely upgrade historical completed customer activities to structured Markdown.
@@ -91,12 +101,37 @@ class CustomerActivityMarkdownBackfillService:
         self.structuring_agent = structuring_agent or activity_structuring_agent
         self.activity_crud = activity_crud or customer_activity_crud
 
+    @staticmethod
+    def _parse_content_json(raw: str | dict[str, Any] | None) -> dict[str, Any]:
+        if isinstance(raw, dict):
+            return dict(raw)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                return {}
+        return {}
+
+    @staticmethod
+    def _kinds_for_category(category: str | None) -> list[str] | None:
+        if not category or not category.strip():
+            return None
+        normalized = category.strip().upper()
+        return [
+            kind
+            for kind, meta in ACTIVITY_KIND_META.items()
+            if meta["category"] == normalized
+        ]
+
     def list_candidates(
         self,
         db: Session,
         *,
         team_id: int | None = None,
         days: int | None = None,
+        category: str | None = None,
         activity_ids: list[int] | None = None,
         limit: int | None = None,
         include_assistant_2: bool = False,
@@ -110,6 +145,9 @@ class CustomerActivityMarkdownBackfillService:
         if days is not None:
             cutoff = business_now() - timedelta(days=max(1, int(days)))
             query = query.filter(CustomerActivity.occurred_at >= cutoff)
+        category_kinds = self._kinds_for_category(category)
+        if category_kinds is not None:
+            query = query.filter(CustomerActivity.activity_kind.in_(category_kinds))
         if activity_ids:
             query = query.filter(CustomerActivity.id.in_(activity_ids))
 
@@ -129,17 +167,22 @@ class CustomerActivityMarkdownBackfillService:
             ):
                 counts["skipped_assistant_2"] += 1
                 continue
-            if not (row.source_content or "").strip():
+            meta = get_activity_kind_meta(row.activity_kind)
+            existing_content = self._parse_content_json(row.content_json)
+            has_source = bool((row.source_content or "").strip())
+            can_deterministic_meeting = meta["category"] == "MEETING" and has_structured_meeting_content(
+                existing_content
+            )
+            if not has_source and not can_deterministic_meeting:
                 counts["skipped_empty"] += 1
                 continue
-            if not force and has_markdown_format_version(row.content_json):
+            if not force and has_markdown_format_version(row.content_json, activity_kind=row.activity_kind):
                 counts["skipped_already_upgraded"] += 1
                 continue
             candidates.append(row)
             if limit is not None and len(candidates) >= max(1, int(limit)):
                 break
         return candidates, counts
-
     @staticmethod
     def _build_structuring_context(activity: CustomerActivity) -> dict[str, Any]:
         meta = get_activity_kind_meta(activity.activity_kind)
@@ -175,10 +218,32 @@ class CustomerActivityMarkdownBackfillService:
                 and activity.submission_source == CustomerActivitySubmissionSource.ASSISTANT_2.value
             ):
                 return ("skipped_assistant_2", None)
+            if not force and has_markdown_format_version(
+                activity.content_json,
+                activity_kind=activity.activity_kind,
+            ):
+                return ("skipped_already_upgraded", None)
+
+            meta = get_activity_kind_meta(activity.activity_kind)
+            existing_content = self._parse_content_json(activity.content_json)
+            if meta["category"] == "MEETING" and has_structured_meeting_content(existing_content):
+                deterministic_summary = build_meeting_markdown_summary(
+                    existing_content,
+                    activity.source_content or "",
+                )
+                if deterministic_summary:
+                    self.activity_crud.apply_historical_markdown_upgrade(
+                        db,
+                        activity,
+                        title=None,
+                        content_json=existing_content,
+                        summary=deterministic_summary,
+                        commit=True,
+                    )
+                    return ("upgraded_deterministic", None)
+
             if not (activity.source_content or "").strip():
                 return ("skipped_empty", None)
-            if not force and has_markdown_format_version(activity.content_json):
-                return ("skipped_already_upgraded", None)
             config = ai_config_crud.get_config(db, team_id)
             api_key = ai_config_crud.get_decrypted_api_key(db, team_id) if config else None
             if not config or not api_key:
@@ -200,7 +265,7 @@ class CustomerActivityMarkdownBackfillService:
                 summary=structured.get("summary"),
                 commit=True,
             )
-            return ("upgraded", None)
+            return ("upgraded_llm", None)
         except Exception as exc:
             db.rollback()
             error = f"{type(exc).__name__}: {exc}"
@@ -220,6 +285,7 @@ class CustomerActivityMarkdownBackfillService:
         session_factory: Callable[[], Session] = SessionLocal,
         team_id: int | None = None,
         days: int | None = None,
+        category: str | None = None,
         activity_ids: list[int] | None = None,
         limit: int | None = 500,
         concurrency: int = 2,
@@ -233,6 +299,7 @@ class CustomerActivityMarkdownBackfillService:
                 scan_db,
                 team_id=team_id,
                 days=days,
+                category=category,
                 activity_ids=activity_ids,
                 limit=limit,
                 include_assistant_2=include_assistant_2,
@@ -269,8 +336,13 @@ class CustomerActivityMarkdownBackfillService:
 
         outcomes = await asyncio.gather(*(_run_one(aid, tid) for aid, tid in targets))
         for activity_id, status, error in outcomes:
-            if status == "upgraded":
+            if status == "upgraded_deterministic":
                 result.upgraded += 1
+                result.deterministic_upgraded += 1
+                result.activity_ids.append(activity_id)
+            elif status in {"upgraded_llm", "upgraded"}:
+                result.upgraded += 1
+                result.llm_upgraded += 1
                 result.activity_ids.append(activity_id)
             elif status == "skipped_already_upgraded":
                 result.skipped_already_upgraded += 1

@@ -149,12 +149,6 @@
             </div>
           </div>
 
-          <div v-if="followUp.activity_category === 'MEETING'" class="meeting-detail">
-            <div v-for="section in getMeetingSections(followUp)" :key="section.label" class="meeting-section">
-              <span class="meeting-section-label">{{ section.label }}</span>
-              <span class="meeting-section-value">{{ section.value }}</span>
-            </div>
-          </div>
 
           <div
             v-if="isProcessing(followUp)"
@@ -206,9 +200,9 @@
                     {{ formatShortDate(followUp.next_follow_time) }}
                   </span>
                 </template>
-                <template v-if="hasText(followUp.next_action)">
+                <template v-if="hasText(stripInternalActionIds(followUp.next_action))">
                   <span class="meta-separator">·</span>
-                  <span class="meta-next-action">{{ followUp.next_action }}</span>
+                  <span class="meta-next-action">{{ stripInternalActionIds(followUp.next_action) }}</span>
                 </template>
               </div>
             </template>
@@ -234,6 +228,11 @@ import { Button } from '@/components/ui/button'
 import { DataViewStatePanel, HoverInfo, type DataViewState } from '@/components/crmwolf'
 import { confirmDialog } from '@/utils/confirmDialog'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
+import {
+  buildMeetingMarkdownFromContentJson,
+  isDegradedMeetingSummary,
+  stripInternalActionIds
+} from '@/utils/activityMarkdown'
 
 interface FollowUp {
   id: number
@@ -505,23 +504,28 @@ const getStructuredPrimaryContent = (followUp: FollowUp): string => {
 
 const getPrimaryContent = (followUp: FollowUp): string => {
   if (props.renderMarkdown && followUp.activity_category === 'MEETING') {
-    const summary = getText(followUp.summary)
+    const summary = stripInternalActionIds(getText(followUp.summary))
+    if (summary !== '' && !isDegradedMeetingSummary(summary, followUp.content_json)) {
+      return summary
+    }
+    const fallback = buildMeetingMarkdownFromContentJson(followUp.content_json, followUp.source_content)
+    if (fallback !== '') return fallback
     if (summary !== '') return summary
   }
 
-  const structuredContent = getStructuredPrimaryContent(followUp)
+  const structuredContent = stripInternalActionIds(getStructuredPrimaryContent(followUp))
   if (structuredContent !== '') return structuredContent
 
-  const summary = getText(followUp.summary)
+  const summary = stripInternalActionIds(getText(followUp.summary))
   if (summary !== '') return summary
 
-  const sourceContent = getText(followUp.source_content)
+  const sourceContent = stripInternalActionIds(getText(followUp.source_content))
   if (sourceContent !== '') return sourceContent
 
-  const legacyContent = getText(followUp.content)
+  const legacyContent = stripInternalActionIds(getText(followUp.content))
   if (legacyContent !== '' && !isGenericActivityTitle(followUp, legacyContent)) return legacyContent
 
-  const title = getText(followUp.title)
+  const title = stripInternalActionIds(getText(followUp.title))
   if (title !== '' && !isGenericActivityTitle(followUp, title)) return title
 
   return legacyContent !== '' ? legacyContent : title
@@ -530,16 +534,7 @@ const getPrimaryContent = (followUp: FollowUp): string => {
 const asStringList = (value: unknown): string[] => {
   if (!Array.isArray(value)) return []
   return value
-    .map((item) => {
-      if (typeof item === 'string') return item
-      if (item !== null && typeof item === 'object') {
-        return Object.values(item as Record<string, unknown>)
-          .map((part) => getText(part))
-          .filter((part) => part !== '')
-          .join('：')
-      }
-      return ''
-    })
+    .map((item) => (typeof item === 'string' ? stripInternalActionIds(item) : ''))
     .filter((item) => item.trim() !== '')
 }
 
@@ -552,28 +547,6 @@ const uniqueTextParts = (parts: string[]): string[] => {
   return result
 }
 
-const getMeetingSections = (followUp: FollowUp): { label: string; value: string }[] => {
-  const content = followUp.content_json ?? {}
-  const sections: { label: string; value: string }[] = []
-  const participants = content['participants']
-  if (participants !== null && participants !== undefined && typeof participants === 'object') {
-    const p = participants as Record<string, unknown>
-    const internal = asStringList(p['internal']).join('、')
-    const customer = asStringList(p['customer']).join('、')
-    const value = [
-      internal !== '' ? `我方：${internal}` : '',
-      customer !== '' ? `客户方：${customer}` : ''
-    ].filter((item) => item !== '').join('；')
-    if (value !== '') sections.push({ label: '参会', value })
-  }
-  const minutes = asStringList(content['key_minutes']).slice(0, 3).join('；')
-  if (minutes !== '') sections.push({ label: '纪要', value: minutes })
-  const risks = asStringList(content['risks']).slice(0, 2).join('；')
-  if (risks !== '') sections.push({ label: '风险', value: risks })
-  const actions = asStringList(content['action_items']).slice(0, 2).join('；')
-  if (actions !== '') sections.push({ label: '行动', value: actions })
-  return sections
-}
 
 const hasText = (value: string | null | undefined): value is string => {
   return value !== undefined && value !== null && value.trim() !== ''
@@ -648,8 +621,9 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   if (hasText(followUp.next_follow_time)) {
     meta.push({ label: '下次跟进', value: formatShortDate(followUp.next_follow_time) })
   }
-  if (hasText(followUp.next_action)) {
-    meta.push({ label: '下一步', value: followUp.next_action })
+  const cleanNextAction = stripInternalActionIds(followUp.next_action)
+  if (hasText(cleanNextAction)) {
+    meta.push({ label: '下一步', value: cleanNextAction })
   }
 
   return meta
@@ -833,33 +807,6 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   }
 }
 
-.meeting-detail {
-  display: grid;
-  gap: $space-1;
-  padding: $space-1 0;
-}
-
-.meeting-section {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  gap: $space-1;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-}
-
-.meeting-section-label {
-  color: hsl(var(--muted-foreground));
-}
-
-.meeting-section-value {
-  min-width: 0;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
 
 .processing-error {
   color: hsl(var(--status-danger));

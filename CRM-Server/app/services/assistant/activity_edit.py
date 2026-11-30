@@ -180,18 +180,32 @@ def editable_activity_fields(draft: TaskDraft) -> dict[str, JsonValue]:
         for group in _GROUPS:
             names = contacts.get(group)
             participants[group] = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+    from app.services.customer_activity_meeting_markdown import (
+        build_meeting_markdown_summary,
+        strip_internal_action_ids,
+    )
+
     summary = edited_activity_summary(draft.content_json)
     if summary is None:
-        minutes = draft.content_json.get("key_minutes")
-        head = minutes[0] if isinstance(minutes, list) and minutes else draft.content_json.get("content")
-        summary = head[:4000] if isinstance(head, str) and head else draft.content.value
+        if _meeting(draft):
+            source_fallback = "\n".join(draft.source_segments) or (draft.content.value or "")
+            summary = build_meeting_markdown_summary(draft.content_json, source_fallback) or draft.content.value
+        else:
+            head = draft.content_json.get("content")
+            summary = head[:4000] if isinstance(head, str) and head else draft.content.value
+    if isinstance(summary, str):
+        summary = strip_internal_action_ids(summary) or None
     channel = draft.channel_kind
     return {
         "communication_time": _time_value(draft, "communication_time"),
         "channel_kind": channel if draft.channel_status != "required" else None,
         "participants": participants if participants and any(participants.values()) else None,
         "summary": summary,
-        "next_action": draft.next_action.value if draft.next_action.status != "EXPLICITLY_NONE" else None,
+        "next_action": (
+            (strip_internal_action_ids(draft.next_action.value) or None)
+            if draft.next_action.status != "EXPLICITLY_NONE" and isinstance(draft.next_action.value, str)
+            else (draft.next_action.value if draft.next_action.status != "EXPLICITLY_NONE" else None)
+        ),
         "next_follow_time": _time_value(draft, "next_follow_time"),
     }
 
@@ -309,16 +323,24 @@ def apply_activity_edits(
                 candidate.channel_source_text = f"你修改为：{kind_label(text)}"
                 candidate.channel_options = list(editable_activity_channel_options(draft))
             elif field == "summary":
+                from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
+
+                cleaned_summary = strip_internal_action_ids(text)
+                if not cleaned_summary:
+                    raise ActivityEditValidationError(field, "此项不能为空。")
                 candidate = candidate if candidate is not None else draft.model_copy(deep=True)
-                candidate.content = _accepted(text)
-                candidate.content_json["activity_edit_summary"] = text
+                candidate.content = _accepted(cleaned_summary)
+                candidate.content_json["activity_edit_summary"] = cleaned_summary
                 if not _meeting(draft):
-                    candidate.content_json["content"] = text
+                    candidate.content_json["content"] = cleaned_summary
             else:
+                from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
+
+                cleaned_next_action = strip_internal_action_ids(text) or None if isinstance(text, str) else text
                 candidate = candidate if candidate is not None else draft.model_copy(deep=True)
-                candidate.next_action = _accepted(text)
+                candidate.next_action = _accepted(cleaned_next_action)
                 key = "next_step_summary" if _meeting(draft) else "next_action"
-                candidate.content_json[key] = text or ""
-                if text and "next_action_absence_reason" in candidate.content_json:
+                candidate.content_json[key] = cleaned_next_action or ""
+                if cleaned_next_action and "next_action_absence_reason" in candidate.content_json:
                     candidate.content_json["next_action_absence_reason"] = ""
     return (candidate, True) if candidate is not None else (draft, False)

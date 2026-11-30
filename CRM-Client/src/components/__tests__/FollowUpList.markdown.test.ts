@@ -69,6 +69,50 @@ describe('FollowUpList Markdown & 3-state AI lifecycle', () => {
     expect(wrapper.find('strong').text()).toBe('POC部署')
   })
 
+  it('rebuilds degraded historical MEETING summary into structured Markdown, removes .meeting-detail table, and strips act_* IDs', () => {
+    const legacyMeeting = {
+      ...baseActivity,
+      id: 5,
+      activity_category: 'MEETING',
+      activity_kind: 'ONLINE_MEETING',
+      method: '线上会议',
+      summary: '双方讨论了二期 POC 方案（act_7920528c3ef90b77）',
+      next_action: '周四前发送压测报告（act_7920528c3ef90b77）',
+      content_json: {
+        participants: { internal: ['张三'], customer: ['王总'] },
+        key_minutes: ['确认私有化部署架构', '对齐接口边界'],
+        risks: ['合同法务审批周期较长'],
+        action_items: [
+          {
+            item_id: 'act_7920528c3ef90b77',
+            owner: '张三',
+            action: '周四前发送压测报告与报价单',
+            due_date: '2026-12-03',
+          },
+        ],
+      },
+    }
+
+    const wrapper = mount(FollowUpList, {
+      props: {
+        followUps: [legacyMeeting],
+        loading: false,
+        renderMarkdown: true,
+      },
+    })
+
+    expect(wrapper.find('.meeting-detail').exists()).toBe(false)
+    expect(wrapper.find('[data-activity-markdown]').exists()).toBe(true)
+    expect(wrapper.findAll('h3').map((el) => el.text())).toEqual([
+      '会议要点',
+      '风险与关注点',
+      '行动计划',
+    ])
+    expect(wrapper.text()).toContain('我方：张三；客户方：王总')
+    expect(wrapper.text()).toContain('周四前发送压测报告与报价单')
+    expect(wrapper.text()).not.toContain('act_7920528c3ef90b77')
+  })
+
   it('shows pending loading state and failed retry action with double-click guard', async () => {
     const pendingItem = {
       ...baseActivity,

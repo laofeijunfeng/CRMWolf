@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import BigInteger, create_engine, event
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base
@@ -29,6 +30,11 @@ from app.services.customer_activity_contracts import (
 from app.services.customer_activity_markdown_backfill_service import (
     CustomerActivityMarkdownBackfillService,
 )
+
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
 
 def _make_session_factory(tmp_path):
     db_path = tmp_path / "crm180_backfill.sqlite3"

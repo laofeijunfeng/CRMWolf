@@ -1,7 +1,8 @@
-"""Backfill historical completed customer activities to structured Markdown (CRM-180).
+"""Backfill historical completed customer activities to structured Markdown (CRM-180 / CRM-198).
 
 Usage:
   python scripts/backfill_customer_activity_markdown.py --dry-run
+  python scripts/backfill_customer_activity_markdown.py --category MEETING --include-assistant-2 --confirm
   python scripts/backfill_customer_activity_markdown.py --team-id 1 --limit 500 --concurrency 2 --confirm
   python scripts/backfill_customer_activity_markdown.py --activity-ids 39,137,142 --force --confirm
   python scripts/backfill_customer_activity_markdown.py --activity-ids-file /tmp/ids.txt --force --confirm
@@ -48,6 +49,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="将历史已完成客户活动统一升级为结构化 Markdown（幂等、不触发后置副作用）")
     parser.add_argument("--team-id", type=int, default=None, help="只升级指定团队；默认处理全部团队")
     parser.add_argument("--days", type=int, default=None, help="只升级最近 N 天的客户活动；默认不限时间处理全部历史记录")
+    parser.add_argument(
+        "--category",
+        type=str,
+        choices=("MEETING", "FOLLOW_UP"),
+        default=None,
+        help="仅升级指定大类（MEETING 或 FOLLOW_UP）；默认处理全部类型",
+    )
     parser.add_argument("--activity-ids", type=str, default=None, help="仅处理指定活动 ID（逗号或空格分隔）")
     parser.add_argument("--activity-ids-file", type=str, default=None, help="从文件读取活动 ID 列表（每行或逗号分隔）")
     parser.add_argument("--limit", type=int, default=500, help="本次最多升级的候选客户活动数量，默认 500（传 0 表示不限制）")
@@ -74,6 +82,7 @@ def main() -> None:
             session_factory=SessionLocal,
             team_id=args.team_id,
             days=args.days,
+            category=args.category,
             activity_ids=activity_ids,
             limit=limit,
             concurrency=max(1, args.concurrency),

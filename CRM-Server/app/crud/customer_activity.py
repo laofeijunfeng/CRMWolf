@@ -11,6 +11,10 @@ from app.models.lead import LeadFollowUp
 from app.schemas.customer_activity import CustomerActivityCreate
 from app.services.customer_activity_contracts import CustomerActivitySubmissionSource
 from app.services.customer_activity_kinds import get_activity_kind_meta
+from app.services.customer_activity_meeting_markdown import (
+    build_meeting_markdown_summary,
+    strip_internal_action_ids,
+)
 from app.services.legacy_customer_activity_adapter import activity_kind_from_legacy_lead_method
 from app.utils.time import business_now
 
@@ -20,6 +24,7 @@ JSONPrimitive = str | int | float | bool | None
 JSONValue = JSONPrimitive | list["JSONValue"] | dict[str, "JSONValue"]
 JSONObject = dict[str, JSONValue]
 ACTIVITY_MARKDOWN_FORMAT_VERSION = 1
+MEETING_MARKDOWN_FORMAT_VERSION = 2
 _HISTORICAL_PRESERVED_CONTENT_KEYS = (
     "next_action",
     "next_follow_time_text",
@@ -29,11 +34,23 @@ _HISTORICAL_PRESERVED_CONTENT_KEYS = (
 )
 
 
+def target_markdown_format_version(activity_kind: str | None = None) -> int:
+    if activity_kind and get_activity_kind_meta(activity_kind)["category"] == "MEETING":
+        return MEETING_MARKDOWN_FORMAT_VERSION
+    return ACTIVITY_MARKDOWN_FORMAT_VERSION
+
+
 def has_markdown_format_version(
     raw_content_json: str | dict[str, object] | None,
     *,
-    min_version: int = ACTIVITY_MARKDOWN_FORMAT_VERSION,
+    min_version: int | None = None,
+    activity_kind: str | None = None,
 ) -> bool:
+    required_version = (
+        min_version
+        if min_version is not None
+        else target_markdown_format_version(activity_kind)
+    )
     parsed: object
     if isinstance(raw_content_json, dict):
         parsed = raw_content_json
@@ -47,12 +64,19 @@ def has_markdown_format_version(
     if not isinstance(parsed, dict):
         return False
     version = parsed.get("markdown_format_version")
-    return isinstance(version, int) and not isinstance(version, bool) and version >= min_version
+    return isinstance(version, int) and not isinstance(version, bool) and version >= required_version
 
 
-def stamp_markdown_format_version(content_json: JSONObject | None) -> JSONObject:
+def stamp_markdown_format_version(
+    content_json: JSONObject | None,
+    *,
+    activity_kind: str | None = None,
+    version: int | None = None,
+) -> JSONObject:
     stamped: JSONObject = dict(content_json) if isinstance(content_json, dict) else {}
-    stamped["markdown_format_version"] = ACTIVITY_MARKDOWN_FORMAT_VERSION
+    stamped["markdown_format_version"] = (
+        version if version is not None else target_markdown_format_version(activity_kind)
+    )
     return stamped
 
 
@@ -428,17 +452,25 @@ class CustomerActivityCRUD:
         final_content_json = (
             content_json
             if activity.submission_source == CustomerActivitySubmissionSource.ASSISTANT_2.value
-            else stamp_markdown_format_version(content_json)
+            else stamp_markdown_format_version(
+                content_json,
+                activity_kind=activity.activity_kind,
+            )
         )
-        resolved_summary = summary or self.build_summary(
-            activity.activity_kind,
-            final_content_json,
-            activity.source_content,
-        )
+        resolved_summary = strip_internal_action_ids(
+            summary
+            or self.build_summary(
+                activity.activity_kind,
+                final_content_json,
+                activity.source_content,
+            )
+        )[:4000]
         structured_values: dict[str, object] = {
             "content_json": final_content_json,
             "summary": resolved_summary,
         }
+        if isinstance(next_action, str):
+            next_action = strip_internal_action_ids(next_action) or None
         if next_action is not None:
             structured_values["next_action"] = next_action
             structured_values["next_action_source"] = next_action_source or "AI_EXTRACTED"
@@ -527,7 +559,7 @@ class CustomerActivityCRUD:
     ) -> CustomerActivity:
         """Upgrade a legacy activity's Markdown summary while locking all historical facts."""
 
-        resolved_summary = (summary or "").replace("\r\n", "\n").strip()[:4000]
+        resolved_summary = strip_internal_action_ids(summary or "").replace("\r\n", "\n").strip()[:4000]
         if not resolved_summary:
             raise ValueError("历史活动 Markdown 升级失败：模型未返回有效 summary")
 
@@ -552,11 +584,16 @@ class CustomerActivityCRUD:
             except ValueError:
                 existing_content = {}
         merged_content = self._merge_historical_content_json(existing_content, content_json)
-        stamped_content_json = stamp_markdown_format_version(merged_content)
+        stamped_content_json = stamp_markdown_format_version(
+            merged_content,
+            activity_kind=activity.activity_kind,
+        )
         if not (activity.title or "").strip() and title:
             activity.title = title.strip()[:255]
         activity.content_json = _json_dumps(stamped_content_json)
         activity.summary = resolved_summary
+        if isinstance(activity.next_action, str) and "act_" in activity.next_action:
+            activity.next_action = strip_internal_action_ids(activity.next_action) or None
         _upsert_customer_activity_evidence(db, activity, commit=False)
         if commit:
             db.commit()
@@ -611,9 +648,7 @@ class CustomerActivityCRUD:
     def build_summary(self, activity_kind: str, content_json: JSONObject, source_content: str) -> str:
         meta = get_activity_kind_meta(activity_kind)
         if meta["category"] == "MEETING":
-            minutes = content_json.get("key_minutes")
-            if isinstance(minutes, list) and minutes:
-                return str(minutes[0])[:4000]
+            return build_meeting_markdown_summary(content_json, source_content)
         content = content_json.get("content") if isinstance(content_json, dict) else None
         return str(content or source_content or "")[:4000]
 
