@@ -1446,7 +1446,7 @@ def test_activity_carrier_is_not_swallowed_by_disposition_waiting():
     assert not any(block.type == "notice" and block.tone == "success" for block in blocks)
 
 
-def test_final_disposition_carrier_covers_older_round_despite_title_change():
+def test_final_disposition_anchors_on_question_slot_despite_title_change():
     early = _message("early", "历史跟进任务", _round_task(), outcome="follow_up_disposition")
     final = _message(
         "final",
@@ -1457,9 +1457,12 @@ def test_final_disposition_carrier_covers_older_round_despite_title_change():
     messages = [early, final]
     finalize_assistant_ui(messages, focused_task=None, pending_choice=None)
     visible = [message for message in messages if not message.projection or message.projection.visibility != "COVERED"]
-    assert [message.id for message in visible] == ["final"]
-    interaction = next(block for block in final.ui.blocks if block.type == "interaction")
+    assert [message.id for message in visible] == ["early"]
+    assert final.projection.visibility == "COVERED"
+    assert final.projection.covered_by == "early"
+    interaction = next(block for block in early.ui.blocks if block.type == "interaction")
     assert interaction.disposition_items[0].state == "complete"
+    assert interaction.disposition_items[0].title == "采购安排新标题"
     assert interaction.state == "READ_ONLY" and interaction.submit_action_id is None
 
 
@@ -1530,11 +1533,14 @@ def test_covered_receipt_retains_server_rendered_read_only_ui():
     carrier = _message("final", "先放着 1 条", _round_task(version=2, done=True, state="hold"),
                        outcome="follow_up_disposition")
     finalize_assistant_ui([source, carrier], focused_task=None, pending_choice=None)
-    assert source.projection.visibility == "COVERED"
-    assert source.ui is not None
-    assert all(block.type != "interaction" or block.submit_action_id is None for block in source.ui.blocks)
-    assert any(block.type == "notice" and "核对采购安排" in block.text for block in source.ui.blocks)
-
+    assert source.projection.visibility == "VISIBLE"
+    assert carrier.projection.visibility == "COVERED"
+    assert carrier.projection.covered_by == "early"
+    assert carrier.ui is not None
+    assert all(block.type != "interaction" or block.submit_action_id is None for block in carrier.ui.blocks)
+    interaction = next(block for block in carrier.ui.blocks if block.type == "interaction")
+    assert interaction.state == "READ_ONLY"
+    assert any("核对采购安排" in item.title for item in interaction.disposition_items)
 
 def test_missing_evidence_reason_in_carrier_preserves_fallback():
     task = _round_task(state="hold")
@@ -1609,8 +1615,99 @@ def test_coverage_is_stable_on_reprojection_and_incoming_order():
         first = [message.model_dump(mode="json") for message in messages]
         finalize_assistant_ui(messages, focused_task=None, pending_choice=None)
         assert [message.model_dump(mode="json") for message in messages] == first
-        assert source.projection.covered_by == "final"
+        assert source.projection.visibility == "VISIBLE"
+        assert carrier.projection.visibility == "COVERED"
+        assert carrier.projection.covered_by == "source"
 
+
+def test_disposition_stays_above_user_reply_with_completion_below():
+    user_before = _message("u1", "不保存：客户简称", role="user", at="2026-10-28T10:00:00")
+    question_task = _round_task(version=1, done=False, state="current")
+    question_task.follow_up_disposition["customer_public_id"] = "cust_1"
+    question = _message("m_q", "历史跟进任务", question_task, outcome="follow_up_disposition", at="2026-10-28T10:00:01")
+    user_reply = _message("u2", "标记完成：核对采购安排", role="user", at="2026-10-28T10:00:02")
+    final_task = _round_task(version=2, done=True, state="complete").model_copy(update={"status": "COMPLETED"})
+    final_task.follow_up_disposition["customer_public_id"] = "cust_1"
+    final = _message("m_f", "已完成 1 条", final_task, outcome="follow_up_disposition", at="2026-10-28T10:00:03")
+    messages = [user_before, question, user_reply, final]
+    finalize_assistant_ui(messages, focused_task=None, pending_choice=None)
+    visible = [message for message in messages if not message.projection or message.projection.visibility != "COVERED"]
+    assert [message.id for message in visible] == ["u1", "m_q", "u2", "completion:ast_one"]
+    interaction = next(block for block in question.ui.blocks if block.type == "interaction")
+    assert interaction.state == "READ_ONLY"
+    assert interaction.submit_action_id is None
+    assert interaction.secondary_action is None
+    assert interaction.disposition_items[0].state == "complete"
+    assert any(link.page == "follow_up_tasks" and link.customer_public_id == "cust_1" for link in question.links)
+    assert final.projection.visibility == "COVERED"
+    assert final.projection.covered_by == "m_q"
+
+
+def test_disposition_in_place_anchor_covers_suppress_and_unknown_boundaries():
+    # Boundary 1: suppress_week (hold + suppression applied)
+    q1 = _message("q1", "历史跟进任务", _round_task(batch_id="afb_hold", version=1, state="current"),
+                  outcome="follow_up_disposition", at="2026-10-28T10:00:01")
+    u1 = _message("u1", "本周不再提示", role="user", at="2026-10-28T10:00:02")
+    f1_task = _round_task(batch_id="afb_hold", version=2, done=True, state="hold")
+    f1_task.follow_up_disposition["suppression_status"] = "applied"
+    f1 = _message("f1", "已记录", f1_task, outcome="follow_up_disposition", at="2026-10-28T10:00:03")
+    messages_hold = [q1, u1, f1]
+    finalize_assistant_ui(messages_hold, focused_task=None, pending_choice=None)
+    visible_hold = [m for m in messages_hold if not m.projection or m.projection.visibility != "COVERED"]
+    assert [m.id for m in visible_hold] == ["q1", "u1"]
+    card1 = next(b for b in q1.ui.blocks if b.type == "interaction")
+    assert card1.state == "READ_ONLY"
+    assert card1.disposition_items[0].state == "hold"
+    assert card1.hint and "本周不再提示此客户的历史任务" in card1.hint
+
+    # Boundary 2: unknown / 结果待核对 (fail-closed)
+    q2 = _message("q2", "历史跟进任务", _round_task(batch_id="afb_unk", version=1, state="current"),
+                  outcome="follow_up_disposition", at="2026-10-28T10:01:01")
+    u2 = _message("u2", "标记完成：核对采购安排", role="user", at="2026-10-28T10:01:02")
+    f2_task = _round_task(batch_id="afb_unk", version=2, done=True, state="unknown")
+    f2_task.follow_up_disposition["items"][0].update({
+        "result_title": "结果待核对",
+        "result_message": "请在客户追踪页核对是否已完成",
+    })
+    f2 = _message("f2", "结果待核对", f2_task, outcome="follow_up_disposition", at="2026-10-28T10:01:03")
+    messages_unk = [q2, u2, f2]
+    finalize_assistant_ui(messages_unk, focused_task=None, pending_choice=None)
+    visible_unk = [m for m in messages_unk if not m.projection or m.projection.visibility != "COVERED"]
+    assert [m.id for m in visible_unk] == ["q2", "u2"]
+    card2 = next(b for b in q2.ui.blocks if b.type == "interaction")
+    assert card2.state == "READ_ONLY"
+    assert card2.submit_action_id is None
+    assert card2.disposition_items[0].state == "unknown"
+    assert card2.hint and "结果待核对" in card2.hint
+
+
+def test_disposition_split_from_activity_anchors_before_user_reply_and_keeps_activity():
+    written = _message("written", "活动已写入", _round_task(version=1, state="current"),
+                       outcome="activity_written", at="2026-10-28T10:00:01")
+    user_reply = _message("u_reply", "标记完成：核对采购安排", role="user", at="2026-10-28T10:00:02")
+    final = _message("final", "已完成 1 条", _round_task(version=2, done=True, state="complete"),
+                     outcome="follow_up_disposition", at="2026-10-28T10:00:03")
+    messages = [written, user_reply, final]
+    finalize_assistant_ui(messages, focused_task=None, pending_choice=None)
+    visible = [m for m in messages if not m.projection or m.projection.visibility != "COVERED"]
+    assert [m.id for m in visible] == ["written", "written:disposition", "u_reply"]
+    assert any(b.type == "action_result" and b.status == "SUCCESS" for b in written.ui.blocks)
+    split_card = next(b for b in visible[1].ui.blocks if b.type == "interaction")
+    assert split_card.state == "READ_ONLY"
+    assert split_card.disposition_items[0].state == "complete"
+    assert final.projection.visibility == "COVERED"
+    assert final.projection.covered_by == "written:disposition"
+
+
+def test_legacy_final_disposition_without_question_card_stays_visible():
+    final = _message("final_only", "已完成 1 条", _round_task(version=2, done=True, state="complete"),
+                     outcome="follow_up_disposition")
+    messages = [final]
+    finalize_assistant_ui(messages, focused_task=None, pending_choice=None)
+    assert final.projection.visibility == "VISIBLE"
+    card = next(b for b in final.ui.blocks if b.type == "interaction")
+    assert card.state == "READ_ONLY"
+    assert card.disposition_items[0].state == "complete"
 
 def test_forms_preserve_server_fields_and_only_live_form_can_submit_or_cancel() -> None:
     product = {

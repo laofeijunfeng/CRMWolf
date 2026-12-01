@@ -800,9 +800,29 @@ const publishTask = (updated: AssistantTaskView, message?: string, allowCompleti
   adoptProcessingTurn(updated)
   const prompt = updated.waiting?.prompt ?? ''
   const reply = message ?? prompt
+  const dispositionAnchor = dispositionChanged && updated.follow_up_disposition != null
+    ? entries.value.find((entry) => {
+      const projection = dispositionProjection(entry)
+      return entry.role === 'assistant'
+        && projection?.task_public_id === updated.public_id
+        && projection.batch_id === updated.follow_up_disposition?.batch_id
+    })
+    : undefined
   if (proposalUnavailable) {
     // The conversation read model owns the warning envelope, including on recovery.
     void refreshConversation()
+  } else if (dispositionAnchor !== undefined) {
+    dispositionAnchor.ownTask = dispositionAnchor.ownTask != null
+      ? {
+        ...dispositionAnchor.ownTask,
+        follow_up_disposition: updated.follow_up_disposition,
+        status: updated.status,
+        waiting: updated.waiting,
+      }
+      : updated
+    dispositionAnchor.waiting = updated.waiting ?? null
+    if (reply !== '') dispositionAnchor.text = reply
+    dispositionAnchor.outcome = 'follow_up_disposition'
   } else if (reply !== '' && (!completed || activityWritten || dispositionChanged)) {
     pushEntry('assistant', reply, updated.waiting ?? null)
     const entry = entries.value[entries.value.length - 1]
@@ -2438,7 +2458,7 @@ const activityProjectionId = (entry: ChatEntry): string | null => {
 }
 
 const dispositionProjection = (entry: ChatEntry): NonNullable<ConversationProjection['disposition']> | null => {
-  if (entry.role !== 'assistant' || entry.outcome === 'failure' || isUnknownResult(entry) || hasErrorUi(entry)) return null
+  if (entry.role !== 'assistant' || entry.outcome === 'failure' || entry.outcome === 'activity_written' || isUnknownResult(entry) || hasErrorUi(entry)) return null
   if (entry.projection?.disposition != null) return entry.projection.disposition
   const currentTask = entry.ownTask
   const payload = currentTask?.follow_up_disposition
@@ -2498,6 +2518,16 @@ const compareCardEntries = (left: ChatEntry, right: ChatEntry): number => {
   if (serverOrder !== 0) return serverOrder
   return left.id - right.id
 }
+const compareAnchorEntries = (left: ChatEntry, right: ChatEntry): number => {
+  const leftVersion = dispositionProjection(left)?.version ?? left.ownTask?.version ?? 0
+  const rightVersion = dispositionProjection(right)?.version ?? right.ownTask?.version ?? 0
+  if (leftVersion !== rightVersion) return leftVersion - rightVersion
+  const timeOrder = (left.at?.getTime() ?? 0) - (right.at?.getTime() ?? 0)
+  if (timeOrder !== 0) return timeOrder
+  const serverOrder = (left.serverId ?? '').localeCompare(right.serverId ?? '')
+  if (serverOrder !== 0) return serverOrder
+  return left.id - right.id
+}
 
 const recomputeProjectionCoverage = (): void => {
   const activityGroups = new Map<string, ChatEntry[]>()
@@ -2550,10 +2580,48 @@ const recomputeProjectionCoverage = (): void => {
     }
   }
   for (const group of dispositionGroups.values()) {
-    const carrier = [...group].sort((left, right) => compareCardEntries(right, left)).find((entry) => dispositionProjection(entry)?.card_role !== 'NONE')
-    if (carrier === undefined) continue
-    for (const entry of group) if (entry !== carrier && entry.projection != null && dispositionCovers(carrier, entry)) {
-      entry.projection = { ...entry.projection, visibility: 'COVERED', covered_by: carrier.serverId ?? String(carrier.id) }
+    const latest = [...group].sort((left, right) => compareCardEntries(right, left))
+      .find((entry) => dispositionProjection(entry)?.card_role !== 'NONE')
+    if (latest === undefined) continue
+    const latestIsLive = interactionBlock(latest)?.state === 'ACTIVE'
+    const anchor = latestIsLive
+      ? latest
+      : ([...group]
+        .filter((entry) => entry === latest || (interactionBlock(entry)?.state !== 'ACTIVE' && dispositionCovers(latest, entry)))
+        .sort(compareAnchorEntries)[0] ?? latest)
+    if (anchor !== latest) {
+      const latestDisposition = dispositionProjection(latest)
+      if (latest.ownTask != null) {
+        anchor.ownTask = anchor.ownTask != null
+          ? {
+            ...anchor.ownTask,
+            follow_up_disposition: latest.ownTask.follow_up_disposition,
+            status: latest.ownTask.status,
+            waiting: latest.ownTask.waiting,
+          }
+          : latest.ownTask
+      }
+      anchor.waiting = latest.waiting
+      if (latest.text !== '') anchor.text = latest.text
+      anchor.outcome = 'follow_up_disposition'
+      if (latest.ui != null) anchor.ui = latest.ui
+      if ((latest.links?.length ?? 0) > 0) anchor.links = latest.links
+      if (anchor.projection != null && latestDisposition != null) {
+        anchor.projection = {
+          ...anchor.projection,
+          visibility: 'VISIBLE',
+          covered_by: null,
+          disposition: {
+            ...latestDisposition,
+            version: anchor.ownTask?.version ?? anchor.projection.disposition?.version ?? latestDisposition.version,
+          },
+        }
+      }
+    }
+    for (const entry of group) {
+      if (entry !== anchor && entry.projection != null && (entry === latest || dispositionCovers(latest, entry))) {
+        entry.projection = { ...entry.projection, visibility: 'COVERED', covered_by: anchor.serverId ?? String(anchor.id) }
+      }
     }
   }
 }

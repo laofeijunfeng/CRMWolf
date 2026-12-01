@@ -357,6 +357,14 @@ def _carrier_rank(message: ConversationMessage) -> tuple[int, int, str, str]:
     )
 
 
+def _anchor_rank(message: ConversationMessage) -> tuple[int, str, str]:
+    return (
+        message.task.version if message.task else 0,
+        message.at,
+        message.id,
+    )
+
+
 def _identified_disposition_items(message: ConversationMessage) -> dict[str, dict[str, object]] | None:
     items = _disposition_items(message)
     if not items:
@@ -453,18 +461,59 @@ def _project_coverage(messages: list[ConversationMessage], live_id: str | None) 
                 and message.projection.disposition.card_role != "NONE"]
         if not full:
             continue
-        carrier = max(full, key=_carrier_rank)
+        latest = max(full, key=_carrier_rank)
+        anchor = latest
+        if (
+            latest.proposal_receipt is None
+            and latest.entity_receipt is None
+            and latest.id != live_id
+        ):
+            candidates = [
+                message for message in group
+                if message is latest or (
+                    message.projection is not None
+                    and message.proposal_receipt is None
+                    and message.entity_receipt is None
+                    and message.id != live_id
+                    and _covers_disposition(latest, message)
+                )
+            ]
+            anchor = min(candidates, key=_anchor_rank)
+        if anchor is not latest and anchor.task is not None and latest.task is not None:
+            latest_disposition = latest.projection.disposition if latest.projection else None
+            anchor.task = anchor.task.model_copy(
+                update={
+                    "follow_up_disposition": latest.task.follow_up_disposition,
+                    "status": latest.task.status,
+                    "waiting": latest.task.waiting,
+                }
+            )
+            if latest.text:
+                anchor.text = latest.text
+            anchor.outcome = "follow_up_disposition"
+            if anchor.projection is not None and latest_disposition is not None:
+                anchor.projection = ConversationProjection(
+                    visibility="VISIBLE",
+                    covered_by=None,
+                    disposition=ConversationDispositionProjection(
+                        task_public_id=latest_disposition.task_public_id,
+                        batch_id=latest_disposition.batch_id,
+                        item_ids=list(latest_disposition.item_ids),
+                        card_role=latest_disposition.card_role,
+                        version=anchor.task.version,
+                    ),
+                )
         for message in group:
             if (
-                message is not carrier
+                message is not anchor
                 and message.projection
                 and message.proposal_receipt is None
                 and message.entity_receipt is None
                 and message.id != live_id
-                and _covers_disposition(carrier, message)
+                and (message is latest or _covers_disposition(latest, message))
             ):
                 message.projection.visibility = "COVERED"
-                message.projection.covered_by = carrier.id
+                message.projection.covered_by = anchor.id
 
 
 def _receipt_label(item: dict[str, object] | None) -> str | None:
