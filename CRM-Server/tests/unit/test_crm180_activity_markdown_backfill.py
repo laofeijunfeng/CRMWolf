@@ -58,6 +58,11 @@ def _make_session_factory(tmp_path):
     return sessionmaker(autocommit=False, autoflush=False, expire_on_commit=False, bind=engine)
 
 
+# Three sentences: never matches the short follow-up (version-only) rule, so rows take the LLM path.
+LONG_SOURCE = "与王总沟通了项目进度。客户希望下周看演示。预算还在走内部审批，需要我们补充安全白皮书。"
+SHORT_SOURCE = "与王总沟通了项目进度，客户希望下周看演示。"
+
+
 def _seed_customer(db, *, team_id: int = 1, account_name: str = "测试客户") -> Customer:
     customer = Customer(
         team_id=team_id,
@@ -80,8 +85,8 @@ def _seed_activity(
     submission_source: str = CustomerActivitySubmissionSource.FORM.value,
     processing_status: str = CustomerActivityProcessingStatus.COMPLETED.value,
     activity_kind: str = "PHONE_FOLLOW_UP",
-    source_content: str = "与王总沟通了项目进度，客户希望下周看演示。",
-    summary: str = "与王总沟通了项目进度，客户希望下周看演示。",
+    source_content: str = LONG_SOURCE,
+    summary: str = LONG_SOURCE,
     content_json: dict[str, Any] | None = None,
     occurred_at: datetime | None = None,
     next_action: str | None = "下周三安排产品演示",
@@ -196,22 +201,22 @@ async def test_backfill_dry_run_selects_all_legacy_sources_and_writes_nothing(tm
     result = await service.backfill_activities(session_factory=session_factory, dry_run=True)
 
     assert result.dry_run is True
-    assert result.candidates == 3
+    assert result.candidates == 4
     assert result.upgraded == 0
     assert result.skipped_already_upgraded == 1
-    assert result.skipped_assistant_2 == 1
+    assert result.skipped_assistant_2 == 0
     assert result.skipped_empty == 1
-    assert result.activity_ids == [a_form.id, a_agent.id, a_cutover.id]
+    assert result.activity_ids == [a_form.id, a_agent.id, a_assistant.id, a_cutover.id]
     assert agent.calls == []
 
-    opt_in = await service.backfill_activities(
+    opt_out = await service.backfill_activities(
         session_factory=session_factory,
-        include_assistant_2=True,
+        include_assistant_2=False,
         dry_run=True,
     )
-    assert opt_in.candidates == 4
-    assert opt_in.skipped_assistant_2 == 0
-    assert opt_in.activity_ids == [a_form.id, a_agent.id, a_assistant.id, a_cutover.id]
+    assert opt_out.candidates == 3
+    assert opt_out.skipped_assistant_2 == 1
+    assert opt_out.activity_ids == [a_form.id, a_agent.id, a_cutover.id]
 
 @pytest.mark.asyncio
 async def test_backfill_confirm_locks_historical_fields_is_idempotent_and_skips_post_commit(
@@ -245,7 +250,7 @@ async def test_backfill_confirm_locks_historical_fields_is_idempotent_and_skips_
             customer_id=customer.id,
             submission_source=CustomerActivitySubmissionSource.FORM.value,
             activity_kind="PHONE_FOLLOW_UP",
-            source_content="客户认可方案，等待内部审批，下周三确认。",
+            source_content="客户认可方案。等待内部审批。下周三确认采购流程。",
             summary="旧纯文本摘要",
             content_json={
                 "content": "旧纯文本摘要",
@@ -292,7 +297,7 @@ async def test_backfill_confirm_locks_historical_fields_is_idempotent_and_skips_
         assert upgraded.owner_id == "user_owner"
         assert upgraded.activity_kind == "PHONE_FOLLOW_UP"
         assert upgraded.title == "电话跟进"
-        assert upgraded.source_content == "客户认可方案，等待内部审批，下周三确认。"
+        assert upgraded.source_content == "客户认可方案。等待内部审批。下周三确认采购流程。"
         assert upgraded.next_action == "原历史下一步行动"
         assert upgraded.next_action_source == "USER"
         assert upgraded.next_follow_time == original_follow_time
@@ -331,11 +336,16 @@ async def test_backfill_preserves_source_content_and_summary_on_llm_failure(tmp_
     db = session_factory()
     try:
         customer = _seed_customer(db)
-        ok_row = _seed_activity(db, customer_id=customer.id, source_content="正常记录内容", summary="正常摘要")
+        ok_row = _seed_activity(
+            db,
+            customer_id=customer.id,
+            source_content="正常记录内容。客户关注交付周期。约定下周回访。",
+            summary="正常摘要",
+        )
         fail_row = _seed_activity(
             db,
             customer_id=customer.id,
-            source_content="TRIGGER_FAIL 原始历史文本",
+            source_content="TRIGGER_FAIL 原始历史文本。客户关注报价。约定周五电话。",
             summary="原始历史摘要",
         )
         ok_id, fail_id = ok_row.id, fail_row.id
@@ -354,7 +364,7 @@ async def test_backfill_preserves_source_content_and_summary_on_llm_failure(tmp_
     db = session_factory()
     try:
         failed_row = db.query(CustomerActivity).filter(CustomerActivity.id == fail_id).one()
-        assert failed_row.source_content == "TRIGGER_FAIL 原始历史文本"
+        assert failed_row.source_content == "TRIGGER_FAIL 原始历史文本。客户关注报价。约定周五电话。"
         assert failed_row.summary == "原始历史摘要"
         assert has_markdown_format_version(failed_row.content_json) is False
     finally:
@@ -428,7 +438,7 @@ async def test_backfill_never_overwrites_non_empty_fields_with_empty_values(tmp_
             db,
             customer_id=customer.id,
             submission_source="FORM",
-            source_content="客户确认预算 50 万，安全团队关注合规，下周安排安全评审",
+            source_content="客户确认预算 50 万。安全团队关注合规。下周安排安全评审。",
             summary="旧摘要",
             content_json={
                 "content": "旧正文",
@@ -490,7 +500,7 @@ async def test_backfill_rejects_empty_summary_or_empty_content_without_stamping(
             db,
             customer_id=customer.id,
             submission_source="FORM",
-            source_content="原完整历史记录，不能被清空",
+            source_content="原完整历史记录。客户提出三项需求。不能被清空。",
             summary="原历史摘要",
             content_json={
                 "content": "原完整历史正文",
@@ -589,3 +599,188 @@ async def test_backfill_supports_targeted_activity_ids_and_force_rerun(tmp_path,
         assert has_markdown_format_version(untouched.content_json) is False
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_backfill_short_follow_up_only_stamps_version(tmp_path, fake_ai_config, monkeypatch):
+    """Short plain follow-ups are already their best form: stamp the version, never rewrite text or call the LLM."""
+
+    from app.crud import customer_activity as crud_mod
+
+    monkeypatch.setattr(crud_mod, "_upsert_customer_activity_evidence", lambda *args, **kwargs: None)
+
+    session_factory = _make_session_factory(tmp_path)
+    db = session_factory()
+    try:
+        customer = _seed_customer(db)
+        short_one = _seed_activity(
+            db,
+            customer_id=customer.id,
+            source_content=SHORT_SOURCE,
+            summary=SHORT_SOURCE,
+            content_json={"content": SHORT_SOURCE, "temporal_evidence": {"version": "temporal-evidence-v1"}},
+        )
+        short_two = _seed_activity(
+            db,
+            customer_id=customer.id,
+            source_content="电话没打通。\n改约明天上午",
+            summary="电话没打通，改约明天上午",
+        )
+        markdown_source = _seed_activity(
+            db, customer_id=customer.id, source_content="- 客户确认预算\n- 下周演示", summary="客户确认预算"
+        )
+        markdown_summary = _seed_activity(
+            db, customer_id=customer.id, source_content=SHORT_SOURCE, summary="### 沟通要点\n- 客户希望看演示"
+        )
+        three_sentences = _seed_activity(
+            db, customer_id=customer.id, source_content="客户在线。客户确认预算。客户约演示。", summary="客户确认预算"
+        )
+        too_long = _seed_activity(
+            db, customer_id=customer.id, source_content="客户确认预算" * 25, summary="客户确认预算"
+        )
+        short_ids = [short_one.id, short_two.id]
+        llm_ids = [markdown_source.id, markdown_summary.id, three_sentences.id, too_long.id]
+        llm_sources = [
+            markdown_source.source_content,
+            markdown_summary.source_content,
+            three_sentences.source_content,
+            too_long.source_content,
+        ]
+    finally:
+        db.close()
+
+    agent = _StubStructuringAgent()
+    service = CustomerActivityMarkdownBackfillService(structuring_agent=agent)
+    result = await service.backfill_activities(session_factory=session_factory, dry_run=False)
+
+    assert result.failed == 0
+    assert result.upgraded == 6
+    assert result.upgraded_version_only == 2
+    assert result.llm_upgraded == 4
+    assert result.to_dict()["upgraded_version_only"] == 2
+    assert sorted(result.activity_ids) == sorted(short_ids + llm_ids)
+    assert sorted(call["context"]["current_activity"]["source_content"] for call in agent.calls) == sorted(llm_sources)
+
+    db = session_factory()
+    try:
+        first = db.query(CustomerActivity).filter(CustomerActivity.id == short_ids[0]).one()
+        parsed = json.loads(first.content_json)
+        assert first.summary == SHORT_SOURCE
+        assert first.source_content == SHORT_SOURCE
+        assert first.title == "电话跟进"
+        assert first.activity_revision == 3
+        assert parsed == {
+            "content": SHORT_SOURCE,
+            "temporal_evidence": {"version": "temporal-evidence-v1"},
+            "markdown_format_version": ACTIVITY_MARKDOWN_FORMAT_VERSION,
+        }
+        second_row = db.query(CustomerActivity).filter(CustomerActivity.id == short_ids[1]).one()
+        assert second_row.summary == "电话没打通，改约明天上午"
+        assert has_markdown_format_version(second_row.content_json) is True
+        assert db.query(CustomerActivityPostCommitJob).count() == 0
+    finally:
+        db.close()
+
+    rerun = await service.backfill_activities(session_factory=session_factory, dry_run=False)
+    assert rerun.candidates == 0
+    assert rerun.skipped_already_upgraded == 6
+
+    # force bypasses the shortcut: the operator explicitly asked for an LLM rewrite.
+    forced = await service.backfill_activities(
+        session_factory=session_factory, activity_ids=[short_ids[0]], force=True, dry_run=False
+    )
+    assert forced.upgraded == 1
+    assert forced.upgraded_version_only == 0
+    assert forced.llm_upgraded == 1
+    assert len(agent.calls) == 5
+
+
+@pytest.mark.asyncio
+async def test_backfill_upgrades_assistant_2_by_default_preserving_submission_identity(
+    tmp_path, fake_ai_config, monkeypatch
+):
+    from app.crud import customer_activity as crud_mod
+
+    monkeypatch.setattr(crud_mod, "_upsert_customer_activity_evidence", lambda *args, **kwargs: None)
+
+    session_factory = _make_session_factory(tmp_path)
+    db = session_factory()
+    try:
+        customer = _seed_customer(db)
+        row = _seed_activity(db, customer_id=customer.id, submission_source="ASSISTANT_2")
+        row_id, submission_id, fingerprint = row.id, row.submission_id, row.submission_fingerprint
+    finally:
+        db.close()
+
+    service = CustomerActivityMarkdownBackfillService(structuring_agent=_StubStructuringAgent())
+    result = await service.backfill_activities(session_factory=session_factory, dry_run=False)
+    assert result.upgraded == 1
+    assert result.activity_ids == [row_id]
+
+    db = session_factory()
+    try:
+        upgraded = db.query(CustomerActivity).filter(CustomerActivity.id == row_id).one()
+        assert "### 沟通要点" in upgraded.summary
+        assert upgraded.submission_source == "ASSISTANT_2"
+        assert upgraded.submission_id == submission_id
+        assert upgraded.submission_fingerprint == fingerprint
+        assert upgraded.source_content == LONG_SOURCE
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_backfill_reupgrades_rows_stamped_with_previous_format_versions(tmp_path, fake_ai_config, monkeypatch):
+    from app.crud import customer_activity as crud_mod
+
+    monkeypatch.setattr(crud_mod, "_upsert_customer_activity_evidence", lambda *args, **kwargs: None)
+
+    session_factory = _make_session_factory(tmp_path)
+    db = session_factory()
+    try:
+        customer = _seed_customer(db)
+        follow_up = _seed_activity(
+            db,
+            customer_id=customer.id,
+            summary="### 沟通要点\n- 旧版本排版",
+            content_json={"content": "### 沟通要点\n- 旧版本排版", "markdown_format_version": 1},
+        )
+        meeting = _seed_activity(
+            db,
+            customer_id=customer.id,
+            activity_kind="ONLINE_MEETING",
+            summary="### 风险与关注点\n- 法务审批周期长",
+            content_json={
+                "participants": {"internal": ["张三"], "customer": ["王总"]},
+                "key_minutes": ["确认二期部署架构", "评审安全合规边界"],
+                "risks": ["法务审批周期长"],
+                "markdown_format_version": 2,
+            },
+        )
+        follow_up_id, meeting_id = follow_up.id, meeting.id
+    finally:
+        db.close()
+
+    agent = _StubStructuringAgent()
+    service = CustomerActivityMarkdownBackfillService(structuring_agent=agent)
+    result = await service.backfill_activities(session_factory=session_factory, dry_run=False)
+    assert result.upgraded == 2
+    assert result.deterministic_upgraded == 1
+    assert result.llm_upgraded == 1
+
+    db = session_factory()
+    try:
+        upgraded_follow_up = db.query(CustomerActivity).filter(CustomerActivity.id == follow_up_id).one()
+        upgraded_meeting = db.query(CustomerActivity).filter(CustomerActivity.id == meeting_id).one()
+        assert json.loads(upgraded_follow_up.content_json)["markdown_format_version"] > 1
+        meeting_json = json.loads(upgraded_meeting.content_json)
+        assert meeting_json["markdown_format_version"] > 2
+        assert has_markdown_format_version(meeting_json, activity_kind="ONLINE_MEETING") is True
+        assert "> [!WARNING]\n> - 法务审批周期长" in upgraded_meeting.summary
+        assert "### 风险与关注点" not in upgraded_meeting.summary
+    finally:
+        db.close()
+
+    rerun = await service.backfill_activities(session_factory=session_factory, dry_run=False)
+    assert rerun.candidates == 0
+

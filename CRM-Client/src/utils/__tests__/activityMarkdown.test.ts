@@ -98,9 +98,214 @@ describe('activityMarkdown', () => {
     const built = buildMeetingMarkdownFromContentJson(contentJson)
     expect(built).toContain('**参会人员**：我方：张三；客户方：王总、赵工')
     expect(built).toContain('### 会议要点')
-    expect(built).toContain('### 风险与关注点')
+    expect(built).toContain('> [!WARNING]\n> - 法务审批周期较长')
+    expect(built).not.toContain('### 风险与关注点')
     expect(built).toContain('### 行动计划')
     expect(built).not.toContain('act_')
     expect(isDegradedMeetingSummary(built, contentJson)).toBe(false)
+  })
+
+  describe('meeting markdown golden samples (byte-identical with Python builder)', () => {
+    const sampleContentJson = {
+      meeting_title: '天融信 POC 方案评审会',
+      participants: { internal: ['张三', '李四'], customer: ['王总', '赵工'] },
+      key_minutes: [
+        '双方确认了二期私有化部署架构与接口边界',
+        '客户要求本周五前提供压测报告与报价明细',
+        '客户技术团队认可现有权限模型，无需二次开发',
+      ],
+      risks: ['法务合同条款审批周期较长，可能影响月底回款'],
+      action_items: [
+        {
+          item_id: 'act_7920528c3ef90b77',
+          action_id: 'act_a1b2c3d4e5f60001',
+          owner: '张三',
+          action: '周四前发送压测报告与正式报价单（act_7920528c3ef90b77）',
+          due_date: '2026-12-03',
+          internal_note: 'should_not_leak',
+        },
+        { item_id: 'act_889900aabbccddee', owner: '王总', action: '协调法务提前介入审阅合同模板', due_date: '2026-12-04' },
+      ],
+      next_step_summary: '周四前发送压测报告与报价单；act_7920528c3ef90b77',
+    }
+
+    const FULL_SAMPLE_MARKDOWN = [
+      '> **参会人员**：我方：张三、李四；客户方：王总、赵工',
+      '',
+      '### 会议要点',
+      '- 双方确认了二期私有化部署架构与接口边界',
+      '- 客户要求本周五前提供压测报告与报价明细',
+      '- 客户技术团队认可现有权限模型，无需二次开发',
+      '',
+      '### 行动计划',
+      '| 负责人 | 事项 | 截止时间 |',
+      '| --- | --- | --- |',
+      '| 张三 | 周四前发送压测报告与正式报价单 | 2026-12-03 |',
+      '| 王总 | 协调法务提前介入审阅合同模板 | 2026-12-04 |',
+      '',
+      '> [!WARNING]',
+      '> - 法务合同条款审批周期较长，可能影响月底回款',
+    ].join('\n')
+
+    const richContentJson = {
+      meeting_background: '客户二期立项评审',
+      participants: { internal: ['张三'], customer: ['王总', ' 王总 '] },
+      decisions_or_commitments: ['二期采用私有化部署', '二期采用私有化部署。'],
+      key_minutes: ['客户确认预算已批复', '部署：需支持双机热备。', '同步了上线排期'],
+      requirements: ['部署：需支持双机热备', '权限：按部门 | 角色隔离（act_7920528c3ef90b77）'],
+      action_items: [{ item_id: 'act_889900aabbccddee', action: '输出部署方案' }, '安排 POC 环境'],
+      qa_items: [
+        { question: '是否支持国产数据库？', answer: '支持达梦与人大金仓' },
+        { question: '能否按月付费？' },
+        { answer: '数据可本地留存' },
+        '接口文档后续补充',
+      ],
+      risks: ['预算审批可能延期'],
+      concerns_or_objections: ['预算审批可能延期。', '客户担心迁移成本'],
+    }
+
+    const RICH_SAMPLE_MARKDOWN = [
+      '> **会议背景**：客户二期立项评审',
+      '> **参会人员**：我方：张三；客户方：王总',
+      '',
+      '### 核心结论',
+      '- 二期采用私有化部署',
+      '',
+      '### 会议要点',
+      '- 客户确认预算已批复',
+      '- 同步了上线排期',
+      '',
+      '### 客户诉求',
+      '| 诉求项 | 具体要求 |',
+      '| --- | --- |',
+      '| 部署 | 需支持双机热备 |',
+      '| 权限 | 按部门 \\| 角色隔离 |',
+      '',
+      '### 行动计划',
+      '- 输出部署方案',
+      '- 安排 POC 环境',
+      '',
+      '### 关键问答',
+      '- **Q：是否支持国产数据库？**',
+      '  - **A**：支持达梦与人大金仓',
+      '- **Q：能否按月付费？**',
+      '- **A**：数据可本地留存',
+      '- 接口文档后续补充',
+      '',
+      '> [!WARNING]',
+      '> - 预算审批可能延期',
+      '> - 客户担心迁移成本',
+    ].join('\n')
+
+    it('builds the full sample exactly', () => {
+      const built = buildMeetingMarkdownFromContentJson(sampleContentJson)
+      expect(built).toBe(FULL_SAMPLE_MARKDOWN)
+      expect(isDegradedMeetingSummary(built, sampleContentJson)).toBe(false)
+    })
+
+    it('builds the rich sample exactly (lead, dedupe, requirement table, nested Q/A, callout)', () => {
+      expect(buildMeetingMarkdownFromContentJson(richContentJson)).toBe(RICH_SAMPLE_MARKDOWN)
+    })
+
+    it('handles edge shapes identically to Python', () => {
+      expect(
+        buildMeetingMarkdownFromContentJson({
+          participants: { internal: ['张三'], customer: ['王总'] },
+          key_minutes: ['确认周三上线时间'],
+          next_step_summary: '周三上午 10 点同步发布窗口',
+        })
+      ).toBe('> **参会人员**：我方：张三；客户方：王总\n\n确认周三上线时间')
+      expect(buildMeetingMarkdownFromContentJson({ participants: { internal: ['张三'] } })).toBe(
+        '> **参会人员**：我方：张三'
+      )
+      expect(buildMeetingMarkdownFromContentJson({ risks: ['法务审批周期长'] })).toBe(
+        '> [!WARNING]\n> - 法务审批周期长'
+      )
+      expect(
+        buildMeetingMarkdownFromContentJson({
+          key_minutes: ['预算审批可能延期'],
+          risks: ['预算审批可能延期。'],
+        })
+      ).toBe('> [!WARNING]\n> - 预算审批可能延期。')
+      expect(
+        buildMeetingMarkdownFromContentJson({
+          requirements: ['部署：需支持双机热备', '希望尽快给出报价'],
+        })
+      ).toBe('### 客户诉求\n- 部署：需支持双机热备\n- 希望尽快给出报价')
+    })
+
+    it('escapes action table cells and strips internal ids', () => {
+      expect(
+        buildMeetingMarkdownFromContentJson({
+          action_items: [
+            { owner: 'act_7920528c3ef90b77', action: '发合同|报价\n附件' },
+            { owner: '李四', action: '复核（act_889900aabbccddee）', due_date: '本周五' },
+          ],
+        })
+      ).toBe(
+        [
+          '### 行动计划',
+          '| 负责人 | 事项 | 截止时间 |',
+          '| --- | --- | --- |',
+          '| — | 发合同\\|报价 附件 | — |',
+          '| 李四 | 复核 | 本周五 |',
+        ].join('\n')
+      )
+    })
+  })
+
+  describe('callouts and tables', () => {
+    it('converts a leading [!WARNING] blockquote into a titled warning callout', () => {
+      const html = renderActivityMarkdown('> [!WARNING]\n> - 法务审批周期长')
+      expect(html).toContain('<blockquote class="activity-callout" data-callout="warning">')
+      expect(html).toContain('<p class="activity-callout-title">风险与关注点</p>')
+      expect(html).toContain('<li>法务审批周期长</li>')
+      expect(html).not.toContain('[!WARNING]')
+    })
+
+    it('converts inline [!NOTE] / [!TIP] markers case-insensitively and keeps the body', () => {
+      const note = renderActivityMarkdown('> [!note] 客户下周出差')
+      expect(note).toContain('data-callout="info"')
+      expect(note).toContain('<p class="activity-callout-title">补充说明</p>')
+      expect(note).toContain('客户下周出差')
+      expect(note).not.toMatch(/\[!note\]/i)
+
+      const tip = renderActivityMarkdown('> [!TIP]\n> 先发报价')
+      expect(tip).toContain('data-callout="info"')
+      expect(tip).toContain('<p class="activity-callout-title">提示</p>')
+      expect(tip).toContain('先发报价')
+      expect(tip).not.toContain('[!TIP]')
+    })
+
+    it('only treats the first line of a blockquote as a callout marker', () => {
+      const html = renderActivityMarkdown('> 普通引用\n> [!WARNING] 不是标记')
+      expect(html).not.toContain('activity-callout')
+      expect(html).toContain('[!WARNING]')
+    })
+
+    it('keeps unknown markers as plain blockquotes', () => {
+      const html = renderActivityMarkdown('> [!FOO] 未知类型')
+      expect(html).toContain('<blockquote>')
+      expect(html).not.toContain('activity-callout')
+      expect(html).toContain('[!FOO]')
+    })
+
+    it('escapes HTML inside callouts and tables', () => {
+      const callout = renderActivityMarkdown('> [!WARNING]\n> - <script>alert(1)</script>')
+      expect(callout).not.toContain('<script>')
+      expect(callout).toContain('&lt;script&gt;')
+
+      const table = renderActivityMarkdown('| 负责人 | 事项 |\n| --- | --- |\n| <img src=x> | 发合同 |')
+      expect(table).not.toContain('<img')
+      expect(table).toContain('&lt;img src=x&gt;')
+    })
+
+    it('wraps tables in a horizontally scrollable container', () => {
+      const html = renderActivityMarkdown('| 负责人 | 事项 |\n| --- | --- |\n| 张三 | 发合同 |')
+      expect(html).toMatch(/^<div class="activity-markdown-table"><table>/)
+      expect(html).toContain('</table></div>')
+      expect(html).toContain('<th>负责人</th>')
+      expect(html).toContain('<td>张三</td>')
+    })
   })
 })

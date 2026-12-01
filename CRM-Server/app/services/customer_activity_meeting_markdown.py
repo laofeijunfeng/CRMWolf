@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 _ACTION_ID_CORE = r"(?<![A-Za-z0-9_])act_[0-9a-fA-F]{6,}(?![A-Za-z0-9_])"
 _BRACKETED_ACTION_ID_RE = re.compile(rf"[（(\[【][ \t]*{_ACTION_ID_CORE}[ \t]*[）)\]】]")
@@ -56,16 +56,43 @@ def _clean_str_list(value: object) -> list[str]:
     return items
 
 
-def _dedupe_preserve_order(items: list[str]) -> list[str]:
+_DEDUPE_TRAILING_PUNCTUATION = "。；;，,.!！"
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _dedupe_key(text: str) -> str:
+    """Comparison key shared with the frontend builder: width-folded, whitespace-free, no trailing punctuation."""
+
+    folded = "".join(
+        " " if ch == "\u3000" else chr(ord(ch) - 0xFEE0) if "\uff01" <= ch <= "\uff5e" else ch for ch in text
+    )
+    return _WHITESPACE_RE.sub("", folded).rstrip(_DEDUPE_TRAILING_PUNCTUATION)
+
+
+def _dedupe_preserve_order(items: list[str], *, exclude_keys: set[str] | None = None) -> list[str]:
     result: list[str] = []
-    seen: set[str] = set()
+    seen: set[str] = set(exclude_keys or ())
     for item in items:
-        key = item.strip()
+        text = item.strip()
+        key = _dedupe_key(text)
         if not key or key in seen:
             continue
         seen.add(key)
-        result.append(key)
+        result.append(text)
     return result
+
+
+def _escape_table_cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ").strip() or "—"
+
+
+def _table(header: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in header) + " |",
+    ]
+    lines.extend("| " + " | ".join(_escape_table_cell(cell) for cell in row) + " |" for row in rows)
+    return "\n".join(lines)
 
 
 def format_meeting_participants(content_json: Mapping[str, object] | None) -> str | None:
@@ -106,6 +133,8 @@ def format_meeting_action_item(item: object) -> str:
 
 
 def _format_qa_items(value: object) -> list[str]:
+    """Render Q/A entries as list-item bodies; a full pair nests the answer under its question."""
+
     if not isinstance(value, list):
         return []
     result: list[str] = []
@@ -120,12 +149,54 @@ def _format_qa_items(value: object) -> list[str]:
         question = _clean_str(entry.get("question"))
         answer = _clean_str(entry.get("answer"))
         if question and answer:
-            result.append(f"**问**：{question} / **答**：{answer}")
+            result.append(f"**Q：{question}**\n  - **A**：{answer}")
         elif question:
-            result.append(f"**问**：{question}")
+            result.append(f"**Q：{question}**")
         elif answer:
-            result.append(f"**答**：{answer}")
+            result.append(f"**A**：{answer}")
     return _dedupe_preserve_order(result)
+
+
+_REQUIREMENT_LABEL_MAX_CHARS = 12
+
+
+def _split_requirement(item: str) -> tuple[str, str] | None:
+    label, sep, description = item.partition("：")
+    label, description = label.strip(), description.strip()
+    if not sep or not description or not 1 <= len(label) <= _REQUIREMENT_LABEL_MAX_CHARS:
+        return None
+    return label, description
+
+
+def _render_requirements(requirements: list[str]) -> str:
+    pairs = [_split_requirement(item) for item in requirements]
+    if all(pair is not None for pair in pairs):
+        return _table(("诉求项", "具体要求"), [pair for pair in pairs if pair is not None])
+    return "\n".join(f"- {item}" for item in requirements)
+
+
+def _render_action_items(raw_actions: object) -> str:
+    if not isinstance(raw_actions, list):
+        return ""
+    rows: list[tuple[str, str, str]] = []
+    bullets: list[str] = []
+    seen: set[str] = set()
+    for item in raw_actions:
+        formatted = format_meeting_action_item(item)
+        key = _dedupe_key(formatted)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        bullets.append(formatted)
+        if isinstance(item, Mapping):
+            rows.append(
+                (_clean_str(item.get("owner")), _clean_str(item.get("action")), _clean_str(item.get("due_date")))
+            )
+        else:
+            rows.append(("", formatted, ""))
+    if any(owner or due for owner, _, due in rows):
+        return _table(("负责人", "事项", "截止时间"), rows)
+    return "\n".join(f"- {bullet}" for bullet in bullets)
 
 
 def has_structured_meeting_content(content_json: Mapping[str, object] | None) -> bool:
@@ -225,14 +296,18 @@ def build_meeting_markdown_summary(
     include_participants: bool = True,
     max_length: int = 4000,
 ) -> str:
-    """Render structured meeting facts into clean, section-on-demand Markdown without internal IDs."""
+    """Render structured meeting facts into business-semantic Markdown without internal IDs.
+
+    Layout: ``>`` lead (background / participants) -> 核心结论 -> 会议要点 -> 客户诉求 (table when every
+    item is ``标签：说明``) -> 行动计划 (table when any owner/due) -> 关键问答 -> ``> [!WARNING]`` risks.
+    Byte-identical with ``buildMeetingMarkdownFromContentJson`` in ``CRM-Client/src/utils/activityMarkdown.ts``.
+    """
 
     if not isinstance(content_json, Mapping):
         return strip_internal_action_ids(source_content).strip()[:max_length]
 
     participants_line = format_meeting_participants(content_json) if include_participants else None
     background = _clean_str(content_json.get("meeting_background"))
-    key_minutes = _dedupe_preserve_order(_clean_str_list(content_json.get("key_minutes")))
     requirements = _dedupe_preserve_order(_clean_str_list(content_json.get("requirements")))
     qa_items = _format_qa_items(content_json.get("qa_items"))
     decisions = _dedupe_preserve_order(_clean_str_list(content_json.get("decisions_or_commitments")))
@@ -240,14 +315,19 @@ def build_meeting_markdown_summary(
         _clean_str_list(content_json.get("risks"))
         + _clean_str_list(content_json.get("concerns_or_objections"))
     )
-    raw_actions = content_json.get("action_items")
-    action_items = (
-        _dedupe_preserve_order([fmt for fmt in (format_meeting_action_item(i) for i in raw_actions) if fmt])
-        if isinstance(raw_actions, list)
-        else []
+    key_minutes = _dedupe_preserve_order(
+        _clean_str_list(content_json.get("key_minutes")),
+        exclude_keys={_dedupe_key(item) for item in requirements + decisions + risks},
     )
+    actions_block = _render_action_items(content_json.get("action_items"))
 
-    has_secondary_sections = bool(background or requirements or qa_items or decisions or risks or action_items)
+    lead_lines: list[str] = []
+    if background:
+        lead_lines.append(f"> **会议背景**：{background}")
+    if participants_line:
+        lead_lines.append(f"> **参会人员**：{participants_line}")
+
+    has_secondary_sections = bool(background or requirements or qa_items or decisions or risks or actions_block)
     if (
         not has_secondary_sections
         and key_minutes
@@ -255,37 +335,24 @@ def build_meeting_markdown_summary(
         and sum(len(item) for item in key_minutes) <= _SHORT_MEETING_MAX_CHARS
         and not any(_MARKDOWN_LINE_RE.search(item) for item in key_minutes)
     ):
-        parts: list[str] = []
-        if participants_line:
-            parts.append(f"**参会人员**：{participants_line}")
-        parts.append("\n".join(key_minutes))
-        return strip_internal_action_ids("\n\n".join(parts))[:max_length]
+        parts = [*lead_lines, ""] if lead_lines else []
+        return strip_internal_action_ids("\n".join([*parts, *key_minutes]))[:max_length]
 
     blocks: list[str] = []
-    if participants_line:
-        blocks.append(f"**参会人员**：{participants_line}")
-
-    minute_bullets: list[str] = []
-    if background:
-        minute_bullets.append(f"- **会议背景**：{background}")
-    minute_bullets.extend(f"- {minute}" for minute in key_minutes)
-    if minute_bullets:
-        blocks.append("### 会议要点\n" + "\n".join(minute_bullets))
-
-    if requirements:
-        blocks.append("### 客户诉求\n" + "\n".join(f"- {item}" for item in requirements))
-
-    if qa_items:
-        blocks.append("### 关键问答\n" + "\n".join(f"- {item}" for item in qa_items))
-
+    if lead_lines:
+        blocks.append("\n".join(lead_lines))
     if decisions:
         blocks.append("### 核心结论\n" + "\n".join(f"- {item}" for item in decisions))
-
+    if key_minutes:
+        blocks.append("### 会议要点\n" + "\n".join(f"- {item}" for item in key_minutes))
+    if requirements:
+        blocks.append("### 客户诉求\n" + _render_requirements(requirements))
+    if actions_block:
+        blocks.append("### 行动计划\n" + actions_block)
+    if qa_items:
+        blocks.append("### 关键问答\n" + "\n".join(f"- {item}" for item in qa_items))
     if risks:
-        blocks.append("### 风险与关注点\n" + "\n".join(f"- {item}" for item in risks))
-
-    if action_items:
-        blocks.append("### 行动计划\n" + "\n".join(f"- {item}" for item in action_items))
+        blocks.append("> [!WARNING]\n" + "\n".join(f"> - {item}" for item in risks))
 
     if blocks:
         return strip_internal_action_ids("\n\n".join(blocks))[:max_length]

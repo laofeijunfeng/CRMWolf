@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 JSONPrimitive = str | int | float | bool | None
 JSONValue = JSONPrimitive | list["JSONValue"] | dict[str, "JSONValue"]
 JSONObject = dict[str, JSONValue]
-ACTIVITY_MARKDOWN_FORMAT_VERSION = 1
-MEETING_MARKDOWN_FORMAT_VERSION = 2
+ACTIVITY_MARKDOWN_FORMAT_VERSION = 2
+MEETING_MARKDOWN_FORMAT_VERSION = 3
 _HISTORICAL_PRESERVED_CONTENT_KEYS = (
     "next_action",
     "next_follow_time_text",
@@ -595,6 +595,34 @@ class CustomerActivityCRUD:
         if isinstance(activity.next_action, str) and "act_" in activity.next_action:
             activity.next_action = strip_internal_action_ids(activity.next_action) or None
         _upsert_customer_activity_evidence(db, activity, commit=False)
+        if commit:
+            db.commit()
+            db.refresh(activity)
+        else:
+            db.flush()
+        return activity
+
+    def stamp_historical_markdown_version(
+        self,
+        db: Session,
+        activity: CustomerActivity,
+        *,
+        commit: bool = True,
+    ) -> CustomerActivity:
+        """Mark a legacy activity as current-format without touching any text or fact field."""
+
+        activity = self._lock_current_activity(db, activity)
+        existing_content: JSONObject = {}
+        if isinstance(activity.content_json, str) and activity.content_json.strip():
+            try:
+                parsed = json.loads(activity.content_json)
+                if isinstance(parsed, dict):
+                    existing_content = parsed
+            except ValueError:
+                existing_content = {}
+        activity.content_json = _json_dumps(
+            stamp_markdown_format_version(existing_content, activity_kind=activity.activity_kind)
+        )
         if commit:
             db.commit()
             db.refresh(activity)

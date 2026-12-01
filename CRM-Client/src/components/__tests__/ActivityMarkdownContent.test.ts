@@ -38,4 +38,30 @@ describe('ActivityMarkdownContent', () => {
     await toggle.trigger('click')
     expect(toggle.text()).toContain('收起')
   })
+
+  it('renders risk callouts and action tables as styled structures', () => {
+    const wrapper = mount(ActivityMarkdownContent, {
+      props: {
+        content: [
+          '### 行动计划',
+          '| 负责人 | 事项 | 截止时间 |',
+          '| --- | --- | --- |',
+          '| 张三 | 发送报价单 | 2026-12-03 |',
+          '',
+          '> [!WARNING]',
+          '> - 法务审批周期长',
+        ].join('\n'),
+      },
+    })
+    const callout = wrapper.find('blockquote.activity-callout[data-callout="warning"]')
+    expect(callout.exists()).toBe(true)
+    expect(callout.find('.activity-callout-title').text()).toBe('风险与关注点')
+    expect(callout.text()).not.toContain('[!WARNING]')
+
+    const table = wrapper.find('.activity-markdown-table table')
+    expect(table.exists()).toBe(true)
+    expect(table.findAll('th').map((th) => th.text())).toEqual(['负责人', '事项', '截止时间'])
+    expect(table.findAll('td').map((td) => td.text())).toEqual(['张三', '发送报价单', '2026-12-03'])
+  })
 })
+

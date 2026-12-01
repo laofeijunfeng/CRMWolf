@@ -43,7 +43,7 @@ class MeetingContent(BaseModel):
 class FollowUpContent(BaseModel):
     content: str = Field(
         ...,
-        description="必填：完整整理后的结构化 Markdown 跟进正文，必须覆盖原文所有事实点（多要点或较长记录使用 ### 小标题、无序列表 - 和加粗 **重点** 组织，简短记录保持简洁自然），不要摘要化、压缩或删除客户反馈、进展、风险、承诺、下一步。",
+        description="必填：完整整理后的结构化 Markdown 跟进正文，必须覆盖原文所有事实点（1-2 句简短记录写自然句；2-4 个要点用 - **标签**：说明 列表；仅较长或多议题记录用 ### 小标题分节；风险写入 > [!WARNING] 提示块；禁止原始 HTML 标签），不要摘要化、压缩或删除客户反馈、进展、风险、承诺、下一步。",
     )
     customer_feedback: str = Field("", description="客户明确表达的反馈、态度、状态或限制条件。")
     current_progress: str = Field("", description="项目、机会或事项当前进展，例如立项评估、采购流程、测试验证等。")
@@ -57,7 +57,7 @@ class MeetingStructuringResult(BaseModel):
     title: str | None = Field(default=None, description="简短会议主题标题。")
     summary: str = Field(
         ...,
-        description="必填：完整、清晰的结构化 Markdown 会议纪要正文（多要点或较长会议记录必须使用 ### 小标题、无序列表 -、加粗 **重点** 组织，保留原文层级与事实；简短记录保持简洁；禁止输出原始 HTML 标签）。",
+        description="必填：完整、清晰的结构化 Markdown 会议纪要正文（开头 > 引用写背景与参会人员，按核心结论、会议要点、客户诉求、行动计划、关键问答的 ### 小节顺序组织、空小节省略，风险写入末尾 > [!WARNING] 提示块；保留全部事实；简短记录保持简洁；禁止输出原始 HTML 标签）。",
     )
     next_action: str | None = Field(default=None, description="明确的下一步行动，忠于原文，无则 null。")
     content_json: MeetingContent = Field(
@@ -70,7 +70,7 @@ class FollowUpStructuringResult(BaseModel):
     title: str | None = Field(default=None, description="简短活动标题。")
     summary: str = Field(
         ...,
-        description="必填：面向 CRM 列表展示的结构化 Markdown 正文/摘要（多要点或较长记录必须使用 ### 小标题、无序列表 -、加粗 **重点** 组织；1-2 句简短记录保持自然简洁；保留原文手写 Markdown；禁止输出原始 HTML 标签）。",
+        description="必填：面向 CRM 列表展示的结构化 Markdown 正文/摘要（1-2 句简短记录写自然句；2-4 个要点用 - **标签**：说明 列表；仅较长或多议题记录用 ### 小标题分节；风险写入 > [!WARNING] 提示块；保留原文手写 Markdown；禁止输出原始 HTML 标签）。",
     )
     next_action: str | None = Field(default=None, description="明确的下一步行动，忠于原文，无则 null。")
     content_json: FollowUpContent = Field(

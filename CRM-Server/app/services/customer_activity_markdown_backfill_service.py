@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import asyncio
+import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -42,6 +43,29 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _MAX_RECORDED_ERRORS = 50
+_SHORT_FOLLOW_UP_MAX_CHARS = 120
+_SHORT_FOLLOW_UP_MAX_SENTENCES = 2
+_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?\n]")
+_MARKDOWN_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|>|\||\d+[.)]\s)")
+
+
+def _has_markdown(text: str) -> bool:
+    return "**" in text or any(_MARKDOWN_LINE_RE.match(line) for line in text.splitlines())
+
+
+def is_short_plain_follow_up(source_content: str | None, summary: str | None) -> bool:
+    """A one-or-two sentence plain note gains nothing from an LLM rewrite; only its version is stale."""
+
+    source = (source_content or "").strip()
+    resolved_summary = (summary or "").strip()
+    if not source or not resolved_summary:
+        return False
+    if len(source) > _SHORT_FOLLOW_UP_MAX_CHARS or len(resolved_summary) > _SHORT_FOLLOW_UP_MAX_CHARS:
+        return False
+    if _has_markdown(source) or _has_markdown(resolved_summary):
+        return False
+    sentences = [part for part in _SENTENCE_SPLIT_RE.split(source) if part.strip()]
+    return len(sentences) <= _SHORT_FOLLOW_UP_MAX_SENTENCES
 
 
 @dataclass
@@ -51,6 +75,7 @@ class CustomerActivityMarkdownBackfillResult:
     candidates: int = 0
     upgraded: int = 0
     deterministic_upgraded: int = 0
+    upgraded_version_only: int = 0
     llm_upgraded: int = 0
     skipped_already_upgraded: int = 0
     skipped_assistant_2: int = 0
@@ -69,6 +94,7 @@ class CustomerActivityMarkdownBackfillResult:
             "candidates": self.candidates,
             "upgraded": self.upgraded,
             "deterministic_upgraded": self.deterministic_upgraded,
+            "upgraded_version_only": self.upgraded_version_only,
             "llm_upgraded": self.llm_upgraded,
             "skipped_already_upgraded": self.skipped_already_upgraded,
             "skipped_assistant_2": self.skipped_assistant_2,
@@ -89,7 +115,9 @@ class CustomerActivityMarkdownBackfillService:
     - Never re-triggers post-commit side effects (follow-up task creation, customer
       intelligence refresh, notifications).
     - Preserves `source_content` and existing `summary` on LLM/DB failure.
-    - Idempotent: stamps `content_json.markdown_format_version = 1` and skips already upgraded rows.
+    - Idempotent: stamps `content_json.markdown_format_version` (activity / meeting target versions)
+      and skips rows already at the target version.
+    - Short plain follow-ups (<=2 sentences, <=120 chars, no Markdown) only get the version stamp.
     """
 
     def __init__(
@@ -134,7 +162,7 @@ class CustomerActivityMarkdownBackfillService:
         category: str | None = None,
         activity_ids: list[int] | None = None,
         limit: int | None = None,
-        include_assistant_2: bool = False,
+        include_assistant_2: bool = True,
         force: bool = False,
     ) -> tuple[list[CustomerActivity], dict[str, int]]:
         query = db.query(CustomerActivity).filter(
@@ -203,7 +231,7 @@ class CustomerActivityMarkdownBackfillService:
         session_factory: Callable[[], Session],
         activity_id: int,
         team_id: int,
-        include_assistant_2: bool = False,
+        include_assistant_2: bool = True,
         force: bool = False,
     ) -> tuple[str, str | None]:
         db = session_factory()
@@ -244,6 +272,13 @@ class CustomerActivityMarkdownBackfillService:
 
             if not (activity.source_content or "").strip():
                 return ("skipped_empty", None)
+            if (
+                not force
+                and meta["category"] != "MEETING"
+                and is_short_plain_follow_up(activity.source_content, activity.summary)
+            ):
+                self.activity_crud.stamp_historical_markdown_version(db, activity, commit=True)
+                return ("upgraded_version_only", None)
             config = ai_config_crud.get_config(db, team_id)
             api_key = ai_config_crud.get_decrypted_api_key(db, team_id) if config else None
             if not config or not api_key:
@@ -289,7 +324,7 @@ class CustomerActivityMarkdownBackfillService:
         activity_ids: list[int] | None = None,
         limit: int | None = 500,
         concurrency: int = 2,
-        include_assistant_2: bool = False,
+        include_assistant_2: bool = True,
         force: bool = False,
         dry_run: bool = True,
     ) -> CustomerActivityMarkdownBackfillResult:
@@ -339,6 +374,10 @@ class CustomerActivityMarkdownBackfillService:
             if status == "upgraded_deterministic":
                 result.upgraded += 1
                 result.deterministic_upgraded += 1
+                result.activity_ids.append(activity_id)
+            elif status == "upgraded_version_only":
+                result.upgraded += 1
+                result.upgraded_version_only += 1
                 result.activity_ids.append(activity_id)
             elif status in {"upgraded_llm", "upgraded"}:
                 result.upgraded += 1

@@ -106,7 +106,7 @@ watch(
 }
 
 .activity-markdown-body {
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .activity-markdown-body :deep(*:first-child) {
@@ -121,15 +121,42 @@ watch(
   margin: 0.375rem 0;
 }
 
+/* 业务分区标题：品牌色短标 + 分区上边线；首个分区与紧跟导语的分区不画线 */
 .activity-markdown-body :deep(h1),
 .activity-markdown-body :deep(h2),
 .activity-markdown-body :deep(h3),
 .activity-markdown-body :deep(h4) {
-  margin: 0.625rem 0 0.25rem;
-  font-size: var(--font-size-body, 0.875rem);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1.125rem 0 0.5rem;
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 0.75rem;
+  font-size: var(--font-size-body);
   font-weight: 600;
   line-height: 1.45;
   color: hsl(var(--foreground));
+}
+
+.activity-markdown-body :deep(h1)::before,
+.activity-markdown-body :deep(h2)::before,
+.activity-markdown-body :deep(h3)::before,
+.activity-markdown-body :deep(h4)::before {
+  flex: none;
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: hsl(var(--brand));
+  content: '';
+}
+
+.activity-markdown-body :deep(h1:first-child),
+.activity-markdown-body :deep(h2:first-child),
+.activity-markdown-body :deep(h3:first-child),
+.activity-markdown-body :deep(h4:first-child),
+.activity-markdown-body :deep(blockquote + h3) {
+  border-top: 0;
+  padding-top: 0;
 }
 
 .activity-markdown-body :deep(ul),
@@ -150,6 +177,16 @@ watch(
   margin: 0.1875rem 0;
 }
 
+/* 嵌套列表（如问答里的回答）：去圆点，细左线归属到上级条目 */
+.activity-markdown-body :deep(li > ul),
+.activity-markdown-body :deep(li > ol) {
+  margin: 0.25rem 0;
+  border-left: 2px solid hsl(var(--border));
+  padding-left: 1rem;
+  list-style: none;
+  color: hsl(var(--muted-foreground));
+}
+
 .activity-markdown-body :deep(strong) {
   font-weight: 600;
   color: hsl(var(--foreground));
@@ -157,9 +194,36 @@ watch(
 
 .activity-markdown-body :deep(blockquote) {
   margin: 0.5rem 0;
-  border-left: 2px solid hsl(var(--border));
-  padding-left: 0.75rem;
-  color: hsl(var(--muted-foreground));
+  border-left: 3px solid hsl(var(--brand));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: hsl(var(--muted));
+  padding: 0.5rem 0.75rem;
+  color: hsl(var(--foreground));
+}
+
+.activity-markdown-body :deep(blockquote p) {
+  margin: 0.125rem 0;
+}
+
+.activity-markdown-body :deep(.activity-callout) {
+  --callout-tone: var(--status-info);
+  border-left-color: hsl(var(--callout-tone));
+  background: color-mix(in srgb, hsl(var(--callout-tone)) var(--status-bg-mix), transparent);
+}
+
+.activity-markdown-body :deep(.activity-callout[data-callout='warning']) {
+  --callout-tone: var(--status-warning);
+}
+
+.activity-markdown-body :deep(.activity-callout-title) {
+  margin: 0 0 0.25rem;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: color-mix(in srgb, hsl(var(--callout-tone)) var(--status-fg-mix), hsl(var(--foreground)));
+}
+
+.activity-markdown-body :deep(.activity-callout ul) {
+  margin: 0;
 }
 
 .activity-markdown-body :deep(a) {
@@ -169,17 +233,18 @@ watch(
 }
 
 .activity-markdown-body :deep(code) {
-  border-radius: var(--radius-sm, 0.25rem);
+  border-radius: var(--radius-sm);
   background: hsl(var(--muted));
   padding: 0.0625rem 0.25rem;
-  font-size: 0.875em;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   color: hsl(var(--foreground));
 }
 
 .activity-markdown-body :deep(pre) {
   margin: 0.5rem 0;
   overflow-x: auto;
-  border-radius: var(--radius-sm, 0.375rem);
+  border-radius: var(--radius-sm);
   background: hsl(var(--muted));
   padding: 0.625rem 0.75rem;
 }
@@ -192,25 +257,49 @@ watch(
 .activity-markdown-body :deep(hr) {
   margin: 0.625rem 0;
   border: 0;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px dashed hsl(var(--border));
+}
+
+.activity-markdown-body :deep(.activity-markdown-table) {
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-sm);
 }
 
 .activity-markdown-body :deep(table) {
-  margin: 0.5rem 0;
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8125rem;
 }
 
 .activity-markdown-body :deep(th),
 .activity-markdown-body :deep(td) {
-  border: 1px solid hsl(var(--border));
-  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid hsl(var(--border));
   text-align: left;
+  vertical-align: top;
+}
+
+.activity-markdown-body :deep(tr:last-child td) {
+  border-bottom: 0;
 }
 
 .activity-markdown-body :deep(th) {
-  background: hsl(var(--muted) / 0.5);
+  background: hsl(var(--muted));
+  padding: 0.375rem 0.625rem;
+  font-size: var(--font-size-caption);
   font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.activity-markdown-body :deep(td) {
+  padding: 7px 10px;
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-markdown-body :deep(td:first-child) {
+  font-weight: 500;
+  white-space: nowrap;
 }
 </style>

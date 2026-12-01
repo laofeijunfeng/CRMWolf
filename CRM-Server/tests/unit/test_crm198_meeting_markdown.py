@@ -137,27 +137,130 @@ def test_strip_internal_action_ids_and_action_item_whitelist() -> None:
     assert "leak_me" not in formatted
 
 
-def test_build_meeting_markdown_summary_full_and_short() -> None:
+FULL_SAMPLE_MARKDOWN = (
+    "> **参会人员**：我方：张三、李四；客户方：王总、赵工\n"
+    "\n"
+    "### 会议要点\n"
+    "- 双方确认了二期私有化部署架构与接口边界\n"
+    "- 客户要求本周五前提供压测报告与报价明细\n"
+    "- 客户技术团队认可现有权限模型，无需二次开发\n"
+    "\n"
+    "### 行动计划\n"
+    "| 负责人 | 事项 | 截止时间 |\n"
+    "| --- | --- | --- |\n"
+    "| 张三 | 周四前发送压测报告与正式报价单 | 2026-12-03 |\n"
+    "| 王总 | 协调法务提前介入审阅合同模板 | 2026-12-04 |\n"
+    "\n"
+    "> [!WARNING]\n"
+    "> - 法务合同条款审批周期较长，可能影响月底回款"
+)
+
+
+def _rich_meeting_content_json() -> dict[str, Any]:
+    return {
+        "meeting_background": "客户二期立项评审",
+        "participants": {"internal": ["张三"], "customer": ["王总", " 王总 "]},
+        "decisions_or_commitments": ["二期采用私有化部署", "二期采用私有化部署。"],
+        "key_minutes": ["客户确认预算已批复", "部署：需支持双机热备。", "同步了上线排期"],
+        "requirements": ["部署：需支持双机热备", "权限：按部门 | 角色隔离（act_7920528c3ef90b77）"],
+        "action_items": [{"item_id": "act_889900aabbccddee", "action": "输出部署方案"}, "安排 POC 环境"],
+        "qa_items": [
+            {"question": "是否支持国产数据库？", "answer": "支持达梦与人大金仓"},
+            {"question": "能否按月付费？"},
+            {"answer": "数据可本地留存"},
+            "接口文档后续补充",
+        ],
+        "risks": ["预算审批可能延期"],
+        "concerns_or_objections": ["预算审批可能延期。", "客户担心迁移成本"],
+    }
+
+
+RICH_SAMPLE_MARKDOWN = (
+    "> **会议背景**：客户二期立项评审\n"
+    "> **参会人员**：我方：张三；客户方：王总\n"
+    "\n"
+    "### 核心结论\n"
+    "- 二期采用私有化部署\n"
+    "\n"
+    "### 会议要点\n"
+    "- 客户确认预算已批复\n"
+    "- 同步了上线排期\n"
+    "\n"
+    "### 客户诉求\n"
+    "| 诉求项 | 具体要求 |\n"
+    "| --- | --- |\n"
+    "| 部署 | 需支持双机热备 |\n"
+    "| 权限 | 按部门 \\| 角色隔离 |\n"
+    "\n"
+    "### 行动计划\n"
+    "- 输出部署方案\n"
+    "- 安排 POC 环境\n"
+    "\n"
+    "### 关键问答\n"
+    "- **Q：是否支持国产数据库？**\n"
+    "  - **A**：支持达梦与人大金仓\n"
+    "- **Q：能否按月付费？**\n"
+    "- **A**：数据可本地留存\n"
+    "- 接口文档后续补充\n"
+    "\n"
+    "> [!WARNING]\n"
+    "> - 预算审批可能延期\n"
+    "> - 客户担心迁移成本"
+)
+
+
+def test_build_meeting_markdown_summary_full_sample_golden() -> None:
     full_md = build_meeting_markdown_summary(_sample_meeting_content_json(), "")
-    assert "**参会人员**：我方：张三、李四；客户方：王总、赵工" in full_md
-    assert "### 会议要点" in full_md
-    assert "- 双方确认了二期私有化部署架构与接口边界" in full_md
-    assert "### 风险与关注点" in full_md
-    assert "- 法务合同条款审批周期较长，可能影响月底回款" in full_md
-    assert "### 行动计划" in full_md
-    assert "- **张三**（2026-12-03）：周四前发送压测报告与正式报价单" in full_md
-    assert "act_" not in full_md
+    assert full_md == FULL_SAMPLE_MARKDOWN
     assert not is_degraded_meeting_summary(full_md, _sample_meeting_content_json())
 
+
+def test_build_meeting_markdown_summary_rich_sample_golden() -> None:
+    """Lead, cross-field minute dedupe, requirement table, list actions, nested Q/A, risk callout."""
+
+    assert build_meeting_markdown_summary(_rich_meeting_content_json(), "") == RICH_SAMPLE_MARKDOWN
+
+
+def test_build_meeting_markdown_summary_edge_shapes() -> None:
     short_payload = {
         "participants": {"internal": ["张三"], "customer": ["王总"]},
         "key_minutes": ["确认周三上线时间"],
         "next_step_summary": "周三上午 10 点同步发布窗口",
     }
-    short_md = build_meeting_markdown_summary(short_payload, "")
-    assert "### " not in short_md
-    assert "**参会人员**：我方：张三；客户方：王总" in short_md
-    assert "确认周三上线时间" in short_md
+    assert build_meeting_markdown_summary(short_payload, "") == (
+        "> **参会人员**：我方：张三；客户方：王总\n\n确认周三上线时间"
+    )
+    assert build_meeting_markdown_summary({"participants": {"internal": ["张三"]}}, "") == (
+        "> **参会人员**：我方：张三"
+    )
+    assert build_meeting_markdown_summary({"risks": ["法务审批周期长"]}, "") == (
+        "> [!WARNING]\n> - 法务审批周期长"
+    )
+    # Minutes fully duplicated by risks -> 会议要点 section omitted.
+    assert build_meeting_markdown_summary(
+        {"key_minutes": ["预算审批可能延期"], "risks": ["预算审批可能延期。"]}, ""
+    ) == "> [!WARNING]\n> - 预算审批可能延期。"
+    # Requirements not all `标签：说明` -> list instead of table.
+    assert build_meeting_markdown_summary(
+        {"requirements": ["部署：需支持双机热备", "希望尽快给出报价"]}, ""
+    ) == "### 客户诉求\n- 部署：需支持双机热备\n- 希望尽快给出报价"
+
+
+def test_build_meeting_markdown_action_table_escapes_cells_and_strips_ids() -> None:
+    payload = {
+        "action_items": [
+            {"owner": "act_7920528c3ef90b77", "action": "发合同|报价\n附件"},
+            {"owner": "李四", "action": "复核（act_889900aabbccddee）", "due_date": "本周五"},
+        ]
+    }
+    assert build_meeting_markdown_summary(payload, "") == (
+        "### 行动计划\n"
+        "| 负责人 | 事项 | 截止时间 |\n"
+        "| --- | --- | --- |\n"
+        "| — | 发合同\\|报价 附件 | — |\n"
+        "| 李四 | 复核 | 本周五 |"
+    )
+
 
 def test_validate_meeting_payload_upgrades_degraded_summary_and_strips_act_ids() -> None:
     agent = ActivityStructuringAgent()

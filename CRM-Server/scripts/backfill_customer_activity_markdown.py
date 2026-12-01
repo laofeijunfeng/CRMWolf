@@ -2,7 +2,7 @@
 
 Usage:
   python scripts/backfill_customer_activity_markdown.py --dry-run
-  python scripts/backfill_customer_activity_markdown.py --category MEETING --include-assistant-2 --confirm
+  python scripts/backfill_customer_activity_markdown.py --category MEETING --exclude-assistant-2 --confirm
   python scripts/backfill_customer_activity_markdown.py --team-id 1 --limit 500 --concurrency 2 --confirm
   python scripts/backfill_customer_activity_markdown.py --activity-ids 39,137,142 --force --confirm
   python scripts/backfill_customer_activity_markdown.py --activity-ids-file /tmp/ids.txt --force --confirm
@@ -61,9 +61,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=500, help="本次最多升级的候选客户活动数量，默认 500（传 0 表示不限制）")
     parser.add_argument("--concurrency", type=int, default=2, help="并发 LLM 整理数，默认 2（同时受 ai_generation_semaphore 限流）")
     parser.add_argument(
-        "--include-assistant-2",
+        "--exclude-assistant-2",
         action="store_true",
-        help="包含 ASSISTANT_2 来源活动；默认排除以保护销售助手确认冻结契约",
+        help="排除 ASSISTANT_2 来源活动；默认包含（升级只改 summary/content_json 排版，不动 submission 指纹）",
     )
     parser.add_argument(
         "--force",
@@ -86,7 +86,7 @@ def main() -> None:
             activity_ids=activity_ids,
             limit=limit,
             concurrency=max(1, args.concurrency),
-            include_assistant_2=args.include_assistant_2,
+            include_assistant_2=not args.exclude_assistant_2,
             force=args.force,
             dry_run=dry_run,
         )

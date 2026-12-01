@@ -103,11 +103,8 @@ describe('FollowUpList Markdown & 3-state AI lifecycle', () => {
 
     expect(wrapper.find('.meeting-detail').exists()).toBe(false)
     expect(wrapper.find('[data-activity-markdown]').exists()).toBe(true)
-    expect(wrapper.findAll('h3').map((el) => el.text())).toEqual([
-      '会议要点',
-      '风险与关注点',
-      '行动计划',
-    ])
+    expect(wrapper.findAll('h3').map((el) => el.text())).toEqual(['会议要点', '行动计划'])
+    expect(wrapper.find('[data-callout="warning"]').text()).toContain('合同法务审批周期较长')
     expect(wrapper.text()).toContain('我方：张三；客户方：王总')
     expect(wrapper.text()).toContain('周四前发送压测报告与报价单')
     expect(wrapper.text()).not.toContain('act_7920528c3ef90b77')
