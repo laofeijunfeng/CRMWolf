@@ -73,12 +73,18 @@ def append_source(db: Session, task: AssistantTask, draft: TaskDraft, text: str)
         turn = db.get(AssistantTurn, task.active_turn_id)
         if turn is None or (turn.task_id, turn.team_id, turn.user_id) != (task.id, task.team_id, task.user_id):
             raise ValueError("source turn does not belong to task")
-        if (
-            turn.input_json.get("kind") not in {"text", "submit_field"}
-            or str(turn.input_json.get("text") or "").strip() != text
-        ):
+        turn_kind = turn.input_json.get("kind")
+        turn_text = str(turn.input_json.get("text") or "").strip()
+        accepted_intent_goal = (
+            turn_kind == "submit_field"
+            and turn.input_json.get("choice") == "activity"
+            and not turn_text
+            and text == (task.goal or "").strip()
+        )
+        if not accepted_intent_goal and (turn_kind not in {"text", "submit_field"} or turn_text != text):
             raise ValueError("source text is not the accepted turn input")
-        turn_id, anchor = turn.public_id, turn.created_time
+        turn_id = turn.public_id
+        anchor = (task.created_time or turn.created_time) if accepted_intent_goal else turn.created_time
     if any(record.turn_id == turn_id and record.text == text for record in draft.source_records):
         return False
     if turn_id is not None or text not in draft.source_segments:

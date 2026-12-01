@@ -207,6 +207,15 @@ class AssistantCoordinator:
 
         if (
             not user_input.text
+            and user_input.choice == "activity"
+            and load_draft(task).content.status == "MISSING"
+            and bool((task.goal or "").strip())
+        ):
+            # Retry of an intent-selection turn after clear_waiting already committed.
+            return await self.handle_task(db, task, AssistantInput(kind="text", text=task.goal), reporter)
+
+        if (
+            not user_input.text
             and task.activity_kind is not None
             and load_draft(task).content.status == "MISSING"
         ):

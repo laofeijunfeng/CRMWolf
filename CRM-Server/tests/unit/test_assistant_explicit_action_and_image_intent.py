@@ -102,6 +102,179 @@ async def test_low_confidence_image_upload_offers_activity_or_cancel_and_cancel_
     assert load_waiting(outcome.task) is None
 
 
+async def test_low_confidence_image_upload_select_activity_executes_durable_turn(db, monkeypatch):  # noqa: F811
+    from sqlalchemy.orm import sessionmaker
+
+    import app.api.assistant as api_mod
+    import app.services.assistant.llm as llm_mod
+    from app.services.assistant.follow_up_context import RealFollowUpContext
+    from app.services.assistant.intake import RealKindStructurer
+    from app.services.assistant.llm import AssistantLLM
+    from app.services.assistant.llm_contracts import CustomerMention, KindDecision
+    from app.services.assistant.quality_gate import QualityGate
+    from app.services.assistant.task_state import load_draft
+    from app.services.assistant.turns import accept_submit, execute_turn
+
+    class _FakeTransport:
+        async def ainvoke_structured(self, *, response_model, **kwargs):
+            if response_model is KindDecision:
+                return KindDecision(kind="WECHAT_FOLLOW_UP", confidence=0.95, reason="chat screenshot")
+            if response_model is CustomerMention:
+                return CustomerMention(customer_name="")
+            raise AssertionError(f"unexpected model: {response_model}")
+
+    low = decision(speech="UNKNOWN", obj="UNKNOWN", operation="UNKNOWN").model_copy(update={"confidence": 0.4})
+    vision = _CountingVision()
+    service = ConversationService(classifier=Classifier(low), vision_extractor=vision)
+    initial = service.open(db, team_id=1, user_id=2)
+
+    req = ConversationTextRequest(
+        text="",
+        client_request_id="req-img-low-conf-activity-1",
+        expected_version=initial.version,
+        attachments=[SAMPLE_ATTACHMENT],
+    )
+    await service.submit_text(db, team_id=1, user_id=2, request=req)
+    task = db.query(AssistantTask).one()
+    waiting = load_waiting(task)
+    assert waiting is not None
+
+    turn, _ = accept_submit(
+        db,
+        task=task,
+        key="req-img-low-conf-activity-2",
+        input_data={"kind": "submit_field", "choice": "activity"},
+        action_id=waiting.action_id,
+        expected_version=task.version,
+    )
+    db.commit()
+    turn_id = turn.id
+    task_id = task.id
+
+    llm = AssistantLLM(runtime=_FakeTransport())
+    monkeypatch.setattr(llm_mod, "team_model_credentials", lambda _db, _tid: ("http://fake", "k", "m"))
+    monkeypatch.setattr(llm_mod, "team_output_mode", lambda _db, _tid: "json_object")
+    monkeypatch.setattr(
+        api_mod,
+        "_coordinator",
+        AssistantCoordinator(
+            next_action_chooser=SimpleNamespace(),
+            structurer=RealKindStructurer(llm=llm),
+            quality_gate=QualityGate(),
+            follow_up=RealFollowUpContext(llm=llm),
+        ),
+    )
+
+    factory = sessionmaker(bind=db.get_bind(), autoflush=False)
+    await execute_turn(turn_id, factory=factory)
+
+    db.expire_all()
+    finished_turn = db.get(AssistantTurn, turn_id)
+    updated_task = db.get(AssistantTask, task_id)
+    assert finished_turn is not None
+    assert finished_turn.status == "SUCCEEDED"
+    assert finished_turn.last_error_code is None
+    assert updated_task is not None
+    draft = load_draft(updated_task)
+    assert len(draft.source_records) == 1
+    assert draft.source_records[0].turn_id == finished_turn.public_id
+    assert "Apifox CLI" in draft.source_records[0].text
+    next_waiting = load_waiting(updated_task)
+    assert next_waiting is not None
+    assert next_waiting.field == "customer"
+
+
+async def test_select_activity_retry_after_waiting_cleared_reprocesses_goal(db, monkeypatch):  # noqa: F811
+    from sqlalchemy.orm import sessionmaker
+
+    import app.api.assistant as api_mod
+    import app.services.assistant.llm as llm_mod
+    from app.services.assistant.follow_up_context import RealFollowUpContext
+    from app.services.assistant.intake import RealKindStructurer
+    from app.services.assistant.llm import AssistantLLM
+    from app.services.assistant.llm_contracts import CustomerMention, KindDecision
+    from app.services.assistant.quality_gate import QualityGate
+    from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_draft
+    from app.services.assistant.turns import accept_submit, execute_turn
+
+    class _FakeTransport:
+        async def ainvoke_structured(self, *, response_model, **kwargs):
+            if response_model is KindDecision:
+                return KindDecision(kind="WECHAT_FOLLOW_UP", confidence=0.95, reason="chat screenshot")
+            if response_model is CustomerMention:
+                return CustomerMention(customer_name="")
+            raise AssertionError(f"unexpected model: {response_model}")
+
+    low = decision(speech="UNKNOWN", obj="UNKNOWN", operation="UNKNOWN").model_copy(update={"confidence": 0.4})
+    service = ConversationService(classifier=Classifier(low), vision_extractor=_CountingVision())
+    initial = service.open(db, team_id=1, user_id=2)
+    await service.submit_text(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationTextRequest(
+            text="",
+            client_request_id="req-img-retry-1",
+            expected_version=initial.version,
+            attachments=[SAMPLE_ATTACHMENT],
+        ),
+    )
+    task = db.query(AssistantTask).one()
+    waiting = load_waiting(task)
+    assert waiting is not None
+    turn, _ = accept_submit(
+        db,
+        task=task,
+        key="req-img-retry-2",
+        input_data={"kind": "submit_field", "choice": "activity"},
+        action_id=waiting.action_id,
+        expected_version=task.version,
+    )
+    # Simulate a retry after _answer_intent already committed clear_waiting=True on attempt 1.
+    apply_task_update(
+        db,
+        task,
+        TaskUpdate(
+            clear_waiting=True,
+            task_kind="customer_activity",
+            action_actor="USER",
+            action_name="select_intent",
+            action_result={"choice": "activity"},
+        ),
+    )
+    db.commit()
+    turn_id = turn.id
+    task_id = task.id
+
+    llm = AssistantLLM(runtime=_FakeTransport())
+    monkeypatch.setattr(llm_mod, "team_model_credentials", lambda _db, _tid: ("http://fake", "k", "m"))
+    monkeypatch.setattr(llm_mod, "team_output_mode", lambda _db, _tid: "json_object")
+    monkeypatch.setattr(
+        api_mod,
+        "_coordinator",
+        AssistantCoordinator(
+            next_action_chooser=SimpleNamespace(),
+            structurer=RealKindStructurer(llm=llm),
+            quality_gate=QualityGate(),
+            follow_up=RealFollowUpContext(llm=llm),
+        ),
+    )
+
+    factory = sessionmaker(bind=db.get_bind(), autoflush=False)
+    await execute_turn(turn_id, factory=factory)
+
+    db.expire_all()
+    finished_turn = db.get(AssistantTurn, turn_id)
+    updated_task = db.get(AssistantTask, task_id)
+    assert finished_turn is not None
+    assert finished_turn.status == "SUCCEEDED"
+    assert updated_task is not None
+    assert len(load_draft(updated_task).source_records) == 1
+    next_waiting = load_waiting(updated_task)
+    assert next_waiting is not None
+    assert next_waiting.field == "customer"
+
+
 # ---------------------------------------------------------------------------
 # /: explicit_action schema validation & authoritative routing
 # ---------------------------------------------------------------------------
