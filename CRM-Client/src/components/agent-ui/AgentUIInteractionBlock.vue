@@ -306,11 +306,27 @@ const showActivityHistory = computed(() => Boolean(
 const showActivityBasis = computed(() => showActivityHistory.value || activityOpportunity.value || showActivityOrganizingBasis.value)
 // 「查看参考与依据」用 ui/collapsible；宿主点「查看对比依据」时展开并把焦点移到历史标题。
 const basisOpen = ref(false)
+const pendingComparisonFocus = ref(false)
+const focusActivityHistoryHeading = (): void => {
+  const heading = activityHistoryHeadingRef.value
+  if (heading === null) return
+  pendingComparisonFocus.value = false
+  heading.focus({ preventScroll: true })
+  heading.scrollIntoView?.({ block: 'nearest' })
+}
+watch(activityHistoryHeadingRef, (heading) => {
+  if (heading !== null && pendingComparisonFocus.value) {
+    focusActivityHistoryHeading()
+  }
+}, { flush: 'post' })
+watch(basisOpen, (open) => {
+  if (!open) pendingComparisonFocus.value = false
+})
 const openActivityComparison = async (): Promise<void> => {
+  pendingComparisonFocus.value = true
   basisOpen.value = true
   await nextTick()
-  activityHistoryHeadingRef.value?.focus({ preventScroll: true })
-  activityHistoryHeadingRef.value?.scrollIntoView?.({ block: 'nearest' })
+  if (pendingComparisonFocus.value) focusActivityHistoryHeading()
 }
 const activityHistory = computed(() => props.block.state === 'READ_ONLY')
 const activityWaitingLabel = computed(() => {
@@ -687,9 +703,11 @@ const submit = async (): Promise<void> => {
 </script>
 
 <template>
+  <Transition name="agent-interaction-converge" mode="out-in">
   <!-- UNKNOWN_COMMIT_RESULT：写入结果未知边界，禁止展示成功态或确认写入按钮 -->
   <section
     v-if="unknownCommit === true"
+    key="unknown"
     ref="interactionRef"
     data-tone="warning"
     role="status"
@@ -724,6 +742,7 @@ const submit = async (): Promise<void> => {
   <!-- 待办任务：列表单行 -->
   <section
     v-else-if="isCompactTaskCompletion"
+    key="compact-task"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target items-center gap-space-2 px-space-3 text-foreground"
     :class="grouped ? '' : 'rounded-lg border border-border bg-card'"
@@ -770,6 +789,7 @@ const submit = async (): Promise<void> => {
   <!-- 历史跟进任务 -->
   <section
     v-else-if="isOpenFollowUpDisposition"
+    key="follow-up-disposition"
     ref="interactionRef"
     class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-border bg-card text-foreground"
     :aria-labelledby="`${block.id}-prompt`"
@@ -857,6 +877,7 @@ const submit = async (): Promise<void> => {
   <!-- 所有非 ACTIVE 交互（含 confirm_activity_write / 选择 / 确认 / 建档表单）：原地收敛为单行只读摘要条 -->
   <section
     v-else-if="isCollapsedInteraction"
+    key="collapsed"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-sm:min-h-touch-target items-center justify-between gap-space-2 overflow-hidden px-space-4 py-space-2 text-foreground"
     :class="grouped ? '' : 'rounded-lg border border-border bg-card'"
@@ -883,6 +904,7 @@ const submit = async (): Promise<void> => {
   <!-- 通用卡片：标题行 + 正文 + 底部操作区 -->
   <section
     v-else
+    key="active"
     ref="interactionRef"
     class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-border bg-card text-foreground"
     :data-state="readonly ? 'readonly' : undefined"
@@ -1048,8 +1070,7 @@ const submit = async (): Promise<void> => {
             查看参考与依据
           </button>
         </CollapsibleTrigger>
-        <!-- 内容常驻 DOM（「查看对比依据」展开后要立刻把焦点移进去），收起时用 display:none 移出视觉与读屏。 -->
-        <CollapsibleContent force-mount :class="basisOpen ? '' : 'hidden'">
+        <CollapsibleContent :inert="!basisOpen">
           <div class="grid gap-space-2 pb-space-2">
             <section v-if="showActivityHistory" class="grid gap-space-2">
               <h3
@@ -1102,7 +1123,7 @@ const submit = async (): Promise<void> => {
                   内容评分与整理依据
                 </button>
               </CollapsibleTrigger>
-              <CollapsibleContent force-mount :class="open ? '' : 'hidden'">
+              <CollapsibleContent :inert="!open">
                 <div class="grid gap-space-2 pb-space-1">
                   <div v-if="activityScoreFact || activityScoreReason" class="grid gap-space-1">
                     <h4 v-if="activityScoreFact" class="m-0 text-caption font-medium text-foreground">内容评分：{{ activityScoreFact.value }}</h4>
@@ -1621,4 +1642,26 @@ const submit = async (): Promise<void> => {
       </Button>
     </footer>
   </section>
+  </Transition>
 </template>
+
+<style scoped>
+.agent-interaction-converge-leave-active {
+  transition: opacity 120ms var(--ease-standard);
+}
+
+.agent-interaction-converge-leave-to {
+  opacity: 0;
+}
+
+.agent-interaction-converge-enter-active {
+  transition:
+    opacity var(--duration-base) var(--ease-standard),
+    transform var(--duration-base) var(--ease-standard);
+}
+
+.agent-interaction-converge-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+</style>

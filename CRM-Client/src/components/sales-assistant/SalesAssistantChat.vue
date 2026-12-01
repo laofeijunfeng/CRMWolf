@@ -45,6 +45,7 @@ interface ChatEntry {
   at?: Date | undefined
   /** Historical messages never hold authoritative task state or interactive cards. */
   replayed: boolean
+  animateEnter?: boolean | undefined
   outcome?: NonNullable<ConversationView['messages'][number]['outcome']> | undefined
   ui?: AgentUIEnvelope | null | undefined
   links?: ConversationLink[] | undefined
@@ -275,11 +276,12 @@ const pushEntry = (
   text: string,
   entryWaiting: TaskWaiting | null = null,
   replayed = false,
-  attachments?: ConversationAttachmentRef[] | undefined
+  attachments?: ConversationAttachmentRef[] | undefined,
+  animateEnter = role === 'assistant' && !replayed
 ): void => {
   seq.value += 1
   entries.value.push(shallowReactive<ChatEntry>({
-    id: seq.value, role, text, waiting: entryWaiting, replayed, at: new Date(), ownTask: task.value,
+    id: seq.value, role, text, waiting: entryWaiting, replayed, animateEnter, at: new Date(), ownTask: task.value,
     ...(attachments !== undefined && attachments.length > 0
       ? { attachments: attachments.map((ref) => ({ ...ref, expired: false })) }
       : {}),
@@ -2705,10 +2707,11 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       existing.projection = message.projection ?? null
       return existing
     }
+    const animateEnter = !isInitialLoad && !older && message.role === 'assistant' && message.outcome !== 'task_completed'
     return shallowReactive<ChatEntry>({
       id: ++seq.value, serverId: message.id, role: message.role, text: message.text,
       waiting: message.task?.waiting ?? null, ownTask: message.task, boundary: message.boundary,
-      at: new Date(message.at), replayed: true, outcome: message.outcome ?? undefined,
+      at: new Date(message.at), replayed: true, animateEnter, outcome: message.outcome ?? undefined,
       ui: message.role === 'assistant' ? message.ui : null, links: message.links,
       attachments: message.attachments,
       projection: message.projection ?? null,
@@ -2743,7 +2746,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       candidate.ownTask = current
       candidate.replayed = false
     } else if (!matching.some((entry) => interactionBlock(entry) !== undefined)) {
-      pushEntry('assistant', current.waiting.prompt, current.waiting)
+      pushEntry('assistant', current.waiting.prompt, current.waiting, false, undefined, !isInitialLoad && !older)
       const added = entries.value[entries.value.length - 1]
       if (added !== undefined) added.serverId = `current:${current.public_id}:${current.version}`
     }
@@ -2975,7 +2978,7 @@ void loadConversation()
             <span class="shrink-0 whitespace-nowrap text-caption text-muted-foreground">本次任务已完成</span>
             <span aria-hidden="true" class="min-w-0 flex-1 border-t border-border"></span>
           </div>
-          <div v-else class="flex items-start gap-space-2" :class="entrySpacing(index)">
+          <div v-else class="flex items-start gap-space-2" :class="[entrySpacing(index), entry.animateEnter === true ? 'agent-message-enter' : '']">
             <div
               v-if="showsAvatar(index)"
               class="grid h-space-6 w-space-6 shrink-0 place-items-center rounded-full bg-brand text-caption font-semibold leading-none text-brand-foreground select-none"
@@ -3055,6 +3058,7 @@ void loadConversation()
         </div>
       </div>
       </div>
+      <Transition name="agent-scroll-bottom">
       <Button
         v-if="showScrollToBottom"
         type="button"
@@ -3068,8 +3072,10 @@ void loadConversation()
         <ArrowDown aria-hidden="true" />
         <span>{{ hasUnreadBelow ? '有新内容 · 回到底部' : '回到底部' }}</span>
       </Button>
+      </Transition>
     </div>
 
+    <Transition name="agent-process-card">
     <section v-if="showProcessCard && liveProcess" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="执行过程">
       <AgentUIProcessBlock
         :block="liveProcess"
@@ -3088,6 +3094,7 @@ void loadConversation()
         aria-live="polite"
       />
     </section>
+    </Transition>
 
     <div
       v-if="canStopGeneration"
@@ -3456,3 +3463,52 @@ void loadConversation()
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes agent-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.agent-message-enter {
+  animation: agent-message-enter var(--duration-overlay) var(--ease-standard) both;
+}
+
+.agent-process-card-enter-active {
+  transition:
+    opacity var(--duration-overlay) var(--ease-standard),
+    transform var(--duration-overlay) var(--ease-standard);
+}
+
+.agent-process-card-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-standard),
+    transform var(--duration-base) var(--ease-standard);
+}
+
+.agent-process-card-enter-from,
+.agent-process-card-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.agent-scroll-bottom-enter-active,
+.agent-scroll-bottom-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-standard),
+    transform var(--duration-base) var(--ease-standard);
+}
+
+.agent-scroll-bottom-enter-from,
+.agent-scroll-bottom-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
+</style>

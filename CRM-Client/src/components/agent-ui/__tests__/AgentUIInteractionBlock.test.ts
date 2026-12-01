@@ -561,13 +561,14 @@ it('splits a customer month segment from a dated sales follow-up', async () => {
   expect(wrapper.get('[data-activity-time-value]').text()).toBe('2026-11-05（周四）09:00')
   expect(rows['跟进时间']).toBe('2026-11-05（周四）09:00（默认时刻）')
 
-  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
+  expect(wrapper.find('[data-activity-score]').exists()).toBe(false)
+  await wrapper.get('[data-activity-basis] button').trigger('click')
+  expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
   expect(wrapper.get('[data-activity-score]').element.closest('[data-activity-basis]')).not.toBeNull()
   expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('false')
-  await wrapper.get('[data-activity-basis] button').trigger('click')
   await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
   expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
 })
 
 it('shows a full month commitment separately from a sales date', async () => {
@@ -609,13 +610,14 @@ it('shows a full month commitment separately from a sales date', async () => {
   expect(wrapper.text()).not.toContain('11月1日')
   expect(wrapper.text()).not.toContain('11月30')
 
-  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
+  expect(wrapper.find('[data-activity-score]').exists()).toBe(false)
+  await wrapper.get('[data-activity-basis] button').trigger('click')
+  expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
   expect(wrapper.get('[data-activity-score]').element.closest('[data-activity-basis]')).not.toBeNull()
   expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('false')
-  await wrapper.get('[data-activity-basis] button').trigger('click')
   await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
   expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
 })
 
 it('keeps business fields primary and nests legacy background and organizing sources under one reference disclosure', async () => {
@@ -764,7 +766,6 @@ it('keeps ignored input noise only in nested organizing details and omits it whe
     props: { block: confirmation([{ key: 'ignored_noise', label: '已忽略', value: '已忽略 3 处发言时间', group: 'context' }]) }
   })
   // 被忽略的原文片段只出现在嵌套的整理依据里。
-  await shown.get('[data-activity-basis] button').trigger('click')
   await shown.get('[data-activity-basis] button').trigger('click')
   await shown.get('[data-activity-score] button').trigger('click')
   expect(shown.findAll('[data-activity-ignored-noise]').map(node => node.text())).toEqual(['已忽略 3 处发言时间'])

@@ -25,6 +25,7 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
 
 import SalesAssistantChat from '../SalesAssistantChat.vue'
 import type { AssistantTaskView, ConversationView } from '@/schemas/assistant-contracts'
+import { AgentUIEnvelopeSchema, type AgentUIEnvelope } from '@/schemas/agent-contracts'
 
 const emptyView = (overrides: Partial<ConversationView> = {}): ConversationView => ({
   public_id: 'asc_1',
@@ -218,5 +219,123 @@ describe('SalesAssistant CRM-181 interactions', () => {
 
     expect(textarea.disabled).toBe(false)
     expect(document.activeElement).toBe(textarea)
+  })
+
+  it('gates agent-message-enter to newly arrived live assistant entries only', async () => {
+    const textUi = (messageId: number, id: string, text: string): AgentUIEnvelope => AgentUIEnvelopeSchema.parse({
+      schema_version: 'crm.agent.ui.v1',
+      message_id: messageId,
+      turn_id: `entry-${messageId}:reply`,
+      role: 'assistant',
+      state: 'final',
+      blocks: [{ id, type: 'text', format: 'plain', text }],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'WORKFLOW' },
+    })
+    const historyMessage = {
+      id: 'msg-hist-1',
+      role: 'assistant' as const,
+      text: '历史助手回复',
+      at: '2026-12-01T10:00:00Z',
+      task: null,
+      boundary: null,
+      outcome: null,
+      ui: textUi(1, 'b-hist-1', '历史助手回复'),
+      links: [],
+      attachments: [],
+    }
+    const completedSeparator = {
+      id: 'msg-sep-1',
+      role: 'assistant' as const,
+      text: '本次任务已完成',
+      outcome: 'task_completed' as const,
+      at: '2026-12-01T10:01:00Z',
+      task: null,
+      boundary: null,
+      ui: null,
+      links: [],
+      attachments: [],
+    }
+    openConversation.mockResolvedValue(emptyView({
+      version: 1,
+      older_cursor: 1,
+      messages: [historyMessage, completedSeparator],
+    }))
+    getConversation.mockResolvedValue(emptyView({
+      version: 1,
+      older_cursor: null,
+      messages: [{
+        id: 'msg-older-1',
+        role: 'assistant',
+        text: '更早的历史助手回复',
+        at: '2026-12-01T09:00:00Z',
+        task: null,
+        boundary: null,
+        outcome: null,
+        ui: textUi(2, 'b-older-1', '更早的历史助手回复'),
+        links: [],
+        attachments: [],
+      }],
+    }))
+    conversationText.mockResolvedValue({
+      conversation: emptyView({
+        version: 2,
+        messages: [
+          historyMessage,
+          completedSeparator,
+          {
+            id: 'msg-user-2',
+            role: 'user',
+            text: '记录一次电话沟通',
+            at: '2026-12-01T10:02:00Z',
+            task: null,
+            boundary: null,
+            outcome: null,
+            ui: null,
+            links: [],
+            attachments: [],
+          },
+          {
+            id: 'msg-live-2',
+            role: 'assistant',
+            text: '已为你整理本次沟通',
+            at: '2026-12-01T10:02:02Z',
+            task: null,
+            boundary: null,
+            outcome: null,
+            ui: textUi(3, 'b-live-2', '已为你整理本次沟通'),
+            links: [],
+            attachments: [],
+          },
+        ],
+      }),
+      submission: null,
+    })
+
+    const wrapper = mount(SalesAssistantChat)
+    mounted = wrapper
+    await flushPromises()
+
+    // Initial load: neither historical reply nor task_completed separator animates.
+    expect(wrapper.findAll('.agent-message-enter')).toHaveLength(0)
+
+    // Load older history: prepended assistant entry must not animate.
+    const loadOlderBtn = wrapper.findAll('button').find((btn) => btn.text().includes('查看更早对话'))
+    expect(loadOlderBtn).toBeDefined()
+    await loadOlderBtn?.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('更早的历史助手回复')
+    expect(wrapper.findAll('.agent-message-enter')).toHaveLength(0)
+
+    // Send a new live turn: only the newly arrived assistant reply animates.
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('记录一次电话沟通')
+    await wrapper.get('button[aria-label="发送"]').trigger('click')
+    await flushPromises()
+
+    const animated = wrapper.findAll('.agent-message-enter')
+    expect(animated).toHaveLength(1)
+    expect(animated[0]?.text()).toContain('已为你整理本次沟通')
+    expect(animated[0]?.text()).not.toContain('历史助手回复')
   })
 })
