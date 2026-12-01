@@ -17,10 +17,10 @@ from app.services.assistant.model_transport import (
 )
 from app.services.customer_activity_ai.rules import get_activity_evaluation_rubric
 from app.services.customer_activity_ai.schemas import (
+    ActivityContent,
     ActivityEvaluationResult,
-    FollowUpContent,
-    MeetingContent,
     PrincipleScore,
+    normalize_legacy_activity_content,
 )
 
 if TYPE_CHECKING:
@@ -109,15 +109,16 @@ class QualityGate:
     ) -> QualityGateOutcome:
         if kind not in {"FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"}:
             raise AssistantLLMError("未知活动类型")
-        meeting = kind != "FOLLOW_UP"
         if content_json is None:
-            payload = (
-                MeetingContent(key_minutes=[content] if content else [], next_step_summary=next_action)
-                if meeting else FollowUpContent(content=content, next_action=next_action)
+            payload = ActivityContent(
+                content=content,
+                next_action=next_action,
+                next_follow_time_text="",
+                next_action_absence_reason="",
             )
         else:
             try:
-                payload = (MeetingContent if meeting else FollowUpContent).model_validate(content_json)
+                payload = ActivityContent.model_validate(normalize_legacy_activity_content(content_json))
             except ValueError as exc:
                 raise AssistantLLMError("活动正文结构无效") from exc
         host, key, name = team_model_credentials(db, team_id)

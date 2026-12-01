@@ -174,7 +174,11 @@ watch(
 }
 
 .activity-markdown-body :deep(li) {
-  margin: 0.1875rem 0;
+  margin: 0.25rem 0;
+}
+
+.activity-markdown-body :deep(li::marker) {
+  color: hsl(var(--muted-foreground));
 }
 
 /* 嵌套列表（如问答里的回答）：去圆点，细左线归属到上级条目 */
@@ -198,6 +202,10 @@ watch(
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: hsl(var(--muted));
   padding: 0.5rem 0.75rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.activity-markdown-body :deep(blockquote strong) {
   color: hsl(var(--foreground));
 }
 
@@ -209,6 +217,7 @@ watch(
   --callout-tone: var(--status-info);
   border-left-color: hsl(var(--callout-tone));
   background: color-mix(in srgb, hsl(var(--callout-tone)) var(--status-bg-mix), transparent);
+  color: hsl(var(--foreground));
 }
 
 .activity-markdown-body :deep(.activity-callout[data-callout='warning']) {
@@ -233,11 +242,15 @@ watch(
 }
 
 .activity-markdown-body :deep(code) {
+  border: 1px solid hsl(var(--border));
   border-radius: var(--radius-sm);
   background: hsl(var(--muted));
-  padding: 0.0625rem 0.25rem;
+  padding: 0.0625rem 0.375rem;
   font-family: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: hsl(var(--foreground));
 }
 
@@ -250,8 +263,12 @@ watch(
 }
 
 .activity-markdown-body :deep(pre code) {
+  border: 0;
   background: transparent;
   padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: pre;
 }
 
 .activity-markdown-body :deep(hr) {

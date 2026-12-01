@@ -156,12 +156,15 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
     assert waiting is not None and waiting.type == "CONFIRMATION"
     frozen = outcome.task.authority_json["frozen_activity_command"]
     assert frozen["customer_public_id"] == customer.public_id
-    assert frozen["content_json"] == draft.content_json
+    assert frozen["content_json"] == {**draft.content_json, "markdown_format_version": 4}
     assert frozen["source_content"] == draft.source_segments[0]
     assert frozen["score"] == 85
     assert frozen["submission_id"] and len(frozen["fingerprint"]) == 64
     assert waiting.fingerprint == frozen["fingerprint"]
-    assert waiting.confirmation_payload.preview.content_json == draft.content_json
+    assert waiting.confirmation_payload.preview.content_json == {
+        **draft.content_json,
+        "markdown_format_version": 4,
+    }
     session.commit()
 
     confirmed = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
@@ -178,7 +181,7 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
         assert activity.submission_source == "ASSISTANT_2"
         assert activity.submission_id == frozen["submission_id"]
         assert activity.submission_fingerprint == frozen["fingerprint"]
-        assert json.loads(activity.content_json) == draft.content_json
+        assert json.loads(activity.content_json) == {**draft.content_json, "markdown_format_version": 4}
         assert activity.source_content == draft.source_segments[0]
         assert (activity.effectiveness_score, activity.effectiveness_reason) == (85, draft.score_reason)
         assert confirmed.task.committed_json == [
@@ -614,10 +617,9 @@ async def test_field_supplement_reorganizes_full_source_and_freezes_rescored_res
     assert frozen["source_segments"] == [initial.source_segments[0], "补充：交付组说接口集成有延期风险"]
     assert frozen["score"] == 78
     assert frozen["content_json"]["content"] == "POC已通过；交付延迟风险"
-    assert frozen["content_json"]["customer_feedback"] == "王总确认POC通过"
     assert frozen["content_json"]["risks"] == ["交付延迟"]
     assert gate.calls[0]["user_text"] == "\n".join(frozen["source_segments"])
-    assert gate.calls[0]["content_json"] == frozen["content_json"]
+    assert frozen["content_json"] == {**gate.calls[0]["content_json"], "markdown_format_version": 4}
 
     # TRD 4.4: the frozen command must carry scoring model metadata.
     assert frozen["model_metadata"] == {
@@ -1201,7 +1203,7 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
     assert command["content_json"]["next_action_absence_reason"] == reason
     assert command["next_action"] is None and command["next_follow_time"] is None
     assert command["source_segments"] == [original, reason]
-    assert gate.calls[0]["content_json"] == command["content_json"]
+    assert command["content_json"] == {**gate.calls[0]["content_json"], "markdown_format_version": 4}
     accepted = TaskDraft.model_validate(frozen.task.draft_json)
     assert len(accepted.source_records) == 2
     assert accepted.source_records[-1].turn_id == turn.public_id
@@ -1441,7 +1443,7 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     from datetime import datetime
     from pathlib import Path
 
-    from app.services.assistant.llm_contracts import StructuredFollowUp, StructureDraftResult
+    from app.services.assistant.llm_contracts import StructuredActivity, StructureDraftResult
     from app.services.assistant.quality_gate import QualityGateOutcome
 
     session, factory, _ = db
@@ -1449,7 +1451,7 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     fixture = json.loads(
         (Path(__file__).parents[1] / "fixtures/assistant_relative_year_real_response.json").read_text()
     )
-    raw = StructuredFollowUp.model_validate_json(fixture["response"])
+    raw = StructuredActivity.model_validate_json(fixture["response"])
     customer.account_name = raw.customer_name
     task.created_time = datetime(2026, 11, 2, 13, 20)
     monkeypatch.setattr("app.utils.time.business_now", lambda: datetime(2026, 11, 2, 13, 20))

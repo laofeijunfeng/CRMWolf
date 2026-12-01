@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 JSONPrimitive = str | int | float | bool | None
 JSONValue = JSONPrimitive | list["JSONValue"] | dict[str, "JSONValue"]
 JSONObject = dict[str, JSONValue]
-ACTIVITY_MARKDOWN_FORMAT_VERSION = 2
-MEETING_MARKDOWN_FORMAT_VERSION = 3
+ACTIVITY_MARKDOWN_FORMAT_VERSION = 4
 _HISTORICAL_PRESERVED_CONTENT_KEYS = (
+    "participants",
     "next_action",
     "next_follow_time_text",
     "next_step_summary",
@@ -35,8 +35,7 @@ _HISTORICAL_PRESERVED_CONTENT_KEYS = (
 
 
 def target_markdown_format_version(activity_kind: str | None = None) -> int:
-    if activity_kind and get_activity_kind_meta(activity_kind)["category"] == "MEETING":
-        return MEETING_MARKDOWN_FORMAT_VERSION
+    del activity_kind
     return ACTIVITY_MARKDOWN_FORMAT_VERSION
 
 
@@ -85,29 +84,15 @@ def _json_dumps(value: JSONValue) -> str | None:
         return None
     return json.dumps(value, ensure_ascii=False)
 def _default_content_json(activity_kind: str, source_content: str, next_action: str | None = None) -> JSONObject:
-    meta = get_activity_kind_meta(activity_kind)
-    if meta["category"] == "MEETING":
-        return {
-            "meeting_subject": "",
-            "meeting_background": "",
-            "communication_context": "",
-            "participants": {"internal": [], "customer": []},
-            "key_minutes": [source_content],
-            "qa_items": [],
-            "requirements": [],
-            "concerns_or_objections": [],
-            "risks": [],
-            "decisions_or_commitments": [],
-            "action_items": [],
-            "next_step_summary": next_action or "",
-        }
+    del activity_kind
     return {
         "content": source_content,
-        "customer_feedback": "",
-        "current_progress": "",
+        "participants": {"internal": [], "customer": []},
+        "action_items": [],
         "risks": [],
         "next_action": next_action or "",
         "next_follow_time_text": "",
+        "next_action_absence_reason": "",
     }
 
 
@@ -563,16 +548,11 @@ class CustomerActivityCRUD:
         if not resolved_summary:
             raise ValueError("历史活动 Markdown 升级失败：模型未返回有效 summary")
 
-        meta = get_activity_kind_meta(activity.activity_kind)
         if not isinstance(content_json, dict):
             raise ValueError("历史活动 Markdown 升级失败：模型未返回有效 content_json")
-        if meta["category"] == "MEETING":
-            if not self._is_meaningful_content_value(content_json):
-                raise ValueError("历史活动 Markdown 升级失败：模型未返回有效会议结构化字段")
-        else:
-            incoming_body = str(content_json.get("content") or "").strip()
-            if not incoming_body:
-                raise ValueError("历史活动 Markdown 升级失败：模型未返回有效 content_json.content")
+        incoming_body = str(content_json.get("content") or "").strip()
+        if not incoming_body:
+            raise ValueError("历史活动 Markdown 升级失败：模型未返回有效 content_json.content")
 
         activity = self._lock_current_activity(db, activity)
         existing_content: JSONObject = {}
@@ -666,19 +646,27 @@ class CustomerActivityCRUD:
             db.flush()
         return db_obj
 
-    def build_title(self, activity_kind: str, content_json: JSONObject) -> str:
+    def build_title(
+        self,
+        activity_kind: str,
+        content_json: JSONObject,
+        *,
+        meeting_subject: str | None = None,
+    ) -> str:
         meta = get_activity_kind_meta(activity_kind)
         if meta["category"] == "MEETING":
-            subject = str(content_json.get("meeting_subject") or "").strip()
+            subject = str(meeting_subject or content_json.get("meeting_subject") or "").strip()
             return subject or meta["label"]
         return meta["label"]
 
     def build_summary(self, activity_kind: str, content_json: JSONObject, source_content: str) -> str:
+        content = content_json.get("content") if isinstance(content_json, dict) else None
+        if isinstance(content, str) and content.strip():
+            return content.strip()[:4000]
         meta = get_activity_kind_meta(activity_kind)
         if meta["category"] == "MEETING":
             return build_meeting_markdown_summary(content_json, source_content)
-        content = content_json.get("content") if isinstance(content_json, dict) else None
-        return str(content or source_content or "")[:4000]
+        return str(source_content or "")[:4000]
 
 
 customer_activity_crud = CustomerActivityCRUD()

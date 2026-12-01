@@ -14,7 +14,6 @@ from app.core.database import SessionLocal
 from app.crud.ai_config import ai_config_crud
 from app.crud.customer_activity import (
     ACTIVITY_MARKDOWN_FORMAT_VERSION,
-    MEETING_MARKDOWN_FORMAT_VERSION,
     CustomerActivityCRUD,
     customer_activity_crud,
     has_markdown_format_version,
@@ -30,10 +29,6 @@ from app.services.customer_activity_contracts import (
     CustomerActivitySubmissionSource,
 )
 from app.services.customer_activity_kinds import ACTIVITY_KIND_META, get_activity_kind_meta
-from app.services.customer_activity_meeting_markdown import (
-    build_meeting_markdown_summary,
-    has_structured_meeting_content,
-)
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -74,7 +69,6 @@ class CustomerActivityMarkdownBackfillResult:
     scanned: int = 0
     candidates: int = 0
     upgraded: int = 0
-    deterministic_upgraded: int = 0
     upgraded_version_only: int = 0
     llm_upgraded: int = 0
     skipped_already_upgraded: int = 0
@@ -89,11 +83,9 @@ class CustomerActivityMarkdownBackfillResult:
         return {
             "dry_run": self.dry_run,
             "target_markdown_format_version": ACTIVITY_MARKDOWN_FORMAT_VERSION,
-            "target_meeting_markdown_format_version": MEETING_MARKDOWN_FORMAT_VERSION,
             "scanned": self.scanned,
             "candidates": self.candidates,
             "upgraded": self.upgraded,
-            "deterministic_upgraded": self.deterministic_upgraded,
             "upgraded_version_only": self.upgraded_version_only,
             "llm_upgraded": self.llm_upgraded,
             "skipped_already_upgraded": self.skipped_already_upgraded,
@@ -115,9 +107,9 @@ class CustomerActivityMarkdownBackfillService:
     - Never re-triggers post-commit side effects (follow-up task creation, customer
       intelligence refresh, notifications).
     - Preserves `source_content` and existing `summary` on LLM/DB failure.
-    - Idempotent: stamps `content_json.markdown_format_version` (activity / meeting target versions)
+    - Idempotent: stamps `content_json.markdown_format_version` (unified v4)
       and skips rows already at the target version.
-    - Short plain follow-ups (<=2 sentences, <=120 chars, no Markdown) only get the version stamp.
+    - Short plain activities (<=2 sentences, <=120 chars, no Markdown) only get the version stamp.
     """
 
     def __init__(
@@ -195,13 +187,8 @@ class CustomerActivityMarkdownBackfillService:
             ):
                 counts["skipped_assistant_2"] += 1
                 continue
-            meta = get_activity_kind_meta(row.activity_kind)
-            existing_content = self._parse_content_json(row.content_json)
             has_source = bool((row.source_content or "").strip())
-            can_deterministic_meeting = meta["category"] == "MEETING" and has_structured_meeting_content(
-                existing_content
-            )
-            if not has_source and not can_deterministic_meeting:
+            if not has_source:
                 counts["skipped_empty"] += 1
                 continue
             if not force and has_markdown_format_version(row.content_json, activity_kind=row.activity_kind):
@@ -252,31 +239,9 @@ class CustomerActivityMarkdownBackfillService:
             ):
                 return ("skipped_already_upgraded", None)
 
-            meta = get_activity_kind_meta(activity.activity_kind)
-            existing_content = self._parse_content_json(activity.content_json)
-            if meta["category"] == "MEETING" and has_structured_meeting_content(existing_content):
-                deterministic_summary = build_meeting_markdown_summary(
-                    existing_content,
-                    activity.source_content or "",
-                )
-                if deterministic_summary:
-                    self.activity_crud.apply_historical_markdown_upgrade(
-                        db,
-                        activity,
-                        title=None,
-                        content_json=existing_content,
-                        summary=deterministic_summary,
-                        commit=True,
-                    )
-                    return ("upgraded_deterministic", None)
-
             if not (activity.source_content or "").strip():
                 return ("skipped_empty", None)
-            if (
-                not force
-                and meta["category"] != "MEETING"
-                and is_short_plain_follow_up(activity.source_content, activity.summary)
-            ):
+            if not force and is_short_plain_follow_up(activity.source_content, activity.summary):
                 self.activity_crud.stamp_historical_markdown_version(db, activity, commit=True)
                 return ("upgraded_version_only", None)
             config = ai_config_crud.get_config(db, team_id)
@@ -371,11 +336,7 @@ class CustomerActivityMarkdownBackfillService:
 
         outcomes = await asyncio.gather(*(_run_one(aid, tid) for aid, tid in targets))
         for activity_id, status, error in outcomes:
-            if status == "upgraded_deterministic":
-                result.upgraded += 1
-                result.deterministic_upgraded += 1
-                result.activity_ids.append(activity_id)
-            elif status == "upgraded_version_only":
+            if status == "upgraded_version_only":
                 result.upgraded += 1
                 result.upgraded_version_only += 1
                 result.activity_ids.append(activity_id)

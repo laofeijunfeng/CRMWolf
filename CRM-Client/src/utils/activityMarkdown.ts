@@ -192,64 +192,6 @@ function renderActionItems(rawActions: unknown): string {
   return bullets.map((bullet) => `- ${bullet}`).join('\n')
 }
 
-function countMeetingSections(contentJson: Record<string, unknown>): { sections: number; items: number } {
-  let sections = 0
-  let items = 0
-
-  const minuteCount =
-    cleanStringList(contentJson['key_minutes']).length + (cleanText(contentJson['meeting_background']) !== '' ? 1 : 0)
-  if (minuteCount > 0) {
-    sections += 1
-    items += minuteCount
-  }
-
-  for (const key of ['requirements', 'decisions_or_commitments'] as const) {
-    const count = cleanStringList(contentJson[key]).length
-    if (count > 0) {
-      sections += 1
-      items += count
-    }
-  }
-
-  const qaCount = formatMeetingQaItems(contentJson['qa_items']).length
-  if (qaCount > 0) {
-    sections += 1
-    items += qaCount
-  }
-
-  const riskCount = dedupePreserveOrder([
-    ...cleanStringList(contentJson['risks']),
-    ...cleanStringList(contentJson['concerns_or_objections']),
-  ]).length
-  if (riskCount > 0) {
-    sections += 1
-    items += riskCount
-  }
-
-  const rawActions = contentJson['action_items']
-  const actionCount = Array.isArray(rawActions)
-    ? rawActions.map((item) => formatMeetingActionItem(item)).filter((item) => item !== '').length
-    : 0
-  if (actionCount > 0) {
-    sections += 1
-    items += actionCount
-  }
-
-  return { sections, items }
-}
-
-export function isDegradedMeetingSummary(
-  summary: string | null | undefined,
-  contentJson: Record<string, unknown> | null | undefined,
-): boolean {
-  const cleaned = stripInternalActionIds(summary).trim()
-  if (cleaned === '') return true
-  if (contentJson === null || contentJson === undefined) return false
-  if (cleaned.includes('\n')) return false
-  const { sections, items } = countMeetingSections(contentJson)
-  return sections >= 2 || items >= 2
-}
-
 export function buildMeetingMarkdownFromContentJson(
   contentJson: Record<string, unknown> | null | undefined,
   sourceContent?: string | null,

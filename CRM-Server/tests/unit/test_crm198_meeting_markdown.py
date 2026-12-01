@@ -16,7 +16,6 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import Base
 from app.crud.customer_activity import (
     ACTIVITY_MARKDOWN_FORMAT_VERSION,
-    MEETING_MARKDOWN_FORMAT_VERSION,
     customer_activity_crud,
     has_markdown_format_version,
 )
@@ -40,7 +39,6 @@ from app.services.customer_activity_markdown_backfill_service import (
 from app.services.customer_activity_meeting_markdown import (
     build_meeting_markdown_summary,
     format_meeting_action_item,
-    is_degraded_meeting_summary,
     strip_internal_action_ids,
 )
 
@@ -212,7 +210,6 @@ RICH_SAMPLE_MARKDOWN = (
 def test_build_meeting_markdown_summary_full_sample_golden() -> None:
     full_md = build_meeting_markdown_summary(_sample_meeting_content_json(), "")
     assert full_md == FULL_SAMPLE_MARKDOWN
-    assert not is_degraded_meeting_summary(full_md, _sample_meeting_content_json())
 
 
 def test_build_meeting_markdown_summary_rich_sample_golden() -> None:
@@ -262,23 +259,26 @@ def test_build_meeting_markdown_action_table_escapes_cells_and_strips_ids() -> N
     )
 
 
-def test_validate_meeting_payload_upgrades_degraded_summary_and_strips_act_ids() -> None:
+def test_clean_activity_content_strips_act_ids_and_validates() -> None:
     agent = ActivityStructuringAgent()
-    content_json = _sample_meeting_content_json()
-    raw_payload = {
+    raw_payload: dict[str, Any] = {
         "title": "天融信 POC 方案评审会",
-        "summary": "双方讨论了 POC 方案（act_7920528c3ef90b77）",
+        "summary": "### 会议要点\n- 双方讨论了 POC 方案（act_7920528c3ef90b77）",
         "next_action": "周四前发送压测报告；act_7920528c3ef90b77",
-        "next_follow_time_text": "本周四",
-        "content_json": content_json,
+        "content_json": {
+            "content": "### 会议要点\n- 双方讨论了 POC 方案（act_7920528c3ef90b77）",
+            "participants": {"internal": ["张三"], "customer": ["王总"]},
+            "action_items": [],
+            "risks": [],
+            "next_action": "周四前发送压测报告",
+            "next_follow_time_text": "本周四",
+            "next_action_absence_reason": "",
+        },
     }
-    assert is_degraded_meeting_summary(raw_payload["summary"], content_json)
-
-    agent._validate_meeting_payload(raw_payload, source_content="会议原始纪要")
-    assert "### 会议要点" in raw_payload["summary"]
-    assert "### 行动计划" in raw_payload["summary"]
-    assert "act_" not in raw_payload["summary"]
-
+    agent._clean_activity_content(raw_payload)
+    agent._validate_activity_payload(raw_payload)
+    assert "act_" not in raw_payload["content_json"]["content"]
+    assert "### 会议要点" in raw_payload["content_json"]["content"]
 
 def test_assistant_meeting_confirmation_edit_and_ui_projection() -> None:
     content_json = _sample_meeting_content_json()
@@ -335,9 +335,18 @@ def test_assistant_meeting_confirmation_edit_and_ui_projection() -> None:
 
 
 @pytest.mark.asyncio
-async def test_meeting_backfill_is_deterministic_idempotent_and_needs_no_llm(tmp_path) -> None:
+async def test_meeting_backfill_upgrades_v3_to_v4_idempotently(tmp_path, monkeypatch) -> None:
+    from app.services import customer_activity_markdown_backfill_service as backfill_mod
+
+    monkeypatch.setattr(backfill_mod.ai_config_crud, "get_config", lambda db, team_id: SimpleNamespace(team_id=team_id))
+    monkeypatch.setattr(backfill_mod.ai_config_crud, "get_decrypted_api_key", lambda db, team_id: "sk-test-key")
     session_factory = _make_session_factory(tmp_path)
     now = datetime(2026, 11, 30, 12, 0, 0)
+    long_meeting_source = (
+        "今天与天融信科技的王总、赵工以及我方张三、李四进行了线上 POC 方案评审会议。"
+        "双方重点确认了二期私有化部署架构、安全合规边界和压力测试标准，王总强调需要支持双机热备并提供完整压测报告。"
+        "法务审批周期较长可能影响签约节奏，我方需在本周四前发送压测报告并提前对接法务团队确认条款。"
+    )
     with session_factory() as db:
         customer = Customer(
             team_id=1,
@@ -360,12 +369,12 @@ async def test_meeting_backfill_is_deterministic_idempotent_and_needs_no_llm(tmp
             submission_fingerprint=uuid.uuid4().hex * 2,
             processing_status=CustomerActivityProcessingStatus.COMPLETED.value,
             title="天融信 POC 方案评审会",
-            source_content="会议原始纪要",
+            source_content=long_meeting_source,
             summary="双方讨论了 POC 方案（act_7920528c3ef90b77）",
             content_json=json.dumps(
                 {
                     **_sample_meeting_content_json(),
-                    "markdown_format_version": ACTIVITY_MARKDOWN_FORMAT_VERSION,
+                    "markdown_format_version": 3,
                 },
                 ensure_ascii=False,
             ),
@@ -400,11 +409,26 @@ async def test_meeting_backfill_is_deterministic_idempotent_and_needs_no_llm(tmp
         meeting_id = int(legacy_meeting.id)
         follow_up_id = int(regular_follow_up.id)
 
-    class _FailIfCalledAgent:
-        async def structure(self, *args, **kwargs):  # pragma: no cover - must never run
-            raise AssertionError("Deterministic meeting backfill must not invoke LLM")
+    class _StubMeetingAgent:
+        async def structure(self, *args, **kwargs):
+            md = "### 会议要点\n- 确认二期部署架构\n\n### 行动计划\n- 周四前发送压测报告"
+            return {
+                "title": "天融信 POC 方案评审会",
+                "summary": md,
+                "next_action": "周四前发送压测报告",
+                "content_json": {
+                    "content": md,
+                    "participants": {"internal": ["张三", "李四"], "customer": ["王总", "赵工"]},
+                    "action_items": [{"owner": "李四", "action": "发送压测报告", "due_date": "本周四"}],
+                    "risks": ["法务审批周期长"],
+                    "next_action": "周四前发送压测报告",
+                    "next_follow_time_text": "本周四",
+                    "next_action_absence_reason": "",
+                },
+            }
+
     service = CustomerActivityMarkdownBackfillService(
-        structuring_agent=_FailIfCalledAgent(),
+        structuring_agent=_StubMeetingAgent(),
     )
 
     dry = await service.backfill_activities(
@@ -423,8 +447,7 @@ async def test_meeting_backfill_is_deterministic_idempotent_and_needs_no_llm(tmp
         dry_run=False,
     )
     assert first.upgraded == 1
-    assert first.deterministic_upgraded == 1
-    assert first.llm_upgraded == 0
+    assert first.llm_upgraded == 1
     assert first.failed == 0
 
     with session_factory() as db:
@@ -434,11 +457,11 @@ async def test_meeting_backfill_is_deterministic_idempotent_and_needs_no_llm(tmp
         assert "### 行动计划" in (upgraded.summary or "")
         assert "act_" not in (upgraded.summary or "")
         assert "act_" not in (upgraded.next_action or "")
-        assert upgraded.source_content == "会议原始纪要"
+        assert upgraded.source_content == long_meeting_source
         assert upgraded.effectiveness_score == 85
         assert upgraded.activity_revision == 1
         parsed = json.loads(upgraded.content_json)
-        assert parsed["markdown_format_version"] == MEETING_MARKDOWN_FORMAT_VERSION
+        assert parsed["markdown_format_version"] == ACTIVITY_MARKDOWN_FORMAT_VERSION
         assert has_markdown_format_version(parsed, activity_kind="ONLINE_MEETING")
         assert untouched.summary == "电话沟通报价"
 

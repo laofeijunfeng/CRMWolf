@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMeetingMarkdownFromContentJson,
   formatMeetingActionItem,
-  isDegradedMeetingSummary,
   isSafeActivityLink,
   renderActivityMarkdown,
   stripInternalActionIds,
@@ -94,7 +93,6 @@ describe('activityMarkdown', () => {
       ],
     }
 
-    expect(isDegradedMeetingSummary('讨论了方案', contentJson)).toBe(true)
     const built = buildMeetingMarkdownFromContentJson(contentJson)
     expect(built).toContain('**参会人员**：我方：张三；客户方：王总、赵工')
     expect(built).toContain('### 会议要点')
@@ -102,7 +100,6 @@ describe('activityMarkdown', () => {
     expect(built).not.toContain('### 风险与关注点')
     expect(built).toContain('### 行动计划')
     expect(built).not.toContain('act_')
-    expect(isDegradedMeetingSummary(built, contentJson)).toBe(false)
   })
 
   describe('meeting markdown golden samples (byte-identical with Python builder)', () => {
@@ -200,7 +197,6 @@ describe('activityMarkdown', () => {
     it('builds the full sample exactly', () => {
       const built = buildMeetingMarkdownFromContentJson(sampleContentJson)
       expect(built).toBe(FULL_SAMPLE_MARKDOWN)
-      expect(isDegradedMeetingSummary(built, sampleContentJson)).toBe(false)
     })
 
     it('builds the rich sample exactly (lead, dedupe, requirement table, nested Q/A, callout)', () => {

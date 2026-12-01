@@ -1098,18 +1098,11 @@ class AssistantCoordinator:
         if field_name != "customer":
             kind = task.activity_kind or "FOLLOW_UP"
             canonical_field = {
-                "content": "content" if kind == "FOLLOW_UP" else "key_minutes",
-                "next_action": "next_action" if kind == "FOLLOW_UP" else "next_step_summary",
+                "content": "content",
+                "next_action": "next_action",
                 "next_follow_time": "next_follow_time_text",
-                "meeting_subject": "meeting_subject",
             }.get(field_name)
-            if canonical_field == "key_minutes" and self._structurer is None:
-                minutes = list(draft.content_json.get("key_minutes") or [])
-                if text not in minutes:
-                    minutes.append(text)
-                draft.content_json[canonical_field] = minutes
-                draft.content = DraftField(status="CANDIDATE", value="\n".join(minutes))
-            elif canonical_field is not None and (field_name != "content" or self._structurer is None):
+            if canonical_field is not None and (field_name != "content" or self._structurer is None):
                 draft.content_json[canonical_field] = value or ""
             if explicit_none:
                 draft.content_json["next_action_absence_reason"] = text

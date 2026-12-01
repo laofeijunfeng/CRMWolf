@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.services.customer_activity_ai.schemas import FollowUpContent, MeetingContent  # noqa: TC001
+from app.services.customer_activity_ai.schemas import ActivityContent  # noqa: TC001
 
 ActivityKind = Literal["FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"]
 CanonicalActivityKind = Literal[
@@ -108,37 +108,22 @@ class ModelDraftAction(BaseModel):
     quote_end: int | None = Field(default=None, ge=0, description="服务端自动定位，填 null")
 
 
-class StructuredFollowUp(BaseModel):
-    """Follow-up structuring output mapped into the task draft."""
+class StructuredActivity(BaseModel):
+    """Unified activity structuring output mapped into the task draft."""
 
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(default="", max_length=20000, description="留空，统一填写在 content_json.content 中")
     customer_name: str = Field(default="", max_length=500, description="客户名称文本，仅作查找线索")
+    meeting_subject: str = Field(default="", max_length=500, description="会议或活动主题，普通跟进无明确主题可留空")
+    content: str = Field(default="", max_length=20000, description="留空，统一填写在 content_json.content 中")
+    participants: str = Field(default="", max_length=2000, description="我方与客户方参与人员摘要，无则留空")
     next_action: str = Field(default="", max_length=4000, description="留空，统一填写在 content_json.next_action 中")
     next_follow_time_text: str = Field(
         default="", max_length=200, description="留空，统一填写在 content_json.next_follow_time_text 中"
     )
     temporal_mentions: list[ModelTemporalMention] = Field(default_factory=list)
     actions: list[ModelDraftAction] = Field(default_factory=list)
-    content_json: FollowUpContent | None = None
-
-
-class StructuredMeeting(BaseModel):
-    """Meeting structuring output mapped into the task draft."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    customer_name: str = Field(default="", max_length=500, description="客户名称文本，仅作查找线索")
-    meeting_subject: str = Field(default="", max_length=500)
-    content: str = Field(default="", max_length=20000, description="按发言人整理的关键讨论")
-    participants: str = Field(default="", max_length=2000, description="我方与客户方参会角色")
-    next_action: str = Field(default="", max_length=4000, description="首要行动项，含负责人与时间")
-    next_follow_time_text: str = Field(default="", max_length=200)
-    temporal_mentions: list[ModelTemporalMention] = Field(default_factory=list)
-    actions: list[ModelDraftAction] = Field(default_factory=list)
-    content_json: MeetingContent | None = None
-
+    content_json: ActivityContent | None = None
 
 class StructureDraftResult(BaseModel):
     """Normalized structuring result consumed by the coordinator."""

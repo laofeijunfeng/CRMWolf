@@ -35,7 +35,7 @@ from app.services.assistant.llm import AssistantLLMError
 from app.services.assistant.quality_gate import QualityGateOutcome
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT, structure_in_segments
 from app.services.assistant.task_state import TaskUpdate, apply_task_update
-from app.services.customer_activity_ai.schemas import FollowUpContent, MeetingContent
+from app.services.customer_activity_ai.schemas import ActivityContent, normalize_legacy_activity_content
 
 _S_CLASSIFY = mk_stage("classify")
 
@@ -77,22 +77,23 @@ def _merge_text(previous: str, incoming: str) -> str:
 def _merge_canonical(
     kind: str, previous: dict[str, object], incoming: dict[str, object], *, correction_text: str = ""
 ) -> dict[str, object]:
-    schema = FollowUpContent if kind == "FOLLOW_UP" else MeetingContent
-    base_previous = {"content": "", **previous} if kind == "FOLLOW_UP" and "content" not in previous else previous
-    old = schema.model_validate(base_previous).model_dump(mode="json")
-    new = schema.model_validate(incoming).model_dump(mode="json")
+    del kind
+    old = ActivityContent.model_validate(normalize_legacy_activity_content(previous)).model_dump(mode="json")
+    new = ActivityContent.model_validate(normalize_legacy_activity_content(incoming)).model_dump(mode="json")
     merged = dict(old)
     for name in (
+        "markdown_format_version",
         "action_evidence",
         "source_records",
         "temporal_evidence",
+        "activity_edit_summary",
+        "activity_edit_times",
         "customer_commitments",
         "sales_follow_up_text",
         "temporal_notices",
     ):
         if name in previous:
             merged[name] = previous[name]
-    # Each pass organizes the whole source, so its facts replace the previous
     # pass; an empty value keeps what an earlier pass found.
     for name, value in new.items():
         if isinstance(value, str):
@@ -164,19 +165,11 @@ def apply_structured_draft(
     kind = task.activity_kind or getattr(structured, "kind_confirmed", "FOLLOW_UP")
     payload = getattr(structured, "content_json", None)
     if payload is None:
-        payload = (
-            {
-                "content": getattr(structured, "content", ""),
-                "next_action": getattr(structured, "next_action", ""),
-                "next_follow_time_text": getattr(structured, "next_follow_time_text", ""),
-            }
-            if kind == "FOLLOW_UP"
-            else {
-                "meeting_subject": getattr(structured, "meeting_subject", ""),
-                "key_minutes": [getattr(structured, "content", "")] if getattr(structured, "content", "") else [],
-                "next_step_summary": getattr(structured, "next_action", ""),
-            }
-        )
+        payload = {
+            "content": getattr(structured, "content", ""),
+            "next_action": getattr(structured, "next_action", ""),
+            "next_follow_time_text": getattr(structured, "next_follow_time_text", ""),
+        }
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump(mode="json")
     draft.content_json = _merge_canonical(kind, draft.content_json, payload, correction_text=correction_text)
@@ -184,10 +177,9 @@ def apply_structured_draft(
         # User-edited contacts outrank a re-organized pass, like accepted scalar slots.
         draft.content_json["participants"] = original.content_json["participants"]
     for slot_name, canonical_name in (
-        ("content", "content" if kind == "FOLLOW_UP" else "key_minutes"),
-        ("next_action", "next_action" if kind == "FOLLOW_UP" else "next_step_summary"),
+        ("content", "content"),
+        ("next_action", "next_action"),
         ("next_follow_time", "next_follow_time_text"),
-        ("meeting_subject", "meeting_subject"),
     ):
         slot = getattr(draft, slot_name)
         if slot.status not in {"ACCEPTED", "EXPLICITLY_NONE"} or canonical_name not in draft.content_json:
@@ -198,16 +190,12 @@ def apply_structured_draft(
                 draft.content_json["next_action_absence_reason"] = slot.value
         else:
             text = slot.value or ""
-        draft.content_json[canonical_name] = (
-            [text] if text and canonical_name == "key_minutes" else ([] if canonical_name == "key_minutes" else text)
-        )
+        draft.content_json[canonical_name] = text
     if draft.next_action.status == "EXPLICITLY_NONE":
-        draft.content_json["next_action" if kind == "FOLLOW_UP" else "next_step_summary"] = ""
-        if kind != "FOLLOW_UP":
-            draft.content_json["action_items"] = []
+        draft.content_json["next_action"] = ""
+        draft.content_json["action_items"] = []
         draft.content_json["next_follow_time_text"] = ""
         draft.next_follow_time = DraftField(status="MISSING")
-
     def _patch(name: str, value: str, *, accumulate: bool = False) -> None:
         text = value.strip()
         if not text:
@@ -219,14 +207,14 @@ def apply_structured_draft(
         setattr(draft, name, DraftField(status="CANDIDATE", value=merged))
 
     canonical = draft.content_json
-    _patch("content", str(canonical.get("content") or "\n".join(canonical.get("key_minutes", []))), accumulate=False)
+    _patch("content", str(canonical.get("content") or ""), accumulate=False)
     _patch("next_action", str(canonical.get("next_action") or getattr(structured, "next_action", "")))
     if draft.next_action.status != "EXPLICITLY_NONE":
         _patch(
             "next_follow_time",
             str(canonical.get("next_follow_time_text") or getattr(structured, "next_follow_time_text", "")),
         )
-    _patch("meeting_subject", str(canonical.get("meeting_subject") or getattr(structured, "meeting_subject", "")))
+    _patch("meeting_subject", str(getattr(structured, "meeting_subject", "")))
     _patch("participants", str(getattr(structured, "participants", "")))
     _patch("customer", str(getattr(structured, "customer_name", "")))
     mentions = list(getattr(structured, "temporal_mentions", []) or [])
@@ -244,9 +232,7 @@ def apply_structured_draft(
         # Answering a date wait cannot change customer binding or the next action.
         draft.customer = original.customer
         draft.next_action = original.next_action
-        draft.content_json["next_action" if kind == "FOLLOW_UP" else "next_step_summary"] = (
-            original.next_action.value or ""
-        )
+        draft.content_json["next_action"] = original.next_action.value or ""
         apply_temporal_answer(
             draft,
             target_id=temporal_answer_id,

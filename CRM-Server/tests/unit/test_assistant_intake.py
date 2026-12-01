@@ -307,8 +307,6 @@ async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(
     assert second.texts == [f"{initial}\n{supplement}"]
     assert draft.content_json["content"] == "预算待批；集成延期"
     assert draft.content_json["risks"] == ["预算延迟", "集成延期"]
-    assert draft.content_json["customer_feedback"] == "需要法务确认"
-    assert draft.content_json["current_progress"] == "POC验收"
     assert draft.content_json["next_action"] == "回访"
     assert draft.content_json["next_follow_time_text"] == "周五"
     assert gate.calls[-1]["user_text"] == f"{initial}\n{supplement}"
@@ -329,7 +327,6 @@ async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(
     assert third.texts == [f"{initial}\n{supplement}\n{again}"]
     assert draft.content_json["content"] == "预算待批；集成延期；客户想先看演示"
     assert draft.content_json["risks"] == ["预算延迟", "集成延期"]
-    assert draft.content_json["customer_feedback"] == "需要法务确认"
     assert draft.content_json["next_follow_time_text"] == "周五"
     assert gate.calls[-1]["user_text"] == f"{initial}\n{supplement}\n{again}"
 
@@ -375,7 +372,7 @@ async def test_meeting_keeps_two_actions_with_owner_due_date_and_stable_ids(db_s
     updated, _, _, _ = await intake_step(db_session, updated, "补充交付要求", second)
     after = TaskDraft.model_validate(updated.draft_json).content_json["action_items"]
     assert len(after) == 2 and [item["item_id"] for item in after] == [item["item_id"] for item in before]
-    assert "补充交付要求" in TaskDraft.model_validate(updated.draft_json).content_json["key_minutes"]
+    assert "补充交付要求" in TaskDraft.model_validate(updated.draft_json).content_json["content"]
 
 
 async def test_quality_gate_timeout_fails_closed_without_field_gap(db_session):
@@ -554,11 +551,11 @@ async def test_explicit_none_reason_survives_restructuring_as_separate_field(db_
 
 
 async def test_meeting_action_item_ids_survive_schema_roundtrip(db_session):
-    from app.services.customer_activity_ai.schemas import MeetingContent
+    from app.services.customer_activity_ai.schemas import ActivityContent
 
-    content = MeetingContent.model_validate(
+    content = ActivityContent.model_validate(
         {
-            "meeting_subject": "评审",
+            "content": "评审",
             "action_items": [
                 {"owner": "李经理", "action": "发方案", "due_date": "周三", "item_id": "act_stable_1"},
                 {"owner": "王总", "action": "审预算", "due_date": "周五"},
@@ -696,7 +693,7 @@ async def test_meeting_explicit_none_removes_actions_and_dates_after_restructuri
     draft = TaskDraft.model_validate(updated.draft_json)
     assert not failed and waiting is None
     assert draft.content_json["action_items"] == []
-    assert draft.content_json["next_step_summary"] == ""
+    assert draft.content_json["next_action"] == ""
     assert draft.content_json["next_action_absence_reason"] == reason
     assert draft.next_follow_time.value is None
     assert draft.source_segments == ["我下周三发方案", reason]

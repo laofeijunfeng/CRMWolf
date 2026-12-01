@@ -230,7 +230,6 @@ import { confirmDialog } from '@/utils/confirmDialog'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import {
   buildMeetingMarkdownFromContentJson,
-  isDegradedMeetingSummary,
   stripInternalActionIds
 } from '@/utils/activityMarkdown'
 
@@ -483,7 +482,14 @@ const getStructuredPrimaryContent = (followUp: FollowUp): string => {
   const content = followUp.content_json
   if (content === undefined || content === null) return ''
 
+  const primaryContent = getText(content['content'])
+  if (primaryContent !== '') return primaryContent
+
   if (followUp.activity_category === 'MEETING') {
+    if (props.renderMarkdown) {
+      const fallback = buildMeetingMarkdownFromContentJson(content, followUp.source_content)
+      if (fallback !== '') return fallback
+    }
     const subject = getText(content['meeting_subject'])
     const minutes = asStringList(content['key_minutes'])
     const firstMinute = minutes[0] ?? ''
@@ -491,9 +497,6 @@ const getStructuredPrimaryContent = (followUp: FollowUp): string => {
     if (firstMinute !== '') return firstMinute
     return subject
   }
-
-  const primaryContent = getText(content['content'])
-  if (primaryContent !== '') return primaryContent
 
   return uniqueTextParts([
     getText(content['customer_feedback']),
@@ -503,21 +506,11 @@ const getStructuredPrimaryContent = (followUp: FollowUp): string => {
 }
 
 const getPrimaryContent = (followUp: FollowUp): string => {
-  if (props.renderMarkdown && followUp.activity_category === 'MEETING') {
-    const summary = stripInternalActionIds(getText(followUp.summary))
-    if (summary !== '' && !isDegradedMeetingSummary(summary, followUp.content_json)) {
-      return summary
-    }
-    const fallback = buildMeetingMarkdownFromContentJson(followUp.content_json, followUp.source_content)
-    if (fallback !== '') return fallback
-    if (summary !== '') return summary
-  }
+  const summary = stripInternalActionIds(getText(followUp.summary))
+  if (summary !== '') return summary
 
   const structuredContent = stripInternalActionIds(getStructuredPrimaryContent(followUp))
   if (structuredContent !== '') return structuredContent
-
-  const summary = stripInternalActionIds(getText(followUp.summary))
-  if (summary !== '') return summary
 
   const sourceContent = stripInternalActionIds(getText(followUp.source_content))
   if (sourceContent !== '') return sourceContent

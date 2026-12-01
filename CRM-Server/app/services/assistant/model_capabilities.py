@@ -17,8 +17,8 @@ from app.schemas.ai_config import AssistantCapabilityResponse, AssistantVerifica
 from app.schemas.assistant_conversation import ConversationDecision
 from app.services.assistant.conversation_router import ROOT_SYSTEM_PROMPT
 from app.services.assistant.failure_contract import AssistantFailureCode, root_failure_presentation
-from app.services.assistant.llm import STRUCTURE_MEETING_PROMPT, _require_complete_content
-from app.services.assistant.llm_contracts import StructuredMeeting
+from app.services.assistant.llm import STRUCTURE_ACTIVITY_PROMPT, _require_complete_content
+from app.services.assistant.llm_contracts import StructuredActivity
 from app.services.assistant.model_transport import AssistantLLMError, AssistantModelTransport
 from app.services.assistant.quality_gate import AssistantQualityResponse, quality_system_prompt
 from app.services.assistant.temporal_evidence import validate_temporal_quotes
@@ -166,15 +166,15 @@ class AssistantModelCapabilities:
 
     async def _verify_meeting(
         self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float,
-    ) -> StructuredMeeting:
+    ) -> StructuredActivity:
         result = await self.transport.ainvoke_structured(
             api_host=snapshot.api_host, api_key=snapshot.api_key, model=snapshot.model,
-            temperature=0.0, system_prompt=STRUCTURE_MEETING_PROMPT, user_prompt=CAPABILITY_SAMPLE,
-            response_model=StructuredMeeting, error_prefix="销售助手会议流式验证",
+            temperature=0.0, system_prompt=STRUCTURE_ACTIVITY_PROMPT, user_prompt=CAPABILITY_SAMPLE,
+            response_model=StructuredActivity, error_prefix="销售助手会议流式验证",
             timeout_seconds=min(120, max(0.001, deadline - monotonic())),
             stream=True, retry_timeouts=False, output_mode=mode,
         )
-        result = StructuredMeeting.model_validate(result)
+        result = StructuredActivity.model_validate(result)
         try:
             _require_complete_content(result.content_json)
             validate_temporal_quotes(CAPABILITY_SAMPLE, result.temporal_mentions)
@@ -185,12 +185,13 @@ class AssistantModelCapabilities:
             item.raw_text == "下下周三" and item.week_offset == 2 and item.weekday == 3
             for item in result.temporal_mentions
         )
-        if not {"11月", "下下周三"}.issubset(mentions) or not has_structured_weekday or not result.content.strip():
+        body = (result.content_json.content if result.content_json else result.content).strip()
+        if not {"11月", "下下周三"}.issubset(mentions) or not has_structured_weekday or not body:
             raise AssistantLLMError("会议缺少样例时间证据或正文", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
         return result
 
     async def _verify_quality(
-        self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float, meeting: StructuredMeeting,
+        self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float, meeting: StructuredActivity,
     ) -> None:
         if meeting.content_json is None:
             raise AssistantLLMError("会议缺少完整正文", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
@@ -199,7 +200,8 @@ class AssistantModelCapabilities:
             temperature=0.0, system_prompt=quality_system_prompt("ONLINE_MEETING"),
             user_prompt=json.dumps({
                 "activity_kind": "ONLINE_MEETING", "source_content": CAPABILITY_SAMPLE,
-                "content_json": meeting.content_json.model_dump(mode="json"), "next_action": meeting.next_action,
+                "content_json": meeting.content_json.model_dump(mode="json"),
+                "next_action": meeting.content_json.next_action or meeting.next_action,
             }, ensure_ascii=False),
             response_model=AssistantQualityResponse, error_prefix="销售助手质量流式验证",
             timeout_seconds=min(120, max(0.001, deadline - monotonic())),

@@ -225,69 +225,6 @@ def has_structured_meeting_content(content_json: Mapping[str, object] | None) ->
     return False
 
 
-def _count_meeting_sections(content_json: Mapping[str, object]) -> tuple[int, int]:
-    """Return (non_empty_section_count, total_fact_items)."""
-
-    section_count = 0
-    item_count = 0
-
-    minute_items = len(_clean_str_list(content_json.get("key_minutes"))) + (
-        1 if _clean_str(content_json.get("meeting_background")) else 0
-    )
-    if minute_items:
-        section_count += 1
-        item_count += minute_items
-
-    for key in ("requirements", "decisions_or_commitments"):
-        count = len(_clean_str_list(content_json.get(key)))
-        if count:
-            section_count += 1
-            item_count += count
-
-    qa_count = len(_format_qa_items(content_json.get("qa_items")))
-    if qa_count:
-        section_count += 1
-        item_count += qa_count
-
-    risk_count = len(
-        _dedupe_preserve_order(
-            _clean_str_list(content_json.get("risks"))
-            + _clean_str_list(content_json.get("concerns_or_objections"))
-        )
-    )
-    if risk_count:
-        section_count += 1
-        item_count += risk_count
-
-    raw_actions = content_json.get("action_items")
-    action_count = (
-        len([fmt for fmt in (format_meeting_action_item(i) for i in raw_actions) if fmt])
-        if isinstance(raw_actions, list)
-        else 0
-    )
-    if action_count:
-        section_count += 1
-        item_count += action_count
-
-    return section_count, item_count
-
-
-def is_degraded_meeting_summary(
-    summary: str | None,
-    content_json: Mapping[str, object] | None,
-) -> bool:
-    """Detect whether a meeting summary degraded to empty or single-line text despite rich structured facts."""
-
-    cleaned = strip_internal_action_ids(summary).strip()
-    if not cleaned:
-        return True
-    if not isinstance(content_json, Mapping):
-        return False
-    if "\n" in cleaned:
-        return False
-    section_count, item_count = _count_meeting_sections(content_json)
-    return section_count >= 2 or item_count >= 2
-
 
 def build_meeting_markdown_summary(
     content_json: Mapping[str, object] | None,

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.services.assistant.contracts import DraftField, TaskDraft
-from app.services.assistant.llm_contracts import StructuredFollowUp
+from app.services.assistant.llm_contracts import StructuredActivity
 from app.services.assistant.temporal_evidence import (
     TemporalContractError,
     attach_model_evidence,
@@ -68,7 +68,7 @@ def attach(text, mentions=None, actions=None, anchor=ANCHOR):
 
 def test_exact_real_model_response_keeps_all_quotes_and_background_without_false_failure():
     text = REAL["source"]
-    response = StructuredFollowUp.model_validate_json(REAL["response"])
+    response = StructuredActivity.model_validate_json(REAL["response"])
     assert len(response.temporal_mentions) == 5
     assert all(text[m.quote_start : m.quote_end] == m.raw_text for m in response.temporal_mentions)
     validate_temporal_quotes(text, response.temporal_mentions)

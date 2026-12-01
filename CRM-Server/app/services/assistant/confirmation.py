@@ -153,7 +153,7 @@ def build_activity_confirmation(
 ) -> tuple[dict[str, object], TaskWaiting]:
     """Build the frozen command and its signed card without touching the task row."""
 
-    from app.crud.customer_activity import customer_activity_crud
+    from app.crud.customer_activity import customer_activity_crud, stamp_markdown_format_version
     from app.services.assistant.activity_channel import CANONICAL_KINDS, MEETING_KINDS
     from app.services.assistant.activity_edit import edited_activity_summary
     from app.services.assistant.noise import ignored_noise_summary
@@ -173,23 +173,34 @@ def build_activity_confirmation(
         kind = None
     source_content = "\n".join(draft.source_segments)
     raw_next_action = None if draft.next_action.status == "EXPLICITLY_NONE" else draft.next_action.value
-    next_action = strip_internal_action_ids(raw_next_action) or None if isinstance(raw_next_action, str) else raw_next_action
+    next_action = (
+        strip_internal_action_ids(raw_next_action) or None
+        if isinstance(raw_next_action, str)
+        else raw_next_action
+    )
     next_follow_time_text = (draft.next_follow_time.value or "").strip()
+    stamped_content_json = stamp_markdown_format_version(draft.content_json, activity_kind=kind or task.activity_kind)
     command: dict[str, object] = {
         "team_id": task.team_id,
         "user_id": task.user_id,
         "customer_public_id": customer.public_id,
         "customer_name": customer.account_name,
         "activity_kind": kind,
-        "content_json": draft.content_json,
+        "content_json": stamped_content_json,
         "source_segments": draft.source_segments,
         "source_content": source_content,
-        "title": customer_activity_crud.build_title(kind, draft.content_json) if kind is not None else None,
+        "title": customer_activity_crud.build_title(
+            kind,
+            stamped_content_json,
+            meeting_subject=draft.meeting_subject.value,
+        )
+        if kind is not None
+        else None,
         "summary": strip_internal_action_ids(
-            edited_activity_summary(draft.content_json)
+            edited_activity_summary(stamped_content_json)
             or customer_activity_crud.build_summary(
                 kind or (task.activity_kind if task.activity_kind in MEETING_KINDS else "OTHER_FOLLOW_UP"),
-                draft.content_json,
+                stamped_content_json,
                 source_content,
             )
         )[:4000],

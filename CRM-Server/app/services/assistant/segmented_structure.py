@@ -21,7 +21,11 @@ from app.services.assistant.failure_contract import (
 from app.services.assistant.llm_contracts import StructureDraftResult
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.task_state import TaskUpdate, apply_task_update
-from app.services.customer_activity_ai.schemas import FollowUpContent, MeetingContent, MeetingParticipants
+from app.services.customer_activity_ai.schemas import (
+    ActivityContent,
+    ActivityParticipants,
+    normalize_legacy_activity_content,
+)
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -82,77 +86,49 @@ def _last(values: Iterable[str]) -> str:
     return _first(reversed(list(values)))
 
 
-def _meeting(part: StructureDraftResult) -> MeetingContent:
+def _activity(part: StructureDraftResult) -> ActivityContent:
     if part.content_json is not None:
-        return MeetingContent.model_validate(part.content_json)
-    return MeetingContent(
-        meeting_subject=part.meeting_subject,
-        key_minutes=[part.content] if part.content else [],
-        next_step_summary=part.next_action,
-    )
-
-
-def _follow_up(part: StructureDraftResult) -> FollowUpContent:
-    if part.content_json is not None:
-        return FollowUpContent.model_validate(part.content_json)
-    return FollowUpContent.model_validate(
-        {"content": part.content, "next_action": part.next_action, "next_follow_time_text": part.next_follow_time_text}
+        return ActivityContent.model_validate(normalize_legacy_activity_content(part.content_json))
+    return ActivityContent(
+        content=part.content,
+        participants=ActivityParticipants(),
+        action_items=[],
+        risks=[],
+        next_action=part.next_action,
+        next_follow_time_text=part.next_follow_time_text,
+        next_action_absence_reason="",
     )
 
 
 def merge_structured(kind: str, parts: list[tuple[int, StructureDraftResult]]) -> StructureDraftResult:
     """Deterministic merge: facts accumulate in order, the last next step wins, quotes move to full-text offsets."""
 
+    del kind
     results = [part for _, part in parts]
-    if kind == "FOLLOW_UP":
-        follow_ups = [_follow_up(part) for part in results]
-        next_action = _last(item.next_action for item in follow_ups)
-        follow_up = FollowUpContent(
-            content="\n".join(item.content for item in follow_ups if item.content.strip()),
-            customer_feedback="\n".join(
-                item.customer_feedback for item in follow_ups if item.customer_feedback.strip()
-            ),
-            current_progress="\n".join(item.current_progress for item in follow_ups if item.current_progress.strip()),
-            risks=_union(item.risks for item in follow_ups),
-            next_action=next_action,
-            next_action_absence_reason="" if next_action else _last(
-                item.next_action_absence_reason for item in follow_ups
-            ),
-            next_follow_time_text=_last(item.next_follow_time_text for item in follow_ups),
-        )
-        content = follow_up.content
-        content_json = follow_up.model_dump(mode="json")
-    else:
-        meetings = [_meeting(part) for part in results]
-        next_step = _last(item.next_step_summary for item in meetings)
-        meeting = MeetingContent(
-            meeting_subject=_first(item.meeting_subject for item in meetings),
-            meeting_background=_first(item.meeting_background for item in meetings),
-            communication_context=_first(item.communication_context for item in meetings),
-            participants=MeetingParticipants(
-                internal=_union(item.participants.internal for item in meetings),
-                customer=_union(item.participants.customer for item in meetings),
-            ),
-            key_minutes=_union(item.key_minutes for item in meetings),
-            qa_items=_union(item.qa_items for item in meetings),
-            requirements=_union(item.requirements for item in meetings),
-            concerns_or_objections=_union(item.concerns_or_objections for item in meetings),
-            risks=_union(item.risks for item in meetings),
-            decisions_or_commitments=_union(item.decisions_or_commitments for item in meetings),
-            action_items=_union(item.action_items for item in meetings),
-            next_step_summary=next_step,
-            next_action_absence_reason="" if next_step else _last(
-                item.next_action_absence_reason for item in meetings
-            ),
-        )
-        content = "\n".join(meeting.key_minutes)
-        content_json = meeting.model_dump(mode="json")
+    activities = [_activity(part) for part in results]
+    next_action = _last(item.next_action for item in activities)
+    activity = ActivityContent(
+        content="\n".join(item.content for item in activities if item.content.strip()),
+        participants=ActivityParticipants(
+            internal=_union(item.participants.internal for item in activities),
+            customer=_union(item.participants.customer for item in activities),
+        ),
+        action_items=_union(item.action_items for item in activities),
+        risks=_union(item.risks for item in activities),
+        next_action=next_action,
+        next_follow_time_text=_last(item.next_follow_time_text for item in activities),
+        next_action_absence_reason="" if next_action else _last(
+            item.next_action_absence_reason for item in activities
+        ),
+    )
+    content = activity.content
+    content_json = activity.model_dump(mode="json")
     return StructureDraftResult(
         kind_confirmed=results[0].kind_confirmed,
         content=content,
         customer_name=_first(part.customer_name for part in results),
-        next_action=_last(part.next_action for part in results),
-        next_follow_time_text=_last(part.next_follow_time_text for part in results),
+        next_action=activity.next_action or _last(part.next_action for part in results),
+        next_follow_time_text=activity.next_follow_time_text or _last(part.next_follow_time_text for part in results),
         meeting_subject=_first(part.meeting_subject for part in results),
         participants="\u3001".join(_union([part.participants] for part in results if part.participants.strip())),
         content_json=content_json,

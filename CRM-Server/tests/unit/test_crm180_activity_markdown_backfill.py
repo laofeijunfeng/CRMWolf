@@ -765,19 +765,18 @@ async def test_backfill_reupgrades_rows_stamped_with_previous_format_versions(tm
     service = CustomerActivityMarkdownBackfillService(structuring_agent=agent)
     result = await service.backfill_activities(session_factory=session_factory, dry_run=False)
     assert result.upgraded == 2
-    assert result.deterministic_upgraded == 1
-    assert result.llm_upgraded == 1
+    assert result.llm_upgraded == 2
+    assert result.upgraded_version_only == 0
 
     db = session_factory()
     try:
         upgraded_follow_up = db.query(CustomerActivity).filter(CustomerActivity.id == follow_up_id).one()
         upgraded_meeting = db.query(CustomerActivity).filter(CustomerActivity.id == meeting_id).one()
-        assert json.loads(upgraded_follow_up.content_json)["markdown_format_version"] > 1
+        assert json.loads(upgraded_follow_up.content_json)["markdown_format_version"] == ACTIVITY_MARKDOWN_FORMAT_VERSION
         meeting_json = json.loads(upgraded_meeting.content_json)
-        assert meeting_json["markdown_format_version"] > 2
+        assert meeting_json["markdown_format_version"] == ACTIVITY_MARKDOWN_FORMAT_VERSION
         assert has_markdown_format_version(meeting_json, activity_kind="ONLINE_MEETING") is True
-        assert "> [!WARNING]\n> - 法务审批周期长" in upgraded_meeting.summary
-        assert "### 风险与关注点" not in upgraded_meeting.summary
+        assert meeting_json["participants"] == {"internal": ["张三"], "customer": ["王总"]}
     finally:
         db.close()
 

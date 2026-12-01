@@ -187,12 +187,14 @@ def editable_activity_fields(draft: TaskDraft) -> dict[str, JsonValue]:
 
     summary = edited_activity_summary(draft.content_json)
     if summary is None:
-        if _meeting(draft):
+        head = draft.content_json.get("content")
+        if isinstance(head, str) and head.strip():
+            summary = head.strip()[:4000]
+        elif _meeting(draft):
             source_fallback = "\n".join(draft.source_segments) or (draft.content.value or "")
             summary = build_meeting_markdown_summary(draft.content_json, source_fallback) or draft.content.value
         else:
-            head = draft.content_json.get("content")
-            summary = head[:4000] if isinstance(head, str) and head else draft.content.value
+            summary = draft.content.value
     if isinstance(summary, str):
         summary = strip_internal_action_ids(summary) or None
     channel = draft.channel_kind
@@ -323,24 +325,26 @@ def apply_activity_edits(
                 candidate.channel_source_text = f"你修改为：{kind_label(text)}"
                 candidate.channel_options = list(editable_activity_channel_options(draft))
             elif field == "summary":
+                from app.services.customer_activity_ai.schemas import normalize_legacy_activity_content
                 from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
                 cleaned_summary = strip_internal_action_ids(text)
                 if not cleaned_summary:
                     raise ActivityEditValidationError(field, "此项不能为空。")
                 candidate = candidate if candidate is not None else draft.model_copy(deep=True)
+                candidate.content_json = normalize_legacy_activity_content(candidate.content_json)
                 candidate.content = _accepted(cleaned_summary)
                 candidate.content_json["activity_edit_summary"] = cleaned_summary
-                if not _meeting(draft):
-                    candidate.content_json["content"] = cleaned_summary
+                candidate.content_json["content"] = cleaned_summary
             else:
+                from app.services.customer_activity_ai.schemas import normalize_legacy_activity_content
                 from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
                 cleaned_next_action = strip_internal_action_ids(text) or None if isinstance(text, str) else text
                 candidate = candidate if candidate is not None else draft.model_copy(deep=True)
+                candidate.content_json = normalize_legacy_activity_content(candidate.content_json)
                 candidate.next_action = _accepted(cleaned_next_action)
-                key = "next_step_summary" if _meeting(draft) else "next_action"
-                candidate.content_json[key] = cleaned_next_action or ""
+                candidate.content_json["next_action"] = cleaned_next_action or ""
                 if cleaned_next_action and "next_action_absence_reason" in candidate.content_json:
                     candidate.content_json["next_action_absence_reason"] = ""
     return (candidate, True) if candidate is not None else (draft, False)

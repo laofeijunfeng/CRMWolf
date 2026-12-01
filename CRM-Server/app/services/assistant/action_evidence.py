@@ -259,21 +259,25 @@ def _withdrawn_after(evidence: ActionEvidence, records: list[SourceSegment]) -> 
 
 def reconcile_action_evidence(draft: TaskDraft, kind: str) -> None:
     """Eligibility belongs to current canonical actions, never historical quotes alone."""
+    del kind
     history = [ActionEvidence.model_validate(item) for item in draft.content_json.get("action_evidence", [])]
     if draft.next_action.status == "EXPLICITLY_NONE":
         for item in history:
             if item.state == "ACTIVE":
                 item.state, item.resolution_status, item.due_at = "EXPLICITLY_NONE", "EXPLICITLY_NONE", None
-        if kind != "FOLLOW_UP":
-            draft.content_json["action_items"] = []
+        draft.content_json["action_items"] = []
     else:
-        if kind == "FOLLOW_UP":
-            draft.content_json["next_action"] = draft.next_action.value or ""
-            draft.content_json["next_follow_time_text"] = draft.next_follow_time.value or ""
+        draft.content_json["next_action"] = draft.next_action.value or ""
+        draft.content_json["next_follow_time_text"] = draft.next_follow_time.value or ""
+        raw_items = draft.content_json.get("action_items")
+        actions = (
+            [item for item in raw_items if isinstance(item, dict)]
+            if isinstance(raw_items, list) and raw_items
+            else []
+        )
+        if not actions:
             action = _follow_up_action(draft.content_json, draft.source_records)
             actions = [action] if action else []
-        else:
-            actions = draft.content_json.get("action_items", [])
         active_ids = {action.get("item_id") for action in actions if isinstance(action, dict)}
         for item in history:
             if item.state == "ACTIVE" and item.action_id not in active_ids:
@@ -332,11 +336,15 @@ def validate_action_evidence(
         if content.get("next_action_absence_reason"):
             return None
         records = [SourceSegment.model_validate(record) for record in content.get("source_records", [])]
-        if "next_action" in content:
+        raw_items = content.get("action_items")
+        actions = (
+            [item for item in raw_items if isinstance(item, dict)]
+            if isinstance(raw_items, list) and raw_items
+            else []
+        )
+        if not actions:
             current = _follow_up_action(content, records)
             actions = [current] if current is not None else []
-        else:
-            actions = content.get("action_items", [])
         matching = [item for item in actions if isinstance(item, dict) and item.get("item_id") == action_id]
         active = [
             ActionEvidence.model_validate(item)

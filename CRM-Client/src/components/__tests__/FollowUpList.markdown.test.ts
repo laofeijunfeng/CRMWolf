@@ -69,14 +69,14 @@ describe('FollowUpList Markdown & 3-state AI lifecycle', () => {
     expect(wrapper.find('strong').text()).toBe('POC部署')
   })
 
-  it('rebuilds degraded historical MEETING summary into structured Markdown, removes .meeting-detail table, and strips act_* IDs', () => {
+  it('falls back to legacy MEETING content_json Markdown when summary and content_json.content are empty, and strips act_* IDs', () => {
     const legacyMeeting = {
       ...baseActivity,
       id: 5,
       activity_category: 'MEETING',
       activity_kind: 'ONLINE_MEETING',
       method: '线上会议',
-      summary: '双方讨论了二期 POC 方案（act_7920528c3ef90b77）',
+      summary: '',
       next_action: '周四前发送压测报告（act_7920528c3ef90b77）',
       content_json: {
         participants: { internal: ['张三'], customer: ['王总'] },

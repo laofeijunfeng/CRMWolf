@@ -12,8 +12,7 @@ from app.services.assistant.action_evidence import SourceSegment, parse_deadline
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.llm_contracts import (
     ModelTemporalMention,
-    StructuredFollowUp,
-    StructuredMeeting,
+    StructuredActivity,
 )
 from app.services.assistant.model_transport import _strict_json_schema
 from app.services.assistant.temporal_evidence import (
@@ -321,11 +320,9 @@ def test_model_temporal_mention_fails_closed_on_out_of_range_or_iso_fields(bad_f
         )
 
 
-def test_strict_json_schema_accepts_structured_follow_up_and_meeting() -> None:
-    follow_up_schema = _strict_json_schema(StructuredFollowUp.model_json_schema())
-    meeting_schema = _strict_json_schema(StructuredMeeting.model_json_schema())
-    assert follow_up_schema["additionalProperties"] is False
-    assert meeting_schema["additionalProperties"] is False
+def test_strict_json_schema_accepts_structured_activity() -> None:
+    activity_schema = _strict_json_schema(StructuredActivity.model_json_schema())
+    assert activity_schema["additionalProperties"] is False
 
 
 def test_compute_temporal_handles_segments_and_clocks() -> None:

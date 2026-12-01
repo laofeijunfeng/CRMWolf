@@ -10,7 +10,7 @@ from app.core.database import Base
 from app.models.ai_config import AIConfig
 from app.schemas.assistant_conversation import ConversationDecision
 from app.services.assistant.failure_contract import AssistantFailureCode
-from app.services.assistant.llm_contracts import StructuredMeeting
+from app.services.assistant.llm_contracts import StructuredActivity
 from app.services.assistant.model_capabilities import (
     CAPABILITY_SAMPLE,
     AssistantModelCapabilities,
@@ -18,7 +18,7 @@ from app.services.assistant.model_capabilities import (
 )
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.quality_gate import AssistantQualityResponse
-from app.services.customer_activity_ai.schemas import MeetingContent
+from app.services.customer_activity_ai.schemas import ActivityContent
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def configured_db():
     engine.dispose()
 
 
-def _meeting(*, week_offset: int | None = 2, weekday: int | None = 3) -> StructuredMeeting:
+def _meeting(*, week_offset: int | None = 2, weekday: int | None = 3) -> StructuredActivity:
     mentions = []
     for raw_text, kind, role, owner, extra in (
         ("11月", "FULL_MONTH", "CUSTOMER_COMMITMENT", "客户王经理", {"month": 11, "segment": "WHOLE_MONTH"}),
@@ -53,14 +53,16 @@ def _meeting(*, week_offset: int | None = 2, weekday: int | None = 3) -> Structu
             "raw_text": raw_text, "quote_start": start, "quote_end": start + len(raw_text),
             "kind": kind, "role": role, "owner": owner, "confidence": 1, **extra,
         })
-    content = MeetingContent(
-        meeting_subject="产品评估", meeting_background="客户评估产品", communication_context="线上会议",
+    content = ActivityContent(
+        content=CAPABILITY_SAMPLE,
         participants={"internal": ["李经理"], "customer": ["王经理"]},
-        key_minutes=["客户承诺11月完成评估"], qa_items=[], requirements=["产品评估"],
-        concerns_or_objections=[], risks=[], decisions_or_commitments=["11月完成评估"],
-        action_items=[], next_step_summary="李经理下下周三发送方案", next_action_absence_reason="",
+        action_items=[],
+        risks=[],
+        next_action="李经理下下周三发送方案",
+        next_follow_time_text="下下周三",
+        next_action_absence_reason="",
     )
-    return StructuredMeeting(
+    return StructuredActivity(
         customer_name="示例客户", meeting_subject="产品评估", content=CAPABILITY_SAMPLE,
         participants="客户王经理、我方李经理", next_action="李经理下下周三发送方案",
         next_follow_time_text="下下周三", temporal_mentions=mentions, actions=[], content_json=content,
@@ -93,7 +95,7 @@ class CapabilityTransport:
                 },
                 "task_relation": "NEW_TASK", "route": "WORKFLOW", "boundary": "NEW", "confidence": 1,
             })
-        if kwargs["response_model"] is StructuredMeeting:
+        if kwargs["response_model"] is StructuredActivity:
             return self.meeting if self.meeting is not None else _meeting()
         if self.on_quality:
             self.on_quality()
