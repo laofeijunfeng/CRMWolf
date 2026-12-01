@@ -262,9 +262,6 @@ def validate_candidate(
             if not isinstance(title, str) or not title.strip():
                 reject("schema")
                 return None
-            if title.strip() not in (source_content or ""):
-                reject("literal")
-                return None
             if activity.owner_id != str(task.user_id):
                 reject("permission")
                 return None

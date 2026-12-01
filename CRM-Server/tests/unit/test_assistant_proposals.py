@@ -1348,3 +1348,107 @@ async def test_natural_date_source_reaches_real_task_with_fixed_evidence(crm_ses
     assert row.evidence_json["anchor_at"] == "2026-10-08T23:59:00"
     assert row.evidence_json["evidence_quote"] == source
     assert settled.committed_json[0]["kind"] == "customer_activity"
+
+
+@pytest.mark.parametrize(
+    ("source", "quote", "explicit_action_text", "expected_title"),
+    [
+        (
+            "今天和苏总聊了中国出口信用项目。下周三下午三点我再发正式报价方案。",
+            "下周三下午三点我再发正式报价方案",
+            "给苏总发送正式报价方案",
+            "给苏总发送正式报价方案",
+        ),
+        (
+            "我发正式报价下周三下午三点跟进",
+            None,
+            None,
+            "发正式报价跟进",
+        ),
+    ],
+)
+async def test_temporal_v2_non_verbatim_action_text_offers_and_creates_follow_up_task(
+    crm_session, source, quote, explicit_action_text, expected_title
+):
+    import json
+    from datetime import datetime
+
+    from app.models.sales_commitment import FollowUpTask
+    from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence
+    from app.services.assistant.contracts import DraftField, TaskDraft
+    from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor, validate_candidate
+    from app.services.assistant.temporal_evidence import attach_model_evidence
+
+    anchor = datetime(2026, 10, 8, 10, 0)
+    task = _task(crm_session, content=source)
+    draft = TaskDraft(
+        next_action=DraftField(status="CANDIDATE", value=expected_title),
+        content_json={},
+        source_segments=[source],
+        source_records=[SourceSegment(segment_id="seg_1", text=source, recorded_at=anchor)],
+    )
+    raw_time = "下周三下午三点"
+    time_start = source.index(raw_time)
+    mentions = [
+        {
+            "raw_text": raw_time,
+            "quote_start": time_start,
+            "quote_end": time_start + len(raw_time),
+            "kind": "RELATIVE_WEEKDAY",
+            "role": "SALES_FOLLOW_UP",
+            "owner": "我",
+            "action_ref": "a1" if explicit_action_text is not None else "",
+            "confidence": 1.0,
+            "week_offset": 1,
+            "weekday": 3,
+            "clock": "15:00",
+        }
+    ]
+    actions = (
+        [
+            {
+                "action_ref": "a1",
+                "owner_role": "SALES",
+                "owner_text": "我",
+                "action_text": explicit_action_text,
+                "action_status": "PLANNED",
+                "evidence_quote": quote,
+                "quote_start": source.index(quote),
+                "quote_end": source.index(quote) + len(quote),
+            }
+        ]
+        if explicit_action_text is not None and quote is not None
+        else []
+    )
+    attach_model_evidence(
+        draft,
+        segment_id="seg_1",
+        segment_text=source,
+        anchor=anchor,
+        mentions=mentions,
+        actions=actions,
+    )
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+    activity = crm_session.query(CustomerActivity).one()
+    activity.content_json = json.dumps(draft.content_json, ensure_ascii=False)
+    crm_session.commit()
+
+    assert expected_title not in source
+    offered, _, active = await offer_next_proposal(crm_session, task)
+    assert active and offered.waiting_field == "proposal:follow_up_task_create"
+    proposal = offered.waiting_json["payload"]["confirmation_payload"]["candidate"]
+    assert proposal["payload"]["action"] == expected_title
+    assert proposal["evidence_quote"] in source
+
+    # Tampering with payload.action so it diverges from persisted evidence.action must still be rejected.
+    reasons: list[str] = []
+    tampered = {**proposal, "payload": {**proposal["payload"], "action": "捏造的动作"}}
+    assert validate_candidate(crm_session, offered, tampered, on_reject=reasons.append) is None
+    assert reasons == ["literal"]
+
+    settled, _, _ = await settle_proposal(crm_session, offered, accepted=True, executor=RealCRMProposalExecutor())
+    crm_session.commit()
+    row = crm_session.query(FollowUpTask).one()
+    assert row.title == expected_title
+    assert row.due_at == datetime(2026, 10, 14, 15, 0)
+    assert settled.status == AssistantTaskStatus.COMPLETED
