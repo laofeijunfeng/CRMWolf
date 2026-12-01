@@ -2105,7 +2105,9 @@ class AssistantCoordinator:
             await _discard_task(locate_task)
         segments = load_draft(task).source_segments
         fresh = accept_source and bool(user_text.strip()) and user_text.strip() not in segments
-        intake_text = user_text if fresh else ("\n".join(segments) or user_text)
+        # intake_step organizes every source record; the text passed is only the
+        # latest input, which owns the evidence this pass must bind.
+        intake_text = user_text if fresh or user_text.strip() in segments or not segments else segments[-1]
         updated, message, paused, failed = await intake_step(
             db,
             task,
@@ -2139,7 +2141,7 @@ class AssistantCoordinator:
             and draft.quality_score.status != "CANDIDATE"
         )
         if needs_structure:
-            text = "\n".join(draft.source_segments) or task.goal
+            text = draft.source_segments[-1] if draft.source_segments else task.goal
             updated, message, paused, failed = await intake_step(
                 db,
                 task,

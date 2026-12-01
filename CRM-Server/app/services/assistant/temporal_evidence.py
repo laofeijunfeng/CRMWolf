@@ -360,6 +360,114 @@ def attach_model_evidence(
     project_draft(draft)
 
 
+def attach_source_evidence(
+    draft: TaskDraft,
+    *,
+    source_text: str,
+    latest_segment_id: str | None,
+    mentions: list[object],
+    actions: list[object],
+    scan_dates: bool,
+) -> None:
+    """Bind one whole-source structure pass to the source records it quotes.
+
+    The latest input (when it is a source record) always re-attaches, as a
+    single-record pass did. Records no pass ever bound (a screenshot before a
+    timeout) attach when quoted or dated; records that already carry evidence
+    keep it untouched. Every quote must bind inside one source record.
+    """
+
+    records = draft.source_records
+    bundle = _bundle(draft)
+    bound = (
+        {_stored_mention(item).source_segment_id for item in bundle[0]}
+        | {_stored_action(item).source_segment_id for item in bundle[1]}
+        if bundle is not None
+        else set()
+    )
+    latest = next(
+        (index for index in reversed(range(len(records))) if records[index].segment_id == latest_segment_id), None
+    )
+    pending = [
+        index for index, record in enumerate(records) if index == latest or record.segment_id not in bound
+    ]
+    if not (mentions or actions or (scan_dates and any(find_time_spans(records[i].text) for i in pending))):
+        return
+    if source_text != "\n".join(record.text for record in records):
+        raise TemporalContractError("structured source does not match source records")
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for record in records:
+        ranges.append((offset, offset + len(record.text)))
+        offset += len(record.text) + 1
+
+    def source_index(start: int, end: int) -> int | None:
+        return next((index for index, (left, right) in enumerate(ranges) if left <= start < end <= right), None)
+
+    def local(index: int, start: int, end: int) -> dict[str, object]:
+        return {"quote_start": start - ranges[index][0], "quote_end": end - ranges[index][0]}
+
+    record_actions: dict[int, list[ModelDraftAction]] = {index: [] for index in pending}
+    action_refs: set[str] = set()
+    action_homes: dict[str, int] = {}
+    action_spans: dict[str, tuple[int, int]] = {}
+    used_actions: dict[str, set[int]] = {}
+    for item in actions:
+        action = _read_action(item)
+        if action.action_ref in action_refs:
+            raise ActionContractError("duplicate action reference")
+        action_refs.add(action.action_ref)
+        start, end = _action_span(
+            source_text, action, ranges, used=used_actions.setdefault(action.evidence_quote, set())
+        )
+        index = source_index(start, end)
+        if index is None:
+            raise ActionContractError("action quote is not in the source")
+        action_spans[action.action_ref] = (start, end)
+        if index in record_actions:
+            action_homes[action.action_ref] = index
+            record_actions[index].append(action.model_copy(update=local(index, start, end)))
+
+    record_mentions: dict[int, list[ModelTemporalMention]] = {index: [] for index in pending}
+    used_mentions: dict[str, set[int]] = {}
+    for item in mentions:
+        mention = _read_mention(item)
+        start, end = _snap_span(
+            source_text,
+            mention,
+            ranges,
+            hint_span=action_spans.get(mention.action_ref) if mention.action_ref else None,
+            used=used_mentions.setdefault(mention.raw_text, set()),
+        )
+        index = source_index(start, end)
+        if index is None:
+            raise TemporalContractError("temporal span is not in the source")
+        if index not in record_mentions:
+            continue
+        update = local(index, start, end)
+        # Evidence links stay inside one record; an unknown reference still fails.
+        if mention.action_ref in action_refs and action_homes.get(mention.action_ref) != index:
+            update["action_ref"] = ""
+        record_mentions[index].append(mention.model_copy(update=update))
+
+    for index in pending:
+        record = records[index]
+        if (
+            index == latest
+            or record_mentions[index]
+            or record_actions[index]
+            or (scan_dates and find_time_spans(record.text))
+        ):
+            attach_model_evidence(
+                draft,
+                segment_id=record.segment_id,
+                segment_text=record.text,
+                anchor=record.recorded_at,
+                mentions=list(record_mentions[index]),
+                actions=list(record_actions[index]),
+            )
+
+
 def _build_segment_evidence(
     draft: TaskDraft,
     *,

@@ -64,6 +64,7 @@ class FakeStructurer:
         self.structured = structured
         self.fail = fail
         self.calls: list[str] = []
+        self.texts: list[str] = []
 
     async def classify(self, db, *, team_id, user_text):
         self.calls.append("classify")
@@ -71,6 +72,7 @@ class FakeStructurer:
 
     async def structure(self, db, *, team_id, kind, user_text):
         self.calls.append("structure")
+        self.texts.append(user_text)
         if self.fail:
             raise AssistantLLMError("模型不可用")
         return self.structured
@@ -266,7 +268,7 @@ async def test_structured_draft_never_overwrites_accepted_slot(db_session):
     assert draft.next_action.value == "新的下一步"
 
 
-async def test_follow_up_supplement_merges_canonical_facts_and_rescores_complete_source(db_session):
+async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(db_session):
     task = _make_task(db_session)
     gate = RecordingGate(_score())
     first = FakeStructurer(
@@ -293,23 +295,43 @@ async def test_follow_up_supplement_merges_canonical_facts_and_rescores_complete
         KindDecision(kind="FOLLOW_UP"),
         StructureDraftResult(
             kind_confirmed="FOLLOW_UP",
-            content="集成延期",
-            content_json={"content": "集成延期", "risks": ["集成延期"]},
+            content="预算待批；集成延期",
+            content_json={"content": "预算待批；集成延期", "risks": ["预算延迟", "集成延期"]},
         ),
     )
     updated, _, _, failed = await intake_step(db_session, updated, supplement, second, gate)
     assert not failed
     draft = TaskDraft.model_validate(updated.draft_json)
     assert draft.source_segments == [initial, supplement]
+    # The supplement pass reads the whole source; its facts replace, its blanks keep.
+    assert second.texts == [f"{initial}\n{supplement}"]
+    assert draft.content_json["content"] == "预算待批；集成延期"
+    assert draft.content_json["risks"] == ["预算延迟", "集成延期"]
     assert draft.content_json["customer_feedback"] == "需要法务确认"
     assert draft.content_json["current_progress"] == "POC验收"
-    assert draft.content_json["risks"] == ["预算延迟", "集成延期"]
-    assert "预算待批" in draft.content_json["content"] and "集成延期" in draft.content_json["content"]
     assert draft.content_json["next_action"] == "回访"
     assert draft.content_json["next_follow_time_text"] == "周五"
-    assert second.calls == ["structure"]
     assert gate.calls[-1]["user_text"] == f"{initial}\n{supplement}"
     assert gate.calls[-1]["content_json"] == draft.content_json
+    # A second text supplement again reads every record; earlier facts survive its blanks.
+    again = "再补充：客户想先看产品演示"
+    third = FakeStructurer(
+        KindDecision(kind="FOLLOW_UP"),
+        StructureDraftResult(
+            kind_confirmed="FOLLOW_UP",
+            content="预算待批；集成延期；客户想先看演示",
+            content_json={"content": "预算待批；集成延期；客户想先看演示"},
+        ),
+    )
+    updated, _, _, failed = await intake_step(db_session, updated, again, third, gate)
+    assert not failed
+    draft = TaskDraft.model_validate(updated.draft_json)
+    assert third.texts == [f"{initial}\n{supplement}\n{again}"]
+    assert draft.content_json["content"] == "预算待批；集成延期；客户想先看演示"
+    assert draft.content_json["risks"] == ["预算延迟", "集成延期"]
+    assert draft.content_json["customer_feedback"] == "需要法务确认"
+    assert draft.content_json["next_follow_time_text"] == "周五"
+    assert gate.calls[-1]["user_text"] == f"{initial}\n{supplement}\n{again}"
 
 
 async def test_meeting_keeps_two_actions_with_owner_due_date_and_stable_ids(db_session):

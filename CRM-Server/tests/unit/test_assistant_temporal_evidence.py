@@ -15,6 +15,7 @@ from app.services.assistant.temporal_evidence import (
     TemporalContractError,
     apply_temporal_choice,
     attach_model_evidence,
+    attach_source_evidence,
     find_time_spans,
     resolved_sales_follow_up,
     temporal_waiting,
@@ -1693,3 +1694,63 @@ def test_date_answer_line_updates_paraphrased_primary_action_and_is_not_communic
     answer = next(m for m in draft.content_json["temporal_evidence"]["mentions"] if m["raw_text"] == "12月6号")
     assert answer["communication_time"] is False
     assert not any(n.startswith("沟通时间：2026-12-06") for n in draft.content_json["temporal_notices"])
+
+
+SCREENSHOT = "客户：叶老师反馈本月底会完成部署服务器准备"
+SUPPLEMENT = "下一步安排产品演示"
+
+
+def _two_record_draft() -> TaskDraft:
+    from app.services.assistant.action_evidence import SourceSegment
+
+    draft = _draft(SCREENSHOT)
+    draft.source_segments.append(SUPPLEMENT)
+    draft.source_records = [
+        SourceSegment(segment_id="seg_shot", text=SCREENSHOT, recorded_at=ANCHOR),
+        SourceSegment(segment_id="seg_more", text=SUPPLEMENT, recorded_at=datetime(2026, 11, 2, 9)),
+    ]
+    return draft
+
+
+def _source_mention(raw_text: str, start: int) -> dict[str, object]:
+    return {
+        "raw_text": raw_text,
+        "quote_start": start,
+        "quote_end": start + len(raw_text),
+        "kind": "MONTH_SEGMENT",
+        "role": "CUSTOMER_COMMITMENT",
+        "owner": "叶老师",
+        "action_ref": "",
+        "confidence": 0.9,
+    }
+
+
+def test_whole_source_quote_binds_to_unbound_screenshot_record_and_its_anchor() -> None:
+    draft = _two_record_draft()
+    source = f"{SCREENSHOT}\n{SUPPLEMENT}"
+    attach_source_evidence(
+        draft,
+        source_text=source,
+        latest_segment_id="seg_more",
+        mentions=[_source_mention("本月底", source.index("本月底"))],
+        actions=[],
+        scan_dates=False,
+    )
+    mention = next(m for m in draft.content_json["temporal_evidence"]["mentions"] if m["raw_text"] == "本月底")
+    assert mention["source_segment_id"] == "seg_shot"
+    assert SCREENSHOT[mention["quote_start"] : mention["quote_end"]] == "本月底"
+    assert datetime.fromisoformat(mention["anchor_at"]) == ANCHOR
+
+
+def test_whole_source_quote_outside_every_record_fails_closed() -> None:
+    draft = _two_record_draft()
+    with pytest.raises(TemporalContractError, match="not in the source"):
+        attach_source_evidence(
+            draft,
+            source_text=f"{SCREENSHOT}\n{SUPPLEMENT}",
+            latest_segment_id="seg_more",
+            mentions=[_source_mention("下周五", 3)],
+            actions=[],
+            scan_dates=False,
+        )
+    assert "temporal_evidence" not in draft.content_json

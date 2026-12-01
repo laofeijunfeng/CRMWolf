@@ -539,6 +539,8 @@ async def test_legacy_source_still_tolerates_audit_failure(db, monkeypatch):
 
 
 class RecordingStructurer:
+    """Whole-source model: one pass re-organizes the original record plus the supplement."""
+
     def __init__(self):
         self.calls = []
 
@@ -548,9 +550,9 @@ class RecordingStructurer:
         self.calls.append(user_text)
         return StructureDraftResult(
             kind_confirmed="FOLLOW_UP",
-            content="交付延迟风险",
+            content="POC已通过；交付延迟风险",
             content_json={
-                "content": "交付延迟风险",
+                "content": "POC已通过；交付延迟风险",
                 "risks": ["交付延迟"],
             },
             structuring_model="qwen3-structurer",
@@ -576,7 +578,8 @@ class RecordingGate:
 
 
 @pytest.mark.asyncio
-async def test_field_supplement_merges_canonical_facts_and_freezes_rescored_full_source(db):
+async def test_field_supplement_reorganizes_full_source_and_freezes_rescored_result(db):
+    from app.services.assistant.action_evidence import SourceSegment
     from app.services.assistant.contracts import TaskWaiting
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
 
@@ -585,6 +588,9 @@ async def test_field_supplement_merges_canonical_facts_and_freezes_rescored_full
     stale = initial.model_copy(deep=True)
     stale.quality_score = DraftField(status="MISSING")
     stale.score_reason = None
+    stale.source_records = [
+        SourceSegment(segment_id="seg_initial", text=initial.source_segments[0], recorded_at=datetime(2026, 10, 8, 9))
+    ]
     stale.score_detail = {}
     task = apply_task_update(
         session,
@@ -607,8 +613,8 @@ async def test_field_supplement_merges_canonical_facts_and_freezes_rescored_full
     assert frozen["customer_public_id"] == customer.public_id
     assert frozen["source_segments"] == [initial.source_segments[0], "补充：交付组说接口集成有延期风险"]
     assert frozen["score"] == 78
-    assert "POC已通过" in frozen["content_json"]["content"]
-    assert "交付延迟风险" in frozen["content_json"]["content"]
+    assert frozen["content_json"]["content"] == "POC已通过；交付延迟风险"
+    assert frozen["content_json"]["customer_feedback"] == "王总确认POC通过"
     assert frozen["content_json"]["risks"] == ["交付延迟"]
     assert gate.calls[0]["user_text"] == "\n".join(frozen["source_segments"])
     assert gate.calls[0]["content_json"] == frozen["content_json"]
@@ -619,7 +625,93 @@ async def test_field_supplement_merges_canonical_facts_and_freezes_rescored_full
         "structured_output": "json_object",
         "structuring_model_name": "qwen3-structurer",
     }
-    assert structurer.calls == ["补充：交付组说接口集成有延期风险"]
+    assert structurer.calls == ["\n".join(frozen["source_segments"])]
+
+
+SCREENSHOT = (
+    "客户：我们是私有化部署，页面发起的请求是走浏览器还是服务端？能接 Jenkins 吗？\n"
+    "技术支持：普通请求经浏览器发出；大批量用例用 Runner 执行；Runner 与 Jenkins 均可集成。"
+)
+SCREENSHOT_CONTENT = "【客户问题】请求链路与 Jenkins 集成【已给方案】浏览器/Runner/Jenkins【待验证】连通性"
+
+
+class ScreenshotStructurer:
+    """Organizes the screenshot facts only when the screenshot is part of its input."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def structure(self, db, *, team_id, kind, user_text):
+        from app.services.assistant.llm_contracts import StructureDraftResult
+
+        self.calls.append(user_text)
+        content = SCREENSHOT_CONTENT if "Jenkins" in user_text else ""
+        return StructureDraftResult(
+            kind_confirmed="FOLLOW_UP",
+            content=content,
+            next_action="安排产品演示",
+            content_json={"content": content, "next_action": "安排产品演示"},
+        )
+
+
+class ScreenshotGate:
+    async def evaluate(self, db, **kwargs):
+        from app.services.assistant.quality_gate import QualityGateOutcome
+
+        if "Jenkins" in kwargs["content"]:
+            return QualityGateOutcome(True, 86, "内容完整", None, None, {})
+        return QualityGateOutcome(False, 30, "缺少技术问题", "content", "请补充沟通内容。", {})
+
+
+def timed_out_screenshot(db, *, waiting):
+    """Screenshot accepted, customer chosen, the first organize pass timed out."""
+    from app.services.assistant.action_evidence import append_source
+    from app.services.assistant.task_state import TaskUpdate, apply_task_update
+
+    session, _, _ = db
+    session.add(Customer(team_id=1, account_name="睿狐科技", public_id="cus_confirmed", city="上海",
+                         creator_id="2", owner_id="2"))
+    task = AssistantTask(
+        team_id=1, user_id=2, status=AssistantTaskStatus.ACTIVE, goal=SCREENSHOT, activity_kind="FOLLOW_UP",
+        draft_json=TaskDraft().model_dump(mode="json"), authority_json={}, committed_json=[],
+    )
+    session.add(task)
+    session.commit()
+    draft = TaskDraft.model_validate(task.draft_json)
+    append_source(session, task, draft, SCREENSHOT)
+    draft.channel_kind, draft.channel_status, draft.channel_source = "WECHAT_FOLLOW_UP", "selected", "user"
+    draft.customer = DraftField(status="ACCEPTED", value="睿狐科技")
+    draft.next_follow_time = DraftField(status="ACCEPTED", value="2026-10-09 10:30")
+    return apply_task_update(
+        session, task, TaskUpdate(draft=draft, waiting=waiting, action_actor="SYSTEM", action_name="seed")
+    ).task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["submit_field", "text"])
+async def test_supplement_after_timeout_reorganizes_screenshot_and_keeps_user_values(db, kind):
+    """CRM-207: a supplement after a timed-out pass must not lose the screenshot or ask for content."""
+    from app.services.assistant.contracts import TaskWaiting
+
+    session, _, _ = db
+    waiting = TaskWaiting(type="FIELD", field="next_action", question_id="q_next", prompt="下一步？")
+    task = timed_out_screenshot(db, waiting=waiting if kind == "submit_field" else None)
+    supplement = "下周二找客户沟通产品试用的效果"
+    structurer = ScreenshotStructurer()
+    outcome = await AssistantCoordinator(NoChooser(), structurer=structurer, quality_gate=ScreenshotGate()).handle_task(
+        session, task, AssistantInput(kind=kind, text=supplement)
+    )
+
+    assert structurer.calls[-1] == f"{SCREENSHOT}\n{supplement}"
+    reply = outcome.reply.waiting
+    assert reply is not None and reply.type == "CONFIRMATION"
+    frozen = outcome.task.authority_json["frozen_activity_command"]
+    assert frozen["content_json"]["content"] == SCREENSHOT_CONTENT
+    assert frozen["next_follow_time_text"] == "2026-10-09 10:30"
+    if kind == "submit_field":
+        assert load_draft(outcome.task).next_action == DraftField(status="ACCEPTED", value=supplement)
+        assert frozen["content_json"]["next_action"] == supplement
+
 
 
 @pytest.mark.asyncio

@@ -92,18 +92,11 @@ def _merge_canonical(
     ):
         if name in previous:
             merged[name] = previous[name]
+    # Each pass organizes the whole source, so its facts replace the previous
+    # pass; an empty value keeps what an earlier pass found.
     for name, value in new.items():
         if isinstance(value, str):
-            if name in {
-                "content",
-                "customer_feedback",
-                "current_progress",
-                "next_step_summary",
-                "meeting_background",
-                "communication_context",
-            }:
-                merged[name] = _merge_text(str(old[name]), value)
-            elif value.strip():
+            if value.strip():
                 merged[name] = value
         elif isinstance(value, list):
             if name == "action_items":
@@ -146,13 +139,14 @@ def _merge_canonical(
                         }
                     )
                 merged[name] = actions
-            else:
-                merged[name] = list(old[name])
+            elif any(value):
+                kept: list[object] = []
                 for item in value:
-                    if item and item not in merged[name]:
-                        merged[name].append(item)
-        elif isinstance(value, dict):
-            merged[name] = {key: list(dict.fromkeys([*old[name].get(key, []), *items])) for key, items in value.items()}
+                    if item and item not in kept:
+                        kept.append(item)
+                merged[name] = kept
+        elif isinstance(value, dict) and any(value.values()):
+            merged[name] = {key: list(dict.fromkeys(items)) for key, items in value.items()}
     return merged
 
 
@@ -186,6 +180,9 @@ def apply_structured_draft(
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump(mode="json")
     draft.content_json = _merge_canonical(kind, draft.content_json, payload, correction_text=correction_text)
+    if draft.participants.status == "ACCEPTED" and "participants" in original.content_json:
+        # User-edited contacts outrank a re-organized pass, like accepted scalar slots.
+        draft.content_json["participants"] = original.content_json["participants"]
     for slot_name, canonical_name in (
         ("content", "content" if kind == "FOLLOW_UP" else "key_minutes"),
         ("next_action", "next_action" if kind == "FOLLOW_UP" else "next_step_summary"),
@@ -237,8 +234,7 @@ def apply_structured_draft(
     from app.services.assistant.temporal_evidence import (
         TemporalContractError,
         apply_temporal_answer,
-        attach_model_evidence,
-        find_time_spans,
+        attach_source_evidence,
     )
 
     if temporal_answer_id is not None:
@@ -259,31 +255,26 @@ def apply_structured_draft(
             mentions=mentions,
             actions=actions,
         )
-    elif (
-        mentions
-        or actions
-        or (
-            kind == "FOLLOW_UP"
-            and find_time_spans(correction_text)
+    else:
+        latest = next((item for item in reversed(draft.source_records) if item.text == correction_text), None)
+        attach_source_evidence(
+            draft,
+            source_text=(
+                model_source_text
+                if model_source_text is not None
+                else "\n".join(item.text for item in draft.source_records)
+            ),
+            latest_segment_id=latest.segment_id if latest is not None else None,
+            mentions=mentions,
+            actions=actions,
             # Legacy drafts without an evidence bundle still resolve an explicitly
             # accepted date through their existing server-side confirmation parser.
+            scan_dates=kind == "FOLLOW_UP"
             and not (
                 original.next_follow_time.status == "ACCEPTED"
                 and original.next_follow_time.value == correction_text
                 and "temporal_evidence" not in original.content_json
-            )
-        )
-    ):
-        record = next((item for item in reversed(draft.source_records) if item.text == correction_text), None)
-        if record is None:
-            raise TemporalContractError("temporal evidence has no source segment")
-        attach_model_evidence(
-            draft,
-            segment_id=record.segment_id,
-            segment_text=record.text,
-            anchor=record.recorded_at,
-            mentions=mentions,
-            actions=actions,
+            ),
         )
     return draft
 
@@ -536,9 +527,9 @@ async def intake_step(
         if _budget_exhausted():
             fail_model_stage(db, task, TimeoutError(), stage="structure", draft=draft)
 
-        structure_text = (
-            "\n".join(record.text for record in draft.source_records) if temporal_answer_id else user_text
-        )
+        # Every pass organizes the whole original input (screenshot plus every
+        # supplement), so a supplement after a timeout never loses earlier sources.
+        structure_text = "\n".join(record.text for record in draft.source_records) or user_text
         try:
             if len(structure_text) > SINGLE_CALL_LIMIT:
                 structured = await structure_in_segments(
