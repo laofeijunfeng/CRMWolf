@@ -577,7 +577,7 @@ watch(() => props.modelValue, () => {
             <button
               type="button"
               class="filter-field-button"
-              :class="{ 'filter-field-button-active': activeFieldKey === field.key || conditionFor(field.key) }"
+              :class="{ 'filter-field-button-active': activeFieldKey === field.key }"
               :aria-expanded="activeFieldKey === field.key"
               @mouseenter="scheduleShow(field.key)"
               @focus="handleFieldFocus(field.key)"
@@ -797,8 +797,9 @@ watch(() => props.modelValue, () => {
 
 .filter-field-count {
   margin-left: auto;
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--brand));
   font-size: var(--font-size-caption);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 

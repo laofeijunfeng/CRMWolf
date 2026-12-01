@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="sort-field-button"
-              :class="{ 'sort-field-button-active': activeFieldKey === field.key || priorityOf(field.key) !== null }"
+              :class="{ 'sort-field-button-active': activeFieldKey === field.key }"
               :aria-expanded="activeFieldKey === field.key"
               @mouseenter="scheduleShow(field.key)"
               @focus="handleFieldFocus(field.key)"
@@ -300,8 +300,9 @@ onBeforeUnmount(() => {
 
 .sort-field-priority {
   margin-left: auto;
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--brand));
   font-size: var(--font-size-caption);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
