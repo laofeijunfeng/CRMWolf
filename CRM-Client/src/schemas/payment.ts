@@ -17,14 +17,16 @@ export const PaymentStatusSchema = z.enum([
   'PENDING',    // 待收款
   'PARTIAL',    // 部分收款
   'COMPLETED',  // 已登记
-  'OVERDUE'     // 已逾期
+  'OVERDUE',    // 已逾期
+  'INVALIDATED' // 已作废
 ])
 
 export const PaymentStatusMap: Record<string, string> = {
   'PENDING': '待收款',
   'PARTIAL': '部分收款',
   'COMPLETED': '已登记',
-  'OVERDUE': '已逾期'
+  'OVERDUE': '已逾期',
+  'INVALIDATED': '已作废'
 }
 
 // ===== 回款基础类型 =====

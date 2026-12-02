@@ -132,6 +132,7 @@ def load_cumulative_progress_percentages(
         .filter(
             Contract.team_id == team_id,
             Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
             Contract.deal_journey_id.in_(journey_ids),
         )
         .all()

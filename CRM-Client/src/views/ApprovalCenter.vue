@@ -77,7 +77,14 @@
         </template>
 
         <template #cell-business_type="{ row }">
-          <span class="text-muted-foreground">{{ businessTypeLabel(row.business_type) }}</span>
+          <Badge
+            v-if="row.business_type === 'CONTRACT_REVOKE'"
+            variant="outline"
+            class="border-danger/30 bg-danger/10 text-danger"
+          >
+            {{ businessTypeLabel(row.business_type) }}
+          </Badge>
+          <span v-else class="text-muted-foreground">{{ businessTypeLabel(row.business_type) }}</span>
         </template>
 
         <template #cell-cc_time="{ row }">
@@ -202,7 +209,7 @@
               查看详情
             </Button>
           </div>
-          <div class="flex w-full flex-wrap gap-space-2" v-else-if="activeTab === 'submitted' && row.status === 'REJECTED' && row.business_type !== 'CONTRACT_CHANGE'">
+          <div class="flex w-full flex-wrap gap-space-2" v-else-if="activeTab === 'submitted' && row.status === 'REJECTED' && row.business_type !== 'CONTRACT_CHANGE' && row.business_type !== 'CONTRACT_REVOKE'">
             <Button
               variant="default"
               size="lg"
@@ -388,10 +395,10 @@
                 </div>
               </CardContent>
             </Card>
-            <Card v-if="selectedApproval?.business_type === 'CONTRACT_CHANGE' && contractChangeFiles.length > 0" class="rounded-lg">
+            <Card v-if="(selectedApproval?.business_type === 'CONTRACT_CHANGE' || selectedApproval?.business_type === 'CONTRACT_REVOKE') && contractChangeFiles.length > 0" class="rounded-lg">
               <CardContent class="p-0">
                 <div class="p-4 border-b border-border">
-                  <h3 class="text-sm font-semibold text-foreground">变更附件</h3>
+                  <h3 class="text-sm font-semibold text-foreground">{{ selectedApproval?.business_type === 'CONTRACT_REVOKE' ? '撤销凭证' : '变更附件' }}</h3>
                 </div>
                 <div class="p-4">
                   <FileAttachment
@@ -924,6 +931,7 @@ const approvalSubjectTitle = computed<string>(() => {
   const map: Partial<Record<EntityType, string>> = {
     CONTRACT: '合同信息',
     CONTRACT_CHANGE: '合同变更审批',
+    CONTRACT_REVOKE: '合同撤销审批',
     PAYMENT: '回款信息',
     INVOICE: '发票申请信息',
     INVOICE_REISSUE: '发票重开申请信息',
@@ -977,7 +985,8 @@ const contractStatusLabel = (status?: string | null): string => {
     SIGNED: '已签署',
     EFFECTIVE: '已签署',
     EXPIRED: '已到期',
-    TERMINATED: '已终止'
+    TERMINATED: '已终止',
+    REVOKED: '已撤销'
   }
   return status == null ? '-' : (map[status] ?? status)
 }
@@ -1045,6 +1054,10 @@ const getAttachmentFileName = (row: ApprovalListItem | null): string => {
     const name = row.attachment_name?.trim() ?? ''
     return name.length > 0 ? name : '合同变更附件'
   }
+  if (row.business_type === 'CONTRACT_REVOKE') {
+    const name = row.attachment_name?.trim() ?? ''
+    return name.length > 0 ? name : '合同撤销凭证'
+  }
   if (row.business_type === 'CONTRACT') {
     const configured = row.contract_file_name?.trim()
     if (configured != null && configured.length > 0) return configured
@@ -1062,13 +1075,13 @@ const getAttachmentFileName = (row: ApprovalListItem | null): string => {
 
 const hasAttachment = (row: ApprovalListItem): boolean =>
   row.has_attachment === true ||
-  (row.business_type === 'CONTRACT_CHANGE' && (row.attachment_name?.trim() ?? '').length > 0) ||
+  ((row.business_type === 'CONTRACT_CHANGE' || row.business_type === 'CONTRACT_REVOKE') && (row.attachment_name?.trim() ?? '').length > 0) ||
   (row.business_type === 'CONTRACT' && row.contract_file_path != null && row.contract_file_path.length > 0) ||
   (row.business_type === 'INVOICE' && row.invoice_file_path != null && row.invoice_file_path.length > 0)
 
 const selectedAttachmentRow = computed<ApprovalListItem | null>(() => {
   const row = selectedApproval.value
-  if (row?.business_type !== 'CONTRACT_CHANGE') return null
+  if (row?.business_type !== 'CONTRACT_CHANGE' && row?.business_type !== 'CONTRACT_REVOKE') return null
   const detail = activeApprovalDetail.value
   return {
     ...row,
@@ -1132,6 +1145,20 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
         { key: 'old_amount', label: '原合同金额', value: item?.old_value ?? null, type: 'amount' },
         { key: 'new_amount', label: '变更后金额', value: item?.new_value ?? selected.entity_amount ?? null, type: 'amount' },
         { key: 'reason', label: '变更原因', value: entityDetail?.reason ?? activeApprovalDetail.value?.reason ?? selected.reason ?? null, wide: true }
+      ]
+    }
+    case 'CONTRACT_REVOKE': {
+      const snapshot = entityDetail?.fulfillment_snapshot ?? activeApprovalDetail.value?.fulfillment_snapshot ?? selected.fulfillment_snapshot
+      const snapshotSummary = snapshot != null
+        ? `回款 ${snapshot.payment_record_count} · 发票 ${snapshot.invoice_count} · License ${snapshot.license_count} · 变更中 ${snapshot.pending_change_count} · 待作废计划 ${snapshot.pending_payment_plan_count}`
+        : '无履约记录'
+      return [
+        { key: 'contract_number', label: '合同编号', value: detail('contract_number') ?? subjectNumber.value, type: 'copy' },
+        { key: 'contract', label: '关联合同', value: entityDetail?.contract_name ?? subjectName.value, type: 'link', linkTarget: 'contract', linkId: entityDetail?.contract_id ?? null },
+        customerField,
+        { key: 'amount', label: '合同金额', value: detail('total_amount') ?? subjectAmount.value, type: 'amount' },
+        { key: 'fulfillment', label: '履约状态快照', value: snapshotSummary, wide: true },
+        { key: 'reason', label: '撤销原因', value: entityDetail?.reason ?? activeApprovalDetail.value?.reason ?? selected.reason ?? null, wide: true }
       ]
     }
     case 'CONTRACT': return [
@@ -1206,6 +1233,7 @@ const approvalBusinessTypeOptions = [
   { value: 'INVOICE_REISSUE', label: '发票重开' },
   { value: 'CONTRACT', label: '合同' },
   { value: 'CONTRACT_CHANGE', label: '合同变更' },
+  { value: 'CONTRACT_REVOKE', label: '合同撤销' },
   { value: 'LICENSE', label: 'License' },
   { value: 'OPPORTUNITY', label: '商机' }
 ]
@@ -1257,6 +1285,7 @@ const businessTypeLabel = (t: EntityType): string => {
     INVOICE_REISSUE: '发票重开',
     CONTRACT: '合同',
     CONTRACT_CHANGE: '合同变更',
+    CONTRACT_REVOKE: '合同撤销',
     LICENSE: 'License',
     OPPORTUNITY: '商机'
   }
@@ -1555,7 +1584,7 @@ const handleLicenseIssued = async (): Promise<void> => {
 // 条4：REJECTED 行修改并重新提交。
 // 合同、发票在审批中心内打开既有编辑弹窗；其他业务仍进入对应业务页面处理。
 const handleResubmit = async (row: ApprovalListItem): Promise<void> => {
-  if (row.business_type === 'CONTRACT_CHANGE') return
+  if (row.business_type === 'CONTRACT_CHANGE' || row.business_type === 'CONTRACT_REVOKE') return
   resubmitPendingId.value = row.id
   try {
     if (row.business_type === 'CONTRACT') {
@@ -1602,7 +1631,7 @@ const handleResubmit = async (row: ApprovalListItem): Promise<void> => {
     })
     if (!confirmed) return
     // 跳转到对应实体编辑页
-    const route: Record<Exclude<EntityType, 'CONTRACT' | 'CONTRACT_CHANGE' | 'INVOICE' | 'INVOICE_REISSUE'>, string | ReturnType<typeof customerDetailRoute>> = {
+    const route: Record<Exclude<EntityType, 'CONTRACT' | 'CONTRACT_CHANGE' | 'CONTRACT_REVOKE' | 'INVOICE' | 'INVOICE_REISSUE'>, string | ReturnType<typeof customerDetailRoute>> = {
       // 回款无独立编辑页（/payments 为列表页）：跳列表页 + info 提示，
       // 保证不白屏/不断旅程；用户在列表内修改后重新提交审批。
       PAYMENT: `/payments`,
@@ -1614,7 +1643,7 @@ const handleResubmit = async (row: ApprovalListItem): Promise<void> => {
         ? `/opportunities?opportunityId=${row.business_public_id}`
         : '/opportunities'
     }
-    const target = route[row.business_type as Exclude<EntityType, 'CONTRACT' | 'CONTRACT_CHANGE' | 'INVOICE' | 'INVOICE_REISSUE'>]
+    const target = route[row.business_type as Exclude<EntityType, 'CONTRACT' | 'CONTRACT_CHANGE' | 'CONTRACT_REVOKE' | 'INVOICE' | 'INVOICE_REISSUE'>]
     await router.push(target)
     // PAYMENT 目标是列表页，无法直接进入驳回回款的编辑入口——补 info 引导，
     // 旅程不断（比原 window.location.assign hash bug 强）。
@@ -1757,7 +1786,7 @@ const getRowActions = (row: ApprovalListItem): TableRowActionSet => {
       resultType: 'none'
     })
   }
-  if (activeTab.value === 'submitted' && row.status === 'REJECTED' && row.business_type !== 'CONTRACT_CHANGE') {
+  if (activeTab.value === 'submitted' && row.status === 'REJECTED' && row.business_type !== 'CONTRACT_CHANGE' && row.business_type !== 'CONTRACT_REVOKE') {
     primaryActions.push({
       id: 'resubmit',
       label: '修改并重新提交',

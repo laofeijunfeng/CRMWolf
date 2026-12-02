@@ -171,6 +171,16 @@ class FileStorageService:
         """保存合同变更附件\uff0c仅允许 PDF 和 DOCX。"""
         return self._save_contract_document("contract_changes", team_id, contract_id, filename, content)
 
+    def save_contract_revoke_file(
+        self,
+        team_id: int,
+        contract_id: int,
+        filename: str,
+        content: bytes,
+    ) -> str:
+        """保存合同撤销凭证附件，仅允许 PDF 和 DOCX。"""
+        return self._save_contract_document("contract_revokes", team_id, contract_id, filename, content)
+
     def _save_contract_document(
         self,
         root: str,

@@ -12,7 +12,7 @@ from app.constants.opportunity_loss import CONTRACT_LOSS_BLOCK_REASON
 from app.crud.customer import customer_crud
 from app.crud.deal_journey import deal_journey_crud
 from app.models.approval import ApprovalStatus
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractStatus
 from app.models.opportunity import OpportunityStatus
 from app.schemas.customer import ProcurementMethodInfo
 from app.schemas.opportunity import CurrentStageSnapshotInfo, OpportunityDetailResponse
@@ -26,6 +26,7 @@ def opportunity_loss_unavailable_reason(db: Session, opportunity, team_id: int |
         Contract.opportunity_id == opportunity.id,
         Contract.team_id == team_id,
         Contract.deleted_at.is_(None),
+        Contract.status != ContractStatus.REVOKED,
     ).first() is not None
     return CONTRACT_LOSS_BLOCK_REASON if has_contract else None
 
@@ -335,6 +336,25 @@ def opportunity_detail_response(
         journey_public_id=journey_public_id,
         customer_public_id_override=customer.public_id if customer else None,
     )
+    revoked_contract_number: str | None = None
+    if (
+        opportunity.status == OpportunityStatus.WON.value
+        and team_id is not None
+        and payload.get("loss_unavailable_reason") is None
+    ):
+        revoked_contract = (
+            db.query(Contract.contract_number)
+            .filter(
+                Contract.opportunity_id == opportunity.id,
+                Contract.team_id == team_id,
+                Contract.deleted_at.is_(None),
+                Contract.status == ContractStatus.REVOKED,
+            )
+            .order_by(Contract.revoked_at.desc(), Contract.id.desc())
+            .first()
+        )
+        if revoked_contract is not None:
+            revoked_contract_number = revoked_contract[0]
     payload.update(
         {
             "current_stage_snapshot": current_stage_snapshot,
@@ -359,6 +379,7 @@ def opportunity_detail_response(
                 if creator_info
                 else None
             ),
+            "revoked_contract_number": revoked_contract_number,
         }
     )
     return OpportunityDetailResponse(**payload)

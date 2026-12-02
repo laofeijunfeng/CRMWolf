@@ -25,6 +25,7 @@ class ContractStatus:
     EFFECTIVE = "EFFECTIVE"
     EXPIRED = "EXPIRED"
     TERMINATED = "TERMINATED"
+    REVOKED = "REVOKED"
 
 
 class PaymentStatus:
@@ -112,6 +113,9 @@ class Contract(Base):
     )
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True, comment="删除时间\uff08软删除标记\uff09"
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, comment="合同撤销生效时间"
     )
 
     payment_plans: Mapped[list["PaymentPlan"]] = relationship(

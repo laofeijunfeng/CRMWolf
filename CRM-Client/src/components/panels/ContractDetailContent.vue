@@ -46,6 +46,7 @@ import { AmountText, DataViewStatePanel, FileAttachment, InputField, TextareaFie
 import contractApi, {
   type ContractChangeResponse,
   type ContractResponse,
+  type ContractRevokeResponse,
   type ContractStatus,
   type LicenseType
 } from '@/api/contract'
@@ -118,10 +119,17 @@ const changeAmount = ref<string>('')
 const changeReason = ref<string>('')
 const changeFile = ref<File | undefined>(undefined)
 const changeFormError = ref<string>('')
+const revokeDialogOpen = ref<boolean>(false)
+const revokeSubmitting = ref<boolean>(false)
+const revokeReason = ref<string>('')
+const revokeFile = ref<File | undefined>(undefined)
+const revokeFormError = ref<string>('')
+const revokeRequestId = ref<number>(0)
 
 const statusesWithPaymentPlans: readonly ContractStatus[] = [
   'SIGNED',
-  'EXPIRED'
+  'EXPIRED',
+  'REVOKED'
 ]
 
 const currentUserId = computed<string>(() => {
@@ -155,6 +163,10 @@ const canApproveGeneric = computed<boolean>(() => {
 const canApproveContractChange = computed<boolean>(() => {
   return props.canApprove || permissionStore.canApproveAll('contract') || permissionStore.canApproveOwn('contract')
 })
+const canApproveContractRevoke = computed<boolean>(() => {
+  return props.canApprove || permissionStore.canApproveAll('contract') || permissionStore.canApproveOwn('contract')
+})
+const isRevoked = computed<boolean>(() => contractInfo.value?.status === 'REVOKED')
 const canShowPaymentPlans = computed<boolean>(() => {
   const status = contractInfo.value?.status
   return status !== undefined && statusesWithPaymentPlans.includes(status)
@@ -171,14 +183,44 @@ const changeHistory = computed<ContractChangeResponse[]>(() => {
 const changeFloorAmount = computed<string>(() => contractInfo.value?.financial_snapshot?.floor_amount ?? '0')
 const pendingNewAmount = computed<string>(() => pendingContractChange.value?.change_items.find(item => item.key === 'contract_amount')?.new_value ?? '')
 const contractChangeEntityType = 'CONTRACT_CHANGE' as const
+const contractRevokeEntityType = 'CONTRACT_REVOKE' as const
+const pendingContractRevoke = computed<ContractRevokeResponse | null>(() => contractInfo.value?.pending_revoke ?? null)
+const revokeHistory = computed<ContractRevokeResponse[]>(() => {
+  const history = contractInfo.value?.revoke_history ?? []
+  return [...history].sort((left, right) => {
+    const timeDifference = Date.parse(right.created_time) - Date.parse(left.created_time)
+    return timeDifference !== 0 ? timeDifference : right.id - left.id
+  })
+})
 
 const showContractChangeEntry = computed<boolean>(() => {
   const contract = contractInfo.value
   return !props.readonly && contract !== null && contract.approval_phase === 'approved' &&
-    contract.status !== 'TERMINATED' && contract.creator_id === currentUserId.value
+    contract.status !== 'TERMINATED' && contract.status !== 'REVOKED' && contract.creator_id === currentUserId.value
 })
 const canRequestContractChange = computed<boolean>(() => {
-  return showContractChangeEntry.value && pendingContractChange.value === null && contractInfo.value?.can_request_change === true
+  return showContractChangeEntry.value &&
+    pendingContractChange.value === null &&
+    pendingContractRevoke.value === null &&
+    contractInfo.value?.can_request_change === true
+})
+
+const showContractRevokeEntry = computed<boolean>(() => {
+  const contract = contractInfo.value
+  return !props.readonly && contract !== null && contract.approval_phase === 'approved' &&
+    contract.status !== 'TERMINATED' && contract.status !== 'REVOKED' &&
+    (contract.creator_id === currentUserId.value || contract.owner_id === currentUserId.value)
+})
+const canRequestContractRevoke = computed<boolean>(() => {
+  return showContractRevokeEntry.value &&
+    pendingContractRevoke.value === null &&
+    contractInfo.value?.can_request_revoke === true
+})
+const revokeDisabledMessage = computed<string>(() => {
+  if (pendingContractRevoke.value !== null) {
+    return '已有一条撤销申请在审批中，审批结束前不能再次发起'
+  }
+  return contractInfo.value?.revoke_disabled_reason ?? ''
 })
 
 const changeRequestId = ref<number>(0)
@@ -245,6 +287,53 @@ const downloadContractChangeAttachment = async (change: ContractChangeResponse):
     await approvalGenericApi.downloadApprovalAttachment(contractChangeEntityType, change.id, change.attachment_name)
   } catch (error) {
     handleApiError(error, '下载合同变更附件')
+  }
+}
+
+const openContractRevokeDialog = (): void => {
+  if (!canRequestContractRevoke.value) return
+  revokeReason.value = ''
+  revokeFile.value = undefined
+  revokeFormError.value = ''
+  revokeDialogOpen.value = true
+}
+
+const submitContractRevoke = async (): Promise<void> => {
+  const contract = contractInfo.value
+  if (revokeSubmitting.value || !canRequestContractRevoke.value || contract === null) return
+  const reason = revokeReason.value.trim()
+  if (reason.length === 0) {
+    revokeFormError.value = '请输入撤销原因'
+    return
+  }
+  const requestId = ++revokeRequestId.value
+  const contractId = contract.id
+  revokeSubmitting.value = true
+  revokeFormError.value = ''
+  try {
+    await contractApi.createContractRevoke(contractId, { reason }, revokeFile.value)
+    if (requestId !== revokeRequestId.value || props.contractId !== contractId) return
+    revokeDialogOpen.value = false
+    toast.success('合同撤销申请已提交审批')
+    const refreshed = await refreshCurrentContractState()
+    if (requestId !== revokeRequestId.value || props.contractId !== contractId) return
+    if (!refreshed) toast.warning('撤销申请已提交，但详情刷新失败，请稍后重试。')
+    emit('refresh')
+  } catch (error) {
+    if (requestId !== revokeRequestId.value || props.contractId !== contractId) return
+    revokeFormError.value = '提交失败，请稍后重试'
+    handleApiError(error, '提交合同撤销审批')
+  } finally {
+    if (requestId === revokeRequestId.value) revokeSubmitting.value = false
+  }
+}
+
+const downloadContractRevokeAttachment = async (revoke: ContractRevokeResponse): Promise<void> => {
+  if (revoke.attachment_name === null) return
+  try {
+    await approvalGenericApi.downloadApprovalAttachment(contractRevokeEntityType, revoke.id, revoke.attachment_name)
+  } catch (error) {
+    handleApiError(error, '下载合同撤销凭证附件')
   }
 }
 
@@ -392,6 +481,12 @@ const resetState = (): void => {
   changeReason.value = ''
   changeFile.value = undefined
   changeFormError.value = ''
+  revokeRequestId.value += 1
+  revokeDialogOpen.value = false
+  revokeSubmitting.value = false
+  revokeReason.value = ''
+  revokeFile.value = undefined
+  revokeFormError.value = ''
 }
 
 // ==================== Event Seams ====================
@@ -545,6 +640,7 @@ watch(
 onBeforeUnmount((): void => {
   activeRequestId.value += 1
   changeRequestId.value += 1
+  revokeRequestId.value += 1
   revokeContractFilePreviewUrl()
 })
 </script>
@@ -584,9 +680,23 @@ onBeforeUnmount((): void => {
           <DetailSheetTitle class="text-lg font-semibold truncate">
             {{ contractInfo?.contract_name || '合同详情' }}
           </DetailSheetTitle>
-          <DetailSheetDescription class="flex items-center gap-2 mt-1 min-h-6">
+          <DetailSheetDescription class="flex flex-wrap items-center gap-2 mt-1 min-h-6">
             <StatusBadge v-if="contractInfo" type="contract" :status="contractInfo.status.toLowerCase()" />
-            <span v-else class="text-sm text-muted-foreground">
+            <span
+              v-if="contractInfo && pendingContractRevoke !== null"
+              class="inline-flex items-center rounded-full border border-warning/30 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning"
+              data-testid="contract-revoke-pending-badge"
+            >
+              撤销审批中
+            </span>
+            <span
+              v-if="contractInfo && isRevoked && contractInfo.revoked_at"
+              class="text-xs text-muted-foreground"
+              data-testid="contract-revoked-at"
+            >
+              已于 {{ formatDateTime(contractInfo.revoked_at) }} 审批撤销
+            </span>
+            <span v-if="!contractInfo" class="text-sm text-muted-foreground">
               {{ loading ? '正在加载合同信息' : '查看合同基础信息与审批进度' }}
             </span>
           </DetailSheetDescription>
@@ -594,7 +704,11 @@ onBeforeUnmount((): void => {
 
         <div v-if="contractInfo" class="amount-summary">
           <div class="amount-label">合同总金额</div>
-          <AmountText :value="contractInfo.total_amount" size="lg" />
+          <AmountText
+            :value="contractInfo.total_amount"
+            size="lg"
+            :class="{ 'line-through text-muted-foreground': isRevoked }"
+          />
           <div v-if="pendingContractChange !== null" class="mt-2 max-w-sm rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
             合同变更审批中：金额拟改为 {{ formatCurrencyValue(pendingNewAmount) }}
           </div>
@@ -642,6 +756,21 @@ onBeforeUnmount((): void => {
           </template>
 
           <template v-else-if="contractInfo">
+            <div
+              v-if="pendingContractRevoke !== null"
+              class="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning"
+              data-testid="contract-revoke-pending-banner"
+            >
+              当前合同正在撤销审批中，审批期间不可发起变更、回款、开票或 License 申请；审批通过后合同将变为「已撤销」且未回款计划将自动作废。
+            </div>
+            <div
+              v-else-if="isRevoked"
+              class="rounded-lg border border-border bg-muted/50 px-4 py-3 text-sm text-muted-foreground"
+              data-testid="contract-revoked-banner"
+            >
+              该合同已审批撤销，当前为只读归档记录，不计入有效合同统计，原未回款计划已失效。关联商机已解锁，可标记输单或重签新合同。
+            </div>
+
             <!-- 基本信息卡片 -->
             <Card class="info-card">
               <CardContent class="p-0">
@@ -791,12 +920,69 @@ onBeforeUnmount((): void => {
               </CardContent>
             </Card>
 
+            <Card v-if="!readonly && pendingContractRevoke !== null" class="info-card" data-testid="contract-revoke-approval-card">
+              <CardContent class="p-0">
+                <div class="px-4 pt-4"><h3 class="section-title">合同撤销审批</h3></div>
+                <div class="p-4 space-y-3">
+                  <div class="rounded-md bg-muted/40 p-3 text-sm space-y-1.5">
+                    <div><span class="text-muted-foreground">撤销原因：</span><span>{{ pendingContractRevoke.reason }}</span></div>
+                    <div v-if="pendingContractRevoke.attachment_name !== null" class="flex items-center gap-2">
+                      <span class="text-muted-foreground">凭证附件：</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        :aria-label="`下载${pendingContractRevoke.attachment_name}`"
+                        @click="downloadContractRevokeAttachment(pendingContractRevoke)"
+                      >
+                        <Download class="w-4 h-4 mr-1" aria-hidden="true" />
+                        {{ pendingContractRevoke.attachment_name }}
+                      </Button>
+                    </div>
+                  </div>
+                  <ApprovalProcessGeneric
+                    :entity-type="contractRevokeEntityType"
+                    :entity-id="pendingContractRevoke.id"
+                    title="合同撤销审批"
+                    :is-submitter="pendingContractRevoke.creator_id === currentUserId"
+                    :can-approve="canApproveContractRevoke"
+                    :allow-resubmit="false"
+                    @approved="handleApprovalActionDone"
+                    @rejected="handleApprovalActionDone"
+                    @withdrawn="handleApprovalActionDone"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card v-if="revokeHistory.length > 0" class="info-card contract-revoke-history-card" data-testid="contract-revoke-history-card">
+              <CardContent class="p-0">
+                <div class="px-4 pt-4"><h3 class="section-title">合同撤销记录</h3></div>
+                <div class="p-4 divide-y divide-border">
+                  <article v-for="item in revokeHistory" :key="item.id" data-testid="contract-revoke-history-row" class="flex flex-wrap justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                    <div class="min-w-0 grid gap-1 text-sm">
+                      <strong>{{ formatDateTime(item.created_time) }}</strong>
+                      <span>撤销原因：{{ item.reason }}</span>
+                      <span v-if="item.applied_at" class="text-xs text-muted-foreground">生效时间：{{ formatDateTime(item.applied_at) }}</span>
+                    </div>
+                    <div class="flex items-start gap-2">
+                      <StatusBadge type="approvalPhase" :status="item.approval_phase" />
+                      <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
+                        <Download class="w-4 h-4 mr-1" aria-hidden="true" />附件
+                      </Button>
+                    </div>
+                  </article>
+                </div>
+              </CardContent>
+            </Card>
+
             <!-- 回款计划卡片 -->
             <ContractPaymentPlans
               v-if="!readonly && canShowPaymentPlans && paymentContractInfo !== undefined"
               :contract-id="contractInfo.id"
               :contract-status="contractInfo.status"
               :contract-info="paymentContractInfo"
+              :has-pending-revoke="pendingContractRevoke !== null"
               @plan-updated="handlePaymentPlanUpdated"
               @view-plan="handleViewPaymentPlan"
             />
@@ -844,11 +1030,34 @@ onBeforeUnmount((): void => {
 
       <!-- Footer -->
       <DetailSheetFooter v-if="!readonly" class="p-4 border-t border-border footer-actions">
-        <div v-if="showContractChangeEntry" class="mr-auto flex flex-col items-start gap-2">
-          <p v-if="!canRequestContractChange" class="text-sm text-muted-foreground">
-            {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : contractInfo?.change_disabled_reason }}
+        <div v-if="showContractChangeEntry || showContractRevokeEntry" class="mr-auto flex flex-col items-start gap-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              v-if="showContractChangeEntry"
+              type="button"
+              :disabled="!canRequestContractChange"
+              @click="openContractChangeDialog"
+            >
+              申请变更合同
+            </Button>
+            <Button
+              v-if="showContractRevokeEntry"
+              type="button"
+              variant="outline"
+              class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              data-testid="request-contract-revoke-btn"
+              :disabled="!canRequestContractRevoke"
+              @click="openContractRevokeDialog"
+            >
+              申请撤销合同
+            </Button>
+          </div>
+          <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-xs text-muted-foreground">
+            {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : pendingContractRevoke !== null ? '合同撤销审批中，暂不可发起变更' : contractInfo?.change_disabled_reason }}
           </p>
-          <Button type="button" :disabled="!canRequestContractChange" @click="openContractChangeDialog">申请变更合同</Button>
+          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-xs text-muted-foreground" data-testid="contract-revoke-disabled-reason">
+            {{ revokeDisabledMessage }}
+          </p>
         </div>
         <Button
           v-if="canEditContract"
@@ -920,6 +1129,55 @@ onBeforeUnmount((): void => {
       <DialogFooter>
         <Button type="button" variant="outline" :disabled="changeSubmitting" @click="changeDialogOpen = false">取消</Button>
         <Button type="submit" form="contract-change-form" :loading="changeSubmitting">提交审批</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+
+  <Dialog v-if="!readonly && contractInfo" :open="revokeDialogOpen" @update:open="value => { if (!revokeSubmitting) revokeDialogOpen = value }">
+    <DialogContent size="lg" v-bind="elevated ? { elevated: true } : {}">
+      <DialogHeader>
+        <DialogTitle>申请撤销合同</DialogTitle>
+        <DialogDescription>审批通过后合同状态将变更为「已撤销」，未回款计划自动失效，关联商机将解锁输单或重签。</DialogDescription>
+      </DialogHeader>
+      <form id="contract-revoke-form" class="grid gap-4" @submit.prevent="submitContractRevoke">
+        <div class="rounded-md bg-muted/40 p-3 text-sm space-y-1.5">
+          <div class="flex justify-between"><span>合同编号</span><strong>{{ contractInfo.contract_number }}</strong></div>
+          <div class="flex justify-between"><span>关联商机</span><strong>{{ formatText(contractInfo.opportunity_info?.opportunity_name) }}</strong></div>
+          <div class="flex justify-between"><span>合同金额</span><strong>{{ formatCurrencyValue(contractInfo.total_amount) }}</strong></div>
+          <div class="pt-1.5 mt-1.5 border-t border-border grid grid-cols-2 gap-2 text-muted-foreground">
+            <span>已回款记录：{{ contractInfo.revoke_fulfillment_snapshot?.payment_record_count ?? 0 }} 笔</span>
+            <span>开票申请：{{ contractInfo.revoke_fulfillment_snapshot?.invoice_count ?? 0 }} 条</span>
+            <span>License 申请：{{ contractInfo.revoke_fulfillment_snapshot?.license_count ?? 0 }} 条</span>
+            <span>未回款计划：{{ contractInfo.revoke_fulfillment_snapshot?.pending_payment_plan_count ?? 0 }} 期（通过后失效）</span>
+          </div>
+        </div>
+        <TextareaField
+          id="contract-revoke-reason"
+          :model-value="revokeReason"
+          label="撤销原因"
+          placeholder="请填写撤销合同的具体原因，例如客户取消采购或需重新签约..."
+          required
+          :disabled="revokeSubmitting"
+          @update:model-value="revokeReason = String($event ?? '')"
+        />
+        <FileAttachment
+          :files="revokeFile === undefined ? [] : [{ id: revokeFile.name, name: revokeFile.name, size: revokeFile.size, mimeType: revokeFile.type }]"
+          mode="manage"
+          title="凭证附件（可选，支持 PDF / DOCX）"
+          accept=".pdf,.docx"
+          :max-size-mb="10"
+          :disabled="revokeSubmitting"
+          :allow-preview="false"
+          :allow-download="false"
+          @upload="files => { revokeFile = files[0] }"
+          @remove="revokeFile = undefined"
+          @error="revokeFormError = $event"
+        />
+        <p v-if="revokeFormError" class="text-sm text-destructive" role="alert">{{ revokeFormError }}</p>
+      </form>
+      <DialogFooter>
+        <Button type="button" variant="outline" :disabled="revokeSubmitting" @click="revokeDialogOpen = false">取消</Button>
+        <Button type="submit" form="contract-revoke-form" variant="destructive" :loading="revokeSubmitting" data-testid="submit-contract-revoke-btn">提交审批</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

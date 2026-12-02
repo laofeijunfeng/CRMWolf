@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from app.models.contract_change import ContractChangeRequest
+    from app.models.contract_revoke import ContractRevokeRequest
     from app.models.invoice import InvoiceReissueApplication
     from app.models.opportunity import Opportunity
     from app.models.payment import PaymentRecord
@@ -62,6 +63,7 @@ class ApprovalEntityAdapter(Protocol[_EntityT]):
 _BUSINESS_TYPE_DISPLAY_NAMES = {
     BusinessType.CONTRACT: "合同",
     BusinessType.CONTRACT_CHANGE: "合同变更",
+    BusinessType.CONTRACT_REVOKE: "合同撤销",
     BusinessType.PAYMENT: "回款登记",
     BusinessType.INVOICE: "发票申请",
     BusinessType.INVOICE_REISSUE: "发票重开申请",
@@ -167,6 +169,49 @@ class ContractChangeAdapter:
         contract = getattr(entity, "contract", None)
         contract_name = getattr(contract, "contract_name", None) if contract is not None else None
         return f"{contract_name}·合同变更" if contract_name else f"合同变更#{entity.id}"
+
+
+class ContractRevokeAdapter:
+    """合同撤销独立审批；只有末节点通过才把合同置为已撤销并作废未完成回款计划。"""
+
+    business_type = BusinessType.CONTRACT_REVOKE
+
+    def get_entity(self, db: Session, business_id: int, team_id: int) -> ContractRevokeRequest | None:
+        from app.crud.contract_revoke import contract_revoke_crud
+        return contract_revoke_crud.get_by_id(db, business_id, team_id)
+
+    def get_submitter(self, entity: ContractRevokeRequest) -> tuple[str, str | None]:
+        return cast("str", entity.creator_id), None
+
+    def match_kwargs(self, entity: ContractRevokeRequest) -> _ApprovalMatchKwargs:
+        raise ValueError("合同撤销不支持重新提交，请在合同详情重新发起撤销")
+
+    def on_submit(self, db: Session, entity: ContractRevokeRequest | None) -> None:
+        if entity is None:  # E4 守卫
+            return
+
+    def on_approved(self, db: Session, entity: ContractRevokeRequest | None) -> None:
+        if entity is None:  # E4 守卫
+            return
+        from app.services.contract_revoke import contract_revoke_service
+        contract_revoke_service.apply_approved_revoke(db, entity)
+
+    def on_rejected(self, db: Session, entity: ContractRevokeRequest | None) -> None:
+        if entity is None:  # E4 守卫
+            return
+        from app.services.contract_revoke import contract_revoke_service
+        contract_revoke_service.release_pending(entity)
+
+    def on_cancelled(self, db: Session, entity: ContractRevokeRequest | None) -> None:
+        if entity is None:  # E4 守卫
+            return
+        from app.services.contract_revoke import contract_revoke_service
+        contract_revoke_service.release_pending(entity)
+
+    def get_name(self, entity: ContractRevokeRequest) -> str:
+        contract = getattr(entity, "contract", None)
+        contract_name = getattr(contract, "contract_name", None) if contract is not None else None
+        return f"{contract_name}·合同撤销" if contract_name else f"合同撤销#{entity.id}"
 
 
 class PaymentRecordAdapter:
@@ -492,6 +537,7 @@ class OpportunityAdapter:
 _REGISTRY: dict[str, ApprovalEntityAdapter[Any]] = {
     BusinessType.CONTRACT: ContractAdapter(),
     BusinessType.CONTRACT_CHANGE: ContractChangeAdapter(),
+    BusinessType.CONTRACT_REVOKE: ContractRevokeAdapter(),
     BusinessType.PAYMENT: PaymentRecordAdapter(),
     BusinessType.INVOICE: InvoiceApplicationAdapter(),
     BusinessType.INVOICE_REISSUE: InvoiceReissueApplicationAdapter(),
@@ -519,6 +565,7 @@ def get_approval_action_path(business_type: str) -> str:
     paths = {
         BusinessType.CONTRACT: "/contracts",
         BusinessType.CONTRACT_CHANGE: "/contracts",
+        BusinessType.CONTRACT_REVOKE: "/contracts",
         BusinessType.PAYMENT: "/payments/records",
         BusinessType.INVOICE: "/invoices",
         BusinessType.INVOICE_REISSUE: "/invoices",
@@ -569,6 +616,16 @@ def get_approval_card_fields(db: Session, business_type: str, entity: object) ->
             "合同名称": getattr(contract, "contract_name", None),
             "合同金额": f"{_format_currency(old_amount)} → {_format_currency(new_amount)}",
             "变更原因": getattr(entity, "reason", None),
+        }
+
+    if business_type == BusinessType.CONTRACT_REVOKE:
+        contract = _change_contract(db, entity)
+        return {
+            "客户名称": _customer_name(db, business_type, entity),
+            "合同名称": getattr(contract, "contract_name", None),
+            "合同编号": getattr(contract, "contract_number", None),
+            "合同金额": _format_currency(getattr(contract, "total_amount", None)),
+            "撤销原因": getattr(entity, "reason", None),
         }
 
     if business_type == BusinessType.CONTRACT:
@@ -660,7 +717,7 @@ def get_approval_customer_id(db: Session, business_type: str, entity: object) ->
     if entity is None:
         return None
 
-    if business_type == BusinessType.CONTRACT_CHANGE:
+    if business_type in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE):
         contract = _change_contract(db, entity)
         return int(contract.customer_id) if contract is not None and contract.customer_id else None
 
@@ -717,7 +774,7 @@ def get_approval_customer_name(db: Session, business_type: str, entity: object) 
     if entity is None:
         return None
 
-    if business_type == BusinessType.CONTRACT_CHANGE:
+    if business_type in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE):
         contract = _change_contract(db, entity)
         if contract is None:
             return None

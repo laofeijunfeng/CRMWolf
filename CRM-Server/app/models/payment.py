@@ -32,6 +32,7 @@ class PaymentPlanStatus:
     OVERDUE = "OVERDUE"
     PARTIAL = "PARTIAL"
     COMPLETED = "COMPLETED"
+    INVALIDATED = "INVALIDATED"
 
 
 class PaymentConfirmationStatus:
@@ -72,7 +73,7 @@ class PaymentPlan(Base):
         String(20),
         nullable=False,
         default=PaymentPlanStatus.PENDING,
-        comment="回款状态\uff1aPENDING, OVERDUE, PARTIAL, COMPLETED",
+        comment="回款状态：PENDING, OVERDUE, PARTIAL, COMPLETED, INVALIDATED",
     )
     notes: Mapped[str | None] = mapped_column(Text, comment="备注")
     created_time: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=business_now, comment="创建时间")

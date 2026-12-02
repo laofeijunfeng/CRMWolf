@@ -212,6 +212,7 @@ const paymentPlanStatusLabels: Record<PaymentPlanStatus, string> = {
   OVERDUE: '已逾期',
   PARTIAL: '部分回款',
   COMPLETED: '已登记',
+  INVALIDATED: '已作废',
 }
 const paymentPlanStatus = computed(() => {
   const status = paymentPlanContext.value?.status

@@ -22,6 +22,7 @@ class PaymentPlanStatusEnum(str, Enum):
     OVERDUE = "OVERDUE"
     PARTIAL = "PARTIAL"
     COMPLETED = "COMPLETED"
+    INVALIDATED = "INVALIDATED"
     
     @property
     def description(self) -> str:
@@ -29,7 +30,8 @@ class PaymentPlanStatusEnum(str, Enum):
             "PENDING": "待回款",
             "OVERDUE": "已逾期",
             "PARTIAL": "部分回款",
-            "COMPLETED": "已登记"
+            "COMPLETED": "已登记",
+            "INVALIDATED": "已作废"
         }
         return descriptions.get(self.value, self.value)
 

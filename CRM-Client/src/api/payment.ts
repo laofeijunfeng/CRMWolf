@@ -95,7 +95,7 @@ export interface PaymentRecordInfo {
   invoice_application_count?: number  // Task 7.2: Number of invoice applications linked
 }
 
-export type PaymentPlanStatus = 'PENDING' | 'OVERDUE' | 'PARTIAL' | 'COMPLETED'
+export type PaymentPlanStatus = 'PENDING' | 'OVERDUE' | 'PARTIAL' | 'COMPLETED' | 'INVALIDATED'
 
 export type PaymentStatus = 'UNPAID' | 'PARTIAL' | 'COMPLETED' | 'OVERDUE'
 

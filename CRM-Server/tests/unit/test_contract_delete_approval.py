@@ -79,6 +79,7 @@ def db_session():
         Column('creator_id', String(100), nullable=False),
         Column('last_modified_time', DateTime, nullable=False),
         Column('deleted_at', DateTime, nullable=True),
+        Column('revoked_at', DateTime, nullable=True),
     )
 
     # 审批流程表

@@ -4,12 +4,12 @@ import { OptionalNullableStringSchema, OptionalStringFromNullableSchema } from '
 import { z } from 'zod'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
 
-export type ContractExportTab = 'all' | 'DRAFT' | 'PENDING_REVIEW' | 'SIGNED'
+export type ContractExportTab = 'all' | 'DRAFT' | 'PENDING_REVIEW' | 'SIGNED' | 'REVOKED'
 
 export type LicenseType = 'SUBSCRIPTION' | 'PERPETUAL'
 export type PurchaseType = 'NEW' | 'RENEWAL' | 'EXPANSION'
 
-export type ContractStatus = 'DRAFT' | 'PENDING_REVIEW' | 'SIGNED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED'
+export type ContractStatus = 'DRAFT' | 'PENDING_REVIEW' | 'SIGNED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED' | 'REVOKED'
 export type ApprovalPhase = 'draft' | 'pending_review' | 'approved' | 'rejected'
 
 export interface ContractCreate {
@@ -65,6 +65,7 @@ export interface ContractListResponse {
   signing_date: string | null
   effective_date: string | null
   expiry_date: string | null
+  revoked_at?: string | null
   owner_id: string
   creator_id: string
   created_time: string
@@ -147,6 +148,37 @@ export const ContractFinancialSnapshotSchema = z.object({
 export type ContractChangeResponse = z.infer<typeof ContractChangeResponseSchema>
 export type ContractFinancialSnapshot = z.infer<typeof ContractFinancialSnapshotSchema>
 
+export interface ContractRevokeCreate {
+  reason: string
+}
+
+export const ContractRevokeFulfillmentSnapshotSchema = z.object({
+  payment_record_count: z.number().int().nonnegative().default(0),
+  invoice_count: z.number().int().nonnegative().default(0),
+  license_count: z.number().int().nonnegative().default(0),
+  pending_change_count: z.number().int().nonnegative().default(0),
+  pending_revoke_count: z.number().int().nonnegative().default(0),
+  pending_payment_plan_count: z.number().int().nonnegative().default(0),
+})
+
+export const ContractRevokeResponseSchema = z.object({
+  id: z.number().int().positive(),
+  contract_id: z.number().int().positive(),
+  creator_id: z.string(),
+  reason: z.string(),
+  approval_phase: z.enum(['draft', 'pending_review', 'approved', 'rejected']),
+  fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.optional(),
+  attachment_name: z.string().nullable(),
+  attachment_size: z.number().int().nonnegative().nullable(),
+  attachment_mime_type: z.string().nullable(),
+  applied_at: z.string().nullable().optional(),
+  created_time: z.string(),
+  updated_time: z.string(),
+})
+
+export type ContractRevokeFulfillmentSnapshot = z.infer<typeof ContractRevokeFulfillmentSnapshotSchema>
+export type ContractRevokeResponse = z.infer<typeof ContractRevokeResponseSchema>
+
 export interface ContractResponse {
   id: number
   contract_number: string
@@ -164,6 +196,7 @@ export interface ContractResponse {
   signing_date: string | null
   effective_date: string | null
   expiry_date: string | null
+  revoked_at?: string | null
   owner_id: string
   creator_id: string
   created_time: string
@@ -187,6 +220,11 @@ export interface ContractResponse {
   pending_change?: ContractChangeResponse | null
   change_history?: ContractChangeResponse[]
   financial_snapshot?: ContractFinancialSnapshot
+  can_request_revoke?: boolean
+  revoke_disabled_reason?: string | null
+  pending_revoke?: ContractRevokeResponse | null
+  revoke_history?: ContractRevokeResponse[]
+  revoke_fulfillment_snapshot?: ContractRevokeFulfillmentSnapshot | null
 }
 
 export interface ContractQueryParams {
@@ -258,7 +296,7 @@ const ContactBasicInfoSchema = z.object({
   position: OptionalNullableStringSchema
 })
 
-const ContractStatusSchema = z.enum(['DRAFT', 'PENDING_REVIEW', 'SIGNED', 'EFFECTIVE', 'EXPIRED', 'TERMINATED'])
+const ContractStatusSchema = z.enum(['DRAFT', 'PENDING_REVIEW', 'SIGNED', 'EFFECTIVE', 'EXPIRED', 'TERMINATED', 'REVOKED'])
 
 const ContractListItemSchema = z.object({
   id: z.number(),
@@ -283,6 +321,7 @@ const ContractListItemSchema = z.object({
   signing_date: z.string().nullable(),
   effective_date: z.string().nullable(),
   expiry_date: z.string().nullable(),
+  revoked_at: z.string().nullable().optional(),
   owner_id: z.string(),
   creator_id: z.string(),
   created_time: z.string(),
@@ -304,6 +343,11 @@ const ContractResponseSchema = ContractListItemSchema.extend({
   pending_change: ContractChangeResponseSchema.nullable().optional(),
   change_history: z.array(ContractChangeResponseSchema).optional(),
   financial_snapshot: ContractFinancialSnapshotSchema.optional(),
+  can_request_revoke: z.boolean().optional(),
+  revoke_disabled_reason: z.string().nullable().optional(),
+  pending_revoke: ContractRevokeResponseSchema.nullable().optional(),
+  revoke_history: z.array(ContractRevokeResponseSchema).optional(),
+  revoke_fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.nullable().optional(),
   contact_info: ContactBasicInfoSchema.optional(),
   contacts: z.array(z.object({
     id: z.number(),
@@ -317,7 +361,12 @@ const ContractDetailResponseSchema = ContractResponseSchema.extend({
   change_disabled_reason: z.string().nullable(),
   pending_change: ContractChangeResponseSchema.nullable(),
   change_history: z.array(ContractChangeResponseSchema),
-  financial_snapshot: ContractFinancialSnapshotSchema
+  financial_snapshot: ContractFinancialSnapshotSchema,
+  can_request_revoke: z.boolean().optional(),
+  revoke_disabled_reason: z.string().nullable().optional(),
+  pending_revoke: ContractRevokeResponseSchema.nullable().optional(),
+  revoke_history: z.array(ContractRevokeResponseSchema).optional(),
+  revoke_fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.nullable().optional(),
 })
 
 const PaginatedContractListResponseSchema = z.object({
@@ -447,6 +496,27 @@ export const contractApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema
     const response: unknown = await request.get(`/v1/contracts/${contractId}/changes/pending`)
     return ContractChangeResponseSchema.nullable().parse(response)
+  },
+
+  createContractRevoke: async (contractId: number, data: ContractRevokeCreate, file?: File): Promise<ContractRevokeResponse> => {
+    const formData = new FormData()
+    formData.append('revoke_payload', JSON.stringify(data))
+    if (file !== undefined) formData.append('file', file)
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.post(`/v1/contracts/${contractId}/revokes`, formData)
+    return ContractRevokeResponseSchema.parse(response)
+  },
+
+  getContractRevokes: async (contractId: number): Promise<ContractRevokeResponse[]> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.get(`/v1/contracts/${contractId}/revokes`)
+    return z.array(ContractRevokeResponseSchema).parse(response)
+  },
+
+  getPendingContractRevoke: async (contractId: number): Promise<ContractRevokeResponse | null> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.get(`/v1/contracts/${contractId}/revokes/pending`)
+    return ContractRevokeResponseSchema.nullable().parse(response)
   },
 
   updateContract: async (contractId: number, data: ContractUpdate): Promise<ContractResponse> => {

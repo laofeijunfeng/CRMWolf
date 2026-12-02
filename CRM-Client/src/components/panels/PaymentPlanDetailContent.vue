@@ -457,7 +457,8 @@ const mapPaymentPlanStatus = (status: string): string => {
     PENDING: 'pending',
     OVERDUE: 'overdue',
     PARTIAL: 'partial',
-    COMPLETED: 'completed'
+    COMPLETED: 'completed',
+    INVALIDATED: 'invalidated'
   }
   return Object.prototype.hasOwnProperty.call(statusMap, status) ? statusMap[status as PaymentPlanStatus] : status
 }

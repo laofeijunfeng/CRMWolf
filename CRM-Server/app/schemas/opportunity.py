@@ -343,6 +343,7 @@ class OpportunityDetailResponse(OpportunityResponse):
     customer_info: Optional['CustomerInfo'] = Field(None, description="客户详细信息")
     owner_info: OwnerInfo | None = Field(None, description="负责人信息")
     creator_info: OwnerInfo | None = Field(None, description="创建人信息")
+    revoked_contract_number: str | None = Field(None, description="最近一次被撤销的合同编号（仅在当前无有效合同时返回）")
 
 
 class OpportunityListResponse(OpportunityResponse):

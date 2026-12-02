@@ -32,6 +32,7 @@ from app.models.approval import (
 )
 from app.models.contract import Contract
 from app.models.contract_change import ContractChangeRequest
+from app.models.contract_revoke import ContractRevokeRequest
 from app.schemas.approval import (
     ApprovalActionRequest,
     ApprovalFlowCreate,
@@ -357,8 +358,12 @@ class ApprovalFlowCRUD:
         Returns:
             Tuple[Optional[ApprovalFlow], Optional[str]]: (匹配的审批流程, 错误信息)
         """
-        # 合同变更复用团队已配置的合同审批流程,不新增可配置流程类型。
-        flow_business_type = BusinessType.CONTRACT if business_type == BusinessType.CONTRACT_CHANGE else business_type
+        # 合同变更与合同撤销复用团队已配置的合同审批流程,不新增可配置流程类型。
+        flow_business_type = (
+            BusinessType.CONTRACT
+            if business_type in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE)
+            else business_type
+        )
         query = db.query(ApprovalFlow).filter(
             ApprovalFlow.is_active == 1,
             ApprovalFlow.business_type == flow_business_type,
@@ -381,6 +386,7 @@ class ApprovalFlowCRUD:
             display_names = {
                 BusinessType.CONTRACT: "合同",
                 BusinessType.CONTRACT_CHANGE: "合同",
+                BusinessType.CONTRACT_REVOKE: "合同",
                 BusinessType.PAYMENT: "回款",
                 BusinessType.INVOICE: "发票",
                 BusinessType.INVOICE_REISSUE: "发票重开申请",
@@ -1442,6 +1448,7 @@ class ApprovalCRUD:
         ids_by_type: dict[str, list[int]] = {
             BusinessType.CONTRACT: [],
             BusinessType.CONTRACT_CHANGE: [],
+            BusinessType.CONTRACT_REVOKE: [],
             BusinessType.INVOICE: [],
             BusinessType.INVOICE_REISSUE: [],
             BusinessType.PAYMENT: [],
@@ -1522,6 +1529,39 @@ class ApprovalCRUD:
                     "attachment_name": change.attachment_name,
                     "attachment_size": change.attachment_size,
                     "attachment_mime_type": change.attachment_mime_type,
+                }
+
+        # CONTRACT_REVOKE: both revoke request and original contract remain team scoped.
+        if ids_by_type[BusinessType.CONTRACT_REVOKE]:
+            revokes = safe_all(db.query(ContractRevokeRequest).filter(
+                ContractRevokeRequest.id.in_(ids_by_type[BusinessType.CONTRACT_REVOKE]),
+                ContractRevokeRequest.team_id == team_id,
+                ContractRevokeRequest.deleted_at.is_(None),
+            ))
+            revoked_contract_ids = list({cast("int", item.contract_id) for item in revokes if item.contract_id})
+            contracts = safe_all(db.query(Contract).filter(
+                Contract.id.in_(revoked_contract_ids),
+                Contract.team_id == team_id,
+                Contract.deleted_at.is_(None),
+            )) if revoked_contract_ids else []
+            contracts_by_id = {item.id: item for item in contracts}
+            customers_by_id = fetch_customers([item.customer_id for item in contracts])
+            for revoke in revokes:
+                contract = contracts_by_id.get(cast("int", revoke.contract_id))
+                if not contract:
+                    continue
+                revoke_id = cast("int", revoke.id)
+                summaries[(BusinessType.CONTRACT_REVOKE, revoke_id)] = {
+                    "application_number": contract.contract_number or f"CONTRACT-{contract.id}",
+                    "entity_name": contract.contract_name,
+                    "entity_amount": float(contract.total_amount) if contract.total_amount is not None else 0.0,
+                    "customer_info": customers_by_id.get(contract.customer_id),
+                    "reason": revoke.reason,
+                    "fulfillment_snapshot": revoke.fulfillment_snapshot_json,
+                    "attachment_path": revoke.attachment_path,
+                    "attachment_name": revoke.attachment_name,
+                    "attachment_size": revoke.attachment_size,
+                    "attachment_mime_type": revoke.attachment_mime_type,
                 }
 
         # CONTRACT

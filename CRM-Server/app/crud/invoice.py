@@ -490,6 +490,15 @@ class InvoiceApplicationCRUD:
             ).populate_existing().with_for_update().one_or_none()
             if payment_plan is None or int(payment_plan.contract_id) != int(contract.id):
                 raise ValueError("回款计划所属合同已变更\uff0c请重试")
+            from app.crud.contract_revoke import contract_revoke_crud
+            from app.models.contract import ContractStatus
+            from app.models.payment import PaymentPlanStatus
+            if contract.status == ContractStatus.REVOKED:
+                raise ValueError("已撤销的合同不能发起开票申请")
+            if payment_plan.status == PaymentPlanStatus.INVALIDATED:
+                raise ValueError("该回款计划已随合同撤销作废，不能发起开票申请")
+            if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
+                raise ValueError("该合同存在审批中的撤销申请，审批结束前不能发起开票申请")
             invoice_title = db.query(InvoiceTitle).filter_by(
                 id=obj_in.invoice_title_id, team_id=team_id,
             ).populate_existing().with_for_update().one_or_none()

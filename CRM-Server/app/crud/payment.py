@@ -511,6 +511,8 @@ class PaymentPlanCRUD:
         _customer_id = _plan_customer_id(db, plan_id=int(plan.id), team_id=int(plan.team_id))
         if not inspect(plan).modified:
             db.refresh(plan)
+        if plan.status == PaymentPlanStatus.INVALIDATED:
+            return plan
         payment_records = db.query(PaymentRecord).filter(
             PaymentRecord.payment_plan_id == plan.id
         ).all()
@@ -545,7 +547,7 @@ class PaymentPlanCRUD:
             and_(
                 PaymentPlan.team_id == team_id,
                 PaymentPlan.due_date < date.today(),
-                PaymentPlan.status != PaymentPlanStatus.COMPLETED
+                PaymentPlan.status.notin_([PaymentPlanStatus.COMPLETED, PaymentPlanStatus.INVALIDATED])
             )
         ).order_by(PaymentPlan.due_date.asc()).all()
         

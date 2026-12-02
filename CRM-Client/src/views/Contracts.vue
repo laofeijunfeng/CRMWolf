@@ -118,7 +118,8 @@ const contractStatusOptions = [
   { value: 'PENDING_REVIEW', label: '审批中' },
   { value: 'SIGNED', label: '已签署' },
   { value: 'EXPIRED', label: '已到期' },
-  { value: 'TERMINATED', label: '已终止' }
+  { value: 'TERMINATED', label: '已终止' },
+  { value: 'REVOKED', label: '已撤销' }
 ]
 
 const fields = computed<ListFieldDefinition[]>(() => {
@@ -719,13 +720,14 @@ const getRowActions = (row: ContractListResponse): TableRowActionSet => ({
 
 // ==================== 格式化函数 ====================
 const mapContractStatus = (status: string): string => {
-  const map: Record<string, 'draft' | 'pending_review' | 'signed' | 'expired' | 'terminated'> = {
+  const map: Record<string, 'draft' | 'pending_review' | 'signed' | 'expired' | 'terminated' | 'revoked'> = {
     'DRAFT': 'draft',
     'PENDING_REVIEW': 'pending_review',
     'SIGNED': 'signed',
     'EFFECTIVE': 'signed',
     'EXPIRED': 'expired',
-    'TERMINATED': 'terminated'
+    'TERMINATED': 'terminated',
+    'REVOKED': 'revoked'
   }
   return Object.prototype.hasOwnProperty.call(map, status) ? map[status] ?? status : status
 }

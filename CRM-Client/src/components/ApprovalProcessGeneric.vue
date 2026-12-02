@@ -55,6 +55,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 const SUBMIT_PERMISSIONS: Record<EntityType, string[]> = {
   CONTRACT: ['contract:submit'],
   CONTRACT_CHANGE: ['contract:submit'],
+  CONTRACT_REVOKE: ['contract:submit'],
   PAYMENT: ['payment:submit'],
   INVOICE: ['invoice:submit'],
   INVOICE_REISSUE: ['invoice_reissue:submit'],
@@ -120,7 +121,7 @@ const isPending = computed<boolean>(() => status.value === 'PENDING')
 const isRejected = computed<boolean>(() => status.value === 'REJECTED')
 const isCancelled = computed<boolean>(() => status.value === 'CANCELLED')
 const isContractChange = computed<boolean>(() => props.entityType === 'CONTRACT_CHANGE')
-const canResubmit = computed<boolean>(() => !isContractChange.value && (isRejected.value || isCancelled.value))
+const canResubmit = computed<boolean>(() => !isContractChange.value && props.entityType !== 'CONTRACT_REVOKE' && (isRejected.value || isCancelled.value))
 // 冲突重载后启用提交
 const isLocked = computed<boolean>(() => conflictNotice.value.length > 0)
 

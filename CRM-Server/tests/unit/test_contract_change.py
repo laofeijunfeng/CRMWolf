@@ -30,6 +30,7 @@ from app.models.approval import (  # noqa: E402
 )
 from app.models.contract import Contract, ContractStatus  # noqa: E402
 from app.models.contract_change import ContractChangeRequest  # noqa: E402
+from app.models.contract_revoke import ContractRevokeRequest  # noqa: E402
 from app.models.customer import Customer  # noqa: E402
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress  # noqa: E402
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus  # noqa: E402
@@ -75,6 +76,7 @@ def db_session(monkeypatch, tmp_path):
         ApprovalRecord.__table__,
         ApprovalParticipant.__table__,
         ContractChangeRequest.__table__,
+        ContractRevokeRequest.__table__,
         PaymentPlan.__table__,
         PaymentRecord.__table__,
         InvoiceApplication.__table__,

@@ -40,7 +40,7 @@ from app.core.list_query.license_status import license_expiry_text
 from app.crud.contract import ApprovalService, contract_crud
 from app.crud.customer import contact_crud
 from app.crud.opportunity import opportunity_crud
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer
 from app.models.opportunity import Opportunity
 from app.models.user import User
@@ -56,10 +56,14 @@ from app.schemas.contract import (
     ContractInternalCreate,
     ContractListResponse,
     ContractResponse,
+    ContractRevokeCreate,
+    ContractRevokeFulfillmentSnapshotResponse,
+    ContractRevokeResponse,
     ContractStatusEnum,
     ContractUpdate,
     MessageResponse,
     contract_change_response,
+    contract_revoke_response,
 )
 from app.schemas.list_export import ContractListExportRequest
 from app.services import contract_chart_stats
@@ -68,6 +72,14 @@ from app.services.contract_change import (
     ContractChangeError,
     ContractNotFoundError,
     contract_change_service,
+)
+from app.services.contract_revoke import (
+    ContractNotFoundError as RevokeContractNotFoundError,
+)
+from app.services.contract_revoke import (
+    ContractRevokeAttachment,
+    ContractRevokeError,
+    contract_revoke_service,
 )
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
@@ -84,6 +96,7 @@ _contract_edit_dependency = Depends(check_contract_edit_permission)
 _contract_delete_dependency = Depends(check_contract_delete_permission)
 _required_contract_file = File(..., description="合同邮件附件\uff08PDF/DOCX\uff0c必传\uff09")
 _optional_change_file = File(None)
+_optional_revoke_file = File(None)
 _standard_unit_price_query = Query(None, description="按客单价筛选")
 _standard_unit_price_exclude_query = Query(None, description="排除的客单价")
 _signing_date_start_query = Query(None, description="签署日期起始")
@@ -315,6 +328,7 @@ def _contract_response_base(
         "signing_date": contract.signing_date,
         "effective_date": contract.effective_date,
         "expiry_date": contract.expiry_date,
+        "revoked_at": contract.revoked_at,
         "owner_id": contract.owner_id,
         "creator_id": contract.creator_id,
         "created_time": contract.created_time,
@@ -1260,7 +1274,7 @@ def _chart_population(query: _ChartQuery) -> list[Contract]:
         license_expiry_date_end=query.license_expiry_date_end,
         filters=parsed_filters,
         sorts=parsed_sorts,
-    ).all())
+    ).filter(Contract.status != ContractStatus.REVOKED).all())
 
 
 @router.get("/chart", response_model=ContractChartResponse, summary="查询合同图表")
@@ -1358,6 +1372,73 @@ def get_pending_contract_change(
     return contract_change_response(change) if change else None
 
 
+@router.post(
+    "/{contract_id}/revokes",
+    response_model=ContractRevokeResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="申请撤销合同",
+)
+async def create_contract_revoke(
+    contract_id: int,
+    revoke_payload: str = Form(...),
+    file: UploadFile | None = _optional_revoke_file,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ContractRevokeResponse:
+    try:
+        payload = ContractRevokeCreate.model_validate_json(revoke_payload)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    attachment = None
+    if file is not None:
+        content = await file.read()
+        attachment = ContractRevokeAttachment(file.filename or "", content, file.content_type)
+    user_name = str(getattr(current_user, "name", None) or getattr(current_user, "username", None) or current_user.id)
+    try:
+        revoke = contract_revoke_service.create_request(
+            db,
+            team_id=team_id,
+            contract_id=contract_id,
+            actor_id=str(current_user.id),
+            actor_name=user_name,
+            reason=payload.reason,
+            attachment=attachment,
+        )
+    except RevokeContractNotFoundError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    except ContractRevokeError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    return contract_revoke_response(revoke)
+
+
+@router.get("/{contract_id}/revokes", response_model=list[ContractRevokeResponse], summary="查询合同撤销记录")
+def list_contract_revokes(
+    contract_id: int,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> list[ContractRevokeResponse]:
+    check_contract_view_permission(contract_id, team_id, current_user, db)
+    return [contract_revoke_response(item) for item in contract_revoke_service.list_history(db, team_id, contract_id)]
+
+
+@router.get(
+    "/{contract_id}/revokes/pending",
+    response_model=ContractRevokeResponse | None,
+    summary="查询审批中的合同撤销",
+)
+def get_pending_contract_revoke(
+    contract_id: int,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ContractRevokeResponse | None:
+    check_contract_view_permission(contract_id, team_id, current_user, db)
+    pending = contract_revoke_service.get_pending(db, team_id, contract_id)
+    return contract_revoke_response(pending) if pending else None
+
+
 @router.get("/{contract_id}", response_model=ContractDetailResponse, summary="获取合同详情", description="""
 获取指定合同的完整详情\uff0c包括关联的客户、商机、联系人等信息。
 
@@ -1414,10 +1495,21 @@ def get_contract(
     pending_change = contract_change_service.get_pending(db, team_id, contract.id)
     change_history = contract_change_service.list_history(db, team_id, contract.id)
     snapshot = contract_change_service.get_financial_snapshot(db, team_id, contract.id)
-    can_request_change = contract_change_service.can_request(contract, str(current_user.id)) and pending_change is None
+    pending_revoke = contract_revoke_service.get_pending(db, team_id, contract.id)
+    revoke_history = contract_revoke_service.list_history(db, team_id, contract.id)
+    can_request_revoke, revoke_disabled_reason, revoke_snapshot = (
+        contract_revoke_service.evaluate_request_eligibility(db, contract, str(current_user.id))
+    )
+    can_request_change = (
+        contract_change_service.can_request(contract, str(current_user.id))
+        and pending_change is None
+        and pending_revoke is None
+    )
     disabled_reason = None
     if pending_change is not None:
-        disabled_reason = "已有一条变更在审批中\uff0c审批结束前不能再次发起"
+        disabled_reason = "已有一条变更在审批中，审批结束前不能再次发起"
+    elif pending_revoke is not None:
+        disabled_reason = "该合同存在审批中的撤销申请，审批结束前不能发起变更"
     elif not contract_change_service.can_request(contract, str(current_user.id)):
         disabled_reason = "只有合同创建人可以申请变更合同"
     contract_dict.update({
@@ -1436,6 +1528,11 @@ def get_contract(
             planned_amount=snapshot.planned_amount,
             floor_amount=snapshot.floor_amount,
         ),
+        "can_request_revoke": can_request_revoke,
+        "revoke_disabled_reason": revoke_disabled_reason,
+        "pending_revoke": contract_revoke_response(pending_revoke) if pending_revoke else None,
+        "revoke_history": [contract_revoke_response(item) for item in revoke_history],
+        "revoke_fulfillment_snapshot": ContractRevokeFulfillmentSnapshotResponse(**revoke_snapshot.to_dict()),
     })
     
     return ContractDetailResponse(**contract_dict)
