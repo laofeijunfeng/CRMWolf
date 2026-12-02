@@ -114,13 +114,13 @@ describe('BusinessJourneyTableView layout', () => {
       sort: true,
     })
     expect(createBusinessJourneyListFields([]).some(field => field.key === 'started_at')).toBe(false)
-    expect(wrapper.text()).toContain('预计成交日期')
+    expect(wrapper.text()).toContain('预计 2026-10-01')
     expect(wrapper.text()).toContain('2026-10-01')
     expect(wrapper.text()).not.toContain('开始时间')
     expect(wrapper.text()).not.toContain('2026-09-01')
   })
 
-  it('registers progress immediately after stage as a default-visible display-only field', () => {
+  it('registers progress immediately after stage with cumulative progress range filter only', () => {
     const fields = createBusinessJourneyListFields([])
 
     expect(fields.map(field => field.key)).toEqual([
@@ -140,10 +140,19 @@ describe('BusinessJourneyTableView layout', () => {
     expect(fields[3]).toMatchObject({
       key: 'progress',
       label: '累计进度',
-      role: 'decoration',
+      type: 'number',
       column: { width: '96px' },
-      filter: false,
-      filterDisabledReason: '累计进度由当前有效里程碑即时计算，不支持筛选',
+      filter: {
+        apiKey: 'cumulative_progress_percent',
+        operators: ['between'],
+        range: {
+          min: 0,
+          max: 100,
+          step: 1,
+          unit: '%',
+          ticks: [0, 25, 50, 75, 100]
+        }
+      },
       sort: false,
       sortDisabledReason: '累计进度由当前有效里程碑即时计算，不支持排序',
       export: false
@@ -151,7 +160,7 @@ describe('BusinessJourneyTableView layout', () => {
 
     const projected = projectListFieldCatalog(fields)
     expect(projected.columns.map(column => column.key)).toContain('progress')
-    expect(projected.filterFields.map(field => field.key)).not.toContain('progress')
+    expect(projected.filterFields.map(field => field.key)).toContain('cumulative_progress_percent')
     expect(projected.sortFields.map(field => field.key)).not.toContain('progress')
     expect(projected.exportFields.map(field => field.fieldKey)).not.toContain('progress')
   })
@@ -195,7 +204,7 @@ describe('BusinessJourneyTableView layout', () => {
   it('offers list, board, and chart modes from the shared DataTable toolbar', () => {
     const wrapper = mountJourneyTable([])
 
-    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['列表', '看板', '图表'])
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-label'))).toEqual(['列表视图', '看板视图', '图表视图'])
   })
 
   it('renders non-list replacement content inside the DataTable frame', () => {
@@ -230,7 +239,7 @@ describe('BusinessJourneyTableView layout', () => {
     pageSize: 20,
     filters: [{ field: 'owner_id', op: 'in' as const, value: ['7'] }],
     sorts: [{ field: 'last_event_at', direction: 'desc' as const }],
-    columns: [{ key: 'product_name', order: 60, visible: false }],
+    columns: [{ key: 'amount', order: 60, visible: false }],
     search: '续约',
     contentHidden: true,
   }
@@ -245,17 +254,18 @@ describe('BusinessJourneyTableView layout', () => {
     })
     await flushPromises()
 
-    const tools = wrapper.get('.data-table-tools').text()
-    expect(tools).toContain('刷新')
-    expect(tools).toContain('筛选')
-    expect(tools).not.toContain('排序')
-    expect(tools).not.toContain('字段配置')
-    expect(wrapper.findAll('button').map(button => button.text()).join(' ')).not.toContain('更多设置')
+    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
+    expect(toolLabels).toContain('刷新')
+    expect(toolLabels.some(label => label.startsWith('筛选'))).toBe(true)
+    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(false)
+    expect(toolLabels.some(label => label.startsWith('字段配置'))).toBe(false)
+    expect(toolLabels.some(label => label.includes('更多列表设置'))).toBe(false)
 
     const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.text()).toContain('负责人 属于')
-    expect(summary.text()).toContain('“Eddie”')
-    expect(summary.text()).toContain('清除筛选')
+    expect(summary.get('.list-view-state-summary-filter').attributes('aria-label')).toBe('负责人 属于 “Eddie”')
+    expect(summary.text()).toContain('负责人')
+    expect(summary.text()).toContain('Eddie')
+    expect(summary.text()).toContain('清除')
     expect(summary.text()).toContain('另存为视图')
     expect(summary.text()).not.toContain('排序：')
     expect(summary.text()).not.toContain('已隐藏')
@@ -283,7 +293,7 @@ describe('BusinessJourneyTableView layout', () => {
     expect(wrapper.emitted('update:view-display-mode')).toBeUndefined()
   })
 
-  it('keeps the chart save action when only a sort remains', async () => {
+  it('hides the chart summary bar when only a sort remains', async () => {
     const wrapper = mount(BusinessJourneyTableView, {
       props: {
         ...filteredJourneyProps,
@@ -292,16 +302,13 @@ describe('BusinessJourneyTableView layout', () => {
       },
     })
     await flushPromises()
-    const summary = wrapper.get('.list-view-state-summary')
 
-    expect(summary.text()).toContain('无额外筛选')
-    expect(summary.text()).not.toContain('清除筛选')
-    expect(summary.text()).toContain('另存为视图')
-    expect(summary.text()).not.toContain('排序：')
-    expect(wrapper.get('.data-table-tools').text()).not.toContain('排序')
+    expect(wrapper.find('.list-view-state-summary').exists()).toBe(false)
+    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
+    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(false)
   })
 
-  it('shows the filter and sort on the board summary without view config', async () => {
+  it('shows the filter in board summary and keeps sort in toolbar without view config', async () => {
     const wrapper = mount(BusinessJourneyTableView, {
       props: { ...filteredJourneyProps, displayMode: 'board' },
       slots: {
@@ -311,16 +318,16 @@ describe('BusinessJourneyTableView layout', () => {
     })
     await flushPromises()
 
-    const tools = wrapper.get('.data-table-tools').text()
-    expect(tools).toContain('刷新')
-    expect(tools).toContain('排序')
-    expect(tools).not.toContain('字段配置')
+    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
+    expect(toolLabels).toContain('刷新')
+    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(true)
+    expect(toolLabels.some(label => label.startsWith('字段配置'))).toBe(false)
 
     const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.text()).toContain('负责人 属于')
-    expect(summary.text()).toContain('排序：最近动态 ↓')
+    expect(summary.get('.list-view-state-summary-filter').attributes('aria-label')).toBe('负责人 属于 “Eddie”')
+    expect(summary.text()).not.toContain('排序：')
     expect(summary.text()).not.toContain('已隐藏')
-    expect(summary.text()).toContain('清除筛选')
+    expect(summary.text()).toContain('清除')
     expect(summary.text()).toContain('另存为视图')
 
     await summary.get('.list-view-state-summary-clear').trigger('click')
@@ -340,10 +347,12 @@ describe('BusinessJourneyTableView layout', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('.data-table-tools').text()).toContain('字段配置')
+    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
+    expect(toolLabels.some(label => label.startsWith('字段配置'))).toBe(true)
+    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(true)
     const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.text()).toContain('排序：最近动态 ↓')
-    expect(summary.text()).toContain('已隐藏 1 列')
+    expect(summary.text()).not.toContain('排序：')
+    expect(summary.text()).not.toContain('已隐藏')
 
     await summary.get('.list-view-state-summary-clear').trigger('click')
     expect(wrapper.emitted('filter-reset')).toEqual([[]])
@@ -363,10 +372,10 @@ describe('BusinessJourneyTableView layout', () => {
     await flushPromises()
 
     const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.text()).toContain('清除筛选')
+    expect(summary.text()).toContain('清除')
     expect(summary.text()).toContain('另存为视图')
 
-    const trigger = wrapper.findAll('button').find((button) => button.text().includes('字段配置'))
+    const trigger = wrapper.findAll('button').find((button) => (button.attributes('aria-label') || button.text()).includes('字段配置'))
     expect(trigger).toBeDefined()
     await trigger?.trigger('click')
     await flushPromises()
@@ -393,8 +402,6 @@ describe('BusinessJourneyTableView layout', () => {
     })
     await flushPromises()
 
-    const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.text()).not.toContain('清除筛选')
-    expect(summary.text()).not.toContain('另存为视图')
+    expect(wrapper.find('.list-view-state-summary').exists()).toBe(false)
   })
 })

@@ -449,13 +449,14 @@ watch([hasAccess, teamId], (): void => {
     />
     <DataTable
       v-else
+      density="compact"
 
       :fields="fields"
       :data="displayedMembers"
       :loading="loading"
       :load-error="loadError"
       :page="1"
-      :page-size="Math.max(displayedMembers.length, 1)"
+      :page-size="Math.max(displayedMembers.length, 10)"
       :total="displayedMembers.length"
       height-strategy="page"
       scroll-mode="page"

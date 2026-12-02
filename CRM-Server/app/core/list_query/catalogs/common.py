@@ -13,6 +13,7 @@ from app.core.list_query.types import FilterCondition, ListQueryContext
 from app.models.approval import Approval, ApprovalStatus
 from app.models.contract import Contract
 from app.models.contract_change import ContractChangeRequest
+from app.models.contract_revoke import ContractRevokeRequest
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_identity_term import CustomerIdentityTerm, CustomerIdentityTermStatus
 from app.models.invoice import (
@@ -404,6 +405,10 @@ def approval_application_number_expression():
             literal("CHANGE-") + cast(Approval.business_id, String),
         ),
         (
+            Approval.business_type == BusinessType.CONTRACT_REVOKE,
+            literal("REVOKE-") + cast(Approval.business_id, String),
+        ),
+        (
             Approval.business_type == BusinessType.INVOICE,
             _approval_scalar(InvoiceApplication, InvoiceApplication.application_number),
         ),
@@ -456,6 +461,17 @@ def approval_entity_name_expression():
             ).limit(1).scalar_subquery(),
         ),
         (
+            Approval.business_type == BusinessType.CONTRACT_REVOKE,
+            select(Contract.contract_name).join(
+                ContractRevokeRequest,
+                ContractRevokeRequest.contract_id == Contract.id,
+            ).where(
+                ContractRevokeRequest.id == Approval.business_id,
+                ContractRevokeRequest.team_id == Approval.team_id,
+                Contract.team_id == Approval.team_id,
+            ).limit(1).scalar_subquery(),
+        ),
+        (
             Approval.business_type == BusinessType.INVOICE,
             _approval_scalar(InvoiceApplication, InvoiceApplication.invoice_title_text),
         ),
@@ -483,6 +499,17 @@ def approval_entity_amount_expression():
             select(ContractChangeRequest.change_items_json[0]["new_value"].as_numeric(18, 2)).where(
                 ContractChangeRequest.id == Approval.business_id,
                 ContractChangeRequest.team_id == Approval.team_id,
+            ).limit(1).scalar_subquery(),
+        ),
+        (
+            Approval.business_type == BusinessType.CONTRACT_REVOKE,
+            select(Contract.total_amount).join(
+                ContractRevokeRequest,
+                ContractRevokeRequest.contract_id == Contract.id,
+            ).where(
+                ContractRevokeRequest.id == Approval.business_id,
+                ContractRevokeRequest.team_id == Approval.team_id,
+                Contract.team_id == Approval.team_id,
             ).limit(1).scalar_subquery(),
         ),
         (

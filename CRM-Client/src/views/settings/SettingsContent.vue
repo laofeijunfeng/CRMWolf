@@ -34,7 +34,7 @@ const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['
 .settings-content {
   min-height: 100%;
   padding: var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-4;

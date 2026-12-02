@@ -1110,7 +1110,8 @@ def get_customer_payment_plans(
         PaymentPlanStatus.PENDING: "待回款",
         PaymentPlanStatus.OVERDUE: "已逾期",
         PaymentPlanStatus.PARTIAL: "部分回款",
-        PaymentPlanStatus.COMPLETED: "已登记"
+        PaymentPlanStatus.COMPLETED: "已登记",
+        PaymentPlanStatus.INVALIDATED: "已作废",
     }
     
     from sqlalchemy import text

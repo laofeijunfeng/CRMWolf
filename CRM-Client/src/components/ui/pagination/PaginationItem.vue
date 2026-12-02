@@ -64,8 +64,8 @@ const handleClick = (event: MouseEvent): void => {
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
       'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
       isCurrentPage
-        ? 'bg-brand text-primary-foreground'
-        : 'text-muted-foreground hover:bg-accent border border-border',
+        ? 'bg-primary text-primary-foreground border border-primary'
+        : 'bg-card text-muted-foreground hover:bg-accent hover:text-foreground border border-border',
       props.class
     )"
     @click="handleClick"

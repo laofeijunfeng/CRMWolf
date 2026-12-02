@@ -15,7 +15,7 @@
 
 表头、数据行和单元格的高度与内边距使用[间距与布局](../foundations/spacing-layout.md)的表格令牌。表头以辅助信息层级区分于数据；行之间以轻量分隔组织，不使用竖向分隔线制造网格。
 
-表格容器使用 `--card` 背景、`--border` 描边和 `rounded-lg`（内容表面圆角）建立边界，不使用卡片阴影。用边框和行分隔表达结构，而不是通过浮起阴影制造层级。
+桌面顶级列表采用模板 3「脱壳独立条目卡」：页面与工具栏、列引导条直落 `--background` 画布，取消整表外框；每条记录为独立 `--card` 白卡（`--border` 描边 + `rounded-lg`），行间留白分隔；悬停仅强化边框与 `--shadow-1` 抬升（禁止位移），多选态使用 `--brand` 轻色叠白与 `--brand` 描边；分页区为独立 `--card` 底条。只读嵌入（`embedded`）保持平铺 `--card` 白框、无阴影的经典表格样式。
 
 文本按阅读方向对齐；数值、金额、百分比与日期在同列保持一致对齐方式，并使比较重点容易扫读。行悬停仅用于可指向环境的可交互反馈，使用中性表格悬停背景；不应让悬停成为发现操作的唯一方式。
 
@@ -38,6 +38,7 @@
 - **行操作：**`getRowActions` 返回当前行动作集，同时驱动行尾操作区与右键 / 键盘菜单；`rowInteractive` + `row-click` 承担查看详情。
 - **筛选、排序、搜索、视图：**`filters`·`sorts`·`search` 受控，配合 `update:filters`、`filter-apply`、`update:sorts`、`sort-apply`、`update:search`、`search-apply` 等事件；字段配置走 `viewKey`、`columnConfigEnabled`。
 - **高度与滚动：**新页面用 `heightStrategy` 与 `scrollMode`，不写固定 `height`。
-- **只读嵌入：**受限内容区（如助手消息）用 `embedded`：只渲染表格，不出工具栏、状态摘要、分页与行菜单；窄视口保持表格并在容器内横向滚动，容器圆角同内容表面。
+- **密度与多行：**`density="default" | "compact"` 控制桌面条目卡密度（业务列表默认，设置配置列表用 `compact`）；字段列配置支持 `multiline: true` 允许长文本受控换行并顶对齐。
+- **只读嵌入：**受限内容区（如助手消息）用 `embedded`：只渲染平铺白框表格，不出工具栏、状态摘要、分页与行菜单；窄视口保持表格并在容器内横向滚动，容器圆角同内容表面。
 - **插槽：**`cell-<key>`（`row`、`value`）、`mobile-card`、`mobile-actions`、`tableTools`、`replacement`。
 - **分页与选择：**`update:page`、`update:page-size`、`update:selectedRowKeys`；`retry` 由失败状态触发。

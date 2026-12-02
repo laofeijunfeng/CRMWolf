@@ -21,6 +21,7 @@ class DealJourneyEventType:
     OPPORTUNITY_LOST = "opportunity_lost"
     CONTRACT_CREATED = "contract_created"
     CONTRACT_SIGNED = "contract_signed"
+    CONTRACT_REVOKED = "contract_revoked"
     PAYMENT_PLAN_CREATED = "payment_plan_created"
     PAYMENT_RECEIVED = "payment_received"
     PAYMENT_CONFIRMED = "payment_confirmed"

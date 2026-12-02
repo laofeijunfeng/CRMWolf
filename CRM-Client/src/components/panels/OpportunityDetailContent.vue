@@ -611,6 +611,14 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </Button>
           </section>
 
+          <div
+            v-if="opportunity.status === 1 && !lossUnavailableReason && opportunity.revoked_contract_number"
+            class="rounded-lg border border-success/40 bg-success/10 px-4 py-3 text-sm text-success"
+            data-testid="opportunity-revoked-contract-banner"
+          >
+            原合同（{{ opportunity.revoked_contract_number }}）已撤销，现可标记输单或重签合同。
+          </div>
+
           <MobileAttributeCard
             v-if="isMobile"
             title="基本信息"
@@ -756,6 +764,10 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                     <span class="attribute-value" :class="{ 'not-filled': !opportunity.loss_reason }">
                       {{ opportunity.loss_reason || '-' }}
                     </span>
+                  </div>
+                  <div v-if="opportunity.revoked_contract_number" class="attribute-item" data-testid="opportunity-revoked-contract">
+                    <div class="attribute-label">关联合同</div>
+                    <span class="attribute-value">{{ opportunity.revoked_contract_number }}（已撤销）</span>
                   </div>
                 </div>
               </div>

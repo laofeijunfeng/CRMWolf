@@ -27,7 +27,7 @@ import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import PaymentRecordChartPage from '@/components/payment/PaymentRecordChartPage.vue'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type {
   PaymentRecordChartBucket,
   PaymentRecordChartBucketRecords,
@@ -131,17 +131,17 @@ const purchaseTypeOptions = [
 ]
 
 const fields: ListFieldDefinition[] = [
-  { key: 'record_number', label: '回款编号', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-  { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-  { key: 'actual_payer_name', label: '实际付款方', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-  { key: 'invoice_title_text', label: '发票抬头', type: 'text', column: { width: '200px' }, filter: true, sort: true },
-  { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '220px' }, filter: true, sort: true },
+  { key: 'record_number', label: '回款 / 合同', type: 'text', column: { width: '122px' }, filter: true, sort: true },
+  { key: 'customer_name', label: '客户 / 付款方', type: 'text', column: { width: '122px' }, filter: true, sort: true },
+  { key: 'actual_payer_name', label: '实际付款方', type: 'text', column: false, filter: true, sort: true, export: true },
+  { key: 'invoice_title_text', label: '发票抬头', type: 'text', column: false, filter: true, sort: true, export: true },
+  { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true },
   {
     key: 'license_type',
     label: '授权模式',
     type: 'enum',
     options: licenseTypeOptions,
-    column: { align: 'center', width: '110px' },
+    column: { align: 'center', width: '106px' },
     filter: true,
     sort: true,
   },
@@ -150,7 +150,7 @@ const fields: ListFieldDefinition[] = [
     label: '采购类型',
     type: 'enum',
     options: purchaseTypeOptions,
-    column: { align: 'center', width: '110px' },
+    column: { align: 'center', width: '94px' },
     filter: true,
     sort: true,
   },
@@ -158,7 +158,7 @@ const fields: ListFieldDefinition[] = [
     key: 'purchase_headcount',
     label: '采购人数',
     type: 'number',
-    column: { align: 'right', width: '110px' },
+    column: { align: 'right', width: '72px' },
     filter: false,
     sort: false,
     export: false,
@@ -169,7 +169,7 @@ const fields: ListFieldDefinition[] = [
     key: 'purchase_amount',
     label: '采购金额',
     type: 'number',
-    column: { align: 'right', width: '140px' },
+    column: { align: 'right', width: '98px' },
     filter: false,
     sort: false,
     export: false,
@@ -180,7 +180,7 @@ const fields: ListFieldDefinition[] = [
     key: 'actual_amount',
     label: '回款金额',
     type: 'number',
-    column: { align: 'right', width: '140px' },
+    column: { align: 'right', width: '98px' },
     filter: true,
     sort: true
   },
@@ -228,19 +228,19 @@ const fields: ListFieldDefinition[] = [
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
-  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '110px' }, filter: true, sort: true },
-  { key: 'commission_member_name', label: '团队成员', type: 'text', column: { width: '110px' }, filter: true, sort: true },
-  { key: 'payment_date', label: '回款日期', type: 'date', column: { width: '120px' }, filter: true, sort: true },
+  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '76px' }, filter: true, sort: true },
+  { key: 'commission_member_name', label: '团队成员', type: 'text', column: false, filter: true, sort: true, export: true },
+  { key: 'payment_date', label: '回款日期', type: 'date', column: { width: '112px' }, filter: true, sort: true },
   {
     key: 'confirmation_status',
     label: '状态',
     type: 'enum',
     options: confirmationStatusOptions,
-    column: { align: 'center', width: '110px' },
+    column: { align: 'center', width: '106px' },
     filter: true,
     sort: true
   },
-  { key: 'created_time', label: '创建时间', type: 'date', column: { width: '160px' }, filter: true, sort: true },
+  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
   {
     key: 'approval_status',
     label: '审批状态',
@@ -901,7 +901,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)] max-sm:gap-space-3 max-sm:bg-background max-sm:pt-space-2">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
     <!-- DataTable -->
     <DataTable
       v-model:filters="activeFilters"
@@ -964,12 +964,12 @@ defineExpose({
       @load-more="handleLoadMore"
     >
       <template #tableTools>
-        <Tabs v-if="!isMobile" :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
-          <TabsList aria-label="回款展示" class="h-8 p-0.5">
-            <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
-            <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <ListDisplayModeSwitcher
+          v-if="!isMobile"
+          :model-value="displayMode"
+          aria-label="回款展示"
+          @update:model-value="handleDisplayModeChange"
+        />
       </template>
       <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <PaymentRecordChartPage
@@ -1046,29 +1046,36 @@ defineExpose({
         <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
 
-      <!-- 回款编号 -->
+      <!-- 回款编号（含合同名称） -->
       <template #cell-record_number="{ row }">
-        <span
-          class="min-h-touch-target cursor-pointer text-left font-mono font-semibold tabular-nums text-foreground"
-          @click.stop="handleViewDetail(row as PaymentRecordWithDetails)"
-        >
-          {{ row.record_number || '-' }}
-        </span>
+        <div class="data-table-stacked-cell">
+          <span
+            class="block min-w-0 max-w-full cursor-pointer truncate text-left font-mono font-semibold tabular-nums text-foreground"
+            @click.stop="handleViewDetail(row as PaymentRecordWithDetails)"
+          >
+            {{ row.record_number || '-' }}
+          </span>
+          <span
+            v-if="row.contract_name"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ row.contract_name }}
+          </span>
+        </div>
       </template>
 
-      <!-- 客户名称 -->
+      <!-- 客户名称（含实际付款方与发票抬头） -->
       <template #cell-customer_name="{ row }">
-        <span class="cursor-pointer font-medium text-brand">{{ row.customer_name || '-' }}</span>
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full cursor-pointer truncate font-medium text-brand">{{ row.customer_name || '-' }}</span>
+          <span
+            v-if="row.actual_payer_name || row.invoice_title_text"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ [row.actual_payer_name, row.invoice_title_text].filter(Boolean).join(' · ') }}
+          </span>
+        </div>
       </template>
-
-      <template #cell-actual_payer_name="{ row }">
-        <span>{{ row.actual_payer_name || '-' }}</span>
-      </template>
-
-      <template #cell-invoice_title_text="{ row }">
-        <span>{{ row.invoice_title_text || '-' }}</span>
-      </template>
-
       <template #cell-license_type="{ row }">
         <StatusBadge
           v-if="row.license_type"
@@ -1119,12 +1126,17 @@ defineExpose({
         </div>
       </template>
 
+      <!-- 负责人（含团队成员） -->
       <template #cell-owner_name="{ row }">
-        <span>{{ row.owner_name || '-' }}</span>
-      </template>
-
-      <template #cell-commission_member_name="{ row }">
-        <span>{{ row.commission_member_name || '-' }}</span>
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_name || '-' }}</span>
+          <span
+            v-if="row.commission_member_name"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ row.commission_member_name }}
+          </span>
+        </div>
       </template>
 
       <!-- 回款金额 -->
@@ -1132,10 +1144,18 @@ defineExpose({
         <AmountText :value="row.actual_amount" />
       </template>
 
-      <template #cell-created_time="{ row }">
-        <span>{{ row.created_time ? row.created_time.slice(0, 10) : '-' }}</span>
+      <!-- 回款日期（含创建时间） -->
+      <template #cell-payment_date="{ row }">
+        <div class="data-table-stacked-cell">
+          <span class="whitespace-nowrap tabular-nums text-body text-foreground">{{ row.payment_date || '-' }}</span>
+          <span
+            v-if="row.created_time"
+            class="block min-w-0 max-w-full whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+          >
+            {{ row.created_time.slice(0, 10) }}
+          </span>
+        </div>
       </template>
-
       <!-- 状态 -->
       <template #cell-confirmation_status="{ row }">
         <StatusBadge :status="mapPaymentRecordStatus(row.confirmation_status ?? 'PENDING')" type="paymentRecord" />

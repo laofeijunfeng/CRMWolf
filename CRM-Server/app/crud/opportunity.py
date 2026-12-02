@@ -1378,9 +1378,11 @@ class OpportunityCRUD:
         if team_id is not None:
             query = query.filter(Opportunity.team_id == team_id)
 
+        from app.models.contract import ContractStatus
         contract_query = db.query(Contract.opportunity_id).filter(
             Contract.opportunity_id.isnot(None),
-            Contract.deleted_at.is_(None)
+            Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
         )
         if team_id is not None:
             contract_query = contract_query.filter(Contract.team_id == team_id)

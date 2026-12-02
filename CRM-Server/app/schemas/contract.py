@@ -16,6 +16,7 @@ class ContractStatusEnum(str, Enum):
     - EFFECTIVE: 历史兼容状态\uff0c按已签署处理
     - EXPIRED: 已到期\uff0c合同到期失效
     - TERMINATED: 已终止\uff0c合同提前终止
+    - REVOKED: 已撤销，已审批通过的合同经撤销审批后置为不可逆归档状态
     """
     DRAFT = "DRAFT"
     PENDING_REVIEW = "PENDING_REVIEW"
@@ -23,6 +24,7 @@ class ContractStatusEnum(str, Enum):
     EFFECTIVE = "EFFECTIVE"
     EXPIRED = "EXPIRED"
     TERMINATED = "TERMINATED"
+    REVOKED = "REVOKED"
     
     @property
     def description(self) -> str:
@@ -32,7 +34,8 @@ class ContractStatusEnum(str, Enum):
             "SIGNED": "已签署",
             "EFFECTIVE": "已签署",
             "EXPIRED": "已到期",
-            "TERMINATED": "已终止"
+            "TERMINATED": "已终止",
+            "REVOKED": "已撤销",
         }
         return descriptions.get(self.value, self.value)
 
@@ -198,6 +201,57 @@ def contract_change_response(change) -> ContractChangeResponse:
     )
 
 
+class ContractRevokeCreate(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=2000, description="撤销原因")
+
+
+class ContractRevokeFulfillmentSnapshotResponse(BaseModel):
+    payment_record_count: int = 0
+    invoice_count: int = 0
+    license_count: int = 0
+    pending_change_count: int = 0
+    pending_revoke_count: int = 0
+    pending_payment_plan_count: int = 0
+
+
+class ContractRevokeResponse(BaseModel):
+    id: int
+    contract_id: int
+    creator_id: str
+    reason: str
+    approval_phase: str
+    fulfillment_snapshot: ContractRevokeFulfillmentSnapshotResponse = Field(
+        default_factory=ContractRevokeFulfillmentSnapshotResponse
+    )
+    attachment_name: str | None = None
+    attachment_size: int | None = None
+    attachment_mime_type: str | None = None
+    applied_at: datetime | None = None
+    created_time: datetime
+    updated_time: datetime
+
+    class Config:
+        from_attributes = True
+
+
+def contract_revoke_response(revoke) -> ContractRevokeResponse:
+    snapshot_raw = revoke.fulfillment_snapshot_json or {}
+    return ContractRevokeResponse(
+        id=revoke.id,
+        contract_id=revoke.contract_id,
+        creator_id=revoke.creator_id,
+        reason=revoke.reason,
+        approval_phase=revoke.approval_phase,
+        fulfillment_snapshot=ContractRevokeFulfillmentSnapshotResponse(**snapshot_raw),
+        attachment_name=revoke.attachment_name,
+        attachment_size=revoke.attachment_size,
+        attachment_mime_type=revoke.attachment_mime_type,
+        applied_at=revoke.applied_at,
+        created_time=revoke.created_time,
+        updated_time=revoke.updated_time,
+    )
+
+
 class ContractResponse(BaseModel):
     id: int = Field(..., description="合同ID")
     contract_number: str = Field(..., description="合同编号")
@@ -215,6 +269,7 @@ class ContractResponse(BaseModel):
     signing_date: date | None = Field(None, description="签署日期")
     effective_date: date | None = Field(None, description="生效日期")
     expiry_date: date | None = Field(None, description="到期日期")
+    revoked_at: datetime | None = Field(None, description="合同撤销生效时间")
     owner_id: str = Field(..., description="负责人系统用户ID")
     creator_id: str = Field(..., description="创建人系统用户ID")
     created_time: datetime = Field(..., description="创建时间")
@@ -256,6 +311,11 @@ class ContractDetailResponse(ContractResponse):
     pending_change: ContractChangeResponse | None = None
     change_history: list[ContractChangeResponse] = Field(default_factory=list)
     financial_snapshot: ContractFinancialSnapshotResponse | None = None
+    can_request_revoke: bool = Field(False, description="当前用户是否可发起合同撤销")
+    revoke_disabled_reason: str | None = Field(None, description="不能发起合同撤销的原因")
+    pending_revoke: ContractRevokeResponse | None = None
+    revoke_history: list[ContractRevokeResponse] = Field(default_factory=list)
+    revoke_fulfillment_snapshot: ContractRevokeFulfillmentSnapshotResponse | None = None
 
 
 class MessageResponse(BaseModel):

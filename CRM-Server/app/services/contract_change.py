@@ -140,6 +140,9 @@ class ContractChangeService:
                 raise ContractChangeError(violation)
             if contract_change_crud.get_pending(db, team_id, contract_id) is not None:
                 raise ContractChangeError(PENDING_CHANGE_MESSAGE)
+            from app.crud.contract_revoke import contract_revoke_crud
+            if contract_revoke_crud.get_pending(db, team_id, contract_id) is not None:
+                raise ContractChangeError("该合同存在审批中的撤销申请，审批结束前不能发起变更")
 
             change = ContractChangeRequest(
                 team_id=team_id,
@@ -187,6 +190,8 @@ class ContractChangeService:
         contract = contract_change_crud.lock_active_contract(db, change.contract_id, change.team_id)
         if contract is None:
             raise ValueError("合同不存在\uff0c无法应用合同变更")
+        if contract.status == ContractStatus.REVOKED:
+            raise ValueError("已撤销的合同不能应用变更")
         _old_amount, new_amount = amount_change_values(change)
         violation = self.get_financial_snapshot(db, change.team_id, change.contract_id).violation(new_amount)
         if violation:
@@ -211,6 +216,8 @@ class ContractChangeService:
             return "只有审批通过的合同可以申请变更"
         if contract.status == ContractStatus.TERMINATED:
             return "已终止的合同不能申请变更"
+        if contract.status == ContractStatus.REVOKED:
+            return "已撤销的合同不能申请变更"
         return None
 
 

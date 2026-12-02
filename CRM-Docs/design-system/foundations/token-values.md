@@ -11,7 +11,7 @@
 
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
-| `--background` | `#fcfcfd`（<768px 为 `#f3f5f8`） | 页面与侧栏表面（移动端为柔和画布底色）。 |
+| `--background` / `--sidebar-background` | `#f6f8fa`（<768px 为 `#f3f5f8`） / `#fcfcfd` | 列表与主画布（移动端为柔和画布底色） / 侧栏独立暖白表面。 |
 | `--card` / `--popover` | `#fff` | 卡片、表格与浮层表面。 |
 | `--muted` | `#f1f5f9` | 辅助背景、看板列。 |
 | `--foreground` | `#020817` | 主信息与输入值。 |
@@ -21,8 +21,7 @@
 | `--brand` | `#0472c3` | 链接、活动导航、选中、品牌标识。 |
 | `--ring` / 焦点轮廓 | `= --brand` / `2px` 实线，外偏移 `2px` | 全局焦点环，50% 不透明度；`*:focus-visible` 全站唯一焦点样式。 |
 | `--ring-input` | `#1f8aff` | 输入与选择控件获焦边框。 |
-| `--accent` | `#f5f5f6` | 白底上的悬停等值色。 |
-| `--wash-hover` / `--wash-selected` | 前景色 4% / 8% 半透明 | 行悬停 / 选中；叠白 = `#f5f5f6` / `#ebebec`。 |
+| `--accent` / `--wash-hover` / `--wash-selected` | `#f5f5f6` / 前景色 4% / 8% 半透明 | 悬停等值色 / 嵌入式行悬停与选中；叠白 = `#f5f5f6` / `#ebebec`。 |
 
 ## 状态语气
 
@@ -50,6 +49,7 @@
 | `--shadow-2` | `0 4px 12px -2px rgb(0 0 0 / .08), 0 2px 4px rgb(0 0 0 / .04)` | 菜单、下拉、Tooltip。 |
 | `--shadow-3` | `0 9px 48px rgb(0 0 0 / .08), 0 6px 24px rgb(0 0 0 / .1), 0 1px 1px rgb(0 0 0 / .04)` | 模态浮层。 |
 | `--mobile-card-shadow` / `--mobile-dock-shadow` | `0 1px 2px rgb(15 23 42 / .03), 0 6px 18px rgb(15 23 42 / .045)` / `0 10px 30px -6px rgb(15 23 42 / .12), 0 2px 6px rgb(15 23 42 / .05)` | 仅 <768px：无框白卡漫射阴影 / 磨砂浮岛阴影；`--mobile-dock-bg` 为 `rgb(255 255 255 / .94)`，`--mobile-dock-border` 为 `rgb(255 255 255 / .85)`，`--mobile-hero-gradient` 为顶部 10% 品牌色浅晕。 |
+| `--scrim-sheet` / `--scrim-modal` | `rgb(2 8 23 / 0.16)` / `rgb(2 8 23 / 0.32)` | 抽屉轻遮罩 / 弹窗中遮罩（禁止纯黑高不透明）。 |
 
 ## 控件与版式
 
@@ -95,7 +95,7 @@
 | `--mobile-page-x` / `--mobile-body-top` / `--mobile-body-bottom` | `16px` / `8px` / `24px` | 仅 <768px：移动端页面/详情容器左右边距、顶部留白、底部基础留白（叠加 `--safe-bottom`）。 |
 | `--mobile-section-gap` / `--mobile-group-gap` / `--mobile-list-card-gap` | `12px` / `8px` / `12px` | 仅 <768px：详情独立业务卡间距（与列表卡片一致） / 关联组件紧邻间距（Hero↔Segmented Tabs） / 列表流卡片间距。 |
 | `--mobile-card-pad` / `--mobile-tile-gap` | `16px` / `8px` | 仅 <768px：卡片标准内边距 / 卡内微瓷砖与 KPI 网格间距。 |
-| 表格行 / 表头最小高度；表格单元格内边距 | `44px`；纵 `12px` / 横 `8px`（移动端 `8px 4px`） | 数据表格。 |
+| 桌面列表条目卡 / 列引导条 / 分页底条；嵌入表行高 | 卡片 `56px`（compact `44px`）、行距 `8/6px` / 表头 `32px` / 底条 `44px`；嵌入表 `44px` | 数据表格（模板 3 与嵌入态）。 |
 | 列表 / 菜单行高 | `36px`（单行）/ `52px`（双行） | 菜单项、紧凑列表行；双行含主次两行文字。 |
 | `$bp-xs/sm/md/lg` | `375` / `768` / `1024` / `1440px` | 断点，与 Tailwind `screens` 一致。 |
 | `--safe-top` / `--safe-bottom`；移动端视口高度 | `env(safe-area-inset-top/bottom, 0px)`；`min(100vh, 100dvh)` | 安全区域；动态视口。 |

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.crud.permission import permission_crud
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer
 from app.models.customer_activity import CustomerActivity
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
@@ -191,7 +191,7 @@ def get_sales_dashboard_funnel(
     contract_query = db.query(
         func.count(Contract.id).label("total"),
         func.coalesce(func.sum(Contract.total_amount), 0).label("amount"),
-    ).filter(Contract.team_id == team_id, Contract.deleted_at.is_(None))
+    ).filter(Contract.team_id == team_id, Contract.deleted_at.is_(None), Contract.status != ContractStatus.REVOKED)
     payment_query = db.query(
         func.count(PaymentRecord.id).label("total"),
         func.coalesce(func.sum(PaymentRecord.actual_amount), 0).label("amount"),

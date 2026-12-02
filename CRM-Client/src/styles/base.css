@@ -13,7 +13,7 @@
 
 :root {
   /* ---------- 中性色 ---------- */
-  --background: 240 20% 99%; /* #fcfcfd 页面与侧栏 */
+  --background: 210 20% 97.3%; /* #f6f8fa 列表与主画布 */
   --foreground: 222.2 84% 4.9%; /* #020817 */
   --card: 0 0% 100%; /* #fff */
   --card-foreground: var(--foreground);
@@ -53,8 +53,8 @@
   --destructive: var(--status-danger);
   --destructive-foreground: 0 0% 100%;
 
-  /* ---------- 侧栏：与页面同一表面体系 ---------- */
-  --sidebar-background: var(--background);
+  /* ---------- 侧栏：独立暖白表面 ---------- */
+  --sidebar-background: 240 20% 99%; /* #fcfcfd 侧栏 */
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--brand);
   --sidebar-primary-foreground: 0 0% 100%;
@@ -81,6 +81,10 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.05);
   --shadow-2: 0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px rgb(0 0 0 / 0.04);
   --shadow-3: 0 9px 48px rgb(0 0 0 / 0.08), 0 6px 24px rgb(0 0 0 / 0.1), 0 1px 1px rgb(0 0 0 / 0.04);
+
+  /* ---------- 遮罩层：冷灰轻透（禁止纯黑高不透明） ---------- */
+  --scrim-sheet: rgb(2 8 23 / 0.16);
+  --scrim-modal: rgb(2 8 23 / 0.32);
 
   /* ---------- 控件几何 ---------- */
   --control-h-xs: 24px;

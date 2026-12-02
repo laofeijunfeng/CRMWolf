@@ -105,6 +105,7 @@ const statusMaps: Partial<Record<StatusDomain, Record<string, StatusConfig>>> = 
     effective: { label: '已签署', tone: 'success' },
     expired: { label: '已到期', tone: 'danger' },
     terminated: { label: '已终止', tone: 'neutral' },
+    revoked: { label: '已撤销', tone: 'neutral' },
   },
   invoice: Object.fromEntries(
     Object.entries(invoiceApplicationStatusMap).map(([value, config]) => [value.toLowerCase(), config]),
@@ -129,6 +130,7 @@ const statusMaps: Partial<Record<StatusDomain, Record<string, StatusConfig>>> = 
     partial: { label: '部分回款', tone: 'warning' },
     completed: { label: '已登记', tone: 'success' },
     overdue: { label: '已逾期', tone: 'danger' },
+    invalidated: { label: '已作废', tone: 'neutral' },
   },
   paymentState: {
     pending: { label: '未登记', tone: 'neutral' },
@@ -137,6 +139,7 @@ const statusMaps: Partial<Record<StatusDomain, Record<string, StatusConfig>>> = 
     partial: { label: '部分回款', tone: 'warning' },
     completed: { label: '已回款', tone: 'success' },
     overdue: { label: '已逾期', tone: 'danger' },
+    invalidated: { label: '已作废', tone: 'neutral' },
   },
   paymentRecord: {
     pending: { label: '待确认', tone: 'warning' },

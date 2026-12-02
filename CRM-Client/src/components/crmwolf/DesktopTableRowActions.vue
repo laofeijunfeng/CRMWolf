@@ -87,7 +87,7 @@ function hasDisabledReason(action: ActionConfig): boolean {
         <Button
           type="button"
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           class="desktop-table-row-more"
           aria-label="更多操作"
           title="更多操作"
@@ -143,8 +143,11 @@ function hasDisabledReason(action: ActionConfig): boolean {
 
 .desktop-table-row-action,
 .desktop-table-row-more {
-  min-height: var(--touch-target);
+  height: var(--control-h-sm);
+  min-height: var(--control-h-sm);
   white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 .desktop-table-row-action-copy,
 .desktop-table-row-menu-copy {
@@ -177,7 +180,9 @@ function hasDisabledReason(action: ActionConfig): boolean {
 
   &:hover:not(:disabled) {
     background: var(--wash-hover);
+    border-color: color-mix(in srgb, hsl(var(--foreground)) 18%, hsl(var(--border)));
     color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
   }
 
   &:focus-visible,
@@ -199,13 +204,14 @@ function hasDisabledReason(action: ActionConfig): boolean {
 }
 
 .desktop-table-row-more {
-  width: var(--touch-target);
+  width: var(--control-h-sm);
   padding: 0;
   color: hsl(var(--muted-foreground));
-
   &:hover:not(:disabled) {
     background: var(--wash-hover);
+    border-color: color-mix(in srgb, hsl(var(--foreground)) 18%, hsl(var(--border)));
     color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
   }
 
   &:focus-visible,
@@ -216,8 +222,20 @@ function hasDisabledReason(action: ActionConfig): boolean {
 }
 
 .desktop-table-row-more-icon {
-  width: var(--icon-lg);
-  height: var(--icon-lg);
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+@media (pointer: coarse) {
+  .desktop-table-row-action,
+  .desktop-table-row-more {
+    height: auto;
+    min-height: var(--touch-target);
+  }
+
+  .desktop-table-row-more {
+    width: var(--touch-target);
+  }
 }
 
 .desktop-table-row-menu :deep([data-slot='dropdown-menu-item'].is-destructive) {

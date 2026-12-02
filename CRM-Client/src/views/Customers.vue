@@ -32,7 +32,7 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import {
   Dialog,
   DialogContent,
@@ -307,7 +307,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'account_name',
     label: '客户名称',
     type: 'text',
-    column: { width: '280px' },
+    column: { width: '256px' },
     filter: true,
     sort: true
   },
@@ -316,7 +316,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     label: '状态',
     type: 'enum',
     options: customerStatusFilterOptions,
-    column: { width: '200px' },
+    column: { width: '164px' },
     filter: { operators: ['eq', 'neq', 'in', 'not_in'] },
     sort: true
   },
@@ -324,7 +324,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'primary_contact',
     label: '主要联系人',
     role: 'decoration',
-    column: { width: '140px' },
+    column: { width: '136px' },
     filter: false,
     sort: false,
     export: false
@@ -369,7 +369,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'city',
     label: '城市',
     type: 'text',
-    column: { width: '100px' },
+    column: { width: '80px' },
     filter: true,
     sort: true
   },
@@ -406,12 +406,12 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'license_expiry_date',
     label: '授权',
     type: 'date',
-    column: { width: '180px' },
+    column: { width: '144px' },
     filter: true,
     sort: true,
     export: true
   },
-  { key: 'default_procurement_method', label: '默认采购方式', type: 'text', column: { width: '140px' } },
+  { key: 'default_procurement_method', label: '默认采购方式', type: 'text', column: { width: '140px', visible: false } },
   {
     key: 'industry',
     label: '行业',
@@ -432,13 +432,13 @@ const fields = computed<ListFieldDefinition[]>(() => [
     sort: true,
     export: true
   },
-  { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true },
-  { key: 'creator', label: '创建人', type: 'text', column: { width: '100px' } },
+  { key: 'product_name', label: '产品', type: 'text', column: { width: '120px', visible: false }, filter: true, sort: true },
+  { key: 'creator', label: '创建人', type: 'text', column: { width: '100px', visible: false } },
   {
     key: 'created_time',
     label: '创建时间',
     type: 'date',
-    column: { width: '160px' },
+    column: { width: '160px', visible: false },
     filter: true,
     sort: true
   },
@@ -452,6 +452,30 @@ const collaboratorNames = (row: CustomerTableRow): string => {
   return names !== undefined && names.length > 0 ? names.join('、') : ''
 }
 
+
+function getInitialChar(name: string | null | undefined, fallback = '客'): string {
+  const trimmed = name?.trim() ?? ''
+  if (trimmed === '') return fallback
+  return Array.from(trimmed)[0] ?? fallback
+}
+
+const CUSTOMER_AVATAR_TONE_CLASSES = [
+  'bg-brand/10 text-brand',
+  'bg-success/10 text-success',
+  'bg-warning/10 text-warning',
+  'bg-info/10 text-info',
+  'bg-danger/10 text-danger',
+  'bg-muted text-muted-foreground',
+] as const
+
+function getAvatarToneClass(seed: string | null | undefined): string {
+  const text = seed?.trim() ?? ''
+  let hash = 0
+  for (let i = 0; i < text.length; i += 1) {
+    hash = (hash * 31 + text.charCodeAt(i)) >>> 0
+  }
+  return CUSTOMER_AVATAR_TONE_CLASSES[hash % CUSTOMER_AVATAR_TONE_CLASSES.length] ?? CUSTOMER_AVATAR_TONE_CLASSES[0]
+}
 
 const canCreateCustomer = computed(() => permissionStore.hasPermission('customer:create'))
 const canExportCustomers = computed(() => permissionStore.hasPermission('customer:export'))
@@ -1520,7 +1544,7 @@ defineExpose({
 
 <template>
   <div
-    class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)] max-sm:gap-space-3 max-sm:bg-background max-sm:pt-space-2"
+    class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2"
     :class="{ 'h-auto overflow-visible': effectiveDisplayMode === 'chart' }"
   >
     <!-- DataTable -->
@@ -1583,12 +1607,11 @@ defineExpose({
       @column-config-current-change="handleColumnConfigCurrentChange"
     >
       <template v-if="activeTab !== 'public' && !isMobile" #tableTools>
-        <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="setCustomerDisplayMode">
-          <TabsList aria-label="客户展示" class="h-8 p-0.5">
-            <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
-            <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <ListDisplayModeSwitcher
+          :model-value="displayMode"
+          aria-label="客户展示"
+          @update:model-value="setCustomerDisplayMode"
+        />
       </template>
       <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <CustomerChartPage
@@ -1659,13 +1682,22 @@ defineExpose({
 
       <!-- 客户名称（hover 旅程预览已移至状态列） -->
       <template #cell-account_name="{ row }">
-        <div class="customer-name-cell data-table-stacked-cell">
-          <span class="customer-account-name block min-w-0 max-w-full cursor-pointer truncate font-semibold text-foreground" data-testid="customer-account-name" @click.stop="openCustomerDetail(row.id)">
-            {{ row.account_name }}
+        <div class="customer-account-cell flex min-w-0 items-center gap-3">
+          <span
+            class="customer-avatar inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-control-sm font-semibold leading-none"
+            :class="getAvatarToneClass(row.account_name || row.id)"
+            aria-hidden="true"
+          >
+            {{ getInitialChar(row.account_name, '客') }}
           </span>
-          <span v-if="customerProfileMeta(row)" class="customer-name-meta block min-w-0 max-w-full truncate text-caption font-normal text-muted-foreground">
-            {{ customerProfileMeta(row) }}
-          </span>
+          <div class="customer-name-cell data-table-stacked-cell">
+            <span class="customer-account-name block min-w-0 max-w-full cursor-pointer truncate font-semibold text-foreground" data-testid="customer-account-name" @click.stop="openCustomerDetail(row.id)">
+              {{ row.account_name }}
+            </span>
+            <span v-if="customerProfileMeta(row)" class="customer-name-meta block min-w-0 max-w-full truncate text-caption font-normal text-muted-foreground">
+              {{ customerProfileMeta(row) }}
+            </span>
+          </div>
         </div>
       </template>
       <template #cell-primary_contact="{ row }">
@@ -1720,7 +1752,16 @@ defineExpose({
 
       <template #cell-owner="{ row }">
         <div class="customer-owner-cell data-table-stacked-cell">
-          <span class="customer-owner-name min-w-0 truncate text-body text-muted-foreground">{{ row.owner_info?.name || '-' }}</span>
+          <span class="inline-flex min-w-0 items-center gap-1.5">
+            <span
+              v-if="row.owner_info?.name"
+              class="customer-owner-avatar inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-caption font-medium leading-none text-foreground"
+              aria-hidden="true"
+            >
+              {{ getInitialChar(row.owner_info.name, '负') }}
+            </span>
+            <span class="customer-owner-name min-w-0 truncate text-body text-muted-foreground">{{ row.owner_info?.name || '-' }}</span>
+          </span>
           <span v-if="collaboratorNames(row)" class="customer-owner-meta min-w-0 truncate text-caption text-muted-foreground">{{ collaboratorNames(row) }}</span>
         </div>
       </template>

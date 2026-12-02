@@ -126,6 +126,7 @@ APPROVAL_TYPE_LABELS = {
     "INVOICE_REISSUE": "发票重开",
     "CONTRACT": "合同",
     "CONTRACT_CHANGE": "合同变更",
+    "CONTRACT_REVOKE": "合同撤销",
     "LICENSE": "License",
     "OPPORTUNITY": "商机",
 }
@@ -1414,6 +1415,7 @@ def _queue_outbound_notification(
 _SELF_APPROVE_DENY_MSG = {
     BusinessType.CONTRACT: "您没有权限审批自己创建的合同",
     BusinessType.CONTRACT_CHANGE: "您没有权限审批自己创建的合同",
+    BusinessType.CONTRACT_REVOKE: "您没有权限审批自己创建的合同",
     BusinessType.PAYMENT: "您没有权限审批自己创建的回款",
     BusinessType.INVOICE: "您没有权限审批自己创建的发票",
     BusinessType.INVOICE_REISSUE: "您没有权限审批自己创建的发票重开申请",
@@ -1453,7 +1455,9 @@ def _check_self_approval_permission(
     )
     permission_codes = {p.code for p in user_permissions}
     permission_resource = (
-        BusinessType.CONTRACT if entity_type == BusinessType.CONTRACT_CHANGE else entity_type
+        BusinessType.CONTRACT
+        if entity_type in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE)
+        else entity_type
     )
     required_code = f"{permission_resource.lower()}:approve:own"
     if required_code not in permission_codes:
@@ -1727,6 +1731,7 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
     from app.crud.invoice import invoice_application_crud
     from app.models.contract import Contract
     from app.models.contract_change import ContractChangeRequest
+    from app.models.contract_revoke import ContractRevokeRequest
     from app.models.customer import Contact
     from app.models.deployment import DeploymentInfo
     from app.models.invoice import InvoiceApplication, InvoiceReissueApplication
@@ -1774,6 +1779,36 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
                 "planned_amount": str(snapshot.planned_amount),
                 "floor_amount": str(snapshot.floor_amount),
             },
+        }
+
+    if approval.business_type == BusinessType.CONTRACT_REVOKE:
+        revoke = db.query(ContractRevokeRequest).filter(
+            ContractRevokeRequest.id == business_id,
+            ContractRevokeRequest.team_id == team_id,
+            ContractRevokeRequest.deleted_at.is_(None),
+        ).first()
+        if not revoke:
+            return {}
+        contract = db.query(Contract).filter(
+            Contract.id == revoke.contract_id,
+            Contract.team_id == team_id,
+            Contract.deleted_at.is_(None),
+        ).first()
+        if not contract:
+            return {}
+        return {
+            "contract_id": contract.id,
+            "contract_number": contract.contract_number,
+            "contract_name": contract.contract_name,
+            "total_amount": money(contract.total_amount),
+            "contract_status": contract.status,
+            "opportunity_id": contract.opportunity_id,
+            "reason": revoke.reason,
+            "fulfillment_snapshot": revoke.fulfillment_snapshot_json or {},
+            "applied_at": revoke.applied_at.isoformat() if revoke.applied_at else None,
+            "attachment_name": revoke.attachment_name,
+            "attachment_size": revoke.attachment_size,
+            "attachment_mime_type": revoke.attachment_mime_type,
         }
 
     if approval.business_type == BusinessType.CONTRACT:
@@ -1983,13 +2018,16 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
 
 
 def _validate_entity_type(entity_type: str) -> None:
-    """entity_type 校验\uff1a配置类型或内部合同变更类型。"""
-    if not is_valid_business_type(entity_type) and entity_type != BusinessType.CONTRACT_CHANGE:
+    """entity_type 校验：配置类型或内部合同变更/撤销类型。"""
+    if not is_valid_business_type(entity_type) and entity_type not in (
+        BusinessType.CONTRACT_CHANGE,
+        BusinessType.CONTRACT_REVOKE,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"无效的业务单据类型: {entity_type}\uff0c仅支持 "
-                "CONTRACT / CONTRACT_CHANGE / PAYMENT / INVOICE / LICENSE / OPPORTUNITY"
+                f"无效的业务单据类型: {entity_type}，仅支持 "
+                "CONTRACT / CONTRACT_CHANGE / CONTRACT_REVOKE / PAYMENT / INVOICE / LICENSE / OPPORTUNITY"
             ),
         )
 
@@ -2642,6 +2680,18 @@ def _approval_attachment_response(
             file_path = cast("str | None", change.attachment_path)
             file_name = cast("str | None", change.attachment_name)
             mime_type = cast("str | None", change.attachment_mime_type)
+    elif entity_type == BusinessType.CONTRACT_REVOKE:
+        from app.models.contract_revoke import ContractRevokeRequest
+
+        revoke = db.query(ContractRevokeRequest).filter(
+            ContractRevokeRequest.id == resolved_entity_id,
+            ContractRevokeRequest.team_id == team_id,
+            ContractRevokeRequest.deleted_at.is_(None),
+        ).first()
+        if revoke:
+            file_path = cast("str | None", revoke.attachment_path)
+            file_name = cast("str | None", revoke.attachment_name)
+            mime_type = cast("str | None", revoke.attachment_mime_type)
     else:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2705,6 +2755,7 @@ def download_cc_approval_file(
         BusinessType.CONTRACT,
         BusinessType.INVOICE,
         BusinessType.CONTRACT_CHANGE,
+        BusinessType.CONTRACT_REVOKE,
     }:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2861,7 +2912,7 @@ def list_approvals(
         )
         invalid_business_types = [
             item for item in [*business_types, *business_types_exclude]
-            if item != BusinessType.CONTRACT_CHANGE and not is_valid_business_type(item)
+            if item not in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE) and not is_valid_business_type(item)
         ]
         if invalid_business_types:
             invalid_value = invalid_business_types[0]

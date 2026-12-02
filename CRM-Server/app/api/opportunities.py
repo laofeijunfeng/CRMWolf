@@ -133,7 +133,7 @@ def _opportunity_ids_with_active_contract(
     opportunity_ids = [opportunity.id for opportunity in opportunities]
     if not opportunity_ids:
         return set()
-    from app.models.contract import Contract
+    from app.models.contract import Contract, ContractStatus
 
     return {
         opportunity_id
@@ -141,6 +141,7 @@ def _opportunity_ids_with_active_contract(
             Contract.team_id == team_id,
             Contract.opportunity_id.in_(opportunity_ids),
             Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
         ).distinct().all()
     }
 

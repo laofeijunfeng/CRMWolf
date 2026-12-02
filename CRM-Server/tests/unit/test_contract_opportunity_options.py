@@ -30,6 +30,7 @@ class Contract(Base):
     id = Column(Integer, primary_key=True)
     team_id = Column(BigInteger, nullable=False)
     opportunity_id = Column(BigInteger, nullable=False)
+    status = Column(String(20), nullable=False, default="APPROVED")
     deleted_at = Column(DateTime, nullable=True)
 
 

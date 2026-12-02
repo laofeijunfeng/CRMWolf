@@ -264,6 +264,8 @@ class ApprovalTransactionManager:
         """
         if business_type == BusinessType.CONTRACT_CHANGE:
             return (None, "合同变更不支持重新提交\uff0c请在合同详情重新发起变更")
+        if business_type == BusinessType.CONTRACT_REVOKE:
+            return (None, "合同撤销不支持重新提交，请在合同详情重新发起撤销")
 
         try:
             # 1. 获取业务单据

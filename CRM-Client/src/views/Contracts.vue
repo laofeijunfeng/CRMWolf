@@ -27,8 +27,7 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
 import ContractChartPage from '@/components/contract/ContractChartPage.vue'
 import { confirmDialog } from '@/utils/confirmDialog'
-import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import contractApi, {
   type ContractChartBucket,
   type ContractChartBucketContracts,
@@ -123,29 +122,30 @@ const contractStatusOptions = [
   { value: 'PENDING_REVIEW', label: '审批中' },
   { value: 'SIGNED', label: '已签署' },
   { value: 'EXPIRED', label: '已到期' },
-  { value: 'TERMINATED', label: '已终止' }
+  { value: 'TERMINATED', label: '已终止' },
+  { value: 'REVOKED', label: '已撤销' }
 ]
 
 const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
-    { key: 'contract_number', label: '合同编号', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-    { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '220px' }, filter: true, sort: true },
-    { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-    { key: 'opportunity_name', label: '商机名称', type: 'text', column: { width: '180px' }, filter: true, sort: true },
+    { key: 'contract_number', label: '合同', type: 'text', column: { width: '216px' }, filter: true, sort: true },
+    { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true },
+    { key: 'customer_name', label: '客户 / 商机', type: 'text', column: { width: '180px' }, filter: true, sort: true },
+    { key: 'opportunity_name', label: '商机名称', type: 'text', column: false, filter: true, sort: true, export: true },
     {
       key: 'total_amount',
       label: '合同金额',
       type: 'number',
-      column: { align: 'right', width: '140px' },
+      column: { align: 'right', width: '144px' },
       filter: true,
       sort: true
     },
     {
       key: 'license_type',
-      label: '授权模式',
+      label: '授权方案',
       type: 'enum',
       options: licenseTypeOptions,
-      column: { align: 'center', width: '110px' },
+      column: { width: '176px' },
       filter: true,
       sort: true
     },
@@ -154,41 +154,46 @@ const fields = computed<ListFieldDefinition[]>(() => {
       label: '采购类型',
       type: 'enum',
       options: purchaseTypeOptions,
-      column: { align: 'center', width: '110px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'subscription_years',
       label: '采购年限',
       type: 'number',
-      column: { align: 'center', width: '100px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'license_authorized_users',
       label: '授权数量',
       type: 'number',
-      column: { align: 'right', width: '100px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'standard_unit_price',
       label: '客单价',
       type: 'number',
-      column: { align: 'right', width: '130px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'license_expiry_date',
       label: '授权时间',
       type: 'date',
-      column: { width: '120px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'status',
@@ -198,10 +203,10 @@ const fields = computed<ListFieldDefinition[]>(() => {
       filter: true,
       sort: true
     },
-    { key: 'signing_date', label: '签署日期', type: 'date', column: { width: '120px' }, filter: true, sort: true },
+    { key: 'signing_date', label: '签署日期', type: 'date', column: { width: '124px' }, filter: true, sort: true },
     { key: 'effective_date', label: '生效日期', type: 'date', filter: true, sort: true },
     { key: 'expiry_date', label: '到期日期', type: 'date', filter: true, sort: true },
-    { key: 'created_time', label: '创建时间', type: 'date', column: { width: '160px' } },
+    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
     {
       key: 'owner_id',
       label: '负责人',
@@ -210,7 +215,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
         value: owner.id,
         label: owner.name
       })),
-      column: { width: '100px' },
+      column: { width: '96px' },
       filter: true,
       sort: true,
       export: { key: 'owner', label: '负责人' },
@@ -769,13 +774,14 @@ const getRowActions = (row: ContractListResponse): TableRowActionSet => ({
 
 // ==================== 格式化函数 ====================
 const mapContractStatus = (status: string): string => {
-  const map: Record<string, 'draft' | 'pending_review' | 'signed' | 'expired' | 'terminated'> = {
+  const map: Record<string, 'draft' | 'pending_review' | 'signed' | 'expired' | 'terminated' | 'revoked'> = {
     'DRAFT': 'draft',
     'PENDING_REVIEW': 'pending_review',
     'SIGNED': 'signed',
     'EFFECTIVE': 'signed',
     'EXPIRED': 'expired',
-    'TERMINATED': 'terminated'
+    'TERMINATED': 'terminated',
+    'REVOKED': 'revoked'
   }
   return Object.prototype.hasOwnProperty.call(map, status) ? map[status] ?? status : status
 }
@@ -792,19 +798,22 @@ const formatDate = (dateStr?: string | null): string => {
   const datePart = dateStr.split('T')[0]
   return datePart === undefined || datePart === '' ? '-' : datePart
 }
+const getContractLicensePrimary = (row: ContractListResponse): string => {
+  const licenseLabel = licenseTypeOptions.find((item) => item.value === row.license_type)?.label ?? ''
+  const purchaseLabel = purchaseTypeOptions.find((item) => item.value === row.purchase_type)?.label ?? ''
+  const yearsText = getPurchaseYearsText(row)
+  return [licenseLabel, purchaseLabel, yearsText !== '-' ? yearsText : ''].filter(Boolean).join(' · ')
+}
 
-const formatDateTime = (dateStr?: string | null): string => {
-  if (dateStr === null || dateStr === undefined || dateStr === '') return '-'
-  const date = new Date(dateStr)
-  if (Number.isNaN(date.getTime())) return dateStr
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
+const getContractLicenseSecondary = (row: ContractListResponse): string => {
+  const users = row.license_authorized_users ?? row.user_count
+  const usersLabel = users !== null && users !== undefined ? `${users}人` : ''
+  const expiryLabel = row.license_is_permanent === true
+    ? LICENSE_PERMANENT_TEXT
+    : (row.license_expiry_date !== null && row.license_expiry_date !== undefined && row.license_expiry_date !== ''
+      ? `至 ${formatDate(row.license_expiry_date)}`
+      : '')
+  return [usersLabel, expiryLabel].filter(Boolean).join(' · ')
 }
 
 // ==================== Lifecycle ====================
@@ -929,12 +938,12 @@ defineExpose({
       @load-more="handleLoadMore"
     >
       <template #tableTools>
-        <Tabs v-if="!isMobile" :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
-          <TabsList aria-label="合同展示" class="h-8 p-0.5">
-            <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
-            <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <ListDisplayModeSwitcher
+          v-if="!isMobile"
+          :model-value="displayMode"
+          aria-label="合同展示"
+          @update:model-value="handleDisplayModeChange"
+        />
       </template>
       <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <ContractChartPage
@@ -984,28 +993,34 @@ defineExpose({
         <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
 
-      <!-- 合同编号 -->
+      <!-- 合同名称与编号 -->
       <template #cell-contract_number="{ row }">
-        <span class="contract-number" @click.stop="handleViewDetail(row)">
-          {{ row.contract_number || '-' }}
-        </span>
+        <div class="data-table-stacked-cell">
+          <span class="contract-number block min-w-0 max-w-full truncate" @click.stop="handleViewDetail(row)">
+            {{ row.contract_name || row.contract_number || '-' }}
+          </span>
+          <span
+            v-if="row.contract_number"
+            class="block min-w-0 max-w-full truncate font-mono text-caption tabular-nums text-muted-foreground"
+          >
+            {{ row.contract_number }}
+          </span>
+        </div>
       </template>
 
-      <!-- 合同名称 -->
-      <template #cell-contract_name="{ row }">
-        <span @click.stop="handleViewDetail(row)">
-          {{ row.contract_name }}
-        </span>
-      </template>
-
-      <!-- 客户名称 -->
+      <!-- 客户名称（含关联商机） -->
       <template #cell-customer_name="{ row }">
-        {{ row.customer_name || row.customer_info?.account_name || '-' }}
-      </template>
-
-      <!-- 商机名称 -->
-      <template #cell-opportunity_name="{ row }">
-        {{ row.opportunity_name || row.opportunity_info?.opportunity_name || '-' }}
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">
+            {{ row.customer_name || row.customer_info?.account_name || '-' }}
+          </span>
+          <span
+            v-if="row.opportunity_name || row.opportunity_info?.opportunity_name"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ row.opportunity_name || row.opportunity_info?.opportunity_name }}
+          </span>
+        </div>
       </template>
 
       <!-- 负责人 -->
@@ -1013,59 +1028,47 @@ defineExpose({
         {{ row.owner_info?.name || '-' }}
       </template>
 
-      <!-- 总金额 -->
+      <!-- 合同金额（含客单价） -->
       <template #cell-total_amount="{ row }">
-        <AmountText :value="row.total_amount" />
+        <div class="data-table-stacked-cell">
+          <AmountText :value="row.total_amount" />
+          <span
+            v-if="row.standard_unit_price !== null && row.standard_unit_price !== undefined"
+            class="inline-flex items-center gap-0.5 text-caption text-muted-foreground"
+          >
+            <span>客单价</span>
+            <AmountText :value="row.standard_unit_price" size="sm" />
+          </span>
+        </div>
       </template>
 
-      <!-- 授权模式 -->
+      <!-- 授权方案（授权模式 / 采购类型 / 年限 + 数量 / 授权时间） -->
       <template #cell-license_type="{ row }">
-        <StatusBadge
-          v-if="row.license_type"
-          :status="row.license_type"
-          type="authorizationMode"
-        />
+        <div v-if="getContractLicensePrimary(row) || getContractLicenseSecondary(row)" class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">
+            {{ getContractLicensePrimary(row) || '-' }}
+          </span>
+          <span
+            v-if="getContractLicenseSecondary(row)"
+            class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
+          >
+            {{ getContractLicenseSecondary(row) }}
+          </span>
+        </div>
         <span v-else class="text-muted-foreground">-</span>
       </template>
 
-      <!-- 采购类型 -->
-      <template #cell-purchase_type="{ row }">
-        <StatusBadge
-          v-if="row.purchase_type"
-          :status="row.purchase_type"
-          type="procurementType"
-        />
-        <span v-else class="text-muted-foreground">-</span>
-      </template>
-
-      <!-- 采购年限 -->
-      <template #cell-subscription_years="{ row }">
-        {{ getPurchaseYearsText(row) }}
-      </template>
-
-      <!-- 授权数量 -->
-      <template #cell-license_authorized_users="{ row }">
-        {{ row.license_authorized_users ?? row.user_count ?? '-' }}
-      </template>
-
-      <!-- 客单价 -->
-      <template #cell-standard_unit_price="{ row }">
-        <AmountText :value="row.standard_unit_price" />
-      </template>
-
-      <!-- 授权时间 -->
-      <template #cell-license_expiry_date="{ row }">
-        {{ row.license_is_permanent === true ? LICENSE_PERMANENT_TEXT : formatDate(row.license_expiry_date) }}
-      </template>
-
-      <!-- 签署日期 -->
+      <!-- 签署日期（含创建时间） -->
       <template #cell-signing_date="{ row }">
-        {{ formatDate(row.signing_date) }}
-      </template>
-
-      <!-- 创建时间 -->
-      <template #cell-created_time="{ row }">
-        {{ formatDateTime(row.created_time) }}
+        <div class="data-table-stacked-cell">
+          <span class="tabular-nums text-body text-foreground">{{ formatDate(row.signing_date) }}</span>
+          <span
+            v-if="row.created_time"
+            class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
+          >
+            创建 {{ formatDate(row.created_time) }}
+          </span>
+        </div>
       </template>
 
     </DataTable>
@@ -1100,7 +1103,7 @@ defineExpose({
 
 .contracts-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;

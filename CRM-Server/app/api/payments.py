@@ -857,6 +857,12 @@ async def create_payment_plans(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"只有已签署的合同可以创建回款计划\uff0c当前状态: {contract.status}"
         )
+    from app.crud.contract_revoke import contract_revoke_crud
+    if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该合同存在审批中的撤销申请，审批结束前不能创建回款计划",
+        )
 
     try:
         plans = payment_plan_crud.batch_create(db, contract_id, plans_data.plans, str(current_user.id), team_id)
@@ -1164,7 +1170,7 @@ def get_payment_summary(
     
     completed_count = sum(1 for p in plans if p.status == PaymentPlanStatus.COMPLETED)
     overdue_count = sum(1 for p in plans if p.status == PaymentPlanStatus.OVERDUE)
-    total_planned = sum(float(p.planned_amount) for p in plans)
+    total_planned = sum(float(p.planned_amount) for p in plans if p.status != PaymentPlanStatus.INVALIDATED)
     
     customer_id = None
     customer_name = None
@@ -1350,10 +1356,15 @@ async def update_payment_plan(
 ) -> PaymentPlanResponse:
     plan = check_payment_view_permission(plan_id, team_id, current_user, db)
 
-    if plan.status in [PaymentPlanStatus.COMPLETED]:
+    if plan.status == PaymentPlanStatus.COMPLETED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="已登记的回款计划不能修改"
+            detail="已登记的回款计划不能修改",
+        )
+    if plan.status == PaymentPlanStatus.INVALIDATED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该回款计划已随合同撤销作废，不能修改",
         )
 
     if plan.payment_records:
@@ -1515,6 +1526,23 @@ async def create_payment_record(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="该回款计划已登记\uff0c无法继续登记回款",
+        )
+    if plan.status == PaymentPlanStatus.INVALIDATED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该回款计划已随合同撤销作废，无法登记回款",
+        )
+    from app.crud.contract_revoke import contract_revoke_crud
+    from app.models.contract import ContractStatus
+    if contract.status == ContractStatus.REVOKED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="已撤销的合同无法登记回款",
+        )
+    if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该合同存在审批中的撤销申请，审批结束前无法登记回款",
         )
 
     # CommandExecution.begin flushes a command row. Take the customer fence

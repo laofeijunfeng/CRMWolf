@@ -156,6 +156,12 @@ class LicenseApplicationCRUD:
             ).first()
             if not contract:
                 raise ValueError("合同不存在或不属于该客户")
+            from app.crud.contract_revoke import contract_revoke_crud
+            from app.models.contract import ContractStatus
+            if contract.status == ContractStatus.REVOKED:
+                raise ValueError("已撤销的合同不能发起 License 申请")
+            if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
+                raise ValueError("该合同存在审批中的撤销申请，审批结束前不能发起 License 申请")
 
         product = self._resolve_product(db, team_id, obj_in, contract)
 

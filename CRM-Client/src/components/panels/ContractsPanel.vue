@@ -89,7 +89,8 @@ const mapStatus = (status: ContractStatus): string => {
     'SIGNED': 'signed',
     'EFFECTIVE': 'signed',
     'EXPIRED': 'expired',
-    'TERMINATED': 'terminated'
+    'TERMINATED': 'terminated',
+    'REVOKED': 'revoked'
   }
   return Object.prototype.hasOwnProperty.call(statusMap, status) ? statusMap[status] : status
 }

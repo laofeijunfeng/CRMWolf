@@ -152,7 +152,8 @@ class ContractCRUD:
     ) -> Contract | None:
         query = db.query(Contract).filter(
             Contract.opportunity_id == opportunity_id,
-            Contract.deleted_at.is_(None)
+            Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
         )
         if team_id is not None:
             query = query.filter(Contract.team_id == team_id)
@@ -167,7 +168,8 @@ class ContractCRUD:
         return db.query(Contract.id).filter(
             Contract.opportunity_id == opportunity_id,
             Contract.team_id == team_id,
-            Contract.deleted_at.is_(None)
+            Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
         ).first() is not None
 
     def build_population_query(

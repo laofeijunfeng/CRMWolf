@@ -18,12 +18,15 @@ export interface DataTableExportDialogField extends DataTableExportField {
   visible: boolean
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   fields: DataTableExportDialogField[]
   total: number
   title: string
   exportHandler: (fieldKeys: string[]) => Promise<void>
-}>()
+  iconOnly?: boolean
+}>(), {
+  iconOnly: true,
+})
 
 const open = ref(false)
 const submitting = ref(false)
@@ -80,11 +83,14 @@ watch(open, (isOpen) => {
 <template>
   <Dialog :open="open" @update:open="handleOpenChange">
     <TableToolbarButton
+      :icon-only="props.iconOnly"
+      :tooltip="props.iconOnly ? (title === '列表' ? '导出列表' : `导出 ${title}`) : undefined"
       :aria-label="`导出 ${title}`"
+      data-testid="data-table-export-trigger"
       @click="open = true"
     >
       <Download class="h-4 w-4" aria-hidden="true" />
-      <span>导出</span>
+      <span v-if="!iconOnly">导出</span>
     </TableToolbarButton>
     <DialogContent class="data-table-export-dialog">
       <DialogHeader>

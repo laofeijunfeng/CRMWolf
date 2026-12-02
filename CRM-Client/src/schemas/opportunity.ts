@@ -100,6 +100,7 @@ export const OpportunityApiResponseSchema = z.object({
   actual_closing_date: z.string().nullable().optional(),
   loss_reason: z.string().nullable().optional(),
   loss_unavailable_reason: z.string().nullable().optional(),
+  revoked_contract_number: z.string().nullable().optional(),
   created_time: z.string(),
   updated_time: z.string(),
   version: z.number().int(),

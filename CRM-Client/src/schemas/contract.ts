@@ -21,7 +21,8 @@ export const ContractStatusSchema = z.enum([
   'REJECTED',       // 已拒绝
   'EXECUTING',      // 执行中
   'COMPLETED',      // 已完成
-  'TERMINATED'      // 已终止
+  'TERMINATED',     // 已终止
+  'REVOKED'         // 已撤销
 ])
 
 export const ContractStatusMap: Record<string, string> = {
@@ -31,7 +32,8 @@ export const ContractStatusMap: Record<string, string> = {
   'REJECTED': '已拒绝',
   'EXECUTING': '执行中',
   'COMPLETED': '已完成',
-  'TERMINATED': '已终止'
+  'TERMINATED': '已终止',
+  'REVOKED': '已撤销'
 }
 
 // ===== 合同基础类型 =====

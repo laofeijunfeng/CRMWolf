@@ -15,7 +15,7 @@ import { AcquisitionSourceInfoSchema } from './acquisition-source'
 import { z } from 'zod'
 
 // ===== 业务单据类型（A1 BusinessType） =====
-export const EntityTypeSchema = z.enum(['CONTRACT', 'CONTRACT_CHANGE', 'PAYMENT', 'INVOICE', 'INVOICE_REISSUE', 'LICENSE', 'OPPORTUNITY'])
+export const EntityTypeSchema = z.enum(['CONTRACT', 'CONTRACT_CHANGE', 'CONTRACT_REVOKE', 'PAYMENT', 'INVOICE', 'INVOICE_REISSUE', 'LICENSE', 'OPPORTUNITY'])
 export type EntityType = z.infer<typeof EntityTypeSchema>
 
 export const ContractChangeItemSchema = z.object({
@@ -32,6 +32,16 @@ export const ContractFinancialSnapshotSchema = z.object({
   floor_amount: z.string()
 })
 export type ContractFinancialSnapshot = z.infer<typeof ContractFinancialSnapshotSchema>
+
+export const ContractRevokeFulfillmentSnapshotSchema = z.object({
+  payment_record_count: z.number().int().nonnegative().default(0),
+  invoice_count: z.number().int().nonnegative().default(0),
+  license_count: z.number().int().nonnegative().default(0),
+  pending_change_count: z.number().int().nonnegative().default(0),
+  pending_revoke_count: z.number().int().nonnegative().default(0),
+  pending_payment_plan_count: z.number().int().nonnegative().default(0),
+})
+export type ContractRevokeFulfillmentSnapshot = z.infer<typeof ContractRevokeFulfillmentSnapshotSchema>
 
 // ===== 审批动作枚举（ApprovalActionEnum） =====
 export const ApprovalActionSchema = z.enum(['APPROVE', 'REJECT', 'ROLLBACK'])
@@ -104,7 +114,11 @@ export const ApprovalEntityDetailSchema = z.object({
   attachment_name: z.string().nullable().optional(),
   attachment_size: z.number().int().nullable().optional(),
   attachment_mime_type: z.string().nullable().optional(),
-  financial_snapshot: ContractFinancialSnapshotSchema.nullable().optional()
+  financial_snapshot: ContractFinancialSnapshotSchema.nullable().optional(),
+  contract_number: z.string().nullable().optional(),
+  contract_amount: z.union([z.number(), z.string()]).nullable().optional(),
+  opportunity_name: z.string().nullable().optional(),
+  fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.nullable().optional(),
 }).catchall(z.unknown())
 export type ApprovalEntityDetail = z.infer<typeof ApprovalEntityDetailSchema>
 
@@ -139,6 +153,7 @@ export const ApprovalDetailSchema = z.object({
   // 合同变更附件字段（仅 CONTRACT_CHANGE 类型）
   change_items: z.array(ContractChangeItemSchema).nullable().optional(),
   reason: z.string().nullable().optional(),
+  fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.nullable().optional(),
   attachment_name: z.string().nullable().optional(),
   attachment_size: z.number().int().nullable().optional(),
   attachment_mime_type: z.string().nullable().optional(),
@@ -211,6 +226,7 @@ export const ApprovalListItemSchema = z.object({
   contract_file_mime_type: z.string().nullable().optional(),
   change_items: z.array(ContractChangeItemSchema).nullable().optional(),
   reason: z.string().nullable().optional(),
+  fulfillment_snapshot: ContractRevokeFulfillmentSnapshotSchema.nullable().optional(),
   attachment_name: z.string().nullable().optional(),
   attachment_size: z.number().int().nullable().optional(),
   attachment_mime_type: z.string().nullable().optional(),

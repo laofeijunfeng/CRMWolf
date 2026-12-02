@@ -40,6 +40,11 @@ it('collapses the activity confirmation card to a one-line summary once the serv
     }),
   })
 
+  const transition = wrapper.find('transition-stub')
+  expect(transition.attributes('name')).toBe('agent-interaction-converge')
+  expect(transition.attributes('mode')).toBe('out-in')
+  expect(transition.attributes('appear')).toBe('false')
+
   const summary = wrapper.get('[data-agent-ui-submitted-choice]')
   expect(summary.text()).toBe('确认写入客户活动 · 已选「确认写入」 · 通力电梯')
   expect(summary.classes()).toContain('truncate')

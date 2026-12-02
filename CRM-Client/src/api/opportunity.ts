@@ -129,6 +129,7 @@ export interface Opportunity {
   actual_closing_date?: string | null
   loss_reason?: string | null
   loss_unavailable_reason?: string | null
+  revoked_contract_number?: string | null
   created_time: string
   updated_time: string
   version: number

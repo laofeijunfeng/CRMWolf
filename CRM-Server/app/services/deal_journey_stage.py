@@ -7,10 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy import case, func
 
 from app.constants.approval_phase import ApprovalPhase
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractStatus
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
-from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentRecord
+from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 
 if TYPE_CHECKING:
     from typing import SupportsFloat
@@ -146,6 +146,7 @@ def load_contract_summaries(
         .filter(
             Contract.team_id == team_id,
             Contract.deleted_at.is_(None),
+            Contract.status != ContractStatus.REVOKED,
             Contract.deal_journey_id.in_(journey_ids),
         )
         .group_by(Contract.deal_journey_id)
@@ -176,7 +177,11 @@ def load_payment_summaries(
             func.count(PaymentPlan.id),
             func.coalesce(func.sum(PaymentPlan.planned_amount), 0),
         )
-        .filter(PaymentPlan.team_id == team_id, PaymentPlan.deal_journey_id.in_(journey_ids))
+        .filter(
+            PaymentPlan.team_id == team_id,
+            PaymentPlan.deal_journey_id.in_(journey_ids),
+            PaymentPlan.status != PaymentPlanStatus.INVALIDATED,
+        )
         .group_by(PaymentPlan.deal_journey_id)
         .all()
     )

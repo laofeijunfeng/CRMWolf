@@ -639,6 +639,7 @@ describe('DataTable display mode selector', () => {
     await flushPromises()
     const trigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
       button.textContent?.includes('字段配置') === true
+      || button.getAttribute('aria-label')?.includes('字段配置') === true
     ))
     trigger?.click()
     await flushPromises()
@@ -735,6 +736,7 @@ describe('DataTable display mode selector', () => {
 
     const trigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
       button.textContent?.includes('字段配置') === true
+      || button.getAttribute('aria-label')?.includes('字段配置') === true
     ))
     trigger?.click()
     await flushPromises()

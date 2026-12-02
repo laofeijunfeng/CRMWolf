@@ -70,8 +70,8 @@ interface Props {
   contractId: number
   contractStatus?: string | undefined
   contractInfo?: ContractInfo | undefined
+  hasPendingRevoke?: boolean
 }
-
 const props = defineProps<Props>()
 const emit = defineEmits<{
   'plan-updated': []
@@ -120,12 +120,16 @@ const fixedContractForPlanForm = computed(() => {
   }
 })
 
+const isRevokedContract = computed<boolean>(() => props.contractStatus === 'REVOKED')
+const isMutationDisabled = computed<boolean>(() => isRevokedContract.value || props.hasPendingRevoke === true)
+
 const canEditAnyRecord = computed<boolean>(() => permissionStore.hasAnyPermission(['payment:record:edit', 'payment:edit']))
 const canDeleteAnyRecord = computed<boolean>(() =>
   permissionStore.hasAnyPermission(['payment:record:delete', 'payment:delete'])
 )
 
 const canEditRecord = (record: PaymentRecordInfo): boolean => {
+  if (isMutationDisabled.value) return false
   if (record.approval?.status === 'PENDING') return false
   if (record.approval_phase !== 'draft' && record.approval_phase !== 'rejected') return false
   if (record.confirmation_status === 'CONFIRMED') return false
@@ -134,13 +138,13 @@ const canEditRecord = (record: PaymentRecordInfo): boolean => {
 }
 
 const canDeleteRecord = (record: PaymentRecordInfo): boolean => {
+  if (isMutationDisabled.value) return false
   if (!canDeleteAnyRecord.value) return false
   if (record.approval?.status === 'PENDING' || record.approval?.status === 'APPROVED') return false
   if (record.approval_phase === 'pending_review' || record.approval_phase === 'approved') return false
   if (record.confirmation_status === 'CONFIRMED') return false
   return true
 }
-
 const currentPlanDialogTitle = computed<string>(() => {
   return currentPlan.value === null ? '回款记录' : `${currentPlan.value.stage_name} - 回款记录`
 })
@@ -155,11 +159,12 @@ const registerDefaultPayerName = computed<string>(() => {
 })
 
 function mapStatus(status: PaymentPlanStatus): string {
-  const statusMap: Record<PaymentPlanStatus, 'pending' | 'overdue' | 'partial' | 'completed'> = {
+  const statusMap: Record<PaymentPlanStatus, 'pending' | 'overdue' | 'partial' | 'completed' | 'invalidated'> = {
     PENDING: 'pending',
     OVERDUE: 'overdue',
     PARTIAL: 'partial',
     COMPLETED: 'completed',
+    INVALIDATED: 'invalidated',
   }
   return Object.prototype.hasOwnProperty.call(statusMap, status) ? statusMap[status] : status
 }
@@ -444,20 +449,19 @@ watch(
 
 <template>
   <ListCard
-    title="回款计划"
+    :title="isRevokedContract ? '原未回款计划（已随合同撤销失效）' : '回款计划'"
     :items="plans"
     :loading="loading"
     empty-text="暂无回款计划"
     row-interactive
     @row-click="(plan) => emit('view-plan', plan)"
   >
-    <template #headerActions>
+    <template v-if="!isMutationDisabled" #headerActions>
       <Button size="sm" type="button" @click="handleCreatePlan">
         <Plus data-icon="inline-start" aria-hidden="true" />
         新建计划
       </Button>
     </template>
-
     <template #itemMain="{ item }">
       <div class="plan-row">
         <span
@@ -482,15 +486,19 @@ watch(
           </div>
 
           <div class="plan-amount">
-            <AmountText :value="item.planned_amount" tone="warning" />
-            <span v-if="item.status !== 'PENDING'" class="amount-subtitle">
+            <AmountText
+              :value="item.planned_amount"
+              :tone="item.status === 'INVALIDATED' ? 'default' : 'warning'"
+              :class="{ 'line-through text-muted-foreground': item.status === 'INVALIDATED' }"
+            />
+            <span v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'" class="amount-subtitle">
               已回款：<AmountText :value="item.paid_amount ?? 0" size="sm" />
             </span>
           </div>
         </div>
 
         <Progress
-          v-if="item.status !== 'PENDING'"
+          v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'"
           :model-value="calculatePlanProgress(item)"
           class="plan-progress"
           :aria-label="`${item.stage_name} 回款进度 ${calculatePlanProgress(item)}%`"
@@ -511,7 +519,7 @@ watch(
       </Button>
 
       <Button
-        v-if="item.status !== 'COMPLETED'"
+        v-if="!isMutationDisabled && item.status !== 'COMPLETED' && item.status !== 'INVALIDATED'"
         size="sm"
         type="button"
         :aria-label="`为 ${item.stage_name} 登记回款`"
@@ -521,7 +529,7 @@ watch(
         登记回款
       </Button>
 
-      <DropdownMenu v-if="item.status !== 'COMPLETED'">
+      <DropdownMenu v-if="!isMutationDisabled && item.status !== 'COMPLETED' && item.status !== 'INVALIDATED'">
         <DropdownMenuTrigger as-child>
           <Button
             variant="ghost"
@@ -561,7 +569,7 @@ watch(
         <PaymentRecordList
           v-if="currentPlan"
           :records="currentPlan.payment_records"
-          :can-register="currentPlan.status !== 'COMPLETED'"
+          :can-register="!isMutationDisabled && currentPlan.status !== 'COMPLETED' && currentPlan.status !== 'INVALIDATED'"
           :can-edit-record="canEditRecord"
           :can-delete="canDeleteRecord"
           @register="showPaymentDialog(currentPlan)"

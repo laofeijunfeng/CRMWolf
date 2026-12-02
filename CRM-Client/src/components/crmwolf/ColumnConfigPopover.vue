@@ -2,8 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { Eye, EyeOff, GripVertical, Lock, Settings2, User, Users } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import TableToolbarButton from './TableToolbarButton.vue'
 import TableToolbarBuilderPanel from './TableToolbarBuilderPanel.vue'
 import type { ViewPreferenceScope } from '@/api/viewPreference'
@@ -18,6 +24,7 @@ const props = withDefaults(defineProps<{
   scope?: ViewPreferenceScope
   scopeEditable?: boolean
   open?: boolean | null
+  iconOnly?: boolean
   viewConfigTriggerLabel?: string
   viewConfigPanelTitle?: string
 }>(), {
@@ -28,6 +35,7 @@ const props = withDefaults(defineProps<{
   scope: 'personal',
   scopeEditable: true,
   open: null,
+  iconOnly: true,
   viewConfigTriggerLabel: '字段配置',
   viewConfigPanelTitle: '字段配置',
 })
@@ -51,6 +59,12 @@ const localColumns = ref<ColumnConfigOption[]>([])
 const dragKey = ref<string | null>(null)
 const selectedScope = ref<ViewPreferenceScope>(props.scope)
 const normalizedActiveCount = computed(() => props.activeCount ?? 0)
+const columnConfigTooltip = computed(() => {
+  const label = props.viewConfigTriggerLabel || '字段配置'
+  return normalizedActiveCount.value > 0
+    ? `${label}（已隐藏 ${normalizedActiveCount.value} 列）`
+    : label
+})
 const isActive = computed(() => props.active || normalizedActiveCount.value > 0)
 const normalizedViewConfigPanelTitle = computed(() => props.viewConfigPanelTitle ?? '字段配置')
 
@@ -113,14 +127,40 @@ watch(() => props.scope, (scope) => {
 
 <template>
   <Popover v-model:open="open">
-    <PopoverTrigger as-child>
-      <TableToolbarButton :active="isActive" :count="normalizedActiveCount">
+    <PopoverAnchor v-if="iconOnly" as-child>
+      <span class="inline-flex">
+        <TooltipProvider :delay-duration="250">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <PopoverTrigger as-child>
+                <TableToolbarButton
+                  icon-only
+                  :active="isActive"
+                  :count="normalizedActiveCount"
+                  :aria-label="columnConfigTooltip"
+                  data-testid="column-config-trigger"
+                >
+                  <Settings2 class="size-icon-sm" aria-hidden="true" />
+                </TableToolbarButton>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{{ columnConfigTooltip }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </span>
+    </PopoverAnchor>
+    <PopoverTrigger v-else as-child>
+      <TableToolbarButton
+        :active="isActive"
+        :count="normalizedActiveCount"
+        :aria-label="columnConfigTooltip"
+      >
         <Settings2 class="size-icon-sm" aria-hidden="true" />
         <span>{{ viewConfigTriggerLabel }}</span>
       </TableToolbarButton>
     </PopoverTrigger>
 
-    <PopoverContent align="start" class="column-config-popover">
+    <PopoverContent align="end" class="column-config-popover">
       <TableToolbarBuilderPanel
         :title="normalizedViewConfigPanelTitle"
         @close="open = false"

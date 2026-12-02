@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user_team, require_permission
 from app.crud.payment import sum_approved_payment_amount
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
@@ -105,7 +105,9 @@ def get_receivables_aging_analysis(
     query = db.query(PaymentPlan).join(Contract).filter(
         PaymentPlan.status.in_([PaymentPlanStatus.PENDING, PaymentPlanStatus.PARTIAL, PaymentPlanStatus.OVERDUE]),
         PaymentPlan.due_date < today,
-        Contract.team_id == team_id
+        Contract.team_id == team_id,
+        Contract.deleted_at.is_(None),
+        Contract.status != ContractStatus.REVOKED,
     )
     
     if start_date:
@@ -194,7 +196,9 @@ def get_overdue_alerts(
     query = db.query(PaymentPlan).join(Contract).filter(
         PaymentPlan.status.in_([PaymentPlanStatus.PENDING, PaymentPlanStatus.PARTIAL, PaymentPlanStatus.OVERDUE]),
         PaymentPlan.due_date < today,
-        Contract.team_id == team_id
+        Contract.team_id == team_id,
+        Contract.deleted_at.is_(None),
+        Contract.status != ContractStatus.REVOKED,
     )
     
     overdue_plans = query.order_by(PaymentPlan.due_date.asc()).all()
@@ -274,8 +278,9 @@ def get_contract_revenue_report(
     db: Session = Depends(get_db)
 ):
     query = db.query(Contract).filter(
-        Contract.status != "DRAFT",
-        Contract.team_id == team_id
+        Contract.status.notin_([ContractStatus.DRAFT, ContractStatus.REVOKED]),
+        Contract.deleted_at.is_(None),
+        Contract.team_id == team_id,
     )
     
     if start_date:
