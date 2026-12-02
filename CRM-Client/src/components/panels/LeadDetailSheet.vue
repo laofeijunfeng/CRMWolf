@@ -13,15 +13,15 @@
  * - 添加跟进记录 Dialog
  * - 编辑线索 Dialog
  */
-import { nextTick, ref, reactive, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, ref, reactive, watch, type ComponentPublicInstance } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
 import { toast } from 'vue-sonner'
-import { CheckCircle, Pencil, Plus, TrendingUp } from 'lucide-vue-next'
+import { Box, Building2, CheckCircle, Compass, MapPin, Pencil, Phone, Plus, TrendingUp, User } from 'lucide-vue-next'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
-import { DetailSheetContent, DetailSheet, DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter } from '@/components/ui/detail-sheet'
+import { DetailSheetContent, DetailSheet, DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
 import { Card, CardHeader, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
@@ -47,6 +47,12 @@ import {
   SegmentedChoiceControl,
   TextareaField,
 } from '@/components/crmwolf'
+import MobileAttributeCard, {
+  type MobileAttributeAudit,
+  type MobileAttributeItem,
+  type MobileAttributeTile,
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import FollowUpList from '@/components/FollowUpList.vue'
 import { leadApi, type LeadDetail, type LeadFollowUp, type LeadFollowUpCreate } from '@/api/lead'
 import { useUserStore } from '@/stores/user'
@@ -65,6 +71,36 @@ const emit = defineEmits<{
 }>()
 
 const userStore = useUserStore()
+const isMobile = useMobileViewport()
+
+const leadMobileTiles = computed<MobileAttributeTile[]>(() => {
+  if (!leadData.value) return []
+  return [
+    { key: 'source', label: '线索来源', value: getAcquisitionSourceDisplayName(leadData.value), icon: Compass, emphasis: true },
+    { key: 'owner', label: '负责人', value: leadData.value.owner_info?.name, icon: User, emphasis: true },
+    { key: 'product', label: '产品', value: formatProductIntentName(leadData.value), icon: Box },
+    { key: 'city', label: '所在城市', value: leadData.value.city, icon: MapPin },
+  ]
+})
+
+const leadMobileItems = computed<MobileAttributeItem[]>(() => {
+  if (!leadData.value) return []
+  const rawPhone = leadData.value.contact_phone?.trim() ?? ''
+  const telHref = rawPhone ? `tel:${rawPhone.replace(/\s+/g, '')}` : undefined
+  return [
+    { key: 'contact_name', label: '联系人', value: leadData.value.contact_name, icon: User },
+    { key: 'contact_phone', label: '联系电话', value: leadData.value.contact_phone, icon: Phone, mono: true, href: telHref },
+    { key: 'company_scale', label: '公司规模', value: leadData.value.company_scale, icon: Building2 },
+  ]
+})
+
+const leadMobileAudit = computed<MobileAttributeAudit | null>(() => {
+  if (!leadData.value) return null
+  return {
+    creator: leadData.value.creator_info?.name,
+    createdAt: formatDate(leadData.value.created_time),
+  }
+})
 
 // ==================== State ====================
 const loading = ref(false)
@@ -267,8 +303,14 @@ watch(
   <!-- 线索详情抽屉 -->
   <DetailSheet :open="visible" @update:open="$emit('update:visible', $event)">
     <DetailSheetContent>
+      <!-- 移动端统一详情顶栏（仅 < 768px 展示） -->
+      <MobileDetailBar
+        title="线索详情"
+        @back="$emit('update:visible', false)"
+      />
+
       <!-- Header -->
-      <DetailSheetHeader class="p-6 pb-4 border-b border-border">
+      <DetailSheetHeader class="lead-detail-sheet__header p-6 pb-4 border-b border-border">
         <div class="flex items-center gap-4">
           <div v-if="leadData" class="title-avatar">
             {{ leadData.lead_name?.charAt(0) || '线' }}
@@ -281,7 +323,7 @@ watch(
               <StatusBadge v-if="leadData" type="lead" :status="mapLeadStatus(leadData.status)" />
             </DetailSheetDescription>
           </div>
-          <div v-if="leadData" class="text-right">
+          <div v-if="leadData" class="lead-detail-sheet__header-metric text-right">
             <div class="text-xs text-muted-foreground">跟进次数</div>
             <div class="text-lg font-semibold text-foreground">
               {{ followUps.length }}
@@ -292,7 +334,7 @@ watch(
 
       <!-- Content -->
       <ScrollArea class="flex-1">
-        <div class="p-6 space-y-6 min-h-[600px] transition-opacity duration-200">
+        <div class="lead-detail-sheet__body p-6 sm:space-y-6 min-h-[600px] transition-opacity duration-200">
           <!-- 加载骨架屏（保持与实际内容相近的高度，避免加载时抖动）-->
           <template v-if="loading">
             <div class="space-y-4">
@@ -303,8 +345,47 @@ watch(
           </template>
 
           <template v-else-if="leadData">
+            <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
+            <section class="lead-mobile-hero mobile-detail-hero" aria-label="线索摘要">
+              <div class="mobile-detail-hero__head">
+                <div class="mobile-detail-hero__avatar">
+                  {{ leadData.lead_name?.charAt(0) || '线' }}
+                </div>
+                <div class="mobile-detail-hero__heading">
+                  <h2 class="mobile-detail-hero__title">
+                    {{ leadData.lead_name || '线索详情' }}
+                  </h2>
+                  <div class="mobile-detail-hero__meta">
+                    <StatusBadge type="lead" :status="mapLeadStatus(leadData.status)" />
+                    <span v-if="leadData.city">{{ leadData.city }}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mobile-detail-hero__kpis mobile-detail-hero__kpis--two">
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">跟进次数</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ followUps.length }}
+                  </span>
+                </div>
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">负责人</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ leadData.owner_info?.name || '待分配' }}
+                  </span>
+                </div>
+              </div>
+            </section>
+
             <!-- 基本信息卡片 -->
-            <Card class="info-card">
+            <MobileAttributeCard
+              v-if="isMobile"
+              title="基本信息"
+              :tiles="leadMobileTiles"
+              :items="leadMobileItems"
+              :audit="leadMobileAudit"
+            />
+            <Card v-else class="info-card">
               <CardContent class="p-0">
                 <div class="p-4 border-b border-border">
                   <h3 class="text-sm font-semibold text-foreground">基本信息</h3>
@@ -386,7 +467,7 @@ watch(
       </ScrollArea>
 
       <!-- Footer -->
-      <DetailSheetFooter class="p-4 border-t border-border flex flex-row gap-2">
+      <DetailSheetFooter class="lead-detail-sheet__footer mobile-detail-sheet-footer p-4 border-t border-border flex flex-row gap-2">
         <Button
           v-if="leadData?.status === 0 || leadData?.status === 1"
           variant="default"
@@ -538,6 +619,54 @@ watch(
   :deep(.follow-up-list-container) {
     padding: 0;
     background: transparent;
+  }
+}
+
+.lead-mobile-hero {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .lead-detail-sheet__header {
+    display: none;
+  }
+
+  .lead-detail-sheet__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mobile-section-gap);
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    min-height: 0;
+    overflow-x: hidden;
+  }
+
+  .lead-mobile-hero {
+    display: flex;
+  }
+  .info-card,
+  .follow-up-card {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .lead-detail-sheet__footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background: hsl(var(--card));
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    border-top-color: hsl(var(--border) / 0.6);
+    flex-wrap: wrap;
+    justify-content: stretch;
+    gap: 10px;
+
+    :deep(button) {
+      min-height: var(--touch-target);
+      flex: 1 1 0;
+    }
   }
 }
 

@@ -3,15 +3,24 @@ import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   AlertCircle,
+  Building2,
+  Calendar,
+  Clock,
+  FileText,
+  Hash,
   Loader2,
+  Percent,
+  Receipt,
   ReceiptText,
   RefreshCw,
   Send,
   Undo2,
+  UserCheck,
+  Wallet,
   WalletCards,
   X
 } from 'lucide-vue-next'
-import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
+import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
 import {
   Card,
   CardContent,
@@ -53,6 +62,11 @@ import { useUserStore } from '@/stores/user'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
 import { AmountText, DataViewStatePanel } from '@/components/crmwolf'
+import MobileAttributeCard, {
+  type MobileAttributeItem,
+  type MobileAttributeTile
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 
 interface Props {
   elevated?: boolean
@@ -79,6 +93,7 @@ const emit = defineEmits<{
 const approvalStore = useApprovalStore()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
+const isMobile = useMobileViewport()
 
 const loading = ref<boolean>(false)
 const errorMessage = ref<string>('')
@@ -490,6 +505,96 @@ const formatInvoiceCount = (count: number | undefined): string => {
   return `${count ?? 0} 张`
 }
 
+const paymentPlanMobileTiles = computed<MobileAttributeTile[]>(() => {
+  const plan = paymentPlan.value
+  if (plan === null) return []
+  return [
+    {
+      key: 'remaining_amount',
+      label: '待回款金额',
+      icon: Wallet,
+      emphasis: true,
+      numeric: true,
+      empty: false
+    },
+    {
+      key: 'invoiced_amount',
+      label: '已开票金额',
+      icon: Receipt,
+      emphasis: true,
+      numeric: true,
+      empty: false
+    },
+    {
+      key: 'due_date',
+      label: '计划日期',
+      value: formatDate(plan.due_date),
+      icon: Calendar,
+      numeric: true
+    },
+    {
+      key: 'progress',
+      label: '完成度',
+      value: `${paymentProgress.value}%`,
+      icon: Percent,
+      numeric: true
+    }
+  ]
+})
+
+const paymentPlanMobileItems = computed<MobileAttributeItem[]>(() => {
+  const plan = paymentPlan.value
+  if (plan === null) return []
+  return [
+    {
+      key: 'customer_name',
+      label: '客户名称',
+      value: formatText(plan.customer_name),
+      icon: Building2
+    },
+    {
+      key: 'contract_name',
+      label: '合同名称',
+      value: formatText(plan.contract_name),
+      icon: FileText
+    },
+    {
+      key: 'plan_number',
+      label: '计划编号',
+      value: formatText(plan.plan_number),
+      icon: Hash,
+      mono: true
+    },
+    {
+      key: 'invoice_count',
+      label: '发票数量',
+      value: formatInvoiceCount(plan.invoice_count),
+      icon: Receipt,
+      mono: true
+    }
+  ]
+})
+
+const approvalSummaryMobileItems = computed<MobileAttributeItem[]>(() => {
+  const approval = latestApproval.value
+  if (approval === null) return []
+  return [
+    {
+      key: 'approver',
+      label: '审批人',
+      value: currentApproverName.value,
+      icon: UserCheck
+    },
+    {
+      key: 'created_time',
+      label: '提交时间',
+      value: formatDateTime(approval.created_time),
+      icon: Clock,
+      mono: true
+    }
+  ]
+})
+
 watch(
   [(): boolean => props.visible, (): number | null => props.planId],
   ([visible, planId]): void => {
@@ -508,6 +613,11 @@ watch(
 <template>
 
   <div class="detail-embedded-content">
+      <MobileDetailBar
+        v-if="!embedded"
+        title="回款计划详情"
+        @back="emit('close')"
+      />
 
       <DetailSheetHeader class="payment-sheet-header">
         <div class="payment-header-summary">
@@ -593,7 +703,83 @@ watch(
                 </AlertDescription>
               </Alert>
               <template v-if="paymentPlan">
-                <Card class="info-card">
+                <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
+                <section class="payment-plan-mobile-hero mobile-detail-hero" aria-label="回款计划摘要">
+                  <div class="mobile-detail-hero__head">
+                    <div class="mobile-detail-hero__avatar">
+                      {{ paymentPlan.stage_name.charAt(0) || '款' }}
+                    </div>
+                    <div class="mobile-detail-hero__heading">
+                      <h2 class="mobile-detail-hero__title">
+                        {{ paymentPlan.stage_name || '回款计划详情' }}
+                      </h2>
+                      <div class="mobile-detail-hero__meta">
+                        <StatusBadge
+                          :status="mapPaymentPlanStatus(paymentPlan.status)"
+                          type="paymentPlan"
+                        />
+                        <span v-if="paymentPlan.customer_name">{{ paymentPlan.customer_name }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mobile-detail-hero__kpis">
+                    <div class="mobile-detail-hero__kpi">
+                      <span class="mobile-detail-hero__kpi-label">计划</span>
+                      <span class="mobile-detail-hero__kpi-value">
+                        <AmountText :value="paymentPlan.planned_amount" size="sm" tone="warning" />
+                      </span>
+                    </div>
+                    <div class="mobile-detail-hero__kpi">
+                      <span class="mobile-detail-hero__kpi-label">已回款</span>
+                      <span class="mobile-detail-hero__kpi-value">
+                        <AmountText :value="paymentPlan.paid_amount ?? 0" size="sm" />
+                      </span>
+                    </div>
+                    <div class="mobile-detail-hero__kpi">
+                      <span class="mobile-detail-hero__kpi-label">待回款</span>
+                      <span class="mobile-detail-hero__kpi-value">
+                        <AmountText :value="paymentPlan.remaining_amount ?? 0" size="sm" tone="primary" />
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <MobileAttributeCard
+                  v-if="isMobile"
+                  title="基本信息"
+                  :tiles="paymentPlanMobileTiles"
+                  :items="paymentPlanMobileItems"
+                >
+                  <template #tile-remaining_amount>
+                    <AmountText :value="paymentPlan.remaining_amount ?? 0" tone="primary" />
+                  </template>
+                  <template #tile-invoiced_amount>
+                    <AmountText :value="paymentPlan.invoiced_amount ?? 0" tone="warning" />
+                  </template>
+                  <template #item-customer_name>
+                    <button
+                      v-if="paymentPlan.customer_id !== null && paymentPlan.customer_id !== undefined && paymentPlan.customer_id !== ''"
+                      type="button"
+                      class="mobile-kv-row__link mobile-kv-action-link"
+                      :aria-label="`查看客户 ${paymentPlan.customer_name ?? '未知客户'}`"
+                      @click="handleViewCustomer"
+                    >
+                      {{ formatText(paymentPlan.customer_name) }}
+                    </button>
+                    <span v-else>{{ formatText(paymentPlan.customer_name) }}</span>
+                  </template>
+                  <template #item-contract_name>
+                    <button
+                      type="button"
+                      class="mobile-kv-row__link mobile-kv-action-link"
+                      :aria-label="`查看合同 ${paymentPlan.contract_name ?? '未知合同'}`"
+                      @click="handleViewContract"
+                    >
+                      {{ formatText(paymentPlan.contract_name) }}
+                    </button>
+                  </template>
+                </MobileAttributeCard>
+                <Card v-else class="info-card">
                   <CardHeader class="section-heading">
                     <CardTitle class="section-title">基本信息</CardTitle>
                     <CardDescription>客户、合同、计划日期与发票汇总。</CardDescription>
@@ -683,7 +869,14 @@ watch(
                       <AlertDescription>{{ rejectionReason ?? '请查看驳回原因并修正后重新提交' }}</AlertDescription>
                     </Alert>
 
-                    <div class="approval-summary-grid">
+                    <MobileAttributeCard
+                      v-if="isMobile"
+                      class="approval-summary-mobile-card"
+                      :items="approvalSummaryMobileItems"
+                      :hide-progress="true"
+                      :disable-collapse="true"
+                    />
+                    <div v-else class="approval-summary-grid">
                       <div class="attribute-item">
                         <span class="attribute-label">审批人</span>
                         <span class="attribute-value">{{ currentApproverName }}</span>
@@ -706,7 +899,10 @@ watch(
         </div>
       </ScrollArea>
 
-      <DetailSheetFooter class="payment-sheet-footer">
+      <DetailSheetFooter
+        class="payment-sheet-footer mobile-detail-sheet-footer"
+        :class="{ 'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !hasPendingApproval && !hasApprovedApproval && !canRegisterPayment }"
+      >
         <Button
           v-if="canResubmitApproval"
           variant="outline"
@@ -756,7 +952,7 @@ watch(
           <ReceiptText data-icon="inline-start" aria-hidden="true" />
           登记回款
         </Button>
-        <Button v-if="!embedded" variant="outline" type="button" @click="closeSheet">
+        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
           <X data-icon="inline-start" aria-hidden="true" />
           关闭
         </Button>
@@ -909,21 +1105,12 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-6;
   min-height: $payment-sheet-min-height;
-
-  @media (max-width: $bp-sm - 1) {
-    padding: $space-3;
-    gap: $space-4;
-  }
 }
 
 .payment-plan-sections {
   display: flex;
   flex-direction: column;
   gap: $space-6;
-
-  @media (max-width: $bp-sm - 1) {
-    gap: $space-4;
-  }
 }
 
 
@@ -1064,9 +1251,109 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   gap: $space-2;
   flex-wrap: wrap;
 
-  @media (max-width: $bp-sm - 1) {
+}
+
+.payment-plan-mobile-hero {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .detail-embedded-content {
+    background: hsl(var(--background));
+  }
+
+  .payment-sheet-header {
+    display: none;
+  }
+
+  .payment-plan-mobile-hero {
+    display: flex;
+  }
+
+  .sheet-body {
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    gap: var(--mobile-section-gap);
+    min-height: auto;
+    background: hsl(var(--background));
+    max-width: 100%;
+    overflow-x: hidden;
+
+    > * + * {
+      margin-top: 0;
+    }
+  }
+
+  .payment-plan-sections {
+    gap: var(--mobile-section-gap);
+  }
+
+  .info-card,
+  .approval-card,
+  .state-card {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .mobile-kv-action-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 40px;
+    margin: -9px 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    text-align: right;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+
+    &:focus-visible {
+      outline: 2px solid hsl(var(--ring) / 0.5);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+  }
+
+  .approval-summary-mobile-card {
+    background: hsl(var(--muted) / 0.4);
+    box-shadow: none;
+    border-radius: 12px;
+  }
+
+  .section-heading {
+    padding: 12px var(--mobile-card-pad) 4px;
+    border-bottom: none;
+  }
+
+  .section-content {
+    padding: 4px var(--mobile-card-pad) 14px;
+  }
+
+  .approval-heading {
+    flex-wrap: wrap;
+  }
+
+  .attribute-value {
+    overflow-wrap: anywhere;
+  }
+
+  .payment-sheet-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    background: hsl(var(--card));
+    border-top-color: hsl(var(--border) / 0.6);
+    flex-wrap: nowrap;
+    justify-content: stretch;
+    gap: 10px;
+
     :deep(button) {
-      flex: 1 1 100%;
+      flex: 1 1 0;
+      min-height: var(--touch-target);
     }
   }
 }

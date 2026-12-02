@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ArrowLeft, X } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { ArrowLeft, ChevronLeft, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   Breadcrumb,
@@ -47,6 +47,11 @@ const getNodeLabel = (node: DetailContextNode): string => {
   const label = node.label.trim()
   return label.length > 0 ? label : objectTypeLabels[node.type]
 }
+
+const currentTitle = computed<string>(() => {
+  const lastNode = props.nodes[props.nodes.length - 1]
+  return lastNode ? getNodeLabel(lastNode) : '详情'
+})
 </script>
 
 <template>
@@ -62,10 +67,23 @@ const getNodeLabel = (node: DetailContextNode): string => {
         data-testid="detail-context-back"
         @click="emit('back')"
       >
-        <ArrowLeft class="h-4 w-4" aria-hidden="true" />
+        <ArrowLeft class="h-4 w-4 detail-context-header__desktop-icon" aria-hidden="true" />
+        <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
       </Button>
+      <button
+        v-else
+        type="button"
+        class="detail-context-header__mobile-back"
+        aria-label="返回"
+        @click="emit('close')"
+      >
+        <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
+      </button>
 
-      <Breadcrumb>
+      <h2 class="detail-context-header__mobile-title">{{ currentTitle }}</h2>
+      <span class="detail-context-header__mobile-spacer" aria-hidden="true" />
+
+      <Breadcrumb class="detail-context-header__breadcrumb">
         <BreadcrumbList>
           <template v-for="(node, index) in props.nodes" :key="`${node.type}-${node.id}`">
             <BreadcrumbSeparator v-if="index > 0" />
@@ -134,5 +152,97 @@ const getNodeLabel = (node: DetailContextNode): string => {
 
 .detail-context-header__crumb:hover {
   color: hsl(var(--brand));
+}
+
+.detail-context-header__mobile-icon,
+.detail-context-header__mobile-back,
+.detail-context-header__mobile-title,
+.detail-context-header__mobile-spacer {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .detail-context-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    min-height: 52px;
+    padding: 6px 16px;
+    gap: 10px;
+    border-bottom: none;
+    background: color-mix(in srgb, hsl(var(--background)) 92%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    flex-shrink: 0;
+  }
+
+  .detail-context-header__navigation {
+    flex: 1;
+    gap: 10px;
+  }
+
+  .detail-context-header__breadcrumb,
+  .detail-context-header__close,
+  .detail-context-header__desktop-icon {
+    display: none;
+  }
+
+  .detail-context-header__back,
+  .detail-context-header__mobile-back {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid hsl(var(--border) / 0.72);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
+    flex-shrink: 0;
+    cursor: pointer;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+    }
+
+    &:active {
+      transform: scale(0.95);
+    }
+  }
+
+  .detail-context-header__mobile-icon {
+    display: block;
+    width: 18px;
+    height: 18px;
+    stroke-width: 2;
+  }
+
+  .detail-context-header__mobile-title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    text-align: center;
+    font-size: var(--font-size-title);
+    line-height: 1.3;
+    font-weight: 600;
+    color: hsl(var(--foreground));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .detail-context-header__mobile-spacer {
+    display: block;
+    width: 38px;
+    flex-shrink: 0;
+  }
 }
 </style>

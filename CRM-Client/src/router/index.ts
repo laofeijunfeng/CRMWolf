@@ -221,6 +221,12 @@ const routes: RouteRecordRaw[] = [
         })
       },
       {
+        path: 'more',
+        name: 'MobileMore',
+        component: () => import('@/views/MobileMore.vue'),
+        meta: { requiresAuth: true, title: '更多' }
+      },
+      {
         path: 'settings',
         name: 'Settings',
         redirect: '/settings/account'

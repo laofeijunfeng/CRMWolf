@@ -20,7 +20,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions } from '@/components/crmwolf'
+import type { TableRowActionSet } from '@/components/crmwolf'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -52,6 +53,8 @@ import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vu
 import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
 import OpportunityChartPage from '@/components/opportunity/OpportunityChartPage.vue'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 
 interface OpportunityDetailSheetExpose {
   refresh: () => Promise<boolean>
@@ -68,11 +71,20 @@ const headerStore = useHeaderStore()
 
 // ==================== State ====================
 const loading = ref(false)
+const isMobile = useMobileViewport()
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<OpportunityListResponse[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
 const displayMode = ref<'table' | 'chart'>('table')
+const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
+
+watch(isMobile, (mobile) => {
+  if (mobile && displayMode.value === 'chart' && tableData.value.length === 0) {
+    void fetchOpportunities()
+  }
+})
 const chart = ref<OpportunityChartResponse | null>(null)
 const chartLoading = ref(false)
 const chartError = ref('')
@@ -253,7 +265,7 @@ const effectiveFilters = computed<ListFilterCondition[]>(() => (
 watch(
   [tabStatus, search, effectiveFilters, activeSorts],
   () => {
-    if (displayMode.value === 'chart') closeOpportunityChartBucket()
+    if (effectiveDisplayMode.value === 'chart' || chartBucketRequest.value !== null) closeOpportunityChartBucket()
   },
   { deep: true, flush: 'sync' },
 )
@@ -450,10 +462,16 @@ const closeOpportunityChartBucket = (): void => {
   chartBucketLoading.value = false
 }
 
-const fetchOpportunities = async (): Promise<boolean> => {
+const fetchOpportunities = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
   const requestId = ++listRequestId.value
   loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const params: OpportunityListParams = {
       skip: (pagination.current - 1) * pagination.pageSize,
@@ -466,22 +484,31 @@ const fetchOpportunities = async (): Promise<boolean> => {
     const response = await opportunityApi.getOpportunities(params)
     const normalized = normalizePaginatedResponse(response)
     if (requestId !== listRequestId.value) return false
-    tableData.value = normalized.items
+    if (append) {
+      const seen = new Set(tableData.value.map(item => item.id))
+      tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
+    } else {
+      tableData.value = normalized.items
+    }
     pagination.total = normalized.total
     return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
+    if (append && pagination.current > 1) {
+      pagination.current -= 1
+    }
     loadError.value = toFeedbackError(error, '商机列表')
     return false
   } finally {
     if (requestId === listRequestId.value) {
       loading.value = false
+      loadingMore.value = false
     }
   }
 }
 
 const refreshActiveOpportunityView = (): Promise<boolean> => {
-  if (displayMode.value === 'chart') {
+  if (effectiveDisplayMode.value === 'chart') {
     closeOpportunityChartBucket()
     return fetchOpportunityChart()
   }
@@ -582,13 +609,19 @@ const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => 
 
 const handlePageChange = (page: number): void => {
   pagination.current = page
-  if (displayMode.value === 'table') void fetchOpportunities()
+  if (effectiveDisplayMode.value === 'table') void fetchOpportunities()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
-  if (displayMode.value === 'table') void fetchOpportunities()
+  if (effectiveDisplayMode.value === 'table') void fetchOpportunities()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value || tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchOpportunities({ append: true })
 }
 
 const handleViewCustomer = (customerId: string): void => {
@@ -618,7 +651,7 @@ async function refreshOpportunityDetailIfOpen(opportunityId: string | null): Pro
 }
 
 function opportunityViewLabel(): string {
-  return displayMode.value === 'chart' ? '商机图表' : '商机列表'
+  return effectiveDisplayMode.value === 'chart' ? '商机图表' : '商机列表'
 }
 
 function getRefreshFailureDescription(viewRefreshed: boolean, detailRefreshed: boolean): string | undefined {
@@ -1035,10 +1068,13 @@ defineExpose({
       mobile-subtitle-key="customer_name"
       mobile-status-key="status"
       :mobile-meta-keys="['stage', 'win_probability', 'owner']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
+      @load-more="handleLoadMore"
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="opportunities.list"
-      :view-display-mode="displayMode"
+      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
@@ -1067,7 +1103,7 @@ defineExpose({
       @row-click="handleViewDetail"
       @retry="refreshActiveOpportunityView"
     >
-      <template #tableTools>
+      <template v-if="!isMobile" #tableTools>
         <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
           <TabsList aria-label="商机展示" class="h-8 p-0.5">
             <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
@@ -1075,7 +1111,7 @@ defineExpose({
           </TabsList>
         </Tabs>
       </template>
-      <template v-if="displayMode === 'chart'" #replacement>
+      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <OpportunityChartPage
           :chart="chart"
           :loading="chartLoading"
@@ -1093,37 +1129,52 @@ defineExpose({
         />
       </template>
       <template #mobile-card="{ row }">
-        <div class="opportunity-mobile-card-header">
-          <div class="opportunity-mobile-card-title">
-            {{ row.opportunity_name }}
+        <div class="crm-mobile-card">
+          <div class="crm-mobile-card__header">
+            <MobileMonogram :name="row.opportunity_name || row.customer_name" />
+            <div class="crm-mobile-card__heading">
+              <div class="crm-mobile-card__title">
+                {{ row.opportunity_name }}
+              </div>
+              <div class="crm-mobile-card__subline">
+                <span>{{ row.customer_name || '-' }}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ getOpportunityStageName(row) }}</span>
+              </div>
+            </div>
+            <MobileStatusDot
+              :label="getStatusPresentation('opportunity', mapOpportunityStatus(row.status)).label"
+              :tone="getStatusPresentation('opportunity', mapOpportunityStatus(row.status)).tone"
+            />
           </div>
-          <StatusBadge :status="mapOpportunityStatus(row.status)" type="opportunity" />
-        </div>
-        <div class="opportunity-mobile-card-customer">
-          {{ row.customer_name || '-' }}
-        </div>
-        <AmountText class="opportunity-mobile-card-amount" :value="row.total_amount" size="lg" tone="primary" />
-        <div class="opportunity-mobile-card-badges">
-          <StatusBadge
-            v-if="row.license_type"
-            :status="row.license_type"
-            type="authorizationMode"
-          />
-          <StatusBadge
-            v-if="row.purchase_type"
-            :status="row.purchase_type"
-            type="procurementType"
-          />
-          <span :class="['status-badge', getApprovalPhaseClass(row.approval_phase)]">
-            {{ getApprovalPhaseText(row.approval_phase) }}
-          </span>
-        </div>
-        <div class="opportunity-mobile-card-meta">
-          <span>{{ getOpportunityStageName(row) }}</span>
-          <span>赢率：{{ row.win_probability !== undefined ? row.win_probability + '%' : '-' }}</span>
-          <span>预计：{{ formatDate(row.expected_closing_date) }}</span>
-          <span>负责人：{{ row.owner_info?.name || '-' }}</span>
-          <span>产品：{{ getOpportunityProductSummary(row) }}</span>
+
+          <div class="crm-mobile-card__kpi">
+            <AmountText class="crm-mobile-card__amount" :value="row.total_amount" size="lg" tone="primary" />
+            <span class="crm-mobile-card__kpi-item crm-mobile-card__kpi-item--num">
+              赢率 {{ row.win_probability !== undefined ? `${row.win_probability}%` : '-' }}
+            </span>
+            <span v-if="row.owner_info?.name" class="crm-mobile-card__kpi-item">
+              负责人：{{ row.owner_info.name }}
+            </span>
+          </div>
+
+          <div class="crm-mobile-card__footer">
+            <div class="crm-mobile-card__meta">
+              <span class="tabular-nums">预计 {{ formatDate(row.expected_closing_date) }}</span>
+              <span v-if="getOpportunityProductSummary(row) !== '-'">{{ getOpportunityProductSummary(row) }}</span>
+              <span v-if="getApprovalPhaseText(row.approval_phase) !== '-'">
+                {{ getApprovalPhaseText(row.approval_phase) }}
+              </span>
+            </div>
+            <button
+              v-if="row.customer_id"
+              type="button"
+              class="crm-mobile-card__action"
+              @click.stop="handleViewCustomer(row.customer_id)"
+            >
+              查看客户
+            </button>
+          </div>
         </div>
       </template>
 
@@ -1281,7 +1332,9 @@ defineExpose({
 
 @media (max-width: $bp-sm - 1) {
   .opportunities-page {
-    padding: var(--page-padding);
+    padding: $space-2 var(--page-padding) var(--page-padding);
+    background: hsl(var(--background));
+    gap: $space-3;
   }
 }
 
@@ -1300,40 +1353,6 @@ defineExpose({
   &:hover {
     color: hsl(var(--brand));
   }
-}
-
-.opportunity-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.opportunity-mobile-card-title {
-  min-width: 0;
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.opportunity-mobile-card-customer {
-  margin-top: $space-1;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
-}
-
-.opportunity-mobile-card-amount {
-  margin-top: $space-2;
-}
-
-.opportunity-mobile-card-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1;
-  margin-top: $space-2;
 }
 
 .opportunity-product-cell {
@@ -1356,12 +1375,4 @@ defineExpose({
   overflow-wrap: anywhere;
 }
 
-.opportunity-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
 </style>

@@ -8,7 +8,7 @@
  * 导航：使用 ContextTabs（Segmented Control 模式）放在 Header
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
-import { DetailSheetHeader, DetailSheetFooter } from '@/components/ui/detail-sheet'
+import { DetailSheetHeader, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -36,7 +36,7 @@ import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vu
 import InvoiceTitleFormDialog from '@/components/dialogs/InvoiceTitleFormDialog.vue'
 import DeploymentInfoFormDialog from '@/components/dialogs/DeploymentInfoFormDialog.vue'
 
-import { Plus, Pencil } from 'lucide-vue-next'
+import { Box, Building2, Calendar, Compass, MapPin, Pencil, Plus, ShieldCheck, ShoppingBag, User, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
@@ -54,6 +54,12 @@ import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { DetailContextNode } from '@/types/detailContext'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { useDetailContextStack } from '@/composables/useDetailContextStack'
+import MobileAttributeCard, {
+  type MobileAttributeAudit,
+  type MobileAttributeItem,
+  type MobileAttributeTile,
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 
 // ==================== Props & Emits ====================
 type CustomerDetailPanel = 'customer-info' | 'followup' | 'journeys'
@@ -389,6 +395,18 @@ const canCreateInvoiceTitle = computed(() =>
 const canEditInvoiceTitle = computed(() =>
   canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:edit')
 )
+const hasMobileFooterAction = computed(() => {
+  if (activePanel.value === 'customer-info') {
+    return canEditCurrentCustomer.value || canCreateActivity.value
+  }
+  if (activePanel.value === 'followup') {
+    return canCreateActivity.value
+  }
+  if (activePanel.value === 'journeys') {
+    return canCreateOpportunityForCustomer.value
+  }
+  return false
+})
 const canDeleteInvoiceTitle = computed(() =>
   canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:delete')
 )
@@ -970,6 +988,46 @@ watch(() => props.targetPanel, (panel): void => {
 onBeforeUnmount(() => {
   clearFollowUpPollingTimer()
 })
+const isMobile = useMobileViewport()
+
+const customerMobileTiles = computed<MobileAttributeTile[]>(() => {
+  if (!customer.value) return []
+  return [
+    { key: 'license_status', label: '授权状态', icon: ShieldCheck, emphasis: true, empty: false },
+    { key: 'owner', label: '负责销售', value: customer.value.owner_info?.name, icon: User, emphasis: true },
+    { key: 'source', label: '客户来源', value: getAcquisitionSourceDisplayName(customer.value), icon: Compass },
+    { key: 'city', label: '所在城市', value: customer.value.city, icon: MapPin },
+  ]
+})
+
+const customerMobileItems = computed<MobileAttributeItem[]>(() => {
+  if (!customer.value) return []
+  const expiryText = isPermanentLicense(customer.value)
+    ? LICENSE_PERMANENT_TEXT
+    : formatDate(customer.value.license_expiry_date)
+  return [
+    { key: 'product', label: '产品', value: formatProductIntentName(customer.value), icon: Box },
+    { key: 'procurement', label: '采购方式', value: customer.value.default_procurement_method_info?.name, icon: ShoppingBag },
+    { key: 'address', label: '公司地址', value: customer.value.address, icon: Building2, wide: true },
+    {
+      key: 'license_users',
+      label: '授权人数',
+      value: customer.value.license_authorized_users != null ? `${customer.value.license_authorized_users} 人` : null,
+      icon: Users,
+      numeric: true,
+    },
+    { key: 'license_expiry', label: '授权到期', value: expiryText, icon: Calendar, numeric: true },
+  ]
+})
+
+const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
+  if (!customer.value) return null
+  return {
+    creator: customer.value.creator_info?.name,
+    createdAt: customer.value.created_time ? formatDate(customer.value.created_time) : null,
+    updatedAt: customer.value.last_modified_time ? formatDate(customer.value.last_modified_time) : null,
+  }
+})
 
 </script>
 
@@ -1004,7 +1062,14 @@ onBeforeUnmount(() => {
       </Transition>
 
       <template v-if="selectedJourneyId === null || isSourceMode">
-        <!-- Header（审批来源模式只保留客户信息，不显示导航） -->
+        <!-- 移动端统一详情顶栏（仅 < 768px 展示） -->
+        <MobileDetailBar
+          v-if="!isSourceMode"
+          title="客户详情"
+          @back="emit('update:visible', false)"
+        />
+
+        <!-- 桌面端 Header（审批来源模式只保留客户信息，不显示导航） -->
         <DetailSheetHeader v-if="!isSourceMode" class="customer-detail-sheet__header p-6 border-b border-border">
           <!-- ContextTabs 导航 -->
           <ContextTabs
@@ -1034,13 +1099,88 @@ onBeforeUnmount(() => {
               </template>
             </ErrorState>
           </div>
-          <div v-else class="p-6 space-y-6">
+          <div v-else class="customer-detail-sheet__body p-6 sm:space-y-6">
+            <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
+            <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
+              <div class="mobile-detail-hero__head">
+                <div class="mobile-detail-hero__avatar">
+                  {{ customer.account_name?.charAt(0) || '客' }}
+                </div>
+                <div class="mobile-detail-hero__heading">
+                  <h2 class="mobile-detail-hero__title">
+                    {{ customer.account_name || '客户详情' }}
+                  </h2>
+                  <div class="mobile-detail-hero__meta">
+                    <StatusBadge
+                      type="licenseStatus"
+                      :status="licenseDisplayStatus(customer)"
+                    />
+                    <span v-if="customer.owner_info?.name">
+                      {{ customer.owner_info.name }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div class="mobile-detail-hero__kpis">
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">授权人数</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ customer.license_authorized_users ?? '-' }}
+                  </span>
+                </div>
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">业务旅程</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ journeys.length }}
+                  </span>
+                </div>
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">联系人</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ customer.contacts?.length ?? 0 }}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <div
+              v-if="!isSourceMode"
+              class="customer-mobile-tabs mobile-detail-segmented"
+              role="tablist"
+              aria-label="客户详情分区"
+            >
+              <button
+                v-for="tab in navTabs"
+                :key="tab.key"
+                type="button"
+                role="tab"
+                :aria-selected="activePanel === tab.key"
+                class="mobile-detail-segmented__item"
+                :class="{ 'is-active': activePanel === tab.key }"
+                @click="setActivePanel(tab.key)"
+              >
+                <span>{{ tab.label }}</span>
+              </button>
+            </div>
 
             <template v-if="activePanel === 'customer-info'">
-              <!-- 基本信息卡片 -->
-              <Card class="info-card">
+              <MobileAttributeCard
+                v-if="isMobile"
+                :title="isSourceMode ? (customer?.account_name || '基本信息') : '基本信息'"
+                :tiles="customerMobileTiles"
+                :items="customerMobileItems"
+                :audit="customerMobileAudit"
+              >
+                <template #tile-license_status>
+                  <StatusBadge
+                    type="licenseStatus"
+                    :status="licenseDisplayStatus(customer ?? {})"
+                  />
+                </template>
+              </MobileAttributeCard>
+              <Card v-else class="info-card">
                 <CardContent class="p-0">
-                  <div class="p-4 border-b border-border">
+                  <div class="info-card__desktop-title p-4 border-b border-border">
                     <h3 class="text-sm font-semibold text-foreground truncate">
                       {{ customer?.account_name || '基本信息' }}
                     </h3>
@@ -1268,25 +1408,49 @@ onBeforeUnmount(() => {
         <!-- Footer -->
         <DetailSheetFooter
           v-if="!isSourceMode"
-          
-          class="customer-detail-sheet__footer p-4 border-t border-border"
+          class="customer-detail-sheet__footer mobile-detail-sheet-footer p-4 border-t border-border"
+          :class="{ 'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction }"
         >
           <template v-if="activePanel === 'customer-info'">
-            <Button v-if="canCreateContact" variant="default" @click="handleCreateContact">
+            <Button
+              v-if="canCreateContact"
+              variant="default"
+              class="customer-detail-sheet__footer-panel-action"
+              @click="handleCreateContact"
+            >
               <Plus class="w-4 h-4 mr-2" />
               新建联系人
             </Button>
-            <Button v-if="canCreateInvoiceTitle" variant="outline" @click="handleCreateInvoiceTitle">
+            <Button
+              v-if="canCreateInvoiceTitle"
+              variant="outline"
+              class="customer-detail-sheet__footer-panel-action"
+              @click="handleCreateInvoiceTitle"
+            >
               <Plus class="w-4 h-4 mr-2" />
               新建抬头
             </Button>
-            <Button v-if="canCreateDeployment" variant="outline" @click="handleCreateDeployment">
+            <Button
+              v-if="canCreateDeployment"
+              variant="outline"
+              class="customer-detail-sheet__footer-panel-action"
+              @click="handleCreateDeployment"
+            >
               <Plus class="w-4 h-4 mr-2" />
               新建部署
             </Button>
             <Button v-if="canEditCurrentCustomer" variant="outline" @click="handleEdit">
               <Pencil class="w-4 h-4 mr-2" />
               编辑
+            </Button>
+            <Button
+              v-if="canCreateActivity"
+              variant="default"
+              class="customer-detail-sheet__footer-mobile-only"
+              @click="handleCreateFollowUp"
+            >
+              <Plus class="w-4 h-4 mr-2" />
+              添加活动
             </Button>
           </template>
 
@@ -1494,6 +1658,78 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-body);
   color: hsl(var(--muted-foreground));
   font-weight: 500;
+}
+
+.customer-mobile-hero,
+.customer-mobile-tabs,
+.customer-detail-sheet__footer-mobile-only {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .customer-detail-sheet__header {
+    display: none;
+  }
+
+  .customer-mobile-hero {
+    display: flex;
+  }
+
+  .customer-mobile-tabs {
+    display: flex;
+  }
+
+  .customer-detail-sheet__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mobile-section-gap);
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    overflow-x: hidden;
+  }
+
+  .info-card__desktop-title {
+    display: none;
+  }
+
+  .info-card,
+  :deep(.list-card) {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .attribute-value {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .customer-detail-sheet__footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background: hsl(var(--card));
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    border-top-color: hsl(var(--border) / 0.6);
+    flex-wrap: nowrap;
+    justify-content: stretch;
+    gap: 10px;
+
+    :deep(button) {
+      min-height: var(--touch-target);
+      flex: 1 1 0;
+    }
+  }
+
+  .customer-detail-sheet__footer-panel-action,
+  .customer-detail-sheet__footer--mobile-empty {
+    display: none;
+  }
+
+  .customer-detail-sheet__footer-mobile-only {
+    display: inline-flex;
+  }
 }
 
 </style>

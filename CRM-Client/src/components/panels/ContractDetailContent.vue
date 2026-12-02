@@ -8,8 +8,24 @@
 import { toast } from 'vue-sonner'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { AlertCircle, Download, Pencil, ReceiptText, RefreshCw, X } from 'lucide-vue-next'
-import { DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter } from '@/components/ui/detail-sheet'
+import {
+  AlertCircle,
+  Briefcase,
+  Building2,
+  Calendar,
+  CalendarCheck,
+  CalendarClock,
+  Download,
+  FileText,
+  KeyRound,
+  Pencil,
+  ReceiptText,
+  RefreshCw,
+  User,
+  Users,
+  X
+} from 'lucide-vue-next'
+import { DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
 import {
   Dialog,
   DialogContent,
@@ -43,6 +59,12 @@ import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractPaymentPlans from '@/components/ContractPaymentPlans.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import { AmountText, DataViewStatePanel, FileAttachment, InputField, TextareaField } from '@/components/crmwolf'
+import MobileAttributeCard, {
+  type MobileAttributeAudit,
+  type MobileAttributeItem,
+  type MobileAttributeTile
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import contractApi, {
   type ContractChangeResponse,
   type ContractResponse,
@@ -532,6 +554,95 @@ const getContractFileName = (filePath: string): string => {
   return extension.length > 0 ? `合同附件.${extension}` : '合同附件'
 }
 
+const isMobile = useMobileViewport()
+
+const contractMobileTiles = computed<MobileAttributeTile[]>(() => {
+  const contract = contractInfo.value
+  if (contract === null) return []
+  return [
+    {
+      key: 'signing_date',
+      label: '签署日期',
+      value: formatDate(contract.signing_date),
+      icon: Calendar,
+      emphasis: true,
+      numeric: true
+    },
+    {
+      key: 'user_count',
+      label: '采购用户数',
+      value: formatUserCount(contract.user_count),
+      icon: Users,
+      emphasis: true,
+      numeric: true
+    },
+    {
+      key: 'contact',
+      label: '签约人',
+      value: formatText(contract.contact_info?.name),
+      icon: User
+    },
+    {
+      key: 'license_type',
+      label: '授权类型',
+      value: getLicenseTypeText(contract.license_type),
+      icon: KeyRound
+    }
+  ]
+})
+
+const contractMobileItems = computed<MobileAttributeItem[]>(() => {
+  const contract = contractInfo.value
+  if (contract === null) return []
+  return [
+    {
+      key: 'contract_number',
+      label: '合同编号',
+      value: formatText(contract.contract_number),
+      icon: FileText,
+      mono: true
+    },
+    {
+      key: 'customer_name',
+      label: '客户名称',
+      value: formatText(contract.customer_info?.account_name),
+      icon: Building2,
+      wide: true
+    },
+    {
+      key: 'opportunity_name',
+      label: '商机名称',
+      value: formatText(contract.opportunity_info?.opportunity_name),
+      icon: Briefcase,
+      wide: true
+    },
+    {
+      key: 'effective_date',
+      label: '生效日期',
+      value: formatDate(contract.effective_date),
+      icon: CalendarCheck,
+      numeric: true
+    },
+    {
+      key: 'expiry_date',
+      label: '到期日期',
+      value: formatDate(contract.expiry_date),
+      icon: CalendarClock,
+      numeric: true
+    }
+  ]
+})
+
+const contractMobileAudit = computed<MobileAttributeAudit | null>(() => {
+  const contract = contractInfo.value
+  if (contract === null) return null
+  return {
+    createdLabel: '创建',
+    creator: contract.creator_info?.name ?? null,
+    createdAt: formatDateTime(contract.created_time)
+  }
+})
+
 // ==================== Watch ====================
 watch(
   (): number => props.contractId,
@@ -551,8 +662,13 @@ onBeforeUnmount((): void => {
 
 <template>
   <div class="contract-detail-content" :class="{ 'flex-1 min-h-0': readonly }">
+    <MobileDetailBar
+      v-if="!readonly && !embedded"
+      title="合同详情"
+      @back="embedded ? emit('back') : closeSheet()"
+    />
     <!-- Header -->
-    <DetailSheetHeader class="p-6 pb-4 border-b border-border">
+    <DetailSheetHeader class="p-6 pb-4 border-b border-border contract-sheet-header">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -642,8 +758,50 @@ onBeforeUnmount((): void => {
           </template>
 
           <template v-else-if="contractInfo">
+           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
+           <section class="contract-mobile-hero mobile-detail-hero" aria-label="合同摘要">
+             <div class="mobile-detail-hero__head">
+               <div class="mobile-detail-hero__avatar">
+                 {{ contractInfo.contract_name?.charAt(0) || '合' }}
+               </div>
+               <div class="mobile-detail-hero__heading">
+                 <h2 class="mobile-detail-hero__title">
+                   {{ contractInfo.contract_name || '合同详情' }}
+                 </h2>
+                 <div class="mobile-detail-hero__meta">
+                   <StatusBadge type="contract" :status="contractInfo.status.toLowerCase()" />
+                   <span v-if="contractInfo.contract_number">{{ contractInfo.contract_number }}</span>
+                 </div>
+               </div>
+             </div>
+             <div class="mobile-detail-hero__kpis mobile-detail-hero__kpis--two">
+               <div class="mobile-detail-hero__kpi">
+                 <span class="mobile-detail-hero__kpi-label">合同总金额</span>
+                 <span class="mobile-detail-hero__kpi-value">
+                   <AmountText :value="contractInfo.total_amount" size="sm" />
+                 </span>
+               </div>
+               <div class="mobile-detail-hero__kpi">
+                 <span class="mobile-detail-hero__kpi-label">客户名称</span>
+                 <span class="mobile-detail-hero__kpi-value">
+                   {{ formatText(contractInfo.customer_info?.account_name) }}
+                 </span>
+               </div>
+             </div>
+             <div v-if="pendingContractChange !== null" class="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+               合同变更审批中：金额拟改为 {{ formatCurrencyValue(pendingNewAmount) }}
+             </div>
+           </section>
+
             <!-- 基本信息卡片 -->
-            <Card class="info-card">
+            <MobileAttributeCard
+              v-if="isMobile"
+              title="基本信息"
+              :tiles="contractMobileTiles"
+              :items="contractMobileItems"
+              :audit="contractMobileAudit"
+            />
+            <Card v-else class="info-card">
               <CardContent class="p-0">
                 <div class="section-heading">
                   <h3 class="section-title">基本信息</h3>
@@ -843,7 +1001,11 @@ onBeforeUnmount((): void => {
       </ScrollArea>
 
       <!-- Footer -->
-      <DetailSheetFooter v-if="!readonly" class="p-4 border-t border-border footer-actions">
+      <DetailSheetFooter
+        v-if="!readonly"
+        class="p-4 border-t border-border footer-actions mobile-detail-sheet-footer"
+        :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !canEditContract }"
+      >
         <div v-if="showContractChangeEntry" class="mr-auto flex flex-col items-start gap-2">
           <p v-if="!canRequestContractChange" class="text-sm text-muted-foreground">
             {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : contractInfo?.change_disabled_reason }}
@@ -858,7 +1020,7 @@ onBeforeUnmount((): void => {
           <Pencil class="w-4 h-4 mr-2" aria-hidden="true" />
           编辑合同
         </Button>
-        <Button v-if="!embedded" variant="outline" @click="closeSheet">
+        <Button v-if="!embedded" variant="outline" class="mobile-detail-sheet-footer__close" @click="closeSheet">
           <X class="w-4 h-4 mr-2" aria-hidden="true" />
           关闭
         </Button>
@@ -1021,11 +1183,6 @@ onBeforeUnmount((): void => {
   flex-direction: column;
   gap: $space-6;
   min-height: 600px;
-
-  @media (max-width: $bp-sm - 1) {
-    padding: $space-3;
-    gap: $space-4;
-  }
 }
 
 .loading-stack {
@@ -1114,10 +1271,80 @@ onBeforeUnmount((): void => {
   justify-content: flex-end;
   gap: $space-2;
   flex-wrap: wrap;
+}
 
-  @media (max-width: $bp-sm - 1) {
+.contract-mobile-hero {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .contract-detail-content {
+    background: hsl(var(--background));
+  }
+
+  .contract-sheet-header {
+    display: none;
+  }
+
+  .contract-mobile-hero {
+    display: flex;
+  }
+
+  .sheet-body {
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    gap: var(--mobile-section-gap);
+    min-height: auto;
+    background: hsl(var(--background));
+    max-width: 100%;
+    overflow-x: hidden;
+
+    > * + * {
+      margin-top: 0;
+    }
+  }
+
+  .info-card,
+  .state-card {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .section-heading {
+    padding: 12px var(--mobile-card-pad) 4px;
+    border-bottom: none;
+  }
+
+  .section-content {
+    padding: 4px var(--mobile-card-pad) 14px;
+  }
+
+  .attribute-value {
+    overflow-wrap: anywhere;
+  }
+
+  .footer-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    background: hsl(var(--card));
+    border-top-color: hsl(var(--border) / 0.6);
+    flex-wrap: wrap;
+    justify-content: stretch;
+    gap: 10px;
+
+    > div {
+      width: 100%;
+      margin-right: 0;
+      align-items: stretch;
+    }
+
     :deep(button) {
-      flex: 1 1 100%;
+      flex: 1 1 0;
+      min-height: var(--touch-target);
     }
   }
 }

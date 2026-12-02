@@ -1,0 +1,237 @@
+@use './tokens.scss' as *;
+
+// Mobile v2 (< 768px) shared list-card primitives.
+// Desktop (>= 768px) is strictly unaffected.
+@media (max-width: $bp-sm - 1) {
+  .crm-mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: $space-3;
+  }
+
+  .crm-mobile-card__header {
+    display: flex;
+    align-items: center;
+    gap: $space-3;
+  }
+
+  .crm-mobile-card__heading {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .crm-mobile-card__title {
+    min-width: 0;
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: hsl(var(--foreground));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .crm-mobile-card__subline {
+    display: block;
+    min-width: 0;
+    font-size: var(--font-size-control-sm);
+    line-height: 1.35;
+    color: hsl(var(--muted-foreground));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    & > span + span {
+      margin-left: 4px;
+    }
+  }
+
+  .crm-mobile-card__content {
+    font-size: var(--font-size-body);
+    color: hsl(var(--foreground));
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  .crm-mobile-card__kpi {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: $space-1 $space-3;
+    font-size: var(--font-size-body);
+    color: hsl(var(--foreground));
+  }
+
+  .crm-mobile-card__kpi--between {
+    margin-top: $space-3;
+    justify-content: space-between;
+    gap: $space-2;
+  }
+
+  .crm-mobile-card__kpi--muted {
+    align-items: center;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .crm-mobile-card__kpi-item {
+    min-width: 0;
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+  }
+
+  .crm-mobile-card__kpi-item--num {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    background-color: transparent;
+    color: color-mix(in srgb, hsl(var(--tone, var(--foreground))) 82%, hsl(var(--foreground)));
+  }
+
+  .crm-mobile-card__amount {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+
+  .crm-mobile-card__number {
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+    overflow-wrap: anywhere;
+  }
+
+  .crm-mobile-card__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $space-3;
+    padding-top: $space-3;
+    border-top: 1px solid hsl(var(--border) / 0.55);
+  }
+
+  .crm-mobile-card__metric {
+    flex-shrink: 0;
+    font-size: var(--font-size-control-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: var(--line-height-caption);
+    white-space: nowrap;
+    background-color: transparent;
+    color: hsl(var(--foreground));
+
+    &[data-tone='neutral'] {
+      color: hsl(var(--muted-foreground));
+      font-weight: 500;
+    }
+
+    &[data-tone='danger'] {
+      color: hsl(var(--status-danger));
+    }
+
+    &[data-tone='warning'] {
+      color: color-mix(in srgb, hsl(var(--status-warning)) 82%, hsl(var(--foreground)));
+    }
+
+    &[data-tone='success'] {
+      color: color-mix(in srgb, hsl(var(--status-success)) 78%, hsl(var(--foreground)));
+    }
+  }
+
+  .crm-mobile-card__phone-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: color-mix(in srgb, hsl(var(--brand)) 11%, hsl(var(--card)));
+    color: hsl(var(--brand));
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color var(--duration-base) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
+
+    &:active {
+      transform: scale(0.94);
+      background: color-mix(in srgb, hsl(var(--brand)) 18%, hsl(var(--card)));
+    }
+  }
+
+  .crm-mobile-card__claim-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 $space-3;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: color-mix(in srgb, hsl(var(--brand)) 11%, hsl(var(--card)));
+    color: hsl(var(--brand));
+    font-size: var(--font-size-control-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .crm-mobile-card__footer--wrap {
+    margin-top: $space-2;
+    padding-top: $space-2;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: $space-1 $space-3;
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+  }
+
+  .crm-mobile-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-1 $space-2;
+    min-width: 0;
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+  }
+
+  .crm-mobile-card__action {
+    display: inline-flex;
+    align-items: center;
+    gap: $space-1;
+    min-height: var(--touch-target);
+    padding: 0 $space-2;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: hsl(var(--brand));
+    font-size: var(--font-size-caption);
+    font-weight: 500;
+    text-decoration: none;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .account-settings__cards > * {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+  }
+
+  .account-settings button,
+  .account-settings input {
+    min-height: var(--touch-target);
+  }
+
+  .account-settings__password-input input {
+    min-height: var(--touch-target);
+    padding-inline: $space-4;
+    font-size: var(--font-size-body-strong);
+  }
+
+  .account-settings__password-input button {
+    min-height: var(--touch-target);
+  }
+}

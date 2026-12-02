@@ -6,7 +6,7 @@
     <SidebarInset class="main-content" :class="mainContentClass">
       <!-- TopBar（三段式布局） -->
       <header class="top-bar" :class="{ 'has-tabs': headerHasTabs }">
-        <div class="top-bar-main">
+        <div class="top-bar-main" :class="{ 'has-mobile-left': hasMobileLeftControl }">
           <!-- 左侧：返回按钮 + TopBarTabs 或自定义按钮 -->
           <div class="header-left">
             <SidebarTrigger class="sidebar-trigger" />
@@ -19,8 +19,11 @@
               :active-tab="headerActiveTab"
               @change="handleTabChange"
             />
-            <!-- 自定义左侧按钮（当没有 tabs 时） -->
-            <template v-else>
+            <!-- 左侧返回/自定义按钮：桌面端仅无 tabs 时显示，移动端二级页始终可显示 -->
+            <div
+              class="header-left-actions"
+              :class="{ 'header-left-actions--mobile-only': headerHasTabs }"
+            >
               <slot name="header-left">
                 <Button
                   v-if="headerStore.leftAction"
@@ -31,21 +34,23 @@
                   :aria-label="headerStore.leftAction.ariaLabel || '操作'"
                   @click="headerStore.leftAction.handler"
                 >
-                  <component :is="headerStore.leftAction.icon" class="w-5 h-5" aria-hidden="true" />
+                  <component :is="headerStore.leftAction.icon" class="header-circle-icon" aria-hidden="true" />
                 </Button>
-                <!-- 默认返回按钮 -->
+                <!-- 默认返回按钮（移动端二级路由自动启用） -->
                 <Button
-                  v-else-if="headerStore.showBack"
+                  v-else-if="headerStore.showBack || isMobileSecondaryRoute"
                   variant="ghost"
                   size="icon"
                   class="header-back-btn"
+                  :class="{ 'header-back-btn--mobile-only': !headerStore.showBack }"
                   :aria-label="headerStore.backRoute ? '返回上一页' : '返回'"
                   @click="handleHeaderBack"
                 >
-                  <component :is="ArrowLeft" class="w-5 h-5" aria-hidden="true" />
+                  <ChevronLeft class="header-circle-icon header-back-icon-mobile" aria-hidden="true" />
+                  <ArrowLeft class="w-5 h-5 header-back-icon-desktop" aria-hidden="true" />
                 </Button>
               </slot>
-            </template>
+            </div>
           </div>
 
           <!-- 中间：页面标题 -->
@@ -85,7 +90,10 @@
                 :variant="mapActionTypeToVariant(mobilePrimaryHeaderAction.type)"
                 :disabled="isActionDisabled(mobilePrimaryHeaderAction)"
                 class="header-mobile-primary"
-                :class="{ 'header-mobile-primary--icon-only': hasActionIcon(mobilePrimaryHeaderAction) }"
+                :class="{
+                  'header-mobile-primary--icon-only': hasActionIcon(mobilePrimaryHeaderAction),
+                  'header-mobile-primary--solid': mobilePrimaryHeaderAction.type === 'primary',
+                }"
                 :aria-label="getActionLabel(mobilePrimaryHeaderAction)"
                 @click="mobilePrimaryHeaderAction.handler"
               >
@@ -106,7 +114,7 @@
                     class="header-more-btn"
                     aria-label="更多操作"
                   >
-                    <MoreHorizontal class="w-5 h-5" aria-hidden="true" />
+                    <MoreHorizontal class="header-circle-icon" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" side="bottom" :side-offset="8" class="header-more-menu">
@@ -138,6 +146,7 @@
           <TopBarTabs
             :tabs="headerTabs!"
             :active-tab="headerActiveTab"
+            :show-custom-menu="false"
             @change="handleTabChange"
           />
         </div>
@@ -162,6 +171,8 @@
         </router-view>
       </div>
     </SidebarInset>
+
+    <MobileBottomNav v-show="!mobileBottomNavHidden" />
 
   </SidebarProvider>
 </template>
@@ -191,11 +202,13 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { Separator } from '@/components/ui/separator'
 import {
   ArrowLeft,
+  ChevronLeft,
   MoreHorizontal,
 } from 'lucide-vue-next'
 import ApprovalIcon from '@/components/ApprovalIcon.vue'
 import PermissionStatusBanner from '@/components/PermissionStatusBanner.vue'
 import AppSidebar from '@/components/app-sidebar/AppSidebar.vue'
+import MobileBottomNav from '@/components/MobileBottomNav.vue'
 import { TopBarTabs } from '@/components/crmwolf'
 import { logger } from '@/utils/logger'
 import { watchAssistantBackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
@@ -213,6 +226,22 @@ const { title: pageTitle } = storeToRefs(pageTitleStore)
 const headerTabs = computed(() => headerStore.tabs)
 const headerActiveTab = computed(() => headerStore.activeTab)
 const headerHasTabs = computed(() => headerStore.hasTabs)
+const mobileBottomNavHidden = computed(() => headerStore.mobileBottomNavHidden)
+const MOBILE_PRIMARY_ROOT_PATHS = new Set([
+  '/assistant',
+  '/customer-tracking',
+  '/customers',
+  '/approvals',
+  '/more',
+])
+const normalizeRoutePath = (path: string): string => {
+  const trimmed = path.replace(/\/+$/, '')
+  return trimmed === '' ? '/' : trimmed
+}
+const isMobileSecondaryRoute = computed<boolean>(() => !MOBILE_PRIMARY_ROOT_PATHS.has(normalizeRoutePath(route.path)))
+const hasMobileLeftControl = computed<boolean>(() => (
+  Boolean(headerStore.leftAction) || headerStore.showBack || isMobileSecondaryRoute.value
+))
 const visibleHeaderActions = computed<HeaderAction[]>(() => headerStore.actions.filter(action => action.visible !== false))
 const mobilePrimaryHeaderAction = computed<HeaderAction | null>(() => {
   return visibleHeaderActions.value.find(action => action.type === 'primary') ?? visibleHeaderActions.value[0] ?? null
@@ -235,6 +264,7 @@ const isContainedChatRoute = computed(() => (
 const mainViewClass = computed(() => ({
   'main-view--contained': isContainedChatRoute.value,
   'main-view--fixed': isFixedWorkspaceRoute.value,
+  'main-view--bottom-nav-hidden': mobileBottomNavHidden.value,
 }))
 const mainContentClass = computed(() => ({
   'main-content--contained': isContainedChatRoute.value,
@@ -281,9 +311,18 @@ const getActionLabel = (action: HeaderAction): string => action.ariaLabel ?? act
 const hasActionIcon = (action: HeaderAction): boolean => action.icon !== undefined
 
 const handleHeaderBack = (): void => {
-  const route = headerStore.backRoute
-  if (route !== null && route !== undefined) {
-    router.push(route)
+  const backRoute = headerStore.backRoute
+  if (backRoute !== null && backRoute !== undefined) {
+    router.push(backRoute)
+    return
+  }
+  const historyBack = typeof window !== 'undefined'
+    ? (window.history.state as { back?: string | null } | null)?.back
+    : null
+  if (historyBack) {
+    router.back()
+  } else if (isMobileSecondaryRoute.value) {
+    router.push('/more')
   } else {
     router.back()
   }
@@ -430,11 +469,6 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   overflow: hidden;
 }
 
-.main-view--contained :deep(.agent-chat) {
-  flex: 1;
-  min-height: 0;
-}
-
 .main-view--fixed :deep(.sales-dashboard-page) {
   flex: 1;
   min-height: 0;
@@ -470,10 +504,10 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     }
 
     &.has-tabs {
-      height: calc(var(--topbar-height) + 44px);
+      height: calc(var(--topbar-height) + 48px);
 
       @supports (padding-top: env(safe-area-inset-top)) {
-        height: calc(var(--topbar-height) + 44px + var(--safe-top));
+        height: calc(var(--topbar-height) + 48px + var(--safe-top));
       }
     }
   }
@@ -589,6 +623,27 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   }
 }
 
+.header-left-actions {
+  display: flex;
+  align-items: center;
+}
+
+.header-left-actions--mobile-only,
+.header-back-btn--mobile-only,
+.header-back-icon-mobile {
+  display: none;
+}
+
+.header-back-icon-desktop {
+  display: block;
+}
+
+.header-circle-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
 .header-mobile-primary {
   min-width: 44px;
   max-width: 128px;
@@ -678,28 +733,122 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     }
   }
 
-  .top-bar-main {
-    grid-template-columns: 72px minmax(0, 1fr) minmax(44px, auto);
-    column-gap: 0;
-    height: var(--topbar-height);
-    flex-shrink: 0;
+  .top-bar {
+    background: color-mix(in srgb, hsl(var(--background)) 92%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom-color: transparent;
   }
 
+  .top-bar-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: $space-2;
+    height: var(--topbar-height);
+    flex-shrink: 0;
+
+    &:not(.has-mobile-left) {
+      .header-left {
+        display: none;
+      }
+
+      .header-center {
+        grid-column: 1;
+        justify-content: flex-start;
+        padding: 0;
+      }
+
+      .header-right {
+        grid-column: 2;
+      }
+
+      .app-page-title {
+        font-size: var(--font-size-display);
+        line-height: var(--line-height-display);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+    }
+
+    &.has-mobile-left {
+      grid-template-columns: 44px minmax(0, 1fr) minmax(44px, auto);
+      column-gap: $space-2;
+    }
+  }
   .header-left {
     flex: 0 0 44px;
-    min-width: 72px;
+    min-width: 44px;
     gap: 0;
   }
 
-  .sidebar-trigger {
-    width: 40px;
-    height: 40px;
+  .header-left-actions--mobile-only {
+    display: flex;
   }
 
-  .sidebar-trigger-separator {
-    margin-left: $space-1;
+  .header-back-btn--mobile-only {
+    display: inline-flex;
   }
 
+  .header-back-icon-mobile {
+    display: block;
+  }
+
+  .header-back-icon-desktop {
+    display: none;
+  }
+
+  .header-back-btn,
+  .header-left-btn,
+  .header-more-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid hsl(var(--border) / 0.72);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+    }
+
+    &:active {
+      transform: scale(0.95);
+    }
+  }
+
+  .header-circle-icon {
+    width: 18px;
+    height: 18px;
+    stroke-width: 2;
+  }
+
+  .sidebar-trigger,
+  .sidebar-trigger-separator,
+  .header-approval {
+    display: none;
+  }
+
+  .main-view {
+    background: hsl(var(--background));
+    padding-bottom: var(--mobile-dock-clearance);
+  }
+
+  .main-view.main-view--contained,
+  .main-view.main-view--fixed {
+    padding-bottom: var(--mobile-dock-clearance);
+  }
+
+  .main-view.main-view--bottom-nav-hidden,
+  .main-view.main-view--contained.main-view--bottom-nav-hidden,
+  .main-view.main-view--fixed.main-view--bottom-nav-hidden {
+    padding-bottom: 0;
+  }
   .top-bar-tabs-desktop {
     display: none;
   }
@@ -737,8 +886,40 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   }
 
   .header-mobile-primary--icon-only {
-    width: 40px;
+    position: relative;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
     padding: 0;
+    border-radius: 9999px;
+    border: 1px solid hsl(var(--border) / 0.72);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+    }
+
+    .header-mobile-primary-icon {
+      width: 18px;
+      height: 18px;
+      stroke-width: 2.15;
+    }
+
+    &:active {
+      transform: scale(0.95);
+    }
+
+    &.header-mobile-primary--solid {
+      border-color: transparent;
+      background: hsl(var(--primary));
+      color: hsl(var(--primary-foreground));
+      box-shadow: var(--shadow-2);
+    }
   }
 
   .header-mobile-primary--icon-only .header-mobile-primary-label {
@@ -760,7 +941,8 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   .top-bar-tabs-mobile-row {
     display: flex;
     width: 100%;
-    height: 44px;
+    height: 48px;
+    padding: 2px 0 6px;
     align-items: center;
     overflow-x: auto;
     overflow-y: hidden;

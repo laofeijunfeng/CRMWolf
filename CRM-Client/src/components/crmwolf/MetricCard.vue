@@ -225,18 +225,25 @@ withDefaults(defineProps<Props>(), {
   width: 46%;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
+  .metric-card {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+  }
+
   .metric-card__header {
     min-height: 80px;
-    padding: 12px 14px 6px;
+    padding: $space-3 $space-3 $space-2;
   }
 
   .metric-card__value {
-    font-size: 25px;
+    font-size: var(--font-size-title);
   }
 
   .metric-card__footer {
-    padding: 0 14px 12px;
+    padding: $space-2 $space-3 $space-3;
   }
 }
 </style>

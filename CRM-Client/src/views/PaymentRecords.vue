@@ -19,7 +19,7 @@ import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -51,6 +51,8 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -63,9 +65,11 @@ const permissionStore = usePermissionStore()
 const approvalStore = useApprovalStore()
 const headerStore = useHeaderStore()
 const userStore = useUserStore()
+const isMobile = useMobileViewport()
 
 // ==================== State ====================
 const loading = ref(false)
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<PaymentRecordWithDetails[]>([])
@@ -81,6 +85,7 @@ const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
 const search = ref('')
 const displayMode = ref<'table' | 'chart'>('table')
+const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
 const ownRecordScope = ref(false)
 const pagination = reactive({
   current: 1,
@@ -339,11 +344,20 @@ const canDeleteRecordRow = (row: PaymentRecordWithDetails): boolean => {
 }
 
 // ==================== Methods ====================
-const fetchPaymentRecords = async (): Promise<boolean> => {
-  if (displayMode.value === 'chart') return false
+const fetchPaymentRecords = async (options?: { append?: boolean }): Promise<boolean> => {
+  if (effectiveDisplayMode.value === 'chart') return false
+  const append = options?.append === true
+  if (!append && isMobile.value) {
+    pagination.current = 1
+  }
   const requestId = ++listRequestId.value
-  loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadError.value = null
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const tabApprovalStatus = activeTab.value === 'confirmed'
       ? 'approved'
@@ -365,16 +379,31 @@ const fetchPaymentRecords = async (): Promise<boolean> => {
 
     const data = await paymentApi.listPaymentRecords(params)
     if (requestId !== listRequestId.value) return false
-    tableData.value = data.items
+    if (append) {
+      const existingIds = new Set(tableData.value.map((item) => item.id))
+      const nextItems = data.items.filter((item) => !existingIds.has(item.id))
+      tableData.value = [...tableData.value, ...nextItems]
+    } else {
+      tableData.value = data.items
+    }
     pagination.total = data.total
     return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
-    loadError.value = toFeedbackError(error, '回款管理列表')
+    if (append) {
+      pagination.current = Math.max(1, pagination.current - 1)
+      handleApiError(error, '加载更多回款记录')
+    } else {
+      loadError.value = toFeedbackError(error, '回款管理列表')
+    }
     return false
   } finally {
     if (requestId === listRequestId.value) {
-      loading.value = false
+      if (append) {
+        loadingMore.value = false
+      } else {
+        loading.value = false
+      }
     }
   }
 }
@@ -491,7 +520,7 @@ const openChartRecord = (recordId: number): void => {
 }
 
 const refreshActivePaymentRecordView = (): Promise<boolean> => {
-  if (displayMode.value === 'chart') {
+  if (effectiveDisplayMode.value === 'chart') {
     closeChartBucket()
     return fetchPaymentChart()
   }
@@ -510,8 +539,19 @@ const handleDisplayModeChange = (mode: string | number): void => {
   void refreshActivePaymentRecordView()
 }
 
+watch(effectiveDisplayMode, (next, prev) => {
+  if (next === prev) return
+  closeChartBucket()
+  if (next === 'chart') {
+    void fetchPaymentChart()
+    return
+  }
+  pagination.current = 1
+  void fetchPaymentRecords()
+})
+
 watch([activeTab, activeFilters, activeSorts, search, ownRecordScope], () => {
-  if (displayMode.value === 'chart') void refreshActivePaymentRecordView()
+  if (effectiveDisplayMode.value === 'chart') void refreshActivePaymentRecordView()
 })
 
 const customFilterViews = useCustomFilterViews({
@@ -608,6 +648,13 @@ const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
   refreshTableQuery()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value) return
+  if (tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchPaymentRecords({ append: true })
 }
 
 const handleCreateRecord = (): void => {
@@ -854,7 +901,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)]">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)] max-sm:gap-space-3 max-sm:bg-background max-sm:pt-space-2">
     <!-- DataTable -->
     <DataTable
       v-model:filters="activeFilters"
@@ -898,6 +945,8 @@ defineExpose({
       mobile-subtitle-key="customer_name"
       mobile-status-key="confirmation_status"
       :mobile-meta-keys="['actual_payer_name', 'invoice_title_text', 'contract_name', 'owner_name', 'commission_member_name', 'payment_date']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       @filter-apply="handleFilterApply"
@@ -912,16 +961,17 @@ defineExpose({
       @column-config-reset="handleColumnConfigReset"
       @retry="refreshActivePaymentRecordView"
       @row-click="handleViewDetail"
+      @load-more="handleLoadMore"
     >
       <template #tableTools>
-        <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
+        <Tabs v-if="!isMobile" :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
           <TabsList aria-label="回款展示" class="h-8 p-0.5">
             <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
             <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
           </TabsList>
         </Tabs>
       </template>
-      <template v-if="displayMode === 'chart'" #replacement>
+      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <PaymentRecordChartPage
           :chart="chart"
           :loading="chartLoading"
@@ -939,32 +989,40 @@ defineExpose({
         />
       </template>
       <template #mobile-card="{ row }">
-        <div class="flex items-start justify-between gap-space-2">
-          <div class="min-w-0 font-mono text-body font-medium text-brand [overflow-wrap:anywhere]">
-            {{ row.record_number || `#${row.id}` }}
+        <div class="crm-mobile-card__header">
+          <MobileMonogram :name="row.customer_name || row.actual_payer_name || row.record_number" />
+          <div class="crm-mobile-card__heading">
+            <div class="crm-mobile-card__title">
+              {{ row.customer_name || row.actual_payer_name || '-' }}
+            </div>
+            <div class="crm-mobile-card__subline">
+              {{ row.contract_name || '-' }}
+            </div>
           </div>
-          <StatusBadge :status="mapPaymentRecordStatus(row.confirmation_status ?? 'PENDING')" type="paymentRecord" />
-        </div>
-        <div class="mt-space-2 text-body-strong font-semibold leading-normal text-foreground [overflow-wrap:anywhere]">
-          {{ row.customer_name || '-' }}
-        </div>
-        <div class="mt-space-1 text-body text-muted-foreground [overflow-wrap:anywhere]">
-          {{ row.contract_name || '-' }}
+          <MobileStatusDot
+            :label="getStatusPresentation('paymentRecord', mapPaymentRecordStatus(row.confirmation_status ?? 'PENDING')).label"
+            :tone="getStatusPresentation('paymentRecord', mapPaymentRecordStatus(row.confirmation_status ?? 'PENDING')).tone"
+          />
         </div>
         <div v-if="row.license_type" class="mt-space-2 flex flex-wrap gap-space-1">
           <StatusBadge
-            v-if="row.license_type"
             :status="row.license_type"
             type="authorizationMode"
             size="small"
           />
         </div>
-        <AmountText class="mt-space-2" :value="row.actual_amount" size="lg" />
-        <div class="mt-space-2 grid gap-space-1">
+        <div class="crm-mobile-card__kpi crm-mobile-card__kpi--between">
+          <AmountText class="crm-mobile-card__amount" :value="row.actual_amount" size="lg" />
+          <span class="crm-mobile-card__number">{{ row.record_number || `#${row.id}` }}</span>
+        </div>
+        <div
+          v-if="(purchaseSegmentsById.get(row.id)?.length ?? 0) > 0"
+          class="payment-record-mobile-card-segments"
+        >
           <div
             v-for="segment in purchaseSegmentsById.get(row.id)"
             :key="segment.key"
-            class="payment-record-mobile-card-purchase grid grid-cols-[auto_1fr_auto] items-center gap-space-2 tabular-nums"
+            class="payment-record-mobile-card-purchase"
           >
             <StatusBadge
               v-if="segment.purchaseType"
@@ -972,16 +1030,14 @@ defineExpose({
               type="procurementType"
               size="small"
             />
-            <span v-else class="text-muted-foreground">—</span>
+            <span v-else class="payment-record-mobile-card-muted">—</span>
             <span>{{ segment.headcount === null ? '—' : `${segment.headcount} 人` }}</span>
-            <AmountText :value="segment.amount" />
+            <AmountText :value="segment.amount" size="sm" />
           </div>
         </div>
-        <div class="mt-space-2 flex flex-wrap gap-x-space-3 gap-y-space-1 text-body text-muted-foreground">
+        <div class="crm-mobile-card__footer crm-mobile-card__footer--wrap">
           <span>付款方：{{ row.actual_payer_name || '-' }}</span>
-          <span>发票抬头：{{ row.invoice_title_text || '-' }}</span>
           <span>负责人：{{ row.owner_name || '-' }}</span>
-          <span>团队成员：{{ row.commission_member_name || '-' }}</span>
           <span>回款：{{ row.payment_date || '-' }}</span>
         </div>
       </template>
@@ -1109,3 +1165,28 @@ defineExpose({
     />
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
+.payment-record-mobile-card-segments {
+  margin-top: $space-2;
+  display: grid;
+  gap: $space-1;
+}
+
+.payment-record-mobile-card-purchase {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: $space-2;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--muted-foreground));
+}
+
+.payment-record-mobile-card-muted {
+  color: hsl(var(--muted-foreground));
+}
+
+</style>

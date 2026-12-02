@@ -26,7 +26,7 @@ const props = defineProps<{ class?: HTMLAttributes["class"] }>()
  * of the mobile `column-reverse` layout and has no effect on desktop.
  */
 @media (max-width: 639px) {
-  .sheet-footer-safe-area::before {
+  .sheet-footer-safe-area:not(.mobile-detail-sheet-footer)::before {
     display: block;
     flex: 0 0 env(safe-area-inset-bottom, 0px);
     width: 100%;

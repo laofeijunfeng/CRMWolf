@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/empty'
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import LiveRegion from './LiveRegion.vue'
+import MobileInfiniteSentinel from './MobileInfiniteSentinel.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -138,6 +139,12 @@ interface Props {
   mobileStatusKey?: string
   /** 移动端兜底卡片元信息字段 */
   mobileMetaKeys?: string[]
+  /** 移动端启用无限滚动（<768px 隐藏页码分页，自动触发 load-more） */
+  mobileInfiniteScroll?: boolean | undefined
+  /** 移动端是否还有更多数据；未传时默认按 data.length < total 推断 */
+  mobileHasMore?: boolean | undefined
+  /** 移动端无限加载下一页中 */
+  mobileLoadingMore?: boolean | undefined
   /** 视图偏好 key，设置后可读取/保存列偏好 */
   viewKey?: string
   /** 是否启用字段配置 */
@@ -220,6 +227,8 @@ const props = withDefaults(defineProps<Props>(), {
   mobileSubtitleKey: '',
   mobileStatusKey: '',
   mobileMetaKeys: () => [],
+  mobileInfiniteScroll: false,
+  mobileLoadingMore: false,
   viewKey: '',
   columnConfigEnabled: false,
   columnPreferenceConfig: null,
@@ -270,6 +279,7 @@ const props = withDefaults(defineProps<Props>(), {
     'update:search': [value: string]
     'search-apply': [value: string]
     'search-clear': []
+    'load-more': []
   }>()
 
 // ==================== Computed ====================
@@ -284,6 +294,10 @@ const someSelectableRowsSelected = computed<boolean>(() =>
   selectableRows.value.some(({ key }) => selectedRowKeySet.value.has(key)) && !allSelectableRowsSelected.value
 )
 const totalPages = computed<number>(() => Math.ceil(props.total / props.pageSize))
+const resolvedMobileHasMore = computed<boolean>(() => {
+  if (props.mobileHasMore !== undefined) return props.mobileHasMore
+  return props.data.length < props.total
+})
 const effectiveViewState = computed<DataViewState>(() =>
   resolveDataViewState({
     loading: props.loading,
@@ -1064,7 +1078,11 @@ onBeforeUnmount(() => {
           />
         </ContextMenuContent>
       </ContextMenu>
-      <div v-if="hasTableTools || $slots['tableTools']" class="data-table-tools">
+      <div
+        v-if="hasTableTools || $slots['tableTools']"
+        class="data-table-tools"
+        :class="{ 'data-table-tools--desktop-only': !props.searchEnabled }"
+      >
         <DataTableSearch
           v-if="props.searchEnabled"
           :model-value="props.search"
@@ -1075,40 +1093,42 @@ onBeforeUnmount(() => {
           @search="handleSearchApply"
           @clear="handleSearchClear"
         />
-        <ListFilterPopover
-          v-if="normalizedFilterFields.length > 0"
-          :model-value="normalizedFilters"
-          :fields="normalizedFilterFields"
-          @update:model-value="handleFilterUpdate"
-          @apply="handleFilterApply"
-        />
-        <ListAdvancedTools
-          v-if="hasAdvancedTools"
-          :sorts="normalizedSorts"
-          :sort-fields="toolbarSortFields"
-          :columns="columnConfigOptions"
-          :column-config-enabled="isColumnConfigAvailable"
-          :column-config-active="columnConfigActive"
-          :column-config-active-count="columnConfigActiveCount"
-          :column-config-scope="activeColumnConfigScope"
-          :column-preference-mode="columnPreferenceMode ?? 'default'"
-          :column-config-loading="columnConfigLoading"
-          :column-config-saving="columnConfigSaving"
-          :view-config-trigger-label="props.viewConfigTriggerLabel"
-          :view-config-panel-title="props.viewConfigPanelTitle"
-          :export-fields="exportDialogFields"
-          :export-enabled="exportAvailable"
-          :export-title="props.exportTitle"
-          :export-total="total"
-          :export-handler="props.exportHandler"
-          @update:sorts="handleSortUpdate"
-          @sort-apply="handleSortApply"
-          @sort-reset="handleSortReset"
-          @column-config-change="handleColumnConfigChange"
-          @column-config-save="handleColumnConfigSave"
-          @column-config-reset="handleColumnConfigReset(activeColumnConfigScope)"
-        />
-        <slot name="tableTools" />
+        <div class="data-table-desktop-only-tools">
+          <ListFilterPopover
+            v-if="normalizedFilterFields.length > 0"
+            :model-value="normalizedFilters"
+            :fields="normalizedFilterFields"
+            @update:model-value="handleFilterUpdate"
+            @apply="handleFilterApply"
+          />
+          <ListAdvancedTools
+            v-if="hasAdvancedTools"
+            :sorts="normalizedSorts"
+            :sort-fields="toolbarSortFields"
+            :columns="columnConfigOptions"
+            :column-config-enabled="isColumnConfigAvailable"
+            :column-config-active="columnConfigActive"
+            :column-config-active-count="columnConfigActiveCount"
+            :column-config-scope="activeColumnConfigScope"
+            :column-preference-mode="columnPreferenceMode ?? 'default'"
+            :column-config-loading="columnConfigLoading"
+            :column-config-saving="columnConfigSaving"
+            :view-config-trigger-label="props.viewConfigTriggerLabel"
+            :view-config-panel-title="props.viewConfigPanelTitle"
+            :export-fields="exportDialogFields"
+            :export-enabled="exportAvailable"
+            :export-title="props.exportTitle"
+            :export-total="total"
+            :export-handler="props.exportHandler"
+            @update:sorts="handleSortUpdate"
+            @sort-apply="handleSortApply"
+            @sort-reset="handleSortReset"
+            @column-config-change="handleColumnConfigChange"
+            @column-config-save="handleColumnConfigSave"
+            @column-config-reset="handleColumnConfigReset(activeColumnConfigScope)"
+          />
+          <slot name="tableTools" />
+        </div>
       </div>
 
       <ListViewStateSummary
@@ -1263,6 +1283,14 @@ onBeforeUnmount(() => {
               </EmptyContent>
             </Empty>
           </div>
+          <MobileInfiniteSentinel
+            v-if="props.mobileInfiniteScroll && data.length > 0"
+            :has-more="resolvedMobileHasMore"
+            :loading="props.mobileLoadingMore"
+            :total="total"
+            :page-size="pageSize"
+            @load-more="emit('load-more')"
+          />
         </div>
 
         <table class="data-table">
@@ -1395,7 +1423,10 @@ onBeforeUnmount(() => {
       <div
         v-if="!$slots['replacement'] && !embedded"
         class="data-table-footer"
-        :class="{ 'data-table-footer--compact': compactPagination }"
+        :class="{
+          'data-table-footer--compact': compactPagination,
+          'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
+        }"
       >
         <span class="total-text">共 {{ total }} 条</span>
         <Pagination
@@ -1765,9 +1796,13 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   display: flex;
   flex-wrap: wrap;
   gap: $space-2;
-  margin-top: $space-3;
-  padding-top: $space-3;
-  border-top: 1px solid hsl(var(--border));
+  margin-top: $space-2;
+  padding-top: 0;
+  border-top: none;
+
+  &:not(:has(button, a, [role='button'])) {
+    display: none;
+  }
 }
 
 .data-table-mobile-empty {
@@ -2059,7 +2094,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   .data-table-content.has-mobile-cards {
     overflow: visible;
     padding: 0;
-    background: hsl(var(--card));
+    background: transparent;
   }
 
   .data-table-content.has-mobile-cards .data-table {
@@ -2069,7 +2104,8 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   .data-table-content.has-mobile-cards .data-table-mobile-list {
     display: flex;
     flex-direction: column;
-    gap: $space-4;
+    gap: var(--mobile-list-card-gap, $space-3);
+    padding-bottom: $space-4;
   }
 
   .data-table-card.has-mobile-cards {
@@ -2081,14 +2117,45 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     background: transparent;
   }
 
+  .data-table-mobile-card {
+    border: none;
+    border-radius: var(--mobile-card-radius, var(--radius-lg));
+    padding: var(--mobile-card-pad, $space-4);
+    box-shadow: var(--mobile-card-shadow, var(--shadow-1));
+    transition: transform var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-base) var(--ease-standard);
+
+    &.is-interactive:active {
+      transform: scale(0.99);
+    }
+  }
+
   .data-table-tools {
+    flex-wrap: wrap;
+    gap: $space-2;
     min-height: var(--touch-target);
-    padding: $space-2 0;
+    padding: 0 0 $space-3;
+    background: transparent;
+    border-bottom: none;
+  }
+
+  .data-table-desktop-only-tools {
+    display: none;
+  }
+
+  .data-table-tools--desktop-only {
+    display: none;
   }
 
   .data-table-footer {
     padding: $space-3 0 calc($space-3 + var(--safe-bottom));
     justify-content: center;
+    background: transparent;
+    border-top: none;
+  }
+
+  .data-table-footer--hidden-mobile {
+    display: none;
   }
 
   .data-table-footer .total-text {
@@ -2102,6 +2169,12 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
   .data-table-footer--compact {
     align-items: stretch;
+  }
+}
+
+@media (min-width: $bp-sm) {
+  .data-table-desktop-only-tools {
+    display: contents;
   }
 }
 

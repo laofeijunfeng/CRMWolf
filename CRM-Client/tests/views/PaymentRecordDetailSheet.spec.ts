@@ -68,6 +68,12 @@ vi.mock('@/components/ui/detail-sheet', async () => {
       name: 'DetailSheetContent',
       setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
     }),
+    MobileDetailBar: defineComponent({
+      name: 'MobileDetailBar',
+      props: { title: String, backLabel: String },
+      emits: ['back'],
+      setup: (props, { slots }) => () => h('div', { class: 'detail-sheet-mobile-bar' }, [props.title, slots.right?.()]),
+    }),
   }
 })
 

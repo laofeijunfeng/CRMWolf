@@ -33,11 +33,15 @@ interface Props {
   tabs: TabItem[]
   /** 当前激活的 Tab */
   activeTab: string
+  /** 是否展示自定义视图操作菜单（移动端仅展示名称，操作留给桌面端） */
+  showCustomMenu?: boolean
   /** 额外 class */
   class?: string
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  showCustomMenu: true,
+})
 
 const emit = defineEmits<{
   'update:activeTab': [value: string]
@@ -63,7 +67,7 @@ function hasBadge(badge: number | string | undefined): boolean {
 }
 
 function hasCustomMenu(tab: TabItem): boolean {
-  return isCustomView(tab)
+  return props.showCustomMenu && isCustomView(tab)
 }
 
 function handleRename(tab: TabItem): void {
@@ -201,6 +205,16 @@ function handleDelete(tab: TabItem): void {
   color: hsl(var(--brand));
 }
 
+@media (max-width: $bp-sm - 1) {
+  .tabs-item--custom {
+    padding-right: 0;
+  }
+
+  .tab-menu-trigger {
+    display: none;
+  }
+}
+
 :global(.tab-menu-item--danger) {
   color: hsl(var(--destructive));
 }
@@ -290,6 +304,46 @@ function handleDelete(tab: TabItem): void {
 
     // 内边距增大
     padding: 8px 16px;
+  }
+}
+
+@media (max-width: $bp-sm - 1) {
+  .top-bar-tabs {
+    height: 40px;
+  }
+
+  .tabs-list-underline {
+    height: 40px;
+    gap: $space-2;
+  }
+
+  .tabs-trigger-underline {
+    height: 38px;
+    min-height: 38px;
+    padding: 0 $space-4;
+    border-radius: 9999px;
+    background: hsl(var(--card));
+    color: hsl(var(--muted-foreground));
+    font-size: var(--font-size-control-sm);
+    font-weight: 500;
+    box-shadow: var(--shadow-1);
+
+    &:hover:not([data-state="active"]):not(:disabled) {
+      background: hsl(var(--card));
+      color: hsl(var(--foreground));
+    }
+
+    &[data-state="active"] {
+      background: hsl(var(--primary));
+      color: hsl(var(--primary-foreground));
+      font-weight: 600;
+      box-shadow: var(--shadow-2);
+
+      &:hover {
+        background: hsl(var(--primary));
+        color: hsl(var(--primary-foreground));
+      }
+    }
   }
 }
 

@@ -56,4 +56,25 @@ const emit = defineEmits<{
   display: flex;
   justify-content: flex-end;
 }
+
+@media (max-width: $bp-sm - 1) {
+  .approval-source-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    gap: $space-2;
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    background: hsl(var(--card));
+    border-top-color: hsl(var(--border) / 0.6);
+  }
+
+  .approval-source-footer__actions {
+    justify-content: stretch;
+
+    :deep(button) {
+      flex: 1 1 0;
+      min-height: var(--touch-target);
+    }
+  }
+}
 </style>

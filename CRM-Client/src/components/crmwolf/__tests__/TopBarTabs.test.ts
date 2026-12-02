@@ -42,4 +42,17 @@ describe('TopBarTabs', () => {
 
     expect(wrapper.findAll('[aria-label="视图操作"]')).toHaveLength(1)
   })
+
+  it('hides custom view action menus when showCustomMenu is false', () => {
+    const wrapper = mount(TopBarTabs, {
+      props: {
+        tabs,
+        activeTab: 'all',
+        showCustomMenu: false,
+      },
+    })
+
+    expect(wrapper.text()).toContain('重点客户')
+    expect(wrapper.findAll('[aria-label="视图操作"]')).toHaveLength(0)
+  })
 })

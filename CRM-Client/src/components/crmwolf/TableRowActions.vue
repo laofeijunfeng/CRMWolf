@@ -10,7 +10,7 @@
  * - Touch target size ≥44px（UI/UX Pro Max §2）
  * - Destructive actions 使用红色 + 确认对话框（UI/UX Pro Max §8）
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { MoreHorizontal } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,17 +47,49 @@ const props = withDefaults(defineProps<TableRowActionsProps>(), {
   size: 'sm'
 })
 
+const containerRef = ref<HTMLElement | null>(null)
+const containerWidth = ref<number>(0)
+let resizeObserver: ResizeObserver | null = null
+
+const measureContainerWidth = (): void => {
+  const width = containerRef.value?.clientWidth ?? 0
+  if (width > 0) {
+    containerWidth.value = width
+  }
+}
+
+onMounted(() => {
+  measureContainerWidth()
+  if (typeof ResizeObserver !== 'undefined' && containerRef.value !== null) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      const width = entry?.contentRect.width ?? containerRef.value?.clientWidth ?? 0
+      if (width > 0) {
+        containerWidth.value = width
+      }
+    })
+    resizeObserver.observe(containerRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
+
 /**
- * 过滤详情入口，并确保危险动作不会绕过“更多”层级直接平铺。
+ * 过滤详情入口，并按可用宽度动态平铺非危险动作；危险动作始终留在「更多」菜单内。
  */
-const mobileActions = computed(() => getMobileTableRowActions({
-  primaryActions: props.primaryActions,
-  secondaryActions: props.secondaryActions
-}))
+const mobileActions = computed(() => getMobileTableRowActions(
+  {
+    primaryActions: props.primaryActions,
+    secondaryActions: props.secondaryActions
+  },
+  containerWidth.value > 0 ? { availableWidth: containerWidth.value } : undefined
+))
 
 const visiblePrimaryActions = computed(() => mobileActions.value.primaryActions)
 const visibleSecondaryActions = computed(() => mobileActions.value.secondaryActions)
-
 /**
  * 是否显示 DropdownMenu（有 secondaryActions 时才显示）
  */
@@ -80,7 +112,7 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
 </script>
 
 <template>
-  <div class="table-row-actions">
+  <div ref="containerRef" class="table-row-actions">
     <!-- 高频操作按钮（行外） -->
     <Button
       v-for="(action, actionIndex) in visiblePrimaryActions"
@@ -151,9 +183,11 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
 
 .table-row-actions {
   display: flex;
+  width: 100%;
   align-items: center;
+  flex-wrap: nowrap;
   gap: $space-1;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .action-copy {
@@ -176,16 +210,16 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
   cursor: help;
 }
 
-// 操作按钮
+// 操作按钮（移动端卡片内紧凑行高，避免与卡片底部割裂）
 .action-button {
-  // Touch target size 扩展（UI/UX Pro Max §2）
-  // shadcn-vue Button sm: 36px，需要扩展到 ≥44px
-  min-height: var(--touch-target);
-  min-width: var(--touch-target);
+  height: var(--control-h-md);
+  min-height: var(--control-h-md);
+  min-width: var(--control-h-md);
   padding: 0 $space-2;
   font-size: var(--font-size-caption);
   font-weight: 500;
-  transition: all all var(--duration-base) var(--ease-standard);
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
 
   &:hover:not(:disabled) {
     background: var(--wash-hover);
@@ -199,8 +233,8 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
 
 // 图标
 .action-icon {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   margin-right: 4px;
 }
 

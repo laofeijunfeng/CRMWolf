@@ -63,6 +63,7 @@ vi.mock('@/components/ui/detail-sheet', async () => {
   return {
     ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
     DetailSheetContent: defineComponent({ name: 'DetailSheetContent', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
+    MobileDetailBar: defineComponent({ name: 'MobileDetailBar', props: { title: String, backLabel: String }, emits: ['back'], setup: (props, { slots }) => () => h('div', { class: 'detail-sheet-mobile-bar' }, [props.title, slots.right?.()]) }),
   }
 })
 

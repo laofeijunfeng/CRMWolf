@@ -38,7 +38,7 @@ defineProps<{
   </SheetContent>
 </template>
 
-<style scoped lang="scss">
+<style lang="scss">
 @use '@/styles/tokens.scss' as *;
 
 .detail-sheet-content {
@@ -46,6 +46,41 @@ defineProps<{
   max-height: min(100vh, 100dvh);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
+}
+
+@media (max-width: $bp-sm - 1) {
+  .detail-sheet-content {
+    height: 100dvh;
+    max-height: 100dvh;
+    background: hsl(var(--background));
+    padding-top: var(--safe-top);
+    border-left: none;
+    gap: 0;
+    overflow-x: hidden;
+
+    > [aria-label='关闭'] {
+      top: calc(var(--safe-top) + 7px);
+      right: 16px;
+      width: 38px;
+      height: 38px;
+      min-width: 38px;
+      min-height: 38px;
+      z-index: 20;
+      border-radius: 9999px;
+      background: hsl(var(--card));
+      border: 1px solid hsl(var(--border) / 0.72);
+      box-shadow: var(--shadow-1);
+      opacity: 1;
+    }
+
+    &:has(.detail-sheet-mobile-bar),
+    &:has(.detail-context-header),
+    &:has(.approval-source-header) {
+      > [aria-label='关闭'] {
+        display: none;
+      }
+    }
+  }
 }
 
 @media (min-width: $bp-sm) {

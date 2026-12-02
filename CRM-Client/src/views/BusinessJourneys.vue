@@ -15,6 +15,7 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type {
   BusinessJourneyBoardResponse,
   BusinessJourneyChartCard,
@@ -33,6 +34,8 @@ usePageTitle()
 const headerStore = useHeaderStore()
 const activeTab = ref<string>('all')
 const displayMode = ref<ViewDisplayMode>('table')
+const isMobile = useMobileViewport()
+const effectiveDisplayMode = computed<ViewDisplayMode>(() => (isMobile.value ? 'table' : displayMode.value))
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
@@ -40,6 +43,7 @@ const search = ref('')
 const ownerOptions = ref<{ value: string; label: string }[]>([])
 
 const tableLoading = ref(false)
+const tableLoadingMore = ref(false)
 const tableError = ref<FeedbackError | null>(null)
 const tableItems = ref<BusinessJourneyListItem[]>([])
 const tableRequestSequence = ref(0)
@@ -130,27 +134,44 @@ function tableFailure(error: unknown): FeedbackError {
       }
 }
 
-async function loadTable(): Promise<boolean> {
+async function loadTable(options?: { append?: boolean }): Promise<boolean> {
+  const append = options?.append === true
   const requestId = ++tableRequestSequence.value
-  tableLoading.value = true
   tableError.value = null
+  if (append) {
+    tableLoadingMore.value = true
+  } else {
+    tableLoading.value = true
+    tableLoadingMore.value = false
+  }
   try {
     const response = await dealJourneyApi.list({
       skip: (pagination.current - 1) * pagination.pageSize,
       limit: pagination.pageSize,
       ...projectionQuery()
     })
-    if (requestId !== tableRequestSequence.value || displayMode.value !== 'table') return false
-    tableItems.value = response.items
+    if (requestId !== tableRequestSequence.value || effectiveDisplayMode.value !== 'table') return false
+    if (append) {
+      const seen = new Set(tableItems.value.map(item => item.public_id))
+      tableItems.value = [...tableItems.value, ...response.items.filter(item => !seen.has(item.public_id))]
+    } else {
+      tableItems.value = response.items
+    }
     pagination.total = response.total
     tableHasSuccess.value = true
     return true
   } catch (error) {
-    if (requestId !== tableRequestSequence.value || displayMode.value !== 'table') return false
+    if (requestId !== tableRequestSequence.value || effectiveDisplayMode.value !== 'table') return false
+    if (append && pagination.current > 1) {
+      pagination.current -= 1
+    }
     tableError.value = tableFailure(error)
     return false
   } finally {
-    if (requestId === tableRequestSequence.value) tableLoading.value = false
+    if (requestId === tableRequestSequence.value) {
+      tableLoading.value = false
+      tableLoadingMore.value = false
+    }
   }
 }
 
@@ -160,12 +181,12 @@ async function loadBoard(): Promise<boolean> {
   boardErrorMessage.value = ''
   try {
     const response = await dealJourneyApi.getBoard(projectionQuery())
-    if (requestId !== boardRequestSequence.value || displayMode.value !== 'board') return false
+    if (requestId !== boardRequestSequence.value || effectiveDisplayMode.value !== 'board') return false
     board.value = response
     boardHasSuccess.value = true
     return true
   } catch (error) {
-    if (requestId !== boardRequestSequence.value || displayMode.value !== 'board') return false
+    if (requestId !== boardRequestSequence.value || effectiveDisplayMode.value !== 'board') return false
     logger.error('[BusinessJourneys]', '加载业务旅程看板失败', { error })
     boardErrorMessage.value = boardHasSuccess.value
       ? '旅程看板刷新失败，当前显示上次成功加载的数据'
@@ -182,12 +203,12 @@ async function loadChart(): Promise<boolean> {
   chartErrorMessage.value = ''
   try {
     const response = await dealJourneyApi.getChart(projectionQuery())
-    if (requestId !== chartRequestSequence.value || displayMode.value !== 'chart') return false
+    if (requestId !== chartRequestSequence.value || effectiveDisplayMode.value !== 'chart') return false
     chart.value = response
     chartHasSuccess.value = true
     return true
   } catch (error) {
-    if (requestId !== chartRequestSequence.value || displayMode.value !== 'chart') return false
+    if (requestId !== chartRequestSequence.value || effectiveDisplayMode.value !== 'chart') return false
     logger.error('[BusinessJourneys]', '加载业务旅程图表失败', { error })
     chartErrorMessage.value = chartHasSuccess.value
       ? '旅程图表刷新失败，当前显示上次成功加载的数据'
@@ -216,8 +237,8 @@ function invalidateInactiveProjection(nextMode: ViewDisplayMode): void {
 }
 
 function refreshActiveProjection(): Promise<boolean> {
-  if (displayMode.value === 'board') return loadBoard()
-  if (displayMode.value === 'chart') return loadChart()
+  if (effectiveDisplayMode.value === 'board') return loadBoard()
+  if (effectiveDisplayMode.value === 'chart') return loadChart()
   return loadTable()
 }
 
@@ -274,9 +295,15 @@ const customFilterViews = useCustomFilterViews({
   onViewApplySuccess: tabKey => headerStore.setActiveTab(tabKey)
 })
 
-watch(displayMode, (nextMode, previousMode) => {
+watch(effectiveDisplayMode, (nextMode, previousMode) => {
   if (nextMode !== previousMode) invalidateInactiveProjection(nextMode)
 }, { flush: 'sync' })
+
+watch(isMobile, (mobile) => {
+  if (mobile && displayMode.value !== 'table' && tableItems.value.length === 0) {
+    void loadTable()
+  }
+})
 const allTabs = computed(() => customFilterViews.mergeTabs(builtInTabs))
 
 useTopBarRegistration({
@@ -372,6 +399,12 @@ function handlePageSizeChange(pageSize: number): void {
   pagination.pageSize = pageSize
   pagination.current = 1
   void loadTable()
+}
+
+function handleLoadMore(): void {
+  if (!isMobile.value || tableLoading.value || tableLoadingMore.value || tableItems.value.length >= pagination.total) return
+  pagination.current += 1
+  void loadTable({ append: true })
 }
 
 function findCustomerName(customerId: string, journeyPublicId: string): string | undefined {
@@ -473,19 +506,20 @@ onMounted(() => {
       :total="pagination.total"
       :page="pagination.current"
       :page-size="pagination.pageSize"
-      :loading="displayMode === 'table'
+      :loading="effectiveDisplayMode === 'table'
         ? tableLoading
-        : displayMode === 'board'
+        : effectiveDisplayMode === 'board'
           ? boardLoading
           : chartLoading"
-      :load-error="displayMode === 'table' ? tableError : null"
+      :load-error="effectiveDisplayMode === 'table' ? tableError : null"
       :filters="activeFilters"
       :sorts="activeSorts"
       :columns="activeColumns"
       :search="search"
-      :display-mode="displayMode"
-      :content-hidden="displayMode !== 'table'"
-      :view-applying="customFilterViews.applying.value"
+      :display-mode="effectiveDisplayMode"
+      :content-hidden="effectiveDisplayMode !== 'table'"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="tableLoadingMore"
       :view-apply-error="customFilterViews.applyError.value"
       :filter-view-save-loading="customFilterViews.saving.value"
       :view-save-loading="customFilterViews.saving.value"
@@ -493,6 +527,7 @@ onMounted(() => {
       @update:page-size="handlePageSizeChange"
       @retry="loadTable"
       @row-click="handleRowClick"
+      @load-more="handleLoadMore"
       @update:filters="activeFilters = $event"
       @filter-apply="handleFilterApply"
       @filter-reset="handleFilterReset"
@@ -511,20 +546,19 @@ onMounted(() => {
     >
       <template #tableTools>
         <TableToolbarButton
-          :disabled="displayMode === 'table' ? tableLoading : displayMode === 'board' ? boardLoading : chartLoading"
+          :disabled="effectiveDisplayMode === 'table' ? tableLoading : effectiveDisplayMode === 'board' ? boardLoading : chartLoading"
           aria-label="刷新业务旅程"
           @click="refreshActiveProjection"
         >
           <RefreshCw
             class="refresh-icon"
-            :class="{ spinning: displayMode === 'table' ? tableLoading : displayMode === 'board' ? boardLoading : chartLoading }"
-            aria-hidden="true"
+            :class="{ spinning: effectiveDisplayMode === 'table' ? tableLoading : effectiveDisplayMode === 'board' ? boardLoading : chartLoading }"
           />
           刷新
         </TableToolbarButton>
       </template>
 
-      <template v-if="displayMode === 'board'" #replacement>
+      <template v-if="effectiveDisplayMode === 'board'" #replacement>
         <BusinessJourneyBoardView
           :board="board"
           :loading="boardLoading"
@@ -534,7 +568,7 @@ onMounted(() => {
         />
       </template>
 
-      <template v-else-if="displayMode === 'chart'" #replacement>
+      <template v-else-if="effectiveDisplayMode === 'chart'" #replacement>
         <BusinessJourneyChartView
           :chart="chart"
           :loading="chartLoading"

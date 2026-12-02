@@ -35,6 +35,53 @@ describe('shared action semantics', () => {
     expect(projection.primaryActions.map((item) => item.id)).toEqual(['edit'])
     expect(projection.secondaryActions.map((item) => item.id)).toEqual(['transfer', 'delete'])
   })
+
+  it('promotes non-destructive secondary mobile actions when width allows, keeping destructive in more', () => {
+    const projection = getMobileTableRowActions(
+      {
+        primaryActions: [action('完成', { id: 'complete' }), action('延期', { id: 'defer' })],
+        secondaryActions: [
+          action('关闭', { id: 'cancel', risk: 'destructive', destructive: true }),
+          action('添加跟进记录', { id: 'add-follow-up' })
+        ]
+      },
+      { availableWidth: 326 }
+    )
+
+    expect(projection.primaryActions.map((item) => item.id)).toEqual(['complete', 'defer', 'add-follow-up'])
+    expect(projection.secondaryActions.map((item) => item.id)).toEqual(['cancel'])
+  })
+
+  it('omits more menu when all non-destructive mobile actions fit within availableWidth', () => {
+    const projection = getMobileTableRowActions(
+      {
+        primaryActions: [action('完成', { id: 'complete' })],
+        secondaryActions: [action('添加跟进记录', { id: 'add-follow-up' })]
+      },
+      { availableWidth: 326 }
+    )
+
+    expect(projection.primaryActions.map((item) => item.id)).toEqual(['complete', 'add-follow-up'])
+    expect(projection.secondaryActions).toEqual([])
+  })
+
+  it('folds overflowing mobile actions into more menu when width is tight', () => {
+    const projection = getMobileTableRowActions(
+      {
+        primaryActions: [
+          action('新建商机', { id: 'create-opportunity' }),
+          action('新建合同', { id: 'create-contract' }),
+          action('申请发票', { id: 'create-invoice' }),
+          action('编辑', { id: 'edit' })
+        ],
+        secondaryActions: [action('移交客户', { id: 'transfer' })]
+      },
+      { availableWidth: 220 }
+    )
+
+    expect(projection.primaryActions.map((item) => item.id)).toEqual(['create-opportunity', 'create-contract'])
+    expect(projection.secondaryActions.map((item) => item.id)).toEqual(['create-invoice', 'edit', 'transfer'])
+  })
 })
 
 describe('groupTableRowActions', () => {

@@ -54,6 +54,9 @@ function handleClear(): void {
     <InputGroup
       class="h-[30px] has-[[data-slot=input-group-control]:focus-visible]:ring-offset-0"
     >
+      <InputGroupAddon align="inline-start" class="data-table-search-leading-icon">
+        <Search class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+      </InputGroupAddon>
       <InputGroupInput
         v-model="draft"
         class="data-table-search-input text-body"
@@ -80,6 +83,8 @@ function handleClear(): void {
           type="submit"
           variant="ghost"
           size="icon-xs"
+          class="data-table-search-submit-btn"
+          :class="{ 'is-loading': props.loading }"
           :disabled="props.disabled"
           :loading="props.loading"
           aria-label="搜索"
@@ -109,10 +114,33 @@ function handleClear(): void {
   }
 }
 
+.data-table-search-leading-icon {
+  display: none;
+}
+
 @media (max-width: $bp-sm - 1) {
   .data-table-search {
     width: 100%;
     flex: 1 1 100%;
+  }
+
+  .data-table-search :deep([data-slot='input-group']) {
+    height: var(--touch-target);
+    border: none;
+    border-radius: var(--radius-xl);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    padding-inline: $space-1;
+  }
+
+  .data-table-search-leading-icon {
+    display: flex;
+    padding-left: $space-3;
+    padding-right: 0;
+  }
+
+  .data-table-search-submit-btn:not(.is-loading) {
+    display: none;
   }
 }
 </style>

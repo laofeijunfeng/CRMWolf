@@ -18,15 +18,19 @@ import { authApi } from '@/api/auth'
 import { oauthApi, type OAuthBindingStatusResponse } from '@/api/oauth'
 import { changePasswordSchema, type ChangePasswordFormValues } from '@/schemas/account-settings'
 import { useUserStore } from '@/stores/user'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useHeaderStore } from '@/stores/header'
 import { handleApiError } from '@/utils/errorHandler'
 import { rememberOAuthReturnPath } from '@/utils/authRecovery'
-import { Link2, Loader2, Unlink } from 'lucide-vue-next'
+import { Link2, Loader2, LogOut, Unlink } from 'lucide-vue-next'
+import { confirmLogout } from '@/utils/confirmDialog'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 const userStore = useUserStore()
 const route = useRoute()
+const router = useRouter()
+const isMobile = useMobileViewport()
 const headerStore = useHeaderStore()
 const { userInfo } = storeToRefs(userStore)
 
@@ -163,6 +167,17 @@ const initials = (): string => {
   return name !== undefined && name.length > 0 ? name.slice(0, 1) : '用'
 }
 
+const requestLogout = async (): Promise<void> => {
+  if (!await confirmLogout()) return
+  userStore.logout()
+  toast.success('已退出登录')
+  try {
+    await router.replace('/login')
+  } catch {
+    window.location.assign('/login')
+  }
+}
+
 onMounted(() => {
   headerStore.clear()
   if (userInfo.value === null) void loadUser()
@@ -277,6 +292,21 @@ onMounted(() => {
           </div>
         </CardContent>
       </Card>
+
+      <Card v-if="isMobile" class="account-settings__logout-card">
+        <CardContent class="account-settings__logout-content">
+          <Button
+            type="button"
+            variant="outline"
+            class="w-full min-h-touch-target text-destructive hover:text-destructive"
+            data-testid="mobile-account-logout"
+            @click="requestLogout"
+          >
+            <LogOut class="mr-2 h-4 w-4" aria-hidden="true" />
+            退出登录
+          </Button>
+        </CardContent>
+      </Card>
         </div>
       </template>
     </DataViewStatePanel>
@@ -338,11 +368,20 @@ onMounted(() => {
   &__password-input { display: flex; align-items: center; gap: $space-2; }
   &__password-input > :first-child { flex: 1; }
 
-  @media (max-width: $bp-sm) {
-    &__profile { gap: $space-3; }
-    &__password-input :deep(input) { min-height: var(--touch-target); padding-inline: $space-4; font-size: var(--font-size-body-strong); }
-    &__password-input :deep(button) { min-height: var(--touch-target); }
+  @media (max-width: $bp-sm - 1) {
+    &__cards {
+      gap: $space-3;
+    }
+
+    &__logout-content {
+      padding: $space-3;
+    }
+
+    &__profile {
+      gap: $space-3;
+    }
   }
+
 }
 
 @media (prefers-reduced-motion: reduce) {

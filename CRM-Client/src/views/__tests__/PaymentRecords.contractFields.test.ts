@@ -100,7 +100,9 @@ vi.mock('@/components/crmwolf', async (): Promise<Record<string, unknown>> => {
     },
   })
   const TableRowActions = defineComponent({ name: 'TableRowActions', setup: (): (() => VNode) => () => h('div') })
-  return { DataTable, AmountText, TableRowActions }
+  const MobileMonogram = defineComponent({ name: 'MobileMonogram', props: { name: { type: String, default: '' } }, setup: (props): (() => VNode) => () => h('span', props.name) })
+  const MobileStatusDot = defineComponent({ name: 'MobileStatusDot', props: { label: { type: String, default: '' }, tone: { type: String, default: 'neutral' } }, setup: (props): (() => VNode) => () => h('span', { role: 'status', 'aria-label': props.label }, props.label) })
+  return { DataTable, AmountText, TableRowActions, MobileMonogram, MobileStatusDot }
 })
 vi.mock('@/components/panels/PaymentRecordDetailSheet.vue', async (): Promise<Record<string, unknown>> => {
   const { defineComponent, h } = await import('vue')

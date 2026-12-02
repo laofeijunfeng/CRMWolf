@@ -349,33 +349,18 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 
 @media (max-width: $bp-sm - 1) {
   .list-view-state-summary {
-    padding-inline: 0;
+    display: none;
+  }
+
+  .list-view-state-summary:has(.list-view-state-summary-feedback) {
+    display: flex;
+    padding: $space-1 0;
+    border-bottom: none;
+    background: transparent;
   }
 
   .list-view-state-summary-main {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .list-view-state-summary-filters {
-    width: 100%;
-  }
-
-  .list-view-state-summary-filter {
-    max-width: 100%;
-  }
-
-  .list-view-state-summary-filter .list-view-state-summary-remove {
-    width: var(--touch-target);
-    min-width: var(--touch-target);
-    opacity: 1;
-    pointer-events: auto;
-    visibility: visible;
-  }
-
-  .list-view-state-summary-filter:has(.list-view-state-summary-remove) .list-view-state-summary-label {
-    max-width: calc(100% - (var(--touch-target) - 8px));
+    display: none;
   }
 }
 

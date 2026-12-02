@@ -1,10 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
 import { storeToRefs } from 'pinia'
-import { CheckCircle2, Clock3, FileText, PauseCircle, Plus, RefreshCw, XCircle } from 'lucide-vue-next'
+import {
+  ArrowRightCircle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  CircleDot,
+  Clock3,
+  FileText,
+  Package,
+  PauseCircle,
+  Plus,
+  RefreshCw,
+  User,
+  XCircle,
+} from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
-import { DataTable, HoverInfo, TableRowActions, type ActionConfig, type TableRowActionSet } from '@/components/crmwolf'
+import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, TableRowActions } from '@/components/crmwolf'
+import type { ActionConfig, MobileStatusTone, TableRowActionSet } from '@/components/crmwolf'
+import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -21,7 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { DetailSheetContent, DetailSheet, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
+import { DetailSheetContent, DetailSheet, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
 import {
@@ -49,6 +65,7 @@ import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { formatLocalDate } from '@/utils/format'
@@ -83,6 +100,8 @@ const confirmationStore = useFollowUpConfirmationStore()
 const { resolvingCaseId, postResolveRefreshError } = storeToRefs(confirmationStore)
 const { resolveCase } = confirmationStore
 const loading = ref(false)
+const isMobile = useMobileViewport()
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const tasks = ref<FollowUpTaskItem[]>([])
 const selectedTaskId = ref<string | null>(null)
@@ -283,6 +302,45 @@ const selectedSourceAttributes = computed(() => {
     { label: '发生时间', value: formatDateTime(activity?.occurred_at) },
   ]
 })
+const selectedTaskMobileItems = computed<MobileAttributeItem[]>(() => {
+  const task = selectedTask.value
+  if (!task) return []
+  return [
+    { key: 'customer', label: '客户', value: task.customer?.name ?? '-', icon: Building2 },
+    { key: 'product', label: '产品', value: task.customer?.product_name ?? '-', icon: Package },
+    { key: 'owner', label: '负责人', value: task.owner_info?.name ?? task.owner_id, icon: User },
+    {
+      key: 'status',
+      label: '状态',
+      value: selectedPendingConfirmation.value ? '需确认' : statusLabel(task.status),
+      icon: CircleDot,
+      empty: false,
+    },
+    { key: 'due_at', label: '追踪时间', value: formatDateTime(task.due_at), icon: Calendar, mono: true },
+    { key: 'completed_at', label: '完成时间', value: formatDateTime(task.completed_at), icon: CheckCircle2, mono: true },
+    { key: 'cancelled_at', label: '关闭时间', value: formatDateTime(task.cancelled_at), icon: XCircle, mono: true },
+  ]
+})
+const selectedSourceMobileItems = computed<MobileAttributeItem[]>(() => {
+  const activity = selectedTask.value?.source_activity
+  const nextAction = activity?.next_action
+  return [
+    {
+      key: 'next_action',
+      label: '下一步',
+      value: nextAction === undefined || nextAction === null || nextAction === '' ? '-' : nextAction,
+      icon: ArrowRightCircle,
+      wide: true,
+    },
+    {
+      key: 'occurred_at',
+      label: '发生时间',
+      value: formatDateTime(activity?.occurred_at),
+      icon: Clock3,
+      mono: true,
+    },
+  ]
+})
 
 function taskStatusForTab(tab: string): FollowUpTaskStatusFilter {
   if (isCustomFilterViewTab(tab)) return 'all'
@@ -297,7 +355,8 @@ const effectiveFilters = computed(() => {
     : withoutFilterFields(activeFilters.value, ['status_label'])
 })
 
-async function fetchTasks(): Promise<boolean> {
+async function fetchTasks(options?: { append?: boolean }): Promise<boolean> {
+  const append = options?.append === true
   const requestId = ++latestTaskListRequest
   const status = taskStatusForTab(activeTab.value)
   const effectiveFilters = status === 'all'
@@ -305,7 +364,12 @@ async function fetchTasks(): Promise<boolean> {
     : withoutFilterFields(activeFilters.value, ['status_label'])
 
   loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const response = await followUpTaskApi.list({
       status,
@@ -320,7 +384,12 @@ async function fetchTasks(): Promise<boolean> {
     // post-transition refresh. Never let that stale response put the closed
     // task back into the current table.
     if (requestId !== latestTaskListRequest) return false
-    tasks.value = response.items
+    if (append) {
+      const seen = new Set(tasks.value.map(item => item.public_id))
+      tasks.value = [...tasks.value, ...response.items.filter(item => !seen.has(item.public_id))]
+    } else {
+      tasks.value = response.items
+    }
     total.value = response.total
     return true
   } catch (error) {
@@ -328,8 +397,17 @@ async function fetchTasks(): Promise<boolean> {
     loadError.value = toFeedbackError(error, '客户追踪')
     return false
   } finally {
-    if (requestId === latestTaskListRequest) loading.value = false
+    if (requestId === latestTaskListRequest) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore(): void {
+  if (!isMobile.value || loading.value || loadingMore.value || tasks.value.length >= total.value) return
+  page.value += 1
+  void fetchTasks({ append: true })
 }
 
 async function refreshActiveView(): Promise<void> {
@@ -766,6 +844,13 @@ function statusVariant(status: string, requiresConfirmation = false): 'default' 
   return 'outline'
 }
 
+function statusDotTone(status: string, requiresConfirmation = false): MobileStatusTone {
+  if (requiresConfirmation) return 'warning'
+  if (status === 'COMPLETED') return 'success'
+  if (status === 'CANCELLED') return 'neutral'
+  return 'info'
+}
+
 function formatDateTime(value: string | null | undefined): string {
   if (value === null || value === undefined || value.trim().length === 0) return '-'
   const date = new Date(value)
@@ -951,7 +1036,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)]">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)] max-sm:gap-space-3 max-sm:bg-background max-sm:pt-space-2">
     <div v-if="routeCustomerId" class="flex items-center gap-space-3 text-body text-muted-foreground" role="status" data-testid="tracking-customer-scope">
       <span>仅显示客户「{{ routeCustomerName || '所选客户' }}」的追踪</span>
       <Button variant="ghost" size="sm" @click="clearRouteCustomer">查看全部</Button>
@@ -982,6 +1067,9 @@ watchEffect(() => {
       mobile-subtitle-key="tracking_content"
       mobile-status-key="status_label"
       :mobile-meta-keys="['tracking_time']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
+      @load-more="handleLoadMore"
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="customer-tracking.list"
@@ -1075,27 +1163,44 @@ watchEffect(() => {
 
 
       <template #mobile-card="{ row }">
-        <div class="flex items-start justify-between gap-space-2">
-          <div class="min-w-0 text-body-strong font-semibold text-brand [overflow-wrap:anywhere]">
-            {{ row.customer_name }}
+        <div class="crm-mobile-card">
+          <div class="crm-mobile-card__header">
+            <MobileMonogram :name="row.customer_name" />
+            <div class="crm-mobile-card__heading">
+              <div class="crm-mobile-card__title">
+                {{ row.customer_name }}
+              </div>
+              <div v-if="row.product_name && row.product_name !== '-'" class="crm-mobile-card__subline">
+                {{ row.product_name }}
+              </div>
+            </div>
+            <MobileStatusDot
+              :label="row.status_label"
+              :tone="statusDotTone(row.status, hasPendingConfirmation(row))"
+            />
           </div>
-          <Badge :variant="statusVariant(row.status, hasPendingConfirmation(row))">{{ row.status_label }}</Badge>
-        </div>
-        <div class="mt-space-2 text-body text-foreground [overflow-wrap:anywhere]">
-          {{ row.tracking_content }}
-        </div>
-        <div
-          v-if="firstPendingConfirmation(row)"
-          class="flex min-w-0 items-start gap-space-1 text-caption leading-normal text-muted-foreground"
-          role="status"
-        >
-          <span class="shrink-0 font-semibold text-warning">需确认</span>
-          <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{{ firstPendingConfirmation(row)?.question_text }}</span>
-        </div>
-        <div class="mt-space-2 flex flex-wrap gap-x-space-3 gap-y-space-1 text-body text-muted-foreground">
-          <span class="tracking-time-badge" :class="`tracking-time-badge--${row.tracking_time_tone}`">
-            {{ row.tracking_time }}
-          </span>
+
+          <div class="crm-mobile-card__content">
+            {{ row.tracking_content }}
+          </div>
+
+          <div
+            v-if="firstPendingConfirmation(row)"
+            class="tracking-mobile-card__confirm"
+            role="status"
+          >
+            <span class="tracking-mobile-card__confirm-tag">需确认</span>
+            <span class="tracking-mobile-card__confirm-text">{{ firstPendingConfirmation(row)?.question_text }}</span>
+          </div>
+
+          <div class="crm-mobile-card__footer">
+            <span class="tracking-time-badge tabular-nums" :class="`tracking-time-badge--${row.tracking_time_tone}`">
+              {{ row.tracking_time }}
+            </span>
+            <span v-if="row.owner_name && row.owner_name !== '-'" class="crm-mobile-card__meta">
+              {{ row.owner_name }}
+            </span>
+          </div>
         </div>
       </template>
 
@@ -1113,8 +1218,24 @@ watchEffect(() => {
       @update:open="handleTrackingSheetOpenChange"
       @closed="handleTrackingSheetClosed"
     >
-      <DetailSheetContent>
-        <DetailSheetHeader class="tracking-sheet-header flex-row items-center justify-between gap-space-3 border-b border-border p-6 max-sm:flex-col max-sm:items-start">
+      <DetailSheetContent class="mobile-detail-sheet-content">
+        <MobileDetailBar
+          title="客户追踪详情"
+          @back="selectedTaskId = null"
+        >
+          <template v-if="selectedCustomerId" #right>
+            <Button
+              size="sm"
+              variant="secondary"
+              class="h-8 rounded-full px-3 text-xs"
+              @click="followUpDialogOpen = true"
+            >
+              <Plus class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+              记跟进
+            </Button>
+          </template>
+        </MobileDetailBar>
+        <DetailSheetHeader class="tracking-sheet-header mobile-detail-desktop-header flex-row items-center justify-between gap-space-3 border-b border-border p-6 max-sm:flex-col max-sm:items-start">
           <div class="flex min-w-0 items-center gap-space-2">
             <FileText class="size-icon-sm" aria-hidden="true" />
             <DetailSheetTitle class="truncate">客户追踪详情</DetailSheetTitle>
@@ -1130,20 +1251,20 @@ watchEffect(() => {
         </DetailSheetHeader>
 
         <ScrollArea class="flex-1">
-          <div class="p-space-6 max-sm:p-space-4">
+          <div class="mobile-detail-sheet-body p-space-6">
             <div v-if="detailLoading" class="text-muted-foreground">正在加载...</div>
-            <div v-else-if="selectedTask" class="flex flex-col gap-space-4">
+            <div v-else-if="selectedTask" class="mobile-detail-sections flex flex-col gap-space-4">
               <div v-if="selectedPendingConfirmation" class="flex items-baseline gap-space-2 px-space-1" role="status">
                 <span class="shrink-0 font-semibold text-warning">需确认</span>
                 <p class="text-body text-muted-foreground">{{ selectedPendingConfirmation.question_text }}</p>
               </div>
 
-              <Card class="rounded-lg">
+              <Card class="mobile-detail-card rounded-lg">
                 <CardContent class="p-0">
-                  <div class="border-b border-border p-space-4">
+                  <div class="mobile-detail-card__head border-b border-border p-space-4">
                     <h3 class="text-body font-semibold text-foreground">追踪内容</h3>
                   </div>
-                  <div class="p-space-4">
+                  <div class="mobile-detail-card__body p-space-4">
                     <p class="whitespace-pre-wrap text-body font-medium text-muted-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
                     <p v-if="selectedTask.description" class="mt-space-2 whitespace-pre-wrap text-caption leading-[var(--line-height-body)] text-muted-foreground [overflow-wrap:anywhere]">
                       {{ selectedTask.description }}
@@ -1152,7 +1273,18 @@ watchEffect(() => {
                 </CardContent>
               </Card>
 
-              <Card class="rounded-lg">
+              <MobileAttributeCard
+                v-if="isMobile"
+                title="基本信息"
+                :items="selectedTaskMobileItems"
+              >
+                <template #item-status="{ item }">
+                  <Badge :variant="statusVariant(selectedTask.status, selectedPendingConfirmation !== null)">
+                    {{ item.value }}
+                  </Badge>
+                </template>
+              </MobileAttributeCard>
+              <Card v-else class="tracking-detail-card rounded-lg">
                 <CardContent class="p-0">
                   <div class="border-b border-border p-space-4">
                     <h3 class="text-body font-semibold text-foreground">基本信息</h3>
@@ -1171,7 +1303,20 @@ watchEffect(() => {
                 </CardContent>
               </Card>
 
-              <Card class="rounded-lg">
+              <MobileAttributeCard
+                v-if="isMobile"
+                title="来源跟进"
+                :items="selectedSourceMobileItems"
+                hide-progress
+                disable-collapse
+              >
+                <template v-if="selectedTask.source_activity?.summary || selectedTask.source_activity?.title" #after>
+                  <div class="tracking-mobile-source-summary">
+                    {{ selectedTask.source_activity?.summary || selectedTask.source_activity?.title }}
+                  </div>
+                </template>
+              </MobileAttributeCard>
+              <Card v-else class="tracking-detail-card rounded-lg">
                 <CardContent class="p-0">
                   <div class="border-b border-border p-space-4">
                     <h3 class="text-body font-semibold text-foreground">来源跟进</h3>
@@ -1191,8 +1336,11 @@ watchEffect(() => {
           </div>
         </ScrollArea>
 
-        <DetailSheetFooter class="flex-row flex-wrap justify-end gap-space-2 border-t border-border p-4 sm:gap-x-space-2 max-sm:[&_button]:grow max-sm:[&_button]:basis-full">
-          <Button variant="outline" @click="selectedTaskId = null">关闭</Button>
+        <DetailSheetFooter
+          class="mobile-detail-sheet-footer flex-row flex-wrap justify-end gap-space-2 border-t border-border p-4 sm:gap-x-space-2"
+          :class="{ 'mobile-detail-sheet-footer--empty': !(selectedTask && (selectedPendingConfirmation || selectedTask.status === 'OPEN')) }"
+        >
+          <Button variant="outline" class="mobile-detail-sheet-footer__close" @click="selectedTaskId = null">关闭</Button>
           <template v-if="selectedTask && selectedPendingConfirmation">
             <Button
               variant="ghost"
@@ -1320,9 +1468,6 @@ watchEffect(() => {
 
 .tracking-sheet-header {
   padding-right: 72px;
-
-  @media (max-width: $bp-sm - 1) {
-    padding: $space-4 56px $space-4 $space-4;
-  }
 }
+
 </style>

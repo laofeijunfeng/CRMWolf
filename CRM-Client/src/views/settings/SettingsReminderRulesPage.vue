@@ -500,7 +500,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           </div>
         </section>
       </div>
-      <DetailSheetFooter class="border-t px-4 py-4 sm:px-6"><Button variant="outline" :disabled="saving" @click="closeSheet">{{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '关闭' : '取消' }}</Button><Button v-if="!selectedRule || (selectedRule.version === 2 && canEdit)" :disabled="saving || !canSaveDraft" @click="saveRule">{{ selectedRule ? '保存修改' : '保存并启用' }}</Button></DetailSheetFooter>
+      <DetailSheetFooter class="mobile-detail-sheet-footer border-t px-4 py-4 sm:px-6"><Button variant="outline" :disabled="saving" @click="closeSheet">{{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '关闭' : '取消' }}</Button><Button v-if="!selectedRule || (selectedRule.version === 2 && canEdit)" :disabled="saving || !canSaveDraft" @click="saveRule">{{ selectedRule ? '保存修改' : '保存并启用' }}</Button></DetailSheetFooter>
     </DetailSheetContent>
   </DetailSheet>
 </template>

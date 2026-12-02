@@ -2,13 +2,14 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { ArrowDown, ArrowUp, AtSign, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Mic, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
 import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
 import { getActivePinia } from 'pinia'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
+import { useHeaderStore } from '@/stores/header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -103,18 +104,56 @@ const syncComposerHeight = (): void => {
 watch(inputText, () => {
   void nextTick(syncComposerHeight)
 })
+const MOBILE_MEDIA_QUERY = '(max-width: 767px)'
+const detectMobileViewport = (): boolean => {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(MOBILE_MEDIA_QUERY).matches
+  }
+  return window.innerWidth > 0 && window.innerWidth < 768
+}
+const isMobileViewport = ref(detectMobileViewport())
+const mobileComposerExpanded = ref(false)
+const mobileKeyboardOpen = ref(false)
+const setMobileNavHidden = (hidden: boolean): void => {
+  if (getActivePinia() === undefined) return
+  useHeaderStore().setMobileBottomNavHidden(hidden)
+}
+const updateMobileViewport = (): void => {
+  isMobileViewport.value = detectMobileViewport()
+}
+const updateMobileKeyboardState = (): void => {
+  if (!isMobileViewport.value || typeof window === 'undefined' || window.visualViewport == null) {
+    mobileKeyboardOpen.value = false
+    return
+  }
+  mobileKeyboardOpen.value = window.innerHeight - window.visualViewport.height > 120
+}
+let mobileMediaQueryList: MediaQueryList | null = null
 const onVisualViewportResize = (): void => {
+  updateMobileKeyboardState()
   syncComposerHeight()
   scrollIfPinned(false)
 }
 onMounted(() => {
+  updateMobileViewport()
+  updateMobileKeyboardState()
   syncComposerHeight()
+  if (typeof window.matchMedia === 'function') {
+    mobileMediaQueryList = window.matchMedia(MOBILE_MEDIA_QUERY)
+    mobileMediaQueryList.addEventListener('change', updateMobileViewport)
+  }
+  window.addEventListener('resize', updateMobileViewport)
   window.addEventListener('resize', syncComposerHeight)
   window.visualViewport?.addEventListener('resize', onVisualViewportResize)
 })
 onUnmounted(() => {
+  mobileMediaQueryList?.removeEventListener('change', updateMobileViewport)
+  mobileMediaQueryList = null
+  window.removeEventListener('resize', updateMobileViewport)
   window.removeEventListener('resize', syncComposerHeight)
   window.visualViewport?.removeEventListener('resize', onVisualViewportResize)
+  setMobileNavHidden(false)
 })
 const submitting = ref(false)
 const sendingText = ref(false)
@@ -992,6 +1031,7 @@ const submitText = async (): Promise<void> => {
   attachmentError.value = ''
   closeMentionPopover()
   closeSlashPopover()
+  if (isMobileViewport.value) mobileComposerExpanded.value = false
   sendingText.value = true
   try {
     if (explicitNone.value && waiting.value?.type === 'FIELD' && waiting.value.field === 'next_action') {
@@ -1114,6 +1154,11 @@ const onComposerKeydown = (event: KeyboardEvent): void => {
       closeMentionPopover()
       return
     }
+  }
+  if (event.key === 'Escape' && isMobileComposerExpanded.value) {
+    event.preventDefault()
+    collapseMobileComposer()
+    return
   }
   if ((event.key === 'Enter' || event.keyCode === 13) && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
     onInputEnter(event)
@@ -1979,7 +2024,11 @@ const openFilePicker = (): void => {
 const onFileInputChange = (event: Event): void => {
   const input = event.target as HTMLInputElement | null
   if (input?.files != null && input.files.length > 0) {
+    const prevCount = pendingAttachments.value.length
     addAttachmentFiles(input.files)
+    if (isMobileViewport.value && (pendingAttachments.value.length > prevCount || attachmentError.value !== '')) {
+      expandMobileComposer(false)
+    }
   }
   if (input !== null) input.value = ''
 }
@@ -2227,11 +2276,93 @@ const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim
 const applyEmptySuggestion = (suggestion: string): void => {
   if (inputDisabled.value) return
   inputText.value = suggestion
+  if (isMobileViewport.value) mobileComposerExpanded.value = true
   void nextTick(() => {
     syncComposerHeight()
     getComposerEl()?.focus({ preventScroll: true })
   })
 }
+const isMobileLockedPill = computed(() => cardLocked.value || reconciliationRequired.value)
+const isMobileProcessingPill = computed(() => (
+  !isMobileLockedPill.value && (
+    sendingText.value
+    || routing.value
+    || processing.value.active
+    || lostSendBlocking.value
+    || autoResumingPending.value
+    || showContinuePending.value
+  )
+))
+const isMobileComposerExpanded = computed(() => (
+  isMobileViewport.value
+  && mobileComposerExpanded.value
+  && !isMobileLockedPill.value
+  && !isMobileProcessingPill.value
+))
+const showMobileCollapsedPill = computed(() => isMobileViewport.value && !isMobileComposerExpanded.value)
+const hasComposerDraft = computed(() => (
+  inputText.value.trim() !== ''
+  || pendingAttachments.value.length > 0
+  || selectedAction.value !== null
+  || mentionedCustomer.value !== null
+))
+const mobileCollapsedPlaceholder = computed(() => (
+  waiting.value === null ? '描述一次客户沟通，或输入指令…' : inputPlaceholder.value
+))
+const mobileDraftSummary = computed((): string => {
+  const parts: string[] = []
+  if (selectedAction.value !== null) parts.push(`/${selectedAction.value.label}`)
+  if (mentionedCustomer.value !== null) parts.push(`@${mentionedCustomer.value.account_name}`)
+  const trimmed = inputText.value.trim()
+  if (trimmed !== '') parts.push(trimmed)
+  if (parts.length === 0 && pendingAttachments.value.length > 0) {
+    return `已选 ${pendingAttachments.value.length} 张图片`
+  }
+  return parts.join(' ')
+})
+const mobileLockedLabel = computed(() => (
+  reconciliationRequired.value ? RECONCILE_LOCKED_HINT : INPUT_LOCKED_HINT
+))
+const mobileProcessingLabel = computed((): string => {
+  if (lostSend.value?.phase === 'checking') return '保存中…'
+  if (lostSend.value?.phase === 'unconfirmed') return lostSendNotice.value || '正在确认是否已保存…'
+  if (autoResumingPending.value && !processing.value.active && !recoveryNotice.value) return '正在恢复上一条请求…'
+  if (showContinuePending.value) return PENDING_RESUME_FALLBACK_NOTICE
+  if (routing.value) return '正在理解这次沟通…'
+  return recoveryNotice.value || processingHint.value || '正在处理…'
+})
+const expandMobileComposer = (focusInput = true): void => {
+  if (!isMobileViewport.value || isMobileLockedPill.value || isMobileProcessingPill.value) return
+  mobileComposerExpanded.value = true
+  void nextTick(() => {
+    syncComposerHeight()
+    if (focusInput && !inputDisabled.value) {
+      getComposerEl()?.focus({ preventScroll: true })
+    }
+  })
+}
+const collapseMobileComposer = (): void => {
+  closeMentionPopover()
+  closeSlashPopover()
+  mobileComposerExpanded.value = false
+  getComposerEl()?.blur()
+}
+watch(isMobileViewport, (mobile) => {
+  if (!mobile) {
+    mobileComposerExpanded.value = false
+    mobileKeyboardOpen.value = false
+  }
+})
+watch([isMobileLockedPill, isMobileProcessingPill], ([locked, proc]) => {
+  if ((locked || proc) && mobileComposerExpanded.value) {
+    closeMentionPopover()
+    closeSlashPopover()
+    mobileComposerExpanded.value = false
+  }
+})
+watch([isMobileComposerExpanded, isMobileViewport, mobileKeyboardOpen], ([expanded, mobile, kb]) => {
+  setMobileNavHidden(mobile && (expanded || kb))
+}, { immediate: true })
 let pendingUnlockFocus = false
 watch(cardLocked, (locked, prevLocked) => {
   if (prevLocked && !locked) pendingUnlockFocus = true
@@ -2240,6 +2371,7 @@ watch(cardLocked, (locked, prevLocked) => {
 watch([cardLocked, inputDisabled], ([locked, disabled]) => {
   if (!pendingUnlockFocus || locked || disabled || reconciliationRequired.value) return
   pendingUnlockFocus = false
+  if (isMobileViewport.value) return
   void nextTick(() => {
     if (inputDisabled.value) return
     getComposerEl()?.focus({ preventScroll: true })
@@ -2860,6 +2992,9 @@ onDeactivated(() => {
   captureScrollPosition()
   const turn = inFlightTurn()
   if (turn !== null) handOffAssistantTurn(turn)
+  mobileComposerExpanded.value = false
+  mobileKeyboardOpen.value = false
+  setMobileNavHidden(false)
 })
 document.addEventListener('visibilitychange', onVisibilityChange)
 window.addEventListener('online', onOnline)
@@ -3209,7 +3344,165 @@ void loadConversation()
       </template>
     </AgentUIBanner>
 
-    <div class="relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input">
+    <input
+      ref="fileInputRef"
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      multiple
+      class="sr-only"
+      @change="onFileInputChange"
+    />
+    <div
+      v-if="isMobileComposerExpanded"
+      class="assistant-composer-backdrop"
+      data-assistant-mobile-backdrop
+      aria-hidden="true"
+      @click="collapseMobileComposer"
+    />
+    <div
+      v-if="showMobileCollapsedPill && isMobileLockedPill"
+      class="assistant-mobile-pill assistant-mobile-pill--locked"
+      data-assistant-mobile-pill="locked"
+    >
+      <span class="assistant-mobile-pill__lock-icon" aria-hidden="true">
+        <Lock class="size-icon-sm" />
+      </span>
+      <span
+        class="assistant-mobile-pill__status truncate"
+        :data-assistant-reconcile-lock="reconciliationRequired ? '' : undefined"
+      >{{ mobileLockedLabel }}</span>
+      <LoaderCircle
+        v-if="reconciliationRequired && reconcilePhase === 'checking'"
+        class="size-icon-sm shrink-0 animate-spin text-brand motion-reduce:animate-none"
+        role="status"
+        :aria-label="RECONCILE_CHECKING_STATUS"
+      />
+      <Button
+        v-else-if="reconciliationRequired && reconcilePhase === 'unconfirmed'"
+        type="button"
+        variant="outline"
+        size="sm"
+        class="assistant-mobile-pill__action"
+        :disabled="submitting"
+        @click="manualReconcileCheck"
+      >查看结果</Button>
+    </div>
+    <div
+      v-else-if="showMobileCollapsedPill && isMobileProcessingPill"
+      class="assistant-mobile-pill assistant-mobile-pill--processing"
+      data-assistant-mobile-pill="processing"
+    >
+      <LoaderCircle
+        v-if="sendingText || routing || processing.active || lostSend?.phase === 'checking' || autoResumingPending"
+        class="size-icon-sm shrink-0 animate-spin text-brand motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+      <Info v-else class="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span class="assistant-mobile-pill__status truncate" role="status" aria-live="polite">{{ mobileProcessingLabel }}</span>
+      <Button
+        v-if="lostSend?.phase === 'unconfirmed'"
+        type="button"
+        variant="outline"
+        size="sm"
+        class="assistant-mobile-pill__action"
+        :disabled="submitting"
+        @click="checkLostSend"
+      >查看结果</Button>
+      <Button
+        v-else-if="showContinuePending"
+        type="button"
+        variant="outline"
+        size="sm"
+        class="assistant-mobile-pill__action"
+        :disabled="submitting"
+        @click="retryPending"
+      >继续处理</Button>
+      <Button
+        v-else-if="!canStopGeneration && !isTerminal && task !== null"
+        type="button"
+        variant="ghost"
+        size="sm"
+        class="assistant-mobile-pill__action"
+        :disabled="busy || resultPending"
+        @click="cancelTask()"
+      >算了</Button>
+    </div>
+    <div
+      v-else-if="showMobileCollapsedPill"
+      class="assistant-mobile-pill"
+      :data-assistant-mobile-pill="hasComposerDraft ? 'draft' : 'idle'"
+    >
+      <button
+        type="button"
+        class="assistant-mobile-pill__upload"
+        title="上传微信截图/图片"
+        aria-label="上传微信截图/图片"
+        :disabled="inputDisabled || pendingAttachments.length >= MAX_ATTACHMENTS"
+        data-assistant-mobile-image-upload
+        @click="openFilePicker"
+      >
+        <ImagePlus class="size-icon-sm" aria-hidden="true" />
+        <span
+          v-if="pendingAttachments.length > 0"
+          class="assistant-mobile-pill__badge"
+          data-assistant-mobile-attachment-badge
+        >{{ pendingAttachments.length }}</span>
+      </button>
+      <button
+        type="button"
+        class="assistant-mobile-pill__trigger"
+        :class="{ 'is-draft': hasComposerDraft }"
+        aria-label="展开输入框"
+        data-assistant-mobile-expand
+        @click="expandMobileComposer(true)"
+      >
+        <template v-if="hasComposerDraft">
+          <span class="assistant-mobile-pill__draft-tag">[草稿]</span>
+          <span class="truncate">{{ mobileDraftSummary }}</span>
+        </template>
+        <span v-else class="truncate">{{ mobileCollapsedPlaceholder }}</span>
+      </button>
+      <button
+        type="button"
+        class="assistant-mobile-pill__send"
+        :class="{ 'is-ready': !sendDisabled }"
+        aria-label="发送"
+        :disabled="sendDisabled"
+        data-assistant-mobile-send
+        @click="submitText"
+      >
+        <ArrowUp class="size-icon-sm" aria-hidden="true" />
+      </button>
+    </div>
+    <div
+      v-else
+      class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input"
+      :class="{ 'assistant-composer--mobile-sheet': isMobileComposerExpanded }"
+    >
+      <div
+        v-if="isMobileComposerExpanded"
+        class="assistant-composer__sheet-header mb-space-1 flex items-center justify-between gap-space-2"
+        data-assistant-mobile-sheet-header
+      >
+        <div class="flex min-w-0 items-center gap-space-2">
+          <Badge v-if="activityBadge" variant="secondary">{{ activityBadge }}</Badge>
+          <span v-else-if="pendingAttachments.length > 0" class="text-caption text-muted-foreground">
+            已选 {{ pendingAttachments.length }}/{{ MAX_ATTACHMENTS }} 张图片
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+          title="收起输入框"
+          aria-label="收起输入框"
+          data-assistant-mobile-collapse
+          @click="collapseMobileComposer"
+        >
+          <ChevronDown class="size-icon-sm" aria-hidden="true" />
+        </Button>
+      </div>
       <div
         v-if="mentionOpen"
         class="absolute bottom-full left-0 right-0 z-20 mb-space-2 rounded-lg border border-border bg-card p-space-2 shadow-2"
@@ -3364,14 +3657,6 @@ void loadConversation()
           </button>
         </span>
       </div>
-      <input
-        ref="fileInputRef"
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        multiple
-        class="sr-only"
-        @change="onFileInputChange"
-      />
       <Textarea
         ref="composerRef"
         aria-label="客户沟通内容"
@@ -3379,12 +3664,12 @@ void loadConversation()
         :rows="2"
         :disabled="inputDisabled"
         :placeholder="inputPlaceholder"
-        class="resize-none border-0 p-0"
+        class="resize-none border-0 p-0 max-[767px]:min-h-[72px] max-[767px]:p-0 max-[767px]:text-[16px] max-[767px]:leading-6"
         @keydown="onComposerKeydown"
         @paste="onComposerPaste"
       />
-      <div class="mt-space-2 flex flex-wrap items-center justify-between gap-space-2">
-        <div class="flex flex-wrap items-center gap-space-1">
+      <div class="assistant-composer__actions mt-space-2 flex flex-wrap items-center justify-between gap-space-2">
+        <div class="assistant-composer__tools flex flex-wrap items-center gap-space-1">
           <Button
             type="button"
             variant="ghost"
@@ -3424,19 +3709,7 @@ void loadConversation()
           >
             <ImagePlus class="size-icon-sm" aria-hidden="true" />
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-            title="语音转写（即将支持）"
-            aria-label="语音转写（即将支持）"
-            disabled
-            data-assistant-voice-reserved
-          >
-            <Mic class="size-icon-sm" aria-hidden="true" />
-          </Button>
-          <Badge v-if="activityBadge" variant="secondary">{{ activityBadge }}</Badge>
+          <Badge v-if="activityBadge" variant="secondary" class="hidden sm:inline-flex">{{ activityBadge }}</Badge>
           <span class="hidden text-caption text-muted-foreground sm:inline">Enter 发送 · Shift+Enter 换行</span>
         </div>
         <div class="flex flex-wrap items-center gap-space-2">
@@ -3456,3 +3729,218 @@ void loadConversation()
     </div>
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
+@media (max-width: $bp-sm - 1) {
+  [data-assistant-empty-suggestions] {
+    width: 100%;
+    gap: $space-2;
+  }
+
+  [data-assistant-empty-suggestions] :deep(button) {
+    min-height: var(--touch-target);
+    padding: $space-2 $space-3;
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+  }
+
+  .assistant-composer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 96;
+    background: rgb(15 23 42 / 0.24);
+  }
+
+  .assistant-mobile-pill {
+    display: flex;
+    align-items: center;
+    gap: $space-1;
+    height: 52px;
+    min-height: 52px;
+    margin-top: $space-2;
+    padding: $space-1;
+    border-radius: 999px;
+    border: 1px solid rgb(15 23 42 / 0.05);
+    background: hsl(var(--card));
+    box-shadow: 0 2px 8px rgb(15 23 42 / 0.05), 0 10px 26px rgb(15 23 42 / 0.07);
+    flex-shrink: 0;
+  }
+
+  .assistant-mobile-pill--locked {
+    padding: $space-1 $space-3;
+    gap: $space-2;
+    background: hsl(var(--muted));
+    color: hsl(var(--muted-foreground));
+    box-shadow: none;
+  }
+
+  .assistant-mobile-pill--processing {
+    padding: $space-1 $space-2 $space-1 $space-3;
+    gap: $space-2;
+  }
+
+  .assistant-mobile-pill__lock-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .assistant-mobile-pill__status {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--font-size-body);
+    line-height: 20px;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .assistant-mobile-pill--processing .assistant-mobile-pill__status {
+    color: hsl(var(--foreground));
+    font-weight: 500;
+  }
+
+  .assistant-mobile-pill__action {
+    flex-shrink: 0;
+    min-height: var(--touch-target);
+  }
+
+  .assistant-mobile-pill__upload {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: hsl(var(--brand));
+    transition: background-color var(--duration-base) var(--ease-standard);
+    -webkit-tap-highlight-color: transparent;
+
+    &:active:not(:disabled) {
+      background: hsl(var(--muted));
+    }
+
+    &:disabled {
+      opacity: var(--disabled-opacity);
+    }
+  }
+
+  .assistant-mobile-pill__badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: hsl(var(--brand));
+    color: hsl(var(--brand-foreground));
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .assistant-mobile-pill__trigger {
+    display: flex;
+    align-items: center;
+    gap: $space-1;
+    flex: 1;
+    min-width: 0;
+    min-height: var(--touch-target);
+    padding: 0 $space-1;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font-size: var(--font-size-body);
+    line-height: 20px;
+    color: hsl(var(--muted-foreground));
+    -webkit-tap-highlight-color: transparent;
+
+    &.is-draft {
+      color: hsl(var(--foreground));
+    }
+  }
+
+  .assistant-mobile-pill__draft-tag {
+    flex-shrink: 0;
+    font-size: var(--font-size-caption);
+    font-weight: 600;
+    color: hsl(var(--brand));
+  }
+
+  .assistant-mobile-pill__send {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    border: none;
+    border-radius: 999px;
+    background: hsl(var(--muted));
+    color: hsl(var(--muted-foreground));
+    transition: background-color var(--duration-base) var(--ease-standard),
+      color var(--duration-base) var(--ease-standard);
+    -webkit-tap-highlight-color: transparent;
+
+    &.is-ready {
+      background: hsl(var(--primary));
+      color: hsl(var(--primary-foreground));
+    }
+
+    &:disabled {
+      opacity: 1;
+      cursor: default;
+    }
+  }
+
+  .assistant-composer {
+    margin-top: $space-2;
+    padding: $space-2 $space-3;
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+  }
+
+  .assistant-composer--mobile-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 98;
+    margin-top: 0;
+    padding: $space-2 $space-3 calc($space-3 + var(--safe-bottom));
+    border: none;
+    border-top: 1.5px solid hsl(var(--ring-input));
+    border-radius: 22px 22px 0 0;
+    background: hsl(var(--card));
+    box-shadow: 0 -8px 28px rgb(15 23 42 / 0.12);
+  }
+
+  .assistant-composer__actions {
+    min-width: 0;
+    gap: $space-1 $space-2;
+  }
+
+  .assistant-composer__tools {
+    min-width: 0;
+    gap: 2px;
+  }
+}
+</style>

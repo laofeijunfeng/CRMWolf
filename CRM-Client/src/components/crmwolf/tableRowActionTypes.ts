@@ -11,6 +11,8 @@ export type TableRowActionId =
   | 'preview'
   | 'edit'
   | 'create-opportunity'
+  | 'create-contract'
+  | 'create-invoice'
   | 'claim'
   | 'assign'
   | 'transfer'

@@ -378,13 +378,49 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   .list-card-item-badges {
     grid-column: 1 / -1;
   }
+}
 
-  // Stack actions vertically on small screens if > 2 buttons
+@media (max-width: $bp-sm - 1) {
+  .list-card-header {
+    min-height: 52px;
+    padding: $space-2 $space-4;
+    gap: $space-2;
+  }
+
+  .list-card-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: 6px;
+    column-gap: $space-2;
+    min-height: 0;
+    padding: $space-3 $space-4;
+  }
+
+  .list-card-item-main {
+    grid-column: 1 / -1;
+  }
+
+  .list-card-item-meta {
+    grid-column: 1 / -1;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  .list-card-item-badges {
+    grid-column: 1 / 2;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
   .list-card-item-actions {
-    @media (max-width: $bp-sm - 1) {
-      flex-direction: column;
-      gap: $space-1;
-    }
+    grid-column: 2 / 3;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 4px;
   }
 }
 

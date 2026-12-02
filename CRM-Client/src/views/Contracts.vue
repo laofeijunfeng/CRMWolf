@@ -20,7 +20,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Send, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -49,6 +49,8 @@ import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 import { normalizePaginatedResponse } from '@/types/pagination'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { FormSuccessPayload } from '@/types/actionOutcome'
@@ -66,15 +68,18 @@ usePageTitle()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
 
 // ==================== State ====================
 const loading = ref(false)
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<ContractListResponse[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
 const activeTab = ref('all')
 const displayMode = ref<'table' | 'chart'>('table')
+const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
 
 const search = ref('')
 
@@ -285,11 +290,20 @@ const fetchOwnerFilterOptions = async (): Promise<void> => {
   }
 }
 
-const fetchContractList = async (): Promise<boolean> => {
-  if (displayMode.value === 'chart') return false
+const fetchContractList = async (options?: { append?: boolean }): Promise<boolean> => {
+  if (effectiveDisplayMode.value === 'chart') return false
+  const append = options?.append === true
+  if (!append && isMobile.value) {
+    pagination.current = 1
+  }
   const requestId = ++listRequestId.value
-  loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadError.value = null
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const tabStatus = ['DRAFT', 'PENDING_REVIEW', 'SIGNED'].includes(activeTab.value)
       ? activeTab.value
@@ -308,16 +322,31 @@ const fetchContractList = async (): Promise<boolean> => {
     const response = await contractApi.getContracts(params)
     const normalized = normalizePaginatedResponse(response)
     if (requestId !== listRequestId.value) return false
-    tableData.value = normalized.items
+    if (append) {
+      const existingIds = new Set(tableData.value.map((item) => item.id))
+      const nextItems = normalized.items.filter((item) => !existingIds.has(item.id))
+      tableData.value = [...tableData.value, ...nextItems]
+    } else {
+      tableData.value = normalized.items
+    }
     pagination.total = normalized.total
     return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
-    loadError.value = toFeedbackError(error, '合同列表')
+    if (append) {
+      pagination.current = Math.max(1, pagination.current - 1)
+      handleApiError(error, '加载更多合同')
+    } else {
+      loadError.value = toFeedbackError(error, '合同列表')
+    }
     return false
   } finally {
     if (requestId === listRequestId.value) {
-      loading.value = false
+      if (append) {
+        loadingMore.value = false
+      } else {
+        loading.value = false
+      }
     }
   }
 }
@@ -376,9 +405,12 @@ const fetchContractChart = async (): Promise<boolean> => {
 }
 
 const refreshActiveContractView = (): Promise<boolean> => {
-  if (displayMode.value === 'chart') {
+  if (effectiveDisplayMode.value === 'chart') {
     closeChartBucket()
     return fetchContractChart()
+  }
+  if (isMobile.value) {
+    pagination.current = 1
   }
   return fetchContractList()
 }
@@ -391,12 +423,23 @@ const handleDisplayModeChange = (mode: string | number | undefined): void => {
   void refreshActiveContractView()
 }
 
+watch(effectiveDisplayMode, (next, prev) => {
+  if (next === prev) return
+  closeChartBucket()
+  if (next === 'chart') {
+    void fetchContractChart()
+    return
+  }
+  pagination.current = 1
+  void fetchContractList()
+})
+
 watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (displayMode.value === 'chart') closeChartBucket()
+  if (effectiveDisplayMode.value === 'chart') closeChartBucket()
 }, { flush: 'sync' })
 
 watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (displayMode.value === 'chart') void fetchContractChart()
+  if (effectiveDisplayMode.value === 'chart') void fetchContractChart()
 })
 
 const CHART_PAGE_SIZE = 10
@@ -554,6 +597,13 @@ const handlePageSizeChange = (pageSize: number): void => {
   fetchContractList()
 }
 
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value) return
+  if (tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchContractList({ append: true })
+}
+
 const handleCreate = (): void => {
   showCreateDialog.value = true
 }
@@ -575,7 +625,7 @@ async function refreshContractDetailIfOpen(contractId: number | null): Promise<b
 }
 
 function contractViewLabel(): string {
-  return displayMode.value === 'chart' ? '合同图表' : '合同列表'
+  return effectiveDisplayMode.value === 'chart' ? '合同图表' : '合同列表'
 }
 
 function getRefreshFailureDescription(viewRefreshed: boolean, detailRefreshed: boolean): string | undefined {
@@ -842,6 +892,8 @@ defineExpose({
       mobile-subtitle-key="customer_name"
       mobile-status-key="status"
       :mobile-meta-keys="['contract_number', 'opportunity_name', 'license_expiry_date']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
       v-model:filters="activeFilters"
       :sorts="activeSorts"
       view-key="contracts.list"
@@ -874,16 +926,17 @@ defineExpose({
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
+      @load-more="handleLoadMore"
     >
       <template #tableTools>
-        <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
+        <Tabs v-if="!isMobile" :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
           <TabsList aria-label="合同展示" class="h-8 p-0.5">
             <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
             <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
           </TabsList>
         </Tabs>
       </template>
-      <template v-if="displayMode === 'chart'" #replacement>
+      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <ContractChartPage
           :chart="chart"
           :loading="chartLoading"
@@ -901,37 +954,29 @@ defineExpose({
         />
       </template>
       <template #mobile-card="{ row }">
-        <div class="contract-mobile-card-header">
-          <div class="contract-mobile-card-title">
-            {{ row.contract_name }}
+        <div class="crm-mobile-card__header">
+          <MobileMonogram :name="row.customer_name || row.customer_info?.account_name || row.contract_name" />
+          <div class="crm-mobile-card__heading">
+            <div class="crm-mobile-card__title">
+              {{ row.contract_name }}
+            </div>
+            <div class="crm-mobile-card__subline">
+              {{ row.customer_name || row.customer_info?.account_name || '-' }}
+            </div>
           </div>
-          <StatusBadge :status="mapContractStatus(row.status)" type="contract" />
-        </div>
-        <div class="contract-mobile-card-number">
-          {{ row.contract_number || '-' }}
-        </div>
-        <div class="contract-mobile-card-customer">
-          {{ row.customer_name || row.customer_info?.account_name || '-' }}
-        </div>
-        <AmountText class="contract-mobile-card-amount" :value="row.total_amount" size="lg" />
-        <div class="contract-mobile-card-badges">
-          <StatusBadge
-            v-if="row.license_type"
-            :status="row.license_type"
-            type="authorizationMode"
-          />
-          <StatusBadge
-            v-if="row.purchase_type"
-            :status="row.purchase_type"
-            type="procurementType"
+          <MobileStatusDot
+            :label="getStatusPresentation('contract', mapContractStatus(row.status)).label"
+            :tone="getStatusPresentation('contract', mapContractStatus(row.status)).tone"
           />
         </div>
-        <div class="contract-mobile-card-meta">
-          <span>商机：{{ row.opportunity_name || row.opportunity_info?.opportunity_name || '-' }}</span>
-          <span>年限：{{ getPurchaseYearsText(row) }}</span>
-          <span>授权：{{ row.license_authorized_users ?? row.user_count ?? '-' }}</span>
-          <span>客单价：<AmountText :value="row.standard_unit_price" size="sm" /></span>
-          <span>授权时间：{{ row.license_is_permanent === true ? LICENSE_PERMANENT_TEXT : formatDate(row.license_expiry_date) }}</span>
+        <div class="crm-mobile-card__kpi crm-mobile-card__kpi--between">
+          <AmountText class="crm-mobile-card__amount" :value="row.total_amount" size="lg" />
+          <span class="crm-mobile-card__number">{{ row.contract_number || '-' }}</span>
+        </div>
+        <div class="crm-mobile-card__footer crm-mobile-card__footer--wrap">
+          <span>负责人：{{ row.owner_info?.name || '-' }}</span>
+          <span>签署：{{ formatDate(row.signing_date) }}</span>
+          <span>授权：{{ row.license_is_permanent === true ? LICENSE_PERMANENT_TEXT : formatDate(row.license_expiry_date) }}</span>
         </div>
       </template>
 
@@ -1065,7 +1110,9 @@ defineExpose({
 
 @media (max-width: $bp-sm - 1) {
   .contracts-page {
-    padding: var(--page-padding);
+    padding: $space-2 var(--page-padding) var(--page-padding);
+    background: hsl(var(--background));
+    gap: $space-3;
   }
 }
 
@@ -1075,53 +1122,4 @@ defineExpose({
   cursor: pointer;
 }
 
-.contract-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.contract-mobile-card-title {
-  min-width: 0;
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.contract-mobile-card-number {
-  margin-top: $space-1;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-body);
-  color: hsl(var(--brand));
-}
-
-.contract-mobile-card-customer {
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
-}
-
-.contract-mobile-card-amount {
-  margin-top: $space-2;
-}
-
-.contract-mobile-card-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1;
-  margin-top: $space-2;
-}
-
-.contract-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
 </style>

@@ -12,6 +12,12 @@ import {
   PopoverContent,
   PopoverTrigger
 } from '@/components/ui/popover'
+import {
+  Dialog,
+  DialogContent,
+  DialogTrigger
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 import { formatLocalDate } from '@/utils/format'
 import {
   isDatePresetOperator,
@@ -60,6 +66,14 @@ let mediaQuery: MediaQueryList | undefined
 
 const activeConditions = computed(() => normalizeConditions(props.modelValue))
 const activeFilterCount = computed(() => activeConditions.value.length)
+const RootShell = computed(() => (narrow.value ? Dialog : Popover))
+const TriggerShell = computed(() => (narrow.value ? DialogTrigger : PopoverTrigger))
+const ContentShell = computed(() => (narrow.value ? DialogContent : PopoverContent))
+
+function clearAllFilters(): void {
+  emit('update:modelValue', [])
+  emit('apply', [])
+}
 const activeField = computed(() => props.fields.find((field) => field.key === activeFieldKey.value))
 const activeOperatorOptions = computed(() => {
   if (activeField.value === undefined) return []
@@ -552,8 +566,8 @@ watch(() => props.modelValue, () => {
 </script>
 
 <template>
-  <Popover v-model:open="open">
-    <PopoverTrigger as-child>
+  <component :is="RootShell" v-model:open="open">
+    <component :is="TriggerShell" as-child>
       <TableToolbarButton
         :active="activeFilterCount > 0"
         :count="activeFilterCount"
@@ -561,12 +575,17 @@ watch(() => props.modelValue, () => {
         <Filter class="w-4 h-4" aria-hidden="true" />
         <span>筛选</span>
       </TableToolbarButton>
-    </PopoverTrigger>
+    </component>
 
-    <PopoverContent
-      align="start"
+    <component
+      :is="ContentShell"
+      :align="narrow ? undefined : 'start'"
       class="list-filter-popover"
     >
+      <div v-if="narrow" class="filter-mobile-header">
+        <span class="filter-mobile-title">筛选条件</span>
+        <span v-if="activeFilterCount > 0" class="filter-mobile-count">已选 {{ activeFilterCount }} 项</span>
+      </div>
       <div class="filter-menu">
         <ul ref="fieldListRef" class="filter-field-list">
           <li
@@ -750,8 +769,26 @@ watch(() => props.modelValue, () => {
         </section>
         </div>
       </div>
-    </PopoverContent>
-  </Popover>
+      <div v-if="narrow" class="filter-mobile-footer">
+        <Button
+          type="button"
+          variant="outline"
+          class="filter-mobile-action"
+          :disabled="activeFilterCount === 0"
+          @click="clearAllFilters"
+        >
+          重置
+        </Button>
+        <Button
+          type="button"
+          class="filter-mobile-action filter-mobile-action--primary"
+          @click="open = false"
+        >
+          完成
+        </Button>
+      </div>
+    </component>
+  </component>
 </template>
 
 
@@ -986,38 +1023,92 @@ watch(() => props.modelValue, () => {
   font-size: var(--font-size-caption);
 }
 
+.filter-mobile-header,
+.filter-mobile-footer {
+  display: none;
+}
+
 @media (max-width: 767px) {
+  .filter-mobile-header {
+    display: flex;
+    align-items: center;
+    gap: $space-2;
+    padding-bottom: $space-2;
+    border-bottom: 1px solid hsl(var(--border));
+  }
+
+  .filter-mobile-title {
+    font-size: var(--font-size-subtitle);
+    font-weight: 600;
+    color: hsl(var(--foreground));
+  }
+
+  .filter-mobile-count {
+    font-size: var(--font-size-caption);
+    color: hsl(var(--brand));
+    font-weight: 500;
+  }
+
   .filter-menu {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    gap: $space-3;
   }
 
   .filter-panel-anchor {
     position: static;
   }
 
-  :global(.list-filter-popover) {
-    max-height: calc(100dvh - #{$space-6});
-  }
-
-  .filter-field-list,
-  .filter-field-panel {
-    width: min(320px, calc(100vw - #{$space-6}));
-    max-height: none;
-  }
-
   .filter-field-list {
-    max-height: 180px;
-    overflow: auto;
+    width: 100%;
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-2;
+    padding: $space-1 0;
+  }
+
+  .filter-field-item {
+    width: auto;
+  }
+
+  .filter-field-button {
+    min-height: 36px;
+    padding: 0 $space-3;
+    border-radius: 9999px;
+    background: hsl(var(--muted));
+    gap: $space-1;
+
+    &.filter-field-button-active {
+      background: color-mix(in srgb, hsl(var(--brand)) 12%, hsl(var(--card)));
+      color: hsl(var(--brand));
+    }
   }
 
   .filter-field-panel {
     position: static;
     width: 100%;
     max-width: none;
+    max-height: 44dvh;
+    overflow-y: auto;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--radius-lg);
     box-shadow: none;
+    background: hsl(var(--muted) / 0.45);
+    padding: $space-3;
+  }
+
+  .filter-mobile-footer {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: $space-3;
+    padding-top: $space-3;
     border-top: 1px solid hsl(var(--border));
+  }
+
+  .filter-mobile-action {
+    min-height: var(--touch-target);
+    border-radius: var(--radius-lg);
   }
 }
 </style>

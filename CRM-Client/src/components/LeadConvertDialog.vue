@@ -9,7 +9,7 @@
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { Building2 } from 'lucide-vue-next'
+import { Building2, MapPin, Package, Phone, Tag, User, UserCheck, Users } from 'lucide-vue-next'
 import {
   Dialog,
   DialogContent,
@@ -27,6 +27,8 @@ import {
   SelectField,
 } from '@/components/crmwolf'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
+import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { leadApi, type LeadDetail } from '@/api/lead'
 import customerApi from '@/api/customer'
 import procurementApi from '@/api/procurement'
@@ -57,6 +59,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 // ==================== State ====================
+const isMobile = useMobileViewport()
 const leadLoading = ref(props.open && props.leadId !== null)
 const procurementLoading = ref(props.open && props.leadId !== null)
 const loading = computed(() => leadLoading.value || procurementLoading.value)
@@ -87,6 +90,26 @@ const formValues = reactive({
 const visible = computed({
   get: () => props.open,
   set: (val) => emit('update:open', val)
+})
+const leadPreviewMobileItems = computed<MobileAttributeItem[]>(() => {
+  const lead = leadData.value
+  if (!lead) return []
+  return [
+    { key: 'source', label: '线索来源', value: getAcquisitionSourceDisplayName(lead), icon: Tag },
+    { key: 'product', label: '产品', value: formatProductIntentName(lead), icon: Package },
+    { key: 'city', label: '所在城市', value: lead.city, icon: MapPin },
+    { key: 'contact_name', label: '联系人', value: lead.contact_name, icon: User },
+    {
+      key: 'contact_phone',
+      label: '联系电话',
+      value: lead.contact_phone,
+      icon: Phone,
+      mono: true,
+      href: lead.contact_phone ? `tel:${lead.contact_phone}` : undefined,
+    },
+    { key: 'company_scale', label: '公司规模', value: lead.company_scale, icon: Users },
+    { key: 'owner', label: '负责人', value: lead.owner_info?.name, icon: UserCheck },
+  ]
 })
 const procurementSelectOptions = computed(() =>
   procurementMethodOptions.value.map((option) => ({
@@ -388,7 +411,13 @@ watch(
 
           <div class="info-divider" />
 
-          <div class="attributes-grid">
+          <MobileAttributeCard
+            v-if="isMobile"
+            :items="leadPreviewMobileItems"
+            hide-progress
+            disable-collapse
+          />
+          <div v-else class="attributes-grid">
             <div class="attribute-item">
               <span class="attribute-label">线索来源</span>
               <span class="attribute-value">{{ getAcquisitionSourceDisplayName(leadData) }}</span>
@@ -684,7 +713,11 @@ watch(
   min-height: var(--control-h-md);
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
+  .info-card {
+    border-radius: var(--mobile-card-radius);
+  }
+
   .lead-convert-dialog__loading-grid,
   .attributes-grid,
   .form-grid {

@@ -28,7 +28,7 @@ import {
 } from '@/api/command'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, CheckCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -52,6 +52,8 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -63,9 +65,11 @@ usePageTitle()
 const permissionStore = usePermissionStore()
 const headerStore = useHeaderStore()
 const route = useRoute()
+const isMobile = useMobileViewport()
 
 // ==================== State ====================
 const loading = ref(false)
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<PaymentPlanWithDetails[]>([])
@@ -193,10 +197,19 @@ const registerDefaultAmount = computed<number | null>(() => {
 const registerDefaultPayerName = computed<string>(() => selectedConfirmPlan.value?.customer_name?.trim() ?? '')
 
 // ==================== Methods ====================
-const fetchPaymentPlans = async (): Promise<boolean> => {
+const fetchPaymentPlans = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
+  if (!append && isMobile.value) {
+    pagination.current = 1
+  }
   const requestId = ++listRequestId.value
-  loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadError.value = null
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const tabStatus = activeTab.value === 'pending'
       ? 'PENDING'
@@ -218,16 +231,31 @@ const fetchPaymentPlans = async (): Promise<boolean> => {
 
     const data = await paymentApi.listPaymentPlans(params)
     if (requestId !== listRequestId.value) return false
-    tableData.value = data.items
+    if (append) {
+      const existingIds = new Set(tableData.value.map((item) => item.id))
+      const nextItems = data.items.filter((item) => !existingIds.has(item.id))
+      tableData.value = [...tableData.value, ...nextItems]
+    } else {
+      tableData.value = data.items
+    }
     pagination.total = data.total
     return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
-    loadError.value = toFeedbackError(error, '回款计划列表')
+    if (append) {
+      pagination.current = Math.max(1, pagination.current - 1)
+      handleApiError(error, '加载更多回款计划')
+    } else {
+      loadError.value = toFeedbackError(error, '回款计划列表')
+    }
     return false
   } finally {
     if (requestId === listRequestId.value) {
-      loading.value = false
+      if (append) {
+        loadingMore.value = false
+      } else {
+        loading.value = false
+      }
     }
   }
 }
@@ -339,6 +367,13 @@ const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
   fetchPaymentPlans()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value) return
+  if (tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchPaymentPlans({ append: true })
 }
 
 const handleCreatePlan = (): void => {
@@ -702,6 +737,8 @@ defineExpose({
       mobile-subtitle-key="contract_name"
       mobile-status-key="status"
       :mobile-meta-keys="['stage_name', 'customer_name', 'due_date']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       @filter-apply="handleFilterApply"
@@ -717,24 +754,31 @@ defineExpose({
       @column-config-reset="handleColumnConfigReset"
       @retry="fetchPaymentPlans"
       @row-click="handleViewDetail"
+      @load-more="handleLoadMore"
     >
       <template #mobile-card="{ row }">
-        <div class="payment-plan-mobile-card-header">
-          <div class="payment-plan-mobile-card-number">
-            {{ row.plan_number || `#${row.id}` }}
+        <div class="crm-mobile-card__header">
+          <MobileMonogram :name="row.customer_name || row.contract_name || row.plan_number" />
+          <div class="crm-mobile-card__heading">
+            <div class="crm-mobile-card__title">
+              {{ row.contract_name || row.plan_number || `#${row.id}` }}
+            </div>
+            <div class="crm-mobile-card__subline">
+              {{ row.customer_name || '-' }}
+            </div>
           </div>
-          <StatusBadge :status="mapPaymentPlanStatus(row.status)" type="paymentPlan" />
+          <MobileStatusDot
+            :label="getStatusPresentation('paymentPlan', mapPaymentPlanStatus(row.status)).label"
+            :tone="getStatusPresentation('paymentPlan', mapPaymentPlanStatus(row.status)).tone"
+          />
         </div>
-        <div class="payment-plan-mobile-card-title">
-          {{ row.contract_name || '-' }}
+        <div class="crm-mobile-card__kpi crm-mobile-card__kpi--between">
+          <AmountText class="crm-mobile-card__amount" :value="row.planned_amount" size="lg" tone="warning" />
+          <span class="crm-mobile-card__number">{{ row.plan_number || `#${row.id}` }}</span>
         </div>
-        <div class="payment-plan-mobile-card-customer">
-          {{ row.customer_name || '-' }}
-        </div>
-        <AmountText class="payment-plan-mobile-card-amount" :value="row.planned_amount" size="lg" tone="warning" />
-        <div class="payment-plan-mobile-card-meta">
-          <span>{{ row.stage_name || '-' }}</span>
-          <span>计划：{{ row.due_date || '-' }}</span>
+        <div class="crm-mobile-card__footer crm-mobile-card__footer--wrap">
+          <span>阶段：{{ row.stage_name || '-' }}</span>
+          <span>计划日期：{{ row.due_date || '-' }}</span>
         </div>
       </template>
 
@@ -811,7 +855,9 @@ defineExpose({
 
 @media (max-width: $bp-sm - 1) {
   .payment-plans-page {
-    padding: var(--page-padding);
+    padding: $space-2 var(--page-padding) var(--page-padding);
+    background: hsl(var(--background));
+    gap: $space-3;
   }
 }
 
@@ -849,48 +895,4 @@ defineExpose({
   }
 }
 
-.payment-plan-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.payment-plan-mobile-card-number {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: hsl(var(--brand));
-  overflow-wrap: anywhere;
-}
-
-.payment-plan-mobile-card-title {
-  margin-top: $space-2;
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.payment-plan-mobile-card-customer {
-  margin-top: $space-1;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
-}
-
-.payment-plan-mobile-card-amount {
-  margin-top: $space-2;
-}
-
-.payment-plan-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
 </style>

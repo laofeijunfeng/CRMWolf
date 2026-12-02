@@ -153,7 +153,6 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       title="部署信息"
       :items="deployments"
       empty-text="暂无部署信息"
-      class="mb-4"
     >
       <template #headerActions>
         <Button v-if="showAddDeployment" size="sm" variant="outline" @click="handleAddDeployment">
@@ -308,10 +307,16 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
 
 .license-panel {
   display: flex;
   flex-direction: column;
+  gap: $space-4;
+
+  @media (max-width: $bp-sm - 1) {
+    gap: var(--mobile-section-gap);
+  }
 }
 
 .license-action-button {

@@ -20,8 +20,9 @@
 import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
-import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus } from 'lucide-vue-next'
-import { DataTable, SelectField, TableRowActions, TextareaField, type TableRowActionSet } from '@/components/crmwolf'
+import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
+import { DataTable, MobileMonogram, MobileStatusDot, SelectField, TableRowActions, TextareaField } from '@/components/crmwolf'
+import type { TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -52,6 +53,8 @@ import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 import { normalizePaginatedResponse } from '@/types/pagination'
 import { serializeListQuery } from '@/utils/listQuery'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
@@ -67,6 +70,8 @@ const headerStore = useHeaderStore()
 
 // ==================== State ====================
 const loading = ref(false)
+const isMobile = useMobileViewport()
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<Lead[]>([])
@@ -264,10 +269,16 @@ const canConvertRow = (row: Lead): boolean => {
 }
 
 // ==================== Methods ====================
-const fetchLeadList = async (): Promise<boolean> => {
+const fetchLeadList = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
   const requestId = ++listRequestId.value
   loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const params: LeadListParams = {
       skip: (pagination.current - 1) * pagination.pageSize,
@@ -281,7 +292,12 @@ const fetchLeadList = async (): Promise<boolean> => {
       : await leadApi.getLeadList(params)
     const normalized = normalizePaginatedResponse(response)
     if (requestId !== listRequestId.value) return false
-    tableData.value = normalized.items
+    if (append) {
+      const seen = new Set(tableData.value.map(item => item.id))
+      tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
+    } else {
+      tableData.value = normalized.items
+    }
     pagination.total = normalized.total
     return true
   } catch (error) {
@@ -291,6 +307,7 @@ const fetchLeadList = async (): Promise<boolean> => {
   } finally {
     if (requestId === listRequestId.value) {
       loading.value = false
+      loadingMore.value = false
     }
   }
 }
@@ -393,6 +410,12 @@ const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
   fetchLeadList()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value || tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchLeadList({ append: true })
 }
 
 const handleLeadDetailRefresh = async (): Promise<void> => {
@@ -719,6 +742,9 @@ watchEffect(() => {
       mobile-subtitle-key="contact_name"
       mobile-status-key="status"
       :mobile-meta-keys="['contact_phone', 'source', 'product_name', 'owner']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
+      @load-more="handleLoadMore"
       v-model:filters="activeFilters"
       :sorts="activeSorts"
       view-key="leads.list"
@@ -751,21 +777,46 @@ watchEffect(() => {
       @row-click="handleViewDetail"
     >
       <template #mobile-card="{ row }">
-        <div class="lead-mobile-card-header">
-          <div class="lead-mobile-card-title">
-            {{ row.lead_name }}
+        <div class="crm-mobile-card">
+          <div class="crm-mobile-card__header">
+            <MobileMonogram :name="row.lead_name" />
+            <div class="crm-mobile-card__heading">
+              <div class="crm-mobile-card__title">
+                {{ row.lead_name }}
+              </div>
+              <div v-if="row.contact_name || formatProductIntentName(row) !== '-'" class="crm-mobile-card__subline">
+                <span v-if="row.contact_name">{{ row.contact_name }}</span>
+                <span v-if="row.contact_name && formatProductIntentName(row) !== '-'" aria-hidden="true">·</span>
+                <span v-if="formatProductIntentName(row) !== '-'">{{ formatProductIntentName(row) }}</span>
+              </div>
+            </div>
+            <MobileStatusDot
+              :label="getStatusPresentation('lead', mapLeadStatus(row.status)).label"
+              :tone="getStatusPresentation('lead', mapLeadStatus(row.status)).tone"
+            />
           </div>
-          <StatusBadge :status="mapLeadStatus(row.status)" type="lead" />
-        </div>
-        <div class="lead-mobile-card-contact">
-          <span>{{ row.contact_name || '-' }}</span>
-          <span>{{ row.contact_phone || '-' }}</span>
-        </div>
-        <div class="lead-mobile-card-meta">
-          <span>{{ getAcquisitionSourceDisplayName(row, '-') }}</span>
-          <span>{{ formatProductIntentName(row) }}</span>
-          <span>{{ row.city || '-' }}</span>
-          <span>负责人：{{ row.owner_info?.name || '未分配' }}</span>
+
+          <div class="crm-mobile-card__kpi crm-mobile-card__kpi--muted">
+            <span>{{ getAcquisitionSourceDisplayName(row, '-') }}</span>
+            <span>负责人：{{ row.owner_info?.name || '未分配' }}</span>
+          </div>
+
+          <div class="crm-mobile-card__footer">
+            <div class="crm-mobile-card__meta">
+              <span v-if="row.city">{{ row.city }}</span>
+              <span v-if="row.created_time" class="tabular-nums">{{ formatDateTime(row.created_time) }}</span>
+            </div>
+            <a
+              v-if="row.contact_phone"
+              :href="`tel:${row.contact_phone}`"
+              class="crm-mobile-card__action"
+              :aria-label="`拨打 ${row.contact_name || row.lead_name} 电话`"
+              @click.stop
+            >
+              <Phone class="h-4 w-4" aria-hidden="true" />
+              <span class="tabular-nums">{{ row.contact_phone }}</span>
+            </a>
+          </div>
         </div>
       </template>
 
@@ -936,7 +987,9 @@ watchEffect(() => {
 
 @media (max-width: $bp-sm - 1) {
   .leads-page {
-    padding: var(--page-padding);
+    padding: $space-2 var(--page-padding) var(--page-padding);
+    background: hsl(var(--background));
+    gap: $space-3;
   }
 }
 
@@ -947,37 +1000,4 @@ watchEffect(() => {
   cursor: pointer;
 }
 
-.lead-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.lead-mobile-card-title {
-  min-width: 0;
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.lead-mobile-card-contact {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
-
-.lead-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
 </style>

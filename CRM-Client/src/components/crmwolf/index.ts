@@ -45,6 +45,16 @@ export { default as FieldHelpTip } from './FieldHelpTip.vue'
 export { default as StatusBadge } from './StatusBadge.vue'
 export { default as ApprovalStatusBadge } from './ApprovalStatusBadge.vue'
 export { default as DataTableExportDialog } from './DataTableExportDialog.vue'
+export { default as MobileMonogram } from './MobileMonogram.vue'
+export { default as MobileStatusDot } from './MobileStatusDot.vue'
+export type { MobileStatusTone } from './MobileStatusDot.vue'
+export { default as MobileInfiniteSentinel } from './MobileInfiniteSentinel.vue'
+export { default as MobileAttributeCard } from './MobileAttributeCard.vue'
+export type {
+  MobileAttributeTile,
+  MobileAttributeItem,
+  MobileAttributeAudit,
+} from './MobileAttributeCard.vue'
 export type { DataTableExportDialogField } from './DataTableExportDialog.vue'
 
 // Export types

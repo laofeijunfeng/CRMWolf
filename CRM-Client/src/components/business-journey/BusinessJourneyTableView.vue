@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useSlots } from 'vue'
-import { AmountText, DataTable, StatusBadge } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, StatusBadge } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -14,6 +14,7 @@ import { businessJourneyStageTone } from './businessJourneyStagePresentation'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 
+import { useMobileViewport } from '@/composables/useMobileViewport'
 interface Props {
   fields: ListFieldDefinition[]
   data: BusinessJourneyListItem[]
@@ -32,6 +33,8 @@ interface Props {
   filterViewSaveLoading?: boolean
   contentHidden?: boolean
   viewSaveLoading?: boolean
+  mobileInfiniteScroll?: boolean
+  mobileLoadingMore?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -41,6 +44,8 @@ const props = withDefaults(defineProps<Props>(), {
   viewApplyError: null,
   filterViewSaveLoading: false,
   viewSaveLoading: false,
+  mobileInfiniteScroll: false,
+  mobileLoadingMore: false,
 })
 
 const emit = defineEmits<{
@@ -63,6 +68,7 @@ const emit = defineEmits<{
   'update:search': [value: string]
   'search-apply': [value: string]
   'search-clear': []
+  'load-more': []
 }>()
 
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
@@ -85,6 +91,7 @@ const getJourneyProgressPercent = (row: BusinessJourneyListItem): number =>
   row.cumulative_progress_percent
 
 const slots = useSlots()
+const isMobile = useMobileViewport()
 
 const sortControlsEnabled = computed(() => props.displayMode !== 'chart')
 const columnConfigEnabled = computed(() => props.displayMode === 'table')
@@ -146,6 +153,8 @@ function setDisplayMode(value: string): void {
     :view-apply-error="viewApplyError ?? null"
     :content-hidden="contentHidden ?? false"
     @update:page="emit('update:page', $event)"
+    :mobile-infinite-scroll="mobileInfiniteScroll"
+    :mobile-loading-more="mobileLoadingMore"
     @update:page-size="emit('update:page-size', $event)"
     @retry="emit('retry')"
     @row-click="handleRowClick"
@@ -163,11 +172,12 @@ function setDisplayMode(value: string): void {
     @update:search="emit('update:search', $event)"
     @search-apply="emit('search-apply', $event)"
     @search-clear="emit('search-clear')"
+    @load-more="emit('load-more')"
   >
     <template #tableTools>
       <slot name="tableTools" />
-      <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="setDisplayMode">
-        <TabsList aria-label="展示模式" class="h-8 p-0.5">
+      <Tabs v-if="!isMobile" :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="setDisplayMode">
+        <TabsList aria-label="业务旅程展示" class="h-8 p-0.5">
           <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
           <TabsTrigger value="board" class="h-control-xs px-space-3 py-0">看板</TabsTrigger>
           <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
@@ -178,43 +188,57 @@ function setDisplayMode(value: string): void {
       <slot name="replacement" />
     </template>
     <template #mobile-card="{ row }">
-      <div class="business-journey-mobile-card-header">
-        <div class="business-journey-mobile-card-title">
-          {{ row.name }}
+      <div class="business-journey-mobile-card">
+        <div class="business-journey-mobile-card__header">
+          <MobileMonogram :name="row.customer_name || row.name" />
+          <div class="business-journey-mobile-card__heading">
+            <div class="business-journey-mobile-card__title">
+              {{ row.name }}
+            </div>
+            <div class="business-journey-mobile-card__subline">
+              {{ row.customer_name || '-' }}
+            </div>
+          </div>
+          <MobileStatusDot
+            data-testid="business-journey-mobile-stage-badge"
+            :label="getStageLabel(row.current_board_stage, row.current_board_stage_label)"
+            :tone="businessJourneyStageTone(row.current_board_stage)"
+          />
         </div>
-        <Badge
-          variant="status"
-          data-testid="business-journey-mobile-stage-badge"
-          :data-tone="businessJourneyStageTone(row.current_board_stage)"
-        >
-          {{ getStageLabel(row.current_board_stage, row.current_board_stage_label) }}
-        </Badge>
-      </div>
-      <div class="business-journey-mobile-card-customer">
-        {{ row.customer_name || '-' }}
-      </div>
-      <div
-        class="business-journey-mobile-card-progress flex min-w-0 items-center gap-2"
-        data-testid="business-journey-progress"
-        role="group"
-        :aria-label="getJourneyProgressLabel(row)"
-      >
-        <Progress
-          :model-value="getJourneyProgressPercent(row)"
-          class="h-1.5 min-w-0 flex-1 bg-secondary"
-          :aria-label="getJourneyProgressLabel(row)"
-        />
-        <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
-          {{ getJourneyProgressPercent(row) }}%
-        </span>
-      </div>
-      <div class="business-journey-mobile-card-meta">
-        <span class="business-journey-mobile-card-meta-item">
-          当前阶段：{{ getStageLabel(row.current_board_stage, row.current_board_stage_label) }}
-        </span>
-        <span class="business-journey-mobile-card-meta-item">
-          主商机：{{ row.primary_opportunity_name || '-' }}
-        </span>
+
+        <div class="business-journey-mobile-card__kpi">
+          <AmountText
+            v-if="row.amount !== null && row.amount !== undefined"
+            :value="row.amount"
+            size="lg"
+            tone="primary"
+          />
+          <div
+            class="business-journey-mobile-card__progress"
+            data-testid="business-journey-progress"
+            role="group"
+            :aria-label="getJourneyProgressLabel(row)"
+          >
+            <Progress
+              :model-value="getJourneyProgressPercent(row)"
+              class="h-1.5 min-w-0 flex-1 bg-secondary"
+              :aria-label="getJourneyProgressLabel(row)"
+            />
+            <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
+              {{ getJourneyProgressPercent(row) }}%
+            </span>
+          </div>
+        </div>
+
+        <div class="business-journey-mobile-card__footer">
+          <div class="business-journey-mobile-card__meta">
+            <span>主商机：{{ row.primary_opportunity_name || '-' }}</span>
+            <span v-if="row.owner?.name">负责人：{{ row.owner.name }}</span>
+            <span v-if="row.expected_closing_date || row.last_event_at" class="tabular-nums">
+              {{ formatDate(row.expected_closing_date || row.last_event_at) }}
+            </span>
+          </div>
+        </div>
       </div>
     </template>
     <template #cell-name="{ row }">
@@ -286,45 +310,71 @@ function setDisplayMode(value: string): void {
   font-weight: 600;
   cursor: pointer;
 }
-.business-journey-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
+@media (max-width: $bp-sm - 1) {
+  .business-journey-mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: $space-2;
+  }
 
-.business-journey-mobile-card-title {
-  min-width: 0;
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
+  .business-journey-mobile-card__header {
+    display: flex;
+    align-items: flex-start;
+    gap: $space-3;
+  }
 
-.business-journey-mobile-card-customer {
-  margin-top: $space-1;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
-}
+  .business-journey-mobile-card__heading {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
 
-.business-journey-mobile-card-progress {
-  margin-top: $space-2;
-}
+  .business-journey-mobile-card__title {
+    font-size: var(--font-size-body-strong);
+    font-weight: 600;
+    line-height: 1.4;
+    color: hsl(var(--foreground));
+    overflow-wrap: anywhere;
+  }
 
-.business-journey-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
+  .business-journey-mobile-card__subline {
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+    overflow-wrap: anywhere;
+  }
 
-.business-journey-mobile-card-meta-item {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
+  .business-journey-mobile-card__kpi {
+    display: flex;
+    align-items: center;
+    gap: $space-3;
+  }
+
+  .business-journey-mobile-card__progress {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: $space-2;
+  }
+
+  .business-journey-mobile-card__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $space-2;
+    padding-top: $space-1;
+    border-top: 1px solid hsl(var(--border) / 0.5);
+  }
+
+  .business-journey-mobile-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-1 $space-2;
+    min-width: 0;
+    font-size: var(--font-size-caption);
+    color: hsl(var(--muted-foreground));
+  }
 }
 </style>

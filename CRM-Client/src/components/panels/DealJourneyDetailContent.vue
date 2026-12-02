@@ -6,7 +6,7 @@
  * 顶栏展示旅程阶段与采购类型；正文复用商机履约面板。页脚无编辑 / 赢单 / 输单；这些动作在商机 ListCard 行内 icon 上。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { Pencil, Trophy, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, Building2, Calendar, CalendarCheck, CalendarClock, KeyRound, Layers, Pencil, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
@@ -14,6 +14,7 @@ import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { AmountText, HoverInfo } from '@/components/crmwolf'
+import { MobileDetailBar } from '@/components/ui/detail-sheet'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -47,6 +48,12 @@ import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
+import MobileAttributeCard, {
+  type MobileAttributeAudit,
+  type MobileAttributeItem,
+  type MobileAttributeTile,
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { Opportunity } from '@/api/opportunity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
 import approvalGenericApi from '@/api/approvalGeneric'
@@ -1023,6 +1030,80 @@ watch(approvalPhase, phase => {
     syncStageStateFromOpportunity(opportunity.value)
   }
 })
+
+const isMobile = useMobileViewport()
+
+const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
+  if (!opportunity.value) return []
+  return [
+    { key: 'approval_phase', label: '审批状态', icon: ShieldCheck, emphasis: true, empty: false },
+    { key: 'unit_price', label: '标准单价', icon: Wallet, emphasis: true, numeric: true, empty: opportunity.value.unit_price == null },
+    { key: 'expected_closing_date', label: '预计成交日期', value: formatDate(opportunity.value.expected_closing_date), icon: Calendar, numeric: true },
+    { key: 'owner', label: '负责人', value: opportunity.value.owner_info?.name || '待分配', icon: User },
+  ]
+})
+
+const dealJourneyMobileItems = computed<MobileAttributeItem[]>(() => {
+  if (!opportunity.value) return []
+  const items: MobileAttributeItem[] = [
+    { key: 'customer', label: '客户名称', value: displayCustomerName.value, icon: Building2 },
+    { key: 'product', label: '产品', value: formatOpportunityProductSummary(opportunity.value), icon: Box },
+    {
+      key: 'modules',
+      label: '产品模块',
+      value: opportunity.value.product_modules?.length
+        ? opportunity.value.product_modules.map(module => module.name).join('、')
+        : null,
+      icon: Layers,
+      wide: true,
+    },
+    {
+      key: 'user_count',
+      label: '采购用户数',
+      value: opportunity.value.user_count ? `${opportunity.value.user_count} 人` : null,
+      icon: Users,
+      numeric: true,
+    },
+    {
+      key: 'procurement',
+      label: '采购方式',
+      value: opportunity.value.current_stage_snapshot?.procurement_method?.name,
+      icon: ShoppingBag,
+    },
+    { key: 'license_type', label: '授权模式', value: getLicenseTypeText(opportunity.value.license_type), icon: KeyRound },
+    {
+      key: 'subscription_years',
+      label: '订阅年限',
+      value: opportunity.value.subscription_years ? `${opportunity.value.subscription_years} 年` : null,
+      icon: CalendarClock,
+      numeric: true,
+    },
+    {
+      key: 'actual_closing_date',
+      label: '实际成交日期',
+      value: formatDate(opportunity.value.actual_closing_date),
+      icon: CalendarCheck,
+      numeric: true,
+    },
+  ]
+  if (opportunity.value.status === 2) {
+    items.push({
+      key: 'loss_reason',
+      label: '输单原因',
+      value: opportunity.value.loss_reason,
+      icon: AlertCircle,
+      wide: true,
+    })
+  }
+  return items
+})
+
+const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
+  if (!opportunity.value) return null
+  return {
+    createdAt: formatDateTime(opportunity.value.created_time),
+  }
+})
 </script>
 
 <template>
@@ -1032,6 +1113,11 @@ watch(approvalPhase, phase => {
     data-testid="deal-journey-detail"
     :data-journey-id="journeyId"
   >
+    <MobileDetailBar
+      v-if="!embedded"
+      title="业务旅程"
+      @back="emit('close')"
+    />
     <div
       class="deal-journey-detail-header p-6 pb-4 border-b border-border"
       data-testid="deal-journey-header"
@@ -1071,7 +1157,7 @@ watch(approvalPhase, phase => {
             <StatusBadge v-if="displayPurchaseType" type="procurementType" :status="displayPurchaseType" />
           </div>
         </div>
-        <div v-if="journeyDetail" class="text-right">
+        <div v-if="journeyDetail" class="deal-journey-detail-header-metric text-right">
           <div class="text-xs text-muted-foreground">预计金额</div>
           <AmountText :value="displayJourneyAmount" size="lg" tone="primary" />
         </div>
@@ -1079,7 +1165,7 @@ watch(approvalPhase, phase => {
     </div>
 
     <ScrollArea class="flex-1">
-      <div class="p-6 space-y-6">
+      <div class="deal-journey-detail-body p-6 sm:space-y-6">
         <div
           v-if="loading"
           role="status"
@@ -1106,7 +1192,64 @@ watch(approvalPhase, phase => {
         </div>
 
         <template v-else-if="journeyDetail">
-          <Card class="info-card">
+          <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
+          <section class="deal-journey-mobile-hero mobile-detail-hero" aria-label="业务旅程摘要">
+            <div class="mobile-detail-hero__head">
+              <div class="mobile-detail-hero__avatar">
+                {{ displayJourneyName.charAt(0) || '旅' }}
+              </div>
+              <div class="mobile-detail-hero__heading">
+                <h2 class="mobile-detail-hero__title">
+                  {{ displayJourneyName }}
+                </h2>
+                <div class="mobile-detail-hero__meta">
+                  <StatusBadge v-if="journeyDetail?.current_board_stage" type="businessJourney" :status="journeyDetail.current_board_stage" />
+                  <StatusBadge v-if="displayPurchaseType" type="procurementType" :status="displayPurchaseType" />
+                </div>
+              </div>
+            </div>
+            <div class="mobile-detail-hero__kpis mobile-detail-hero__kpis--two">
+              <div class="mobile-detail-hero__kpi">
+                <span class="mobile-detail-hero__kpi-label">预计金额</span>
+                <span class="mobile-detail-hero__kpi-value">
+                  <AmountText :value="displayJourneyAmount" size="sm" tone="primary" class="tabular-nums" />
+                </span>
+              </div>
+              <div class="mobile-detail-hero__kpi">
+                <span class="mobile-detail-hero__kpi-label">商机进度</span>
+                <span class="mobile-detail-hero__kpi-value tabular-nums">
+                  {{ isApprovalApproved ? stageProgressText : (displayCustomerName || '-') }}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <MobileAttributeCard
+            v-if="isMobile && hasPrimaryOpportunity && opportunity"
+            title="基本信息"
+            :tiles="dealJourneyMobileTiles"
+            :items="dealJourneyMobileItems"
+            :audit="dealJourneyMobileAudit"
+          >
+            <template #tile-approval_phase>
+              <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
+            </template>
+            <template #tile-unit_price>
+              <AmountText :value="opportunity.unit_price" tone="primary" />
+            </template>
+            <template #item-procurement>
+              <Badge
+                v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
+                variant="status"
+                class="status-badge"
+                data-tone="info"
+              >
+                {{ opportunity.current_stage_snapshot.procurement_method.name }}
+              </Badge>
+              <template v-else>未填写</template>
+            </template>
+          </MobileAttributeCard>
+          <Card v-else class="info-card">
             <CardContent class="p-0">
               <div class="p-4 border-b border-border">
                 <h3 class="text-sm font-semibold text-foreground">基本信息</h3>
@@ -1718,10 +1861,50 @@ watch(approvalPhase, phase => {
   white-space: nowrap;
 }
 
+.deal-journey-mobile-hero {
+  display: none;
+}
+
 @media (max-width: $bp-sm - 1) {
+  .deal-journey-detail-content {
+    background: hsl(var(--background));
+    overflow-x: hidden;
+  }
+
   .deal-journey-detail-header {
-    padding-left: $space-3;
-    padding-right: $space-3;
+    display: none;
+  }
+
+  .deal-journey-detail-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mobile-section-gap);
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    overflow-x: hidden;
+  }
+
+  .deal-journey-mobile-hero {
+    display: flex;
+  }
+
+  .info-card,
+  .approval-accordion,
+  .stage-accordion,
+  :deep(.list-card) {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .info-card :deep(.border-b) {
+    border-bottom: none;
+  }
+
+  .opportunity-action-button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 }
 

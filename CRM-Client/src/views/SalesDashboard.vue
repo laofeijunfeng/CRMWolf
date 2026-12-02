@@ -276,7 +276,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
+  <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
     <div class="mb-space-3 flex min-h-control items-center justify-start gap-space-2" aria-label="销售漏斗工具栏">
       <ListFilterPopover
         :model-value="activeFilters"
@@ -329,7 +329,7 @@ onMounted(() => {
             重试
           </TableToolbarButton>
         </div>
-        <div class="grid grid-cols-1 gap-space-3 sm:grid-cols-2 md:grid-cols-3 md:gap-space-4">
+        <div class="dashboard-kpi-grid grid grid-cols-1 gap-space-3 sm:grid-cols-2 md:grid-cols-3 md:gap-space-4">
           <template v-if="metrics.length > 0">
             <MetricCard
               v-for="metric in metrics"
@@ -444,7 +444,17 @@ onMounted(() => {
   height: var(--control-h-md);
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
+  .sales-dashboard-page {
+    padding: $space-3;
+    padding-bottom: $space-2;
+  }
+
+  .dashboard-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: $space-3;
+  }
+
   .trend-range-select {
     width: 100%;
   }

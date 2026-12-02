@@ -19,7 +19,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
-import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -48,6 +48,7 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -57,9 +58,11 @@ usePageTitle()
 
 const permissionStore = usePermissionStore()
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
 
 // ==================== State ====================
 const loading = ref(false)
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<InvoiceApplicationResponse[]>([])
@@ -209,10 +212,19 @@ const fetchCustomers = async (): Promise<void> => {
   }
 }
 
-const fetchInvoiceApplications = async (): Promise<boolean> => {
+const fetchInvoiceApplications = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
+  if (!append && isMobile.value) {
+    pagination.current = 1
+  }
   const requestId = ++listRequestId.value
-  loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadError.value = null
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const tabStatus = activeTab.value === 'pending'
       ? 'PENDING_REVIEW'
@@ -234,16 +246,32 @@ const fetchInvoiceApplications = async (): Promise<boolean> => {
 
     const response = await invoiceApi.getInvoiceApplications(params)
     if (requestId !== listRequestId.value) return false
-    tableData.value = response.items ?? []
+    const items = response.items ?? []
+    if (append) {
+      const existingIds = new Set(tableData.value.map((item) => item.id))
+      const nextItems = items.filter((item) => !existingIds.has(item.id))
+      tableData.value = [...tableData.value, ...nextItems]
+    } else {
+      tableData.value = items
+    }
     pagination.total = response.total ?? 0
     return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
-    loadError.value = toFeedbackError(error, '发票申请列表')
+    if (append) {
+      pagination.current = Math.max(1, pagination.current - 1)
+      handleApiError(error, '加载更多发票申请')
+    } else {
+      loadError.value = toFeedbackError(error, '发票申请列表')
+    }
     return false
   } finally {
     if (requestId === listRequestId.value) {
-      loading.value = false
+      if (append) {
+        loadingMore.value = false
+      } else {
+        loading.value = false
+      }
     }
   }
 }
@@ -361,6 +389,13 @@ const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
   fetchInvoiceApplications()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value) return
+  if (tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchInvoiceApplications({ append: true })
 }
 
 const handleCreate = (): void => {
@@ -706,6 +741,8 @@ watchEffect(() => {
       mobile-subtitle-key="customer_name"
       mobile-status-key="status"
       :mobile-meta-keys="['contract_name', 'applicant_name', 'created_time']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="invoices.list"
@@ -736,26 +773,30 @@ watchEffect(() => {
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
+      @load-more="handleLoadMore"
     >
       <template #mobile-card="{ row }">
-        <div class="invoice-mobile-card-header">
-          <div class="invoice-mobile-card-number">
-            {{ row.application_number }}
+        <div class="crm-mobile-card__header">
+          <MobileMonogram :name="row.customer_name || row.invoice_title_text || row.application_number" />
+          <div class="crm-mobile-card__heading">
+            <div class="crm-mobile-card__title">
+              {{ row.customer_name || row.invoice_title_text || row.application_number }}
+            </div>
+            <div class="crm-mobile-card__subline">
+              {{ row.contract_name || row.invoice_title_text || '-' }}
+            </div>
           </div>
-          <StatusBadge :status="row.status" type="invoiceApplication" />
+          <MobileStatusDot
+            :label="getStatusPresentation('invoiceApplication', row.status).label"
+            :tone="getStatusPresentation('invoiceApplication', row.status).tone"
+          />
         </div>
-        <div class="invoice-mobile-card-customer">
-          {{ row.customer_name || '-' }}
+        <div class="crm-mobile-card__kpi crm-mobile-card__kpi--between">
+          <AmountText class="crm-mobile-card__amount" :value="row.invoice_amount" size="lg" tone="warning" />
+          <span class="crm-mobile-card__number">{{ row.application_number }}</span>
         </div>
-        <div class="invoice-mobile-card-contract">
-          {{ row.contract_name || '-' }}
-        </div>
-        <AmountText class="invoice-mobile-card-amount" :value="row.invoice_amount" size="lg" tone="warning" />
-        <div class="invoice-mobile-card-meta">
-          <Badge variant="status" :data-tone="getInvoiceTypeTone(row.invoice_type)" data-status-domain="invoiceType" :data-status-value="row.invoice_type">
-            {{ getInvoiceTypeText(row.invoice_type) }}
-          </Badge>
-          <StatusBadge type="invoiceEffectiveStatus" :status="row.invoice_effective_status ?? 'ACTIVE'" />
+        <div class="crm-mobile-card__footer crm-mobile-card__footer--wrap">
+          <span>{{ getInvoiceTypeText(row.invoice_type) }}</span>
           <span>申请人：{{ row.applicant_name || '-' }}</span>
           <span>{{ formatDateTime(row.created_time) }}</span>
         </div>
@@ -864,7 +905,9 @@ watchEffect(() => {
 
 @media (max-width: $bp-sm - 1) {
   .invoices-page {
-    padding: var(--page-padding);
+    padding: $space-2 var(--page-padding) var(--page-padding);
+    background: hsl(var(--background));
+    gap: $space-3;
   }
 }
 
@@ -882,49 +925,5 @@ watchEffect(() => {
   gap: $space-2;
 }
 
-
-.invoice-mobile-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.invoice-mobile-card-number {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-body-strong);
-  font-weight: 600;
-  color: hsl(var(--brand));
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.invoice-mobile-card-customer {
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--foreground));
-  overflow-wrap: anywhere;
-}
-
-.invoice-mobile-card-contract {
-  margin-top: $space-1;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
-}
-
-.invoice-mobile-card-amount {
-  margin-top: $space-2;
-}
-
-.invoice-mobile-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $space-1 $space-3;
-  margin-top: $space-2;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
 
 </style>

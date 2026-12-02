@@ -302,6 +302,10 @@ const formatDate = (value: string | null): string => {
   flex-direction: column;
   gap: $space-6;
 
+  @media (max-width: $bp-sm - 1) {
+    gap: var(--mobile-section-gap);
+  }
+
   :deep(.list-card) {
     height: auto;
   }

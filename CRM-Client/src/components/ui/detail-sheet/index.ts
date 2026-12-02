@@ -7,6 +7,7 @@
  */
 export { default as DetailSheetContent } from './DetailSheetContent.vue'
 export { default as DetailSheetSurface } from './DetailSheetSurface.vue'
+export { default as MobileDetailBar } from './MobileDetailBar.vue'
 export {
   Sheet as DetailSheet,
   SheetDescription as DetailSheetDescription,

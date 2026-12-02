@@ -102,6 +102,7 @@ export const useHeaderStore = defineStore('header', () => {
   const leftAction = ref<HeaderLeftAction | null>(null)
   const tabs = ref<TabItem[] | null>(null)
   const activeTab = ref<string>('')
+  const mobileBottomNavHidden = ref(false)
 
   const hasActions = computed(() => actions.value.length > 0)
   const hasLeftAction = computed(() => leftAction.value !== null)
@@ -123,6 +124,7 @@ export const useHeaderStore = defineStore('header', () => {
     leftAction.value = null
     tabs.value = null
     activeTab.value = ''
+    mobileBottomNavHidden.value = false
   }
 
   function setBack(show: boolean, route?: string): void {
@@ -209,6 +211,10 @@ export const useHeaderStore = defineStore('header', () => {
     activeTab.value = tabKey
   }
 
+  function setMobileBottomNavHidden(hidden: boolean): void {
+    mobileBottomNavHidden.value = hidden
+  }
+
   return {
     showBack,
     backRoute,
@@ -216,6 +222,7 @@ export const useHeaderStore = defineStore('header', () => {
     leftAction,
     tabs,
     activeTab,
+    mobileBottomNavHidden,
     hasActions,
     hasLeftAction,
     hasTabs,
@@ -227,6 +234,7 @@ export const useHeaderStore = defineStore('header', () => {
     removeAction,
     setLeftAction,
     setTabs,
-    setActiveTab
+    setActiveTab,
+    setMobileBottomNavHidden
   }
 })

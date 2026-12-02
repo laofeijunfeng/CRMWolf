@@ -16,15 +16,21 @@ import { computed, ref, watch } from 'vue'
 import {
   AlertCircle,
   Calendar,
+  CheckCircle2,
   Eye,
   FileText,
+  Hash,
+  Layers,
   Pencil,
   RefreshCw,
+  ShieldCheck,
   User,
+  UserPlus,
+  Users,
   Wallet,
   X
 } from 'lucide-vue-next'
-import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
+import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
 import {
   Card,
   CardContent,
@@ -48,6 +54,11 @@ import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { AmountText, DataViewStatePanel, FilePreviewDialog } from '@/components/crmwolf'
+import MobileAttributeCard, {
+  type MobileAttributeAudit,
+  type MobileAttributeItem,
+} from '@/components/crmwolf/MobileAttributeCard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getFilePreviewKind } from '@/components/crmwolf/filePreview'
 import type { FileAttachmentItem } from '@/types/fileAttachment'
 import paymentApi, {
@@ -114,6 +125,7 @@ const emit = defineEmits<{
 
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
+const isMobile = useMobileViewport()
 
 // Keep the parent-provided record visible while the authoritative detail request runs.
 // This avoids adding a confirmation page or a manual refresh step to the normal path.
@@ -252,6 +264,130 @@ function formatCreator(record: PaymentRecordDetailInfo | null | undefined): stri
   return creatorName === undefined || creatorName === '' ? '未知登记人' : creatorName
 }
 
+const basicInfoMobileItems = computed<MobileAttributeItem[]>(() => {
+  const record = detailRecord.value
+  const items: MobileAttributeItem[] = []
+  const stageName = record?.stage_name ?? props.stageName
+  if (stageName) {
+    items.push({
+      key: 'stage_name',
+      label: '回款阶段',
+      value: stageName,
+      icon: Layers,
+    })
+  }
+  items.push(
+    {
+      key: 'payment_date',
+      label: '回款日期',
+      value: formatDate(record?.payment_date),
+      icon: Calendar,
+      mono: true,
+    },
+    {
+      key: 'actual_payer_name',
+      label: '实际付款方',
+      value: record?.actual_payer_name,
+      icon: User,
+    },
+  )
+  return items
+})
+
+const basicInfoMobileAudit = computed<MobileAttributeAudit | null>(() => {
+  const record = detailRecord.value
+  if (!record) return null
+  return {
+    createdLabel: '登记',
+    creator: formatCreator(record),
+    createdAt: formatDateTime(record.created_time),
+    updatedLabel: '更新',
+    updatedAt: formatDateTime(record.updated_time),
+  }
+})
+
+const compositionMobileItems = computed<MobileAttributeItem[]>(() => {
+  const comp = detailRecord.value?.composition
+  if (!comp) return []
+  return [
+    {
+      key: 'renewal_headcount',
+      label: '续购人数',
+      value: comp.renewal.headcount,
+      icon: Users,
+      numeric: true,
+    },
+    {
+      key: 'renewal_amount',
+      label: '续购金额',
+      icon: Wallet,
+      numeric: true,
+      empty: comp.renewal.amount === null || comp.renewal.amount === undefined,
+    },
+    {
+      key: 'expansion_headcount',
+      label: '增购人数',
+      value: comp.expansion.headcount,
+      icon: UserPlus,
+      numeric: true,
+    },
+    {
+      key: 'expansion_amount',
+      label: '增购金额',
+      icon: Wallet,
+      numeric: true,
+      empty: comp.expansion.amount === null || comp.expansion.amount === undefined,
+    },
+  ]
+})
+
+const paymentPlanMobileItems = computed<MobileAttributeItem[]>(() => {
+  const plan = detailRecord.value?.payment_plan
+  if (!plan) return []
+  return [
+    {
+      key: 'plan_number',
+      label: '计划编号',
+      value: plan.plan_number,
+      icon: Hash,
+      mono: true,
+    },
+    {
+      key: 'planned_amount',
+      label: '计划金额',
+      icon: Wallet,
+      numeric: true,
+      empty: plan.planned_amount === null || plan.planned_amount === undefined,
+    },
+    {
+      key: 'paid_amount',
+      label: '已回款',
+      icon: CheckCircle2,
+      numeric: true,
+      empty: plan.paid_amount === null || plan.paid_amount === undefined,
+    },
+    {
+      key: 'remaining_amount',
+      label: '剩余金额',
+      icon: Wallet,
+      numeric: true,
+      empty: plan.remaining_amount === null || plan.remaining_amount === undefined,
+    },
+    {
+      key: 'due_date',
+      label: '计划到期日',
+      value: formatDate(plan.due_date),
+      icon: Calendar,
+      mono: true,
+    },
+    {
+      key: 'status',
+      label: '计划状态',
+      value: plan.status,
+      icon: ShieldCheck,
+    },
+  ]
+})
 
 function closeSheet(): void {
   emit('update:visible', false)
@@ -367,6 +503,11 @@ watch(
 <template>
 
   <div class="detail-embedded-content">
+      <MobileDetailBar
+        v-if="!readonly && !embedded"
+        title="回款记录详情"
+        @back="emit('close')"
+      />
 
       <DetailSheetHeader class="record-sheet-header">
         <div class="record-header-summary">
@@ -465,7 +606,90 @@ watch(
               </CardContent>
             </Card>
 
-            <Card class="info-card">
+            <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
+            <section class="payment-record-mobile-hero mobile-detail-hero" aria-label="回款记录摘要">
+              <div class="mobile-detail-hero__head">
+                <div class="mobile-detail-hero__avatar">
+                  {{ (detailRecord?.record_number ?? '款').charAt(0) }}
+                </div>
+                <div class="mobile-detail-hero__heading">
+                  <h2 class="mobile-detail-hero__title">
+                    {{ detailRecord?.record_number ?? '回款记录详情' }}
+                  </h2>
+                  <div class="mobile-detail-hero__meta">
+                    <StatusBadge
+                      type="paymentConfirmation"
+                      :status="detailRecord?.confirmation_status ?? 'PENDING'"
+                    />
+                    <ApprovalStatusBadge
+                      v-if="!isDraftApprovalPhase && approvalStatus"
+                      :status="approvalStatus ?? ''"
+                      size="small"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div class="mobile-detail-hero__kpis mobile-detail-hero__kpis--two">
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">回款金额</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    <AmountText :value="detailRecord?.actual_amount ?? 0" size="sm" />
+                  </span>
+                </div>
+                <div class="mobile-detail-hero__kpi">
+                  <span class="mobile-detail-hero__kpi-label">回款阶段</span>
+                  <span class="mobile-detail-hero__kpi-value">
+                    {{ detailRecord?.stage_name ?? props.stageName ?? '-' }}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <MobileAttributeCard
+              v-if="isMobile"
+              title="基本信息"
+              :items="basicInfoMobileItems"
+              :audit="basicInfoMobileAudit"
+            >
+              <template v-if="hasProofAttachment" #after>
+                <div class="voucher-section voucher-section--mobile">
+                  <span class="attribute-label">
+                    <FileText aria-hidden="true" class="attribute-icon" />
+                    凭证附件
+                  </span>
+
+                  <div v-if="isImageAttachment" class="voucher-preview">
+                    <button
+                      type="button"
+                      class="voucher-thumb"
+                      aria-label="放大预览凭证附件"
+                      @click="openProofPreview"
+                    >
+                      <img
+                        :src="proofAttachmentUrl"
+                        alt="凭证附件预览"
+                        loading="lazy"
+                        class="voucher-image"
+                      />
+                    </button>
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    class="voucher-link"
+                    aria-label="预览凭证附件"
+                    @click="openProofPreview"
+                  >
+                    <Eye aria-hidden="true" />
+                    预览凭证
+                  </Button>
+                  <p v-if="!isImageAttachment" class="voucher-hint">支持在线预览图片、PDF 和 DOCX，其他格式可在新标签页打开</p>
+                </div>
+              </template>
+            </MobileAttributeCard>
+            <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">基本信息</CardTitle>
                 <CardDescription>回款阶段、日期、凭证与登记人信息。</CardDescription>
@@ -550,7 +774,20 @@ watch(
               </CardContent>
             </Card>
 
-            <Card v-if="detailRecord?.composition" class="info-card">
+            <template v-if="detailRecord?.composition">
+              <MobileAttributeCard
+                v-if="isMobile"
+                title="构成"
+                :items="compositionMobileItems"
+              >
+                <template #item-renewal_amount>
+                  <AmountText :value="detailRecord.composition.renewal.amount" />
+                </template>
+                <template #item-expansion_amount>
+                  <AmountText :value="detailRecord.composition.expansion.amount" />
+                </template>
+              </MobileAttributeCard>
+              <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">构成</CardTitle>
                 <CardDescription>续购和增购的人数与金额。</CardDescription>
@@ -576,9 +813,26 @@ watch(
                 </div>
               </CardContent>
             </Card>
+            </template>
 
             <!-- Payment Plan Status Card: useful when confirming a timed-out submission. -->
-            <Card v-if="detailRecord?.payment_plan" class="info-card">
+            <template v-if="detailRecord?.payment_plan">
+              <MobileAttributeCard
+                v-if="isMobile"
+                title="所属回款计划"
+                :items="paymentPlanMobileItems"
+              >
+                <template #item-planned_amount>
+                  <AmountText :value="detailRecord.payment_plan.planned_amount" />
+                </template>
+                <template #item-paid_amount>
+                  <AmountText :value="detailRecord.payment_plan.paid_amount" />
+                </template>
+                <template #item-remaining_amount>
+                  <AmountText :value="detailRecord.payment_plan.remaining_amount" />
+                </template>
+              </MobileAttributeCard>
+              <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">所属回款计划</CardTitle>
                 <CardDescription>计划金额与当前累计回款状态。</CardDescription>
@@ -612,6 +866,7 @@ watch(
                 </div>
               </CardContent>
             </Card>
+            </template>
 
             <!-- Notes Card -->
             <Card v-if="detailRecord?.notes" class="notes-card">
@@ -669,7 +924,11 @@ watch(
         </div>
       </ScrollArea>
 
-      <DetailSheetFooter v-if="!readonly" class="record-sheet-footer">
+      <DetailSheetFooter
+        v-if="!readonly"
+        class="record-sheet-footer mobile-detail-sheet-footer"
+        :class="{ 'mobile-detail-sheet-footer--empty': !canEditRecord }"
+      >
         <Button
           v-if="canEditRecord"
           variant="outline"
@@ -679,7 +938,7 @@ watch(
           <Pencil data-icon="inline-start" aria-hidden="true" />
           编辑回款记录
         </Button>
-        <Button v-if="!embedded" variant="outline" type="button" @click="closeSheet">
+        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
           <X data-icon="inline-start" aria-hidden="true" />
           关闭
         </Button>
@@ -820,11 +1079,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-6;
   min-height: $record-sheet-min-height;
-
-  @media (max-width: $bp-sm - 1) {
-    padding: $space-3;
-    gap: $space-4;
-  }
 }
 
 .loading-stack {
@@ -1040,9 +1294,95 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   gap: $space-2;
   flex-wrap: wrap;
 
-  @media (max-width: $bp-sm - 1) {
+}
+
+.payment-record-mobile-hero {
+  display: none;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .detail-embedded-content {
+    background: hsl(var(--background));
+  }
+
+  .record-sheet-header {
+    display: none;
+  }
+
+  .payment-record-mobile-hero {
+    display: flex;
+  }
+
+  .sheet-body {
+    padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
+    gap: var(--mobile-section-gap);
+    min-height: auto;
+    background: hsl(var(--background));
+    max-width: 100%;
+    overflow-x: hidden;
+
+    > * + * {
+      margin-top: 0;
+    }
+  }
+
+  .voucher-section--mobile {
+    margin-top: 0;
+    padding: 4px var(--mobile-card-pad) 14px;
+  }
+
+  .info-card,
+  .notes-card,
+  .rejection-card,
+  .approval-card,
+  .state-card {
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+    overflow: hidden;
+  }
+
+  .rejection-card {
+    background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), hsl(var(--card)));
+  }
+
+  .section-heading {
+    padding: 12px var(--mobile-card-pad) 4px;
+    border-bottom: none;
+  }
+
+  .section-content {
+    padding: 4px var(--mobile-card-pad) 14px;
+  }
+
+  .approval-heading {
+    flex-wrap: wrap;
+  }
+
+  .attribute-value {
+    overflow-wrap: anywhere;
+  }
+
+  .state-card-content-inline {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .record-sheet-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px 16px calc(10px + var(--safe-bottom));
+    background: hsl(var(--card));
+    border-top-color: hsl(var(--border) / 0.6);
+    flex-wrap: nowrap;
+    justify-content: stretch;
+    gap: 10px;
+
     :deep(button) {
-      flex: 1 1 100%;
+      flex: 1 1 0;
+      min-height: var(--touch-target);
     }
   }
 }

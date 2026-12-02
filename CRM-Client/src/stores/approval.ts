@@ -203,6 +203,22 @@ export const useApprovalStore = defineStore('approvalGeneric', () => {
     }
   }
 
+  /** 轻量拉取待审批数量（供移动端底栏与顶栏徽章冷启动刷新） */
+  const fetchPendingCount = async (): Promise<number> => {
+    try {
+      const raw = await approvalGenericApi.listApprovals({
+        tab: 'pending',
+        page: 1,
+        page_size: 1
+      })
+      const parsed = ApprovalListResponseSchema.parse(raw)
+      pendingCount.value = parsed.pending_count
+      return parsed.pending_count
+    } catch {
+      return pendingCount.value
+    }
+  }
+
   /** 清空列表（离开审批中心时调用） */
   const clearList = (): void => {
     approvalList.value = []
@@ -226,6 +242,7 @@ export const useApprovalStore = defineStore('approvalGeneric', () => {
     bulkApprove,
     clearDetail,
     fetchList,
+    fetchPendingCount,
     clearList
   }
 })

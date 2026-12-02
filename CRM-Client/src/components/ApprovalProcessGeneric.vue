@@ -32,6 +32,7 @@ import ApprovalProcessStepper from './ApprovalProcessStepper.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import {
   Empty,
@@ -86,6 +87,10 @@ const props = defineProps({
   allowResubmit: {
     type: Boolean,
     default: true
+  },
+  mobileFooterTarget: {
+    type: Object as PropType<HTMLElement | null>,
+    default: null
   }
 })
 
@@ -98,6 +103,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useApprovalStore()
+const isMobile = useMobileViewport()
 
 // ===== 本地 UI 状态（必须 ref<Type>(...) 显式类型）=====
 const detail = ref<ApprovalDetail | null>(null)
@@ -123,6 +129,12 @@ const isContractChange = computed<boolean>(() => props.entityType === 'CONTRACT_
 const canResubmit = computed<boolean>(() => !isContractChange.value && (isRejected.value || isCancelled.value))
 // 冲突重载后启用提交
 const isLocked = computed<boolean>(() => conflictNotice.value.length > 0)
+const showWithdrawBtn = computed<boolean>(() => props.isSubmitter && isPending.value && !isContractChange.value)
+const showResubmitBtn = computed<boolean>(() => props.isSubmitter && canResubmit.value && props.allowResubmit)
+const showApproveBtns = computed<boolean>(() => props.canApprove && isPending.value)
+const hasAnyAction = computed<boolean>(() => showWithdrawBtn.value || showResubmitBtn.value || showApproveBtns.value)
+const shouldTeleportToMobileFooter = computed<boolean>(() => isMobile.value && props.mobileFooterTarget !== null)
+const actionButtonSize = computed<'default' | 'sm'>(() => (isMobile.value ? 'default' : 'sm'))
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
 
@@ -445,50 +457,55 @@ watch(
         :current-node-name="detail.current_node_name ?? ''"
       />
       <!-- 操作区 -->
-      <div class="approval-process-generic__actions">
-        <Button
-          v-if="isSubmitter && isPending && !isContractChange"
-          variant="outline"
-          size="sm"
-          data-testid="withdraw-btn"
-          :disabled="actionPending || isLocked"
-          :loading="actionPending"
-          @click="openWithdrawDialog"
+      <Teleport :to="mobileFooterTarget || 'body'" :disabled="!shouldTeleportToMobileFooter">
+        <div
+          v-if="hasAnyAction"
+          class="approval-process-generic__actions"
+          :class="{ 'approval-process-generic__actions--teleported': shouldTeleportToMobileFooter }"
         >
-          撤回审批
-        </Button>
-        <Button
-          v-if="isSubmitter && canResubmit && allowResubmit"
-          size="sm"
-          data-testid="resubmit-btn"
-          :disabled="actionPending || isLocked"
-          :loading="actionPending"
-          @click="handleResubmitAction"
-        >
-          {{ isCancelled ? '重新提交审批' : '修改并重新提交' }}
-        </Button>
-        <Button
-          v-if="canApprove && isPending"
-          size="sm"
-          data-testid="approve-btn"
-          :disabled="actionPending || isLocked"
-          :loading="actionPending"
-          @click="handleApprove"
-        >
-          同意
-        </Button>
-        <Button
-          v-if="canApprove && isPending"
-          variant="destructive"
-          size="sm"
-          data-testid="reject-btn"
-          :disabled="actionPending || isLocked"
-          @click="openRejectDialog"
-        >
-          驳回
-        </Button>
-
-      </div>
+          <Button
+            v-if="showWithdrawBtn"
+            variant="outline"
+            :size="actionButtonSize"
+            data-testid="withdraw-btn"
+            :disabled="actionPending || isLocked"
+            :loading="actionPending"
+            @click="openWithdrawDialog"
+          >
+            撤回审批
+          </Button>
+          <Button
+            v-if="showResubmitBtn"
+            :size="actionButtonSize"
+            data-testid="resubmit-btn"
+            :disabled="actionPending || isLocked"
+            :loading="actionPending"
+            @click="handleResubmitAction"
+          >
+            {{ isCancelled ? '重新提交审批' : '修改并重新提交' }}
+          </Button>
+          <Button
+            v-if="showApproveBtns"
+            :size="actionButtonSize"
+            data-testid="approve-btn"
+            :disabled="actionPending || isLocked"
+            :loading="actionPending"
+            @click="handleApprove"
+          >
+            同意
+          </Button>
+          <Button
+            v-if="showApproveBtns"
+            variant="destructive"
+            :size="actionButtonSize"
+            data-testid="reject-btn"
+            :disabled="actionPending || isLocked"
+            @click="openRejectDialog"
+          >
+            驳回
+          </Button>
+        </div>
+      </Teleport>
 
       <!-- 驳回弹窗：reason 必填，C-DSG-7 条2 -->
       <Dialog :open="rejectDialogVisible" @update:open="handleRejectDialogOpenChange">
@@ -610,6 +627,28 @@ watch(
   margin-top: $space-1;
   padding-top: $space-2;
   border-top: 1px solid hsl(var(--border));
+}
+
+@media (max-width: $bp-sm - 1) {
+  .approval-process-generic__actions {
+    justify-content: stretch;
+    gap: 10px;
+    margin-top: $space-2;
+    padding-top: $space-2;
+    border-top-color: hsl(var(--border) / 0.6);
+
+    :deep(button) {
+      flex: 1 1 0;
+      min-height: var(--touch-target);
+    }
+  }
+
+  .approval-process-generic__actions--teleported {
+    width: 100%;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
 }
 
 </style>

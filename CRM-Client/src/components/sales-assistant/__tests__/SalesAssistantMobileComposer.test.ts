@@ -1,0 +1,182 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as AssistantApiModule from '@/api/assistant'
+
+const openConversation = vi.hoisted(() => vi.fn())
+const conversationText = vi.hoisted(() => vi.fn())
+const pendingDrafts = vi.hoisted(() => vi.fn())
+const submitInputStream = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/assistant', async (importOriginal) => ({
+  ...(await importOriginal<typeof AssistantApiModule>()),
+  assistantApi: {
+    openConversation,
+    conversationText,
+    pendingDrafts,
+    getConversation: vi.fn(),
+    resumeConversation: vi.fn(),
+  },
+  submitInputStream,
+}))
+
+import SalesAssistantChat from '../SalesAssistantChat.vue'
+import type { ConversationView } from '@/schemas/assistant-contracts'
+import { useHeaderStore } from '@/stores/header'
+
+const baseView = (overrides: Partial<ConversationView> = {}): ConversationView => ({
+  public_id: 'asc_mobile_1',
+  version: 1,
+  focused_task: null,
+  pending_choice: null,
+  has_pending_request: false,
+  older_cursor: null,
+  messages: [],
+  ...overrides,
+})
+
+const mockMobileMatchMedia = (matches: boolean): void => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)' ? matches : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+let wrapper: VueWrapper | undefined
+const originalMatchMedia = window.matchMedia
+
+const mountChat = async (view: ConversationView = baseView(), mobile = true): Promise<VueWrapper> => {
+  mockMobileMatchMedia(mobile)
+  wrapper?.unmount()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  openConversation.mockResolvedValue(view)
+  const mounted = mount(SalesAssistantChat, {
+    attachTo: document.body,
+    global: { plugins: [pinia] },
+  })
+  wrapper = mounted
+  await flushPromises()
+  return mounted
+}
+
+beforeEach(() => {
+  for (const mock of [openConversation, conversationText, pendingDrafts, submitInputStream]) mock.mockReset()
+  pendingDrafts.mockResolvedValue([])
+  localStorage.clear()
+})
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = undefined
+  localStorage.clear()
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: originalMatchMedia,
+  })
+})
+
+describe('SalesAssistantChat mobile two-state composer', () => {
+  it('toggles collapsed pill and expanded sheet, syncs mobileBottomNavHidden, and preserves draft', async () => {
+    const mounted = await mountChat()
+    const headerStore = useHeaderStore()
+
+    expect(mounted.find('[data-assistant-mobile-pill="idle"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
+    expect(headerStore.mobileBottomNavHidden).toBe(false)
+
+    await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+    await flushPromises()
+    expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(true)
+    expect(headerStore.mobileBottomNavHidden).toBe(true)
+    expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
+
+    const textarea = mounted.get('textarea')
+    await textarea.setValue('和星辰智造确认二期预算')
+    await mounted.get('[data-assistant-mobile-collapse]').trigger('click')
+    await flushPromises()
+
+    expect(headerStore.mobileBottomNavHidden).toBe(false)
+    expect(mounted.find('[data-assistant-mobile-pill="draft"]').exists()).toBe(true)
+    expect(mounted.get('[data-assistant-mobile-expand]').text()).toContain('[草稿]')
+    expect(mounted.get('[data-assistant-mobile-expand]').text()).toContain('和星辰智造确认二期预算')
+    expect((mounted.get('[data-assistant-mobile-send]').element as HTMLButtonElement).disabled).toBe(false)
+
+    await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+    await flushPromises()
+    expect(headerStore.mobileBottomNavHidden).toBe(true)
+    mounted.unmount()
+    wrapper = undefined
+    expect(headerStore.mobileBottomNavHidden).toBe(false)
+  })
+
+  it('auto-expands without forcing focus on direct image upload and shows attachment badge when collapsed', async () => {
+    const mounted = await mountChat()
+    const input = mounted.get('input[type="file"]').element as HTMLInputElement
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'visit.png', { type: 'image/png' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+
+    await mounted.get('input[type="file"]').trigger('change')
+    await flushPromises()
+
+    expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(true)
+    expect(document.activeElement).not.toBe(mounted.get('textarea').element)
+
+    await mounted.get('[data-assistant-mobile-collapse]').trigger('click')
+    await flushPromises()
+
+    expect(mounted.find('[data-assistant-mobile-pill="draft"]').exists()).toBe(true)
+    expect(mounted.get('[data-assistant-mobile-attachment-badge]').text()).toBe('1')
+    expect((mounted.get('[data-assistant-mobile-send]').element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('renders locked pill when waiting on a confirmation card and keeps bottom nav visible', async () => {
+    const lockedView = baseView({
+      pending_choice: {
+        entry_id: 'entry-1',
+        prompt: '请选择要继续的任务',
+      },
+    })
+
+    const mounted = await mountChat(lockedView)
+    expect(mounted.find('[data-assistant-mobile-pill="locked"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-expand]').exists()).toBe(false)
+    expect(useHeaderStore().mobileBottomNavHidden).toBe(false)
+  })
+
+  it('auto-collapses to processing pill and restores bottom nav when sending', async () => {
+    conversationText.mockImplementation(() => new Promise<never>(() => {}))
+    const mounted = await mountChat()
+    const headerStore = useHeaderStore()
+
+    await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+    await flushPromises()
+    expect(headerStore.mobileBottomNavHidden).toBe(true)
+
+    await mounted.get('textarea').setValue('记录今天电话沟通')
+    await mounted.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mounted.find('[data-assistant-mobile-pill="processing"]').exists()).toBe(true)
+    expect(headerStore.mobileBottomNavHidden).toBe(false)
+  })
+
+  it('keeps desktop composer expanded with no voice reserved button at >= 768px', async () => {
+    const mounted = await mountChat(baseView(), false)
+    expect(mounted.find('[data-assistant-mobile-pill]').exists()).toBe(false)
+    expect(mounted.find('.assistant-composer').exists()).toBe(true)
+    expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(false)
+    expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
+  })
+})

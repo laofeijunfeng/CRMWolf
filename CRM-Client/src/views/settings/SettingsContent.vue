@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import MobileDesktopOnlyGuard from '@/components/crmwolf/MobileDesktopOnlyGuard.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+
 interface Props {
   ariaLabel: string
   description?: string
@@ -7,12 +12,19 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   description: '',
 })
+
+const route = useRoute()
+const isMobile = useMobileViewport()
+const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['settingsKey']))
 </script>
 
 <template>
-  <main class="settings-content" :aria-label="ariaLabel">
-    <p v-if="props.description.length > 0" class="settings-content__description">{{ props.description }}</p>
-    <slot />
+  <main class="settings-content" :class="{ 'settings-content--gated': isDesktopOnlyGated }" :aria-label="ariaLabel">
+    <MobileDesktopOnlyGuard v-if="isDesktopOnlyGated" :title="ariaLabel" />
+    <template v-else>
+      <p v-if="props.description.length > 0" class="settings-content__description">{{ props.description }}</p>
+      <slot />
+    </template>
   </main>
 </template>
 
@@ -87,9 +99,16 @@ const props = withDefaults(defineProps<Props>(), {
   padding-top: 0;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .settings-content {
     padding: var(--page-padding);
+    background: transparent;
+  }
+
+  .settings-content--gated {
+    justify-content: center;
+    align-items: center;
+    min-height: calc(100dvh - var(--header-height) - var(--mobile-dock-clearance, 96px));
   }
 
   :deep(.settings-form-grid),
@@ -102,5 +121,4 @@ const props = withDefaults(defineProps<Props>(), {
     align-items: stretch;
   }
 }
-
 </style>

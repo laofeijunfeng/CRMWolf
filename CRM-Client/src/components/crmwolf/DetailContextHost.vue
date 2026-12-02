@@ -43,6 +43,7 @@ const emit = defineEmits<{
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
 
 .detail-context-host {
   display: flex;
@@ -58,5 +59,11 @@ const emit = defineEmits<{
   flex: 1;
   min-height: 0;
   flex-direction: column;
+}
+
+@media (max-width: $bp-sm - 1) {
+  .detail-context-host {
+    background: hsl(var(--background));
+  }
 }
 </style>

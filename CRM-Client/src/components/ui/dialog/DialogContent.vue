@@ -64,6 +64,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
       v-bind="omitUndefined(forwarded)"
       :class="
         cn(
+          'crm-dialog-content',
+          props.size === 'full' ? 'crm-dialog-content--full' : '',
           props.elevated
             ? 'fixed left-1/2 top-1/2 z-[1201] grid w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-background p-6 shadow-3 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]'
             : 'fixed left-1/2 top-1/2 z-[1000] grid w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-background p-6 shadow-3 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]',
@@ -71,8 +73,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
           props.class,
         )"
     >
+      <div class="crm-dialog-mobile-handle" aria-hidden="true" />
       <slot />
-
       <DialogClose
         v-if="!props.hideClose"
         aria-label="关闭"
@@ -84,3 +86,49 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     </DialogContent>
   </DialogPortal>
 </template>
+
+<style>
+.crm-dialog-mobile-handle {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .crm-dialog-content {
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: var(--mobile-sheet-max-h, 90dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-bottom: 0;
+    border-radius: var(--mobile-sheet-radius, 26px) var(--mobile-sheet-radius, 26px) 0 0 !important;
+    background: hsl(var(--card));
+    padding: 12px var(--page-padding) calc(16px + var(--safe-bottom));
+  }
+
+  .crm-dialog-content--full {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0 !important;
+    padding-top: calc(12px + var(--safe-top));
+  }
+
+  .crm-dialog-mobile-handle {
+    display: block;
+    width: var(--mobile-sheet-handle-w, 36px);
+    height: var(--mobile-sheet-handle-h, 4px);
+    margin: 0 auto 4px;
+    border-radius: 9999px;
+    background: hsl(var(--border));
+    flex-shrink: 0;
+  }
+
+  .crm-dialog-content--full .crm-dialog-mobile-handle {
+    display: none;
+  }
+}
+</style>

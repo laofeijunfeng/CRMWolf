@@ -11,7 +11,7 @@
 
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
-| `--background` | `#fcfcfd` | 页面与侧栏表面。 |
+| `--background` | `#fcfcfd`（<768px 为 `#f3f5f8`） | 页面与侧栏表面（移动端为柔和画布底色）。 |
 | `--card` / `--popover` | `#fff` | 卡片、表格与浮层表面。 |
 | `--muted` | `#f1f5f9` | 辅助背景、看板列。 |
 | `--foreground` | `#020817` | 主信息与输入值。 |
@@ -44,14 +44,12 @@
 
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
-| `--radius-sm` | `6px` | 紧凑标签、小型元素。 |
-| `--radius-md` | `8px` | 按钮、输入与常规控件。 |
-| `--radius-lg`（`--radius`） | `10px` | 卡片、表格、面板等内容表面。 |
-| `--radius-xl` | `14px` | 弹窗、抽屉与浮层。 |
-| `rounded-full` | `9999px` | 头像与胶囊形元素。 |
+| `--radius-sm/md/lg/xl` | `6` / `8` / `10` / `14px` | 紧凑标签 / 控件 / 卡片表面（`--radius`） / 弹窗浮层；`rounded-full` 为 `9999px`。 |
+| `--mobile-card/hero/dock/sheet/alert-radius` | `20` / `22` / `26` / `26` / `24px` | 仅 <768px：无框卡片 / Hero 汇总卡 / 悬浮底栏 / 底部抽屉顶圆角 / 居中警示弹窗。 |
 | `--shadow-1` | `0 1px 2px rgb(0 0 0 / .05)` | 轻微抬起。 |
 | `--shadow-2` | `0 4px 12px -2px rgb(0 0 0 / .08), 0 2px 4px rgb(0 0 0 / .04)` | 菜单、下拉、Tooltip。 |
 | `--shadow-3` | `0 9px 48px rgb(0 0 0 / .08), 0 6px 24px rgb(0 0 0 / .1), 0 1px 1px rgb(0 0 0 / .04)` | 模态浮层。 |
+| `--mobile-card-shadow` / `--mobile-dock-shadow` | `0 1px 2px rgb(15 23 42 / .03), 0 6px 18px rgb(15 23 42 / .045)` / `0 10px 30px -6px rgb(15 23 42 / .12), 0 2px 6px rgb(15 23 42 / .05)` | 仅 <768px：无框白卡漫射阴影 / 磨砂浮岛阴影；`--mobile-dock-bg` 为 `rgb(255 255 255 / .94)`，`--mobile-dock-border` 为 `rgb(255 255 255 / .85)`，`--mobile-hero-gradient` 为顶部 10% 品牌色浅晕。 |
 
 ## 控件与版式
 
@@ -60,7 +58,7 @@
 | `--control-h-xs/sm/md/lg` | `24` / `28` / `32` / `36px` | 控件高度；桌面默认 md。 |
 | `--control-px-xs/sm/md/lg` | `8` / `10` / `12` / `14px` | 控件水平内边距。 |
 | `--control-gap-sm/md` | `4` / `6px` | 图标与文字间距（xs·sm / md·lg）。 |
-| `--icon-xs/sm/lg` | `14` / `16` / `18px` | 图标尺寸。 |
+| `--icon-xs/sm/lg`；`--mobile-avatar/action-icon/dot-size` | `14` / `16` / `18px`；`44` / `36` / `8px` | 图标尺寸；仅 <768px 软渐变 Monogram / 一键致电按钮 / 单焦点状态圆点。 |
 | `--touch-target` | `44px` | 移动端可点下限，含输入控件。 |
 | `--menu-min-width` | `160px` | Menu 浮层最小宽度（右键菜单、下拉菜单）。 |
 | `--dialog-w-sm/md/lg/xl/full` | `440` / `560` / `720` / `960px` / `90vw` | Dialog 宽度档位（`DialogContent size`，默认 md）；AlertDialog 固定 sm；窄视口统一 `calc(100vw - 2rem)`。 |
@@ -92,8 +90,11 @@
 | `--page-padding` | `24px`（<768px 为 `16px`） | 页面内边距，含列表页顶部。 |
 | `--assistant-column` | `960px`（<768px 为 `100%`） | 助手页阅读列；对话内容与输入区同轴，卡片占满阅读列。 |
 | `--sidebar-width` | `220px` | 桌面侧栏宽度。 |
-| `--topbar-height` / `--context-tabs-height` | `56px` / `36px` | 顶栏 / 上下文标签栏。 |
-| 卡片内边距 / 卡片间距 / 模块间距 | `$space-4` / `$space-4` / `$space-6`（移动端 `$space-3` / `$space-4` / `$space-4`） | 容器节奏。 |
+| `--topbar-height` / `--context-tabs-height`；`--mobile-dock-height` / `--mobile-sheet-max-h` | `56px` / `36px`；`62px` / `90dvh` | 顶栏 / 上下文标签栏；仅 <768px 悬浮底栏高度 / 表单底部抽屉上限（含 `36px×4px` 拖动手柄）。 |
+| 卡片内边距 / 卡片间距 / 模块间距 | `$space-4` / `$space-4` / `$space-6`（移动端由 `--mobile-*` 阶梯令牌统一控制） | 容器节奏。 |
+| `--mobile-page-x` / `--mobile-body-top` / `--mobile-body-bottom` | `16px` / `8px` / `24px` | 仅 <768px：移动端页面/详情容器左右边距、顶部留白、底部基础留白（叠加 `--safe-bottom`）。 |
+| `--mobile-section-gap` / `--mobile-group-gap` / `--mobile-list-card-gap` | `12px` / `8px` / `12px` | 仅 <768px：详情独立业务卡间距（与列表卡片一致） / 关联组件紧邻间距（Hero↔Segmented Tabs） / 列表流卡片间距。 |
+| `--mobile-card-pad` / `--mobile-tile-gap` | `16px` / `8px` | 仅 <768px：卡片标准内边距 / 卡内微瓷砖与 KPI 网格间距。 |
 | 表格行 / 表头最小高度；表格单元格内边距 | `44px`；纵 `12px` / 横 `8px`（移动端 `8px 4px`） | 数据表格。 |
 | 列表 / 菜单行高 | `36px`（单行）/ `52px`（双行） | 菜单项、紧凑列表行；双行含主次两行文字。 |
 | `$bp-xs/sm/md/lg` | `375` / `768` / `1024` / `1440px` | 断点，与 Tailwind `screens` 一致。 |

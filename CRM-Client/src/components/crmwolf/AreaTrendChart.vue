@@ -453,7 +453,16 @@ const handleChartMouseMove = (event: MouseEvent): void => {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
+  .area-trend-card {
+    min-width: 0;
+    overflow: hidden;
+    border: none;
+    border-radius: var(--mobile-card-radius);
+    background: hsl(var(--card));
+    box-shadow: var(--mobile-card-shadow);
+  }
+
   .area-trend-card__header {
     flex-direction: column;
     gap: $space-2;

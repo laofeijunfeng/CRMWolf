@@ -16,6 +16,10 @@ export interface MobileTableRowActionProjection {
   secondaryActions: ActionConfig[]
 }
 
+export interface MobileTableRowActionOptions {
+  /** 可用容器宽度（px）。提供正数时按剩余空间依次平铺非危险操作，放不下再收进「更多」。 */
+  availableWidth?: number
+}
 export interface TableRowActionGroup {
   key: 'common' | 'more' | 'danger'
   label: string
@@ -28,7 +32,27 @@ const DESKTOP_ACTIONS_HORIZONTAL_PADDING = 32
 const DESKTOP_ACTION_GAP = 8
 const DESKTOP_MORE_BUTTON_WIDTH = 44
 const DESKTOP_PRIMARY_ACTION_MAX_WIDTH = 128
+const MOBILE_ACTION_GAP = 4
+const MOBILE_MORE_BUTTON_WIDTH = 34
+const MOBILE_ACTION_PADDING_X = 16
+const MOBILE_ACTION_ICON_WIDTH = 18
+const MOBILE_ACTION_SAFETY_BUFFER = 8
 
+function estimateTextWidth(text: string, cjkWidth: number, asciiWidth: number): number {
+  let total = 0
+  for (const ch of Array.from(text)) {
+    total += ch.charCodeAt(0) > 0x7f ? cjkWidth : asciiWidth
+  }
+  return total
+}
+
+function getMobileActionButtonWidth(action: ActionConfig): number {
+  const labelWidth = estimateTextWidth(action.label, 13, 7.5)
+  const reasonText = action.disabled === true ? action.disabledReason?.trim() ?? '' : ''
+  const reasonWidth = reasonText === '' ? 0 : estimateTextWidth(reasonText, 11, 6.5)
+  const iconWidth = action.icon === undefined ? 0 : MOBILE_ACTION_ICON_WIDTH
+  return Math.max(32, Math.ceil(Math.max(labelWidth, reasonWidth)) + MOBILE_ACTION_PADDING_X + iconWidth)
+}
 function isVisibleAction(action: ActionConfig): boolean {
   return action.visible !== false
 }
@@ -50,22 +74,61 @@ function getVisibleNonDetailActions(actions: ActionConfig[] | undefined): Action
 }
 
 /**
- * 为窄视口卡片生成与桌面一致的动作层级。
+ * 为窄视口卡片生成动作层级。
  *
- * 移动端没有桌面操作列的宽度约束，但危险动作仍不得因为调用方把它
- * 放进 primaryActions 就直接成为卡片上的常显按钮。
+ * - 危险动作始终保留在「更多」菜单中，不得直接平铺到卡片行内。
+ * - 未提供有效 availableWidth 时，保留 primary/secondary 默认分组。
+ * - 提供有效 availableWidth 时，按顺序尽量把非危险操作平铺到行内，
+ *   空间不足时自动折入「更多」菜单；若所有操作都能放下且无危险动作，则不显示「更多」。
  */
 export function getMobileTableRowActions(
-  actions: TableRowActionSet | null | undefined
+  actions: TableRowActionSet | null | undefined,
+  options?: MobileTableRowActionOptions
 ): MobileTableRowActionProjection {
   const primaryActions = getVisibleNonDetailActions(actions?.primaryActions)
   const secondaryActions = getVisibleNonDetailActions(actions?.secondaryActions)
   const safePrimaryActions = primaryActions.filter((action) => !isDestructiveTableRowAction(action))
   const destructivePrimaryActions = primaryActions.filter(isDestructiveTableRowAction)
 
+  const availableWidth = options?.availableWidth
+  if (availableWidth === undefined || availableWidth <= 0) {
+    return {
+      primaryActions: safePrimaryActions,
+      secondaryActions: [...secondaryActions, ...destructivePrimaryActions]
+    }
+  }
+
+  const safeSecondaryActions = secondaryActions.filter((action) => !isDestructiveTableRowAction(action))
+  const destructiveSecondaryCount = secondaryActions.length - safeSecondaryActions.length
+  const hasFixedMenuItems = destructivePrimaryActions.length > 0 || destructiveSecondaryCount > 0
+  const candidates = [...safePrimaryActions, ...safeSecondaryActions]
+
+  const inlineActions: ActionConfig[] = []
+  let usedButtonsWidth = 0
+
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index]!
+    const nextButtonsWidth = usedButtonsWidth + getMobileActionButtonWidth(candidate)
+    const nextGapsWidth = index * MOBILE_ACTION_GAP
+    const hasRemainingMenu = hasFixedMenuItems || index < candidates.length - 1
+    const moreWidth = hasRemainingMenu ? MOBILE_ACTION_GAP + MOBILE_MORE_BUTTON_WIDTH : 0
+    const totalRequired = nextButtonsWidth + nextGapsWidth + moreWidth + MOBILE_ACTION_SAFETY_BUFFER
+
+    if (totalRequired <= availableWidth) {
+      inlineActions.push(candidate)
+      usedButtonsWidth = nextButtonsWidth
+    } else {
+      break
+    }
+  }
+
+  const inlineSet = new Set(inlineActions)
+  const overflowPrimary = safePrimaryActions.filter((action) => !inlineSet.has(action))
+  const remainingSecondary = secondaryActions.filter((action) => !inlineSet.has(action))
+
   return {
-    primaryActions: safePrimaryActions,
-    secondaryActions: [...secondaryActions, ...destructivePrimaryActions]
+    primaryActions: inlineActions,
+    secondaryActions: [...overflowPrimary, ...remainingSecondary, ...destructivePrimaryActions]
   }
 }
 

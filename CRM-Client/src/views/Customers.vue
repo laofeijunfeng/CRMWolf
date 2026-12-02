@@ -21,8 +21,9 @@ import { ref, reactive, computed, onMounted, watch, watchEffect, type Component 
 import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
-import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck } from 'lucide-vue-next'
-import { DataTable, TableRowActions, type ActionConfig, type TableRowActionSet } from '@/components/crmwolf'
+import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
+import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions } from '@/components/crmwolf'
+import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
@@ -46,6 +47,8 @@ import { formatProductIntentName } from '@/utils/productIntent'
 import CustomerFormDialog from '@/components/dialogs/CustomerFormDialog.vue'
 import CustomerTransferDialog from '@/components/dialogs/CustomerTransferDialog.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
+import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
+import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import CustomerDealJourneyHoverCard from '@/components/customer/CustomerDealJourneyHoverCard.vue'
 import CustomerChartPage from '@/components/customer/CustomerChartPage.vue'
@@ -68,6 +71,7 @@ import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { companyScaleOptions } from '@/schemas/customer-form'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
@@ -99,6 +103,8 @@ type CustomerTableRow = CustomerResponse
 
 // ==================== State ====================
 const loading = ref(false)
+const isMobile = useMobileViewport()
+const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<CustomerTableRow[]>([])
@@ -209,6 +215,15 @@ const opportunityDialogOpen = ref(false)
 const opportunityCustomerId = ref<string | null>(null)
 const opportunityCustomerName = ref('')
 
+// 合同弹窗状态
+const contractDialogOpen = ref(false)
+const contractCustomerId = ref<string | null>(null)
+const contractCustomerName = ref('')
+
+// 发票申请弹窗状态
+const invoiceDialogOpen = ref(false)
+const invoiceCustomerId = ref<string | null>(null)
+const invoiceCustomerName = ref('')
 const pagination = reactive({
   current: 1,
   pageSize: 20,
@@ -241,6 +256,13 @@ const customerPageScope = 'owned_or_collaborated' as const
 
 const activeTab = ref('all')
 const displayMode = ref<'table' | 'chart'>('table')
+const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
+
+watch(isMobile, (mobile) => {
+  if (mobile && displayMode.value === 'chart' && tableData.value.length === 0) {
+    void fetchCustomerList()
+  }
+})
 
 const search = ref('')
 
@@ -430,7 +452,6 @@ const collaboratorNames = (row: CustomerTableRow): string => {
   return names !== undefined && names.length > 0 ? names.join('、') : ''
 }
 
-const formatCollaborators = (row: CustomerTableRow): string => collaboratorNames(row) || '-'
 
 const canCreateCustomer = computed(() => permissionStore.hasPermission('customer:create'))
 const canExportCustomers = computed(() => permissionStore.hasPermission('customer:export'))
@@ -472,6 +493,9 @@ const canDeleteOwnCustomer = computed(() => permissionStore.hasPermission('custo
 const canReturnCustomer = computed(() => permissionStore.hasPermission('customer:return'))
 const canAssignCustomer = computed(() => permissionStore.hasPermission('customer:assign'))
 const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
+const canCreateContract = computed(() => permissionStore.hasPermission('contract:create'))
+const canCreateInvoice = computed(() => permissionStore.hasPermission('invoice:create'))
+const canCreateInvoiceTitle = computed(() => permissionStore.hasPermission('invoice:title:create'))
 const canAccessPublic = computed(() => permissionStore.hasAnyPermission(['customer:view:own', 'customer:view:all']))
 
 // 行级权限检查函数
@@ -483,6 +507,14 @@ const canEditRow = (row: CustomerResponse): boolean => {
 
 const canCreateOpportunityForRow = (row: CustomerResponse): boolean => (
   canCreateOpportunity.value && canEditRow(row)
+)
+
+const canCreateContractForRow = (row: CustomerResponse): boolean => (
+  canCreateContract.value && canEditRow(row)
+)
+
+const canCreateInvoiceForRow = (row: CustomerResponse): boolean => (
+  canCreateInvoice.value && canEditRow(row)
 )
 
 const canDeleteRow = (row: CustomerResponse): boolean => {
@@ -545,6 +577,21 @@ const customerProfileMeta = (row: CustomerResponse): string => {
   return [source, industryLabel(row), scale].filter((part) => part !== '').join(' · ')
 }
 
+const customerMobileSubtitle = (row: CustomerResponse): string => {
+  const parts = [row.primary_contact_name, industryLabel(row), row.city]
+    .map((part) => part?.trim() ?? '')
+    .filter((part) => part !== '')
+  if (parts.length > 0) return parts.join(' · ')
+  return row.owner_info?.name?.trim() ?? ''
+}
+
+const customerMobileStatusLabel = (row: CustomerResponse): string => {
+  const baseLabel = getStatusPresentation('customerDerived', customerDerivedStatusKey(row)).label
+  const stageHint = row.derived_stage_hint?.trim() ?? ''
+  if (stageHint && stageHint !== baseLabel) return `${baseLabel} · ${stageHint}`
+  return baseLabel
+}
+
 const isCustomerResponse = (row: unknown): row is CustomerResponse => {
   if (typeof row !== 'object' || row === null) return false
   const record = row as Record<string, unknown>
@@ -588,6 +635,22 @@ const getRowActions = (row: CustomerResponse): TableRowActionSet => {
         handler: asCustomerActionHandler(handleCreateOpportunity),
         visible: canCreateOpportunityForRow(row),
         icon: Sparkles as Component
+      },
+      {
+        id: 'create-contract',
+        label: '新建合同',
+        resultType: 'entity-created',
+        handler: asCustomerActionHandler(handleCreateContract),
+        visible: canCreateContractForRow(row),
+        icon: FileText as Component
+      },
+      {
+        id: 'create-invoice',
+        label: '申请发票',
+        resultType: 'entity-created',
+        handler: asCustomerActionHandler(handleCreateInvoice),
+        visible: canCreateInvoiceForRow(row),
+        icon: Receipt as Component
       },
       {
         id: 'edit',
@@ -740,7 +803,7 @@ const fetchCustomerChart = async (): Promise<boolean> => {
 }
 
 const refreshVisibleCustomers = (): Promise<boolean> => {
-  if (displayMode.value === 'chart') {
+  if (effectiveDisplayMode.value === 'chart') {
     closeChartBucket()
     return fetchCustomerChart()
   }
@@ -806,10 +869,16 @@ const closeChartBucket = (): void => {
   chartBucketLoading.value = false
 }
 
-const fetchCustomerList = async (): Promise<boolean> => {
+const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
   const requestId = ++listRequestId.value
   loadError.value = null
-  loading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+    loadingMore.value = false
+  }
   try {
     const params = {
       skip: (pagination.current - 1) * pagination.pageSize,
@@ -818,24 +887,22 @@ const fetchCustomerList = async (): Promise<boolean> => {
       ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value })
     }
 
-    if (activeTab.value === 'public') {
-      const response = await customerApi.getPublicCustomers(params)
-      const normalized = normalizeCustomerListResponse(response)
-      if (requestId !== listRequestId.value) return false
-      tableData.value = normalized.items
-      pagination.total = normalized.total
-      return true
-    } else {
-      const response = await customerApi.getCustomers({
+    const response = activeTab.value === 'public'
+      ? await customerApi.getPublicCustomers(params)
+      : await customerApi.getCustomers({
         ...params,
         scope: customerPageScope,
       })
-      const normalized = normalizeCustomerListResponse(response)
-      if (requestId !== listRequestId.value) return false
+    const normalized = normalizeCustomerListResponse(response)
+    if (requestId !== listRequestId.value) return false
+    if (append) {
+      const seen = new Set(tableData.value.map(item => item.id))
+      tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
+    } else {
       tableData.value = normalized.items
-      pagination.total = normalized.total
-      return true
     }
+    pagination.total = normalized.total
+    return true
   } catch (error) {
     if (requestId !== listRequestId.value) return false
     loadError.value = toFeedbackError(error, '客户列表')
@@ -843,22 +910,23 @@ const fetchCustomerList = async (): Promise<boolean> => {
   } finally {
     if (requestId === listRequestId.value) {
       loading.value = false
+      loadingMore.value = false
     }
   }
 }
 
 watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (displayMode.value === 'chart' || chartBucketRequest.value !== null) closeChartBucket()
+  if (effectiveDisplayMode.value === 'chart' || chartBucketRequest.value !== null) closeChartBucket()
 }, { flush: 'sync' })
 
 watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (displayMode.value === 'chart') void fetchCustomerChart()
+  if (effectiveDisplayMode.value === 'chart') void fetchCustomerChart()
 })
 
 const refreshCustomerListAfterMutation = async (operationLabel: string): Promise<boolean> => {
   const refreshed = await refreshVisibleCustomers()
   if (!refreshed) {
-    const viewLabel = displayMode.value === 'chart' ? '客户图表' : '客户列表'
+    const viewLabel = effectiveDisplayMode.value === 'chart' ? '客户图表' : '客户列表'
     toast.warning(`${operationLabel}已成功，但${viewLabel}刷新失败，请稍后重试。`)
   }
   return refreshed
@@ -955,6 +1023,12 @@ const handlePageSizeChange = (pageSize: number): void => {
   fetchCustomerList()
 }
 
+const handleLoadMore = (): void => {
+  if (!isMobile.value || loading.value || loadingMore.value || tableData.value.length >= pagination.total) return
+  pagination.current += 1
+  void fetchCustomerList({ append: true })
+}
+
 const handleViewDetail = (record: CustomerResponse): void => {
   openCustomerDetail(record.id)
 }
@@ -1021,7 +1095,7 @@ const handleCustomerFormSuccess = async (payload?: FormSuccessPayload): Promise<
     const failedScopes: string[] = []
     if (!refreshed) {
       failedScopes.push(
-        displayMode.value === 'chart' ? '客户图表' : '客户列表',
+        effectiveDisplayMode.value === 'chart' ? '客户图表' : '客户列表',
       )
     }
     if (!detailRefreshed) failedScopes.push('客户详情')
@@ -1054,6 +1128,60 @@ const handleOpportunityDialogOpenChange = (open: boolean): void => {
 const handleOpportunitySuccess = async (): Promise<void> => {
   handleOpportunityDialogOpenChange(false)
   await refreshCustomerListAfterMutation('商机创建')
+}
+
+const clearContractCustomer = (): void => {
+  contractCustomerId.value = null
+  contractCustomerName.value = ''
+}
+
+const handleCreateContract = (record: CustomerResponse, authorized = false): void => {
+  if (!authorized && !canCreateContractForRow(record)) {
+    toast.error('你没有在该客户下新建合同的权限')
+    return
+  }
+  contractCustomerId.value = record.id
+  contractCustomerName.value = record.account_name
+  contractDialogOpen.value = true
+}
+
+const handleContractDialogOpenChange = (open: boolean): void => {
+  contractDialogOpen.value = open
+  if (!open) {
+    clearContractCustomer()
+  }
+}
+
+const handleContractSuccess = async (): Promise<void> => {
+  handleContractDialogOpenChange(false)
+  await refreshCustomerListAfterMutation('合同创建')
+}
+
+const clearInvoiceCustomer = (): void => {
+  invoiceCustomerId.value = null
+  invoiceCustomerName.value = ''
+}
+
+const handleCreateInvoice = (record: CustomerResponse, authorized = false): void => {
+  if (!authorized && !canCreateInvoiceForRow(record)) {
+    toast.error('你没有在该客户下申请发票的权限')
+    return
+  }
+  invoiceCustomerId.value = record.id
+  invoiceCustomerName.value = record.account_name
+  invoiceDialogOpen.value = true
+}
+
+const handleInvoiceDialogOpenChange = (open: boolean): void => {
+  invoiceDialogOpen.value = open
+  if (!open) {
+    clearInvoiceCustomer()
+  }
+}
+
+const handleInvoiceSuccess = async (): Promise<void> => {
+  handleInvoiceDialogOpenChange(false)
+  await refreshCustomerListAfterMutation('发票申请')
 }
 
 async function recoverCustomerCommand(
@@ -1392,8 +1520,8 @@ defineExpose({
 
 <template>
   <div
-    class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)]"
-    :class="{ 'h-auto overflow-visible': displayMode === 'chart' }"
+    class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)] max-sm:gap-space-3 max-sm:bg-background max-sm:pt-space-2"
+    :class="{ 'h-auto overflow-visible': effectiveDisplayMode === 'chart' }"
   >
     <!-- DataTable -->
     <DataTable
@@ -1422,10 +1550,13 @@ defineExpose({
       mobile-title-key="account_name"
       mobile-status-key="status"
       :mobile-meta-keys="['industry', 'source', 'owner', 'collaborators']"
+      :mobile-infinite-scroll="isMobile"
+      :mobile-loading-more="loadingMore"
+      @load-more="handleLoadMore"
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="customers.list"
-      :view-display-mode="displayMode"
+      :view-display-mode="effectiveDisplayMode"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
       @retry-view-apply="customFilterViews.retryViewApply"
@@ -1451,7 +1582,7 @@ defineExpose({
       @retry="refreshVisibleCustomers"
       @column-config-current-change="handleColumnConfigCurrentChange"
     >
-      <template v-if="activeTab !== 'public'" #tableTools>
+      <template v-if="activeTab !== 'public' && !isMobile" #tableTools>
         <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="setCustomerDisplayMode">
           <TabsList aria-label="客户展示" class="h-8 p-0.5">
             <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
@@ -1459,7 +1590,7 @@ defineExpose({
           </TabsList>
         </Tabs>
       </template>
-      <template v-if="displayMode === 'chart'" #replacement>
+      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
         <CustomerChartPage
           :chart="chart"
           :loading="chartLoading"
@@ -1476,44 +1607,54 @@ defineExpose({
         />
       </template>
       <template #mobile-card="{ row }">
-        <div class="flex items-start justify-between gap-space-2">
-          <div class="min-w-0 text-body-strong font-semibold leading-normal text-foreground [overflow-wrap:anywhere]">
-            {{ row.account_name }}
+        <div class="crm-mobile-card">
+          <div class="crm-mobile-card__header">
+            <MobileMonogram :name="row.account_name" />
+            <div class="crm-mobile-card__heading">
+              <div class="crm-mobile-card__title">
+                {{ row.account_name }}
+              </div>
+              <div v-if="customerMobileSubtitle(row)" class="crm-mobile-card__subline">
+                {{ customerMobileSubtitle(row) }}
+              </div>
+            </div>
+            <button
+              v-if="activeTab === 'public' && canAccessPublic"
+              type="button"
+              class="crm-mobile-card__claim-btn"
+              @click.stop="handleClaim(row)"
+            >
+              领取
+            </button>
+            <a
+              v-else-if="row.primary_contact_mobile"
+              :href="`tel:${row.primary_contact_mobile}`"
+              class="crm-mobile-card__phone-btn"
+              :aria-label="`拨打 ${row.primary_contact_name || row.account_name} 电话`"
+              @click.stop
+            >
+              <Phone class="h-[var(--icon-lg)] w-[var(--icon-lg)]" aria-hidden="true" />
+            </a>
           </div>
-          <div class="inline-flex flex-col items-end gap-0.5">
-            <StatusBadge :status="customerDerivedStatusKey(row)" type="customerDerived" />
-            <span v-if="row.derived_stage_hint" class="customer-status-stage-hint text-caption leading-[var(--line-height-body)] text-muted-foreground">{{ row.derived_stage_hint }}</span>
-          </div>
-        </div>
-        <div class="mt-space-2 flex flex-wrap gap-space-1">
-          <StatusBadge
-            v-if="industryLabel(row)"
-            :status="industryLabel(row)"
-            type="industry"
-          />
-          <StatusBadge
-            v-if="getAcquisitionSourceDisplayName(row, '')"
-            :status="getAcquisitionSourceDisplayName(row, '')"
-            type="source"
-          />
-          <span class="inline-flex min-w-0 items-center gap-space-2">
-            <span class="license-summary__bar" :data-tone="getLicenseBarTone(row)"></span>
-            <span class="grid min-w-0">
-              <span class="license-summary__primary" :class="`is-${getLicenseSummary(row).tone}`">{{ getLicenseSummary(row).primary }}</span>
-              <span class="text-caption text-muted-foreground">{{ getLicenseSummary(row).secondary }}</span>
+
+          <div class="crm-mobile-card__footer">
+            <MobileStatusDot
+              :label="customerMobileStatusLabel(row)"
+              :tone="getStatusPresentation('customerDerived', customerDerivedStatusKey(row)).tone"
+            />
+            <span class="crm-mobile-card__metric" :data-tone="getLicenseBarTone(row)">
+              {{ getLicenseSummary(row).primary }}
             </span>
-          </span>
-        </div>
-        <div class="mt-space-2 flex flex-wrap gap-x-space-3 gap-y-space-1 text-body text-muted-foreground">
-          <span>{{ row.city || '-' }}</span>
-          <span>{{ row.company_scale || '-' }}</span>
-          <span>负责人：{{ row.owner_info?.name || '-' }}</span>
-          <span>协作者：{{ formatCollaborators(row) }}</span>
+          </div>
         </div>
       </template>
-
       <template #mobile-actions="{ row }">
-        <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
+        <TableRowActions
+          v-if="activeTab !== 'public'"
+          :row="row"
+          v-bind="getRowActions(row)"
+          size="sm"
+        />
       </template>
 
       <!-- 客户名称（hover 旅程预览已移至状态列） -->
@@ -1707,10 +1848,34 @@ defineExpose({
       @update:open="handleOpportunityDialogOpenChange"
       @success="handleOpportunitySuccess"
     />
+
+    <!-- 新建合同弹窗 -->
+    <ContractFormDialog
+      v-if="contractCustomerId !== null"
+      :customer-id="contractCustomerId"
+      :customer-name="contractCustomerName"
+      :customer-locked="true"
+      :open="contractDialogOpen"
+      @update:open="handleContractDialogOpenChange"
+      @success="handleContractSuccess"
+    />
+
+    <!-- 申请发票弹窗 -->
+    <InvoiceApplicationFormDialog
+      v-if="invoiceCustomerId !== null"
+      mode="create"
+      :open="invoiceDialogOpen"
+      :fixed-customer="{ id: invoiceCustomerId, account_name: invoiceCustomerName }"
+      :can-create-invoice-title="canCreateInvoiceTitle"
+      @update:open="handleInvoiceDialogOpenChange"
+      @success="handleInvoiceSuccess"
+    />
   </div>
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
 .data-table-stacked-cell {
   display: flex;
   min-width: 0;
@@ -1747,4 +1912,5 @@ defineExpose({
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   background-color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
 }
+
 </style>

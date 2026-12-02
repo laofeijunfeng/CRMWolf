@@ -144,8 +144,39 @@
 
 @media (max-width: 767px) {
   :root {
+    --background: 216 25% 96%; /* #f3f5f8 移动端柔和画布底色 */
     --page-padding: 16px;
     --assistant-column: 100%;
+
+    /* ---------- 移动端 v2 现代精致版表面与圆角 ---------- */
+    --mobile-card-radius: 20px;
+    --mobile-hero-radius: 22px;
+    --mobile-dock-radius: 26px;
+    --mobile-sheet-radius: 26px;
+    --mobile-alert-radius: 24px;
+    --mobile-card-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 6px 18px rgb(15 23 42 / 0.045);
+    --mobile-dock-bg: rgb(255 255 255 / 0.94);
+    --mobile-dock-border: rgb(255 255 255 / 0.85);
+    --mobile-dock-shadow: 0 10px 30px -6px rgb(15 23 42 / 0.12), 0 2px 6px rgb(15 23 42 / 0.05);
+    --mobile-hero-gradient: linear-gradient(155deg, color-mix(in srgb, hsl(var(--brand)) 10%, hsl(var(--card))) 0%, hsl(var(--card)) 56%);
+    --mobile-avatar-size: 44px;
+    --mobile-action-icon-size: 36px;
+    --mobile-dot-size: 8px;
+    --mobile-dock-height: 62px;
+    --mobile-dock-clearance: calc(var(--mobile-dock-height) + var(--safe-bottom) + 28px);
+    --mobile-sheet-handle-w: 36px;
+    --mobile-sheet-handle-h: 4px;
+    --mobile-sheet-max-h: 90dvh;
+
+    /* ---------- 移动端间距阶梯 ---------- */
+    --mobile-page-x: 16px;
+    --mobile-body-top: 8px;
+    --mobile-body-bottom: 24px;
+    --mobile-section-gap: 12px;
+    --mobile-group-gap: 8px;
+    --mobile-list-card-gap: 12px;
+    --mobile-card-pad: 16px;
+    --mobile-tile-gap: 8px;
   }
 }
 

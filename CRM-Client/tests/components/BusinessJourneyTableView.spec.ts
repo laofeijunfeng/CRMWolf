@@ -174,7 +174,7 @@ describe('BusinessJourneyTableView layout', () => {
 
     expect(card.text()).toContain('华东续约旅程')
     expect(card.text()).toContain('示例科技')
-    expect(card.text()).toContain('当前阶段：持续推进')
+    expect(card.get('[data-testid="business-journey-mobile-stage-badge"]').text()).toContain('持续推进')
     expect(progressCell.attributes('aria-label')).toBe('华东续约旅程 累计进度 75%')
     expect(progressCell.text()).toContain('75%')
     expect(progress.attributes('aria-label')).toBe('华东续约旅程 累计进度 75%')
