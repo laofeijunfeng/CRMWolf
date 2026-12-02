@@ -106,33 +106,34 @@ const invoiceEffectiveStatusOptions = getStatusOptions('invoiceEffectiveStatus')
 
 const fields: ListFieldDefinition[] = [
   { key: 'keyword', label: '关键字', type: 'text', role: 'keyword', filter: true },
-  { key: 'application_number', label: '申请单号', type: 'text', column: { width: '220px' } },
-  { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '150px' } },
-  { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '180px' } },
+  { key: 'application_number', label: '申请单号', type: 'text', column: { width: '188px' } },
+  { key: 'customer_name', label: '客户 / 抬头', type: 'text', column: { width: '200px' } },
+  { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '168px' } },
   {
     key: 'invoice_type',
     label: '发票类型',
     type: 'enum',
     options: invoiceTypeOptions,
-    column: { width: '150px' },
+    column: false,
     filter: true,
-    sort: true
+    sort: true,
+    export: true
   },
   {
     key: 'invoice_amount',
     label: '开票金额',
     type: 'number',
-    column: { align: 'right', width: '130px' },
+    column: { align: 'right', width: '124px' },
     filter: true,
     sort: true
   },
-  { key: 'invoice_title_text', label: '开票抬头', type: 'text', column: { width: '200px' } },
+  { key: 'invoice_title_text', label: '开票抬头', type: 'text', column: false, filter: true, sort: true, export: true },
   {
     key: 'status',
     label: '状态',
     type: 'enum',
     options: invoiceStatusOptions,
-    column: { align: 'center', width: '100px' },
+    column: { align: 'center', width: '116px' },
     filter: true,
     sort: true
   },
@@ -141,12 +142,13 @@ const fields: ListFieldDefinition[] = [
     label: '发票状态',
     type: 'enum',
     options: invoiceEffectiveStatusOptions,
-    column: { align: 'center', width: '110px' },
+    column: false,
     filter: true,
-    sort: true
+    sort: true,
+    export: true
   },
-  { key: 'applicant_name', label: '申请人', type: 'text', column: { width: '110px' } },
-  { key: 'created_time', label: '创建时间', type: 'date', column: { width: '170px' }, filter: true, sort: true },
+  { key: 'applicant_name', label: '申请人', type: 'text', column: { width: '144px' } },
+  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
   { key: 'issued_time', label: '开票时间', type: 'date', filter: true, sort: true },
 ]
 
@@ -765,30 +767,37 @@ watchEffect(() => {
         <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
 
-      <!-- 申请单号 -->
+      <!-- 申请单号（含发票类型） -->
       <template #cell-application_number="{ row }">
-        <div class="application-number-cell">
-          <span class="link-text" @click.stop="handleViewDetail(row)">
+        <div class="data-table-stacked-cell">
+          <span class="link-text block min-w-0 max-w-full truncate" @click.stop="handleViewDetail(row)">
             {{ row.application_number }}
+          </span>
+          <span
+            v-if="row.invoice_type"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ getInvoiceTypeText(row.invoice_type) }}
           </span>
         </div>
       </template>
 
-      <!-- 客户名称 -->
+      <!-- 客户名称（含开票抬头） -->
       <template #cell-customer_name="{ row }">
-        {{ row.customer_name || '-' }}
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.customer_name || '-' }}</span>
+          <span
+            v-if="row.invoice_title_text"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ row.invoice_title_text }}
+          </span>
+        </div>
       </template>
 
       <!-- 合同名称 -->
       <template #cell-contract_name="{ row }">
-        {{ row.contract_name || '-' }}
-      </template>
-
-      <!-- 发票类型 -->
-      <template #cell-invoice_type="{ row }">
-        <Badge variant="status" :data-tone="getInvoiceTypeTone(row.invoice_type)" data-status-domain="invoiceType" :data-status-value="row.invoice_type">
-          {{ getInvoiceTypeText(row.invoice_type) }}
-        </Badge>
+        <span class="block min-w-0 max-w-full truncate">{{ row.contract_name || '-' }}</span>
       </template>
 
       <!-- 开票金额 -->
@@ -796,31 +805,31 @@ watchEffect(() => {
         <AmountText :value="row.invoice_amount" tone="warning" />
       </template>
 
-      <!-- 开票抬头 -->
-      <template #cell-invoice_title_text="{ row }">
-        {{ row.invoice_title_text || '-' }}
-      </template>
-
-      <!-- 状态 -->
+      <!-- 状态（含发票有效状态） -->
       <template #cell-status="{ row }">
-        <StatusBadge :status="row.status" type="invoiceApplication" />
+        <div class="data-table-stacked-cell">
+          <StatusBadge :status="row.status" type="invoiceApplication" />
+          <StatusBadge
+            v-if="row.invoice_effective_status"
+            type="invoiceEffectiveStatus"
+            :status="row.invoice_effective_status"
+            size="small"
+          />
+        </div>
       </template>
 
-      <!-- 发票状态 -->
-      <template #cell-invoice_effective_status="{ row }">
-        <StatusBadge type="invoiceEffectiveStatus" :status="row.invoice_effective_status ?? 'ACTIVE'" />
-      </template>
-
-      <!-- 申请人 -->
+      <!-- 申请人（含创建时间） -->
       <template #cell-applicant_name="{ row }">
-        {{ row.applicant_name || '-' }}
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.applicant_name || '-' }}</span>
+          <span
+            v-if="row.created_time"
+            class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
+          >
+            {{ formatDateTime(row.created_time) }}
+          </span>
+        </div>
       </template>
-
-      <!-- 创建时间 -->
-      <template #cell-created_time="{ row }">
-        {{ formatDateTime(row.created_time) }}
-      </template>
-
     </DataTable>
 
     <InvoiceMarkIssuedDialog
@@ -854,7 +863,7 @@ watchEffect(() => {
 
 .invoices-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;

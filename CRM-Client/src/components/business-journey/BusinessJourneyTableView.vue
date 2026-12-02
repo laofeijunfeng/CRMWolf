@@ -3,7 +3,7 @@ import { computed, useSlots } from 'vue'
 import { AmountText, DataTable, StatusBadge } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -166,13 +166,12 @@ function setDisplayMode(value: string): void {
   >
     <template #tableTools>
       <slot name="tableTools" />
-      <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="setDisplayMode">
-        <TabsList aria-label="展示模式" class="h-8 p-0.5">
-          <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
-          <TabsTrigger value="board" class="h-control-xs px-space-3 py-0">看板</TabsTrigger>
-          <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <ListDisplayModeSwitcher
+        :model-value="displayMode"
+        :modes="['table', 'board', 'chart']"
+        aria-label="展示模式"
+        @update:model-value="setDisplayMode"
+      />
     </template>
     <template v-if="slots['replacement']" #replacement>
       <slot name="replacement" />
@@ -218,13 +217,21 @@ function setDisplayMode(value: string): void {
       </div>
     </template>
     <template #cell-name="{ row }">
-      <span
-        class="business-journey-name-link"
-        data-testid="business-journey-name-link"
-        @click.stop="handleRowClick(row)"
-      >
-        {{ row.name }}
-      </span>
+      <div class="data-table-stacked-cell">
+        <span
+          class="business-journey-name-link block min-w-0 max-w-full truncate"
+          data-testid="business-journey-name-link"
+          @click.stop="handleRowClick(row)"
+        >
+          {{ row.name }}
+        </span>
+        <span
+          v-if="row.primary_opportunity_name || row.product_name"
+          class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+        >
+          {{ [row.primary_opportunity_name, row.product_name].filter(Boolean).join(' · ') }}
+        </span>
+      </div>
     </template>
     <template #cell-current_board_stage="{ row }">
       <Badge
@@ -252,27 +259,30 @@ function setDisplayMode(value: string): void {
         </span>
       </div>
     </template>
-    <template #cell-primary_opportunity_name="{ row }">
-      {{ row.primary_opportunity_name || '-' }}
-    </template>
-    <template #cell-product_name="{ row }">
-      {{ row.product_name || '-' }}
-    </template>
     <template #cell-amount="{ row }">
-      <AmountText :value="row.amount" />
-    </template>
-    <template #cell-purchase_type="{ row }">
-      <StatusBadge v-if="row.purchase_type" :status="row.purchase_type" type="procurementType" />
-      <span v-else class="text-muted-foreground">-</span>
+      <div class="data-table-stacked-cell">
+        <AmountText :value="row.amount" />
+        <StatusBadge
+          v-if="row.purchase_type"
+          :status="row.purchase_type"
+          type="procurementType"
+          size="small"
+        />
+      </div>
     </template>
     <template #cell-owner_id="{ row }">
       {{ row.owner?.name || '-' }}
     </template>
     <template #cell-last_event_at="{ row }">
-      {{ formatDate(row.last_event_at) }}
-    </template>
-    <template #cell-expected_closing_date="{ row }">
-      {{ formatDate(row.expected_closing_date) }}
+      <div class="data-table-stacked-cell">
+        <span class="tabular-nums text-body text-foreground">{{ formatDate(row.last_event_at) }}</span>
+        <span
+          v-if="row.expected_closing_date"
+          class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
+        >
+          预计 {{ formatDate(row.expected_closing_date) }}
+        </span>
+      </div>
     </template>
   </DataTable>
 

@@ -23,12 +23,12 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
 <template>
   <DialogPortal>
     <DialogOverlay
-      class="fixed inset-0 z-[1000] grid place-items-center overflow-y-auto bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
+      class="fixed inset-0 z-[1000] grid place-items-center overflow-y-auto bg-[var(--scrim-modal)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
     >
       <DialogContent
         :class="
           cn(
-            'relative z-[1000] grid w-full max-w-lg my-8 gap-4 rounded-xl border border-border bg-background p-6 shadow-3 duration-200 md:w-full',
+            'relative z-[1000] grid w-full max-w-lg my-8 gap-4 rounded-xl border border-border bg-card p-6 shadow-3 duration-200 md:w-full',
             props.class,
           )
         "

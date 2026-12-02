@@ -379,6 +379,7 @@ watch(() => route.query['action'], (action) => {
     />
     <DataTable
       v-else
+      density="compact"
 
       :fields="fields"
       :data="displayedRoles"

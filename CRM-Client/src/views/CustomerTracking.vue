@@ -158,7 +158,7 @@ const fields: ListFieldDefinition[] = [
     key: 'customer_name',
     label: '客户',
     type: 'text',
-    column: { width: '220px' },
+    column: { width: '190px' },
     filter: true,
     sort: true
   },
@@ -166,7 +166,7 @@ const fields: ListFieldDefinition[] = [
     key: 'product_name',
     label: '产品',
     type: 'text',
-    column: { width: '120px' },
+    column: { width: '110px' },
     filter: true,
     sort: true
   },
@@ -174,7 +174,7 @@ const fields: ListFieldDefinition[] = [
     key: 'tracking_content',
     label: '追踪内容',
     type: 'text',
-    column: { width: '520px' },
+    column: { width: '360px', multiline: true },
     filter: true
   },
   {
@@ -187,14 +187,14 @@ const fields: ListFieldDefinition[] = [
       { value: '已完成', label: '已完成' },
       { value: '已关闭', label: '已关闭' }
     ],
-    column: { width: '110px', align: 'center' },
+    column: { width: '96px', align: 'center' },
     filter: true
   },
   {
     key: 'tracking_time',
     label: '跟进时效',
     type: 'date',
-    column: { width: '150px' },
+    column: { width: '130px' },
     sort: true
   },
 ]
@@ -951,7 +951,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)]">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)]">
     <div v-if="routeCustomerId" class="flex items-center gap-space-3 text-body text-muted-foreground" role="status" data-testid="tracking-customer-scope">
       <span>仅显示客户「{{ routeCustomerName || '所选客户' }}」的追踪</span>
       <Button variant="ghost" size="sm" @click="clearRouteCustomer">查看全部</Button>
@@ -1029,7 +1029,10 @@ watchEffect(() => {
             :aria-label="`查看客户追踪详情，追踪内容：${row.tracking_content}`"
             @click.stop="openDetail(row)"
           >
-            <span class="block max-w-full truncate underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline">
+            <span
+              class="block max-w-full line-clamp-2 whitespace-normal underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline"
+              :title="row.tracking_content"
+            >
               {{ row.tracking_content }}
             </span>
           </button>

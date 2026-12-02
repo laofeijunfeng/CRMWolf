@@ -32,7 +32,7 @@ defineProps<{
   <SheetContent
     side="right"
     v-bind="elevated ? { elevated: true } : {}"
-    class="detail-sheet-content w-screen max-w-none sm:w-3/4 sm:max-w-[1080px] p-0 flex flex-col"
+    class="detail-sheet-content bg-card w-screen max-w-none sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-24px)] sm:w-3/4 sm:max-w-[1080px] sm:rounded-[14px] sm:border sm:border-border sm:shadow-3 sm:overflow-hidden p-0 flex flex-col"
   >
     <slot />
   </SheetContent>
@@ -50,8 +50,8 @@ defineProps<{
 
 @media (min-width: $bp-sm) {
   .detail-sheet-content {
-    height: 100%;
-    max-height: 100%;
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
     padding-left: 0;
     padding-right: 0;
   }

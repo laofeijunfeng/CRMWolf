@@ -40,7 +40,9 @@ function mountAttached(props: {
 }
 
 async function openField(wrapper: VueWrapper, key: string): Promise<void> {
-  const trigger = wrapper.findAll('button').find((button) => button.text().includes('筛选'))
+  const trigger = wrapper.findAll('button').find((button) => (
+    button.text().includes('筛选') || (button.attributes('aria-label')?.includes('筛选') ?? false)
+  ))
   if (trigger === undefined) throw new Error('筛选按钮不存在')
   await trigger.trigger('click')
   await flushPromises()

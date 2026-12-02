@@ -2,7 +2,13 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Settings2 } from 'lucide-vue-next'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import TableToolbarButton from './TableToolbarButton.vue'
 import ListSortPopover from './ListSortPopover.vue'
 import ColumnConfigPopover from './ColumnConfigPopover.vue'
@@ -119,16 +125,28 @@ watch(isCompactToolbar, async (compact) => {
     :open="moreSettingsOpen"
     @update:open="handleMoreSettingsOpenChange"
   >
-    <PopoverTrigger as-child>
-      <TableToolbarButton
-        :active="sorts.length > 0 || columnConfigActive || columnConfigActiveCount > 0"
-        :count="sorts.length + columnConfigActiveCount"
-        :aria-label="advancedToolsAriaLabel"
-      >
-        <Settings2 class="h-4 w-4" aria-hidden="true" />
-        <span>更多设置</span>
-      </TableToolbarButton>
-    </PopoverTrigger>
+    <PopoverAnchor as-child>
+      <span class="inline-flex">
+        <TooltipProvider :delay-duration="250">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <PopoverTrigger as-child>
+                <TableToolbarButton
+                  icon-only
+                  :active="sorts.length > 0 || columnConfigActive || columnConfigActiveCount > 0"
+                  :count="sorts.length + columnConfigActiveCount"
+                  :aria-label="advancedToolsAriaLabel"
+                  data-testid="list-advanced-tools-compact-trigger"
+                >
+                  <Settings2 class="h-4 w-4" aria-hidden="true" />
+                </TableToolbarButton>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{{ advancedToolsAriaLabel }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </span>
+    </PopoverAnchor>
     <PopoverContent align="start" class="list-advanced-tools-popover">
       <div class="list-advanced-tools-panel">
         <div class="list-advanced-tools-heading">列表设置</div>
@@ -143,6 +161,7 @@ watch(isCompactToolbar, async (compact) => {
       :open="sortOpen"
       :model-value="sorts"
       :fields="sortFields"
+      :icon-only="!isCompactToolbar"
       @update:open="handleSortOpenChange"
       @update:model-value="emit('update:sorts', $event)"
       @apply="emit('sort-apply', $event)"
@@ -158,6 +177,7 @@ watch(isCompactToolbar, async (compact) => {
       :scope-editable="columnPreferenceMode === 'default'"
       :loading="columnConfigLoading"
       :saving="columnConfigSaving"
+      :icon-only="!isCompactToolbar"
       :view-config-trigger-label="normalizedViewConfigTriggerLabel"
       :view-config-panel-title="normalizedViewConfigPanelTitle"
       @update:open="handleColumnConfigOpenChange"
@@ -172,6 +192,7 @@ watch(isCompactToolbar, async (compact) => {
       :total="exportTotal"
       :title="exportTitle"
       :export-handler="exportHandler"
+      :icon-only="!isCompactToolbar"
     />
   </Teleport>
 </template>

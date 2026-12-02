@@ -21,7 +21,9 @@ const fields = [
 ]
 
 async function openSortPopover(wrapper: VueWrapper): Promise<void> {
-  const trigger = wrapper.findAll('button').find((button) => button.text().includes('排序'))
+  const trigger = wrapper.findAll('button').find((button) => (
+    button.text().includes('排序') || (button.attributes('aria-label')?.includes('排序') ?? false)
+  ))
   if (trigger === undefined) throw new Error('Sort popover trigger not found')
   await trigger.trigger('click')
   await flushPromises()
@@ -88,7 +90,9 @@ describe('ListSortPopover', () => {
 
     expect(lastSorts(wrapper)).toEqual([{ field: 'created_time', direction: 'desc' }])
     expect(wrapper.emitted('update:open')?.some((event) => event[0] === false)).not.toBe(true)
-    expect(document.body.textContent).toContain('排序1')
+    const sortTrigger = wrapper.get('button')
+    expect(sortTrigger.attributes('aria-label')).toContain('排序：创建时间')
+    expect(sortTrigger.find('.table-toolbar-button-dot').exists()).toBe(true)
     expect(fieldButton('创建时间').textContent?.replace(/\s+/g, '')).toContain('创建时间1')
   })
 

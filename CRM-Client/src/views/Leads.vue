@@ -137,6 +137,38 @@ const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
     { key: 'public_id', label: '业务 ID', type: 'text', export: true },
     { key: 'lead_name', label: '线索名称', type: 'text', column: { width: '220px' }, filter: true, sort: true },
+    { key: 'contact_name', label: '联系人', type: 'text', column: { width: '148px' }, filter: true, sort: true },
+    { key: 'contact_phone', label: '联系电话', type: 'text', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'source',
+      label: '来源',
+      type: 'enum',
+      options: sourceFilterSelectOptions.value,
+      column: { width: '108px' },
+      filter: true,
+      sort: true
+    },
+    { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true },
+    { key: 'city', label: '城市', type: 'text', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'company_scale',
+      label: '规模',
+      type: 'enum',
+      options: companyScaleOptions,
+      column: false,
+      filter: true,
+      sort: true,
+      export: true
+    },
+    {
+      key: 'status',
+      label: '状态',
+      type: 'enum',
+      options: leadStatusOptions,
+      column: { align: 'center', width: '108px' },
+      filter: true,
+      sort: true
+    },
     {
       key: 'owner',
       label: '负责人',
@@ -145,42 +177,11 @@ const fields = computed<ListFieldDefinition[]>(() => {
         value: owner.id,
         label: owner.name
       })),
-      column: { width: '100px' },
+      column: { width: '144px' },
       filter: { apiKey: 'owner_id' },
       sort: { apiKey: 'owner_id' }
     },
-    { key: 'contact_name', label: '联系人', type: 'text', column: { width: '120px' }, filter: true, sort: true },
-    { key: 'contact_phone', label: '联系电话', type: 'text', column: { width: '140px' }, filter: true, sort: true },
-    {
-      key: 'source',
-      label: '来源',
-      type: 'enum',
-      options: sourceFilterSelectOptions.value,
-      column: { width: '120px' },
-      filter: true,
-      sort: true
-    },
-    { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true },
-    { key: 'city', label: '城市', type: 'text', column: { width: '100px' }, filter: true, sort: true },
-    {
-      key: 'company_scale',
-      label: '规模',
-      type: 'enum',
-      options: companyScaleOptions,
-      column: { width: '120px' },
-      filter: true,
-      sort: true
-    },
-    {
-      key: 'status',
-      label: '状态',
-      type: 'enum',
-      options: leadStatusOptions,
-      column: { align: 'center', width: '100px' },
-      filter: true,
-      sort: true
-    },
-    { key: 'created_time', label: '创建时间', type: 'date', column: { width: '160px' }, filter: true, sort: true },
+    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
     { key: 'last_modified_time', label: '最后更新', type: 'date', sort: true },
   ]
   return catalog
@@ -773,21 +774,30 @@ watchEffect(() => {
         <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
 
-      <!-- 线索名称 -->
+      <!-- 线索名称（含城市与规模） -->
       <template #cell-lead_name="{ row }">
-        <span class="link-text" @click.stop="handleViewDetail(row)">
-          {{ row.lead_name }}
-        </span>
+        <div class="data-table-stacked-cell">
+          <span class="link-text block min-w-0 max-w-full truncate" @click.stop="handleViewDetail(row)">
+            {{ row.lead_name }}
+          </span>
+          <span
+            v-if="row.city || row.company_scale"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ [row.city, row.company_scale].filter(Boolean).join(' · ') }}
+          </span>
+        </div>
       </template>
 
-      <!-- 联系人 -->
+      <!-- 联系人（含联系电话） -->
       <template #cell-contact_name="{ row }">
-        {{ row.contact_name || '-' }}
-      </template>
-
-      <!-- 联系电话 -->
-      <template #cell-contact_phone="{ row }">
-        {{ row.contact_phone || '-' }}
+        <div v-if="row.contact_name || row.contact_phone" class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.contact_name || '-' }}</span>
+          <span v-if="row.contact_phone" class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground">
+            {{ row.contact_phone }}
+          </span>
+        </div>
+        <span v-else class="text-muted-foreground">-</span>
       </template>
 
       <!-- 来源 -->
@@ -825,14 +835,14 @@ watchEffect(() => {
         <StatusBadge :status="mapLeadStatus(row.status)" type="lead" />
       </template>
 
-      <!-- 负责人 -->
+      <!-- 负责人（含创建时间） -->
       <template #cell-owner="{ row }">
-        {{ row.owner_info?.name || '未分配' }}
-      </template>
-
-      <!-- 创建时间 -->
-      <template #cell-created_time="{ row }">
-        {{ formatDateTime(row.created_time) }}
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_info?.name || '未分配' }}</span>
+          <span v-if="row.created_time" class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground">
+            {{ formatDateTime(row.created_time) }}
+          </span>
+        </div>
       </template>
 
     </DataTable>
@@ -926,7 +936,7 @@ watchEffect(() => {
 
 .leads-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;

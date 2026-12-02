@@ -302,6 +302,7 @@ watch([hasAccess, teamId], (): void => {
     />
     <DataTable
       v-else
+      density="compact"
 
       :fields="fields"
       :data="displayedFlows"

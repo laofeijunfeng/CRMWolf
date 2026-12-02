@@ -32,13 +32,30 @@ describe('DataTable read-only embedding', () => {
     wrapper.unmount()
   })
 
-  it('keeps pagination and the state summary for list pages', () => {
-    const wrapper = mount(DataTable, {
+  it('keeps pagination, collapses idle state summary, and shows active state summary for list pages', () => {
+    const idle = mount(DataTable, {
       props: { fields, data: [{ name: '甲', amount: '1' }], total: 1, page: 1, pageSize: 1 },
     })
 
-    expect(wrapper.find('.data-table-footer').exists()).toBe(true)
-    expect(wrapper.find('.list-view-state-summary').exists()).toBe(true)
-    wrapper.unmount()
+    expect(idle.find('.data-table-footer').exists()).toBe(true)
+    expect(idle.find('.list-view-state-summary').exists()).toBe(false)
+    idle.unmount()
+    const listFields: ListFieldDefinition[] = [
+      { key: 'name', label: '名称', type: 'text', column: true, filter: true, sort: true },
+      { key: 'amount', label: '金额', role: 'decoration', column: { align: 'right' } },
+    ]
+    const active = mount(DataTable, {
+      props: {
+        fields: listFields,
+        data: [{ name: '甲', amount: '1' }],
+        total: 1,
+        page: 1,
+        pageSize: 1,
+        filters: [{ field: 'name', op: 'contains', value: '甲' }],
+      },
+    })
+
+    expect(active.find('.list-view-state-summary').exists()).toBe(true)
+    active.unmount()
   })
 })

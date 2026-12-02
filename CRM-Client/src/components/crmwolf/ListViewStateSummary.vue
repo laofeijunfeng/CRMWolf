@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { X, RotateCw } from 'lucide-vue-next'
+import { Plus, RotateCw, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import type { FeedbackError } from '@/types/feedback'
@@ -8,37 +8,39 @@ import type { FilterSummaryItem, SortSummaryItem } from './listViewState'
 
 const props = withDefaults(defineProps<{
   filters: FilterSummaryItem[]
-  sorts: SortSummaryItem[]
-  hiddenColumnCount: number
+  sorts?: SortSummaryItem[]
+  hiddenColumnCount?: number
   applying?: boolean
   applyError?: FeedbackError | null
   saveViewEnabled?: boolean
   saveViewLoading?: boolean
+  addFilterEnabled?: boolean
   showSorts?: boolean
   showHiddenColumns?: boolean
   clearScope?: 'all' | 'filters' | 'filters-and-sorts'
 }>(), {
+  sorts: () => [],
+  hiddenColumnCount: 0,
   applying: false,
   applyError: null,
   saveViewEnabled: false,
   saveViewLoading: false,
-  showSorts: true,
-  showHiddenColumns: true,
-  clearScope: 'all',
+  addFilterEnabled: true,
+  showSorts: false,
+  showHiddenColumns: false,
+  clearScope: 'filters',
 })
 
-const showClear = computed(() => {
-  if (props.clearScope === 'filters') return props.filters.length > 0
-  if (props.clearScope === 'filters-and-sorts') return props.filters.length > 0 || props.sorts.length > 0
-  return props.filters.length > 0 || props.sorts.length > 0 || props.hiddenColumnCount > 0
-})
-
-const showSave = computed(() =>
-  props.saveViewEnabled && (props.filters.length > 0 || props.sorts.length > 0 || props.hiddenColumnCount > 0)
+const hasFilters = computed(() => props.filters.length > 0)
+const showSave = computed(() => props.saveViewEnabled && hasFilters.value)
+const hasActiveContent = computed(() =>
+  hasFilters.value || props.applying || props.applyError !== null
 )
 
 const emit = defineEmits<{
   'remove-filter': [id: string]
+  'edit-filter': [field: string]
+  'add-filter': []
   'clear-filters': []
   'save-view': []
   'retry-view-apply': []
@@ -55,65 +57,75 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 </script>
 
 <template>
-  <section class="list-view-state-summary" aria-label="当前列表状态">
-    <div class="list-view-state-summary-main">
-      <TooltipProvider>
-      <div class="list-view-state-summary-filters" aria-live="polite">
-        <span v-if="filters.length === 0" class="list-view-state-summary-muted">
-          无额外筛选
-        </span>
-        <span
-          v-for="filter in filters"
-          :key="filter.id"
-          class="list-view-state-summary-filter"
-          :title="getFilterSummaryTitle(filter)"
-          :aria-label="getFilterSummaryTitle(filter)"
-          role="group"
-          tabindex="0"
-        >
-          <span v-if="filter.plainValue" class="list-view-state-summary-label">{{ filter.fieldLabel }} <span v-if="filter.valueLabel" class="list-view-state-summary-value">{{ filter.valueLabel }}</span></span>
-          <span v-else class="list-view-state-summary-label">{{ filter.fieldLabel }} {{ filter.operatorLabel }}<span v-if="filter.valueLabel" class="list-view-state-summary-value">“{{ filter.valueLabel }}”</span></span>
-          <!-- title="" 阻断标签原生 title 继承，悬停 x 时只出现一个提示 -->
-          <Tooltip v-if="filter.removable">
+  <section v-if="hasActiveContent" class="list-view-state-summary" aria-label="当前筛选条件">
+    <div v-if="hasFilters" class="list-view-state-summary-card">
+      <TooltipProvider :delay-duration="250">
+        <div class="list-view-state-summary-filters" aria-live="polite">
+          <div
+            v-for="filter in filters"
+            :key="filter.id"
+            class="list-view-state-summary-filter"
+            :title="getFilterSummaryTitle(filter)"
+            :aria-label="getFilterSummaryTitle(filter)"
+            role="group"
+          >
+            <button
+              type="button"
+              class="list-view-state-summary-chip-body"
+              :aria-label="`编辑筛选：${getFilterSummaryTitle(filter)}`"
+              @click="emit('edit-filter', filter.field)"
+            >
+              <span class="list-view-state-summary-field">{{ filter.fieldLabel }}</span>
+              <span v-if="!filter.plainValue" class="list-view-state-summary-operator">{{ filter.operatorLabel }}</span>
+              <span v-if="filter.valueLabel" class="list-view-state-summary-value">{{ filter.valueLabel }}</span>
+            </button>
+            <Tooltip v-if="filter.removable">
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  class="list-view-state-summary-remove"
+                  title=""
+                  :aria-label="`移除筛选：${filter.fieldLabel}`"
+                  @click.stop="emit('remove-filter', filter.id)"
+                >
+                  <X class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>移除筛选条件</TooltipContent>
+            </Tooltip>
+          </div>
+
+          <Tooltip v-if="addFilterEnabled">
             <TooltipTrigger as-child>
               <button
                 type="button"
-                class="list-view-state-summary-remove"
-                title=""
-                :aria-label="`移除筛选：${filter.fieldLabel}`"
-                @click="emit('remove-filter', filter.id)"
+                class="list-view-state-summary-add"
+                aria-label="添加筛选条件"
+                data-testid="list-view-state-summary-add"
+                @click="emit('add-filter')"
               >
-                <X class="h-3.5 w-3.5" aria-hidden="true" />
+                <Plus class="h-4 w-4" aria-hidden="true" />
               </button>
             </TooltipTrigger>
-            <TooltipContent>移除筛选条件</TooltipContent>
+            <TooltipContent>添加筛选条件</TooltipContent>
           </Tooltip>
-        </span>
-      </div>
+        </div>
       </TooltipProvider>
 
-      <div class="list-view-state-summary-secondary">
-        <span v-if="showSorts && sorts.length > 0" class="list-view-state-summary-meta">
-          排序：{{ sorts[0]?.fieldLabel }} {{ sorts[0]?.direction === 'asc' ? '↑' : '↓' }}
-          <span v-if="sorts.length > 1">+{{ sorts.length - 1 }}</span>
-        </span>
-        <span v-if="showHiddenColumns && hiddenColumnCount > 0" class="list-view-state-summary-meta">
-          已隐藏 {{ hiddenColumnCount }} 列
-        </span>
+      <div class="list-view-state-summary-actions">
         <Button
-          v-if="showClear"
           type="button"
           variant="ghost"
           size="sm"
           class="list-view-state-summary-clear"
           @click="emit('clear-filters')"
         >
-          清除筛选
+          清除
         </Button>
         <Button
           v-if="showSave"
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           class="list-view-state-summary-save"
           :disabled="saveViewLoading"
@@ -154,25 +166,29 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
   min-width: 0;
   flex-direction: column;
   gap: $space-1;
-  padding: 0 12px;
-  border-bottom: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
+  margin-bottom: 12px;
   color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-caption);
   flex-shrink: 0;
 }
 
-.list-view-state-summary-main {
+.list-view-state-summary-card {
   display: flex;
   min-width: 0;
-  min-height: var(--touch-target);
+  min-height: 46px;
+  padding: 8px 12px;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 8px 12px;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  box-shadow: var(--shadow-1);
 }
 
 .list-view-state-summary-filters,
-.list-view-state-summary-secondary,
+.list-view-state-summary-actions,
 .list-view-state-summary-feedback,
 .list-view-state-summary-error {
   display: flex;
@@ -183,141 +199,151 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 }
 
 .list-view-state-summary-filters {
-  min-height: var(--touch-target);
+  flex: 1 1 auto;
 }
 
-.list-view-state-summary-muted {
-  color: hsl(var(--muted-foreground));
+.list-view-state-summary-actions {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .list-view-state-summary-filter {
-  position: relative;
   display: inline-flex;
-  min-height: var(--touch-target);
+  height: 28px;
   max-width: min(360px, 100%);
-  align-items: center;
-  gap: 0;
-  padding: 0 8px;
+  align-items: stretch;
+  overflow: hidden;
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: 7px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
+  transition: border-color 150ms ease;
+
+  &:hover {
+    border-color: hsl(var(--foreground) / 0.22);
+  }
 }
 
-.list-view-state-summary-filter::before {
-  position: absolute;
-  inset: 7px 0;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-md);
-  background: hsl(var(--muted));
-  pointer-events: none;
-  content: '';
-}
-
-.list-view-state-summary-filter > * {
-  position: relative;
-}
-
-// 文字合成一个盒子，截断时整句只有一个“…”
-.list-view-state-summary-label {
+.list-view-state-summary-chip-body {
+  display: inline-flex;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: -2px;
+  }
 }
 
-// x 显示时文字盒让出 x 盖住的宽度（44px x − 8px 右内边距），“…”紧贴 x。
-// 百分比 max-width 不参与标签自身宽度计算，标签宽度与文字起点不变。
-.list-view-state-summary-filter:has(.list-view-state-summary-remove):hover .list-view-state-summary-label,
-.list-view-state-summary-filter:has(.list-view-state-summary-remove):focus-within .list-view-state-summary-label {
-  max-width: calc(100% - (var(--touch-target) - 8px));
+.list-view-state-summary-field {
+  display: inline-flex;
+  height: 100%;
+  align-items: center;
+  padding: 0 8px;
+  background: hsl(var(--muted));
+  border-right: 1px solid hsl(var(--border));
+  color: hsl(var(--muted-foreground));
+  font-weight: 500;
+  flex-shrink: 0;
 }
 
-.list-view-state-summary-filter:focus-visible {
-  outline: 2px solid hsl(var(--ring) / 0.5);
-  outline-offset: 2px;
+.list-view-state-summary-operator {
+  padding: 0 4px 0 7px;
+  color: hsl(var(--muted-foreground));
+  flex-shrink: 0;
 }
 
 .list-view-state-summary-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 7px 0 3px;
   color: hsl(var(--foreground));
+  font-weight: 500;
 }
 
 .list-view-state-summary-remove {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  z-index: 1;
   display: inline-flex;
-  width: var(--touch-target);
-  height: var(--touch-target);
-  min-width: var(--touch-target);
-  min-height: var(--touch-target);
+  width: 24px;
+  height: 100%;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-left: 1px solid hsl(var(--border) / 0.6);
   background: transparent;
   color: hsl(var(--muted-foreground));
   cursor: pointer;
-  transition: none;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-  transform: translateY(-50%);
-  visibility: visible;
+  transition: background-color 150ms ease, color 150ms ease;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--wash-hover);
+    color: hsl(var(--foreground));
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: -2px;
+  }
 }
 
-.list-view-state-summary-filter:hover .list-view-state-summary-remove,
-.list-view-state-summary-filter:focus-within .list-view-state-summary-remove {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
+.list-view-state-summary-add {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--wash-hover);
+    color: hsl(var(--foreground));
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: 2px;
+  }
 }
 
-.list-view-state-summary-remove::before {
-  position: absolute;
-  inset: 7px 1px 7px 0;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  background: hsl(var(--muted));
-  content: '';
-  pointer-events: none;
+.list-view-state-summary-clear {
+  height: 28px;
+  padding-inline: 8px;
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+
+  &:hover {
+    color: hsl(var(--foreground));
+  }
 }
 
-.list-view-state-summary-remove > * {
-  position: relative;
-  z-index: 1;
-}
-
-.list-view-state-summary-remove:hover,
-.list-view-state-summary-remove:focus-visible {
+.list-view-state-summary-save {
+  height: 28px;
+  padding-inline: 10px;
+  font-size: var(--font-size-caption);
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  border-radius: var(--radius-md);
   color: hsl(var(--foreground));
 }
 
-// 在标签同色实底上叠一层前景水洗，加深一档且不透字
-.list-view-state-summary-remove:hover::before,
-.list-view-state-summary-remove:focus-visible::before {
-  background: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl(var(--muted));
-}
-
-.list-view-state-summary-remove:focus-visible {
-  outline: 2px solid hsl(var(--ring) / 0.5);
-  outline-offset: 2px;
-}
-
-.list-view-state-summary-clear,
-.list-view-state-summary-save {
-  height: 28px;
-  padding-inline: 6px;
-  color: hsl(var(--brand));
-}
-
-.list-view-state-summary-secondary {
-  color: hsl(var(--muted-foreground));
-}
-
-.list-view-state-summary-meta {
-  white-space: nowrap;
-}
-
 .list-view-state-summary-feedback {
+  padding: 4px 2px 0;
   color: hsl(var(--muted-foreground));
 }
 
@@ -348,14 +374,10 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 }
 
 @media (max-width: $bp-sm - 1) {
-  .list-view-state-summary {
-    padding-inline: 0;
-  }
-
-  .list-view-state-summary-main {
+  .list-view-state-summary-card {
     align-items: flex-start;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
 
   .list-view-state-summary-filters {
@@ -366,16 +388,9 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
     max-width: 100%;
   }
 
-  .list-view-state-summary-filter .list-view-state-summary-remove {
-    width: var(--touch-target);
-    min-width: var(--touch-target);
-    opacity: 1;
-    pointer-events: auto;
-    visibility: visible;
-  }
-
-  .list-view-state-summary-filter:has(.list-view-state-summary-remove) .list-view-state-summary-label {
-    max-width: calc(100% - (var(--touch-target) - 8px));
+  .list-view-state-summary-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 

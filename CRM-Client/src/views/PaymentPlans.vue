@@ -801,7 +801,7 @@ defineExpose({
 
 .payment-plans-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;

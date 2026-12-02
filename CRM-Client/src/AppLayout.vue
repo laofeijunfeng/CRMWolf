@@ -382,7 +382,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: hsl(var(--card));
+  background: hsl(var(--background));
 }
 
 .main-content.main-content--contained {

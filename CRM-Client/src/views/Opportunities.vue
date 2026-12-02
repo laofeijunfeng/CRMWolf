@@ -21,7 +21,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -150,71 +150,61 @@ const purchaseTypeOptions = [
 const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
     { key: 'public_id', label: '业务 ID', type: 'text', export: true },
-    { key: 'opportunity_name', label: '商机名称', type: 'text', column: { width: '220px' }, filter: true, sort: true },
-    {
-      key: 'owner',
-      label: '负责人',
-      type: 'enum',
-      options: ownerFilterOptions.value.map((owner) => ({
-        value: owner.id,
-        label: owner.name
-      })),
-      column: { width: '100px' },
-      filter: { apiKey: 'owner_id' },
-      sort: { apiKey: 'owner_id' }
-    },
-    { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '150px' }, filter: true, sort: true },
-    { key: 'product_name', label: '产品', type: 'text', column: { width: '180px' }, filter: true, sort: true },
+    { key: 'opportunity_name', label: '商机名称', type: 'text', column: { width: '176px' }, filter: true, sort: true },
+    { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '138px' }, filter: true, sort: true },
+    { key: 'product_name', label: '产品', type: 'text', column: false, filter: true, sort: true, export: true },
     {
       key: 'total_amount',
       label: '预计金额',
       type: 'number',
-      column: { align: 'right', width: '130px' },
+      column: { align: 'right', width: '136px' },
       filter: true,
       sort: true
     },
-    { key: 'user_count', label: '用户数', type: 'number', column: { align: 'right', width: '100px' } },
+    { key: 'user_count', label: '用户数', type: 'number', column: false, filter: true, sort: true, export: true },
     {
       key: 'license_type',
       label: '授权模式',
       type: 'enum',
       options: licenseTypeOptions,
-      column: { align: 'center', width: '100px' },
+      column: false,
       filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'purchase_type',
       label: '采购类型',
       type: 'enum',
       options: purchaseTypeOptions,
-      column: { align: 'center', width: '100px' },
+      column: false,
       filter: true,
-      sort: true
-    },
-    {
-      key: 'expected_closing_date',
-      label: '预计成交日期',
-      type: 'date',
-      column: { width: '140px' },
-      filter: true,
-      sort: true
+      sort: true,
+      export: true
     },
     {
       key: 'stage',
       label: '销售阶段',
       type: 'text',
-      column: { width: '120px' },
+      column: { width: '100px' },
       filter: { apiKey: 'stage_name' },
       sort: { apiKey: 'stage_name' }
     },
-    { key: 'win_probability', label: '赢率', type: 'number', column: { align: 'right', width: '80px' } },
+    { key: 'win_probability', label: '赢率', type: 'number', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'expected_closing_date',
+      label: '预计成交日期',
+      type: 'date',
+      column: { width: '116px' },
+      filter: true,
+      sort: true
+    },
     {
       key: 'status',
       label: '状态',
       type: 'enum',
       options: opportunityStatusOptions,
-      column: { align: 'center', width: '100px' },
+      column: { align: 'center', width: '108px' },
       filter: true,
       sort: true
     },
@@ -228,9 +218,24 @@ const fields = computed<ListFieldDefinition[]>(() => {
         { value: 'approved', label: '已通过' },
         { value: 'rejected', label: '已驳回' }
       ],
-      column: { align: 'center', width: '110px' }
+      column: false,
+      filter: true,
+      sort: true,
+      export: true
     },
-    { key: 'created_time', label: '创建时间', type: 'date', column: { width: '160px' } },
+    {
+      key: 'owner',
+      label: '负责人',
+      type: 'enum',
+      options: ownerFilterOptions.value.map((owner) => ({
+        value: owner.id,
+        label: owner.name
+      })),
+      column: { width: '116px' },
+      filter: { apiKey: 'owner_id' },
+      sort: { apiKey: 'owner_id' }
+    },
+    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
   ]
   return catalog
 })
@@ -493,6 +498,7 @@ const handleDisplayModeChange = (mode: string): void => {
   if (mode === displayMode.value) return
   displayMode.value = mode
   closeOpportunityChartBucket()
+  void customFilterViews.updateActiveCustomViewConfig()
   void refreshActiveOpportunityView()
 }
 
@@ -942,6 +948,19 @@ const getApprovalPhaseClass = (phase: string | undefined): string => {
   return normalized === '' ? 'status-default' : (map[normalized] ?? 'status-default')
 }
 
+const getOpportunityTermsMeta = (row: OpportunityListResponse): string => {
+  const licenseLabel = licenseTypeOptions.find((item) => item.value === row.license_type)?.label ?? ''
+  const purchaseLabel = purchaseTypeOptions.find((item) => item.value === row.purchase_type)?.label ?? ''
+  const usersLabel = row.user_count ? `${row.user_count}人` : ''
+  return [licenseLabel, purchaseLabel, usersLabel].filter(Boolean).join(' · ')
+}
+
+const getOpportunityProductLine = (row: OpportunityListResponse): string => {
+  const product = getOpportunityProductName(row)
+  const modules = getOpportunityModuleNames(row)
+  return [product && product !== '-' ? product : '', modules].filter(Boolean).join(' · ')
+}
+
 // ==================== Lifecycle ====================
 onMounted(async () => {
   await Promise.all([
@@ -1009,7 +1028,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="opportunities-page">
+  <div class="opportunities-page" :class="{ 'h-auto overflow-visible': displayMode === 'chart' }">
     <!-- DataTable -->
     <DataTable
       :export-enabled="canExportOpportunities"
@@ -1068,12 +1087,11 @@ defineExpose({
       @retry="refreshActiveOpportunityView"
     >
       <template #tableTools>
-        <Tabs :model-value="displayMode" class="ml-auto w-auto shrink-0" @update:model-value="handleDisplayModeChange">
-          <TabsList aria-label="商机展示" class="h-8 p-0.5">
-            <TabsTrigger value="table" class="h-control-xs px-space-3 py-0">列表</TabsTrigger>
-            <TabsTrigger value="chart" class="h-control-xs px-space-3 py-0">图表</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <ListDisplayModeSwitcher
+          :model-value="displayMode"
+          aria-label="商机展示"
+          @update:model-value="handleDisplayModeChange"
+        />
       </template>
       <template v-if="displayMode === 'chart'" #replacement>
         <OpportunityChartPage
@@ -1131,91 +1149,85 @@ defineExpose({
         <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
 
-      <!-- 商机名称 -->
+      <!-- 商机名称（含产品与模块） -->
       <template #cell-opportunity_name="{ row }">
-        <span class="opportunity-name" @click.stop="openOpportunitySheet(row.id)">
-          {{ row.opportunity_name }}
-        </span>
-      </template>
-
-      <!-- 客户名称 -->
-      <template #cell-customer_name="{ row }">
-        <span class="link-text" @click.stop="handleViewCustomer(row.customer_id)">
-          {{ row.customer_name || '-' }}
-        </span>
-      </template>
-
-      <template #cell-product_name="{ row }">
-        <div class="opportunity-product-cell">
-          <span class="opportunity-product-name">{{ getOpportunityProductName(row) }}</span>
-          <span v-if="getOpportunityModuleNames(row)" class="opportunity-product-modules">
-            {{ getOpportunityModuleNames(row) }}
+        <div class="data-table-stacked-cell">
+          <span class="opportunity-name block min-w-0 max-w-full truncate" @click.stop="openOpportunitySheet(row.id)">
+            {{ row.opportunity_name }}
+          </span>
+          <span
+            v-if="getOpportunityProductLine(row)"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ getOpportunityProductLine(row) }}
           </span>
         </div>
       </template>
 
-      <!-- 预计金额 -->
+      <!-- 客户名称 -->
+      <template #cell-customer_name="{ row }">
+        <span class="link-text block min-w-0 max-w-full truncate" @click.stop="handleViewCustomer(row.customer_id)">
+          {{ row.customer_name || '-' }}
+        </span>
+      </template>
+
+      <!-- 预计金额（含授权模式、采购类型与用户数） -->
       <template #cell-total_amount="{ row }">
-        <AmountText :value="row.total_amount" tone="primary" />
-      </template>
-
-      <!-- 用户数 -->
-      <template #cell-user_count="{ row }">
-        {{ row.user_count || '-' }}
-      </template>
-
-      <!-- 授权模式 -->
-      <template #cell-license_type="{ row }">
-        <StatusBadge
-          v-if="row.license_type"
-          :status="row.license_type"
-          type="authorizationMode"
-        />
-        <span v-else class="text-muted-foreground">-</span>
-      </template>
-
-      <!-- 采购类型 -->
-      <template #cell-purchase_type="{ row }">
-        <StatusBadge
-          v-if="row.purchase_type"
-          :status="row.purchase_type"
-          type="procurementType"
-        />
-        <span v-else class="text-muted-foreground">-</span>
+        <div class="data-table-stacked-cell">
+          <AmountText :value="row.total_amount" tone="primary" />
+          <span
+            v-if="getOpportunityTermsMeta(row)"
+            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
+          >
+            {{ getOpportunityTermsMeta(row) }}
+          </span>
+        </div>
       </template>
 
       <!-- 预计成交日期 -->
       <template #cell-expected_closing_date="{ row }">
-        {{ formatDate(row.expected_closing_date) }}
+        <span class="tabular-nums">{{ formatDate(row.expected_closing_date) }}</span>
       </template>
 
-      <!-- 销售阶段 -->
+      <!-- 销售阶段（含赢率） -->
       <template #cell-stage="{ row }">
-        <span :class="['status-badge', getStageClass(row.win_probability)]">
-          {{ getOpportunityStageName(row) }}
-        </span>
+        <div class="data-table-stacked-cell">
+          <span :class="['status-badge w-fit', getStageClass(row.win_probability)]">
+            {{ getOpportunityStageName(row) }}
+          </span>
+          <span
+            v-if="row.win_probability !== undefined"
+            class="text-caption tabular-nums text-muted-foreground"
+          >
+            赢率 {{ row.win_probability }}%
+          </span>
+        </div>
       </template>
 
-      <!-- 赢率 -->
-      <template #cell-win_probability="{ row }">
-        {{ row.win_probability !== undefined ? row.win_probability + '%' : '-' }}
-      </template>
-
-      <!-- 负责人 -->
+      <!-- 负责人（含创建时间） -->
       <template #cell-owner="{ row }">
-        {{ row.owner_info?.name || '-' }}
+        <div class="data-table-stacked-cell">
+          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_info?.name || '-' }}</span>
+          <span
+            v-if="row.created_time"
+            class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
+          >
+            {{ formatDate(row.created_time) }}
+          </span>
+        </div>
       </template>
 
-      <!-- 状态 -->
+      <!-- 状态（含审批状态） -->
       <template #cell-status="{ row }">
-        <StatusBadge :status="mapOpportunityStatus(row.status)" type="opportunity" />
-      </template>
-
-      <!-- 审批 -->
-      <template #cell-approval_phase="{ row }">
-        <span :class="['status-badge', getApprovalPhaseClass(row.approval_phase)]">
-          {{ getApprovalPhaseText(row.approval_phase) }}
-        </span>
+        <div class="data-table-stacked-cell">
+          <StatusBadge :status="mapOpportunityStatus(row.status)" type="opportunity" />
+          <span
+            v-if="row.approval_phase"
+            class="text-caption text-muted-foreground"
+          >
+            审批：{{ getApprovalPhaseText(row.approval_phase) }}
+          </span>
+        </div>
       </template>
 
       <!-- 操作 -->
@@ -1271,7 +1283,7 @@ defineExpose({
 
 .opportunities-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--card));
+  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;

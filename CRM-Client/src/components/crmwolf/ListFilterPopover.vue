@@ -9,9 +9,16 @@ import Calendar from '@/components/ui/calendar/Calendar.vue'
 import TableToolbarButton from './TableToolbarButton.vue'
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger
 } from '@/components/ui/popover'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { formatLocalDate } from '@/utils/format'
 import {
   isDatePresetOperator,
@@ -60,6 +67,9 @@ let mediaQuery: MediaQueryList | undefined
 
 const activeConditions = computed(() => normalizeConditions(props.modelValue))
 const activeFilterCount = computed(() => activeConditions.value.length)
+const filterTooltip = computed(() =>
+  activeFilterCount.value > 0 ? `筛选（${activeFilterCount.value} 项）` : '筛选'
+)
 const activeField = computed(() => props.fields.find((field) => field.key === activeFieldKey.value))
 const activeOperatorOptions = computed(() => {
   if (activeField.value === undefined) return []
@@ -549,22 +559,46 @@ watch(() => props.modelValue, () => {
     syncDrafts(activeField.value)
   }
 })
+
+function openPopover(fieldKey?: string): void {
+  open.value = true
+  if (fieldKey !== undefined && fieldKey !== '') {
+    void nextTick(() => {
+      showField(fieldKey)
+    })
+  }
+}
+
+defineExpose({ openPopover })
 </script>
 
 <template>
   <Popover v-model:open="open">
-    <PopoverTrigger as-child>
-      <TableToolbarButton
-        :active="activeFilterCount > 0"
-        :count="activeFilterCount"
-      >
-        <Filter class="w-4 h-4" aria-hidden="true" />
-        <span>筛选</span>
-      </TableToolbarButton>
-    </PopoverTrigger>
+    <PopoverAnchor as-child>
+      <span class="inline-flex">
+        <TooltipProvider :delay-duration="250">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <PopoverTrigger as-child>
+                <TableToolbarButton
+                  icon-only
+                  :active="activeFilterCount > 0"
+                  :count="activeFilterCount"
+                  :aria-label="filterTooltip"
+                  data-testid="list-filter-trigger"
+                >
+                  <Filter class="h-4 w-4" aria-hidden="true" />
+                </TableToolbarButton>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{{ filterTooltip }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </span>
+    </PopoverAnchor>
 
     <PopoverContent
-      align="start"
+      align="end"
       class="list-filter-popover"
     >
       <div class="filter-menu">
@@ -588,7 +622,7 @@ watch(() => props.modelValue, () => {
                 <span>{{ field.label }}</span>
               </span>
               <span v-if="selectedCount(field) > 0" class="filter-field-count">{{ selectedCount(field) }}</span>
-              <span aria-hidden="true">›</span>
+              <span aria-hidden="true">‹</span>
             </button>
           </li>
         </ul>
@@ -767,6 +801,7 @@ watch(() => props.modelValue, () => {
 
 .filter-panel-anchor {
   position: relative;
+  order: -1;
   align-self: flex-start;
 }
 
@@ -840,7 +875,8 @@ watch(() => props.modelValue, () => {
 .filter-field-panel {
   position: absolute;
   top: var(--filter-panel-top, 0);
-  left: calc(100% + #{$space-1});
+  right: calc(100% + #{$space-2});
+  left: auto;
   width: max-content;
   min-width: 240px;
   max-width: min(360px, calc(100vw - 220px));

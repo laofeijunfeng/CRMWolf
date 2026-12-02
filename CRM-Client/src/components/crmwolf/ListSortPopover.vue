@@ -4,9 +4,16 @@ import { ArrowUpDown, CalendarDays, Circle, Hash, MapPin, Type, UserRound } from
 import TableToolbarButton from './TableToolbarButton.vue'
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger
 } from '@/components/ui/popover'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import type { ListSortCondition, ListSortDirection, ListSortField, ListSortFieldType } from './listSortTypes'
 
 const NARROW_QUERY = '(max-width: 767px)'
@@ -15,9 +22,11 @@ const props = withDefaults(defineProps<{
   fields: ListSortField[]
   modelValue?: ListSortCondition[]
   open?: boolean | null
+  iconOnly?: boolean
 }>(), {
   modelValue: () => [],
-  open: null
+  open: null,
+  iconOnly: true,
 })
 
 const emit = defineEmits<{
@@ -179,6 +188,15 @@ watch(open, (isOpen) => {
   if (!isOpen) activeFieldKey.value = ''
 })
 
+const sortTooltip = computed(() => {
+  const first = applied.value[0]
+  if (first === undefined) return '排序'
+  const fieldLabel = props.fields.find((field) => field.key === first.field)?.label ?? first.field
+  const arrow = first.direction === 'asc' ? '↑' : '↓'
+  const suffix = applied.value.length > 1 ? ` +${applied.value.length - 1}` : ''
+  return `排序：${fieldLabel} ${arrow}${suffix}`
+})
+
 onMounted(() => {
   mediaQuery = window.matchMedia(NARROW_QUERY)
   narrow.value = mediaQuery.matches
@@ -193,17 +211,40 @@ onBeforeUnmount(() => {
 
 <template>
   <Popover v-model:open="open">
-    <PopoverTrigger as-child>
+    <PopoverAnchor v-if="iconOnly" as-child>
+      <span class="inline-flex">
+        <TooltipProvider :delay-duration="250">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <PopoverTrigger as-child>
+                <TableToolbarButton
+                  icon-only
+                  :active="applied.length > 0"
+                  :count="applied.length"
+                  :aria-label="sortTooltip"
+                  data-testid="list-sort-trigger"
+                >
+                  <ArrowUpDown class="h-4 w-4" aria-hidden="true" />
+                </TableToolbarButton>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{{ sortTooltip }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </span>
+    </PopoverAnchor>
+    <PopoverTrigger v-else as-child>
       <TableToolbarButton
         :active="applied.length > 0"
         :count="applied.length"
+        :aria-label="sortTooltip"
       >
-        <ArrowUpDown class="w-4 h-4" aria-hidden="true" />
+        <ArrowUpDown class="h-4 w-4" aria-hidden="true" />
         <span>排序</span>
       </TableToolbarButton>
     </PopoverTrigger>
 
-    <PopoverContent align="start" class="list-sort-popover">
+    <PopoverContent align="end" class="list-sort-popover">
       <div class="sort-menu">
         <ul ref="fieldListRef" class="sort-field-list">
           <li
@@ -226,7 +267,7 @@ onBeforeUnmount(() => {
                 <span>{{ field.label }}</span>
               </span>
               <span v-if="priorityOf(field.key) !== null" class="sort-field-priority">{{ priorityOf(field.key) }}</span>
-              <span aria-hidden="true">›</span>
+              <span aria-hidden="true">‹</span>
             </button>
           </li>
         </ul>
@@ -277,6 +318,7 @@ onBeforeUnmount(() => {
 
 .sort-panel-anchor {
   position: relative;
+  order: -1;
   align-self: flex-start;
 }
 
@@ -343,7 +385,8 @@ onBeforeUnmount(() => {
 .sort-direction-panel {
   position: absolute;
   top: var(--sort-panel-top, 0);
-  left: calc(100% + #{$space-1});
+  right: calc(100% + #{$space-2});
+  left: auto;
   width: max-content;
   min-width: 160px;
   max-width: min(360px, calc(100vw - 220px));

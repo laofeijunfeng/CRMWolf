@@ -87,21 +87,25 @@ describe('ListAdvancedTools', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows sort and column configuration as first-level desktop actions', async () => {
+  const buttonLabel = (button: Element): string => {
+    const text = (button.textContent ?? '').replace(/\s+/g, '')
+    if (text.length > 0) return text
+    return button.getAttribute('aria-label') ?? ''
+  }
+
+  it('shows sort and column configuration as first-level desktop icon actions', async () => {
     mockViewportWidth(1440)
     const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
     wrappers.push(wrapper)
     await flushPromises()
 
-    const buttonLabels = Array.from(document.body.querySelectorAll('button')).map((button) => (
-      button.textContent?.replace(/\s+/g, '') ?? ''
-    ))
+    const buttonLabels = Array.from(document.body.querySelectorAll('button')).map(buttonLabel)
     expect(buttonLabels).toContain('排序')
     expect(buttonLabels).toContain('字段配置')
     expect(buttonLabels).not.toContain('更多设置')
 
     const sortButton = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.includes('排序') === true
+      buttonLabel(button).includes('排序')
     ))
     expect(sortButton).toBeDefined()
     sortButton?.click()
@@ -114,12 +118,12 @@ describe('ListAdvancedTools', () => {
     const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
     wrappers.push(wrapper)
 
-    const buttonLabels = wrapper.findAll('button').map((button) => button.text().replace(/\s+/g, ''))
-    expect(buttonLabels).toContain('更多设置')
+    const buttonLabels = wrapper.findAll('button').map((button) => buttonLabel(button.element))
+    expect(buttonLabels).toContain('更多列表设置')
     expect(buttonLabels).not.toContain('排序')
     expect(buttonLabels).not.toContain('字段配置')
 
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').trigger('click')
     await flushPromises()
     expect(document.body.textContent).toContain('列表设置')
     expect(document.body.textContent).toContain('排序')
@@ -139,13 +143,14 @@ describe('ListAdvancedTools', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    expect(wrapper.get('button').text()).toContain('更多设置')
+    expect(buttonLabel(wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').element)).toContain('更多列表设置')
 
     viewport.setWidth(768)
     await flushPromises()
     const desktopTarget = wrapper.get('.list-advanced-tools-desktop').element
-    expect(desktopTarget.textContent).toContain('排序')
-    expect(desktopTarget.textContent).toContain('字段配置')
+    const desktopLabels = Array.from(desktopTarget.querySelectorAll('button')).map(buttonLabel)
+    expect(desktopLabels).toContain('排序')
+    expect(desktopLabels).toContain('字段配置')
   })
 
   it('keeps the selected sort visible while crossing the compact breakpoint', async () => {
@@ -165,7 +170,7 @@ describe('ListAdvancedTools', () => {
 
     await flushPromises()
     const sortTrigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.includes('排序') === true
+      buttonLabel(button).includes('排序')
     ))
     sortTrigger?.click()
     await flushPromises()
@@ -179,7 +184,7 @@ describe('ListAdvancedTools', () => {
 
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
-    expect(wrapper.get('button').text()).toContain('更多设置')
+    expect(buttonLabel(wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').element)).toContain('更多列表设置')
   })
 
   it('preserves the selected column scope while crossing the compact breakpoint', async () => {
@@ -189,7 +194,7 @@ describe('ListAdvancedTools', () => {
 
     await flushPromises()
     const columnTrigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.includes('字段配置') === true
+      buttonLabel(button).includes('字段配置')
     ))
     columnTrigger?.click()
     await flushPromises()
@@ -222,8 +227,8 @@ describe('ListAdvancedTools', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    const trigger = Array.from(document.body.querySelectorAll('button')).find(button => (
-      button.textContent?.includes('视图配置') === true
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
+      buttonLabel(button).includes('视图配置')
     ))
     expect(trigger).toBeDefined()
     trigger?.click()
@@ -244,9 +249,10 @@ describe('ListAdvancedTools', () => {
     const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
     wrappers.push(wrapper)
     await flushPromises()
+    const labels = Array.from(document.body.querySelectorAll('button')).map(buttonLabel)
     expect(document.body.textContent).not.toContain('看板')
     expect(document.body.textContent).not.toContain('列表')
-    expect(document.body.textContent).not.toContain('视图配置')
-    expect(document.body.textContent).toContain('字段配置')
+    expect(labels.some((label) => label.includes('视图配置'))).toBe(false)
+    expect(labels.some((label) => label.includes('字段配置'))).toBe(true)
   })
 })

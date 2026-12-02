@@ -11,7 +11,7 @@
 
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
-| `--background` | `#fcfcfd` | 页面与侧栏表面。 |
+| `--background` / `--sidebar-background` | `#f6f8fa` / `#fcfcfd` | 列表与主画布 / 侧栏独立暖白表面。 |
 | `--card` / `--popover` | `#fff` | 卡片、表格与浮层表面。 |
 | `--muted` | `#f1f5f9` | 辅助背景、看板列。 |
 | `--foreground` | `#020817` | 主信息与输入值。 |
@@ -21,8 +21,7 @@
 | `--brand` | `#0472c3` | 链接、活动导航、选中、品牌标识。 |
 | `--ring` / 焦点轮廓 | `= --brand` / `2px` 实线，外偏移 `2px` | 全局焦点环，50% 不透明度；`*:focus-visible` 全站唯一焦点样式。 |
 | `--ring-input` | `#1f8aff` | 输入与选择控件获焦边框。 |
-| `--accent` | `#f5f5f6` | 白底上的悬停等值色。 |
-| `--wash-hover` / `--wash-selected` | 前景色 4% / 8% 半透明 | 行悬停 / 选中；叠白 = `#f5f5f6` / `#ebebec`。 |
+| `--accent` / `--wash-hover` / `--wash-selected` | `#f5f5f6` / 前景色 4% / 8% 半透明 | 悬停等值色 / 嵌入式行悬停与选中；叠白 = `#f5f5f6` / `#ebebec`。 |
 
 ## 状态语气
 
@@ -52,6 +51,7 @@
 | `--shadow-1` | `0 1px 2px rgb(0 0 0 / .05)` | 轻微抬起。 |
 | `--shadow-2` | `0 4px 12px -2px rgb(0 0 0 / .08), 0 2px 4px rgb(0 0 0 / .04)` | 菜单、下拉、Tooltip。 |
 | `--shadow-3` | `0 9px 48px rgb(0 0 0 / .08), 0 6px 24px rgb(0 0 0 / .1), 0 1px 1px rgb(0 0 0 / .04)` | 模态浮层。 |
+| `--scrim-sheet` / `--scrim-modal` | `rgb(2 8 23 / 0.16)` / `rgb(2 8 23 / 0.32)` | 抽屉轻遮罩 / 弹窗中遮罩（禁止纯黑高不透明）。 |
 
 ## 控件与版式
 
@@ -94,7 +94,7 @@
 | `--sidebar-width` | `220px` | 桌面侧栏宽度。 |
 | `--topbar-height` / `--context-tabs-height` | `56px` / `36px` | 顶栏 / 上下文标签栏。 |
 | 卡片内边距 / 卡片间距 / 模块间距 | `$space-4` / `$space-4` / `$space-6`（移动端 `$space-3` / `$space-4` / `$space-4`） | 容器节奏。 |
-| 表格行 / 表头最小高度；表格单元格内边距 | `44px`；纵 `12px` / 横 `8px`（移动端 `8px 4px`） | 数据表格。 |
+| 桌面列表条目卡 / 列引导条 / 分页底条；嵌入表行高 | 卡片 `56px`（compact `44px`）、行距 `8/6px` / 表头 `32px` / 底条 `44px`；嵌入表 `44px` | 数据表格（模板 3 与嵌入态）。 |
 | 列表 / 菜单行高 | `36px`（单行）/ `52px`（双行） | 菜单项、紧凑列表行；双行含主次两行文字。 |
 | `$bp-xs/sm/md/lg` | `375` / `768` / `1024` / `1440px` | 断点，与 Tailwind `screens` 一致。 |
 | `--safe-top` / `--safe-bottom`；移动端视口高度 | `env(safe-area-inset-top/bottom, 0px)`；`min(100vh, 100dvh)` | 安全区域；动态视口。 |

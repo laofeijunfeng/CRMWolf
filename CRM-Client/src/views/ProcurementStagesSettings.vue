@@ -200,6 +200,7 @@ useTopBarRegistration({
     <ErrorState v-else-if="methodId === null" variant="error" title="采购方式不存在" description="请从采购方式管理页面选择有效的采购方式。" />
     <DataTable
       v-else
+      density="compact"
       :fields="fields"
       :data="displayedStages"
       :loading="loading"

@@ -36,7 +36,9 @@ const findButton = (label: string): HTMLButtonElement => {
 }
 
 const openToolbarPopover = async (wrapper: VueWrapper, triggerLabel: string): Promise<void> => {
-  const trigger = wrapper.findAll('button').find((button) => button.text().includes(triggerLabel))
+  const trigger = wrapper.findAll('button').find((button) => (
+    button.text().includes(triggerLabel) || (button.attributes('aria-label')?.includes(triggerLabel) ?? false)
+  ))
   if (trigger === undefined) {
     throw new Error(`Trigger not found: ${triggerLabel}`)
   }

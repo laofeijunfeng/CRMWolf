@@ -3,14 +3,21 @@ import { describe, expect, it } from 'vitest'
 import DataTableSearch from '../DataTableSearch.vue'
 
 describe('DataTableSearch', () => {
-  it('keeps input as a draft and only publishes it after an explicit submit', async () => {
+  it('renders a collapsed 32px icon trigger by default and expands inline on click', async () => {
     const wrapper = mount(DataTableSearch, {
       props: {
         modelValue: '',
         placeholder: '搜索编号、客户、合同',
       },
     })
+
+    expect(wrapper.find('input').exists()).toBe(false)
+    const trigger = wrapper.get('[data-testid="data-table-search-trigger"]')
+    expect(trigger.attributes('aria-label')).toBe('搜索')
+
+    await trigger.trigger('click')
     const input = wrapper.get('input')
+    expect(input.attributes('placeholder')).toBe('搜索编号、客户、合同')
 
     await input.setValue('  Alpha  ')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
@@ -21,11 +28,12 @@ describe('DataTableSearch', () => {
     expect(wrapper.emitted('search')).toEqual([['Alpha']])
   })
 
-  it('keeps the compact focus ring without a white offset halo', () => {
+  it('keeps the compact focus ring without a white offset halo when expanded', async () => {
     const wrapper = mount(DataTableSearch, {
       props: { modelValue: '' },
     })
 
+    await wrapper.get('[data-testid="data-table-search-trigger"]').trigger('click')
     const inputGroup = wrapper.get('[data-slot="input-group"]')
     const input = wrapper.get('input')
     const focusOffsetClass = 'has-[[data-slot=input-group-control]:focus-visible]:ring-offset-0'

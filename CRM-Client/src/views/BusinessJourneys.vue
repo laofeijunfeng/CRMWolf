@@ -511,6 +511,8 @@ onMounted(() => {
     >
       <template #tableTools>
         <TableToolbarButton
+          icon-only
+          tooltip="刷新业务旅程"
           :disabled="displayMode === 'table' ? tableLoading : displayMode === 'board' ? boardLoading : chartLoading"
           aria-label="刷新业务旅程"
           @click="refreshActiveProjection"
@@ -520,7 +522,6 @@ onMounted(() => {
             :class="{ spinning: displayMode === 'table' ? tableLoading : displayMode === 'board' ? boardLoading : chartLoading }"
             aria-hidden="true"
           />
-          刷新
         </TableToolbarButton>
       </template>
 
@@ -586,7 +587,7 @@ onMounted(() => {
   overflow: hidden;
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
   gap: 16px;
-  background: hsl(var(--card));
+  background: hsl(var(--background));
 }
 
 @media (max-width: 900px) {

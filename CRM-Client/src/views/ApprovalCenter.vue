@@ -21,7 +21,7 @@
   性能优化：列表只调 1 次 listApprovals；详情走单点 getApprovalDetail。
 -->
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-card p-[var(--page-padding)]">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)]">
     <!-- DataTable 负责列表读取错误、空状态和刷新状态；失败时保留已成功加载的数据 -->
     <!-- DataTable（桌面 + 移动端卡片） -->
       <DataTable
@@ -1240,14 +1240,14 @@ const approvalBusinessTypeOptions = [
 const approvalStatusOptions = getStatusOptions('approval')
 
 const fields: ListFieldDefinition[] = [
-  { key: 'application_number', label: '单号', type: 'text', column: { width: '180px', fixed: 'left' }, filter: true },
-  { key: 'business_type', label: '类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '90px', align: 'center' }, filter: { label: '单据类型' } },
-  { key: 'entity_name', label: '实体', type: 'text', column: { width: '160px' }, filter: true },
-  { key: 'entity_amount', label: '金额', type: 'number', column: { width: '130px', align: 'right' }, filter: true },
-  { key: 'submitter_name', label: '提交人', type: 'text', column: { width: '110px' }, filter: true },
-  { key: 'created_time', label: '提交时间', type: 'date', column: { width: '150px' }, filter: true },
-  { key: 'status', label: '状态', type: 'enum', options: approvalStatusOptions, column: { width: '120px', align: 'center' }, filter: { label: '审批状态' } },
-  { key: 'overdue_hours', label: '超时', type: 'number', column: { width: '130px', align: 'center' } }
+  { key: 'application_number', label: '单号', type: 'text', column: { width: '170px', fixed: 'left' }, filter: true },
+  { key: 'business_type', label: '类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '84px', align: 'center' }, filter: { label: '单据类型' } },
+  { key: 'entity_name', label: '实体', type: 'text', column: { width: '150px' }, filter: true },
+  { key: 'entity_amount', label: '金额', type: 'number', column: { width: '120px', align: 'right' }, filter: true },
+  { key: 'submitter_name', label: '提交人', type: 'text', column: { width: '100px' }, filter: true },
+  { key: 'created_time', label: '提交时间', type: 'date', column: { width: '130px' }, filter: true },
+  { key: 'status', label: '状态', type: 'enum', options: approvalStatusOptions, column: { width: '110px', align: 'center' }, filter: { label: '审批状态' } },
+  { key: 'overdue_hours', label: '超时', type: 'number', column: { width: '110px', align: 'center' } }
 ]
 
 const ccFields: ListFieldDefinition[] = [

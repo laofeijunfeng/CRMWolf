@@ -16,6 +16,7 @@ export interface ListFieldColumnConfig {
   hideable?: boolean | undefined
   configurable?: boolean | undefined
   visible?: boolean | undefined
+  multiline?: boolean | undefined
 }
 
 export interface ListFieldQueryConfig {
@@ -74,6 +75,7 @@ export interface DataTableColumn {
   hideable?: boolean | undefined
   configurable?: boolean | undefined
   visible?: boolean | undefined
+  multiline?: boolean | undefined
 }
 
 export interface ProjectedListFields {
@@ -242,6 +244,7 @@ export function projectListFieldCatalog(fields: ListFieldDefinition[]): Projecte
       if (column.hideable !== undefined) projected.hideable = column.hideable
       if (column.configurable !== undefined) projected.configurable = column.configurable
       if (column.visible !== undefined) projected.visible = column.visible
+      if (column.multiline !== undefined) projected.multiline = column.multiline
       columns.push(projected)
     }
 

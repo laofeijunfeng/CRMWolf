@@ -9,7 +9,7 @@
  * - 桌面行操作采用“主操作 + 更多菜单”，右键作为快捷入口
  * - 统一样式（行高 44px、语义表头背景等）
  */
-import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   Pagination,
@@ -188,6 +188,8 @@ interface Props {
   summaryClearScope?: 'all' | 'filters' | 'filters-and-sorts'
   /** 只读嵌入：只渲染表格，不出工具栏、状态摘要、分页与行菜单；窄视口保持表格并在容器内横向滚动。 */
   embedded?: boolean
+  /** 桌面端条目卡密度：default（业务列表 56px）| compact（设置类配置列表 44px） */
+  density?: 'default' | 'compact'
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -216,6 +218,7 @@ const props = withDefaults(defineProps<Props>(), {
   sorts: () => [],
   mobileMode: 'card',
   embedded: false,
+  density: 'default',
   mobileTitleKey: '',
   mobileSubtitleKey: '',
   mobileStatusKey: '',
@@ -304,11 +307,13 @@ const hasDesktopRowActions = computed(() =>
 const desktopActionsColumnWidth = computed(() =>
   getDesktopTableRowActionsWidth(rowActionSets.value)
 )
-const slots = useSlots()
+const listBodyHidden = computed(() =>
+  props.contentHidden || props.viewDisplayMode === 'board' || props.viewDisplayMode === 'chart'
+)
 const tableCardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
-  if (props.embedded || props.heightStrategy === 'page' || props.heightStrategy === 'auto' || slots['replacement']) {
-    // 图表替换表格时按内容增高。
+  if (props.embedded || props.heightStrategy === 'page' || props.heightStrategy === 'auto' || listBodyHidden.value) {
+    // 图表/看板替换表格时按内容增高。
   } else {
     // 固定高度优先于 fill：列表页显式传入的 height 是防止页面随行数增长的
     // 关键约束。fill 只负责让表格内容区在这个固定卡片内占满剩余空间。
@@ -326,12 +331,10 @@ const tableCardClass = computed(() => ({
   'data-table-card--no-scroll': effectiveScrollMode.value === 'none',
   'data-table-card--compact-pagination': props.compactPagination,
   'data-table-card--embedded': props.embedded,
+  'data-table-card--compact': props.density === 'compact',
   'has-desktop-row-actions': hasDesktopRowActions.value
 }))
 const resolvedMobileMode = computed<'card' | 'table'>(() => (props.embedded ? 'table' : props.mobileMode))
-const listBodyHidden = computed(() =>
-  props.contentHidden || props.viewDisplayMode === 'board' || props.viewDisplayMode === 'chart'
-)
 const isInitialLoading = computed(() => !listBodyHidden.value && effectiveViewState.value === 'loading')
 const isRefreshing = computed(() => effectiveViewState.value === 'refreshing')
 const hasBlockingError = computed(() =>
@@ -379,12 +382,20 @@ const hasAdvancedTools = computed(() =>
 const hasTableTools = computed(() =>
   props.searchEnabled || normalizedFilterFields.value.length > 0 || hasAdvancedTools.value
 )
-const pageSizeOptions = computed(() =>
-  props.pageSizes.map((size) => ({
+const filterPopoverRef = ref<{ openPopover: (fieldKey?: string) => void } | null>(null)
+
+function handleOpenFilterPopover(fieldKey?: string): void {
+  filterPopoverRef.value?.openPopover(fieldKey)
+}
+const pageSizeOptions = computed(() => {
+  const sizes = props.pageSize > 0 && !props.pageSizes.includes(props.pageSize)
+    ? [...props.pageSizes, props.pageSize].sort((a, b) => a - b)
+    : props.pageSizes
+  return sizes.map((size) => ({
     value: String(size),
     label: `${size} 条/页`
   }))
-)
+})
 
 type ProcessedColumn = DataTableColumn & {
   fixed?: 'left' | 'right' | undefined
@@ -558,6 +569,9 @@ function isDetailColumn(column: ProcessedColumn): boolean {
   return props.rowInteractive && detailColumn.value?.key === column.key
 }
 
+const hasMultilineColumn = computed(() =>
+  processedColumns.value.some((col) => col.multiline === true)
+)
 const fallbackMetaColumns = computed(() => {
   const explicit = props.mobileMetaKeys
     .map((key) => dataColumns.value.find((col) => col.key === key))
@@ -1065,50 +1079,58 @@ onBeforeUnmount(() => {
         </ContextMenuContent>
       </ContextMenu>
       <div v-if="hasTableTools || $slots['tableTools']" class="data-table-tools">
-        <DataTableSearch
-          v-if="props.searchEnabled"
-          :model-value="props.search"
-          :placeholder="props.searchPlaceholder || '搜索'"
-          :disabled="viewApplying ?? false"
-          :loading="props.searchLoading"
-          @update:model-value="handleSearchUpdate"
-          @search="handleSearchApply"
-          @clear="handleSearchClear"
-        />
-        <ListFilterPopover
-          v-if="normalizedFilterFields.length > 0"
-          :model-value="normalizedFilters"
-          :fields="normalizedFilterFields"
-          @update:model-value="handleFilterUpdate"
-          @apply="handleFilterApply"
-        />
-        <ListAdvancedTools
-          v-if="hasAdvancedTools"
-          :sorts="normalizedSorts"
-          :sort-fields="toolbarSortFields"
-          :columns="columnConfigOptions"
-          :column-config-enabled="isColumnConfigAvailable"
-          :column-config-active="columnConfigActive"
-          :column-config-active-count="columnConfigActiveCount"
-          :column-config-scope="activeColumnConfigScope"
-          :column-preference-mode="columnPreferenceMode ?? 'default'"
-          :column-config-loading="columnConfigLoading"
-          :column-config-saving="columnConfigSaving"
-          :view-config-trigger-label="props.viewConfigTriggerLabel"
-          :view-config-panel-title="props.viewConfigPanelTitle"
-          :export-fields="exportDialogFields"
-          :export-enabled="exportAvailable"
-          :export-title="props.exportTitle"
-          :export-total="total"
-          :export-handler="props.exportHandler"
-          @update:sorts="handleSortUpdate"
-          @sort-apply="handleSortApply"
-          @sort-reset="handleSortReset"
-          @column-config-change="handleColumnConfigChange"
-          @column-config-save="handleColumnConfigSave"
-          @column-config-reset="handleColumnConfigReset(activeColumnConfigScope)"
-        />
-        <slot name="tableTools" />
+        <div class="data-table-tools-actions">
+          <DataTableSearch
+            v-if="props.searchEnabled"
+            :model-value="props.search"
+            :placeholder="props.searchPlaceholder || '搜索'"
+            :disabled="viewApplying ?? false"
+            :loading="props.searchLoading"
+            @update:model-value="handleSearchUpdate"
+            @search="handleSearchApply"
+            @clear="handleSearchClear"
+          />
+          <ListFilterPopover
+            v-if="normalizedFilterFields.length > 0"
+            ref="filterPopoverRef"
+            :model-value="normalizedFilters"
+            :fields="normalizedFilterFields"
+            @update:model-value="handleFilterUpdate"
+            @apply="handleFilterApply"
+          />
+          <ListAdvancedTools
+            v-if="hasAdvancedTools"
+            :sorts="normalizedSorts"
+            :sort-fields="toolbarSortFields"
+            :columns="columnConfigOptions"
+            :column-config-enabled="isColumnConfigAvailable"
+            :column-config-active="columnConfigActive"
+            :column-config-active-count="columnConfigActiveCount"
+            :column-config-scope="activeColumnConfigScope"
+            :column-preference-mode="columnPreferenceMode ?? 'default'"
+            :column-config-loading="columnConfigLoading"
+            :column-config-saving="columnConfigSaving"
+            :view-config-trigger-label="props.viewConfigTriggerLabel"
+            :view-config-panel-title="props.viewConfigPanelTitle"
+            :export-fields="exportDialogFields"
+            :export-enabled="exportAvailable"
+            :export-title="props.exportTitle"
+            :export-total="total"
+            :export-handler="props.exportHandler"
+            @update:sorts="handleSortUpdate"
+            @sort-apply="handleSortApply"
+            @sort-reset="handleSortReset"
+            @column-config-change="handleColumnConfigChange"
+            @column-config-save="handleColumnConfigSave"
+            @column-config-reset="handleColumnConfigReset(activeColumnConfigScope)"
+          />
+          <span
+            v-if="hasTableTools && $slots['tableTools']"
+            class="data-table-tools-divider"
+            aria-hidden="true"
+          />
+          <slot name="tableTools" />
+        </div>
       </div>
 
       <ListViewStateSummary
@@ -1123,7 +1145,10 @@ onBeforeUnmount(() => {
         :apply-error="viewApplyError ?? null"
         :save-view-enabled="filterViewSaveAvailable || props.canSaveCurrentView"
         :save-view-loading="filterViewSaving || props.viewSaveLoading"
+        :add-filter-enabled="normalizedFilterFields.length > 0"
         @remove-filter="handleRemoveFilter"
+        @edit-filter="handleOpenFilterPopover"
+        @add-filter="handleOpenFilterPopover()"
         @clear-filters="handleClearFilters"
         @save-view="emit('save-current-view')"
         @retry-view-apply="emit('retry-view-apply')"
@@ -1301,6 +1326,7 @@ onBeforeUnmount(() => {
               <th
                 v-if="hasDesktopRowActions"
                 class="data-table-header-cell data-table-actions-header"
+                :class="{ 'has-shadow': showRightShadow }"
                 aria-label="行操作"
               >
                 操作
@@ -1312,7 +1338,12 @@ onBeforeUnmount(() => {
               v-for="(row, index) in data"
               :key="getRowKey(row, index)"
               class="data-table-row"
-              :class="{ 'is-interactive': rowInteractive, 'is-context-open': rowMenuOpen && rowMenuRow === row }"
+              :class="{
+                'is-interactive': rowInteractive,
+                'is-context-open': rowMenuOpen && rowMenuRow === row,
+                'is-selected': isRowSelected(row, index),
+                'has-multiline': hasMultilineColumn
+              }"
               @click="handleRowClick(row, index)"
               @contextmenu="handleRowContextMenu($event, row, index)"
               @keydown="handleRowKeydown($event, row, index)"
@@ -1332,6 +1363,7 @@ onBeforeUnmount(() => {
                 :class="[
                   col.key === primaryColumnKey ? 'data-table-cell--primary' : '',
                   isDetailColumn(col) ? 'data-table-cell--detail' : '',
+                  col.multiline ? 'data-table-cell--multiline' : '',
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
@@ -1361,6 +1393,7 @@ onBeforeUnmount(() => {
               <td
                 v-if="hasDesktopRowActions"
                 class="data-table-cell data-table-actions-cell"
+                :class="{ 'has-shadow': showRightShadow }"
                 @click.stop
                 @pointerdown.stop
               >
@@ -1819,12 +1852,29 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 .data-table-tools {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-height: 40px;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
   padding: 6px 12px;
   border-bottom: 1px solid hsl(var(--border));
   background: hsl(var(--card));
+  flex-shrink: 0;
+}
+
+.data-table-tools-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.data-table-tools-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: hsl(var(--border));
   flex-shrink: 0;
 }
 .data-table-replacement {
@@ -1883,6 +1933,22 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     padding-top: 8px;
     padding-bottom: 8px;
     white-space: normal;
+  }
+
+  :deep(.data-table-stacked-cell) {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  &.text-right :deep(.data-table-stacked-cell) {
+    align-items: flex-end;
+  }
+
+  &.text-center :deep(.data-table-stacked-cell) {
+    align-items: center;
   }
 
   &.text-center { text-align: center; }
@@ -2102,6 +2168,185 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
   .data-table-footer--compact {
     align-items: stretch;
+  }
+}
+
+// ==================== 桌面端模板 3：脱壳独立条目卡（非 embedded）====================
+@media (min-width: $bp-sm) {
+  .data-table-card:not(.data-table-card--embedded) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+
+    .data-table-tools {
+      min-height: 32px;
+      padding: 0;
+      margin-bottom: 10px;
+      border-bottom: 0;
+      background: transparent;
+    }
+
+    .data-table-replacement {
+      background: transparent;
+    }
+
+    .data-table-content {
+      min-height: 0;
+      padding: 0 4px 8px;
+      margin: 0 -4px;
+    }
+
+    .data-table {
+      border-collapse: separate;
+      border-spacing: 0 8px;
+      margin-top: -8px;
+    }
+
+    .data-table-header {
+      background: hsl(var(--background));
+    }
+
+    .data-table-header-cell {
+      height: 36px;
+      padding: 4px 16px 8px;
+      background: hsl(var(--background));
+      font-size: var(--font-size-caption);
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: hsl(var(--muted-foreground));
+      border-bottom: 0;
+
+      &.fixed-left,
+      &.fixed-right,
+      &.data-table-selection-cell,
+      &.data-table-actions-header {
+        background: hsl(var(--background));
+        box-shadow: none;
+      }
+
+      &.fixed-left.has-shadow {
+        box-shadow: 8px 0 12px -4px hsl(var(--foreground) / 0.04);
+      }
+
+      &.fixed-right.has-shadow,
+      &.data-table-actions-header.has-shadow {
+        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.06);
+      }
+    }
+
+    .data-table-row > .data-table-cell {
+      height: 60px;
+      padding: 12px 16px;
+      background: hsl(var(--card));
+      border-top: 1px solid hsl(var(--border));
+      border-bottom: 1px solid hsl(var(--border));
+      box-shadow: 0 2px 3px -2px hsl(var(--foreground) / 0.06);
+      transition: background-color 150ms ease, border-color 150ms ease;
+      &:first-child {
+        border-left: 1px solid hsl(var(--border));
+        border-top-left-radius: var(--radius-lg);
+        border-bottom-left-radius: var(--radius-lg);
+      }
+
+      &:last-child {
+        border-right: 1px solid hsl(var(--border));
+        border-top-right-radius: var(--radius-lg);
+        border-bottom-right-radius: var(--radius-lg);
+      }
+    }
+
+    .data-table-row {
+      height: auto;
+      background: transparent;
+      border-bottom: 0;
+
+      &:hover,
+      &.is-context-open {
+        background: transparent;
+
+        > .data-table-cell,
+        > .data-table-cell:first-child,
+        > .data-table-cell:last-child,
+        > .data-table-cell.fixed-left,
+        > .data-table-cell.fixed-right,
+        > .data-table-selection-cell,
+        > .data-table-actions-cell {
+          background: hsl(var(--card));
+          border-color: color-mix(in srgb, hsl(var(--foreground)) 18%, hsl(var(--border)));
+          box-shadow: 0 6px 10px -6px hsl(var(--foreground) / 0.12);
+        }
+
+        :deep(.desktop-table-row-action),
+        :deep(.desktop-table-row-more) {
+          border-color: hsl(var(--border));
+          color: hsl(var(--foreground));
+        }
+      }
+
+      &.is-selected {
+        > .data-table-cell,
+        > .data-table-cell:first-child,
+        > .data-table-cell:last-child,
+        > .data-table-cell.fixed-left,
+        > .data-table-cell.fixed-right,
+        > .data-table-selection-cell,
+        > .data-table-actions-cell {
+          background: color-mix(in srgb, hsl(var(--brand)) 5%, hsl(var(--card)));
+          border-color: hsl(var(--brand));
+        }
+      }
+
+      &.has-multiline > .data-table-cell {
+        vertical-align: middle;
+      }
+    }
+
+    .data-table-cell--multiline {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      vertical-align: middle;
+    }
+
+    .data-table-actions-cell {
+      box-shadow: none;
+
+      &.has-shadow {
+        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.08);
+      }
+    }
+
+    .data-table-empty-cell {
+      background: hsl(var(--card));
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-lg);
+    }
+
+    .data-table-footer {
+      min-height: 48px;
+      padding: 8px 16px;
+      margin-top: 8px;
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-lg);
+      background: hsl(var(--card));
+      box-shadow: var(--shadow-1);
+    }
+    &.data-table-card--compact {
+      .data-table {
+        border-spacing: 0 6px;
+        margin-top: -6px;
+      }
+
+      .data-table-header-cell {
+        padding: 0 12px;
+      }
+
+      .data-table-row > .data-table-cell {
+        height: 44px;
+        padding: 8px 12px;
+      }
+    }
   }
 }
 
