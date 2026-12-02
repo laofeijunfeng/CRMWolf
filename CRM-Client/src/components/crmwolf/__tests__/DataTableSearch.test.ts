@@ -1,7 +1,33 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import DataTableSearch from '../DataTableSearch.vue'
 
+const originalMatchMedia = window.matchMedia
+
+const mockMobileMatchMedia = (matches: boolean): void => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)' ? matches : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+afterEach(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: originalMatchMedia,
+  })
+})
 describe('DataTableSearch', () => {
   it('renders a collapsed 32px icon trigger by default and expands inline on click', async () => {
     const wrapper = mount(DataTableSearch, {
@@ -70,5 +96,24 @@ describe('DataTableSearch', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([['']])
     expect(wrapper.emitted('clear')).toHaveLength(1)
     expect(wrapper.emitted('search')).toBeUndefined()
+  })
+
+  it('stays always expanded on mobile viewports even when empty and blurred', async () => {
+    mockMobileMatchMedia(true)
+    const wrapper = mount(DataTableSearch, {
+      props: {
+        modelValue: '',
+        placeholder: '搜索客户名称',
+      },
+    })
+
+    expect(wrapper.find('[data-testid="data-table-search-trigger"]').exists()).toBe(false)
+    const input = wrapper.get('input')
+    expect(input.attributes('placeholder')).toBe('搜索客户名称')
+
+    await input.trigger('keydown', { key: 'Escape' })
+    await wrapper.get('form').trigger('focusout')
+    expect(wrapper.find('input').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="data-table-search-trigger"]').exists()).toBe(false)
   })
 })

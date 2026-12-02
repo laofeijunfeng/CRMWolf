@@ -179,4 +179,58 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(false)
     expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
   })
+
+  it('updates --mobile-keyboard-inset and keyboard-open class on visualViewport resize and scroll', async () => {
+    const originalVisualViewport = window.visualViewport
+    const originalInnerHeight = window.innerHeight
+    const listeners = new Map<string, Set<EventListener>>()
+    const fakeViewport = {
+      height: 812,
+      offsetTop: 0,
+      addEventListener: vi.fn((type: string, cb: EventListener) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)?.add(cb)
+      }),
+      removeEventListener: vi.fn((type: string, cb: EventListener) => {
+        listeners.get(type)?.delete(cb)
+      }),
+    }
+
+    Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: 812 })
+    Object.defineProperty(window, 'visualViewport', { writable: true, configurable: true, value: fakeViewport })
+
+    try {
+      const mounted = await mountChat()
+      await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+      await flushPromises()
+
+      const sheet = mounted.get('.assistant-composer--mobile-sheet')
+      expect((sheet.element as HTMLElement).style.getPropertyValue('--mobile-keyboard-inset')).toBe('0px')
+      expect(sheet.classes()).not.toContain('assistant-composer--keyboard-open')
+
+      fakeViewport.height = 512
+      fakeViewport.offsetTop = 20
+      for (const cb of listeners.get('resize') ?? []) cb(new Event('resize'))
+      await flushPromises()
+
+      expect((sheet.element as HTMLElement).style.getPropertyValue('--mobile-keyboard-inset')).toBe('280px')
+      expect(sheet.classes()).toContain('assistant-composer--keyboard-open')
+
+      fakeViewport.offsetTop = 0
+      for (const cb of listeners.get('scroll') ?? []) cb(new Event('scroll'))
+      await flushPromises()
+
+      expect((sheet.element as HTMLElement).style.getPropertyValue('--mobile-keyboard-inset')).toBe('300px')
+
+      fakeViewport.height = 812
+      for (const cb of listeners.get('resize') ?? []) cb(new Event('resize'))
+      await flushPromises()
+
+      expect((sheet.element as HTMLElement).style.getPropertyValue('--mobile-keyboard-inset')).toBe('0px')
+      expect(sheet.classes()).not.toContain('assistant-composer--keyboard-open')
+    } finally {
+      Object.defineProperty(window, 'visualViewport', { writable: true, configurable: true, value: originalVisualViewport })
+      Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: originalInnerHeight })
+    }
+  })
 })

@@ -8,6 +8,7 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import TableToolbarButton from './TableToolbarButton.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 
 interface Props {
   modelValue: string
@@ -35,9 +36,11 @@ const emit = defineEmits<{
 const draft = ref(props.modelValue)
 const manuallyExpanded = ref(props.modelValue.trim() !== '')
 const formRef = ref<HTMLFormElement | null>(null)
+const isMobile = useMobileViewport()
+const effectiveCollapsible = computed(() => props.collapsible && !isMobile.value)
 
 const isExpanded = computed(() =>
-  !props.collapsible || manuallyExpanded.value || draft.value !== '' || props.modelValue.trim() !== ''
+  !effectiveCollapsible.value || manuallyExpanded.value || draft.value !== '' || props.modelValue.trim() !== ''
 )
 
 watch(() => props.modelValue, (value) => {
@@ -79,7 +82,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (draft.value !== props.modelValue) {
     draft.value = props.modelValue
   }
-  if (draft.value === '' && props.modelValue.trim() === '') {
+  if (effectiveCollapsible.value && draft.value === '' && props.modelValue.trim() === '') {
     manuallyExpanded.value = false
   }
   const input = formRef.value?.querySelector('input')
@@ -87,7 +90,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 function handleFocusOut(event: FocusEvent): void {
-  if (!props.collapsible) return
+  if (!effectiveCollapsible.value) return
   const nextTarget = event.relatedTarget as Node | null
   if (nextTarget !== null && formRef.value?.contains(nextTarget) === true) return
   if (draft.value.trim() === '' && props.modelValue.trim() === '') {
@@ -108,7 +111,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function handleGlobalKeydown(event: KeyboardEvent): void {
-  if (!props.collapsible || props.disabled) return
+  if (!effectiveCollapsible.value || props.disabled) return
   if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
   if (isEditableElement(event.target)) return
   event.preventDefault()
@@ -232,8 +235,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: $bp-sm - 1) {
+  .data-table-search-shell,
   .data-table-search-shell.is-expanded {
     width: 100%;
+    height: auto;
     flex: 1 1 100%;
   }
 
@@ -244,12 +249,17 @@ onBeforeUnmount(() => {
   }
 
   .data-table-search :deep([data-slot='input-group']) {
+    min-height: var(--touch-target);
     height: var(--touch-target);
     border: none;
-    border-radius: var(--radius-xl);
+    border-radius: var(--mobile-card-radius);
     background: hsl(var(--card));
     box-shadow: var(--mobile-card-shadow);
     padding-inline: $space-1;
+  }
+
+  .data-table-search-input {
+    font-size: 16px;
   }
 }
 </style>

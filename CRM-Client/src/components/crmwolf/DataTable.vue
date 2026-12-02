@@ -2205,6 +2205,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     border-bottom: none;
   }
 
+  .data-table-tools-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
   .data-table-desktop-only-tools {
     display: none;
   }

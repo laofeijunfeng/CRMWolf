@@ -16,6 +16,17 @@
       </div>
     </template>
 
+    <template v-else-if="hasMore && !disabled">
+      <button
+        type="button"
+        class="mobile-infinite-fallback"
+        data-testid="mobile-infinite-load-more"
+        @click="triggerIfEligible"
+      >
+        加载更多
+      </button>
+    </template>
+
     <template v-else-if="!hasMore && total > 0">
       <div class="mobile-infinite-caption mobile-infinite-caption--done">
         已展示全部 {{ total }} 条
@@ -25,7 +36,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 
 const props = withDefaults(
@@ -48,6 +59,34 @@ const emit = defineEmits<{
 
 const sentinelRef = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
+let scrollRoot: HTMLElement | null = null
+
+const SCROLLABLE_OVERFLOW_RE = /(auto|scroll|overlay)/
+const ROOT_MARGIN_BOTTOM_PX = 200
+
+const findScrollRoot = (el: HTMLElement): HTMLElement | null => {
+  let parent = el.parentElement
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const style = window.getComputedStyle(parent)
+    if (SCROLLABLE_OVERFLOW_RE.test(style.overflowY)) {
+      return parent
+    }
+    parent = parent.parentElement
+  }
+  return null
+}
+
+const isSentinelInRange = (): boolean => {
+  const el = sentinelRef.value
+  if (!el) return false
+  const rect = el.getBoundingClientRect()
+  if (scrollRoot) {
+    const rootRect = scrollRoot.getBoundingClientRect()
+    return rect.top <= rootRect.bottom + ROOT_MARGIN_BOTTOM_PX && rect.bottom >= rootRect.top
+  }
+  const viewportHeight = window.innerHeight || document.documentElement.clientHeight
+  return rect.top <= viewportHeight + ROOT_MARGIN_BOTTOM_PX && rect.bottom >= 0
+}
 
 const triggerIfEligible = (): void => {
   if (props.disabled || props.loading || !props.hasMore) return
@@ -59,9 +98,11 @@ const setupObserver = (): void => {
     observer.disconnect()
     observer = null
   }
+  scrollRoot = null
   if (props.disabled || typeof IntersectionObserver === 'undefined' || !sentinelRef.value) {
     return
   }
+  scrollRoot = findScrollRoot(sentinelRef.value)
   observer = new IntersectionObserver(
     entries => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -69,8 +110,8 @@ const setupObserver = (): void => {
       }
     },
     {
-      root: null,
-      rootMargin: '0px 0px 200px 0px',
+      root: scrollRoot,
+      rootMargin: `0px 0px ${ROOT_MARGIN_BOTTOM_PX}px 0px`,
       threshold: 0.01,
     }
   )
@@ -84,6 +125,18 @@ watch(
   }
 )
 
+watch(
+  () => props.loading,
+  async (loading, prevLoading) => {
+    if (prevLoading && !loading && props.hasMore && !props.disabled) {
+      await nextTick()
+      if (isSentinelInRange()) {
+        triggerIfEligible()
+      }
+    }
+  }
+)
+
 onMounted(() => {
   setupObserver()
 })
@@ -93,6 +146,7 @@ onBeforeUnmount(() => {
     observer.disconnect()
     observer = null
   }
+  scrollRoot = null
 })
 </script>
 
@@ -163,6 +217,34 @@ onBeforeUnmount(() => {
 
   &--done {
     opacity: 0.78;
+  }
+}
+
+.mobile-infinite-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: 0 $space-4;
+  border: 1px solid hsl(var(--border));
+  border-radius: 999px;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
+  -webkit-tap-highlight-color: transparent;
+
+  &:active {
+    background: hsl(var(--muted));
+    color: hsl(var(--foreground));
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: 2px;
   }
 }
 

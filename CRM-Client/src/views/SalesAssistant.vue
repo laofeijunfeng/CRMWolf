@@ -46,7 +46,7 @@ onUnmounted(clearHeader)
 
 @media (max-width: $bp-sm - 1) {
   .sales-assistant-page {
-    padding: $space-2 $space-3 $space-2;
+    padding: $space-2 $space-3 0;
     background: hsl(var(--background));
   }
 }

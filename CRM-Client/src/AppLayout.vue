@@ -839,7 +839,10 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     padding-bottom: var(--mobile-dock-clearance);
   }
 
-  .main-view.main-view--contained,
+  .main-view.main-view--contained {
+    padding-bottom: 0;
+  }
+
   .main-view.main-view--fixed {
     padding-bottom: var(--mobile-dock-clearance);
   }

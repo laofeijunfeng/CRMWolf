@@ -116,6 +116,7 @@ const detectMobileViewport = (): boolean => {
 const isMobileViewport = ref(detectMobileViewport())
 const mobileComposerExpanded = ref(false)
 const mobileKeyboardOpen = ref(false)
+const mobileKeyboardInset = ref(0)
 const setMobileNavHidden = (hidden: boolean): void => {
   if (getActivePinia() === undefined) return
   useHeaderStore().setMobileBottomNavHidden(hidden)
@@ -126,9 +127,13 @@ const updateMobileViewport = (): void => {
 const updateMobileKeyboardState = (): void => {
   if (!isMobileViewport.value || typeof window === 'undefined' || window.visualViewport == null) {
     mobileKeyboardOpen.value = false
+    mobileKeyboardInset.value = 0
     return
   }
-  mobileKeyboardOpen.value = window.innerHeight - window.visualViewport.height > 120
+  const vv = window.visualViewport
+  const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+  mobileKeyboardInset.value = inset
+  mobileKeyboardOpen.value = inset > 120
 }
 let mobileMediaQueryList: MediaQueryList | null = null
 const onVisualViewportResize = (): void => {
@@ -147,6 +152,7 @@ onMounted(() => {
   window.addEventListener('resize', updateMobileViewport)
   window.addEventListener('resize', syncComposerHeight)
   window.visualViewport?.addEventListener('resize', onVisualViewportResize)
+  window.visualViewport?.addEventListener('scroll', onVisualViewportResize)
 })
 onUnmounted(() => {
   mobileMediaQueryList?.removeEventListener('change', updateMobileViewport)
@@ -154,6 +160,8 @@ onUnmounted(() => {
   window.removeEventListener('resize', updateMobileViewport)
   window.removeEventListener('resize', syncComposerHeight)
   window.visualViewport?.removeEventListener('resize', onVisualViewportResize)
+  window.visualViewport?.removeEventListener('scroll', onVisualViewportResize)
+  mobileKeyboardInset.value = 0
   setMobileNavHidden(false)
 })
 const submitting = ref(false)
@@ -2353,6 +2361,7 @@ watch(isMobileViewport, (mobile) => {
   if (!mobile) {
     mobileComposerExpanded.value = false
     mobileKeyboardOpen.value = false
+    mobileKeyboardInset.value = 0
   }
 })
 watch([isMobileLockedPill, isMobileProcessingPill], ([locked, proc]) => {
@@ -2997,6 +3006,7 @@ onDeactivated(() => {
   if (turn !== null) handOffAssistantTurn(turn)
   mobileComposerExpanded.value = false
   mobileKeyboardOpen.value = false
+  mobileKeyboardInset.value = 0
   setMobileNavHidden(false)
 })
 document.addEventListener('visibilitychange', onVisibilityChange)
@@ -3051,7 +3061,7 @@ void loadConversation()
 
     <div v-else class="relative flex min-h-0 flex-1 flex-col">
       <div ref="scrollId" class="relative min-h-0 flex-1 overflow-y-auto pr-space-1" @scroll="onScroll">
-      <div class="flex flex-col py-space-2">
+      <div class="assistant-message-list flex flex-col py-space-2">
         <Button v-if="olderCursor !== null" variant="ghost" size="sm" class="self-start" :disabled="submitting" @click="loadOlder">查看更早对话</Button>
         <DataViewStatePanel
           v-if="visibleEntries.length === 0 && !historyError"
@@ -3210,6 +3220,10 @@ void loadConversation()
       </Transition>
     </div>
 
+    <div
+      class="assistant-transient-stack flex shrink-0 flex-col"
+      :class="{ 'assistant-transient-stack--above-pill': showMobileCollapsedPill }"
+    >
     <Transition name="agent-process-card">
     <section v-if="showProcessCard && liveProcess" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="执行过程">
       <AgentUIProcessBlock
@@ -3350,6 +3364,7 @@ void loadConversation()
         >清空草稿</Button>
       </template>
     </AgentUIBanner>
+    </div>
 
     <input
       ref="fileInputRef"
@@ -3484,7 +3499,11 @@ void loadConversation()
     <div
       v-else
       class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input"
-      :class="{ 'assistant-composer--mobile-sheet': isMobileComposerExpanded }"
+      :class="{
+        'assistant-composer--mobile-sheet': isMobileComposerExpanded,
+        'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
+      }"
+      :style="isMobileComposerExpanded ? { '--mobile-keyboard-inset': `${mobileKeyboardInset}px` } : undefined"
     >
       <div
         v-if="isMobileComposerExpanded"
@@ -3802,6 +3821,18 @@ void loadConversation()
     box-shadow: var(--mobile-card-shadow);
   }
 
+
+  .assistant-message-list {
+    padding-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-4);
+  }
+
+  [data-assistant-scroll-bottom] {
+    bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-3);
+  }
+
+  .assistant-transient-stack--above-pill:not(:empty) {
+    margin-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-2);
+  }
   .assistant-composer-backdrop {
     position: fixed;
     inset: 0;
@@ -3810,26 +3841,32 @@ void loadConversation()
   }
 
   .assistant-mobile-pill {
+    position: fixed;
+    left: $space-3;
+    right: $space-3;
+    bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + $space-4);
+    z-index: 94;
     display: flex;
     align-items: center;
     gap: $space-1;
     height: 52px;
     min-height: 52px;
-    margin-top: $space-2;
+    margin-top: 0;
     padding: $space-1;
     border-radius: 999px;
-    border: 1px solid rgb(15 23 42 / 0.05);
-    background: hsl(var(--card));
-    box-shadow: 0 2px 8px rgb(15 23 42 / 0.05), 0 10px 26px rgb(15 23 42 / 0.07);
+    border: 1px solid var(--mobile-dock-border);
+    background: var(--mobile-dock-bg);
+    box-shadow: var(--mobile-dock-shadow);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
     flex-shrink: 0;
   }
 
   .assistant-mobile-pill--locked {
     padding: $space-1 $space-3;
     gap: $space-2;
-    background: hsl(var(--muted));
+    background: hsl(var(--muted) / 0.88);
     color: hsl(var(--muted-foreground));
-    box-shadow: none;
   }
 
   .assistant-mobile-pill--processing {
@@ -3976,7 +4013,7 @@ void loadConversation()
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--mobile-keyboard-inset, 0px);
     z-index: 98;
     margin-top: 0;
     padding: $space-2 $space-3 calc($space-3 + var(--safe-bottom));
@@ -3985,6 +4022,17 @@ void loadConversation()
     border-radius: 22px 22px 0 0;
     background: hsl(var(--card));
     box-shadow: 0 -8px 28px rgb(15 23 42 / 0.12);
+    transition: bottom var(--duration-base) var(--ease-standard);
+  }
+
+  .assistant-composer--mobile-sheet.assistant-composer--keyboard-open {
+    padding-bottom: $space-3;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .assistant-composer--mobile-sheet {
+      transition: none;
+    }
   }
 
   .assistant-composer__actions {

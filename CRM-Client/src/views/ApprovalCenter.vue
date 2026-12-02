@@ -47,6 +47,8 @@
         :empty-reason="search.trim() !== '' || effectiveFilters.length > 0 ? 'filtered' : 'no-data'"
         :empty-description="activeTab === 'cc' ? '暂无抄送给你的审批单据' : '所有回款与发票申请都已处理完毕'"
         mobile-mode="card"
+        :mobile-infinite-scroll="isMobile"
+        :mobile-loading-more="loadingMore"
         row-interactive
         detail-column-key="application_number"
         :get-row-label="(row) => `审批单 ${row.application_number || row.id}`"
@@ -65,6 +67,7 @@
         @sort-reset="handleSortReset"
         @row-click="openDetail"
         @retry="reload"
+        @load-more="handleLoadMore"
       >
 
         <!-- 单号列：mono font + 点击复制 -->
@@ -924,6 +927,7 @@ const listRequestId = ref<number>(0)
 
 // 列表加载状态（独立于 Sheet 详情加载）
 const listLoading = ref<boolean>(false)
+const loadingMore = ref<boolean>(false)
 
 const sheetVisible = ref<boolean>(false)
 const selectedApproval = ref<ApprovalListItem | null>(null)
@@ -1555,10 +1559,16 @@ const customerStatusLabel = (status?: number | null): string => {
   return status == null ? '-' : (map[status] ?? String(status))
 }
 
-const fetchList = async (): Promise<boolean> => {
+const fetchList = async (options?: { append?: boolean }): Promise<boolean> => {
+  const append = options?.append === true
   const requestId = ++listRequestId.value
-  loadError.value = null
-  listLoading.value = true
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadError.value = null
+    listLoading.value = true
+    loadingMore.value = false
+  }
   try {
     const effectiveFilters = activeTab.value === 'pending'
       ? withoutFilterFields(activeFilters.value, ['status'])
@@ -1572,18 +1582,47 @@ const fetchList = async (): Promise<boolean> => {
     }
     const res = await store.fetchList(query)
     if (requestId !== listRequestId.value) return false
-    rows.value = res.items
+    if (append) {
+      const existingIds = new Set(rows.value.map((item) => item.id))
+      const appended = res.items.filter((item) => !existingIds.has(item.id))
+      rows.value = [...rows.value, ...appended]
+    } else {
+      rows.value = res.items
+    }
     total.value = res.total
     return true
   } catch (err) {
     if (requestId !== listRequestId.value) return false
-    loadError.value = toFeedbackError(err, '审批中心')
+    if (append) {
+      page.value = Math.max(1, page.value - 1)
+      handleApiError(err, '加载更多审批')
+    } else {
+      loadError.value = toFeedbackError(err, '审批中心')
+    }
     return false
   } finally {
     if (requestId === listRequestId.value) {
-      listLoading.value = false
+      if (append) {
+        loadingMore.value = false
+      } else {
+        listLoading.value = false
+      }
     }
   }
+}
+
+const refreshListAfterMutation = (): Promise<boolean> => {
+  if (isMobile.value) {
+    page.value = 1
+  }
+  return fetchList()
+}
+
+const handleLoadMore = (): void => {
+  if (!isMobile.value || listLoading.value || loadingMore.value) return
+  if (rows.value.length >= total.value) return
+  page.value += 1
+  void fetchList({ append: true })
 }
 const reload = (): void => {
   fetchList()
@@ -1784,14 +1823,14 @@ const onSheetClosed = (): void => {
 const onApprovalActionDone = async (): Promise<void> => {
   if (activeTab.value === 'cc') return
   sheetVisible.value = false
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   if (!refreshed) toast.warning('审批操作已提交，但列表刷新失败，请稍后重试。')
 }
 
 const handleInvoiceFileUploaded = async (): Promise<void> => {
   markIssuedDialogVisible.value = false
   sheetVisible.value = false
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   if (!refreshed) {
     toast.warning('发票操作已完成，但审批列表刷新失败，请稍后重试。')
   }
@@ -1800,7 +1839,7 @@ const handleInvoiceFileUploaded = async (): Promise<void> => {
 const handleInvoiceReissueCompleted = async (): Promise<void> => {
   reissueCompleteDialogVisible.value = false
   sheetVisible.value = false
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   if (!refreshed) {
     toast.warning('发票重开已完成，但审批列表刷新失败，请稍后重试。')
   }
@@ -1809,7 +1848,7 @@ const handleInvoiceReissueCompleted = async (): Promise<void> => {
 const handleLicenseIssued = async (): Promise<void> => {
   licenseIssueDialogVisible.value = false
   sheetVisible.value = false
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   if (!refreshed) {
     toast.warning('License 发放已完成，但审批列表刷新失败，请稍后重试。')
   }
@@ -1901,7 +1940,7 @@ const handleResubmit = async (row: ApprovalListItem): Promise<void> => {
 const handleContractEditSuccess = async (): Promise<void> => {
   contractEditVisible.value = false
   editingContract.value = null
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   toast.success('合同已修改，请重新提交审批', refreshed ? undefined : {
     description: '合同已修改，但审批列表刷新失败，请稍后重试。',
   })
@@ -1918,7 +1957,7 @@ const handleInvoiceEditSuccess = async (): Promise<void> => {
   invoiceEditDialogVisible.value = false
   editingInvoiceApplication.value = null
   sheetVisible.value = false
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   toast.success('发票申请已修改，请重新提交审批', refreshed ? undefined : {
     description: '发票申请已修改，但审批列表刷新失败，请稍后重试。',
   })
@@ -1932,7 +1971,7 @@ const handleInvoiceDetailSheetVisibleChange = (visible: boolean): void => {
 }
 
 const handleInvoiceDetailRefresh = async (): Promise<void> => {
-  const refreshed = await fetchList()
+  const refreshed = await refreshListAfterMutation()
   if (!refreshed) {
     toast.warning('发票详情已更新，但审批列表刷新失败，请稍后重试。')
   }
@@ -2094,14 +2133,14 @@ const handleQuickApprove = async (row: ApprovalListItem): Promise<void> => {
       '审批通过',
       row.updated_time
     )
-    const refreshed = await fetchList()
+    const refreshed = await refreshListAfterMutation()
     toast.success('已同意', refreshed ? undefined : {
       description: '审批已同意，但列表刷新失败，请稍后重试。',
     })
     // 刷新列表（移除该行）
   } catch (error: unknown) {
     if (isAxiosStatus(error, 409)) {
-      await fetchList()
+      await refreshListAfterMutation()
       toast.warning('该审批已被他人处理，列表已刷新')
     } else {
       quickActionError.value = toFeedbackError(error, '同意审批', { operation: 'write' })
@@ -2161,13 +2200,13 @@ const confirmQuickReject = async (): Promise<void> => {
     quickRejectReason.value = ''
     quickRejectReasonError.value = ''
     quickActionError.value = null
-    const refreshed = await fetchList()
+    const refreshed = await refreshListAfterMutation()
     toast.success('已驳回，申请人可修改后重新提交', refreshed ? undefined : {
       description: '审批已驳回，但列表刷新失败，请稍后重试。',
     })
   } catch (error: unknown) {
     if (isAxiosStatus(error, 409)) {
-      await fetchList()
+      await refreshListAfterMutation()
       toast.warning('该审批已被他人处理，你的填写已保留')
     } else {
       quickActionError.value = toFeedbackError(error, '驳回审批', { operation: 'write' })
