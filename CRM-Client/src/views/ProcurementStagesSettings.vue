@@ -8,7 +8,7 @@ import { Plus } from 'lucide-vue-next'
 import { Field, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
-import { CheckboxField, DataTable, InputField, TableRowActions, TextareaField } from '@/components/crmwolf'
+import { CheckboxField, DataTable, InputField, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
@@ -214,8 +214,6 @@ useTopBarRegistration({
       empty-title="暂无阶段模板"
       empty-reason="not-created"
       :get-row-actions="getRowActions"
-      mobile-title-key="stage_name"
-      :mobile-meta-keys="['template_code']"
       @retry="loadMethod"
     >
       <template #cell-stage_name="{ row }">
@@ -238,9 +236,6 @@ useTopBarRegistration({
       <template #cell-can_skip="{ row }">
         <Badge v-if="row.can_skip === 1" variant="secondary">可跳过</Badge>
         <span v-else class="text-muted-foreground">否</span>
-      </template>
-      <template #mobile-actions="{ row }">
-        <TableRowActions :row="{ ...row }" v-bind="getRowActions(row)" size="lg" />
       </template>
     </DataTable>
   </SettingsContent>

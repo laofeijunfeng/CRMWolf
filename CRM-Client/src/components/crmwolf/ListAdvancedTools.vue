@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
-import { Settings2 } from 'lucide-vue-next'
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import TableToolbarButton from './TableToolbarButton.vue'
+import { computed } from 'vue'
 import ListSortPopover from './ListSortPopover.vue'
 import ColumnConfigPopover from './ColumnConfigPopover.vue'
 import DataTableExportDialog, { type DataTableExportDialogField } from './DataTableExportDialog.vue'
@@ -55,185 +45,40 @@ const emit = defineEmits<{
   'column-config-reset': []
 }>()
 
-const isCompactToolbar = useMediaQuery('(width < 768px)')
-const moreSettingsOpen = ref(false)
-const sortOpen = ref(false)
-const columnConfigOpen = ref(false)
-const desktopToolsTarget = ref<HTMLElement | null>(null)
-const compactToolsTarget = ref<HTMLElement | null>(null)
-const parkedToolsTarget = ref<HTMLElement | null>(null)
-const preserveChildOpenDuringMove = ref(false)
-let toolMoveSequence = 0
-const childToolOpen = computed(() => sortOpen.value || columnConfigOpen.value)
 const normalizedViewConfigTriggerLabel = computed(() => props.viewConfigTriggerLabel ?? '字段配置')
 const normalizedViewConfigPanelTitle = computed(() => props.viewConfigPanelTitle ?? '字段配置')
-const toolsTarget = computed(() => {
-  if (!isCompactToolbar.value) return desktopToolsTarget.value
-  if (moreSettingsOpen.value && compactToolsTarget.value !== null) return compactToolsTarget.value
-  return parkedToolsTarget.value
-})
-
-function handleMoreSettingsOpenChange(open: boolean): void {
-  moreSettingsOpen.value = open
-  if (!open && isCompactToolbar.value) {
-    sortOpen.value = false
-    columnConfigOpen.value = false
-  }
-}
-
-function handleSortOpenChange(open: boolean): void {
-  if (!open && preserveChildOpenDuringMove.value) return
-  sortOpen.value = open
-}
-function handleColumnConfigOpenChange(open: boolean): void {
-  if (!open && preserveChildOpenDuringMove.value) return
-  columnConfigOpen.value = open
-}
-
-const advancedToolsAriaLabel = computed(() => {
-  const parts: string[] = ['更多列表设置']
-  if (props.sorts.length > 0) parts.push(`排序 ${props.sorts.length} 项`)
-  if (props.columnConfigActiveCount > 0) parts.push(`已隐藏 ${props.columnConfigActiveCount} 列`)
-  return parts.join('，')
-})
-watch(isCompactToolbar, async (compact) => {
-  const sequence = ++toolMoveSequence
-  const keepSortOpen = sortOpen.value
-  const keepColumnConfigOpen = columnConfigOpen.value
-  preserveChildOpenDuringMove.value = keepSortOpen || keepColumnConfigOpen
-  moreSettingsOpen.value = compact && childToolOpen.value
-  await nextTick()
-  await nextTick()
-  if (keepSortOpen) sortOpen.value = true
-  if (keepColumnConfigOpen) columnConfigOpen.value = true
-  setTimeout(() => {
-    if (sequence === toolMoveSequence) preserveChildOpenDuringMove.value = false
-  }, 0)
-})
 </script>
 
 <template>
-  <div
-    ref="desktopToolsTarget"
-    class="list-advanced-tools-desktop"
-    :class="{ 'is-hidden': isCompactToolbar }"
+  <ListSortPopover
+    v-if="sortFields.length > 0"
+    :model-value="sorts"
+    :fields="sortFields"
+    @update:model-value="emit('update:sorts', $event)"
+    @apply="emit('sort-apply', $event)"
+    @reset="emit('sort-reset')"
   />
-  <div ref="parkedToolsTarget" class="list-advanced-tools-parking" aria-hidden="true" />
+  <ColumnConfigPopover
+    v-if="columnConfigEnabled"
+    :columns="columns"
+    :active="columnConfigActive"
+    :active-count="columnConfigActiveCount"
+    :scope="columnConfigScope"
+    :scope-editable="columnPreferenceMode === 'default'"
+    :loading="columnConfigLoading"
+    :saving="columnConfigSaving"
+    :view-config-trigger-label="normalizedViewConfigTriggerLabel"
+    :view-config-panel-title="normalizedViewConfigPanelTitle"
+    @change="emit('column-config-change', $event)"
+    @save="emit('column-config-save', $event)"
+    @reset="emit('column-config-reset')"
+  />
 
-  <Popover
-    v-if="isCompactToolbar"
-    :open="moreSettingsOpen"
-    @update:open="handleMoreSettingsOpenChange"
-  >
-    <PopoverAnchor as-child>
-      <span class="inline-flex">
-        <TooltipProvider :delay-duration="250">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <PopoverTrigger as-child>
-                <TableToolbarButton
-                  icon-only
-                  :active="sorts.length > 0 || columnConfigActive || columnConfigActiveCount > 0"
-                  :count="sorts.length + columnConfigActiveCount"
-                  :aria-label="advancedToolsAriaLabel"
-                  data-testid="list-advanced-tools-compact-trigger"
-                >
-                  <Settings2 class="h-4 w-4" aria-hidden="true" />
-                </TableToolbarButton>
-              </PopoverTrigger>
-            </TooltipTrigger>
-            <TooltipContent>{{ advancedToolsAriaLabel }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      </span>
-    </PopoverAnchor>
-    <PopoverContent align="start" class="list-advanced-tools-popover">
-      <div class="list-advanced-tools-panel">
-        <div class="list-advanced-tools-heading">列表设置</div>
-        <div ref="compactToolsTarget" class="list-advanced-tools-items" />
-      </div>
-    </PopoverContent>
-  </Popover>
-
-  <Teleport v-if="toolsTarget !== null" :to="toolsTarget">
-    <ListSortPopover
-      v-if="sortFields.length > 0"
-      :open="sortOpen"
-      :model-value="sorts"
-      :fields="sortFields"
-      :icon-only="!isCompactToolbar"
-      @update:open="handleSortOpenChange"
-      @update:model-value="emit('update:sorts', $event)"
-      @apply="emit('sort-apply', $event)"
-      @reset="emit('sort-reset')"
-    />
-    <ColumnConfigPopover
-      v-if="columnConfigEnabled"
-      :open="columnConfigOpen"
-      :columns="columns"
-      :active="columnConfigActive"
-      :active-count="columnConfigActiveCount"
-      :scope="columnConfigScope"
-      :scope-editable="columnPreferenceMode === 'default'"
-      :loading="columnConfigLoading"
-      :saving="columnConfigSaving"
-      :icon-only="!isCompactToolbar"
-      :view-config-trigger-label="normalizedViewConfigTriggerLabel"
-      :view-config-panel-title="normalizedViewConfigPanelTitle"
-      @update:open="handleColumnConfigOpenChange"
-      @change="emit('column-config-change', $event)"
-      @save="emit('column-config-save', $event)"
-      @reset="emit('column-config-reset')"
-    />
-
-    <DataTableExportDialog
-      v-if="exportEnabled && exportFields !== undefined && exportTotal !== undefined && exportTitle !== undefined && exportHandler !== undefined"
-      :fields="exportFields"
-      :total="exportTotal"
-      :title="exportTitle"
-      :export-handler="exportHandler"
-      :icon-only="!isCompactToolbar"
-    />
-  </Teleport>
+  <DataTableExportDialog
+    v-if="exportEnabled && exportFields !== undefined && exportTotal !== undefined && exportTitle !== undefined && exportHandler !== undefined"
+    :fields="exportFields"
+    :total="exportTotal"
+    :title="exportTitle"
+    :export-handler="exportHandler"
+  />
 </template>
-
-<style scoped lang="scss">
-
-.list-advanced-tools-desktop {
-  display: contents;
-}
-
-.list-advanced-tools-desktop.is-hidden,
-.list-advanced-tools-parking {
-  display: none;
-}
-
-.list-advanced-tools-popover {
-  width: auto;
-  min-width: 180px;
-  padding: 8px;
-}
-
-.list-advanced-tools-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.list-advanced-tools-heading {
-  padding: 4px 8px;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
-
-.list-advanced-tools-items {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.list-advanced-tools-items :deep(.table-toolbar-button) {
-  width: 100%;
-  justify-content: flex-start;
-}
-</style>

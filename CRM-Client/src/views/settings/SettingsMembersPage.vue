@@ -37,7 +37,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, DataViewStatePanel, TableRowActions } from '@/components/crmwolf'
+import { DataTable, DataViewStatePanel } from '@/components/crmwolf'
 import type { ActionConfig, DataViewState, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -464,8 +464,6 @@ watch([hasAccess, teamId], (): void => {
       empty-title="暂无团队成员"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
-      mobile-title-key="name"
-      :mobile-meta-keys="['email']"
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索姓名、邮箱"
@@ -496,9 +494,6 @@ watch([hasAccess, teamId], (): void => {
       </template>
       <template #cell-joined_at="{ row }">
         {{ formatDate(row.joined_at) }}
-      </template>
-      <template #mobile-actions="{ row }">
-        <TableRowActions :row="{ ...row }" v-bind="getRowActions(row)" size="lg" />
       </template>
     </DataTable>
   </SettingsContent>

@@ -83,31 +83,6 @@ vi.mock('vue-router', async () => {
   }
 })
 
-const dataTableStub = {
-  props: ['data', 'emptyTitle', 'emptyDescription', 'loadError', 'getRowActions'],
-  emits: ['retry'],
-  template: `
-    <div>
-      <div v-if="loadError" role="alert">
-        <strong>{{ loadError.title }}</strong>
-        <button data-testid="product-list-retry" @click="$emit('retry')">重新加载</button>
-      </div>
-      <template v-else>
-        <div v-for="row in data" :key="row.public_id || row.id">
-          <slot name="cell-name" :row="row" />
-          <slot name="cell-status" :row="row" />
-          <slot name="cell-modules" :row="row" />
-          <slot name="mobile-actions" :row="row" />
-        </div>
-        <div v-if="data.length === 0">
-          <p>{{ emptyTitle }}</p>
-          <p>{{ emptyDescription }}</p>
-        </div>
-      </template>
-    </div>
-  `,
-}
-
 const tableRowActionsStub = {
   props: ['row', 'primaryActions', 'secondaryActions'],
   template: `
@@ -124,9 +99,35 @@ const tableRowActionsStub = {
   `,
 }
 
+const dataTableStub = {
+  props: ['data', 'emptyTitle', 'emptyDescription', 'loadError', 'getRowActions'],
+  emits: ['retry'],
+  components: { TableRowActions: tableRowActionsStub },
+  template: `
+    <div>
+      <div v-if="loadError" role="alert">
+        <strong>{{ loadError.title }}</strong>
+        <button data-testid="product-list-retry" @click="$emit('retry')">重新加载</button>
+      </div>
+      <template v-else>
+        <div v-for="row in data" :key="row.public_id || row.id">
+          <slot name="cell-name" :row="row" />
+          <slot name="cell-status" :row="row" />
+          <slot name="cell-modules" :row="row" />
+          <TableRowActions v-if="getRowActions?.(row)" :row="row" v-bind="getRowActions(row)" />
+        </div>
+        <div v-if="data.length === 0">
+          <p>{{ emptyTitle }}</p>
+          <p>{{ emptyDescription }}</p>
+        </div>
+      </template>
+    </div>
+  `,
+}
+
+
 const stubs = {
   DataTable: dataTableStub,
-  TableRowActions: tableRowActionsStub,
   SettingsContent: { template: '<main><slot /></main>' },
   Dialog: {
     name: 'Dialog',

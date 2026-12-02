@@ -532,7 +532,7 @@ watch(
   border-top: 1px solid hsl(var(--border));
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .edit-record-dialog__required-grid,
   .edit-record-dialog__optional-grid {
     grid-template-columns: minmax(0, 1fr);

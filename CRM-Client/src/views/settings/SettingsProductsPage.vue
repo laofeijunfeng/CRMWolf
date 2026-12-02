@@ -38,7 +38,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { confirmDialog, confirmDelete } from '@/utils/confirmDialog'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, TableRowActions } from '@/components/crmwolf'
+import { DataTable } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -414,8 +414,6 @@ watch([hasAccess, teamId], (): void => {
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :empty-description="canCreate ? '' : '你没有创建产品的权限，请联系团队管理员'"
       :get-row-actions="getRowActions"
-      mobile-title-key="name"
-      :mobile-meta-keys="['status']"
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索产品名称"
@@ -449,9 +447,6 @@ watch([hasAccess, teamId], (): void => {
             {{ module.name }}
           </div>
         </div>
-      </template>
-      <template #mobile-actions="{ row }">
-        <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
     </DataTable>
   </SettingsContent>

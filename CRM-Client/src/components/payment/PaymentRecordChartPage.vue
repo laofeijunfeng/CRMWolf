@@ -793,15 +793,4 @@ function retryBucket(): void {
   display: block;
   color: hsl(var(--muted-foreground));
 }
-
-@media (max-width: 720px) {
-  .payment-record-chart__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .payment-record-chart__donut-body {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-  }
-}
 </style>

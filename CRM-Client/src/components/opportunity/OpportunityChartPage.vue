@@ -432,13 +432,4 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 @media (max-width: 900px) {
   .opportunity-chart-grid { grid-template-columns: minmax(0, 1fr); }
 }
-
-@media (max-width: 600px) {
-  .opportunity-chart-forecast-plot { grid-template-columns: 44px minmax(0, 1fr); }
-  .opportunity-chart-forecast-y-axis { padding-right: 6px; font-size: var(--font-size-caption); }
-  .opportunity-chart-forecast-columns { gap: $space-1; }
-  .opportunity-chart-forecast-columns :deep(.opportunity-chart-forecast-column) { padding-right: 1px; padding-left: 1px; }
-  .opportunity-chart-forecast-columns :deep(.opportunity-chart-forecast-column--unscheduled) { margin-left: 0; padding-left: $space-1; }
-  .opportunity-chart-forecast-label { font-size: var(--font-size-caption); }
-}
 </style>

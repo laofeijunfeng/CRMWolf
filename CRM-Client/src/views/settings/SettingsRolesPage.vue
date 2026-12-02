@@ -33,7 +33,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, TableRowActions } from '@/components/crmwolf'
+import { DataTable } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -394,8 +394,6 @@ watch(() => route.query['action'], (action) => {
       empty-title="暂无角色数据"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
-      mobile-title-key="name"
-      :mobile-meta-keys="['code']"
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索角色代码、名称"
@@ -415,9 +413,6 @@ watch(() => route.query['action'], (action) => {
       </template>
       <template #cell-updated_at="{ row }">
         {{ formatDate(row.updated_at) }}
-      </template>
-      <template #mobile-actions="{ row }">
-        <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
     </DataTable>
   </SettingsContent>

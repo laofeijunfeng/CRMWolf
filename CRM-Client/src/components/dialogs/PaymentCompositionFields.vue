@@ -177,7 +177,7 @@ function updateField(field: keyof PaymentCompositionForm, value: string | number
   font-weight: 500;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .payment-composition__header {
     flex-direction: column;
   }

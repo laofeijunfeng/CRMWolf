@@ -5,8 +5,6 @@
  * 颜色沿用 shadcn「HSL 分量」格式，行尾注释为规范 hex；派生色用 color-mix()。
  * ===================================================================== */
 
-@import './touch-safety.css';
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -284,10 +282,6 @@
 }
 
 @layer utilities {
-  .touch-safe {
-    min-height: var(--touch-target);
-    min-width: var(--touch-target);
-  }
   .press-feedback {
     transition: transform var(--duration-base) var(--ease-standard);
   }

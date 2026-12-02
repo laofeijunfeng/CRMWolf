@@ -817,7 +817,7 @@ watch(
   padding-top: $space-2;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .invoice-application-dialog__grid,
   .invoice-application-dialog__readonly-grid {
     grid-template-columns: 1fr;

@@ -269,6 +269,5 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
 .customer-chart-page__grid :deep(.chart-bucket-actions__action) { min-width: 0; }
 .customer-chart-page__grid :deep(.chart-bucket-actions__value) { white-space: normal; overflow-wrap: anywhere; }
 .customer-chart-page__month-actions:focus-within { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; }
-@media (max-width: 600px) { :deep(.customer-chart-page__donut-content) { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .customer-chart-page__grid { grid-template-columns: 1fr; } }
 </style>

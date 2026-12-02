@@ -248,7 +248,7 @@ const skeletonCount = computed(() => Math.max(
   border-top: 1px solid hsl(var(--border));
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .selection-summary__items,
   .selection-summary__detail-items {
     grid-template-columns: 1fr;

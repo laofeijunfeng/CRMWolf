@@ -34,6 +34,7 @@ import { handOffAssistantTurn, reclaimAssistantTurn } from '@/components/sales-a
 import { assistantCommandReplyLabel } from '@/components/sales-assistant/replyLabel'
 import type { InteractionBlock } from '@/components/sales-assistant/replyLabel'
 import { useAssistantAutoScroll } from '@/components/sales-assistant/useAssistantAutoScroll'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 
 interface ChatEntry {
   id: number
@@ -105,24 +106,13 @@ const syncComposerHeight = (): void => {
 watch(inputText, () => {
   void nextTick(syncComposerHeight)
 })
-const MOBILE_MEDIA_QUERY = '(max-width: 767px)'
-const detectMobileViewport = (): boolean => {
-  if (typeof window === 'undefined') return false
-  if (typeof window.matchMedia === 'function') {
-    return window.matchMedia(MOBILE_MEDIA_QUERY).matches
-  }
-  return window.innerWidth > 0 && window.innerWidth < 768
-}
-const isMobileViewport = ref(detectMobileViewport())
+const isMobileViewport = useMobileViewport()
 const mobileComposerExpanded = ref(false)
 const mobileKeyboardOpen = ref(false)
 const mobileKeyboardInset = ref(0)
 const setMobileNavHidden = (hidden: boolean): void => {
   if (getActivePinia() === undefined) return
   useHeaderStore().setMobileBottomNavHidden(hidden)
-}
-const updateMobileViewport = (): void => {
-  isMobileViewport.value = detectMobileViewport()
 }
 const updateMobileKeyboardState = (): void => {
   if (!isMobileViewport.value || typeof window === 'undefined' || window.visualViewport == null) {
@@ -135,29 +125,19 @@ const updateMobileKeyboardState = (): void => {
   mobileKeyboardInset.value = inset
   mobileKeyboardOpen.value = inset > 120
 }
-let mobileMediaQueryList: MediaQueryList | null = null
 const onVisualViewportResize = (): void => {
   updateMobileKeyboardState()
   syncComposerHeight()
   scrollIfPinned(false)
 }
 onMounted(() => {
-  updateMobileViewport()
   updateMobileKeyboardState()
   syncComposerHeight()
-  if (typeof window.matchMedia === 'function') {
-    mobileMediaQueryList = window.matchMedia(MOBILE_MEDIA_QUERY)
-    mobileMediaQueryList.addEventListener('change', updateMobileViewport)
-  }
-  window.addEventListener('resize', updateMobileViewport)
   window.addEventListener('resize', syncComposerHeight)
   window.visualViewport?.addEventListener('resize', onVisualViewportResize)
   window.visualViewport?.addEventListener('scroll', onVisualViewportResize)
 })
 onUnmounted(() => {
-  mobileMediaQueryList?.removeEventListener('change', updateMobileViewport)
-  mobileMediaQueryList = null
-  window.removeEventListener('resize', updateMobileViewport)
   window.removeEventListener('resize', syncComposerHeight)
   window.visualViewport?.removeEventListener('resize', onVisualViewportResize)
   window.visualViewport?.removeEventListener('scroll', onVisualViewportResize)

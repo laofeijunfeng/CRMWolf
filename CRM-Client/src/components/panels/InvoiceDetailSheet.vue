@@ -2354,10 +2354,6 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   @media (max-width: $bp-md - 1) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  @media (max-width: $bp-sm - 1) {
-    grid-template-columns: 1fr;
-  }
 }
 
 .attribute-item {

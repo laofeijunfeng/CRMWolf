@@ -278,10 +278,6 @@ watch(() => props.scope, (scope) => {
     background: var(--wash-hover);
   }
 
-  @media (max-width: $bp-sm - 1) {
-    min-height: var(--touch-target);
-  }
-
   &.is-locked {
     cursor: default;
     color: hsl(var(--muted-foreground));

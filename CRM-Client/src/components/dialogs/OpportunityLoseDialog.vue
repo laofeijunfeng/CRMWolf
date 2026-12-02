@@ -302,7 +302,7 @@ const onSubmit = handleSubmit(async (formValues) => {
   min-height: var(--control-h-md);
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .opportunity-lose-dialog__button {
     width: 100%;
     height: var(--touch-target);

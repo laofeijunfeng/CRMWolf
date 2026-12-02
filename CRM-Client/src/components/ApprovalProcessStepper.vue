@@ -357,7 +357,7 @@ const formatDateTime = (iso: string): string => {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: $bp-sm - 1) {
   .approval-stepper__row {
     align-items: flex-start;
     flex-direction: column;

@@ -616,7 +616,7 @@ watch(
   border-top: 1px solid hsl(var(--border));
 }
 
-@media (max-width: 480px) {
+@media (max-width: $bp-sm - 1) {
   .customer-transfer-dialog__context {
     grid-template-columns: minmax(0, 1fr);
   }

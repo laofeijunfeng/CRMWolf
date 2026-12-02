@@ -11,7 +11,6 @@ import ListSortPopover from '../ListSortPopover.vue'
 import type { ListSortCondition } from '../listSortTypes'
 
 const attached: VueWrapper[] = []
-let mediaMatches = false
 
 const fields = [
   { key: 'account_name', label: '客户名称', type: 'text' as const },
@@ -58,15 +57,8 @@ function lastSorts(wrapper: VueWrapper): ListSortCondition[] | undefined {
 
 describe('ListSortPopover', () => {
   beforeEach(() => {
-    mediaMatches = false
     vi.useFakeTimers()
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
-      matches: mediaMatches,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn()
-    })))
   })
 
   it('applies the hovered direction immediately and keeps the menu open', async () => {
@@ -151,28 +143,6 @@ describe('ListSortPopover', () => {
     expect(wrapper.emitted('reset')).toBeUndefined()
     expect(fieldButton('授权人数').querySelector('.sort-field-priority')?.textContent).toBe('1')
     expect(fieldButton('创建时间').querySelector('.sort-field-priority')).toBeNull()
-  })
-
-  it('opens directions by click on a narrow screen and ignores hover', async () => {
-    mediaMatches = true
-    const wrapper = mount(ListSortPopover, {
-      props: { fields, modelValue: [] },
-      attachTo: document.body
-    })
-    attached.push(wrapper)
-
-    await openSortPopover(wrapper)
-    await hoverField('创建时间')
-    expect(document.body.querySelector('.sort-direction-panel')).toBeNull()
-
-    fieldButton('创建时间').click()
-    await nextTick()
-    expect(document.body.querySelector('.sort-direction-panel')).not.toBeNull()
-    directionButton('最晚-最早').click()
-    await nextTick()
-
-    expect(lastSorts(wrapper)).toEqual([{ field: 'created_time', direction: 'desc' }])
-    expect(document.body.querySelector('.sort-direction-panel')).not.toBeNull()
   })
 
   afterEach(() => {

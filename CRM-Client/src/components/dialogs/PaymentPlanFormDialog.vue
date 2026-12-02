@@ -800,7 +800,7 @@ watch(
   padding-top: $space-2;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .payment-plan-form-dialog__grid {
     grid-template-columns: 1fr;
   }

@@ -760,18 +760,6 @@ watch(visible, (val): void => {
   background: hsl(var(--card));
   box-shadow: var(--shadow-3);
   padding: $space-4;
-
-  @media (max-width: $bp-sm - 1) {
-    width: 100%;
-    max-width: 100%;
-    max-height: min(90vh, 90dvh);
-    margin: 0;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-  }
 }
 
 .input-hint,
@@ -941,10 +929,6 @@ watch(visible, (val): void => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: $space-3;
-
-  @media (max-width: $bp-sm - 1) {
-    grid-template-columns: 1fr;
-  }
 }
 
 .node-grid {
@@ -1028,10 +1012,6 @@ watch(visible, (val): void => {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-md);
   background: hsl(var(--card));
-
-  @media (max-width: $bp-sm - 1) {
-    grid-template-columns: 28px minmax(0, 1fr);
-  }
 }
 
 .node-order {
@@ -1057,10 +1037,6 @@ watch(visible, (val): void => {
   gap: $space-3;
   align-items: end;
   margin-top: $space-3;
-
-  @media (max-width: $bp-sm - 1) {
-    grid-template-columns: 1fr;
-  }
 }
 
 .required-toggle {
@@ -1077,11 +1053,6 @@ watch(visible, (val): void => {
   display: flex;
   align-items: center;
   gap: $space-1;
-
-  @media (max-width: $bp-sm - 1) {
-    grid-column: 2;
-    justify-content: flex-end;
-  }
 }
 
 .danger-button {
@@ -1114,29 +1085,6 @@ watch(visible, (val): void => {
 .dialog-button {
   height: var(--control-h-md);
   padding: $space-2 $space-4;
-}
-
-@media (max-width: $bp-sm - 1) {
-  .input-actions,
-  .preview-actions,
-  .error-actions,
-  .error-back {
-    flex-direction: column;
-  }
-
-  .dialog-button {
-    width: 100%;
-    min-height: var(--touch-target);
-    height: var(--touch-target);
-    padding: $space-3 $space-6;
-  }
-
-  .dialog-input,
-  .dialog-select,
-  .input-textarea {
-    min-height: var(--touch-target);
-    font-size: var(--font-size-body-strong);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -58,7 +58,7 @@ const retry = async (): Promise<void> => {
   flex-shrink: 0;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .permission-status-banner {
     align-items: flex-start;
     flex-wrap: wrap;

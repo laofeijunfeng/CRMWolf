@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpDown, CalendarDays, Circle, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
 import TableToolbarButton from './TableToolbarButton.vue'
 import {
@@ -15,8 +15,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { ListSortCondition, ListSortDirection, ListSortField, ListSortFieldType } from './listSortTypes'
-
-const NARROW_QUERY = '(max-width: 767px)'
 
 const props = withDefaults(defineProps<{
   fields: ListSortField[]
@@ -67,9 +65,7 @@ const applied = ref<ListSortCondition[]>([])
 const activeFieldKey = ref('')
 const panelTop = ref(0)
 const fieldListRef = ref<HTMLElement | null>(null)
-const narrow = ref(false)
 let hoverTimer: ReturnType<typeof setTimeout> | undefined
-let mediaQuery: MediaQueryList | undefined
 
 const activeField = computed(() => props.fields.find((field) => field.key === activeFieldKey.value))
 const activeDirections = computed(() => {
@@ -135,7 +131,6 @@ function showField(fieldKey: string): void {
 }
 
 function scheduleShow(fieldKey: string): void {
-  if (narrow.value) return
   if (hoverTimer !== undefined) clearTimeout(hoverTimer)
   hoverTimer = setTimeout(() => showField(fieldKey), 80)
 }
@@ -144,19 +139,6 @@ function cancelHover(): void {
   if (hoverTimer !== undefined) clearTimeout(hoverTimer)
 }
 
-function handleFieldFocus(fieldKey: string): void {
-  if (narrow.value) return
-  showField(fieldKey)
-}
-
-function handleFieldClick(fieldKey: string): void {
-  if (!narrow.value) return
-  if (activeFieldKey.value === fieldKey) {
-    activeFieldKey.value = ''
-    return
-  }
-  showField(fieldKey)
-}
 
 function chooseDirection(field: ListSortField, direction: ListSortDirection): void {
   const current = applied.value
@@ -176,10 +158,6 @@ function chooseDirection(field: ListSortField, direction: ListSortDirection): vo
   emit('apply', next)
 }
 
-function handleMediaChange(event: MediaQueryListEvent): void {
-  narrow.value = event.matches
-}
-
 watch(() => props.modelValue, (value) => {
   applied.value = normalizeSorts(value)
 }, { immediate: true, deep: true })
@@ -197,15 +175,8 @@ const sortTooltip = computed(() => {
   return `排序：${fieldLabel} ${arrow}${suffix}`
 })
 
-onMounted(() => {
-  mediaQuery = window.matchMedia(NARROW_QUERY)
-  narrow.value = mediaQuery.matches
-  mediaQuery.addEventListener('change', handleMediaChange)
-})
-
 onBeforeUnmount(() => {
   cancelHover()
-  mediaQuery?.removeEventListener('change', handleMediaChange)
 })
 </script>
 
@@ -259,8 +230,8 @@ onBeforeUnmount(() => {
               :class="{ 'sort-field-button-active': activeFieldKey === field.key }"
               :aria-expanded="activeFieldKey === field.key"
               @mouseenter="scheduleShow(field.key)"
-              @focus="handleFieldFocus(field.key)"
-              @click.stop="handleFieldClick(field.key)"
+              @focus="showField(field.key)"
+              @click.stop
             >
               <span class="sort-field-label">
                 <component :is="fieldIcon(field.type, field.label)" class="sort-field-icon" aria-hidden="true" />
@@ -413,40 +384,5 @@ onBeforeUnmount(() => {
 
 .sort-direction-button {
   width: auto;
-}
-
-@media (max-width: 767px) {
-  .sort-menu {
-    display: block;
-  }
-
-  .sort-panel-anchor {
-    position: static;
-  }
-
-  :global(.list-sort-popover) {
-    max-height: calc(100dvh - #{$space-6});
-  }
-
-  .sort-field-list,
-  .sort-direction-panel {
-    width: min(320px, calc(100vw - #{$space-6}));
-    max-height: none;
-  }
-
-  .sort-field-list {
-    max-height: 180px;
-    overflow: auto;
-  }
-
-  .sort-direction-panel {
-    position: static;
-    width: 100%;
-    max-width: none;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    border-top: 1px solid hsl(var(--border));
-  }
 }
 </style>

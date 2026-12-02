@@ -33,7 +33,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, TableRowActions } from '@/components/crmwolf'
+import { DataTable } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -314,8 +314,6 @@ watch([hasAccess, teamId], (): void => {
       empty-title="暂无获客来源"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
-      mobile-title-key="name"
-      :mobile-meta-keys="['sort_order']"
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索来源名称"
@@ -340,9 +338,6 @@ watch([hasAccess, teamId], (): void => {
       </template>
       <template #cell-sort_order="{ row }">
         {{ row.sort_order }}
-      </template>
-      <template #mobile-actions="{ row }">
-        <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
       </template>
     </DataTable>
   </SettingsContent>

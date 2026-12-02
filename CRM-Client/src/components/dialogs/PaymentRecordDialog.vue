@@ -989,7 +989,7 @@ watch(
   gap: $space-4;
 }
 
-@media (max-width: $bp-sm) {
+@media (max-width: $bp-sm - 1) {
   .payment-record-dialog__required-grid,
   .payment-record-dialog__optional-grid {
     grid-template-columns: 1fr;

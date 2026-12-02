@@ -89,12 +89,6 @@ function activate(action: T): void {
   border-radius: 50%;
 }
 
-@media (max-width: 600px) {
-  .chart-bucket-actions__action {
-    min-height: var(--touch-target);
-  }
-}
-
 .chart-bucket-actions__label {
   min-width: 0;
   flex: 1 1 auto;

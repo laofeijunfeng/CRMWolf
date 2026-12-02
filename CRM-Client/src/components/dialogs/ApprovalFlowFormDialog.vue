@@ -686,14 +686,4 @@ watch(
   margin-top: $space-3;
 }
 
-
-@media (max-width: $bp-sm) {
-  .dialog-body {
-    max-height: 72vh;
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-}
 </style>

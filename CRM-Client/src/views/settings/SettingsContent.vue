@@ -111,7 +111,6 @@ const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['
     min-height: calc(100dvh - var(--header-height) - var(--mobile-dock-clearance, 96px));
   }
 
-  :deep(.settings-form-grid),
   :deep(.settings-dl) {
     grid-template-columns: 1fr;
   }

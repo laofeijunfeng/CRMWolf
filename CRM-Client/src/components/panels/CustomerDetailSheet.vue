@@ -1636,10 +1636,6 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   @media (max-width: $bp-md - 1) {
     grid-template-columns: repeat(2, 1fr);
   }
-
-  @media (max-width: $bp-sm - 1) {
-    grid-template-columns: 1fr;
-  }
 }
 
 .attribute-item {

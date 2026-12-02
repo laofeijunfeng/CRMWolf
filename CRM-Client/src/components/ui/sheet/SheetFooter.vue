@@ -25,7 +25,7 @@ const props = defineProps<{ class?: HTMLAttributes["class"] }>()
  * The pseudo-element is first in DOM order so it is rendered at the bottom
  * of the mobile `column-reverse` layout and has no effect on desktop.
  */
-@media (max-width: 639px) {
+@media (max-width: 767px) {
   .sheet-footer-safe-area:not(.mobile-detail-sheet-footer)::before {
     display: block;
     flex: 0 0 env(safe-area-inset-bottom, 0px);

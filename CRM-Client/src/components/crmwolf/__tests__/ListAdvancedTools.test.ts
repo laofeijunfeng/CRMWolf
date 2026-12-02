@@ -1,5 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import ListAdvancedTools from '../ListAdvancedTools.vue'
 
 const wrappers: VueWrapper[] = []
@@ -16,75 +16,9 @@ const props = {
   columnConfigSaving: false,
 }
 
-function matchesViewportQuery(query: string, width: number): boolean {
-  const exclusiveMaxWidth = query.match(/width\s*<\s*([\d.]+)px/)?.[1]
-  if (exclusiveMaxWidth !== undefined) return width < Number(exclusiveMaxWidth)
-
-  const inclusiveMaxWidth = query.match(/max-width:\s*([\d.]+)px/)?.[1]
-  return inclusiveMaxWidth !== undefined && width <= Number(inclusiveMaxWidth)
-}
-
-function mockViewportWidth(initialWidth: number): { setWidth: (width: number) => void } {
-  const queries: { update: (width: number) => void }[] = []
-
-  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => {
-    let matches = matchesViewportQuery(query, initialWidth)
-    const target = new EventTarget()
-
-    Object.defineProperties(target, {
-      matches: { get: () => matches },
-      media: { value: query },
-      onchange: { value: null, writable: true },
-      addListener: {
-        value: (listener: EventListener) => target.addEventListener('change', listener),
-      },
-      removeListener: {
-        value: (listener: EventListener) => target.removeEventListener('change', listener),
-      },
-    })
-
-    queries.push({
-      update(width: number): void {
-        const nextMatches = matchesViewportQuery(query, width)
-        if (nextMatches === matches) return
-
-        matches = nextMatches
-        const event = new Event('change')
-        Object.defineProperties(event, {
-          matches: { value: matches },
-          media: { value: query },
-        })
-        target.dispatchEvent(event)
-      },
-    })
-
-    return target as MediaQueryList
-  }))
-
-  return {
-    setWidth(width: number): void {
-      queries.forEach((query) => query.update(width))
-    },
-  }
-}
-
 describe('ListAdvancedTools', () => {
-  beforeEach(() => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn()
-    })))
-  })
-
   afterEach(() => {
     while (wrappers.length > 0) wrappers.pop()?.unmount()
-    vi.unstubAllGlobals()
   })
 
   const buttonLabel = (button: Element): string => {
@@ -94,7 +28,6 @@ describe('ListAdvancedTools', () => {
   }
 
   it('shows sort and column configuration as first-level desktop icon actions', async () => {
-    mockViewportWidth(1440)
     const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
     wrappers.push(wrapper)
     await flushPromises()
@@ -111,108 +44,6 @@ describe('ListAdvancedTools', () => {
     sortButton?.click()
     await flushPromises()
     expect(document.body.textContent).toContain('名称')
-  })
-
-  it('keeps sort and column configuration in more settings on compact screens', async () => {
-    mockViewportWidth(390)
-    const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
-    wrappers.push(wrapper)
-
-    const buttonLabels = wrapper.findAll('button').map((button) => buttonLabel(button.element))
-    expect(buttonLabels).toContain('更多列表设置')
-    expect(buttonLabels).not.toContain('排序')
-    expect(buttonLabels).not.toContain('字段配置')
-
-    await wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').trigger('click')
-    await flushPromises()
-    expect(document.body.textContent).toContain('列表设置')
-    expect(document.body.textContent).toContain('排序')
-    expect(document.body.textContent).toContain('字段配置')
-
-    const sortButton = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.replace(/\s+/g, '') === '排序'
-    ))
-    sortButton?.click()
-    await flushPromises()
-    expect(document.body.textContent).toContain('名称')
-  })
-
-  it('uses compact tools below 768px and direct tools at 768px', async () => {
-    const viewport = mockViewportWidth(767.5)
-    const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
-    wrappers.push(wrapper)
-    await flushPromises()
-
-    expect(buttonLabel(wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').element)).toContain('更多列表设置')
-
-    viewport.setWidth(768)
-    await flushPromises()
-    const desktopTarget = wrapper.get('.list-advanced-tools-desktop').element
-    const desktopLabels = Array.from(desktopTarget.querySelectorAll('button')).map(buttonLabel)
-    expect(desktopLabels).toContain('排序')
-    expect(desktopLabels).toContain('字段配置')
-  })
-
-  it('keeps the selected sort visible while crossing the compact breakpoint', async () => {
-    const viewport = mockViewportWidth(1440)
-    const wrapper = mount(ListAdvancedTools, {
-      props: {
-        ...props,
-        sorts: [{ field: 'name', direction: 'asc' }],
-        sortFields: [
-          ...props.sortFields,
-          { key: 'created_at', label: '创建时间', type: 'date' as const },
-        ],
-      },
-      attachTo: document.body,
-    })
-    wrappers.push(wrapper)
-
-    await flushPromises()
-    const sortTrigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      buttonLabel(button).includes('排序')
-    ))
-    sortTrigger?.click()
-    await flushPromises()
-    expect(document.body.querySelector('.sort-field-priority')?.textContent).toBe('1')
-
-    viewport.setWidth(390)
-    await flushPromises()
-
-    expect(document.body.querySelector('.sort-field-priority')?.textContent).toBe('1')
-    expect(document.body.textContent).not.toContain('添加条件')
-
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await flushPromises()
-    expect(buttonLabel(wrapper.get('[data-testid="list-advanced-tools-compact-trigger"]').element)).toContain('更多列表设置')
-  })
-
-  it('preserves the selected column scope while crossing the compact breakpoint', async () => {
-    const viewport = mockViewportWidth(1440)
-    const wrapper = mount(ListAdvancedTools, { props, attachTo: document.body })
-    wrappers.push(wrapper)
-
-    await flushPromises()
-    const columnTrigger = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      buttonLabel(button).includes('字段配置')
-    ))
-    columnTrigger?.click()
-    await flushPromises()
-    const teamButton = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.replace(/\s+/g, '') === '同步团队'
-    ))
-    teamButton?.click()
-    await flushPromises()
-
-    viewport.setWidth(390)
-    await flushPromises()
-    const saveButton = Array.from(document.body.querySelectorAll('button')).find((button) => (
-      button.textContent?.replace(/\s+/g, '') === '保存'
-    ))
-    saveButton?.click()
-    await flushPromises()
-
-    expect(wrapper.emitted('column-config-save')).toEqual([['team']])
   })
 
   it('keeps display modes out of the column config surface', async () => {
