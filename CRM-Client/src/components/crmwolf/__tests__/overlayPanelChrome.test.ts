@@ -253,6 +253,39 @@ describe('overlay panel chrome', () => {
     expect(document.querySelector('.filter-field-panel')).toBeNull()
   })
 
+  it.each([false, true])('renders a trailing right chevron icon after the filter count badge (narrow=%s)', async (narrow) => {
+    mediaMatches = narrow
+    const wrapper = mountAttached(ListFilterPopover, {
+      fields: [
+        {
+          key: 'status',
+          label: '状态',
+          type: 'enum',
+          options: [{ value: 'open', label: '跟进中' }]
+        },
+        { key: 'name', label: '名称', type: 'text' }
+      ],
+      modelValue: [{ field: 'status', op: 'in', value: ['open'] }]
+    })
+
+    await openToolbarPopover(wrapper, '筛选')
+    const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.filter-field-button'))
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.textContent).not.toContain('‹')
+      const chevron = button.querySelector('svg.filter-field-chevron')
+      expect(chevron).not.toBeNull()
+      expect(chevron?.getAttribute('aria-hidden')).toBe('true')
+    }
+
+    const statusButton = buttons[0]
+    const count = statusButton?.querySelector('.filter-field-count') ?? null
+    const chevron = statusButton?.querySelector('svg.filter-field-chevron') ?? null
+    expect(count?.textContent).toBe('1')
+    expect(chevron).not.toBeNull()
+    expect(count !== null && chevron !== null && Boolean(count.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
+
   it('shows a calendar after changing a date operator from a preset', async () => {
     const wrapper = mountAttached(ListFilterPopover, {
       fields: [{ key: 'created_at', label: '创建时间', type: 'date' }],

@@ -145,6 +145,33 @@ describe('ListSortPopover', () => {
     expect(fieldButton('创建时间').querySelector('.sort-field-priority')).toBeNull()
   })
 
+  it('renders a trailing right chevron icon after the priority badge', async () => {
+    const wrapper = mount(ListSortPopover, {
+      props: {
+        fields,
+        modelValue: [{ field: 'created_time', direction: 'desc' }]
+      },
+      attachTo: document.body
+    })
+    attached.push(wrapper)
+
+    await openSortPopover(wrapper)
+    const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.sort-field-button'))
+    expect(buttons).toHaveLength(fields.length)
+    for (const button of buttons) {
+      expect(button.textContent).not.toContain('‹')
+      const chevron = button.querySelector('svg.sort-field-chevron')
+      expect(chevron).not.toBeNull()
+      expect(chevron?.getAttribute('aria-hidden')).toBe('true')
+    }
+
+    const activeRow = fieldButton('创建时间')
+    const priority = activeRow.querySelector('.sort-field-priority')
+    const chevron = activeRow.querySelector('svg.sort-field-chevron')
+    expect(priority?.textContent).toBe('1')
+    expect(chevron).not.toBeNull()
+    expect(priority !== null && chevron !== null && Boolean(priority.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
   afterEach(() => {
     while (attached.length > 0) attached.pop()?.unmount()
     vi.useRealTimers()

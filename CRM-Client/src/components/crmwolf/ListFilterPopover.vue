@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { CalendarDate, getLocalTimeZone, today, type DateValue } from '@internationalized/date'
-import { CalendarDays, Circle, Filter, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
+import { CalendarDays, ChevronRight, Circle, Filter, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
@@ -651,7 +651,7 @@ defineExpose({ openPopover })
                 <span>{{ field.label }}</span>
               </span>
               <span v-if="selectedCount(field) > 0" class="filter-field-count">{{ selectedCount(field) }}</span>
-              <span aria-hidden="true">‹</span>
+              <ChevronRight class="filter-field-chevron" aria-hidden="true" />
             </button>
           </li>
         </ul>
@@ -886,6 +886,13 @@ defineExpose({ openPopover })
 }
 
 .filter-field-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  flex: 0 0 var(--icon-xs);
+  color: hsl(var(--muted-foreground));
+}
+
+.filter-field-chevron {
   width: var(--icon-xs);
   height: var(--icon-xs);
   flex: 0 0 var(--icon-xs);

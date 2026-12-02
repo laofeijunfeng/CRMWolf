@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpDown, CalendarDays, Circle, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
+import { ArrowUpDown, CalendarDays, ChevronRight, Circle, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
 import TableToolbarButton from './TableToolbarButton.vue'
 import {
   Popover,
@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
                 <span>{{ field.label }}</span>
               </span>
               <span v-if="priorityOf(field.key) !== null" class="sort-field-priority">{{ priorityOf(field.key) }}</span>
-              <span aria-hidden="true">‹</span>
+              <ChevronRight class="sort-field-chevron" aria-hidden="true" />
             </button>
           </li>
         </ul>
@@ -320,6 +320,13 @@ onBeforeUnmount(() => {
 }
 
 .sort-field-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  flex: 0 0 var(--icon-xs);
+  color: hsl(var(--muted-foreground));
+}
+
+.sort-field-chevron {
   width: var(--icon-xs);
   height: var(--icon-xs);
   flex: 0 0 var(--icon-xs);
