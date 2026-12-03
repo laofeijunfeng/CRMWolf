@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from app.core.deps import view_scope_from_codes
 from app.models.contract import Contract
+from app.models.deal_journey import CustomerDealJourneyEvent
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.registry import (
     CustomerContextCitation,
@@ -185,6 +186,8 @@ _FINANCE_SECTION_MODULES: tuple[tuple[CustomerContextSection, str], ...] = (
     ("contracts", "contract"),
     ("payments", "payment"),
 )
+_FINANCE_EVENT_TYPE_PREFIXES = {"contract": "CONTRACT_", "payment": "PAYMENT_"}
+_JOURNEY_EVENT_OBJECT_TYPE = "deal_journey_event"
 
 
 def _contract_id_key(strong_key: str) -> str:
@@ -227,6 +230,7 @@ def _scope_finance_facts(
     restricted_source_types = {
         module for section, module in _FINANCE_SECTION_MODULES if scopes[section] != "all"
     }
+    visible_event_ids = _visible_journey_event_ids(payload, restricted_source_types, context)
     scoped: JsonDict = {**payload, "strong_context": strong_context}
     for key in ("semantic_evidence", "citations"):
         evidence_rows = payload.get(key)
@@ -234,10 +238,51 @@ def _scope_finance_facts(
             scoped[key] = [
                 row
                 for row in evidence_rows
-                if not (isinstance(row, dict) and row.get("source_type") in restricted_source_types)
+                if isinstance(row, dict)
+                and row.get("source_type") not in restricted_source_types
+                and (
+                    row.get("business_object_type") != _JOURNEY_EVENT_OBJECT_TYPE
+                    or row.get("business_object_id") in visible_event_ids
+                )
             ]
     hidden = {section for section, scope in scopes.items() if scope is None}
     return scoped, hidden
+
+
+def _visible_journey_event_ids(
+    payload: JsonDict,
+    restricted_modules: set[str],
+    context: AgentToolContext,
+) -> set[object]:
+    """Journey-event evidence carries contract/payment facts in its text (e.g. signed contract name,
+    received amount); keep only events that exist in this team and are not of a restricted module."""
+    event_ids: set[int] = set()
+    for key in ("semantic_evidence", "citations"):
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or row.get("business_object_type") != _JOURNEY_EVENT_OBJECT_TYPE:
+                continue
+            raw_id = row.get("business_object_id")
+            if isinstance(raw_id, str) and raw_id.isdigit():
+                event_ids.add(int(raw_id))
+    if not event_ids:
+        return set()
+    restricted_prefixes = tuple(_FINANCE_EVENT_TYPE_PREFIXES[module] for module in restricted_modules)
+    events = (
+        context.db.query(CustomerDealJourneyEvent.id, CustomerDealJourneyEvent.event_type)
+        .filter(
+            CustomerDealJourneyEvent.team_id == context.team_id,
+            CustomerDealJourneyEvent.id.in_(event_ids),
+        )
+        .all()
+    )
+    return {
+        str(event_id)
+        for event_id, event_type in events
+        if not str(event_type or "").startswith(restricted_prefixes)
+    }
 
 
 def _owned_contract_ids(

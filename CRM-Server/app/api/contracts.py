@@ -1049,14 +1049,9 @@ def get_contract_by_opportunity(
     owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
 
     contract = contract_crud.get_by_opportunity_id(db, opportunity.id, team_id)
-    if not contract:
+    if not contract or (owner_id is not None and contract.owner_id != owner_id):
         return None
-    if owner_id is not None and contract.owner_id != owner_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="只能查看自己负责的合同",
-        )
-    
+
     customer_info = _get_customer_basic_info(db, contract.customer_id)
     opportunity_info: _OpportunityInfo = {
         "id": opportunity.public_id,

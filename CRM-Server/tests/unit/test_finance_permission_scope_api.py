@@ -57,7 +57,7 @@ OPPORTUNITY = f"opp_{1:032d}"
 
 
 @compiles(BigInteger, "sqlite")
-def _bigint_to_sqlite_int(element, compiler, **kw):  # noqa: ARG001
+def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
@@ -250,7 +250,9 @@ def test_contract_view_own_gets_contract_by_opportunity_only_when_owner(client, 
     _seed_graph(db_session, owner_id="2")
     db_session.commit()
 
-    assert client.get(f"/v1/contracts/opportunity/{OPPORTUNITY}").status_code == 403
+    others = client.get(f"/v1/contracts/opportunity/{OPPORTUNITY}")
+    assert others.status_code == 200, others.text
+    assert others.json() is None
 
     db_session.query(Contract).filter_by(id=1).update({"owner_id": "1"})
     db_session.commit()

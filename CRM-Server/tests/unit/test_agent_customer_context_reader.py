@@ -192,6 +192,52 @@ async def test_customer_context_reader_limits_own_finance_scope_to_owned_contrac
     assert "evidence-contract" not in str(result.model_dump(mode="json"))
 
 
+class JourneyEventEvidenceContext(StubIntelligenceContext):
+    def to_agent_payload(self) -> dict[str, Any]:
+        payload = super().to_agent_payload()
+        hits = [
+            {
+                "evidence_id": "evidence-journey-payment",
+                "title": "业务流程事件: PAYMENT_RECEIVED",
+                "text": "登记回款\uff1a77777",
+                "source_type": "business_flow",
+                "business_object_type": "deal_journey_event",
+                "business_object_id": "71",
+            },
+            {
+                "evidence_id": "evidence-journey-stage",
+                "title": "业务流程事件: OPPORTUNITY_STAGE_CHANGED",
+                "text": "商机进入方案阶段",
+                "source_type": "business_flow",
+                "business_object_type": "deal_journey_event",
+                "business_object_id": "72",
+            },
+        ]
+        payload["semantic_evidence"][:0] = [dict(hit) for hit in hits]
+        payload["citations"][:0] = [dict(hit) for hit in hits]
+        return payload
+
+
+@pytest.mark.asyncio
+async def test_customer_context_reader_drops_finance_journey_events_without_finance_permissions() -> None:
+    db = Mock()
+    db.query.return_value.filter.return_value.all.return_value = [
+        (71, "PAYMENT_RECEIVED"),
+        (72, "OPPORTUNITY_STAGE_CHANGED"),
+    ]
+    reader = DefaultCustomerContextReader(
+        api_client=RecordingAPIClient({"public_id": "cus_visible"}),
+        context_service=RecordingContextService(JourneyEventEvidenceContext()),
+    )
+
+    result = await reader.read(_request("evidence"), _context(db=db))
+
+    serialized_text = str(result.model_dump(mode="json"))
+    assert "77777" not in serialized_text
+    assert "evidence-journey-payment" not in serialized_text
+    assert "商机进入方案阶段" in serialized_text
+
+
 @pytest.mark.asyncio
 async def test_customer_context_reader_authorizes_public_id_and_removes_internal_ids() -> None:
     api = RecordingAPIClient({"id": "cus_visible", "public_id": "cus_visible"})
