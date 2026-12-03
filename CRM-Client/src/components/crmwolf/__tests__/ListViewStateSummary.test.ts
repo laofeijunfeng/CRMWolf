@@ -68,16 +68,13 @@ describe('ListViewStateSummary', () => {
     expect(wrapper.emitted('edit-filter')).toEqual([['stage']])
   })
 
-  it('emits single-filter removal, add-filter, and clear-filters actions', async () => {
-    const wrapper = mount(ListViewStateSummary, {
-      props: { ...baseProps, addFilterEnabled: true },
-    })
+  it('emits single-filter removal and clear-filters actions without a trailing add control', async () => {
+    const wrapper = mount(ListViewStateSummary, { props: baseProps })
+
+    expect(wrapper.find('[aria-label="添加筛选条件"]').exists()).toBe(false)
 
     await wrapper.get('[aria-label="移除筛选：客户名称"]').trigger('click')
     expect(wrapper.emitted('remove-filter')).toEqual([['filter:name:contains:0']])
-
-    await wrapper.get('[data-testid="list-view-state-summary-add"]').trigger('click')
-    expect(wrapper.emitted('add-filter')).toEqual([[]])
 
     const clearButton = wrapper.findAll('button').find((button) => button.text() === '清除')
     expect(clearButton).toBeDefined()

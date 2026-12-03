@@ -79,7 +79,7 @@ onMounted(() => void resizeTextarea())
     :model-value="modelValue ?? defaultValue"
     :rows="props.autoResize ? normalizedMinRows : props.rows"
     :class="cn(
-      'flex-1 resize-none rounded-none border-0 bg-transparent py-3 shadow-none ring-offset-transparent focus-visible:ring-0 focus-visible:ring-transparent focus-visible:ring-offset-0',
+      'flex-1 resize-none rounded-none border-0 bg-transparent py-3 shadow-none ring-offset-transparent focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-transparent focus-visible:ring-offset-0',
       props.class,
     )"
     @update:model-value="emit('update:modelValue', $event)"

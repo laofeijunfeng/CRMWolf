@@ -69,7 +69,7 @@ function toggleValue(value: string): void {
         variant="outline"
         role="combobox"
         :disabled="props.disabled"
-        class="h-control min-h-control w-full justify-between rounded-md border-border bg-card px-3 py-0 font-sans font-normal text-foreground shadow-none hover:bg-card max-[767px]:h-touch-target max-[767px]:min-h-touch-target max-[767px]:px-6"
+        class="h-control min-h-control w-full justify-between rounded-md border-border bg-card px-3 py-0 font-sans font-normal text-foreground shadow-none hover:bg-card max-[767px]:h-touch-target max-[767px]:min-h-touch-target max-[767px]:px-6 focus-visible:outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/15 focus-visible:ring-offset-0 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/15"
       >
         <span class="min-w-0 truncate" :class="selectedValues.length === 0 ? 'text-muted-foreground' : ''">
           {{ selectedSummary }}

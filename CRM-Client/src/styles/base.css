@@ -239,11 +239,6 @@
     font-size: var(--font-size-body);
     line-height: 20px;
   }
-  input:focus-visible,
-  textarea:focus-visible,
-  [role='combobox']:focus-visible {
-    outline-color: hsl(var(--ring-input));
-  }
   .tabular-nums,
   td[data-numeric] {
     font-variant-numeric: tabular-nums;

@@ -3478,7 +3478,7 @@ void loadConversation()
     </div>
     <div
       v-else
-      class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input"
+      class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
       :class="{
         'assistant-composer--mobile-sheet': isMobileComposerExpanded,
         'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
@@ -3671,6 +3671,7 @@ void loadConversation()
         :disabled="inputDisabled"
         :placeholder="inputPlaceholder"
         class="resize-none border-0 p-0 max-[767px]:min-h-[72px] max-[767px]:p-0 max-[767px]:text-[16px] max-[767px]:leading-6"
+        :class="'shadow-none focus-visible:ring-0'"
         @keydown="onComposerKeydown"
         @paste="onComposerPaste"
       />

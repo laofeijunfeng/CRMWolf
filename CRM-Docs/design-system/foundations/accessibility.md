@@ -19,7 +19,12 @@
 
 键盘可达元素必须有可见焦点，并满足焦点指示对比度。不得在没有等效替代时移除焦点轮廓。
 
-全站唯一焦点样式为 `*:focus-visible` 的实线轮廓（宽度与偏移见[令牌数值](token-values.md#颜色)），颜色为 `--ring` 50% 不透明度；输入、文本域与组合框获焦时轮廓改用 `--ring-input`；危险操作使用 `.focus-ring-danger`。不得再以 `box-shadow` 另写焦点环。
+焦点样式只有两种，不得另写：
+
+- **按钮、链接等非输入元素：**`*:focus-visible` 的实线轮廓（宽度与偏移见[令牌数值](token-values.md#颜色)），颜色为 `--ring` 50% 不透明度；危险操作使用 `.focus-ring-danger`。
+- **输入类控件（输入框、文本域、选择器与组合框触发器）：**不画轮廓；边框变为 `--brand`，并加无偏移的 `--brand` 柔光（Tailwind `focus-visible:border-brand ring-2 ring-brand/15 ring-offset-0`，数值见[令牌数值](token-values.md#颜色)）。错误态（`aria-invalid="true"`）边框与柔光改用 `--destructive`。
+
+外框归谁，焦点只画在谁身上：组合输入（InputGroup、带工具条的输入区）由外框通过 `has-[…:focus-visible]` 或 `focus-within` 高亮，内层 input / textarea 的轮廓、边框与光环全部清零，不得出现双框或白缝。
 
 ## 辅助技术与禁用态
 

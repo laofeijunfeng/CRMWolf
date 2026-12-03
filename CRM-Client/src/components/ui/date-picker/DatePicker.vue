@@ -128,7 +128,7 @@ const handleSelect = (value: DateValue | undefined): void => {
         :aria-describedby="ariaDescribedby"
         :aria-required="ariaRequired"
         :class="cn(
-          'h-control min-h-control w-full justify-start rounded-md border border-input bg-card px-control text-body text-foreground transition-colors hover:border-ring-input disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-disabled aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:outline-destructive/50 text-left font-normal hover:bg-card',
+          'h-control min-h-control w-full justify-start rounded-md border border-input bg-card px-control text-body text-foreground transition-colors hover:border-ring-input disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-disabled aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/15 focus-visible:outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/15 focus-visible:ring-offset-0 text-left font-normal hover:bg-card',
           'max-[767px]:h-touch-target max-[767px]:min-h-touch-target',
           !dateValue && 'text-muted-foreground',
           props.class

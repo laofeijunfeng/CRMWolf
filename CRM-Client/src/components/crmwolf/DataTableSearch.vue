@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <InputGroup
-        class="data-table-search-group h-8 bg-card border-border shadow-1 has-[[data-slot=input-group-control]:focus-visible]:border-brand has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-brand/15 has-[[data-slot=input-group-control]:focus-visible]:ring-offset-0"
+        class="data-table-search-group h-8 bg-card border-border shadow-1"
       >
         <InputGroupAddon align="inline-start">
           <InputGroupButton

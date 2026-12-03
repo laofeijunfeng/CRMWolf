@@ -54,7 +54,7 @@ describe('DataTableSearch', () => {
     expect(wrapper.emitted('search')).toEqual([['Alpha']])
   })
 
-  it('keeps the compact focus ring without a white offset halo when expanded', async () => {
+  it('draws the focus ring only on the group frame, without a white offset halo', async () => {
     const wrapper = mount(DataTableSearch, {
       props: { modelValue: '' },
     })
@@ -66,7 +66,10 @@ describe('DataTableSearch', () => {
 
     expect(inputGroup.classes()).toContain(focusOffsetClass)
     expect(inputGroup.classes()).not.toContain('has-[[data-slot=input-group-control]:focus-visible]:ring-offset-2')
-    expect(input.classes()).toContain('focus-visible:ring-offset-0')
+    expect(inputGroup.classes()).toContain('has-[[data-slot=input-group-control]:focus-visible]:ring-brand/15')
+    expect(input.classes()).toContain('focus-visible:outline-none')
+    expect(input.classes()).toContain('focus-visible:ring-0')
+    expect(input.classes()).not.toContain('focus-visible:ring-2')
   })
 
   it('uses the input group button loading state', () => {

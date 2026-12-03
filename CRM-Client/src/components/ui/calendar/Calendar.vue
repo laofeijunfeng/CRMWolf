@@ -218,7 +218,7 @@ const calendarRootProps = computed<CalendarRootProps>(() => {
 
       <div class="flex flex-1 items-center justify-center gap-2">
         <Select v-model="selectedYear">
-          <SelectTrigger class="date-picker-calendar__year-trigger h-8 shrink-0 border-border bg-white px-2 text-sm focus:ring-ring focus:ring-offset-0">
+          <SelectTrigger class="date-picker-calendar__year-trigger h-8 shrink-0 border-border bg-white px-2 text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent class="max-h-72" data-date-picker-select-content>
@@ -233,7 +233,7 @@ const calendarRootProps = computed<CalendarRootProps>(() => {
         </Select>
 
         <Select v-model="selectedMonth">
-          <SelectTrigger class="date-picker-calendar__month-trigger h-8 shrink-0 border-border bg-white px-2 text-sm focus:ring-ring focus:ring-offset-0">
+          <SelectTrigger class="date-picker-calendar__month-trigger h-8 shrink-0 border-border bg-white px-2 text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent data-date-picker-select-content>

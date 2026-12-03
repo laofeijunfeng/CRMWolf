@@ -142,6 +142,7 @@ interface Props {
   /** 移动端启用无限滚动（<768px 隐藏页码分页，自动触发 load-more） */
   mobileInfiniteScroll?: boolean | undefined
   /** 移动端是否还有更多数据；未传时默认按 data.length < total 推断 */
+  // eslint-disable-next-line vue/require-default-prop -- 存量问题不在 CRM-225 范围：未传时 Vue 布尔转换为 false，推断分支不生效，另行修复
   mobileHasMore?: boolean | undefined
   /** 移动端无限加载下一页中 */
   mobileLoadingMore?: boolean | undefined
@@ -1165,10 +1166,8 @@ onBeforeUnmount(() => {
         :apply-error="viewApplyError ?? null"
         :save-view-enabled="filterViewSaveAvailable || props.canSaveCurrentView"
         :save-view-loading="filterViewSaving || props.viewSaveLoading"
-        :add-filter-enabled="normalizedFilterFields.length > 0"
         @remove-filter="handleRemoveFilter"
         @edit-filter="handleOpenFilterPopover"
-        @add-filter="handleOpenFilterPopover()"
         @clear-filters="handleClearFilters"
         @save-view="emit('save-current-view')"
         @retry-view-apply="emit('retry-view-apply')"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Plus, RotateCw, X } from 'lucide-vue-next'
+import { RotateCw, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import type { FeedbackError } from '@/types/feedback'
@@ -14,7 +14,6 @@ const props = withDefaults(defineProps<{
   applyError?: FeedbackError | null
   saveViewEnabled?: boolean
   saveViewLoading?: boolean
-  addFilterEnabled?: boolean
   showSorts?: boolean
   showHiddenColumns?: boolean
   clearScope?: 'all' | 'filters' | 'filters-and-sorts'
@@ -25,7 +24,6 @@ const props = withDefaults(defineProps<{
   applyError: null,
   saveViewEnabled: false,
   saveViewLoading: false,
-  addFilterEnabled: true,
   showSorts: false,
   showHiddenColumns: false,
   clearScope: 'filters',
@@ -40,7 +38,6 @@ const hasActiveContent = computed(() =>
 const emit = defineEmits<{
   'remove-filter': [id: string]
   'edit-filter': [field: string]
-  'add-filter': []
   'clear-filters': []
   'save-view': []
   'retry-view-apply': []
@@ -94,21 +91,6 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
               <TooltipContent>移除筛选条件</TooltipContent>
             </Tooltip>
           </div>
-
-          <Tooltip v-if="addFilterEnabled">
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                class="list-view-state-summary-add"
-                aria-label="添加筛选条件"
-                data-testid="list-view-state-summary-add"
-                @click="emit('add-filter')"
-              >
-                <Plus class="h-4 w-4" aria-hidden="true" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>添加筛选条件</TooltipContent>
-          </Tooltip>
         </div>
       </TooltipProvider>
 
@@ -292,32 +274,6 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
   &:focus-visible {
     outline: 2px solid hsl(var(--ring) / 0.5);
     outline-offset: -2px;
-  }
-}
-
-.list-view-state-summary-add {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: hsl(var(--muted-foreground));
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-
-  &:hover,
-  &:focus-visible {
-    background: var(--wash-hover);
-    color: hsl(var(--foreground));
-  }
-
-  &:focus-visible {
-    outline: 2px solid hsl(var(--ring) / 0.5);
-    outline-offset: 2px;
   }
 }
 

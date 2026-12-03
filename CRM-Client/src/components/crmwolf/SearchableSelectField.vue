@@ -186,9 +186,8 @@ function handleOpenChange(value: boolean): void {
             :aria-required="required || undefined"
             :disabled="selectDisabled"
             :class="cn(
-              'h-control min-h-control w-full justify-between rounded-sm border-border bg-card px-3 text-left text-body font-normal text-foreground shadow-none hover:bg-card max-[767px]:h-touch-target max-[767px]:min-h-touch-target',
+              'h-control min-h-control w-full justify-between rounded-sm border-border bg-card px-3 text-left text-body font-normal text-foreground shadow-none hover:bg-card max-[767px]:h-touch-target max-[767px]:min-h-touch-target focus-visible:outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/15 focus-visible:ring-offset-0 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/15',
               selectedLabel === '' && 'text-muted-foreground',
-              error !== '' && 'border-danger focus-visible:ring-danger/15',
               triggerClass,
             )"
           >
@@ -206,7 +205,7 @@ function handleOpenChange(value: boolean): void {
             :placeholder="selectSearchPlaceholder"
             :disabled="selectDisabled"
             :display-value="getSearchDisplayValue"
-            class="h-control min-h-control border-0 bg-transparent shadow-none focus-visible:ring-0 max-[767px]:h-touch-target max-[767px]:min-h-touch-target"
+            class="h-control min-h-control border-0 bg-transparent shadow-none focus-visible:outline-none focus-visible:ring-0 max-[767px]:h-touch-target max-[767px]:min-h-touch-target"
             @update:model-value="handleSearch"
           />
         </div>

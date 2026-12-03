@@ -34,16 +34,16 @@ const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List
     >
       <TabsList
         :aria-label="ariaLabel"
-        class="h-8 rounded-md bg-muted p-0.5 gap-0.5"
+        class="h-control gap-0 rounded-md bg-muted p-[calc((var(--control-h-md)-var(--control-h-sm))/2)]"
       >
         <Tooltip v-for="mode in modes" :key="mode">
           <TooltipTrigger as-child>
             <TabsTrigger
               :value="mode"
               :aria-label="modeMeta[mode].label"
-              class="h-7 w-7 p-0 rounded-sm text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
+              class="size-control-sm p-0 rounded-sm text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
             >
-              <component :is="modeMeta[mode].icon" class="h-3.5 w-3.5" aria-hidden="true" />
+              <component :is="modeMeta[mode].icon" class="size-icon-xs" aria-hidden="true" />
             </TabsTrigger>
           </TooltipTrigger>
           <TooltipContent>{{ modeMeta[mode].label }}</TooltipContent>
