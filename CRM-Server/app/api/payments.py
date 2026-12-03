@@ -1094,6 +1094,7 @@ def get_payment_plan_badge_counts(
     - pending_approval: 审批中的记录数\uff08confirmation_status=PENDING 且审批状态=PENDING\uff09- 团队总数
     - pending_approval_me: 待我审批的数量\uff08与审批中心一致\uff09
     """
+    require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")
     # 1. 未登记的计划数(PENDING 且没有任何回款记录)
     pending_count = db.query(PaymentPlan).filter(
         PaymentPlan.team_id == team_id,

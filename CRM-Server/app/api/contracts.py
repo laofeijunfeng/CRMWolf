@@ -747,14 +747,7 @@ def get_contracts(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> PaginatedResponse[ContractListResponse]:
-    from app.crud.permission import permission_crud
-
-    # 获取用户权限码
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    # 检查是否有 view:all 权限
-    has_view_all = "contract:view:all" in permission_codes
+    has_view_all = require_view_scope_user_id(db, current_user, team_id, "contract") is None
 
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
@@ -1216,10 +1209,9 @@ _chart_dependency = Depends(_chart_query)
 
 
 def _chart_population(query: _ChartQuery) -> list[Contract]:
-    from app.crud.permission import permission_crud
-
-    user_permissions = permission_crud.get_user_permissions(query.db, query.current_user.id, query.team_id)
-    has_view_all = "contract:view:all" in {permission.code for permission in user_permissions}
+    has_view_all = (
+        require_view_scope_user_id(query.db, query.current_user, query.team_id, "contract") is None
+    )
     parsed_filters, parsed_sorts = optional_request_list_query(filters_raw=query.filters, sorts_raw=query.sorts)
     current_user_id = str(query.current_user.id)
     resolved_customer_id = None

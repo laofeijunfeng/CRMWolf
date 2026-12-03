@@ -210,11 +210,15 @@ def test_customer_view_all_without_finance_permissions_cannot_read_any_finance_d
     db_session.commit()
 
     finance_reads = [
+        "/v1/contracts/",
+        "/v1/contracts/chart",
         f"/v1/contracts/opportunity/{OPPORTUNITY}",
         f"/v1/contracts/customer/{CUSTOMER}",
         f"/v1/customers/{CUSTOMER}/contracts",
         f"/v1/customers/{CUSTOMER}/payment-plans",
         "/v1/payments/contracts/1/payment-plans",
+        "/v1/payments/payment-plans",
+        "/v1/payments/payment-plans/badge-counts",
         f"/v1/customers/{CUSTOMER}/invoices",
         f"/v1/customers/{CUSTOMER}/invoice-titles",
         "/v1/invoice-applications",
