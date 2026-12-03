@@ -67,6 +67,7 @@ function seedOwnerPinia(): void {
   }
   permissionStore.loadState = 'ready'
   permissionStore.permissions = [
+    { id: 3, code: 'acquisition_source:view', name: '查看获客来源', resource: 'acquisition_source', action: 'view' },
     { id: 1, code: 'acquisition_source:create', name: '创建获客来源', resource: 'acquisition_source', action: 'create' },
     { id: 2, code: 'acquisition_source:update', name: '更新获客来源', resource: 'acquisition_source', action: 'update' },
   ]

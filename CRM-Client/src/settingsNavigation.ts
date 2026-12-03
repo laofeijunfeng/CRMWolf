@@ -97,6 +97,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     requiredAnyPermissions: ['approval:flow:create', 'approval:flow:edit'],
     legacyComponentKey: 'approval-flows',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
   {
     id: 'reminder-rules',
@@ -121,6 +122,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     requiredAnyPermissions: ['acquisition_source:view'],
     legacyComponentKey: 'acquisition-sources',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
   {
     id: 'procurement',
@@ -133,6 +135,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     requiredAnyPermissions: ['procurement_method:manage'],
     legacyComponentKey: 'procurement',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
   {
     id: 'products',
@@ -158,6 +161,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     requiredAnyPermissions: ['ai:manage', 'system:config'],
     legacyComponentKey: 'ai',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
   {
     id: 'notifications',
@@ -167,9 +171,10 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     icon: Bell,
     group: 'integration',
     scope: 'team',
-    requiredAnyPermissions: ['notification:read', 'notification:manage'],
+    requiredAnyPermissions: ['approval:flow:edit'],
     legacyComponentKey: 'notifications',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
   {
     id: 'integrations',
@@ -182,6 +187,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     requiredAnyPermissions: ['integration:read', 'integration:manage', 'system:config'],
     legacyComponentKey: 'integrations',
     requiresTeam: true,
+    allowOwnerBypass: false,
   },
 ]
 

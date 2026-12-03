@@ -51,7 +51,7 @@ const route = useRoute()
 const router = useRouter()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { isOwner, canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
+const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
 const procurementSettings = getSettingsNavigationItem('procurement')
 const hasAccess = computed(() => procurementSettings !== undefined && canAccess(procurementSettings))
 const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
@@ -74,7 +74,7 @@ const dialogSubmitting = ref(false)
 const isEditMode = ref(false)
 const selectedMethod = ref<ProcurementMethodRow | null>(null)
 
-const canManage = computed(() => isOwner.value || permissionStore.hasPermission('procurement_method:manage'))
+const canManage = computed(() => permissionStore.hasPermission('procurement_method:manage'))
 
 const procurementSchema = toTypedSchema(
   z.object({

@@ -45,7 +45,10 @@ const activeRole = ref<number | null>(null)
 const loadingRoles = ref(false)
 
 const directory = computed(() => {
-  const entries = new Map<number, { role: RoleSimpleResponse; users: TeamMemberResponse[] }>()
+  // 以团队全部角色为准（含自定义角色、暂无成员的角色），再把成员挂到各自角色下。
+  const entries = new Map<number, { role: RoleSimpleResponse; users: TeamMemberResponse[] }>(
+    teamRoles.value.map(role => [role.id, { role, users: [] }]),
+  )
   for (const user of members.value) {
     for (const role of user.roles) {
       const entry = entries.get(role.id)
@@ -64,6 +67,7 @@ const userLabel = (user: ApprovalUserSelection): string => members.value.find(it
 const roleSelected = (roleId: number): boolean => props.modelValue.roles.includes(roleId)
 const selectedUser = (roleId: number, userId: number): boolean => props.modelValue.users.some(user => user.role_id === roleId && user.user_id === userId)
 const roleUserCount = (roleId: number): number => props.modelValue.users.filter(user => user.role_id === roleId).length
+const roleHasMembers = (roleId: number): boolean => (directory.value.get(roleId)?.users.length ?? 0) > 0
 
 const update = (next: ApprovalNodeAssignees): void => emit('update:modelValue', { roles: [...new Set(next.roles)], users: next.users.filter((user, index, list) => list.findIndex(item => item.role_id === user.role_id && item.user_id === user.user_id) === index) })
 const toggleRole = (roleId: number, checked: boolean): void => {
@@ -122,7 +126,12 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
             :key="role.id"
             :class="['approval-approver-picker__role-row', { 'is-active': role.id === activeRoleId }]"
           >
-            <Checkbox :checked="roleSelected(role.id)" :aria-label="`选择角色${role.name}（全部）`" @update:checked="toggleRole(role.id, $event)" />
+            <Checkbox
+              :checked="roleSelected(role.id)"
+              :disabled="!roleHasMembers(role.id) && !roleSelected(role.id)"
+              :aria-label="`选择角色${role.name}（全部）`"
+              @update:checked="toggleRole(role.id, $event)"
+            />
             <button
               type="button"
               class="approval-approver-picker__role-open"
@@ -131,7 +140,8 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
               @click="activeRole = role.id"
             >
               <span class="truncate">{{ role.name }}</span>
-              <span v-if="roleUserCount(role.id) > 0" class="text-xs text-muted-foreground">{{ roleUserCount(role.id) }}</span>
+              <span v-if="!roleHasMembers(role.id)" class="text-xs text-muted-foreground">暂无成员</span>
+              <span v-else-if="roleUserCount(role.id) > 0" class="text-xs text-muted-foreground">{{ roleUserCount(role.id) }}</span>
               <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           </div>
@@ -148,6 +158,7 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
             />
             <span class="truncate">{{ user.name }}</span>
           </label>
+          <p v-if="activeRoleUsers.length === 0" class="px-2 py-1 text-xs text-muted-foreground">暂无成员</p>
         </div>
       </div>
     </PopoverContent>

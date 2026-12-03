@@ -34,6 +34,7 @@ from app.core.list_query import (
 from app.crud.customer import customer_crud
 from app.crud.lead import lead_crud, lead_follow_up_crud
 from app.crud.product_intent import ProductNotFoundError, product_intent_payload, product_intent_payloads_by_owner
+from app.crud.team import team_crud
 from app.crud.user import user_crud
 from app.models.lead import Lead, LeadFollowUp, LeadProduct, LeadStatus
 from app.models.outbound_notification_job import OutboundNotificationEventType
@@ -719,25 +720,12 @@ async def assign_lead(
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    from app.crud.role import role_crud
-    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
-
-    keys = role_crud.user_template_keys(db, current_user.id, team_id)
-
-    is_admin = TEAM_OWNER in keys
-    is_director = SALES_DIRECTOR in keys
-
-    if not (is_admin or is_director):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="只有管理员或销售总监可以分配线索"
-        )
-
-    target_user = user_crud.get_by_id(db, int(request.owner_id))
-    if not target_user:
+    target_user_id = int(request.owner_id)
+    target_user = user_crud.get_by_id(db, target_user_id)
+    if not target_user or not team_crud.is_member(db, team_id, target_user_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="目标用户不存在"
+            detail="目标负责人不存在或不属于当前团队"
         )
 
     lead = lead_crud.get_by_public_id(db, lead_id, team_id)

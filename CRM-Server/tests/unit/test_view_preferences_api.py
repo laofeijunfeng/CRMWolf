@@ -53,6 +53,8 @@ def db_session():
     db.add(UserTeam(user_id=2, team_id=1, current_team=True))
     db.add(Role(id=1, team_id=1, name="团队负责人", template_key="team_owner"))
     db.add(UserRole(user_id=2, role_id=1, team_id=1))
+    db.add(Permission(id=1, name="系统配置", code="system:config", resource="system", action="config"))
+    db.add(RolePermission(role_id=1, permission_id=1))
     db.commit()
     try:
         yield db
@@ -135,7 +137,7 @@ def test_rejects_team_preference_for_non_admin(client):
     assert response.status_code == 403
 
 
-def test_team_admin_can_save_team_preference(client):
+def test_system_config_holder_can_save_team_preference(client):
     app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=2, status="active")
 
     response = client.put(
@@ -151,6 +153,22 @@ def test_team_admin_can_save_team_preference(client):
     assert body["team"]["user_id"] == 0
     assert body["effective_scope"] == "team"
     assert body["effective_config"]["columns"][0]["key"] == "owner"
+
+
+def test_team_owner_without_system_config_cannot_save_team_preference(client, db_session):
+    db_session.query(RolePermission).delete()
+    db_session.commit()
+    app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=2, status="active")
+
+    response = client.put(
+        "/api/v1/view-preferences/customers.list",
+        json={
+            "scope": "team",
+            "config": {"version": 1, "columns": [{"key": "owner", "order": 0, "visible": True}]},
+        },
+    )
+
+    assert response.status_code == 403
 
 
 def test_deleting_personal_preference_falls_back_to_team(client, db_session):

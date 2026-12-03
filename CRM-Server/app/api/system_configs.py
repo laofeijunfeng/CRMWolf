@@ -8,11 +8,18 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
+from app.crud.permission import permission_crud
 from app.crud.system_config import system_config_crud
 from app.schemas.system_config import NotificationConfigResponse, NotificationConfigUpdate
 from app.services.feishu import feishu_service
 
 router = APIRouter(prefix="/v1/system/configs", tags=["系统配置管理"])
+
+
+def _ensure_can_manage_notification(db: Session, user_id: int, team_id: int, detail: str) -> None:
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+    if "approval:flow:edit" not in permission_codes:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 @router.get(
@@ -31,7 +38,7 @@ router = APIRouter(prefix="/v1/system/configs", tags=["系统配置管理"])
 - 配置审批通知发送方式
 
 **权限要求\uff1a**
-- 需要团队负责人角色 **或** approval:flow:edit 权限
+- 需要 approval:flow:edit 权限
 
 **返回字段\uff1a**
 - id: 配置ID
@@ -52,21 +59,7 @@ def get_notification_config(
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    # 权限检查:团队负责人角色 或 approval:flow:edit
-    from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-    from app.permissions.catalog import TEAM_OWNER
-
-    if TEAM_OWNER not in role_crud.user_template_keys(db, current_user.id, team_id):
-        # 检查是否有 approval:flow:edit 权限
-        user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-        permission_codes = {p.code for p in user_permissions}
-
-        if "approval:flow:edit" not in permission_codes:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="您没有权限访问通知配置"
-            )
+    _ensure_can_manage_notification(db, current_user.id, team_id, "您没有权限访问通知配置")
 
     config = system_config_crud.get_notification_config(db, team_id)
     if not config:
@@ -96,7 +89,7 @@ def get_notification_config(
 - 配置通知群名称
 
 **权限要求\uff1a**
-- 需要团队负责人角色 **或** approval:flow:edit 权限
+- 需要 approval:flow:edit 权限
 
 **请求体字段\uff1a**
 - notification_method: 通知方式\uff08webhook/api\uff09
@@ -119,21 +112,7 @@ def update_notification_config(
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    # 权限检查:团队负责人角色 或 approval:flow:edit
-    from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-    from app.permissions.catalog import TEAM_OWNER
-
-    if TEAM_OWNER not in role_crud.user_template_keys(db, current_user.id, team_id):
-        # 检查是否有 approval:flow:edit 权限
-        user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-        permission_codes = {p.code for p in user_permissions}
-
-        if "approval:flow:edit" not in permission_codes:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="您没有权限更新通知配置\uff08需要团队负责人角色或 approval:flow:edit 权限\uff09"
-            )
+    _ensure_can_manage_notification(db, current_user.id, team_id, "您没有权限更新通知配置")
     # 准备更新数据(只包含非 None 的字段)
     update_dict: dict[str, Any] = {}
     if config_data.notification_method is not None:
@@ -183,7 +162,7 @@ def update_notification_config(
 - 排查通知发送问题
 
 **权限要求\uff1a**
-- 需要团队负责人角色 **或** approval:flow:edit 权限
+- 需要 approval:flow:edit 权限
 
 **返回信息\uff1a**
 - success: 是否发送成功
@@ -199,21 +178,7 @@ async def test_notification(
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    # 权限检查:团队负责人角色 或 approval:flow:edit
-    from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-    from app.permissions.catalog import TEAM_OWNER
-
-    if TEAM_OWNER not in role_crud.user_template_keys(db, current_user.id, team_id):
-        # 检查是否有 approval:flow:edit 权限
-        user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-        permission_codes = {p.code for p in user_permissions}
-
-        if "approval:flow:edit" not in permission_codes:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="您没有权限测试通知配置\uff08需要团队负责人角色或 approval:flow:edit 权限\uff09"
-            )
+    _ensure_can_manage_notification(db, current_user.id, team_id, "您没有权限测试通知配置")
     # 获取通知配置
     config = system_config_crud.get_notification_config(db, team_id)
     if not config:

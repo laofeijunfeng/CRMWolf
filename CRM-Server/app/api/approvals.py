@@ -33,7 +33,6 @@ from app.crud.approval import approval_crud, approval_flow_crud
 from app.crud.contract import contract_crud
 from app.crud.opportunity import opportunity_crud
 from app.crud.permission import permission_crud
-from app.crud.role import role_crud
 from app.models.approval import (
     Approval,
     ApprovalAction,
@@ -47,7 +46,6 @@ from app.models.contract import ContractStatus
 from app.models.payment import PaymentRecord
 from app.models.user import User
 from app.models.user_role import UserRole
-from app.permissions.catalog import TEAM_OWNER
 from app.schemas.approval import (
     ApprovalActionEnum,
     ApprovalActionRequest,
@@ -617,7 +615,7 @@ _flow_update_db_dependency = Depends(get_db)
 - 暂停/启用某个流程
 
 **权限要求\uff1a**
-- 需要团队负责人角色 **或** approval:flow:edit 权限
+- 需要 approval:flow:edit 权限
 
 **路径参数\uff1a**
 - flow_id: 审批流程ID
@@ -640,17 +638,12 @@ def update_approval_flow(
     current_user: User = _flow_update_current_user_dependency,
     db: Session = _flow_update_db_dependency,
 ) -> ApprovalFlow:
-    # 权限检查:团队负责人角色 或 approval:flow:edit
-    if TEAM_OWNER not in role_crud.user_template_keys(db, current_user.id, team_id):
-        # 检查是否有 approval:flow:edit 权限
-        user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-        permission_codes = {p.code for p in user_permissions}
-
-        if "approval:flow:edit" not in permission_codes:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="您没有权限更新审批流程\uff08需要团队负责人角色或 approval:flow:edit 权限\uff09"
-            )
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if "approval:flow:edit" not in permission_codes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="缺少权限: approval:flow:edit"
+        )
     flow = approval_flow_crud.get_by_id(db, flow_id, team_id)
     if not flow:
         raise HTTPException(
@@ -1469,7 +1462,7 @@ def _check_approval_detail_permissions(
     team_id: int,
 ) -> None:
     """审批详情允许提交人、当前审批人、已处理人只读\uff1b财务单据另按模块查看权限及数据范围放行\uff0c
-    其他单据另按团队管理员或客户可见性放行。"""
+    其他单据另按客户可见性放行。"""
     if approval.team_id != team_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="审批流程不存在")
     user_id_str = str(current_user.id)
@@ -1479,10 +1472,6 @@ def _check_approval_detail_permissions(
 
     if finance_scope == "all":
         return
-    if finance_module is None:
-        if TEAM_OWNER in role_crud.user_template_keys(db, current_user.id, team_id):
-            return
-
     if approval.submitter_id == user_id_str:
         return
 

@@ -46,8 +46,9 @@ import { leadApi, type Lead, type LeadDetail, type LeadListParams, type LeadOwne
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
-import userApi, { type UserResponse, UserStatus } from '@/api/user'
+import { teamApi, type TeamMemberResponse } from '@/api/team'
 import { useUserStore } from '@/stores/user'
+import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -65,6 +66,7 @@ import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 usePageTitle()
 
 const userStore = useUserStore()
+const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
 const headerStore = useHeaderStore()
 
@@ -75,7 +77,7 @@ const loadingMore = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<Lead[]>([])
-const userOptions = ref<UserResponse[]>([])
+const userOptions = ref<TeamMemberResponse[]>([])
 const ownerSelectOptions = computed(() => userOptions.value.map((user) => ({ value: String(user.id), label: user.name })))
 const ownerFilterOptions = ref<LeadOwnerFilterOption[]>([])
 const {
@@ -540,10 +542,13 @@ const handleDelete = async (record: Lead): Promise<void> => {
 
 const fetchUserOptions = async (): Promise<void> => {
   try {
-    const response = await userApi.getUsers({ status: UserStatus.ACTIVE })
-    userOptions.value = normalizePaginatedResponse(response).items
+    if (teamStore.currentTeam === null) {
+      await teamStore.fetchUserTeams()
+    }
+    const teamId = teamStore.currentTeam?.id
+    userOptions.value = teamId === undefined ? [] : await teamApi.getTeamMembers(teamId)
   } catch (error) {
-    handleApiError(error, '获取用户列表')
+    handleApiError(error, '获取团队成员')
   }
 }
 
