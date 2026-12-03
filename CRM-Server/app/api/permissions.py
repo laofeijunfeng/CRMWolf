@@ -49,7 +49,7 @@ def get_permissions(
     response_model=PermissionCatalogResponse,
     summary="获取权限目录",
     description="角色页使用的权限目录: 按业务分组, 组内数据范围在前、功能开关在后",
-    dependencies=[Depends(require_permission("permission:manage"))],
+    dependencies=[Depends(require_permission("role:view"))],
 )
 def get_permission_catalog(db: Session = Depends(get_db)) -> PermissionCatalogResponse:  # noqa: B008
     ids = permission_crud.get_catalog_ids(db)
@@ -65,6 +65,7 @@ def get_permission_catalog(db: Session = Depends(get_db)) -> PermissionCatalogRe
                         name=entry.name,
                         kind=entry.kind,
                         description=entry.description,
+                        requires=sorted(entry.requires),
                     )
                     for entry in entries
                     if entry.code in ids

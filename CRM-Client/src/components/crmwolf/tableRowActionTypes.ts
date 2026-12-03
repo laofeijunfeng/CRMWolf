@@ -10,6 +10,7 @@ export type TableRowActionId =
   | 'detail'
   | 'preview'
   | 'edit'
+  | 'copy'
   | 'create-opportunity'
   | 'create-contract'
   | 'create-invoice'

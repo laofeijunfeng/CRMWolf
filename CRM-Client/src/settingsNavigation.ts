@@ -82,7 +82,7 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     icon: ShieldCheck,
     group: 'account',
     scope: 'team',
-    requiredAnyPermissions: ['role:manage'],
+    requiredAnyPermissions: ['role:view'],
     legacyComponentKey: 'roles',
     requiresTeam: true,
   },

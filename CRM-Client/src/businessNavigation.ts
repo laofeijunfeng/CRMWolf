@@ -32,3 +32,88 @@ export const canAccessBusinessPath = (
   const access = getBusinessRouteAccess(path)
   return access === undefined || hasAnyPermission([...access.requiredAnyPermissions])
 }
+
+export const BUSINESS_JOURNEYS_PATH = '/business-journeys'
+export const SALES_DASHBOARD_PATH = '/sales-dashboard'
+
+/** 仅控制菜单入口、不进入路由守卫的权限要求。 */
+const NAV_ONLY_ACCESS: Readonly<Record<string, readonly string[]>> = {
+  [BUSINESS_JOURNEYS_PATH]: ['customer:view:all', 'customer:view:own', 'opportunity:view:all', 'opportunity:view:own'],
+  [SALES_DASHBOARD_PATH]: ['sales_dashboard:view:own', 'sales_dashboard:view:team', 'sales_dashboard:view:all'],
+}
+
+export type BusinessNavPath =
+  | '/assistant'
+  | '/leads'
+  | '/customers'
+  | '/customer-tracking'
+  | typeof BUSINESS_JOURNEYS_PATH
+  | '/opportunities'
+  | '/contracts'
+  | '/payments/plans'
+  | '/payments/records'
+  | '/invoices'
+  | typeof SALES_DASHBOARD_PATH
+
+export interface BusinessNavItem {
+  label: string
+  path: BusinessNavPath
+}
+
+export interface BusinessNavGroup {
+  label: string
+  items: readonly BusinessNavItem[]
+}
+
+/** 业务侧栏菜单唯一清单：侧栏渲染与角色权限预览共用。 */
+export const BUSINESS_NAV_GROUPS: readonly BusinessNavGroup[] = [
+  {
+    label: '销售工作',
+    items: [
+      { label: '销售助手', path: '/assistant' },
+      { label: '线索管理', path: '/leads' },
+      { label: '客户管理', path: '/customers' },
+      { label: '客户追踪', path: '/customer-tracking' },
+      { label: '业务旅程', path: BUSINESS_JOURNEYS_PATH },
+    ],
+  },
+  {
+    label: '交易管理',
+    items: [
+      { label: '商机管理', path: '/opportunities' },
+      { label: '合同管理', path: '/contracts' },
+      { label: '回款计划', path: '/payments/plans' },
+    ],
+  },
+  {
+    label: '财务管理',
+    items: [
+      { label: '回款管理', path: '/payments/records' },
+      { label: '发票管理', path: '/invoices' },
+    ],
+  },
+  {
+    label: '数据看板',
+    items: [{ label: '销售看板', path: SALES_DASHBOARD_PATH }],
+  },
+]
+
+export const canShowBusinessNavItem = (
+  path: string,
+  hasAnyPermission: (codes: string[]) => boolean,
+): boolean => {
+  const navOnly = NAV_ONLY_ACCESS[path]
+  if (navOnly !== undefined && !hasAnyPermission([...navOnly])) return false
+  return canAccessBusinessPath(path, hasAnyPermission)
+}
+
+/** 按权限过滤后的业务菜单；空分组被移除。 */
+export const visibleBusinessNavGroups = (
+  hasAnyPermission: (codes: string[]) => boolean,
+  isPathForcedVisible: (path: BusinessNavPath) => boolean = () => false,
+): BusinessNavGroup[] => BUSINESS_NAV_GROUPS
+  .map(group => ({
+    label: group.label,
+    items: group.items.filter(item => isPathForcedVisible(item.path) || canShowBusinessNavItem(item.path, hasAnyPermission)),
+  }))
+  .filter(group => group.items.length > 0)

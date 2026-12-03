@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -10,8 +11,16 @@ class RoleBase(BaseModel):
     description: str | None = Field(None, description="角色描述")
 
 
+# 新建角色的基础模板: 团队所有者不可选; blank = 空白角色 (不带任何权限)。
+RoleBaseTemplate = Literal["sales_director", "sales", "presales", "delivery", "finance", "exec_readonly", "blank"]
+
+
 class RoleCreate(RoleBase):
-    pass
+    base_template: RoleBaseTemplate = Field(..., description="基础模板: 复制其权限; blank 为空白角色")
+
+
+class RoleCopy(RoleBase):
+    """复制为新角色: 复制源角色已保存的权限"""
 
 
 class RoleUpdate(BaseModel):

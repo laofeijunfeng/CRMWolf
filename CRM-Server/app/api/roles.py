@@ -9,9 +9,10 @@ from app.crud.role import role_crud
 from app.crud.team import user_team_crud
 from app.models.permission import Permission
 from app.models.role import Role
-from app.permissions.catalog import TEAM_OWNER
+from app.permissions.catalog import TEAM_OWNER, template_codes
 from app.schemas.permission import PermissionResponse
 from app.schemas.role import (
+    RoleCopy,
     RoleCreate,
     RolePermissionsUpdate,
     RoleResponse,
@@ -58,7 +59,7 @@ def _response(role: Role, member_count: int = 0) -> RoleResponse:
 def get_roles(
     skip: int = Query(0, ge=0, description="跳过记录数"),
     limit: int = Query(100, ge=1, le=100, description="返回记录数"),
-    current_user = Depends(require_permission("role:manage")),
+    current_user = Depends(require_permission("role:view")),
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):
@@ -74,7 +75,7 @@ def get_roles(
 )
 def get_role(
     role_id: int,
-    current_user = Depends(require_permission("role:manage")),
+    current_user = Depends(require_permission("role:view")),
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):
@@ -94,7 +95,7 @@ def get_role(
 )
 def get_role_users(
     role_id: int,
-    current_user = Depends(require_permission("approval:flow:edit")),
+    current_user = Depends(require_permission("role:view")),
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):
@@ -117,7 +118,7 @@ def get_role_users(
     response_model=RoleResponse,
     status_code=status.HTTP_201_CREATED,
     summary="创建角色",
-    description="在当前团队创建自定义角色，名称在团队内唯一",
+    description="在当前团队按基础模板创建自定义角色，名称在团队内唯一，空白角色不带任何权限",
 )
 def create_role(
     role: RoleCreate,
@@ -126,7 +127,28 @@ def create_role(
     db: Session = Depends(get_db)
 ):
     _ensure_unique_name(db, team_id, role.name)
-    return _response(role_crud.create(db, team_id, role))
+    ids = permission_crud.get_catalog_ids(db)
+    codes = template_codes(role.base_template)
+    return _response(role_crud.create(db, team_id, role, {ids[code] for code in codes if code in ids}))
+
+
+@router.post(
+    "/{role_id}/copy",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="复制角色",
+    description="复制当前团队指定角色已保存的权限为新的自定义角色",
+)
+def copy_role(
+    role_id: int,
+    role: RoleCopy,
+    current_user = Depends(require_permission("role:manage")),
+    team_id: int = Depends(get_current_user_team),
+    db: Session = Depends(get_db)
+):
+    source = _team_role(db, role_id, team_id)
+    _ensure_unique_name(db, team_id, role.name)
+    return _response(role_crud.create(db, team_id, role, role_crud.permission_ids(db, source.id)))
 
 
 @router.put("/{role_id}", response_model=RoleResponse, summary="更新角色", description="更新当前团队指定角色的信息")
@@ -174,7 +196,7 @@ def delete_role(
 )
 def get_template_sync(
     role_id: int,
-    current_user = Depends(require_permission("permission:manage")),
+    current_user = Depends(require_permission("role:view")),
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):

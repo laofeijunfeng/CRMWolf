@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -57,7 +57,12 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar'
 import { usePermissionStore } from '@/stores/permissions'
-import { canAccessBusinessPath } from '@/businessNavigation'
+import {
+  BUSINESS_JOURNEYS_PATH,
+  SALES_DASHBOARD_PATH,
+  visibleBusinessNavGroups,
+  type BusinessNavPath,
+} from '@/businessNavigation'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { logger } from '@/utils/logger'
 import NavMain, { type NavMainGroup } from './NavMain.vue'
@@ -111,130 +116,44 @@ const currentPath = computed(() => {
   return path
 })
 
-const canViewSalesDashboard = computed(() => permissionStore.hasAnyPermission([
-  'sales_dashboard:view:own',
-  'sales_dashboard:view:team',
-  'sales_dashboard:view:all',
-]))
+const NAV_ICONS: Readonly<Record<BusinessNavPath, Component>> = {
+  '/assistant': Sparkles,
+  '/leads': Flag,
+  '/customers': Building2,
+  '/customer-tracking': ListChecks,
+  [BUSINESS_JOURNEYS_PATH]: GitBranch,
+  '/opportunities': TrendingUp,
+  '/contracts': FileText,
+  '/payments/plans': Wallet,
+  '/payments/records': Receipt,
+  '/invoices': Stamp,
+  [SALES_DASHBOARD_PATH]: BarChart3,
+}
 
-const shouldShowDashboardGroup = computed(() => {
-  return permissionStore.loadState === 'ready' && canViewSalesDashboard.value
-})
-
-const canViewBusinessJourneys = computed(() => (
-  permissionStore.loadState === 'idle'
-  || permissionStore.loadState === 'loading'
-  || permissionStore.hasAnyPermission([
-    'customer:view:all', 'customer:view:own',
-    'opportunity:view:all', 'opportunity:view:own',
-  ])
-))
-
-const allNavGroups = computed(() => [
-  {
-    label: '销售工作',
-    items: [
-      {
-        label: '销售助手',
-        path: '/assistant',
-        icon: Sparkles,
-        active: currentPath.value.startsWith('/assistant'),
-      },
-      {
-        label: '线索管理',
-        path: '/leads',
-        icon: Flag,
-        active: currentPath.value.startsWith('/leads'),
-      },
-      {
-        label: '客户管理',
-        path: '/customers',
-        icon: Building2,
-        active: currentPath.value.startsWith('/customers'),
-      },
-      {
-        label: '客户追踪',
-        path: '/customer-tracking',
-        icon: ListChecks,
-        active: currentPath.value.startsWith('/customer-tracking'),
-        ...(pendingConfirmationBadge.value !== undefined
-          ? {
-              badge: pendingConfirmationBadge.value,
-              badgeDescription: `待确认 ${pendingConfirmationBadge.value} 条`,
-            }
-          : {}),
-      },
-      ...(canViewBusinessJourneys.value
-        ? [{
-            label: '业务旅程',
-            path: '/business-journeys',
-            icon: GitBranch,
-            active: currentPath.value.startsWith('/business-journeys'),
-          }]
-        : []),
-    ],
-  },
-  {
-    label: '交易管理',
-    items: [
-      {
-        label: '商机管理',
-        path: '/opportunities',
-        icon: TrendingUp,
-        active: currentPath.value === '/opportunities',
-      },
-      {
-        label: '合同管理',
-        path: '/contracts',
-        icon: FileText,
-        active: currentPath.value.startsWith('/contracts'),
-      },
-      {
-        label: '回款计划',
-        path: '/payments/plans',
-        icon: Wallet,
-        active: currentPath.value.startsWith('/payments/plans'),
-      },
-    ],
-  },
-  {
-    label: '财务管理',
-    items: [
-      {
-        label: '回款管理',
-        path: '/payments/records',
-        icon: Receipt,
-        active: currentPath.value.startsWith('/payments/records'),
-      },
-      {
-        label: '发票管理',
-        path: '/invoices',
-        icon: Stamp,
-        active: currentPath.value.startsWith('/invoices'),
-      },
-    ],
-  },
-  ...(shouldShowDashboardGroup.value
-    ? [{
-        label: '数据看板',
-        items: [
-          {
-            label: '销售看板',
-            path: '/sales-dashboard',
-            icon: BarChart3,
-            active: currentPath.value.startsWith('/sales-dashboard'),
-          },
-        ],
-      }]
-    : []),
-])
-
-const navGroups = computed<NavMainGroup[]>(() => allNavGroups.value
-  .map(group => ({
-    ...group,
-    items: group.items.filter(item => canAccessBusinessPath(item.path, codes => permissionStore.hasAnyPermission(codes))),
+// 权限加载完成前保留业务旅程入口，避免首屏闪烁；其余入口按已加载权限判定。
+const navGroups = computed<NavMainGroup[]>(() => {
+  const permissionsSettling = permissionStore.loadState === 'idle' || permissionStore.loadState === 'loading'
+  return visibleBusinessNavGroups(
+    codes => permissionStore.hasAnyPermission(codes),
+    path => permissionsSettling && path === BUSINESS_JOURNEYS_PATH,
+  ).map(group => ({
+    label: group.label,
+    items: group.items.map(item => ({
+      label: item.label,
+      path: item.path,
+      icon: NAV_ICONS[item.path],
+      active: item.path === '/opportunities'
+        ? currentPath.value === item.path
+        : currentPath.value.startsWith(item.path),
+      ...(item.path === '/customer-tracking' && pendingConfirmationBadge.value !== undefined
+        ? {
+            badge: pendingConfirmationBadge.value,
+            badgeDescription: `待确认 ${pendingConfirmationBadge.value} 条`,
+          }
+        : {}),
+    })),
   }))
-  .filter(group => group.items.length > 0))
+})
 
 const handleMenuClick = (path: string): void => {
   router.push(path)

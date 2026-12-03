@@ -7,7 +7,7 @@ from app.models.role import Role
 from app.models.role_permission import RolePermission
 from app.models.user_role import UserRole
 from app.permissions.catalog import TEMPLATES, template_codes
-from app.schemas.role import RoleCreate, RoleUpdate
+from app.schemas.role import RoleBase, RoleUpdate
 
 
 class RoleCRUD:
@@ -33,12 +33,18 @@ class RoleCRUD:
     def get_ids(self, db: Session, team_id: int) -> set[int]:
         return {row[0] for row in db.query(Role.id).filter(Role.team_id == team_id)}
 
-    def create(self, db: Session, team_id: int, obj_in: RoleCreate) -> Role:
-        db_obj = Role(team_id=team_id, **obj_in.model_dump())
+    def create(self, db: Session, team_id: int, obj_in: RoleBase, permission_ids: set[int]) -> Role:
+        """创建自定义角色并在同一事务内授权; 不标记模板 (template_key 是身份, ADR 0009)。"""
+        db_obj = Role(team_id=team_id, name=obj_in.name, description=obj_in.description)
         db.add(db_obj)
+        db.flush()
+        db.add_all(RolePermission(role_id=db_obj.id, permission_id=pid) for pid in sorted(permission_ids))
         db.commit()
         db.refresh(db_obj)
         return db_obj
+
+    def permission_ids(self, db: Session, role_id: int) -> set[int]:
+        return {row[0] for row in db.query(RolePermission.permission_id).filter(RolePermission.role_id == role_id)}
 
     def create_from_templates(self, db: Session, team_id: int, permission_ids: dict[str, int]) -> dict[str, Role]:
         """按岗位模板为新团队复制角色和授权 (不提交); `permission_ids` 为权限码 → id。"""
