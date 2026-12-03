@@ -98,28 +98,82 @@ def _unique_names(inspector: sa.Inspector, columns: set[str]) -> list[tuple[str,
     return found
 
 
-def _remap_nodes(connection: sa.Connection, resolve) -> None:
+def _approval_node_role_refs(
+    connection: sa.Connection,
+    team_ids: set[int],
+    global_id_by_code: dict[str, int],
+) -> list[tuple[int, int]]:
+    """Return (team_id, global_role_id) pairs referenced in approval nodes for valid teams."""
+    inspector = sa.inspect(connection)
+    if not (inspector.has_table("crm_approval_nodes") and inspector.has_table("crm_approval_flows")):
+        return []
+    rows = connection.execute(sa.text("""
+        SELECT COALESCE(n.team_id, f.team_id), n.approver_roles, n.approver_users
+        FROM crm_approval_nodes n LEFT JOIN crm_approval_flows f ON f.id = n.flow_id
+    """)).fetchall()
+    refs: list[tuple[int, int]] = []
+    for team_id, raw_roles, raw_users in rows:
+        if team_id not in team_ids:
+            continue
+        for ref in _json_list(raw_roles):
+            if isinstance(ref, str) and ref in global_id_by_code:
+                refs.append((team_id, global_id_by_code[ref]))
+        for user in _json_list(raw_users):
+            if not isinstance(user, dict):
+                continue
+            ref = user.get("role", user.get("role_id"))
+            if isinstance(ref, str) and ref in global_id_by_code:
+                refs.append((team_id, global_id_by_code[ref]))
+    return refs
+
+
+def _remap_nodes(connection: sa.Connection, resolve) -> list[dict[str, object]]:
     """Rewrite approver JSON; `resolve(team_id, ref)` returns the new reference or None to drop it."""
     inspector = sa.inspect(connection)
     if not (inspector.has_table("crm_approval_nodes") and inspector.has_table("crm_approval_flows")):
-        return
+        return []
     rows = connection.execute(sa.text("""
-        SELECT n.id, COALESCE(n.team_id, f.team_id), n.approver_roles, n.approver_users
+        SELECT n.id, n.flow_id, COALESCE(n.team_id, f.team_id), n.approver_roles, n.approver_users
         FROM crm_approval_nodes n LEFT JOIN crm_approval_flows f ON f.id = n.flow_id
     """)).fetchall()
-    for node_id, team_id, raw_roles, raw_users in rows:
+    unresolvable: list[dict[str, object]] = []
+    for node_id, flow_id, team_id, raw_roles, raw_users in rows:
         roles, users = [], []
         for ref in _json_list(raw_roles):
             new = resolve(team_id, ref)
             if new is None:
-                logger.info("CRM-232 node %s: dropped approver role %r (team %s)", node_id, ref, team_id)
+                reason = "missing_team_scope" if team_id is None else "unknown_role_ref"
+                unresolvable.append({
+                    "node_id": node_id,
+                    "flow_id": flow_id,
+                    "team_id": team_id,
+                    "field": "approver_roles",
+                    "ref": ref,
+                    "reason": reason,
+                })
+                logger.warning(
+                    "CRM-233 node %s (flow %s, team %s): dropped unresolvable approver role %r (%s)",
+                    node_id, flow_id, team_id, ref, reason,
+                )
             elif new not in roles:
                 roles.append(new)
         for user in _json_list(raw_users):
             ref = user.get("role", user.get("role_id")) if isinstance(user, dict) else None
             new = resolve(team_id, ref) if ref is not None else None
             if new is None:
-                logger.info("CRM-232 node %s: dropped approver user %r (team %s)", node_id, user, team_id)
+                reason = "missing_team_scope" if team_id is None else "unknown_role_ref"
+                unresolvable.append({
+                    "node_id": node_id,
+                    "flow_id": flow_id,
+                    "team_id": team_id,
+                    "field": "approver_users",
+                    "ref": user,
+                    "reason": reason,
+                })
+                logger.warning(
+                    "CRM-233 node %s (flow %s, team %s): dropped unresolvable approver user %r (%s)",
+                    node_id, flow_id, team_id, user, reason,
+                )
                 continue
             key = "role_id" if isinstance(new, int) else "role"
             users.append({"user_id": user.get("user_id"), key: new})
@@ -127,6 +181,13 @@ def _remap_nodes(connection: sa.Connection, resolve) -> None:
             sa.text("UPDATE crm_approval_nodes SET approver_roles = :roles, approver_users = :users WHERE id = :id"),
             {"roles": _dump(roles), "users": _dump(users), "id": node_id},
         )
+    if unresolvable:
+        logger.warning(
+            "CRM-233 approval node remap dropped %d unresolvable reference(s): %s",
+            len(unresolvable),
+            json.dumps(unresolvable, ensure_ascii=False),
+        )
+    return unresolvable
 
 
 def _grants(connection: sa.Connection) -> dict[int, set[int]]:
@@ -165,8 +226,12 @@ def upgrade() -> None:
 
     globals_ = connection.execute(sa.text("SELECT id, name, code, description FROM roles")).fetchall()
     team_ids = [row[0] for row in connection.execute(sa.text("SELECT id FROM teams ORDER BY id"))]
-    used: dict[int, set[int]] = defaultdict(set)  # team -> global role ids assigned there
+    team_id_set = set(team_ids)
+    global_id_by_code = {row.code: row.id for row in globals_}
+    used: dict[int, set[int]] = defaultdict(set)  # team -> global role ids assigned or referenced in nodes
     for role_id, team_id in connection.execute(sa.text("SELECT DISTINCT role_id, team_id FROM user_roles")):
+        used[team_id].add(role_id)
+    for team_id, role_id in _approval_node_role_refs(connection, team_id_set, global_id_by_code):
         used[team_id].add(role_id)
     grants = _grants(connection)
     code_by_pid = dict(connection.execute(sa.text("SELECT id, code FROM permissions")).fetchall())

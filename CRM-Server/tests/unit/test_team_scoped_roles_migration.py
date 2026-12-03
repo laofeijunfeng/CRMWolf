@@ -140,3 +140,34 @@ def test_downgrade_collapses_team_copies_back_to_global_roles():
         ).one()
         assert json.loads(roles) == ["SALES_MEMBER", "TEAM_ADMIN"]
         assert json.loads(users) == [{"user_id": 11, "role": "SALES_MEMBER"}]
+
+
+def test_upgrade_copies_custom_role_referenced_only_in_approval_nodes_and_warns_on_unresolvable(caplog):
+    engine = sa.create_engine("sqlite:///:memory:")
+    _seed(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO roles (id, name, code, description) VALUES (6, '法务审批人', 'LEGAL_APPROVER', NULL)"
+        )
+        conn.exec_driver_sql("INSERT INTO role_permissions VALUES (6, 3)")
+        # Team 1 has 0 user_roles for LEGAL_APPROVER, but references it in an approval node.
+        conn.exec_driver_sql(
+            "INSERT INTO crm_approval_nodes VALUES "
+            "(3, 1, 100, '[\"LEGAL_APPROVER\"]', '[{\"user_id\":15,\"role\":\"LEGAL_APPROVER\"}]')"
+        )
+    with caplog.at_level("WARNING", logger="alembic.runtime.migration"):
+        _run(engine, "upgrade")
+
+    with engine.connect() as conn:
+        roles = _roles(conn)
+        assert (1, None, "法务审批人") in roles
+        assert (2, None, "法务审批人") not in roles
+        legal1 = roles[(1, None, "法务审批人")]
+        assert _codes(conn, legal1) == {"x:custom"}
+        node_roles, node_users = conn.exec_driver_sql(
+            "SELECT approver_roles, approver_users FROM crm_approval_nodes WHERE id = 3"
+        ).one()
+        assert json.loads(node_roles) == [legal1]
+        assert json.loads(node_users) == [{"user_id": 15, "role_id": legal1}]
+
+    assert any("unresolvable" in record.getMessage() and "GHOST" in record.getMessage() for record in caplog.records)
