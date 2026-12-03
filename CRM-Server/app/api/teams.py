@@ -461,6 +461,25 @@ def get_member_roles(
     return [RoleSimpleResponse(id=r.id, name=r.name, template_key=r.template_key) for r in roles]
 
 
+@router.get(
+    "/{team_id}/roles",
+    response_model=list[RoleSimpleResponse],
+    summary="获取团队角色名录",
+    description="团队成员可读的角色 id/名称列表，用于显示审批节点等处引用的角色",
+)
+def get_team_roles(
+    team_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    if not team_crud.is_member(db, team_id, current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权查看"
+        )
+    return [RoleSimpleResponse(id=r.id, name=r.name, template_key=r.template_key) for r in role_crud.get_multi(db, team_id)]
+
+
 @router.put(
     "/{team_id}/members/{user_id}/name",
     summary="修改成员用户名",

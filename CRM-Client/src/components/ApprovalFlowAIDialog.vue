@@ -473,7 +473,7 @@ const progressStageLabel = computed(() => {
   const labels = {
     analyzing: '正在理解您的需求',
     generating: '正在生成审批流程配置',
-    validating: '正在验证角色编码',
+    validating: '正在验证角色',
     complete: '配置生成完成'
   }
   return labels[progressStage.value]

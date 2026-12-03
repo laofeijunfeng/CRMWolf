@@ -528,7 +528,7 @@ class ApprovalAIParserService:
                             for node_data in flow_data.get("nodes", [])
                         ]
 
-                        # 验证角色编码
+                        # 验证角色 id 属于本团队
                         invalid_roles = self._validate_roles(nodes, team_roles)
                         if invalid_roles:
                             yield {

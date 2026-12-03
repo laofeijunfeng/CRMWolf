@@ -1,13 +1,18 @@
 <script lang="ts">
 import { teamApi, type RoleSimpleResponse, type TeamMemberResponse } from '@/api/team'
 
-// 同一流程编辑器里每个节点一个选择器：并发挂载时共用同一次成员请求，请求结束即释放。
-const inflightMembers = new Map<number, Promise<TeamMemberResponse[]>>()
-const fetchMembers = (teamId: number): Promise<TeamMemberResponse[]> => {
-  const pending = inflightMembers.get(teamId)
+interface TeamDirectory { members: TeamMemberResponse[]; roles: RoleSimpleResponse[] }
+
+// 同一流程编辑器里每个节点一个选择器：并发挂载时共用同一次成员/角色请求，请求结束即释放。
+// 角色名录单独请求：没有成员的角色也要显示名称，不能只从成员角色里推出来。
+const inflightDirectory = new Map<number, Promise<TeamDirectory>>()
+const fetchDirectory = (teamId: number): Promise<TeamDirectory> => {
+  const pending = inflightDirectory.get(teamId)
   if (pending) return pending
-  const request = teamApi.getTeamMembers(teamId).finally(() => inflightMembers.delete(teamId))
-  inflightMembers.set(teamId, request)
+  const request = Promise.all([teamApi.getTeamMembers(teamId), teamApi.getTeamRoles(teamId)])
+    .then(([members, roles]) => ({ members, roles }))
+    .finally(() => inflightDirectory.delete(teamId))
+  inflightDirectory.set(teamId, request)
   return request
 }
 </script>
@@ -35,6 +40,7 @@ const teamStore = useTeamStore()
 
 const open = ref(false)
 const members = ref<TeamMemberResponse[]>([])
+const teamRoles = ref<RoleSimpleResponse[]>([])
 const activeRole = ref<number | null>(null)
 const loadingRoles = ref(false)
 
@@ -53,7 +59,7 @@ const roles = computed(() => [...directory.value.values()].map(entry => entry.ro
 const activeRoleId = computed(() => activeRole.value ?? roles.value[0]?.id ?? null)
 const activeRoleUsers = computed(() => (activeRoleId.value !== null ? directory.value.get(activeRoleId.value)?.users ?? [] : []))
 const selectedCount = computed(() => props.modelValue.roles.length + props.modelValue.users.length)
-const roleLabel = (roleId: number): string => directory.value.get(roleId)?.role.name ?? `角色 #${roleId}`
+const roleLabel = (roleId: number): string => teamRoles.value.find(role => role.id === roleId)?.name ?? `角色 #${roleId}`
 const userLabel = (user: ApprovalUserSelection): string => members.value.find(item => item.id === user.user_id)?.name ?? `成员 #${user.user_id}`
 const roleSelected = (roleId: number): boolean => props.modelValue.roles.includes(roleId)
 const selectedUser = (roleId: number, userId: number): boolean => props.modelValue.users.some(user => user.role_id === roleId && user.user_id === userId)
@@ -74,14 +80,18 @@ const toggleUser = (roleId: number, userId: number, checked: boolean): void => {
 // 触发器要直接显示角色/成员名称，所以挂载即加载成员，不等弹层打开。
 watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onCleanup): Promise<void> => {
   members.value = []
+  teamRoles.value = []
   activeRole.value = null
   if (teamId === undefined) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   loadingRoles.value = true
   try {
-    const result = await fetchMembers(teamId)
-    if (!cancelled) members.value = result
+    const result = await fetchDirectory(teamId)
+    if (!cancelled) {
+      members.value = result.members
+      teamRoles.value = result.roles
+    }
   } catch (error: unknown) {
     if (!cancelled) handleApiError(error, '获取审批人员')
   } finally {
