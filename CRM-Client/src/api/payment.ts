@@ -118,9 +118,10 @@ export interface PaymentPlanResponse {
   opportunity_id?: number
   opportunity_name?: string
   creator_id?: string
-  is_invoiced?: boolean
-  invoice_count?: number
-  invoiced_amount?: number
+  // null when the viewer lacks invoice:view:*
+  is_invoiced?: boolean | null
+  invoice_count?: number | null
+  invoiced_amount?: number | null
   created_time: string
   last_modified_time: string
   // Task 8.2: Approval info for latest payment record

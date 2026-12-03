@@ -1,4 +1,5 @@
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import Depends, HTTPException, status
@@ -53,34 +54,39 @@ def user_can_view_customer(db: Session, team_id: int, customer_id: int, user_id:
     return False
 
 
-def get_viewable_customer_ids(db: Session, team_id: int, user_id: int) -> set[int] | None:
-    """返回当前用户可见客户 ID\uff1bNone 表示可查看全部客户。"""
-    from app.crud.customer_member import ACCESS_LEVEL_RANK
-    from app.models.customer import Customer, CustomerMember
+def view_scope_from_codes(permission_codes: Collection[str], module: str) -> Literal["all", "own"] | None:
+    """模块查看范围\uff1a`{module}:view:all` → all\uff0c`{module}:view:own` → own\uff0c否则 None。"""
+    if f"{module}:view:all" in permission_codes:
+        return "all"
+    if f"{module}:view:own" in permission_codes:
+        return "own"
+    return None
 
-    user_permissions = permission_crud.get_user_permissions(db, user_id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-    if "customer:view:all" in permission_codes:
-        return None
 
-    customer_ids: set[int] = set()
-    if "customer:view:own" in permission_codes:
-        owned_ids = db.query(Customer.id).filter(
-            Customer.team_id == team_id,
-            Customer.owner_id == str(user_id),
-        ).all()
-        customer_ids.update(row[0] for row in owned_ids)
+def get_view_scope(db: Session, user_id: int, team_id: int, module: str) -> Literal["all", "own"] | None:
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+    return view_scope_from_codes(permission_codes, module)
 
-    member_rows = db.query(CustomerMember.customer_id, CustomerMember.access_level).filter(
-        CustomerMember.team_id == team_id,
-        CustomerMember.user_id == str(user_id),
-        CustomerMember.is_active == True,
-    ).all()
-    view_rank = ACCESS_LEVEL_RANK.get("VIEW", 1)
-    for customer_id, access_level in member_rows:
-        if ACCESS_LEVEL_RANK.get(access_level, 0) >= view_rank:
-            customer_ids.add(customer_id)
-    return customer_ids
+
+def require_view_scope_user_id(
+    db: Session,
+    current_user: "User",
+    team_id: int,
+    module: str,
+    *,
+    me: bool = False,
+    missing_detail: str | None = None,
+) -> str | None:
+    """返回按负责人/申请人过滤的用户 ID\uff1bNone 表示可看全部\uff1b无查看权限时 403。"""
+    scope = get_view_scope(db, current_user.id, team_id, module)
+    if scope is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=missing_detail or f"缺少权限: {module}:view:own 或 {module}:view:all",
+        )
+    if me or scope == "own":
+        return str(current_user.id)
+    return None
 
 
 def _get_customer_by_identifier(db: Session, customer_identifier, team_id: int):
@@ -1087,7 +1093,6 @@ def check_invoice_view_permission(
 
     权限规则\uff1a
     - invoice:view:all → 可查看任何发票申请
-    - 可查看发票所属客户 → 可查看该客户树上的发票
     - invoice:view:own → 可查看自己申请的发票申请
     """
     from app.crud.invoice import invoice_application_crud
@@ -1104,11 +1109,6 @@ def check_invoice_view_permission(
 
     # 检查是否有全部查看权限
     if "invoice:view:all" in permission_codes:
-        return application
-
-    if application.customer_id and user_can_view_customer(
-        db, team_id, application.customer_id, current_user.id
-    ):
         return application
 
     # 检查是否有查看自己发票申请的权限

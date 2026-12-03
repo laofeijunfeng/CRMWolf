@@ -218,22 +218,12 @@ class InvoiceApplicationCRUD:
         team_id: int,
         status: str | None,
         current_user_id: str | None,
-        visible_customer_ids: set[int] | None,
     ):
         query = db.query(InvoiceApplication).filter(InvoiceApplication.team_id == team_id)
         if status:
             query = query.filter(InvoiceApplication.status.in_(_split_csv(status)))
-        visibility_filters = []
         if current_user_id:
-            visibility_filters.append(InvoiceApplication.applicant_id == current_user_id)
-        if visible_customer_ids is not None:
-            visibility_filters.append(
-                InvoiceApplication.customer_id.in_(list(visible_customer_ids) or [-1])
-            )
-        if len(visibility_filters) == 1:
-            query = query.filter(visibility_filters[0])
-        elif len(visibility_filters) > 1:
-            query = query.filter(or_(*visibility_filters))
+            query = query.filter(InvoiceApplication.applicant_id == current_user_id)
         return query
 
     def build_list_query(
@@ -243,7 +233,6 @@ class InvoiceApplicationCRUD:
         team_id: int,
         status: str | None,
         current_user_id: str | None,
-        visible_customer_ids: set[int] | None,
         search: str | None,
         filters: list[FilterCondition],
         sorts: list[SortCondition],
@@ -254,7 +243,6 @@ class InvoiceApplicationCRUD:
             team_id=team_id,
             status=status,
             current_user_id=current_user_id,
-            visible_customer_ids=visible_customer_ids,
         )
         effective_filters = without_filter_field(filters, "status") if status else filters
         _, ordered = build_optional_list_query(
@@ -287,7 +275,6 @@ class InvoiceApplicationCRUD:
         invoice_effective_status: str | None = None,
         applicant_id: str | None = None,
         current_user_id: str | None = None,
-        visible_customer_ids: set[int] | None = None,
         keyword: str | None = None,
         search: str | None = None,
         created_time_start: date | None = None,
@@ -303,7 +290,6 @@ class InvoiceApplicationCRUD:
                 team_id=team_id,
                 status=status,
                 current_user_id=current_user_id,
-                visible_customer_ids=visible_customer_ids,
                 search=search,
                 filters=filters or [],
                 sorts=sorts or [],
@@ -316,7 +302,6 @@ class InvoiceApplicationCRUD:
             team_id=team_id,
             status=status,
             current_user_id=current_user_id,
-            visible_customer_ids=visible_customer_ids,
         )
 
 

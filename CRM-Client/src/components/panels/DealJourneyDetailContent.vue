@@ -204,6 +204,9 @@ const canWin = computed(() =>
 const canLose = computed(() =>
   canEditOpportunity.value && permissionStore.hasPermission('opportunity:lose')
 )
+const canViewContracts = computed(() => permissionStore.hasAnyPermission(['contract:view:all', 'contract:view:own']))
+const canViewPayments = computed(() => permissionStore.hasAnyPermission(['payment:view:all', 'payment:view:own']))
+const canViewInvoices = computed(() => permissionStore.hasAnyPermission(['invoice:view:all', 'invoice:view:own']))
 const canCreateContractPermission = computed(() => permissionStore.hasPermission('contract:create'))
 const canEditAllContract = computed(() => permissionStore.hasPermission('contract:edit:all'))
 const canEditOwnContract = computed(() => permissionStore.hasPermission('contract:edit:own'))
@@ -427,6 +430,10 @@ async function fetchCustomerLicenseApplications(): Promise<void> {
 }
 
 async function fetchRelatedContract(opportunityId: string): Promise<void> {
+  if (!canViewContracts.value) {
+    relatedContract.value = null
+    return
+  }
   contractLoading.value = true
   try {
     relatedContract.value = await contractApi.getContractByOpportunity(opportunityId)
@@ -462,8 +469,10 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
       deploymentsData,
       customerPermissionData
     ] = await Promise.all([
-      hasApprovedContract ? paymentApi.getPaymentPlans(contract.id).catch(() => []) : Promise.resolve([]),
-      hasApprovedContract
+      hasApprovedContract && canViewPayments.value
+        ? paymentApi.getPaymentPlans(contract.id).catch(() => [])
+        : Promise.resolve([]),
+      hasApprovedContract && canViewInvoices.value
         ? invoiceApi.getInvoiceApplications({
           contract_id: contract.id,
           page: 1,
@@ -1587,6 +1596,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
             <template v-if="isStageComplete">
               <ContractsPanel
+                v-if="canViewContracts"
                 :customer-id="opportunity.customer_id"
                 :contracts="relatedContracts"
                 :loading="contractLoading"
@@ -1605,6 +1615,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
               <template v-if="isRelatedContractApproved">
                 <PaymentsPanel
+                  v-if="canViewPayments"
                   :customer-id="opportunity.customer_id"
                   :payments="paymentPlans"
                   :loading="relationLoading"
@@ -1620,6 +1631,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 />
 
                 <InvoicesPanel
+                  v-if="canViewInvoices"
                   :customer-id="opportunity.customer_id"
                   :invoice-titles="[]"
                   :invoice-applications="invoiceApplications"

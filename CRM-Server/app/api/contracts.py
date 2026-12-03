@@ -18,9 +18,11 @@ from app.core.deps import (
     check_contract_edit_permission,
     check_contract_view_permission,
     check_customer_view_permission,
+    check_opportunity_view_permission,
     get_current_active_user,
     get_current_user_team,
     require_permission,
+    require_view_scope_user_id,
 )
 from app.core.list_export import (
     CONTRACTS_LIST_EXPORT_CATALOG,
@@ -745,14 +747,7 @@ def get_contracts(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> PaginatedResponse[ContractListResponse]:
-    from app.crud.permission import permission_crud
-
-    # 获取用户权限码
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    # 检查是否有 view:all 权限
-    has_view_all = "contract:view:all" in permission_codes
+    has_view_all = require_view_scope_user_id(db, current_user, team_id, "contract") is None
 
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
@@ -1043,13 +1038,13 @@ def get_contract_by_opportunity(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> ContractListResponse | None:
-    del current_user  # The dependency still requires an active user.
-    opportunity = _get_opportunity_by_public_id_or_404(db, opportunity_id, team_id)
+    opportunity = check_opportunity_view_permission(opportunity_id, team_id, current_user, db)
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
 
     contract = contract_crud.get_by_opportunity_id(db, opportunity.id, team_id)
-    if not contract:
+    if not contract or (owner_id is not None and contract.owner_id != owner_id):
         return None
-    
+
     customer_info = _get_customer_basic_info(db, contract.customer_id)
     opportunity_info: _OpportunityInfo = {
         "id": opportunity.public_id,
@@ -1214,10 +1209,9 @@ _chart_dependency = Depends(_chart_query)
 
 
 def _chart_population(query: _ChartQuery) -> list[Contract]:
-    from app.crud.permission import permission_crud
-
-    user_permissions = permission_crud.get_user_permissions(query.db, query.current_user.id, query.team_id)
-    has_view_all = "contract:view:all" in {permission.code for permission in user_permissions}
+    has_view_all = (
+        require_view_scope_user_id(query.db, query.current_user, query.team_id, "contract") is None
+    )
     parsed_filters, parsed_sorts = optional_request_list_query(filters_raw=query.filters, sorts_raw=query.sorts)
     current_user_id = str(query.current_user.id)
     resolved_customer_id = None
@@ -1568,14 +1562,16 @@ def get_customer_contracts(
     db: Session = _db_dependency,
 ) -> list[ContractListResponse]:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+
     contracts, _total = contract_crud.get_by_customer_id(
         db=db,
         customer_id=customer.id,
         team_id=team_id,
         skip=skip,
         limit=limit,
-        status=status
+        status=status,
+        owner_id=owner_id,
     )
     
     result = []

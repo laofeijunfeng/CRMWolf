@@ -18,7 +18,9 @@ from app.core.deps import (
     check_payment_view_permission,
     get_current_active_user,
     get_current_user_team,
+    get_view_scope,
     require_permission,
+    require_view_scope_user_id,
 )
 from app.core.list_export import (
     PAYMENT_PLANS_LIST_EXPORT_CATALOG,
@@ -44,6 +46,7 @@ from app.crud.permission import permission_crud
 from app.crud.user import user_crud
 from app.models.approval import Approval, ApprovalNode, ApprovalRecord, ApprovalStatus
 from app.models.command_execution import CommandExecutionStatus
+from app.models.invoice import InvoiceApplicationStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 from app.models.user import User
 from app.schemas.command import CommandEffect, CommandResource
@@ -143,7 +146,35 @@ def _customer_public_id(customer: "Customer | None") -> str | None:
     return customer.public_id if customer else None
 
 
-def _payment_plan_response(plan: PaymentPlan) -> PaymentPlanResponse:
+_InvoiceView = tuple[Literal["all", "own"] | None, str]
+
+
+def _invoice_view(db: Session, current_user: User, team_id: int) -> _InvoiceView:
+    return get_view_scope(db, current_user.id, team_id, "invoice"), str(current_user.id)
+
+
+def _plan_invoice_fields(plan: PaymentPlan, invoice_view: _InvoiceView) -> dict[str, object]:
+    """发票汇总跟发票权限走\uff1a无 invoice:view:* 为 null\uff1bown 仅统计自己申请的发票。"""
+    scope, viewer_id = invoice_view
+    if scope is None:
+        return {"is_invoiced": None, "invoice_count": None, "invoiced_amount": None}
+    applications = [
+        application
+        for application in plan.invoice_applications or []
+        if scope == "all" or application.applicant_id == viewer_id
+    ]
+    return {
+        "is_invoiced": bool(applications),
+        "invoice_count": len(applications),
+        "invoiced_amount": float(sum(
+            application.invoice_amount
+            for application in applications
+            if application.status == InvoiceApplicationStatus.ISSUED
+        )),
+    }
+
+
+def _payment_plan_response(plan: PaymentPlan, invoice_view: _InvoiceView) -> PaymentPlanResponse:
     contract = plan.contract
     customer = contract.customer if contract and getattr(contract, "customer", None) else None
     opportunity = contract.opportunity if contract and getattr(contract, "opportunity", None) else None
@@ -195,9 +226,7 @@ def _payment_plan_response(plan: PaymentPlan) -> PaymentPlanResponse:
         "opportunity_name": opportunity.opportunity_name if opportunity else None,
         "owner_id": opportunity.owner_id if opportunity else (contract.owner_id if contract else None),
         "owner_name": getattr(plan, "owner_name", None),
-        "is_invoiced": bool(getattr(plan, "invoice_count", 0)),
-        "invoice_count": int(getattr(plan, "invoice_count", 0) or 0),
-        "invoiced_amount": float(getattr(plan, "invoiced_amount", 0) or 0),
+        **_plan_invoice_fields(plan, invoice_view),
     })
 
 PAYMENT_PLAN_STATUS_LABELS = {
@@ -259,36 +288,12 @@ def _enum_value(value: object) -> str | None:
     return cast("str | None", getattr(value, "value", value))
 
 
-def resolve_payment_scope_user_id(
-    db: Session,
-    current_user: User,
-    team_id: int,
-    *,
-    me: bool,
-    missing_detail: str,
-) -> str | None:
-    permission_codes = {
-        permission.code
-        for permission in permission_crud.get_user_permissions(db, current_user.id, team_id)
-    }
-    has_view_all = "payment:view:all" in permission_codes
-    has_view_own = "payment:view:own" in permission_codes
-    if not has_view_all and not has_view_own:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=missing_detail,
-        )
-    if me or (has_view_own and not has_view_all):
-        return str(current_user.id)
-    return None
-
-
 def _payment_view_own_user_id(db: Session, current_user: User, team_id: int) -> str | None:
-    return resolve_payment_scope_user_id(
+    return require_view_scope_user_id(
         db,
         current_user,
         team_id,
-        me=False,
+        "payment",
         missing_detail="没有查看回款数据的权限",
     )
 
@@ -866,7 +871,8 @@ async def create_payment_plans(
 
     try:
         plans = payment_plan_crud.batch_create(db, contract_id, plans_data.plans, str(current_user.id), team_id)
-        return [_payment_plan_response(plan) for plan in plans]
+        invoice_view = _invoice_view(db, current_user, team_id)
+        return [_payment_plan_response(plan, invoice_view) for plan in plans]
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -896,6 +902,7 @@ def get_payment_plans(
     db: Session = _db_dependency
 ) -> list[PaymentPlanResponse]:
     check_contract_view_permission(contract_id, team_id, current_user, db)
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "payment")
 
     plans = payment_plan_crud.get_by_contract_id(db, contract_id, status)
 
@@ -903,6 +910,12 @@ def get_payment_plans(
     if contract is None:
         from app.models.contract import Contract
         contract = db.query(Contract).filter(Contract.id == contract_id, Contract.team_id == team_id).first()
+
+    if owner_id is not None and (contract is None or contract.owner_id != owner_id):
+        raise HTTPException(
+            status_code=403,  # `status` 参数遮蔽了 fastapi.status
+            detail="只能查看自己负责的回款计划",
+        )
 
     if contract:
         customer = None
@@ -925,7 +938,8 @@ def get_payment_plans(
             projection.opportunity_name = opportunity.opportunity_name if opportunity else None
             projection.owner_id = contract.owner_id
 
-    return [_payment_plan_response(plan) for plan in plans]
+    invoice_view = _invoice_view(db, current_user, team_id)
+    return [_payment_plan_response(plan, invoice_view) for plan in plans]
 
 
 @router.get(
@@ -964,28 +978,15 @@ def list_payment_plans(
     - payment:view:own → 只能查看自己创建的回款计划\uff08通过合同创建人\uff09
     - 都没有 → 403 Forbidden
     """
-    from app.crud.permission import permission_crud
-
-    # 权限检查
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    has_view_all = "payment:view:all" in permission_codes
-    has_view_own = "payment:view:own" in permission_codes
-
-    if not has_view_all and not has_view_own:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="没有查看回款计划的权限"
-        )
-
+    current_user_id = require_view_scope_user_id(
+        db,
+        current_user,
+        team_id,
+        "payment",
+        me=me,
+        missing_detail="没有查看回款计划的权限",
+    )
     skip = (page - 1) * page_size
-
-    # 数据所有权隔离
-    current_user_id = None
-    if me or (has_view_own and not has_view_all):
-        # 如果只有 view:own 权限,或者用户明确选择只看自己的数据
-        current_user_id = str(current_user.id)
 
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
@@ -1014,11 +1015,12 @@ def list_payment_plans(
         ))
 
         _attach_payment_plan_owner_names(db, plans)
+        invoice_view = _invoice_view(db, current_user, team_id)
 
         total_pages = (total + page_size - 1) // page_size if total > 0 else 0
         
         return PaginatedResponse[PaymentPlanResponse](
-            items=[_payment_plan_response(plan) for plan in plans],
+            items=[_payment_plan_response(plan, invoice_view) for plan in plans],
             total=total,
             page=page,
             page_size=page_size,
@@ -1092,6 +1094,7 @@ def get_payment_plan_badge_counts(
     - pending_approval: 审批中的记录数\uff08confirmation_status=PENDING 且审批状态=PENDING\uff09- 团队总数
     - pending_approval_me: 待我审批的数量\uff08与审批中心一致\uff09
     """
+    require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")
     # 1. 未登记的计划数(PENDING 且没有任何回款记录)
     pending_count = db.query(PaymentPlan).filter(
         PaymentPlan.team_id == team_id,
@@ -1283,11 +1286,6 @@ def get_payment_plan_detail(
                 )
 
     # 构建响应(添加 approval 信息)
-    # Task 1.2: Compute invoice fields using model properties
-    invoiced_amount = float(plan.invoiced_amount)
-    invoice_count = plan.invoice_count
-    is_invoiced = invoice_count > 0
-
     response = {
         "id": plan.id,
         "contract_id": plan.contract_id,
@@ -1329,10 +1327,8 @@ def get_payment_plan_detail(
         "opportunity_name": opportunity_name,
         "created_time": plan.created_time.isoformat(),
         "last_modified_time": plan.last_modified_time.isoformat(),
-        # Task 1.2: Invoice computed fields
-        "invoiced_amount": invoiced_amount,
-        "invoice_count": invoice_count,
-        "is_invoiced": is_invoiced,
+        # 发票汇总跟发票权限走: 无 invoice:view:* 为 null, own 仅统计自己申请的
+        **_plan_invoice_fields(plan, _invoice_view(db, current_user, team_id)),
         # Task 8.2: 新增审批信息字段
         "latest_record_id": latest_record.id if latest_record else None,
         "latest_approval": latest_approval
@@ -1376,7 +1372,7 @@ async def update_payment_plan(
     try:
         updated_plan = payment_plan_crud.update(db, plan, plan_data)
         # Task 1.2: Computed fields are properties on the model, no need to set them
-        return _payment_plan_response(updated_plan)
+        return _payment_plan_response(updated_plan, _invoice_view(db, current_user, team_id))
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2048,10 +2044,11 @@ def payment_record_population_filters(
 def _payment_record_chart_rows(
     db: Session, team_id: int, current_user: User, population: _PaymentRecordPopulation,
 ) -> list[PaymentRecord]:
-    current_user_id = resolve_payment_scope_user_id(
+    current_user_id = require_view_scope_user_id(
         db,
         current_user,
         team_id,
+        "payment",
         me=bool(population["me"]),
         missing_detail="没有查看回款记录的权限",
     )
@@ -2164,11 +2161,11 @@ def _payment_record_visible_to_caller(record: PaymentRecord, team_id: int, curre
     """Own-scope callers may read only records on contracts they created."""
     from app.models.contract import Contract
 
-    scope_user_id = resolve_payment_scope_user_id(
+    scope_user_id = require_view_scope_user_id(
         db,
         current_user,
         team_id,
-        me=False,
+        "payment",
         missing_detail="没有查看回款记录的权限",
     )
     if scope_user_id is None:

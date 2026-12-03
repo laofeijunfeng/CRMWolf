@@ -57,6 +57,7 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar'
 import { usePermissionStore } from '@/stores/permissions'
+import { canAccessBusinessPath } from '@/businessNavigation'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { logger } from '@/utils/logger'
 import NavMain, { type NavMainGroup } from './NavMain.vue'
@@ -129,7 +130,7 @@ const canViewBusinessJourneys = computed(() => (
   ])
 ))
 
-const navGroups = computed<NavMainGroup[]>(() => [
+const allNavGroups = computed(() => [
   {
     label: '销售工作',
     items: [
@@ -227,6 +228,13 @@ const navGroups = computed<NavMainGroup[]>(() => [
       }]
     : []),
 ])
+
+const navGroups = computed<NavMainGroup[]>(() => allNavGroups.value
+  .map(group => ({
+    ...group,
+    items: group.items.filter(item => canAccessBusinessPath(item.path, codes => permissionStore.hasAnyPermission(codes))),
+  }))
+  .filter(group => group.items.length > 0))
 
 const handleMenuClick = (path: string): void => {
   router.push(path)

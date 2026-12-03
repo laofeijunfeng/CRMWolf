@@ -2,6 +2,9 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
+import { usePermissionStore } from '@/stores/permissions'
+import { canAccessBusinessPath, getBusinessRouteAccess } from '@/businessNavigation'
+import { toast } from 'vue-sonner'
 import { createAuthReturnQuery, getSafeAuthReturnPath } from '@/utils/authRecovery'
 
 const routes: RouteRecordRaw[] = [
@@ -413,6 +416,22 @@ router.beforeEach(async (to, _from, next) => {
 
     if (!teamStore.hasTeam()) {
       next({ name: 'Onboarding', query: createAuthReturnQuery(to.fullPath) })
+      return
+    }
+  }
+
+  if (requiresAuth && getBusinessRouteAccess(to.path) !== undefined) {
+    const permissionStore = usePermissionStore()
+    if (permissionStore.loadState !== 'ready') {
+      try {
+        await permissionStore.fetchPermissions()
+      } catch {
+        // The store is now in its error state; the check below fails closed.
+      }
+    }
+    if (!canAccessBusinessPath(to.path, codes => permissionStore.hasAnyPermission(codes))) {
+      toast.error(permissionStore.loadState === 'error' ? '权限加载失败，请刷新后重试' : '没有访问该页面的权限')
+      next('/assistant')
       return
     }
   }

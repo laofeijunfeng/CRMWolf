@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/stores/user', () => ({
   useUserStore: () => ({ isLoggedIn: () => true }),
@@ -6,11 +7,15 @@ vi.mock('@/stores/user', () => ({
 vi.mock('@/stores/team', () => ({
   useTeamStore: () => ({ hasTeam: () => true, fetchUserTeams: vi.fn() }),
 }))
+vi.mock('@/api/permissions', () => ({
+  default: { getUserPermissions: vi.fn().mockResolvedValue({ permissions: [{ code: 'customer:view:own' }] }) },
+}))
 
 import router from '@/router'
 
 describe('legacy follow-up confirmation route', () => {
   beforeEach(async () => {
+    setActivePinia(createPinia())
     await router.replace('/assistant')
   })
 

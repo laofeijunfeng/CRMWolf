@@ -504,7 +504,10 @@ const formatText = (value: string | number | boolean | undefined | null): string
   return String(value)
 }
 
-const formatInvoiceCount = (count: number | undefined): string => {
+// The server nulls invoice aggregates when the viewer lacks invoice:view:*.
+const canViewInvoices = computed<boolean>(() => paymentPlan.value?.invoice_count !== null)
+
+const formatInvoiceCount = (count: number | null | undefined): string => {
   return `${count ?? 0} 张`
 }
 
@@ -520,14 +523,16 @@ const paymentPlanMobileTiles = computed<MobileAttributeTile[]>(() => {
       numeric: true,
       empty: false
     },
-    {
-      key: 'invoiced_amount',
-      label: '已开票金额',
-      icon: Receipt,
-      emphasis: true,
-      numeric: true,
-      empty: false
-    },
+    ...(canViewInvoices.value
+      ? [{
+          key: 'invoiced_amount',
+          label: '已开票金额',
+          icon: Receipt,
+          emphasis: true,
+          numeric: true,
+          empty: false
+        }]
+      : []),
     {
       key: 'due_date',
       label: '计划日期',
@@ -568,13 +573,15 @@ const paymentPlanMobileItems = computed<MobileAttributeItem[]>(() => {
       icon: Hash,
       mono: true
     },
-    {
-      key: 'invoice_count',
-      label: '发票数量',
-      value: formatInvoiceCount(plan.invoice_count),
-      icon: Receipt,
-      mono: true
-    }
+    ...(canViewInvoices.value
+      ? [{
+          key: 'invoice_count',
+          label: '发票数量',
+          value: formatInvoiceCount(plan.invoice_count),
+          icon: Receipt,
+          mono: true
+        }]
+      : [])
   ]
 })
 
@@ -829,16 +836,18 @@ watch(
                           <AmountText :value="paymentPlan.remaining_amount ?? 0" tone="primary" />
                         </span>
                       </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">已开票金额</span>
-                        <span class="attribute-value">
-                          <AmountText :value="paymentPlan.invoiced_amount ?? 0" tone="warning" />
-                        </span>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">发票数量</span>
-                        <span class="attribute-value mono-value">{{ formatInvoiceCount(paymentPlan.invoice_count) }}</span>
-                      </div>
+                      <template v-if="canViewInvoices">
+                        <div class="attribute-item">
+                          <span class="attribute-label">已开票金额</span>
+                          <span class="attribute-value">
+                            <AmountText :value="paymentPlan.invoiced_amount ?? 0" tone="warning" />
+                          </span>
+                        </div>
+                        <div class="attribute-item">
+                          <span class="attribute-label">发票数量</span>
+                          <span class="attribute-value mono-value">{{ formatInvoiceCount(paymentPlan.invoice_count) }}</span>
+                        </div>
+                      </template>
                       <div class="attribute-item">
                         <span class="attribute-label">完成度</span>
                         <span class="attribute-value mono-value">{{ paymentProgress }}%</span>

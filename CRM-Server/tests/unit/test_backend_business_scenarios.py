@@ -508,6 +508,15 @@ def assert_customer_tree_invoice_is_readable(env, invoice):
     assert detail.json()["applicant_id"] == "1"
 
 
+def assert_invoice_reads_are_forbidden(env, invoice):
+    customer_public_id = invoice_customer_public_id(env, invoice)
+    listed = env.client.get("/v1/invoice-applications", params={"customer_id": customer_public_id})
+    assert listed.status_code == 403, listed.text
+
+    detail = env.client.get(f"/v1/invoice-applications/{invoice.id}")
+    assert detail.status_code == 403, detail.text
+
+
 def assert_customer_tree_invoice_writes_are_forbidden(env, invoice):
     updated = env.client.put(f"/v1/invoice-applications/{invoice.id}", json={"invoice_amount": "60000"})
     assert updated.status_code == 403, updated.text
@@ -559,13 +568,16 @@ def run_approval_detail_forbidden_for_unrelated_user(env):
     assert response.status_code == 403, response.text
 
 
-def run_customer_owner_can_list_and_get_owner_created_invoice(env):
+def run_customer_owner_reads_owner_created_invoice_only_with_invoice_view(env):
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     switch_to_sales_customer_owner(env)
+    assert_invoice_reads_are_forbidden(env, invoice)
+
+    env.permissions.add("invoice:view:all")
     assert_customer_tree_invoice_is_readable(env, invoice)
 
 
-def run_customer_owner_can_view_owner_created_invoice_approval_but_not_pending(env):
+def run_customer_owner_views_owner_created_invoice_approval_only_with_invoice_view(env):
     seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
@@ -575,6 +587,10 @@ def run_customer_owner_can_view_owner_created_invoice_approval_but_not_pending(e
     assert pending.status_code == 200, pending.text
     assert pending.json()["items"] == []
 
+    denied = env.client.get(f"/v1/approvals/INVOICE/{invoice.id}/detail")
+    assert denied.status_code == 403, denied.text
+
+    env.permissions.add("invoice:view:all")
     detail = env.client.get(f"/v1/approvals/INVOICE/{invoice.id}/detail")
     assert detail.status_code == 200, detail.text
     assert detail.json()["business_id"] == invoice.id
@@ -603,11 +619,11 @@ def run_customer_owner_cannot_mutate_or_approve_owner_created_invoice(env):
     assert_customer_tree_invoice_writes_are_forbidden(env, invoice)
 
 
-def run_customer_view_member_can_list_and_get_owner_created_invoice(env):
+def run_customer_view_member_cannot_read_owner_created_invoice_without_invoice_view(env):
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     seed_view_member_on_invoice_customer(env, invoice)
     switch_to_customer_view_member(env)
-    assert_customer_tree_invoice_is_readable(env, invoice)
+    assert_invoice_reads_are_forbidden(env, invoice)
 
 
 def run_customer_view_member_cannot_mutate_or_approve_owner_created_invoice(env):
@@ -622,6 +638,7 @@ def run_customer_view_member_cannot_mutate_or_approve_owner_created_invoice(env)
 def run_customer_owner_invoice_file_without_upload_is_not_found(env):
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     switch_to_sales_customer_owner(env)
+    env.permissions.add("invoice:view:all")
     response = env.client.get(f"/v1/invoice-applications/{invoice.id}/file")
     assert response.status_code == 404, response.text
     assert response.json()["detail"] == "该发票未上传文件"
@@ -632,6 +649,7 @@ def run_customer_owner_can_request_approval_file_after_permission_check(env):
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
     switch_to_sales_customer_owner(env)
+    env.permissions.add("invoice:view:all")
     response = env.client.get(f"/v1/approvals/INVOICE/{invoice.id}/file")
     assert response.status_code == 404, response.text
     assert "暂无可预览附件" in response.json()["detail"]
@@ -920,12 +938,12 @@ APPROVAL_SCENARIOS = [
     ("approval_invoice_detail_visible_to_submitter", run_approval_invoice_detail_visible_to_submitter),
     ("approval_detail_forbidden_for_unrelated_user", run_approval_detail_forbidden_for_unrelated_user),
     (
-        "customer_owner_can_list_and_get_owner_created_invoice",
-        run_customer_owner_can_list_and_get_owner_created_invoice,
+        "customer_owner_reads_owner_created_invoice_only_with_invoice_view",
+        run_customer_owner_reads_owner_created_invoice_only_with_invoice_view,
     ),
     (
-        "customer_owner_can_view_owner_created_invoice_approval_but_not_pending",
-        run_customer_owner_can_view_owner_created_invoice_approval_but_not_pending,
+        "customer_owner_views_owner_created_invoice_approval_only_with_invoice_view",
+        run_customer_owner_views_owner_created_invoice_approval_only_with_invoice_view,
     ),
     (
         "owner_created_invoice_visible_when_sales_is_current_approver",
@@ -936,8 +954,8 @@ APPROVAL_SCENARIOS = [
         run_customer_owner_cannot_mutate_or_approve_owner_created_invoice,
     ),
     (
-        "customer_view_member_can_list_and_get_owner_created_invoice",
-        run_customer_view_member_can_list_and_get_owner_created_invoice,
+        "customer_view_member_cannot_read_owner_created_invoice_without_invoice_view",
+        run_customer_view_member_cannot_read_owner_created_invoice_without_invoice_view,
     ),
     (
         "customer_view_member_cannot_mutate_or_approve_owner_created_invoice",
