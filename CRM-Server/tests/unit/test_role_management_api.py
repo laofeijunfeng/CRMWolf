@@ -192,3 +192,19 @@ def test_copy_rejects_duplicate_names_and_other_team_roles(client_with):
 
     assert client.post(f"/roles/{SALES_ROLE}/copy", json={"name": "销售"}).status_code == 400
     assert client.post(f"/roles/{OTHER_TEAM_ROLE}/copy", json={"name": "偷来的"}).status_code == 404
+
+
+def test_permission_assign_and_remove_reject_other_team_role(client_with, db):
+    client = client_with({"permission:manage"})
+    perm = db.query(Permission).first()
+    assert perm is not None
+
+    assign_resp = client.post(
+        f"/permissions/roles/{OTHER_TEAM_ROLE}/permissions",
+        json={"permission_id": perm.id},
+    )
+    remove_resp = client.delete(
+        f"/permissions/roles/{OTHER_TEAM_ROLE}/permissions/{perm.id}",
+    )
+    assert assign_resp.status_code == 404
+    assert remove_resp.status_code == 404

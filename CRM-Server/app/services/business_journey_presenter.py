@@ -308,9 +308,13 @@ def board_response(
     rows: list[BusinessJourneyQueryRow],
     total: int,
     truncated: bool,
+    permission_codes: frozenset[str] | None = None,
 ) -> BusinessJourneyBoardResponse:
     owners = _owner_map(db, rows)
     latest_events = _latest_event_map(db, team_id=team_id, rows=rows)
+    can_view_contract = permission_codes is None or bool(permission_codes & {"contract:view:all", "contract:view:own"})
+    can_view_payment = permission_codes is None or bool(permission_codes & {"payment:view:all", "payment:view:own"})
+    can_view_invoice = permission_codes is None or bool(permission_codes & {"invoice:view:all", "invoice:view:own"})
     columns = {
         key: BusinessJourneyBoardColumn(
             key=key,
@@ -351,9 +355,9 @@ def board_response(
             last_event_summary=latest_events.get(int(row.journey.id)),
             amount=amount,
             primary_opportunity=_board_opportunity_summary(row.opportunity),
-            contract_summary=row.contract_summary,
-            payment_summary=row.payment_summary,
-            invoice_summary=row.invoice_summary,
+            contract_summary=row.contract_summary if can_view_contract else _EMPTY_CONTRACT,
+            payment_summary=row.payment_summary if can_view_payment else _EMPTY_PAYMENT,
+            invoice_summary=row.invoice_summary if can_view_invoice else _EMPTY_INVOICE,
         )
         column = columns[row.stage]
         column.cards.append(card)

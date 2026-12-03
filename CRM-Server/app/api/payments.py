@@ -1094,29 +1094,28 @@ def get_payment_plan_badge_counts(
     - pending_approval: 审批中的记录数\uff08confirmation_status=PENDING 且审批状态=PENDING\uff09- 团队总数
     - pending_approval_me: 待我审批的数量\uff08与审批中心一致\uff09
     """
-    require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")
+    from sqlalchemy import or_
+    from app.models.contract import Contract
+
+    own_user_id = require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")
     # 1. 未登记的计划数(PENDING 且没有任何回款记录)
-    pending_count = db.query(PaymentPlan).filter(
+    pending_query = db.query(PaymentPlan).filter(
         PaymentPlan.team_id == team_id,
         PaymentPlan.status == PaymentPlanStatus.PENDING,
         ~PaymentPlan.payment_records.any()
-    ).count()
-
+    )
     # 2. 部分回款的计划数
-    partial_count = db.query(PaymentPlan).filter(
+    partial_query = db.query(PaymentPlan).filter(
         PaymentPlan.team_id == team_id,
         PaymentPlan.status == PaymentPlanStatus.PARTIAL
-    ).count()
-
+    )
     # 3. 逾期计划数
-    overdue_count = db.query(PaymentPlan).filter(
+    overdue_query = db.query(PaymentPlan).filter(
         PaymentPlan.team_id == team_id,
         PaymentPlan.status == PaymentPlanStatus.OVERDUE
-    ).count()
-
+    )
     # 4. 待提交的记录数(confirmation_status=PENDING 且没有关联审批)
-    # 查找没有审批记录的回款记录
-    pending_submit_count = db.query(PaymentRecord).filter(
+    pending_submit_query = db.query(PaymentRecord).filter(
         PaymentRecord.team_id == team_id,
         PaymentRecord.confirmation_status == PaymentConfirmationStatus.PENDING,
         ~PaymentRecord.id.in_(
@@ -1125,10 +1124,9 @@ def get_payment_plan_badge_counts(
                 Approval.team_id == team_id
             )
         )
-    ).count()
-
-    # 5. 审批中的记录数(confirmation_status=PENDING 且审批状态=PENDING)- 团队总数
-    pending_approval_count = db.query(PaymentRecord).join(
+    )
+    # 5. 审批中的记录数(confirmation_status=PENDING 且审批状态=PENDING)
+    pending_approval_query = db.query(PaymentRecord).join(
         Approval,
         PaymentRecord.id == Approval.business_id
     ).filter(
@@ -1137,8 +1135,32 @@ def get_payment_plan_badge_counts(
         Approval.team_id == team_id,
         PaymentRecord.confirmation_status == PaymentConfirmationStatus.PENDING,
         Approval.status == ApprovalStatus.PENDING
-    ).count()
-
+    )
+    if own_user_id is not None:
+        pending_query = pending_query.join(Contract, PaymentPlan.contract_id == Contract.id).filter(
+            Contract.owner_id == own_user_id
+        )
+        partial_query = partial_query.join(Contract, PaymentPlan.contract_id == Contract.id).filter(
+            Contract.owner_id == own_user_id
+        )
+        overdue_query = overdue_query.join(Contract, PaymentPlan.contract_id == Contract.id).filter(
+            Contract.owner_id == own_user_id
+        )
+        pending_submit_query = pending_submit_query.join(
+            PaymentPlan, PaymentRecord.payment_plan_id == PaymentPlan.id
+        ).join(Contract, PaymentPlan.contract_id == Contract.id).filter(
+            or_(Contract.owner_id == own_user_id, PaymentRecord.creator_id == own_user_id)
+        )
+        pending_approval_query = pending_approval_query.join(
+            PaymentPlan, PaymentRecord.payment_plan_id == PaymentPlan.id
+        ).join(Contract, PaymentPlan.contract_id == Contract.id).filter(
+            or_(Contract.owner_id == own_user_id, PaymentRecord.creator_id == own_user_id)
+        )
+    pending_count = pending_query.count()
+    partial_count = partial_query.count()
+    overdue_count = overdue_query.count()
+    pending_submit_count = pending_submit_query.count()
+    pending_approval_count = pending_approval_query.count()
     # 查询冻结参与人中的待我审批数量,避免读取已移除的节点角色字段。
     pending_approval_me_count = query_pending_approval_me(db, team_id, current_user.id)
 
@@ -1168,7 +1190,12 @@ def get_payment_summary(
     from app.models.opportunity import Opportunity
 
     contract = check_contract_view_permission(contract_id, team_id, current_user, db)
-    
+    own_user_id = require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款信息的权限")
+    if own_user_id is not None and contract.owner_id != own_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只能查看自己负责合同的回款汇总"
+        )
     plans = payment_plan_crud.get_by_contract_id(db, contract_id)
     
     completed_count = sum(1 for p in plans if p.status == PaymentPlanStatus.COMPLETED)
@@ -2508,9 +2535,10 @@ def get_overdue_payments(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> list[PaymentReminder]:
-    del current_user  # Keep the authentication dependency for this route.
+    own_user_id = require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")
     plans = payment_plan_crud.get_overdue_payments(db, team_id)
-    
+    if own_user_id is not None:
+        plans = [plan for plan in plans if plan.contract and plan.contract.owner_id == own_user_id]
     reminders = []
     for plan in plans:
         days_overdue = (date.today() - plan.due_date).days

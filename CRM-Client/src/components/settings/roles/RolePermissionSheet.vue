@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { Check, Copy, Info, X } from 'lucide-vue-next'
-import { DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge, type DataViewState } from '@/components/crmwolf'
+import { DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge } from '@/components/crmwolf'
 import {
   DetailSheetDescription,
   DetailSheetFooter,
@@ -73,7 +73,7 @@ const resolveMemberStatus = (status: string): { status: 'active' | 'inactive' | 
 
 const scopeValueClass = (value: string): string => {
   if (value === '无' || value === '不可见') return 'text-destructive'
-  if (value === '仅自己' || value === '仅本人') return 'text-muted-foreground'
+  if (value === '自己的' || value === '仅自己' || value === '仅本人') return 'text-muted-foreground'
   return 'font-medium text-success'
 }
 
@@ -89,10 +89,12 @@ const savedIdByCode = ref(new Map<string, number>())
 const saved = ref<ReadonlySet<string>>(new Set())
 const draft = ref<ReadonlySet<string>>(new Set())
 const pending = ref<PermissionResponse[]>([])
-const permissionState = ref<DataViewState>('loading')
+type SheetViewState = 'loading' | 'error' | 'empty' | 'ready'
+
+const permissionState = ref<SheetViewState>('loading')
 
 const members = ref<RoleUserResponse[]>([])
-const membersState = ref<DataViewState>('loading')
+const membersState = ref<SheetViewState>('loading')
 
 const saving = ref(false)
 const syncing = ref(false)

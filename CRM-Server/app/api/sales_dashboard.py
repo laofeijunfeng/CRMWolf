@@ -90,11 +90,21 @@ def _safe_rate(numerator: float, denominator: float) -> float | None:
     return round((numerator / denominator) * 100, 1)
 
 
-def _resolve_scope(db: Session, user_id: int, team_id: int) -> DashboardScope:
-    permission_codes = {
+def _user_permission_codes(db: Session, user_id: int, team_id: int) -> frozenset[str]:
+    return frozenset(
         permission.code
         for permission in permission_crud.get_user_permissions(db, user_id, team_id)
-    }
+    )
+
+
+def _resolve_scope(
+    db: Session,
+    user_id: int,
+    team_id: int,
+    permission_codes: frozenset[str] | None = None,
+) -> DashboardScope:
+    if permission_codes is None:
+        permission_codes = _user_permission_codes(db, user_id, team_id)
 
     if "sales_dashboard:view:all" in permission_codes:
         return "all"
@@ -107,7 +117,6 @@ def _resolve_scope(db: Session, user_id: int, team_id: int) -> DashboardScope:
         status_code=status.HTTP_403_FORBIDDEN,
         detail="缺少权限: sales_dashboard:view:own 或 sales_dashboard:view:team"
     )
-
 
 def _month_range() -> tuple[datetime, datetime, str]:
     now = business_now()
@@ -159,7 +168,16 @@ def get_sales_dashboard_funnel(
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    scope = _resolve_scope(db, current_user.id, team_id)
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
+    scope = _resolve_scope(db, current_user.id, team_id, permission_codes=permission_codes)
+    payment_scope = (
+        "all" if "payment:view:all" in permission_codes
+        else ("own" if "payment:view:own" in permission_codes else None)
+    )
+    invoice_scope = (
+        "all" if "invoice:view:all" in permission_codes
+        else ("own" if "invoice:view:own" in permission_codes else None)
+    )
     user_id = str(current_user.id)
     month_start, month_end, period_label = _month_range()
     filter_start, filter_end = _date_range(start_date, end_date)
@@ -192,51 +210,68 @@ def get_sales_dashboard_funnel(
         func.count(Contract.id).label("total"),
         func.coalesce(func.sum(Contract.total_amount), 0).label("amount"),
     ).filter(Contract.team_id == team_id, Contract.deleted_at.is_(None), Contract.status != ContractStatus.REVOKED)
-    payment_query = db.query(
-        func.count(PaymentRecord.id).label("total"),
-        func.coalesce(func.sum(PaymentRecord.actual_amount), 0).label("amount"),
-    ).filter(
-        PaymentRecord.team_id == team_id,
-        PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
-    )
-    invoice_query = db.query(
-        func.count(InvoiceApplication.id).label("total"),
-        func.coalesce(func.sum(InvoiceApplication.invoice_amount), 0).label("amount"),
-    ).filter(
-        InvoiceApplication.team_id == team_id,
-        InvoiceApplication.status == InvoiceApplicationStatus.ISSUED,
-    )
-
     lead_query = _apply_created_time_filter(lead_query, Lead.created_time, filter_start, filter_end)
     customer_query = _apply_created_time_filter(customer_query, Customer.created_time, filter_start, filter_end)
     opportunity_query = _apply_created_time_filter(
         opportunity_query, Opportunity.created_time, filter_start, filter_end
     )
     contract_query = _apply_created_time_filter(contract_query, Contract.created_time, filter_start, filter_end)
-    payment_query = _apply_created_time_filter(payment_query, PaymentRecord.created_time, filter_start, filter_end)
-    invoice_query = _apply_created_time_filter(invoice_query, InvoiceApplication.created_time, filter_start, filter_end)
 
     if scope == "own":
         lead_query = lead_query.filter(or_(Lead.owner_id == user_id, Lead.creator_id == user_id))
         customer_query = customer_query.filter(Customer.owner_id == user_id)
         opportunity_query = opportunity_query.filter(Opportunity.owner_id == user_id)
         contract_query = contract_query.filter(Contract.owner_id == user_id)
-        payment_query = payment_query.filter(PaymentRecord.creator_id == user_id)
-        invoice_query = invoice_query.filter(InvoiceApplication.applicant_id == user_id)
     else:
         lead_query = _apply_owner_filter(lead_query, Lead.owner_id, owner_ids)
         customer_query = _apply_owner_filter(customer_query, Customer.owner_id, owner_ids)
         opportunity_query = _apply_owner_filter(opportunity_query, Opportunity.owner_id, owner_ids)
         contract_query = _apply_owner_filter(contract_query, Contract.owner_id, owner_ids)
-        payment_query = _apply_owner_filter(payment_query, PaymentRecord.creator_id, owner_ids)
-        invoice_query = _apply_owner_filter(invoice_query, InvoiceApplication.applicant_id, owner_ids)
 
     lead_stats = lead_query.one()
     customer_stats = customer_query.one()
     opportunity_stats = opportunity_query.one()
     contract_stats = contract_query.one()
-    payment_stats = payment_query.one()
-    invoice_stats = invoice_query.one()
+
+    payment_count = 0
+    payment_amount = 0.0
+    if payment_scope is not None:
+        payment_query = db.query(
+            func.count(PaymentRecord.id).label("total"),
+            func.coalesce(func.sum(PaymentRecord.actual_amount), 0).label("amount"),
+        ).filter(
+            PaymentRecord.team_id == team_id,
+            PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
+        )
+        payment_query = _apply_created_time_filter(payment_query, PaymentRecord.created_time, filter_start, filter_end)
+        if scope == "own" or payment_scope == "own":
+            payment_query = payment_query.filter(PaymentRecord.creator_id == user_id)
+        else:
+            payment_query = _apply_owner_filter(payment_query, PaymentRecord.creator_id, owner_ids)
+        payment_stats = payment_query.one()
+        payment_count = int(payment_stats.total or 0)
+        payment_amount = _scalar_number(payment_stats.amount)
+
+    invoice_count = 0
+    invoice_amount = 0.0
+    if invoice_scope is not None:
+        invoice_query = db.query(
+            func.count(InvoiceApplication.id).label("total"),
+            func.coalesce(func.sum(InvoiceApplication.invoice_amount), 0).label("amount"),
+        ).filter(
+            InvoiceApplication.team_id == team_id,
+            InvoiceApplication.status == InvoiceApplicationStatus.ISSUED,
+        )
+        invoice_query = _apply_created_time_filter(
+            invoice_query, InvoiceApplication.created_time, filter_start, filter_end
+        )
+        if scope == "own" or invoice_scope == "own":
+            invoice_query = invoice_query.filter(InvoiceApplication.applicant_id == user_id)
+        else:
+            invoice_query = _apply_owner_filter(invoice_query, InvoiceApplication.applicant_id, owner_ids)
+        invoice_stats = invoice_query.one()
+        invoice_count = int(invoice_stats.total or 0)
+        invoice_amount = _scalar_number(invoice_stats.amount)
 
     lead_count = int(lead_stats.total or 0)
     converted_lead_count = int(lead_stats.converted or 0)
@@ -248,62 +283,55 @@ def get_sales_dashboard_funnel(
     won_opportunity_count = int(opportunity_stats.won or 0)
     contract_count = int(contract_stats.total or 0)
     contract_amount = _scalar_number(contract_stats.amount)
-    payment_count = int(payment_stats.total or 0)
-    payment_amount = _scalar_number(payment_stats.amount)
-    invoice_count = int(invoice_stats.total or 0)
-    invoice_amount = _scalar_number(invoice_stats.amount)
-
     has_date_filter = filter_start is not None or filter_end is not None
 
-    return SalesDashboardFunnelResponse(
-        scope=scope,
-        period_label=period_label,
-        period_start=month_start.date().isoformat(),
-        period_end=month_end.date().isoformat(),
-        metrics=[
-            SalesDashboardMetric(
-                key="leads",
-                label="线索",
-                count=lead_count,
-                secondary_label="筛选期新增" if has_date_filter else "本月新增",
-                secondary_value=lead_count if has_date_filter else new_lead_count,
-                secondary_type="count",
-                extra_secondary_label="已转化",
-                extra_secondary_value=converted_lead_count,
-                extra_secondary_type="count",
-            ),
-            SalesDashboardMetric(
-                key="customers",
-                label="客户",
-                count=customer_count,
-                secondary_label="筛选期新增" if has_date_filter else "本月新增",
-                secondary_value=customer_count if has_date_filter else new_customer_count,
-                secondary_type="count",
-                rate_label="线索转化率",
-                rate=_safe_rate(converted_lead_count, lead_count),
-            ),
-            SalesDashboardMetric(
-                key="opportunities",
-                label="商机",
-                count=opportunity_count,
-                amount=opportunity_amount,
-                secondary_label="总金额",
-                secondary_value=opportunity_amount,
-                secondary_type="amount",
-                rate_label="客户转商机率",
-                rate=_safe_rate(opportunity_count, customer_count),
-            ),
-            SalesDashboardMetric(
-                key="contracts",
-                label="合同",
-                count=contract_count,
-                amount=contract_amount,
-                secondary_label="总金额",
-                secondary_value=contract_amount,
-                secondary_type="amount",
-                rate_label="商机赢单率",
-                rate=_safe_rate(won_opportunity_count, opportunity_count),
-            ),
+    metrics: list[SalesDashboardMetric] = [
+        SalesDashboardMetric(
+            key="leads",
+            label="线索",
+            count=lead_count,
+            secondary_label="筛选期新增" if has_date_filter else "本月新增",
+            secondary_value=lead_count if has_date_filter else new_lead_count,
+            secondary_type="count",
+            extra_secondary_label="已转化",
+            extra_secondary_value=converted_lead_count,
+            extra_secondary_type="count",
+        ),
+        SalesDashboardMetric(
+            key="customers",
+            label="客户",
+            count=customer_count,
+            secondary_label="筛选期新增" if has_date_filter else "本月新增",
+            secondary_value=customer_count if has_date_filter else new_customer_count,
+            secondary_type="count",
+            rate_label="线索转化率",
+            rate=_safe_rate(converted_lead_count, lead_count),
+        ),
+        SalesDashboardMetric(
+            key="opportunities",
+            label="商机",
+            count=opportunity_count,
+            amount=opportunity_amount,
+            secondary_label="总金额",
+            secondary_value=opportunity_amount,
+            secondary_type="amount",
+            rate_label="客户转商机率",
+            rate=_safe_rate(opportunity_count, customer_count),
+        ),
+        SalesDashboardMetric(
+            key="contracts",
+            label="合同",
+            count=contract_count,
+            amount=contract_amount,
+            secondary_label="总金额",
+            secondary_value=contract_amount,
+            secondary_type="amount",
+            rate_label="商机赢单率",
+            rate=_safe_rate(won_opportunity_count, opportunity_count),
+        ),
+    ]
+    if payment_scope is not None:
+        metrics.append(
             SalesDashboardMetric(
                 key="payments",
                 label="回款",
@@ -314,7 +342,10 @@ def get_sales_dashboard_funnel(
                 secondary_type="amount",
                 rate_label="合同回款率",
                 rate=_safe_rate(payment_amount, contract_amount),
-            ),
+            )
+        )
+    if invoice_scope is not None:
+        metrics.append(
             SalesDashboardMetric(
                 key="invoices",
                 label="发票",
@@ -325,8 +356,15 @@ def get_sales_dashboard_funnel(
                 secondary_type="amount",
                 rate_label="合同开票率",
                 rate=_safe_rate(invoice_amount, contract_amount),
-            ),
-        ],
+            )
+        )
+
+    return SalesDashboardFunnelResponse(
+        scope=scope,
+        period_label=period_label,
+        period_start=month_start.date().isoformat(),
+        period_end=month_end.date().isoformat(),
+        metrics=metrics,
     )
 
 

@@ -202,6 +202,7 @@ def get_business_journey_board(
         rows=rows,
         total=total,
         truncated=truncated,
+        permission_codes=request.permission_codes,
     )
 
 

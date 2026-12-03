@@ -60,6 +60,8 @@ TEMPLATE_PARITY_BACKFILL: dict[str, tuple[str, ...]] = {
         "lead:edit:all",
         "lead:assign",
         "customer:view:all",
+        "customer:member_manage:all",
+        "customer:assign",
         "opportunity:create",
     ),
     "sales": (

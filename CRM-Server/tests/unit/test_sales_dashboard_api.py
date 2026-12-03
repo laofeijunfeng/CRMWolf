@@ -268,7 +268,11 @@ class _FakeFunnelDb:
 
 
 def test_funnel_lead_metric_shows_current_month_before_converted(monkeypatch):
-    monkeypatch.setattr(sales_dashboard, "_resolve_scope", lambda db, user_id, team_id: "all")
+    monkeypatch.setattr(
+        sales_dashboard,
+        "_user_permission_codes",
+        lambda db, user_id, team_id: frozenset({"sales_dashboard:view:all", "payment:view:all", "invoice:view:all"}),
+    )
     monkeypatch.setattr(
         sales_dashboard,
         "business_now",
@@ -295,7 +299,11 @@ def test_funnel_lead_metric_shows_current_month_before_converted(monkeypatch):
 
 
 def test_funnel_lead_metric_uses_filter_period_label_when_date_filtered(monkeypatch):
-    monkeypatch.setattr(sales_dashboard, "_resolve_scope", lambda db, user_id, team_id: "all")
+    monkeypatch.setattr(
+        sales_dashboard,
+        "_user_permission_codes",
+        lambda db, user_id, team_id: frozenset({"sales_dashboard:view:all", "payment:view:all", "invoice:view:all"}),
+    )
     monkeypatch.setattr(
         sales_dashboard,
         "business_now",
@@ -315,3 +323,28 @@ def test_funnel_lead_metric_uses_filter_period_label_when_date_filtered(monkeypa
     assert lead_metric.secondary_label == "筛选期新增"
     assert lead_metric.secondary_value == 10
     assert lead_metric.extra_secondary_label == "已转化"
+
+
+def test_funnel_omits_finance_metrics_without_payment_or_invoice_permission(monkeypatch):
+    monkeypatch.setattr(
+        sales_dashboard,
+        "_user_permission_codes",
+        lambda db, user_id, team_id: frozenset({"sales_dashboard:view:all"}),
+    )
+    monkeypatch.setattr(
+        sales_dashboard,
+        "business_now",
+        lambda: datetime(2026, 7, 15, 9, 0, 0),
+    )
+
+    response = sales_dashboard.get_sales_dashboard_funnel(
+        start_date=None,
+        end_date=None,
+        owner_id=None,
+        team_id=1,
+        current_user=SimpleNamespace(id=1),
+        db=_FakeFunnelDb(),
+    )
+
+    keys = [metric.key for metric in response.metrics]
+    assert keys == ["leads", "customers", "opportunities", "contracts"]

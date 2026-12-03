@@ -87,7 +87,7 @@ describe('useSettingsAccess', () => {
     expect(access.canAccess(productsItem())).toBe(true)
   })
 
-  it('keeps owner bypass for team settings that do not require explicit permission', () => {
+  it('keeps owner fallback on team member management while requiring explicit permission on business settings', () => {
     setupOwner()
     const permissionStore = usePermissionStore()
     permissionStore.loadState = 'loading'
@@ -96,5 +96,6 @@ describe('useSettingsAccess', () => {
     const members = getSettingsNavigationItem('members')
     if (members === undefined) throw new Error('members settings item is not registered')
     expect(access.canAccess(members)).toBe(true)
+    expect(access.canAccess(productsItem())).toBe(false)
   })
 })

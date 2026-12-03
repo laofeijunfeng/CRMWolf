@@ -26,10 +26,15 @@ class UserCRUD:
         skip: int = 0,
         limit: int = 100,
         status: UserStatus | None = None,
-        region: str | None = None
+        region: str | None = None,
+        team_id: int | None = None,
     ) -> tuple[list[User], int]:
+        from app.models.team import UserTeam
+
         query = db.query(User)
 
+        if team_id is not None:
+            query = query.join(UserTeam, UserTeam.user_id == User.id).filter(UserTeam.team_id == team_id)
         if status:
             query = query.filter(User.status == status)
         if region:

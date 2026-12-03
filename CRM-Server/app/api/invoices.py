@@ -124,6 +124,29 @@ def _invoice_title_response(
         "last_modified_time": title.last_modified_time,
     })
 
+_INVOICE_TITLE_READ_CODES = frozenset({
+    "invoice:view:all",
+    "invoice:view:own",
+    "customer:billing_edit:all",
+    "invoice:title:create",
+    "invoice:title:edit",
+    "invoice:title:set_default",
+    "invoice:title:delete",
+})
+
+
+def _require_invoice_title_read_permission(
+    db: Session, current_user: User, team_id: int, customer: Customer
+) -> None:
+    from app.crud.permission import permission_crud
+
+    codes = {perm.code for perm in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if codes & _INVOICE_TITLE_READ_CODES:
+        return
+    if "customer:billing_edit:own" in codes and str(customer.owner_id) == str(current_user.id):
+        return
+    require_view_scope_user_id(db, current_user, team_id, "invoice")
+
 
 @router.post("", response_model=InvoiceTitleResponse, summary="添加开票抬头", description="为指定客户添加开票抬头信息")
 def create_invoice_title(
@@ -151,7 +174,7 @@ def list_invoice_titles(
     db: Session = _DB
 ) -> _InvoiceTitleListPayload:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    require_view_scope_user_id(db, current_user, team_id, "invoice")
+    _require_invoice_title_read_permission(db, current_user, team_id, customer)
     titles = invoice_title_crud.get_by_customer_id(db, customer.id, team_id)
     return {"invoice_titles": [_invoice_title_response(db, title, team_id) for title in titles]}
 
@@ -174,8 +197,8 @@ def get_invoice_title(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="开票抬头不存在"
         )
-    check_customer_view_permission(title.customer_id, team_id, current_user, db)
-    require_view_scope_user_id(db, current_user, team_id, "invoice")
+    customer = check_customer_view_permission(title.customer_id, team_id, current_user, db)
+    _require_invoice_title_read_permission(db, current_user, team_id, customer)
     return _invoice_title_response(db, title, team_id)
 
 
@@ -1208,6 +1231,9 @@ def get_payment_plan_invoices(
     db: Session = _DB
 ) -> PaymentPlanInvoiceSummary:
     check_payment_view_permission(payment_plan_id, team_id, current_user, db)
+    invoice_own_user_id = require_view_scope_user_id(
+        db, current_user, team_id, "invoice", missing_detail="没有查看发票的权限"
+    )
 
     summary = invoice_application_crud.get_payment_plan_invoice_summary(db, payment_plan_id, team_id)
     if not summary:
@@ -1216,14 +1242,23 @@ def get_payment_plan_invoices(
             detail="回款计划不存在"
         )
 
-    populated_invoices = [_populate_application_info(db, app, team_id) for app in summary["invoices"]]
-    
+    invoices = summary["invoices"]
+    total_invoiced_amount = summary["total_invoiced_amount"]
+    if invoice_own_user_id is not None:
+        invoices = [app for app in invoices if app.applicant_id == invoice_own_user_id]
+        total_invoiced_amount = sum(
+            float(app.invoice_amount or 0)
+            for app in invoices
+            if app.status == InvoiceApplicationStatus.ISSUED
+        )
+    populated_invoices = [_populate_application_info(db, app, team_id) for app in invoices]
+
     return PaymentPlanInvoiceSummary(
         payment_plan_id=summary["payment_plan_id"],
         stage_name=summary["stage_name"],
         planned_amount=summary["planned_amount"],
-        total_invoiced_amount=summary["total_invoiced_amount"],
-        invoice_count=summary["invoice_count"],
+        total_invoiced_amount=total_invoiced_amount,
+        invoice_count=len(populated_invoices),
         invoices=populated_invoices
     )
 

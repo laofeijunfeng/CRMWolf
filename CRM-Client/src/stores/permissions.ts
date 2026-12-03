@@ -37,11 +37,11 @@ export const usePermissionStore = defineStore('permissions', () => {
   }
 
   const canViewOwn = (resource: string): boolean => {
-    return hasPermission(`${resource}:view_own`)
+    return hasPermission(`${resource}:view:own`)
   }
 
   const canViewAll = (resource: string): boolean => {
-    return hasPermission(`${resource}:view_all`)
+    return hasPermission(`${resource}:view:all`)
   }
 
   const canCreate = (resource: string): boolean => {
@@ -49,19 +49,19 @@ export const usePermissionStore = defineStore('permissions', () => {
   }
 
   const canEditOwn = (resource: string): boolean => {
-    return hasPermission(`${resource}:edit_own`)
+    return hasPermission(`${resource}:edit:own`)
   }
 
   const canEditAll = (resource: string): boolean => {
-    return hasPermission(`${resource}:edit_all`)
+    return hasPermission(`${resource}:edit:all`)
   }
 
   const canDeleteOwn = (resource: string): boolean => {
-    return hasPermission(`${resource}:delete_own`)
+    return hasPermission(`${resource}:delete:own`)
   }
 
   const canDeleteAll = (resource: string): boolean => {
-    return hasPermission(`${resource}:delete_all`)
+    return hasPermission(`${resource}:delete:all`)
   }
 
   const canSubmitApproval = (resource: string): boolean => {

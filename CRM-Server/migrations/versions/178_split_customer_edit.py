@@ -90,12 +90,14 @@ def _insert_permission(
     if has_is_active:
         columns += ", is_active"
         values += ", 1"
+    existing = connection.execute(
+        sa.text("SELECT 1 FROM permissions WHERE code = :code"),
+        {"code": code},
+    ).first()
+    if existing is not None:
+        return
     connection.execute(
-        sa.text(f"""
-            INSERT INTO permissions ({columns})
-            SELECT {values}
-            WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE code = :code)
-        """),
+        sa.text(f"INSERT INTO permissions ({columns}) VALUES ({values})"),
         {
             "name": name, "code": code, "resource": resource, "action": action, "scope": scope,
             "description": description,

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, get_current_user_team, require_permission
+from app.crud.team import user_team_crud
 from app.crud.user import user_crud
 from app.models.user import UserStatus
 from app.schemas.common import PaginatedResponse
@@ -29,7 +30,7 @@ def get_users(
 ):
     from sqlalchemy import text
 
-    users, total = user_crud.get_multi(db, skip=skip, limit=limit, status=status, region=region)
+    users, total = user_crud.get_multi(db, skip=skip, limit=limit, status=status, region=region, team_id=team_id)
 
     result = []
     for user in users:
@@ -136,6 +137,11 @@ def get_user(
 ):
     from sqlalchemy import text
 
+    if user_team_crud.get_by_user_and_team(db, user_id, team_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="用户不存在"
+        )
     user = user_crud.get_by_id(db, user_id)
     if not user:
         raise HTTPException(
@@ -195,9 +201,15 @@ def create_user(
 def update_user(
     user_id: int,
     user: UserUpdate,
+    team_id: int = Depends(get_current_user_team),
     current_user = Depends(require_permission("user:manage")),
     db: Session = Depends(get_db)
 ):
+    if user_team_crud.get_by_user_and_team(db, user_id, team_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="用户不存在"
+        )
     db_user = user_crud.get_by_id(db, user_id)
     if not db_user:
         raise HTTPException(
@@ -211,9 +223,15 @@ def update_user(
 @router.delete("/{user_id}", response_model=UserResponse, summary="删除用户", description="删除指定的用户")
 def delete_user(
     user_id: int,
+    team_id: int = Depends(get_current_user_team),
     current_user = Depends(require_permission("user:manage")),
     db: Session = Depends(get_db)
 ):
+    if user_team_crud.get_by_user_and_team(db, user_id, team_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="用户不存在"
+        )
     user = user_crud.delete(db, user_id)
     if not user:
         raise HTTPException(
@@ -221,6 +239,5 @@ def delete_user(
             detail="用户不存在"
         )
     return user
-
 
 # 搜索接口已移到 /{user_id} 之前,避免路由冲突

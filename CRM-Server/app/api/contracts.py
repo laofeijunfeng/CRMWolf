@@ -1490,7 +1490,22 @@ def get_contract(
     contract_dict = _contract_response_base(db, contract)
     pending_change = contract_change_service.get_pending(db, team_id, contract.id)
     change_history = contract_change_service.list_history(db, team_id, contract.id)
-    snapshot = contract_change_service.get_financial_snapshot(db, team_id, contract.id)
+    from app.crud.permission import permission_crud
+
+    perm_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    can_view_payment = (
+        "payment:view:all" in perm_codes
+        or ("payment:view:own" in perm_codes and contract.owner_id == str(current_user.id))
+    )
+    can_view_invoice = (
+        "invoice:view:all" in perm_codes
+        or ("invoice:view:own" in perm_codes and contract.owner_id == str(current_user.id))
+    )
+    snapshot = (
+        contract_change_service.get_financial_snapshot(db, team_id, contract.id)
+        if (can_view_payment or can_view_invoice)
+        else None
+    )
     pending_revoke = contract_revoke_service.get_pending(db, team_id, contract.id)
     revoke_history = contract_revoke_service.list_history(db, team_id, contract.id)
     can_request_revoke, revoke_disabled_reason, revoke_snapshot = (
@@ -1518,17 +1533,28 @@ def get_contract(
         "change_disabled_reason": disabled_reason,
         "pending_change": contract_change_response(pending_change) if pending_change else None,
         "change_history": [contract_change_response(item) for item in change_history],
-        "financial_snapshot": ContractFinancialSnapshotResponse(
-            paid_amount=snapshot.paid_amount,
-            invoiced_amount=snapshot.invoiced_amount,
-            planned_amount=snapshot.planned_amount,
-            floor_amount=snapshot.floor_amount,
+        "financial_snapshot": (
+            ContractFinancialSnapshotResponse(
+                paid_amount=snapshot.paid_amount if can_view_payment else 0,
+                invoiced_amount=snapshot.invoiced_amount if can_view_invoice else 0,
+                planned_amount=snapshot.planned_amount if can_view_payment else 0,
+                floor_amount=max(
+                    snapshot.paid_amount if can_view_payment else 0,
+                    snapshot.invoiced_amount if can_view_invoice else 0,
+                ),
+            )
+            if snapshot is not None
+            else None
         ),
         "can_request_revoke": can_request_revoke,
         "revoke_disabled_reason": revoke_disabled_reason,
         "pending_revoke": contract_revoke_response(pending_revoke) if pending_revoke else None,
         "revoke_history": [contract_revoke_response(item) for item in revoke_history],
-        "revoke_fulfillment_snapshot": ContractRevokeFulfillmentSnapshotResponse(**revoke_snapshot.to_dict()),
+        "revoke_fulfillment_snapshot": (
+            ContractRevokeFulfillmentSnapshotResponse(**revoke_snapshot.to_dict())
+            if (can_view_payment or can_view_invoice)
+            else None
+        ),
     })
     
     return ContractDetailResponse(**contract_dict)

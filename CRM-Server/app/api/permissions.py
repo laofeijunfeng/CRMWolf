@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import require_permission
+from app.core.deps import get_current_user_team, require_permission
 from app.crud.permission import permission_crud
+from app.crud.role import role_crud
 from app.permissions.catalog import catalog_groups
 from app.schemas.permission import (
     PermissionCatalogGroup,
@@ -105,6 +106,7 @@ def get_permission(
 def assign_permission_to_role(
     permission_id: int,
     role_permission: RolePermissionCreate,
+    team_id: int = Depends(get_current_user_team),
     current_user = Depends(require_permission("permission:manage")),
     db: Session = Depends(get_db)
 ):
@@ -121,12 +123,18 @@ def assign_permission_to_role(
             detail="权限ID不匹配"
         )
     
+    role = role_crud.get_by_id(db, role_permission.role_id, team_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="角色不存在"
+        )
+    
     result = permission_crud.assign_to_role(db, role_permission.role_id, role_permission.permission_id)
     
-    permission_service.invalidate_cache_on_role_permission_change(role_permission.role_id)
+    permission_service.invalidate_cache_on_role_permission_change(role_permission.role_id, team_id)
     
     return result
-
 
 @router.delete(
     "/{permission_id}/roles/{role_id}",
@@ -136,6 +144,7 @@ def assign_permission_to_role(
 def remove_permission_from_role(
     permission_id: int,
     role_id: int,
+    team_id: int = Depends(get_current_user_team),
     current_user = Depends(require_permission("permission:manage")),
     db: Session = Depends(get_db)
 ):
@@ -146,6 +155,13 @@ def remove_permission_from_role(
             detail="权限不存在"
         )
     
+    role = role_crud.get_by_id(db, role_id, team_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="角色不存在"
+        )
+    
     success = permission_crud.remove_from_role(db, role_id, permission_id)
     if not success:
         raise HTTPException(
@@ -153,6 +169,6 @@ def remove_permission_from_role(
             detail="角色权限关联不存在"
         )
     
-    permission_service.invalidate_cache_on_role_permission_change(role_id)
+    permission_service.invalidate_cache_on_role_permission_change(role_id, team_id)
     
     return {"message": "权限已移除"}

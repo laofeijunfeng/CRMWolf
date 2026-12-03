@@ -311,3 +311,22 @@ def test_payment_view_own_cannot_list_plans_of_another_owners_contract(client, d
     response = client.get("/v1/payments/contracts/1/payment-plans")
 
     assert response.status_code == 403, response.text
+
+
+def test_payment_summary_and_plan_invoices_enforce_view_scope(client, db_session, monkeypatch):
+    _seed_graph(db_session, owner_id="2")
+    _seed_invoice(db_session, number="INV-MINE", applicant_id="1", amount="300.00")
+    _seed_invoice(db_session, number="INV-OTHER", applicant_id="2", amount="500.00")
+    db_session.commit()
+
+    _grant(monkeypatch, "contract:view:all", "payment:view:own")
+    assert client.get("/v1/payments/contracts/1/payment-summary").status_code == 403
+    assert client.get("/v1/invoice-applications/payment-plans/1/invoices").status_code == 403
+
+    _grant(monkeypatch, "contract:view:all", "payment:view:all", "invoice:view:own")
+    resp = client.get("/v1/invoice-applications/payment-plans/1/invoices")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [inv["application_number"] for inv in body["invoices"]] == ["INV-MINE"]
+    assert body["invoice_count"] == 1
+    assert float(body["total_invoiced_amount"]) == 300.0
