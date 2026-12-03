@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import DataTable from '../DataTable.vue'
+import MobileInfiniteSentinel from '../MobileInfiniteSentinel.vue'
 
 const fields = [
   {
@@ -190,5 +191,20 @@ describe('DataTable list-state summary actions', () => {
     expect(wrapper.emitted('filter-apply')?.[0]?.[0]).toEqual([
       { field: 'status', op: 'eq', value: 'open' },
     ])
+  })
+})
+
+describe('DataTable mobile infinite scroll', () => {
+  it('infers mobile has-more from loaded rows versus total unless the caller overrides it', async () => {
+    const wrapper = mount(DataTable, {
+      props: { ...baseProps, total: 5, data: [{ name: 'Acme' }], mobileInfiniteScroll: true },
+    })
+    expect(wrapper.getComponent(MobileInfiniteSentinel).props('hasMore')).toBe(true)
+
+    await wrapper.setProps({ total: 1 })
+    expect(wrapper.getComponent(MobileInfiniteSentinel).props('hasMore')).toBe(false)
+
+    await wrapper.setProps({ total: 5, mobileHasMore: false })
+    expect(wrapper.getComponent(MobileInfiniteSentinel).props('hasMore')).toBe(false)
   })
 })

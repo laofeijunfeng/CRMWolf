@@ -142,7 +142,6 @@ interface Props {
   /** 移动端启用无限滚动（<768px 隐藏页码分页，自动触发 load-more） */
   mobileInfiniteScroll?: boolean | undefined
   /** 移动端是否还有更多数据；未传时默认按 data.length < total 推断 */
-  // eslint-disable-next-line vue/require-default-prop -- 存量问题不在 CRM-225 范围：未传时 Vue 布尔转换为 false，推断分支不生效，另行修复
   mobileHasMore?: boolean | undefined
   /** 移动端无限加载下一页中 */
   mobileLoadingMore?: boolean | undefined
@@ -232,6 +231,8 @@ const props = withDefaults(defineProps<Props>(), {
   mobileStatusKey: '',
   mobileMetaKeys: () => [],
   mobileInfiniteScroll: false,
+  // 显式 undefined：否则 Vue 布尔转换会把未传变成 false，推断分支失效
+  mobileHasMore: undefined,
   mobileLoadingMore: false,
   viewKey: '',
   columnConfigEnabled: false,
