@@ -115,6 +115,10 @@ export const teamApi = {
     return RoleSimpleResponseSchema.array().parse(await request.get(`/v1/teams/${teamId}/members/${userId}/roles`))
   },
 
+  getTeamRoles: async (teamId: number): Promise<RoleSimpleResponse[]> => {
+    return RoleSimpleResponseSchema.array().parse(await request.get(`/v1/teams/${teamId}/roles`))
+  },
+
   // 重置成员密码（新增）
   resetMemberPassword: async (teamId: number, userId: number, data: ResetPasswordRequest): Promise<TeamMessageResponse> => {
     return TeamMessageResponseSchema.parse(

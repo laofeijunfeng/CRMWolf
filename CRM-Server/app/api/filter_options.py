@@ -12,6 +12,7 @@ from app.models.role import Role
 from app.models.team import UserTeam
 from app.models.user import User
 from app.models.user_role import UserRole
+from app.permissions.catalog import SALES, SALES_DIRECTOR, TEAM_OWNER
 from app.schemas.customer import OwnerListResponse, OwnerOption
 
 router = APIRouter(prefix="/v1/filter-options", tags=["筛选选项"])
@@ -53,11 +54,11 @@ def get_filter_owners(
             db.query(User)
             .join(UserTeam, UserTeam.user_id == User.id)
             .join(UserRole, UserRole.user_id == User.id)
-            .join(Role, Role.id == UserRole.role_id)
+            .join(Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id))
             .filter(
                 UserTeam.team_id == team_id,
                 UserRole.team_id == team_id,
-                Role.code.in_(["SALES_MEMBER", "SALES_DIRECTOR", "TEAM_ADMIN"])
+                Role.template_key.in_([SALES, SALES_DIRECTOR, TEAM_OWNER])
             )
             .distinct()
         )

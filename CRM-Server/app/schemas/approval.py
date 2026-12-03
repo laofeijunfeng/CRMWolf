@@ -51,14 +51,14 @@ class ApprovalNodeTypeEnum(str, Enum):
 
 
 class ApproverUser(BaseModel):
-    """指定成员\uff1arole 为选择该成员时所在角色\uff0c提交时成员须仍属于该角色。"""
-    role: str = Field(..., min_length=1, description="成员所属角色代码")
+    """指定成员\uff1arole_id 为选择该成员时所在角色\uff0c提交时成员须仍属于该角色。"""
+    role_id: int = Field(..., gt=0, description="成员所属的本团队角色ID")
     user_id: int = Field(..., gt=0, description="成员用户ID")
 
 
 class _NodeApproversMixin(BaseModel):
-    approver_roles: list[str] | None = Field(
-        None, description="整角色\uff1a角色内任一成员可审批/被抄送"
+    approver_roles: list[int] | None = Field(
+        None, description="整角色\uff1a本团队角色ID\uff0c角色内任一成员可审批/被抄送"
     )
     approver_users: list[ApproverUser] | None = Field(
         None, description="指定成员\uff1a仅这些人可审批/被抄送"
@@ -147,7 +147,7 @@ class ApprovalNodeResponse(BaseModel):
     node_order: int = Field(..., description="节点顺序\uff0c决定审批流转顺序")
     description: str | None = Field(None, description="节点描述\uff0c说明审批职责")
     node_type: str = Field("APPROVAL", description="节点类型\uff1aAPPROVAL 审批 / CC 抄送")
-    approver_roles: list[str] = Field(default_factory=list, description="整角色代码列表")
+    approver_roles: list[int] = Field(default_factory=list, description="整角色ID列表")
     approver_users: list[ApproverUser] = Field(default_factory=list, description="指定成员列表")
     created_time: datetime = Field(..., description="创建时间\uff0c节点创建时间")
 

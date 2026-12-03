@@ -6,12 +6,14 @@
 3. 缺失/非法 business_type 时回退默认 CONTRACT（防 AI 漏字段）
 """
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from app.constants.business_types import BusinessType
 from app.crud import ai_config
+from app.crud.role import role_crud
 from app.schemas.approval_ai import ApprovalAIParsedFlow, ApprovalAIParsedNode
 from app.services import approval_ai_parser as parser_module
 from app.services.approval_ai_parser import (
@@ -81,7 +83,7 @@ def _build_flow_json(business_type):
                 "node_name": "财务审批",
                 "node_code": "FINANCE_CHECK",
                 "node_order": 1,
-                "approve_role": "FINANCE",
+                "approver_roles": [13],
                 "description": "财务审核",
                 "is_required": 1,
             }
@@ -110,6 +112,11 @@ def _patch_ai_config(monkeypatch):
     monkeypatch.setattr(
         ai_config.ai_config_crud, "get_decrypted_api_key", lambda db, tid: "key"
     )
+    monkeypatch.setattr(
+        role_crud,
+        "get_multi",
+        lambda db, tid, limit: [SimpleNamespace(id=13, name="财务", description=None)],
+    )
 
 
 async def _collect_business_type(monkeypatch, content_json: str) -> str:
@@ -132,7 +139,7 @@ async def _collect_business_type(monkeypatch, content_json: str) -> str:
 
 def test_prompt_contains_business_type_guidance():
     """system prompt 必须含单据类型识别规则 + JSON 模板中的 business_type 字段。"""
-    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date="2026-07-02")
+    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date="2026-07-02", roles_table="| 13 | 财务 |  |")
 
     # 识别规则关键词
     assert "business_type" in prompt
@@ -192,7 +199,7 @@ async def test_parse_default_contract_when_missing(monkeypatch):
                         "node_name": "财务审批",
                         "node_code": "FINANCE_CHECK",
                         "node_order": 1,
-                        "approve_role": "FINANCE",
+                        "approver_roles": [13],
                         "description": "",
                         "is_required": 1,
                     }
@@ -218,7 +225,7 @@ def test_parsed_flow_business_type_default():
                 node_name="节点",
                 node_code="N1",
                 node_order=1,
-                approve_role="SALES_DIRECTOR",
+                approver_roles=[11],
             )
         ],
     )

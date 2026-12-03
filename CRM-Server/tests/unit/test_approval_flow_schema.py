@@ -13,7 +13,7 @@ def test_approval_flow_create_requires_business_type():
         node_name="测试节点",
         node_code="TEST_NODE",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"],
+        approver_roles=[11],
     )
 
     with pytest.raises(ValidationError):
@@ -32,7 +32,7 @@ def test_approval_flow_create_custom_business_type():
         node_name="回款审批",
         node_code="PAYMENT_NODE",
         node_order=1,
-        approver_users=[{"role": "FINANCE", "user_id": 1}],
+        approver_users=[{"role_id": 13, "user_id": 1}],
     )
 
     schema = ApprovalFlowCreate(
@@ -53,7 +53,7 @@ def test_approval_flow_create_license_business_type():
         node_name="License审批",
         node_code="LICENSE_NODE",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"],
+        approver_roles=[11],
     )
 
     schema = ApprovalFlowCreate(
@@ -74,7 +74,7 @@ def test_approval_flow_create_invalid_business_type_rejected():
         node_name="测试",
         node_code="TEST",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"],
+        approver_roles=[11],
     )
 
     with pytest.raises(ValidationError):
@@ -104,3 +104,18 @@ def test_approval_flow_response_has_business_type():
 
     fields = ApprovalFlowResponse.model_fields
     assert "business_type" in fields
+
+
+def test_ai_parsed_node_serializes_missing_approver_side_as_empty_list():
+    """AI 只给角色或只给成员时，SSE 里另一项必须是 []：预览表单直接遍历两个列表。"""
+    from app.schemas.approval_ai import ApprovalAIParsedNode
+
+    roles_only = ApprovalAIParsedNode.model_validate(
+        {"node_name": "渠道经理审批", "node_code": "CHANNEL", "node_order": 1, "approver_roles": [51]}
+    ).model_dump(mode="json")
+    users_only = ApprovalAIParsedNode.model_validate(
+        {"node_name": "指定审批", "node_code": "PICK", "node_order": 1, "approver_users": [{"role_id": 51, "user_id": 1}]}
+    ).model_dump(mode="json")
+
+    assert roles_only["approver_users"] == []
+    assert users_only["approver_roles"] == []

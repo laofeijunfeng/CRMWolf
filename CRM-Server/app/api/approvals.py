@@ -47,6 +47,7 @@ from app.models.contract import ContractStatus
 from app.models.payment import PaymentRecord
 from app.models.user import User
 from app.models.user_role import UserRole
+from app.permissions.catalog import TEAM_OWNER
 from app.schemas.approval import (
     ApprovalActionEnum,
     ApprovalActionRequest,
@@ -73,7 +74,12 @@ from app.schemas.approval_generic import (
 )
 from app.schemas.list_export import ApprovalListExportRequest
 from app.services.approval_adapter import get_adapter, get_approval_customer_id
-from app.services.approval_routing import current_approver_ids, is_participant, snapshot_entry_for_node
+from app.services.approval_routing import (
+    current_approver_ids,
+    is_participant,
+    snapshot_entry_for_node,
+    validate_node_roles,
+)
 from app.services.approval_transaction_manager import approval_transaction_manager
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
@@ -577,6 +583,10 @@ def create_approval_flow(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"审批流程编码 {flow_data.flow_code} 已存在"
         )
+    try:
+        validate_node_roles(db, flow_data.nodes, team_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     try:
         flow = approval_flow_crud.create(db, flow_data, team_id)
@@ -607,7 +617,7 @@ _flow_update_db_dependency = Depends(get_db)
 - 暂停/启用某个流程
 
 **权限要求\uff1a**
-- 需要 TEAM_ADMIN 角色 **或** approval:flow:edit 权限
+- 需要团队负责人角色 **或** approval:flow:edit 权限
 
 **路径参数\uff1a**
 - flow_id: 审批流程ID
@@ -630,15 +640,8 @@ def update_approval_flow(
     current_user: User = _flow_update_current_user_dependency,
     db: Session = _flow_update_db_dependency,
 ) -> ApprovalFlow:
-    # 权限检查:TEAM_ADMIN 或 approval:flow:edit
-    from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
-
-    # 检查是否为 TEAM_ADMIN
-    if "TEAM_ADMIN" not in role_codes:
+    # 权限检查:团队负责人角色 或 approval:flow:edit
+    if TEAM_OWNER not in role_crud.user_template_keys(db, current_user.id, team_id):
         # 检查是否有 approval:flow:edit 权限
         user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
         permission_codes = {p.code for p in user_permissions}
@@ -646,7 +649,7 @@ def update_approval_flow(
         if "approval:flow:edit" not in permission_codes:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="您没有权限更新审批流程\uff08需要 TEAM_ADMIN 角色或 approval:flow:edit 权限\uff09"
+                detail="您没有权限更新审批流程\uff08需要团队负责人角色或 approval:flow:edit 权限\uff09"
             )
     flow = approval_flow_crud.get_by_id(db, flow_id, team_id)
     if not flow:
@@ -654,6 +657,10 @@ def update_approval_flow(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="审批流程不存在"
         )
+    try:
+        validate_node_roles(db, flow_data.nodes or [], team_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     # 记录禁用流程操作日志
     if flow_data.is_active is not None:
@@ -1473,8 +1480,7 @@ def _check_approval_detail_permissions(
     if finance_scope == "all":
         return
     if finance_module is None:
-        user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-        if "TEAM_ADMIN" in {r.code for r in user_roles}:
+        if TEAM_OWNER in role_crud.user_template_keys(db, current_user.id, team_id):
             return
 
     if approval.submitter_id == user_id_str:

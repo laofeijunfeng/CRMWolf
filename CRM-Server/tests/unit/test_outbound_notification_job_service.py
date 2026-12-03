@@ -59,7 +59,7 @@ def _approval(*, status=ApprovalStatus.PENDING, current_node_id=4, approval_id=1
         current_node_id=current_node_id,
         current_node=SimpleNamespace(
             node_name="财务审批",
-            approver_roles=["FINANCE"],
+            approver_roles=[13],
         ),
         nodes_snapshot=[{
             "node_id": current_node_id,

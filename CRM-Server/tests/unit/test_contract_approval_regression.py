@@ -83,7 +83,7 @@ def db_session():
         User(id=2, email="sales@example.com", name="销售审批人", status=UserStatus.ACTIVE),
     ])
     session.flush()
-    role = Role(name="销售总监", code="SALES_DIRECTOR")
+    role = Role(id=SALES_DIRECTOR_ROLE, team_id=TEAM_ID, name="销售总监", template_key="sales_director")
     session.add(role)
     session.flush()
     session.add(UserRole(user_id=2, role_id=role.id, team_id=TEAM_ID))
@@ -97,6 +97,7 @@ def db_session():
 # ---------- helpers --------------------------------------------------------
 
 TEAM_ID = 1
+SALES_DIRECTOR_ROLE = 11
 
 
 def _make_flow(
@@ -123,7 +124,7 @@ def _make_flow(
 
 def _make_flow_with_node(db, *, flow_code, flow_name, min_amount=None,
                          max_amount=None, license_type=None, node_code="N1",
-                         approve_role="SALES_DIRECTOR", team_id=TEAM_ID):
+                         approve_role=SALES_DIRECTOR_ROLE, team_id=TEAM_ID):
     """建一条 ApprovalFlow + 1 个节点（node_order=1），返回 (flow, node)。"""
     flow = ApprovalFlow(
         team_id=team_id,

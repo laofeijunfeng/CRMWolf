@@ -1,32 +1,66 @@
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.permission import Permission
 from app.models.role import Role
 from app.models.role_permission import RolePermission
 from app.models.user_role import UserRole
+from app.permissions.catalog import TEMPLATES, template_codes
 from app.schemas.role import RoleCreate, RoleUpdate
 
 
 class RoleCRUD:
-    def get_by_id(self, db: Session, role_id: int) -> Role | None:
-        return db.query(Role).filter(Role.id == role_id).first()
+    """角色属于团队: 所有查询都带 team_id, 其他团队的角色视为不存在 (ADR 0009)。"""
 
-    def get_by_code(self, db: Session, code: str) -> Role | None:
-        return db.query(Role).filter(Role.code == code).first()
+    def get_by_id(self, db: Session, role_id: int, team_id: int) -> Role | None:
+        return db.query(Role).filter(Role.id == role_id, Role.team_id == team_id).first()
 
-    def get_by_name(self, db: Session, name: str) -> Role | None:
-        return db.query(Role).filter(Role.name == name).first()
+    def get_by_name(self, db: Session, team_id: int, name: str) -> Role | None:
+        return db.query(Role).filter(Role.team_id == team_id, Role.name == name).first()
 
-    def get_multi(self, db: Session, skip: int = 0, limit: int = 100) -> list[Role]:
-        return db.query(Role).offset(skip).limit(limit).all()
+    def get_by_template(self, db: Session, team_id: int, template_key: str) -> Role | None:
+        return (
+            db.query(Role)
+            .filter(Role.team_id == team_id, Role.template_key == template_key)
+            .order_by(Role.id)
+            .first()
+        )
 
-    def create(self, db: Session, obj_in: RoleCreate) -> Role:
-        db_obj = Role(**obj_in.model_dump())
+    def get_multi(self, db: Session, team_id: int, skip: int = 0, limit: int = 100) -> list[Role]:
+        return db.query(Role).filter(Role.team_id == team_id).order_by(Role.id).offset(skip).limit(limit).all()
+
+    def get_ids(self, db: Session, team_id: int) -> set[int]:
+        return {row[0] for row in db.query(Role.id).filter(Role.team_id == team_id)}
+
+    def create(self, db: Session, team_id: int, obj_in: RoleCreate) -> Role:
+        db_obj = Role(team_id=team_id, **obj_in.model_dump())
         db.add(db_obj)
         db.commit()
         db.refresh(db_obj)
         return db_obj
+
+    def create_from_templates(self, db: Session, team_id: int, permission_ids: dict[str, int]) -> dict[str, Role]:
+        """按岗位模板为新团队复制角色和授权 (不提交); `permission_ids` 为权限码 → id。"""
+        created: dict[str, Role] = {}
+        for template in TEMPLATES:
+            role = Role(
+                team_id=team_id,
+                name=template.name,
+                description=template.description,
+                template_key=template.key,
+                template_synced_codes=sorted(template.codes),
+            )
+            db.add(role)
+            db.flush()
+            db.add_all(
+                RolePermission(role_id=role.id, permission_id=permission_ids[code])
+                for code in sorted(template.codes)
+                if code in permission_ids
+            )
+            created[template.key] = role
+        db.flush()
+        return created
 
     def update(self, db: Session, db_obj: Role, obj_in: RoleUpdate) -> Role:
         update_data = obj_in.model_dump(exclude_unset=True)
@@ -38,16 +72,43 @@ class RoleCRUD:
         db.refresh(db_obj)
         return db_obj
 
-    def delete(self, db: Session, role_id: int) -> Role:
-        obj = db.query(Role).filter(Role.id == role_id).first()
-        if obj:
-            db.delete(obj)
-            db.commit()
-        return obj
+    def delete(self, db: Session, db_obj: Role) -> None:
+        db.delete(db_obj)
+        db.commit()
+
+    def member_counts(self, db: Session, team_id: int) -> dict[int, int]:
+        rows = (
+            db.query(UserRole.role_id, func.count(UserRole.user_id))
+            .filter(UserRole.team_id == team_id)
+            .group_by(UserRole.role_id)
+        )
+        return {role_id: count for role_id, count in rows}
+
+    def pending_template_codes(self, role: Role) -> frozenset[str]:
+        """模板在上次同步后新增的权限码; 自定义角色永远为空。"""
+        if not role.template_key:
+            return frozenset()
+        return template_codes(role.template_key) - frozenset(role.template_synced_codes or ())
+
+    def sync_template(self, db: Session, role: Role, permission_ids: dict[str, int]) -> frozenset[str]:
+        """授予模板新增的权限并推进基线; 不收回角色已有的任何权限。"""
+        pending = self.pending_template_codes(role)
+        if not pending:
+            return pending
+        held = {row[0] for row in db.query(RolePermission.permission_id).filter(RolePermission.role_id == role.id)}
+        db.add_all(
+            RolePermission(role_id=role.id, permission_id=permission_ids[code])
+            for code in sorted(pending)
+            if code in permission_ids and permission_ids[code] not in held
+        )
+        role.template_synced_codes = sorted(set(role.template_synced_codes or ()) | pending)
+        db.commit()
+        db.refresh(role)
+        return pending
 
     def assign_to_user(self, db: Session, user_id: int, role_id: int, team_id: int, commit: bool = True) -> UserRole:
         """
-        为用户在指定团队分配角色
+        为用户在指定团队分配角色 (调用方保证角色属于该团队)
 
         Args:
             user_id: 用户ID
@@ -92,67 +153,49 @@ class RoleCRUD:
             user_id: 用户ID
             team_id: 团队ID（可选，不传则返回用户在所有团队的角色）
         """
-        query = db.query(Role).join(UserRole, Role.id == UserRole.role_id).filter(UserRole.user_id == user_id)
+        query = db.query(Role).join(
+            UserRole, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id)
+        ).filter(UserRole.user_id == user_id)
         if team_id is not None:
             query = query.filter(UserRole.team_id == team_id)
         return query.all()
 
-    def get_user_roles_by_team(self, db: Session, user_id: int, team_id: int) -> list[Role]:
-        """
-        获取用户在指定团队的角色列表
+    def user_template_keys(self, db: Session, user_id: int, team_id: int) -> set[str]:
+        """用户在团队内持有的岗位模板 key; 代码只通过 key 识别角色。"""
+        return {role.template_key for role in self.get_user_roles(db, user_id, team_id) if role.template_key}
 
-        Args:
-            user_id: 用户ID
-            team_id: 团队ID
+    def get_role_users(self, db: Session, role_id: int, team_id: int) -> list:
         """
-        return db.query(Role).join(UserRole, Role.id == UserRole.role_id).filter(
-            UserRole.user_id == user_id,
-            UserRole.team_id == team_id
-        ).all()
-
-    def get_role_users(self, db: Session, role_id: int, team_id: int | None = None) -> list:
-        """
-        获取拥有指定角色的用户列表
+        获取团队内拥有指定角色的用户列表
 
         Args:
             role_id: 角色ID
-            team_id: 团队ID（可选）
+            team_id: 团队ID
         """
         from app.models.user import User
-        query = db.query(User).join(UserRole, User.id == UserRole.user_id).filter(UserRole.role_id == role_id)
-        if team_id is not None:
-            query = query.filter(UserRole.team_id == team_id)
-        return query.all()
+        return db.query(User).join(UserRole, User.id == UserRole.user_id).filter(
+            UserRole.role_id == role_id, UserRole.team_id == team_id
+        ).all()
 
     def update_permissions(self, db: Session, role_id: int, permission_ids: list[int]) -> list[Permission]:
-        """批量更新角色权限"""
-        # 获取当前角色的权限 ID 列表
-        current_permissions = db.query(RolePermission.permission_id).filter(
-            RolePermission.role_id == role_id
-        ).all()
-        current_ids = set(p[0] for p in current_permissions)
+        """批量更新角色权限 (调用方已校验角色属于当前团队)"""
+        current_ids = {p[0] for p in db.query(RolePermission.permission_id).filter(RolePermission.role_id == role_id)}
         new_ids = set(permission_ids)
 
-        # 需要添加的权限
         to_add = new_ids - current_ids
-        # 要要删除的权限
         to_remove = current_ids - new_ids
 
-        # 删除权限
         if to_remove:
             db.query(RolePermission).filter(
                 RolePermission.role_id == role_id,
                 RolePermission.permission_id.in_(to_remove)
             ).delete(synchronize_session=False)
 
-        # 添加权限
         for permission_id in to_add:
-            role_permission = RolePermission(role_id=role_id, permission_id=permission_id)
-            db.add(role_permission)
+            db.add(RolePermission(role_id=role_id, permission_id=permission_id))
 
         db.commit()
 
-        # 返回更新后的权限列表
         return db.query(Permission).join(
             RolePermission, Permission.id == RolePermission.permission_id
         ).filter(RolePermission.role_id == role_id).all()
@@ -186,16 +229,14 @@ class RoleCRUD:
 
         Args:
             user_id: 用户ID
-            role_ids: 角色ID列表
+            role_ids: 角色ID列表 (调用方保证均属于该团队)
             team_id: 团队ID
 
         Returns:
             List[UserRole]: 新创建的用户角色关联列表
         """
-        # 先删除用户在该团队的现有角色
         self.remove_all_user_roles_in_team(db, user_id, team_id)
 
-        # 再分配新角色
         user_roles = []
         for role_id in role_ids:
             user_role = UserRole(user_id=user_id, role_id=role_id, team_id=team_id)
@@ -204,7 +245,6 @@ class RoleCRUD:
 
         db.commit()
 
-        # 清除权限缓存(已在 remove_all_user_roles_in_team 中调用,这里再次确保)
         from app.services.permission_service import permission_service
         permission_service.clear_user_permissions_cache(user_id, team_id)
 

@@ -720,12 +720,12 @@ async def assign_lead(
     db: Session = Depends(get_db)
 ):
     from app.crud.role import role_crud
+    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
 
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
+    keys = role_crud.user_template_keys(db, current_user.id, team_id)
 
-    is_admin = "TEAM_ADMIN" in role_codes
-    is_director = "SALES_DIRECTOR" in role_codes
+    is_admin = TEAM_OWNER in keys
+    is_director = SALES_DIRECTOR in keys
 
     if not (is_admin or is_director):
         raise HTTPException(

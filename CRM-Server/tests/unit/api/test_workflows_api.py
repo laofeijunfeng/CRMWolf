@@ -135,7 +135,6 @@ def api_env(monkeypatch):
     db.add(Team(id=101, name="团队A", code="TEAM_A", owner_id=1))
     db.add(Team(id=202, name="团队B", code="TEAM_B", owner_id=1))
     db.add(UserTeam(user_id=1, team_id=101, current_team=True))
-    db.add(Role(id=1, name="团队管理员", code="TEAM_ADMIN"))
     db.commit()
 
     permissions = {

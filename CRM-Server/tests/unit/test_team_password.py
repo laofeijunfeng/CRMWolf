@@ -126,22 +126,18 @@ class TestResetMemberPassword:
 class TestIsTeamAdmin:
     """测试 is_team_admin 函数"""
 
-    @patch('app.api.teams.role_crud.get_user_roles')
-    def test_is_team_admin_true(self, mock_get_roles, mock_db):
+    @patch('app.api.teams.role_crud.user_template_keys')
+    def test_is_team_admin_true(self, mock_keys, mock_db):
         """测试用户是团队管理员"""
-        admin_role = MagicMock()
-        admin_role.code = "TEAM_ADMIN"
-        mock_get_roles.return_value = [admin_role]
+        mock_keys.return_value = {"team_owner", "sales"}
 
         result = is_team_admin(mock_db, 1, 1)
         assert result is True
 
-    @patch('app.api.teams.role_crud.get_user_roles')
-    def test_is_team_admin_false(self, mock_get_roles, mock_db):
+    @patch('app.api.teams.role_crud.user_template_keys')
+    def test_is_team_admin_false(self, mock_keys, mock_db):
         """测试用户不是团队管理员"""
-        member_role = MagicMock()
-        member_role.code = "SALES_MEMBER"
-        mock_get_roles.return_value = [member_role]
+        mock_keys.return_value = {"sales"}
 
         result = is_team_admin(mock_db, 1, 2)
         assert result is False

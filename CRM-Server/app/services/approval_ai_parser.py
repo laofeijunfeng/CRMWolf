@@ -11,9 +11,10 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
-from app.constants.approval_roles import ALLOWED_APPROVAL_ROLES
 from app.constants.business_types import BusinessType
 from app.crud.ai_config import ai_config_crud
+from app.crud.role import role_crud
+from app.models.role import Role
 from app.schemas.approval_ai import ApprovalAIParsedFlow, ApprovalAIParsedNode, ApprovalAIParseResponse
 from app.utils.time import business_now
 
@@ -44,26 +45,23 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
 - node_name: 节点名称\uff08如\uff1a销售总监审批\uff09
 - node_code: 节点编码\uff08英文大写+下划线\uff09
 - node_order: 节点顺序\uff08从1开始递增\uff09
-- approver_roles: 审批角色编码列表\uff08必须是系统预定义角色\uff09
+- approver_roles: 审批角色 id 列表\uff08必须取自本团队角色表\uff09
 - description: 节点描述\uff08可选\uff09
 
-## 审批角色编码\uff08系统预定义\uff0c必须使用以下编码\uff09
+## 审批角色\uff08本团队角色表\uff0c必须使用 id\uff09
 
-| 编码 | 角色名称 | 适用场景 |
-|------|----------|----------|
-| TEAM_ADMIN | 团队所有者 | 最高权限审批\uff0c适合总经理、老板审批 |
-| SALES_DIRECTOR | 销售总监 | 销售相关审批\uff0c适合部门经理、销售负责人审批 |
-| FINANCE | 财务人员 | 财务相关审批\uff0c适合财务审核、发票审批 |
-| SALES_MEMBER | 销售成员 | 一般审批\uff0c适合基础流程 |
+| id | 角色名称 | 说明 |
+|----|----------|------|
+{roles_table}
 
 重要规则\uff1a
-1. approver_roles 中的角色只能使用上述 4 个编码之一
-2. 如果用户描述的角色不在列表中\uff0c选择语义最接近的角色\uff1a
-   - "总经理审批" → TEAM_ADMIN
-   - "部门经理审批" → SALES_DIRECTOR
-   - "财务审批" → FINANCE
-   - "销售审批" → SALES_DIRECTOR
-3. 不允许生成自定义角色编码
+1. approver_roles 只能填写上表中的整数 id\uff0c不允许填写角色名称或编码
+2. 如果用户描述的角色不在列表中\uff0c按角色名称和说明选择语义最接近的角色\uff1a
+   - "总经理审批" → 团队负责人类角色
+   - "部门经理审批"、"销售审批" → 销售总监类角色
+   - "财务审批" → 财务类角色
+3. 不允许编造上表之外的 id
+4. 下文模板与示例假设本团队角色表为\uff1a101 销售总监、102 财务、103 团队负责人\uff1b实际输出必须使用上方本团队角色表中的 id
 
 ## 单据类型识别规则\uff08business_type\uff09
 
@@ -119,21 +117,21 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
 ## 常见审批流程模板
 
 **标准合同审批**\uff08适用于普通合同\uff09\uff1a
-1. 销售总监审批 (SALES_DIRECTOR)
-2. 财务审批 (FINANCE)
+1. 销售总监审批 (销售总监 101)
+2. 财务审批 (财务 102)
 
 **大额合同审批**\uff08金额 > 50万\uff09\uff1a
-1. 销售总监审批 (SALES_DIRECTOR)
-2. 财务审批 (FINANCE)
-3. 团队所有者审批 (TEAM_ADMIN)
+1. 销售总监审批 (销售总监 101)
+2. 财务审批 (财务 102)
+3. 团队所有者审批 (团队负责人 103)
 
 **快速审批**\uff08适用于小额合同\uff09\uff1a
-1. 销售总监审批 (SALES_DIRECTOR)
+1. 销售总监审批 (销售总监 101)
 
 **企业版合同审批**\uff08授权类型 = ENTERPRISE\uff09\uff1a
-1. 销售总监审批 (SALES_DIRECTOR)
-2. 财务审批 (FINANCE)
-3. 团队所有者审批 (TEAM_ADMIN)
+1. 销售总监审批 (销售总监 101)
+2. 财务审批 (财务 102)
+3. 团队所有者审批 (团队负责人 103)
 
 ## 输出格式
 
@@ -153,7 +151,7 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "节点名称",
         "node_code": "节点编码",
         "node_order": 顺序号,
-        "approver_roles": ["审批角色编码"],
+        "approver_roles": [角色id],
         "description": "节点描述\uff08可选\uff09"
       }}
     ]
@@ -182,19 +180,19 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "销售总监审批",
         "node_code": "SALES_REVIEW",
         "node_order": 1,
-        "approver_roles": ["SALES_DIRECTOR"],
+        "approver_roles": [101],
         "description": "销售总监审核合同内容"
       }},
       {{
         "node_name": "财务审批",
         "node_code": "FINANCE_CHECK",
         "node_order": 2,
-        "approver_roles": ["FINANCE"],
+        "approver_roles": [102],
         "description": "财务审核合同金额和条款"
       }}
     ]
   }},
-  "thinking_process": "识别为标准合同审批流程\uff0c2个节点。销售总监对应SALES_DIRECTOR\uff0c财务对应FINANCE\uff0c均使用系统预定义角色。无金额限制\uff0c适用于所有合同。"
+  "thinking_process": "识别为标准合同审批流程\uff0c2个节点。销售总监对应角色101\uff0c财务对应角色102\uff0c均来自本团队角色表。无金额限制\uff0c适用于所有合同。"
 }}
 ```
 
@@ -216,26 +214,26 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "销售总监审批",
         "node_code": "SALES_REVIEW",
         "node_order": 1,
-        "approver_roles": ["SALES_DIRECTOR"],
+        "approver_roles": [101],
         "description": "销售总监初步审核"
       }},
       {{
         "node_name": "财务审批",
         "node_code": "FINANCE_CHECK",
         "node_order": 2,
-        "approver_roles": ["FINANCE"],
+        "approver_roles": [102],
         "description": "财务审核大额合同"
       }},
       {{
         "node_name": "总经理审批",
         "node_code": "FINAL_APPROVAL",
         "node_order": 3,
-        "approver_roles": ["TEAM_ADMIN"],
+        "approver_roles": [103],
         "description": "团队所有者最终审批"
       }}
     ]
   }},
-  "thinking_process": "识别为大额合同审批\uff0c金额门槛50万\uff08min_amount=500000\uff09。总经理审批对应TEAM_ADMIN角色。3节点流程\uff1a销售总监→财务→总经理。"
+  "thinking_process": "识别为大额合同审批\uff0c金额门槛50万\uff08min_amount=500000\uff09。总经理审批对应团队负责人角色103。3节点流程\uff1a销售总监→财务→总经理。"
 }}
 ```
 
@@ -257,26 +255,26 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "销售总监审批",
         "node_code": "SALES_REVIEW",
         "node_order": 1,
-        "approver_roles": ["SALES_DIRECTOR"],
+        "approver_roles": [101],
         "description": "销售总监审核"
       }},
       {{
         "node_name": "财务审批",
         "node_code": "FINANCE_CHECK",
         "node_order": 2,
-        "approver_roles": ["FINANCE"],
+        "approver_roles": [102],
         "description": "财务审核企业版合同"
       }},
       {{
         "node_name": "总经理审批",
         "node_code": "FINAL_APPROVAL",
         "node_order": 3,
-        "approver_roles": ["TEAM_ADMIN"],
+        "approver_roles": [103],
         "description": "团队所有者最终审批"
       }}
     ]
   }},
-  "thinking_process": "识别为企业版合同审批\uff0clicense_type设为ENTERPRISE。用户要求三步审批\uff0c配置销售总监→财务→总经理流程。总经理对应TEAM_ADMIN角色。"
+  "thinking_process": "识别为企业版合同审批\uff0clicense_type设为ENTERPRISE。用户要求三步审批\uff0c配置销售总监→财务→总经理流程。总经理对应团队负责人角色103。"
 }}
 ```
 
@@ -298,12 +296,12 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "财务审批",
         "node_code": "FINANCE_CHECK",
         "node_order": 1,
-        "approver_roles": ["FINANCE"],
+        "approver_roles": [102],
         "description": "财务审核回款入账"
       }}
     ]
   }},
-  "thinking_process": "用户提及「回款」→ business_type=PAYMENT。金额门槛5万\uff08min_amount=50000\uff09。财务审批对应FINANCE角色。1节点流程。"
+  "thinking_process": "用户提及「回款」→ business_type=PAYMENT。金额门槛5万\uff08min_amount=50000\uff09。财务审批对应角色102。1节点流程。"
 }}
 ```
 
@@ -325,13 +323,13 @@ PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE = """你是 CRMWolf 系统的审批流程�
         "node_name": "销售总监审批",
         "node_code": "SALES_REVIEW",
         "node_order": 1,
-        "approver_roles": ["SALES_DIRECTOR"],
+        "approver_roles": [101],
         "description": "销售总监审核大额发票"
       }}
     ]
   }},
   "thinking_process": "用户提及「发票」→ business_type=INVOICE。金额门槛10万\uff08min_amount=100000\uff09。总监审批对应\
-SALES_DIRECTOR角色。1节点流程。"
+角色101。1节点流程。"
 }}
 ```
 
@@ -353,36 +351,45 @@ SALES_DIRECTOR角色。1节点流程。"
         "node_name": "销售总监审批",
         "node_code": "SALES_REVIEW",
         "node_order": 1,
-        "approver_roles": ["SALES_DIRECTOR"],
+        "approver_roles": [101],
         "description": "销售总监审核商机信息"
       }}
     ]
   }},
-  "thinking_process": "用户提及「商机」→ business_type=OPPORTUNITY。未设置金额限制\uff0c销售总监审批对应SALES_DIRECTOR角色。1节点流程。"
+  "thinking_process": "用户提及「商机」→ business_type=OPPORTUNITY。未设置金额限制\uff0c销售总监审批对应角色101。1节点流程。"
 }}
 ```"""
+
+
+def _cell(value: str | None) -> str:
+    """Markdown 表格单元格: 去掉会破坏表格的竖线和换行。"""
+    return (value or "").replace("|", "/").replace("\n", " ")
 
 
 class ApprovalAIParserService:
     """审批流程配置 AI 解析服务"""
 
-    def _build_system_prompt(self) -> str:
+    def _build_system_prompt(self, team_roles: list[Role]) -> str:
         """构建带动态当前日期的系统提示词
 
         Returns:
             格式化后的系统提示词
 
         注意\uff1a模板中使用双花括号 {{ }} 转义 JSON 示例中的花括号\uff0c
-              只有 {current_date} 是真正的占位符
+              只有 {current_date} 和 {roles_table} 是真正的占位符
         """
         current_date = business_now().strftime("%Y-%m-%d")
-        return PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date=current_date)
+        rows = "\n".join(
+            f"| {role.id} | {_cell(role.name)} | {_cell(role.description)} |" for role in team_roles
+        )
+        return PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date=current_date, roles_table=rows)
 
-    def _validate_roles(self, nodes: list[ApprovalAIParsedNode]) -> list[str]:
-        invalid_roles: list[str] = []
+    def _validate_roles(self, nodes: list[ApprovalAIParsedNode], team_roles: list[Role]) -> list[int]:
+        allowed = {role.id for role in team_roles}
+        invalid_roles: list[int] = []
         for node in nodes:
-            roles = (node.approver_roles or []) + [user.role for user in node.approver_users or []]
-            invalid_roles.extend(role for role in roles if role not in ALLOWED_APPROVAL_ROLES)
+            roles = (node.approver_roles or []) + [user.role_id for user in node.approver_users or []]
+            invalid_roles.extend(role for role in roles if role not in allowed)
         return invalid_roles
 
     def _auto_correct_nodes(self, nodes: list[ApprovalAIParsedNode]) -> list[ApprovalAIParsedNode]:
@@ -447,8 +454,9 @@ class ApprovalAIParserService:
         # 发送状态事件
         yield {"event": "status", "message": "正在分析审批流程配置..."}
 
+        team_roles = role_crud.get_multi(db, team_id, limit=1000)
         # 构建带动态日期的系统提示词
-        system_prompt = self._build_system_prompt()
+        system_prompt = self._build_system_prompt(team_roles)
 
         # 构建请求(不使用 response_format,依赖提示词引导 JSON 输出)
         request_body = {
@@ -520,13 +528,13 @@ class ApprovalAIParserService:
                             for node_data in flow_data.get("nodes", [])
                         ]
 
-                        # 验证角色编码
-                        invalid_roles = self._validate_roles(nodes)
+                        # 验证角色 id 属于本团队
+                        invalid_roles = self._validate_roles(nodes, team_roles)
                         if invalid_roles:
                             yield {
                                 "event": "error",
-                                "message": f"解析的角色编码无效\uff1a{', '.join(invalid_roles)}"
-                    f"。请使用预定义角色\uff1a{', '.join(ALLOWED_APPROVAL_ROLES)}"
+                                "message": f"解析的角色无效\uff1a{', '.join(map(str, invalid_roles))}"
+                    "。请使用本团队角色表中的角色 id"
                             }
                             return
 
@@ -609,8 +617,9 @@ class ApprovalAIParserService:
                 thinking_process="无法获取 API Key"
             )
 
+        team_roles = role_crud.get_multi(db, team_id, limit=1000)
         # 构建带动态日期的系统提示词
-        system_prompt = self._build_system_prompt()
+        system_prompt = self._build_system_prompt(team_roles)
 
         # 构建请求(非流式,不使用 response_format)
         request_body = {
@@ -650,9 +659,9 @@ class ApprovalAIParserService:
                 ]
 
                 # 验证并修正
-                invalid_roles = self._validate_roles(nodes)
+                invalid_roles = self._validate_roles(nodes, team_roles)
                 if invalid_roles:
-                    raise ValueError(f"解析的角色编码无效\uff1a{', '.join(invalid_roles)}")
+                    raise ValueError(f"解析的角色无效\uff1a{', '.join(map(str, invalid_roles))}")
                 nodes = self._auto_correct_nodes(nodes)
 
                 flow = ApprovalAIParsedFlow(

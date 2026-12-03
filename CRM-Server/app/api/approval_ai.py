@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,11 +16,10 @@ from app.core.database import SessionLocal, get_db
 from app.core.deps import get_current_active_user, get_current_user_team, require_permission
 from app.crud.approval import approval_flow_crud
 from app.models.approval import ApprovalFlow, ApprovalNode
-from app.models.role import Role
 from app.models.user import User
-from app.models.user_role import UserRole
 from app.schemas.approval_ai import ApprovalAICreateRequest, ApprovalAIParseRequest
 from app.services.approval_ai_parser import approval_ai_parser_service
+from app.services.approval_routing import validate_node_roles
 from app.utils.sse_encoder import SSEJsonEncoder
 
 logger = logging.getLogger(__name__)
@@ -113,7 +111,7 @@ async def create_approval_flow_from_ai(
     校验规则\uff1a
     1. flow_code 不能重复
     2. nodes 至少包含 1 个节点
-    3. 审批角色必须是预定义角色\uff0c首个节点必须是审批节点
+    3. 审批角色必须属于本团队\uff0c首个节点必须是审批节点
     4. node_order 自动修正为连续
     """
     # 检查 team_id 是否有效
@@ -140,54 +138,16 @@ async def create_approval_flow_from_ai(
     if request.nodes[0].node_type != "APPROVAL":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="抄送节点需位于审批节点之后")
 
-    requested_roles = {
-        role
-        for node in request.nodes
-        for role in (node.approver_roles or []) + [user.role for user in node.approver_users or []]
-    }
-    team_role_codes = {
-        code for (code,) in db.query(Role.code).join(UserRole, UserRole.role_id == Role.id).filter(
-            UserRole.team_id == team_id,
-            Role.code.in_(requested_roles),
-        ).distinct().all()
-    }
-    invalid_roles = requested_roles - team_role_codes
-    if invalid_roles:
-        invalid_role = sorted(invalid_roles)[0]
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"审批角色「{invalid_role}」不属于当前团队",
-        )
-    requested_user_roles = {
-        (user.user_id, user.role)
-        for node in request.nodes
-        for user in (node.approver_users or [])
-    }
-    if requested_user_roles:
-        valid_user_roles = {
-            (user_id, code)
-            for user_id, code in db.query(UserRole.user_id, Role.code).join(
-                Role, Role.id == UserRole.role_id
-            ).filter(
-                UserRole.team_id == team_id,
-                tuple_(UserRole.user_id, Role.code).in_(requested_user_roles),
-            ).all()
-        }
-        invalid_user_roles = requested_user_roles - valid_user_roles
-        if invalid_user_roles:
-            user_id, role = sorted(invalid_user_roles)[0]
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"指定成员 {user_id} 不属于角色「{role}」",
-            )
-
     for index, node in enumerate(request.nodes, start=1):
-        roles = (node.approver_roles or []) + [user.role for user in node.approver_users or []]
-        if not roles:
+        if not (node.approver_roles or node.approver_users):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"第 {index} 个节点未选择审批人员",
             )
+    try:
+        validate_node_roles(db, request.nodes, team_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     # 检查节点编码唯一性
     node_codes = [n.node_code for n in request.nodes]

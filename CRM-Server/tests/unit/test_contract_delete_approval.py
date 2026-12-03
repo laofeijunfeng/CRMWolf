@@ -21,6 +21,7 @@ from app.models.approval import (
 )
 from app.models.customer import Customer
 from app.models.role import Role
+from app.models.team import Team
 from app.models.user import User, UserStatus
 from app.models.user_role import UserRole
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
@@ -43,6 +44,7 @@ def db_session():
     # SQLite 仅对 INTEGER PRIMARY KEY 自动生成主键，生产模型仍使用 BigInteger。
     progress_table = CustomerLegacySourceProgress.__table__.to_metadata(metadata)
     User.__table__.to_metadata(metadata)
+    Team.__table__.to_metadata(metadata)
     Role.__table__.to_metadata(metadata)
     UserRole.__table__.to_metadata(metadata)
     progress_table.c.id.type = BigInteger().with_variant(Integer(), "sqlite")
@@ -168,7 +170,7 @@ def db_session():
         User(id=1, email="submitter@example.com", name="测试用户", status=UserStatus.ACTIVE),
         User(id=2, email="approver@example.com", name="审批人", status=UserStatus.ACTIVE),
     ])
-    role = Role(name="销售总监", code="SALES_DIRECTOR")
+    role = Role(id=11, team_id=1, name="销售总监", template_key="sales_director")
     session.add(role)
     session.flush()
     session.add(UserRole(user_id=2, role_id=role.id, team_id=1))
@@ -226,7 +228,7 @@ def sample_approval_flow(db_session):
         node_name="销售总监审批",
         node_code="SALES_DIRECTOR",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"], approver_users=[],
+        approver_roles=[11], approver_users=[],
     )
     db_session.add(node)
     db_session.commit()

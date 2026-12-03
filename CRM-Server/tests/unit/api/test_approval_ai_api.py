@@ -24,8 +24,8 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
-def _ai_create_request(*, role: str, user_id: int | None = None):
-    approver_users = [{"role": role, "user_id": user_id}] if user_id is not None else None
+def _ai_create_request(*, role: int, user_id: int | None = None):
+    approver_users = [{"role_id": role, "user_id": user_id}] if user_id is not None else None
     return approval_ai_module.ApprovalAICreateRequest(
         flow_name="自定义角色流程",
         flow_code=f"CUSTOM_{role}_{user_id or 'ALL'}",
@@ -55,21 +55,21 @@ async def test_ai_create_accepts_custom_role_linked_to_current_team():
     engine, db = _ai_role_db()
     try:
         user = User(id=1, email="custom@example.com", name="自定义角色成员", status=UserStatus.ACTIVE)
-        role = Role(id=1, name="自定义审阅人", code="CUSTOM_REVIEWER")
+        role = Role(id=1, team_id=101, name="自定义审阅人")
         db.add_all([user, role])
         db.flush()
         db.add(UserRole(user_id=user.id, role_id=role.id, team_id=101))
         db.commit()
 
         result = await approval_ai_module.create_approval_flow_from_ai(
-            _ai_create_request(role=role.code),
+            _ai_create_request(role=role.id),
             current_user=user,
             team_id=101,
             db=db,
         )
 
         assert result["success"] is True
-        assert result["data"]["nodes"][0]["approver_roles"] == [role.code]
+        assert result["data"]["nodes"][0]["approver_roles"] == [role.id]
     finally:
         db.close()
         engine.dispose()
@@ -80,7 +80,7 @@ async def test_ai_create_rejects_role_not_linked_to_current_team():
     engine, db = _ai_role_db()
     try:
         user = User(id=1, email="custom@example.com", name="其他团队成员", status=UserStatus.ACTIVE)
-        role = Role(id=1, name="其他团队审阅人", code="OTHER_TEAM_REVIEWER")
+        role = Role(id=1, team_id=202, name="其他团队审阅人")
         db.add_all([user, role])
         db.flush()
         db.add(UserRole(user_id=user.id, role_id=role.id, team_id=202))
@@ -88,7 +88,7 @@ async def test_ai_create_rejects_role_not_linked_to_current_team():
 
         with pytest.raises(HTTPException, match="不属于当前团队"):
             await approval_ai_module.create_approval_flow_from_ai(
-                _ai_create_request(role=role.code),
+                _ai_create_request(role=role.id),
                 current_user=user,
                 team_id=101,
                 db=db,
@@ -104,7 +104,7 @@ async def test_ai_create_rejects_selected_member_without_current_team_role():
     try:
         team_member = User(id=1, email="team-role@example.com", name="团队角色成员", status=UserStatus.ACTIVE)
         selected = User(id=2, email="selected@example.com", name="跨团队指定成员", status=UserStatus.ACTIVE)
-        role = Role(id=1, name="团队审阅人", code="TEAM_REVIEWER")
+        role = Role(id=1, team_id=101, name="团队审阅人")
         db.add_all([team_member, selected, role])
         db.flush()
         db.add_all([
@@ -115,7 +115,7 @@ async def test_ai_create_rejects_selected_member_without_current_team_role():
 
         with pytest.raises(HTTPException, match="不属于角色"):
             await approval_ai_module.create_approval_flow_from_ai(
-                _ai_create_request(role=role.code, user_id=selected.id),
+                _ai_create_request(role=role.id, user_id=selected.id),
                 current_user=team_member,
                 team_id=101,
                 db=db,

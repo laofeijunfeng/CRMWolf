@@ -165,7 +165,7 @@ def current_user_rec(db_session):
 @pytest.fixture
 def role_finance(db_session):
     """FINANCE 角色"""
-    r = Role(name="财务", code="FINANCE")
+    r = Role(id=13, team_id=1, name="财务", template_key="finance")
     db_session.add(r)
     db_session.commit()
     return r

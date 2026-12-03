@@ -222,7 +222,7 @@ def _seed_finance_node(db_session) -> ApprovalNode:
         node_name="财务审批",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.flush()
@@ -392,7 +392,7 @@ def test_approval_export_keeps_pending_participant_scope(client, db_session, mon
         node_name="销售审批",
         node_code="SALES",
         node_order=1,
-        approver_roles=["SALES"],
+        approver_roles=[14],
     )
     db_session.add(sales_node)
     db_session.flush()

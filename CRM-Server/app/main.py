@@ -74,7 +74,7 @@ from app.core.exceptions import (
 )
 
 # 导入初始化服务
-from app.services.init_service import init_roles_permissions
+from app.services.init_service import init_permissions
 
 app = FastAPI(
     title="CRM API",
@@ -167,12 +167,12 @@ app.include_router(api_router, prefix="/api")
 
 @app.on_event("startup")
 async def startup_event():
-    """应用启动时初始化角色权限和定时任务"""
+    """应用启动时初始化权限和定时任务"""
     from app.core.app_loop import bind_app_loop
 
     bind_app_loop(asyncio.get_running_loop())
-    logger.info("应用启动，开始初始化角色权限...")
-    init_roles_permissions()
+    logger.info("应用启动，开始初始化权限...")
+    init_permissions()
 
     logger.info("启动客户活动 AI 持久任务恢复扫描...")
     from app.tasks.customer_activity_ai_job_recovery import (

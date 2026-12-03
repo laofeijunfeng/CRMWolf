@@ -83,10 +83,7 @@ def _seed_user_with_perms(
         password_hash="hashed",
     )
     db.add(user)
-    role = Role(
-        code=role_code,
-        name=role_code,
-    )
+    role = Role(team_id=team_id, name=role_code)
     db.add(role)
     db.flush()
     db.add(UserRole(user_id=user.id, role_id=role.id, team_id=team_id))

@@ -176,7 +176,7 @@ def seed_invoice_pending_review(db_session):
 def seed_flow_invoice(db_session):
     """一条 INVOICE 类型审批流程 + 单节点，由财务用户审批。"""
     approver = User(id=2, email="finance@example.com", name="财务张", status=UserStatus.ACTIVE)
-    role = Role(code="FINANCE", name="财务")
+    role = Role(id=13, team_id=1, name="财务", template_key="finance")
     db_session.add_all([approver, role])
     db_session.flush()
     db_session.add(UserRole(user_id=approver.id, role_id=role.id, team_id=1))
@@ -195,7 +195,7 @@ def seed_flow_invoice(db_session):
         node_name="财务审批",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.commit()

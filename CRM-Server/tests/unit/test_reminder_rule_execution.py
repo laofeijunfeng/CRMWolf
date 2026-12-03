@@ -59,7 +59,7 @@ def _seed(db, *, activity_at: datetime | None):
     db.add(User(id=8, email="director@example.com", name="销售总监", status=UserStatus.ACTIVE))
     db.add(UserTeam(user_id=7, team_id=101))
     db.add(UserTeam(user_id=8, team_id=101))
-    db.add(Role(id=3, name="销售总监", code="SALES_DIRECTOR"))
+    db.add(Role(id=3, team_id=101, name="销售总监", template_key="sales_director"))
     db.add(UserRole(user_id=8, role_id=3, team_id=101))
     db.add(Customer(id=1, team_id=101, account_name="华东电力", city="上海", owner_id="7", creator_id="7"))
     db.add(User(id=9, email="collaborator@example.com", name="协作成员", status=UserStatus.ACTIVE))

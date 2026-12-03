@@ -1,13 +1,18 @@
 <script lang="ts">
 import { teamApi, type RoleSimpleResponse, type TeamMemberResponse } from '@/api/team'
 
-// 同一流程编辑器里每个节点一个选择器：并发挂载时共用同一次成员请求，请求结束即释放。
-const inflightMembers = new Map<number, Promise<TeamMemberResponse[]>>()
-const fetchMembers = (teamId: number): Promise<TeamMemberResponse[]> => {
-  const pending = inflightMembers.get(teamId)
+interface TeamDirectory { members: TeamMemberResponse[]; roles: RoleSimpleResponse[] }
+
+// 同一流程编辑器里每个节点一个选择器：并发挂载时共用同一次成员/角色请求，请求结束即释放。
+// 角色名录单独请求：没有成员的角色也要显示名称，不能只从成员角色里推出来。
+const inflightDirectory = new Map<number, Promise<TeamDirectory>>()
+const fetchDirectory = (teamId: number): Promise<TeamDirectory> => {
+  const pending = inflightDirectory.get(teamId)
   if (pending) return pending
-  const request = teamApi.getTeamMembers(teamId).finally(() => inflightMembers.delete(teamId))
-  inflightMembers.set(teamId, request)
+  const request = Promise.all([teamApi.getTeamMembers(teamId), teamApi.getTeamRoles(teamId)])
+    .then(([members, roles]) => ({ members, roles }))
+    .finally(() => inflightDirectory.delete(teamId))
+  inflightDirectory.set(teamId, request)
   return request
 }
 </script>
@@ -35,53 +40,58 @@ const teamStore = useTeamStore()
 
 const open = ref(false)
 const members = ref<TeamMemberResponse[]>([])
-const activeRole = ref<string | null>(null)
+const teamRoles = ref<RoleSimpleResponse[]>([])
+const activeRole = ref<number | null>(null)
 const loadingRoles = ref(false)
 
 const directory = computed(() => {
-  const entries = new Map<string, { role: RoleSimpleResponse; users: TeamMemberResponse[] }>()
+  const entries = new Map<number, { role: RoleSimpleResponse; users: TeamMemberResponse[] }>()
   for (const user of members.value) {
     for (const role of user.roles) {
-      const entry = entries.get(role.code)
+      const entry = entries.get(role.id)
       if (entry) entry.users.push(user)
-      else entries.set(role.code, { role, users: [user] })
+      else entries.set(role.id, { role, users: [user] })
     }
   }
   return entries
 })
 const roles = computed(() => [...directory.value.values()].map(entry => entry.role))
-const activeRoleCode = computed(() => activeRole.value ?? roles.value[0]?.code ?? null)
-const activeRoleUsers = computed(() => (activeRoleCode.value !== null ? directory.value.get(activeRoleCode.value)?.users ?? [] : []))
+const activeRoleId = computed(() => activeRole.value ?? roles.value[0]?.id ?? null)
+const activeRoleUsers = computed(() => (activeRoleId.value !== null ? directory.value.get(activeRoleId.value)?.users ?? [] : []))
 const selectedCount = computed(() => props.modelValue.roles.length + props.modelValue.users.length)
-const roleLabel = (code: string): string => directory.value.get(code)?.role.name ?? code
+const roleLabel = (roleId: number): string => teamRoles.value.find(role => role.id === roleId)?.name ?? `角色 #${roleId}`
 const userLabel = (user: ApprovalUserSelection): string => members.value.find(item => item.id === user.user_id)?.name ?? `成员 #${user.user_id}`
-const roleSelected = (code: string): boolean => props.modelValue.roles.includes(code)
-const selectedUser = (role: string, userId: number): boolean => props.modelValue.users.some(user => user.role === role && user.user_id === userId)
-const roleUserCount = (code: string): number => props.modelValue.users.filter(user => user.role === code).length
+const roleSelected = (roleId: number): boolean => props.modelValue.roles.includes(roleId)
+const selectedUser = (roleId: number, userId: number): boolean => props.modelValue.users.some(user => user.role_id === roleId && user.user_id === userId)
+const roleUserCount = (roleId: number): number => props.modelValue.users.filter(user => user.role_id === roleId).length
 
-const update = (next: ApprovalNodeAssignees): void => emit('update:modelValue', { roles: [...new Set(next.roles)], users: next.users.filter((user, index, list) => list.findIndex(item => item.role === user.role && item.user_id === user.user_id) === index) })
-const toggleRole = (code: string, checked: boolean): void => {
-  const nextRoles = checked ? [...props.modelValue.roles, code] : props.modelValue.roles.filter(item => item !== code)
+const update = (next: ApprovalNodeAssignees): void => emit('update:modelValue', { roles: [...new Set(next.roles)], users: next.users.filter((user, index, list) => list.findIndex(item => item.role_id === user.role_id && item.user_id === user.user_id) === index) })
+const toggleRole = (roleId: number, checked: boolean): void => {
+  const nextRoles = checked ? [...props.modelValue.roles, roleId] : props.modelValue.roles.filter(item => item !== roleId)
   update({ roles: nextRoles, users: props.modelValue.users })
 }
-const toggleUser = (role: string, userId: number, checked: boolean): void => {
+const toggleUser = (roleId: number, userId: number, checked: boolean): void => {
   const users = checked
-    ? [...props.modelValue.users, { role, user_id: userId }]
-    : props.modelValue.users.filter(user => !(user.role === role && user.user_id === userId))
+    ? [...props.modelValue.users, { role_id: roleId, user_id: userId }]
+    : props.modelValue.users.filter(user => !(user.role_id === roleId && user.user_id === userId))
   update({ roles: props.modelValue.roles, users })
 }
 
 // 触发器要直接显示角色/成员名称，所以挂载即加载成员，不等弹层打开。
 watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onCleanup): Promise<void> => {
   members.value = []
+  teamRoles.value = []
   activeRole.value = null
   if (teamId === undefined) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   loadingRoles.value = true
   try {
-    const result = await fetchMembers(teamId)
-    if (!cancelled) members.value = result
+    const result = await fetchDirectory(teamId)
+    if (!cancelled) {
+      members.value = result.members
+      teamRoles.value = result.roles
+    }
   } catch (error: unknown) {
     if (!cancelled) handleApiError(error, '获取审批人员')
   } finally {
@@ -96,8 +106,8 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
       <Button :id="id" type="button" variant="outline" class="approval-approver-picker" :disabled="disabled">
         <span v-if="selectedCount === 0" class="text-muted-foreground">{{ placeholder }}</span>
         <span v-else class="approval-approver-picker__chips">
-          <Badge v-for="code in props.modelValue.roles" :key="`role-${code}`" variant="secondary">{{ roleLabel(code) }}（全部）</Badge>
-          <Badge v-for="user in props.modelValue.users" :key="`user-${user.role}-${user.user_id}`" variant="outline">{{ userLabel(user) }}</Badge>
+          <Badge v-for="roleId in props.modelValue.roles" :key="`role-${roleId}`" variant="secondary">{{ roleLabel(roleId) }}（全部）</Badge>
+          <Badge v-for="user in props.modelValue.users" :key="`user-${user.role_id}-${user.user_id}`" variant="outline">{{ userLabel(user) }}</Badge>
         </span>
       </Button>
     </PopoverTrigger>
@@ -109,32 +119,32 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
           <div class="approval-approver-picker__pane-title">角色</div>
           <div
             v-for="role in roles"
-            :key="role.code"
-            :class="['approval-approver-picker__role-row', { 'is-active': role.code === activeRoleCode }]"
+            :key="role.id"
+            :class="['approval-approver-picker__role-row', { 'is-active': role.id === activeRoleId }]"
           >
-            <Checkbox :checked="roleSelected(role.code)" :aria-label="`选择角色${role.name}（全部）`" @update:checked="toggleRole(role.code, $event)" />
+            <Checkbox :checked="roleSelected(role.id)" :aria-label="`选择角色${role.name}（全部）`" @update:checked="toggleRole(role.id, $event)" />
             <button
               type="button"
               class="approval-approver-picker__role-open"
-              :aria-pressed="role.code === activeRoleCode"
+              :aria-pressed="role.id === activeRoleId"
               :aria-label="`${role.name} · 选具体人员`"
-              @click="activeRole = role.code"
+              @click="activeRole = role.id"
             >
               <span class="truncate">{{ role.name }}</span>
-              <span v-if="roleUserCount(role.code) > 0" class="text-xs text-muted-foreground">{{ roleUserCount(role.code) }}</span>
+              <span v-if="roleUserCount(role.id) > 0" class="text-xs text-muted-foreground">{{ roleUserCount(role.id) }}</span>
               <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           </div>
         </div>
-        <div v-if="activeRoleCode" class="approval-approver-picker__pane" role="group" :aria-label="`${roleLabel(activeRoleCode)} · 选具体人员`">
-          <div class="approval-approver-picker__pane-title">{{ roleLabel(activeRoleCode) }} · 选具体人员</div>
-          <p v-if="roleSelected(activeRoleCode)" class="text-xs text-muted-foreground">已选整个角色，角色内全部成员都会收到</p>
+        <div v-if="activeRoleId !== null" class="approval-approver-picker__pane" role="group" :aria-label="`${roleLabel(activeRoleId)} · 选具体人员`">
+          <div class="approval-approver-picker__pane-title">{{ roleLabel(activeRoleId) }} · 选具体人员</div>
+          <p v-if="roleSelected(activeRoleId)" class="text-xs text-muted-foreground">已选整个角色，角色内全部成员都会收到</p>
           <label v-for="user in activeRoleUsers" :key="user.id" class="approval-approver-picker__member">
             <Checkbox
-              :checked="roleSelected(activeRoleCode) || selectedUser(activeRoleCode, user.id)"
-              :disabled="roleSelected(activeRoleCode)"
+              :checked="roleSelected(activeRoleId) || selectedUser(activeRoleId, user.id)"
+              :disabled="roleSelected(activeRoleId)"
               :aria-label="`选择成员${user.name}`"
-              @update:checked="toggleUser(activeRoleCode, user.id, $event)"
+              @update:checked="toggleUser(activeRoleId, user.id, $event)"
             />
             <span class="truncate">{{ user.name }}</span>
           </label>

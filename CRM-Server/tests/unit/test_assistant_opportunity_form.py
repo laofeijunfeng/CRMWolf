@@ -79,7 +79,7 @@ def form_context():
                 User(id=4, name="其他团队", email="other@example.com"),
                 Team(id=1, name="一队", code="A0001", owner_id=2), Team(id=2, name="二队", code="A0002", owner_id=4),
                 UserTeam(user_id=2, team_id=1), UserTeam(user_id=3, team_id=1), UserTeam(user_id=4, team_id=2),
-                Role(id=1, name="销售", code="sales"), UserRole(user_id=2, team_id=1, role_id=1),
+                Role(id=1, team_id=1, name="销售", template_key="sales"), UserRole(user_id=2, team_id=1, role_id=1),
                 Permission(id=1, name="创建商机", code="opportunity:create", resource="opportunity", action="create"),
                 Permission(id=2, name="负责的客户", code="customer:view:own", resource="customer", action="view"),
                 RolePermission(role_id=1, permission_id=1), RolePermission(role_id=1, permission_id=2),
@@ -101,7 +101,7 @@ def form_context():
 def test_prepare_and_validate_use_source_and_crm_authority_without_writing(form_context):
     db, task, _, candidate = form_context
     # An unrelated pending write must not autoflush through a read helper.
-    pending = Role(name="未保存", code="unsaved")
+    pending = Role(team_id=1, name="未保存")
     db.add(pending)
     spec = prepare_opportunity_form(db, task, candidate)
     for field, value in {"user_count": 120, "total_amount": 125000, "expected_closing_date": "2027-03-15"}.items():

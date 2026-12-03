@@ -3,7 +3,7 @@ import { z } from 'zod'
 export const RoleSimpleResponseSchema = z.object({
   id: z.number(),
   name: z.string(),
-  code: z.string(),
+  template_key: z.string().nullable(),
 }).passthrough()
 
 export const TeamResponseSchema = z.object({

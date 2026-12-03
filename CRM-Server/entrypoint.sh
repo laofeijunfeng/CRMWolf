@@ -128,16 +128,16 @@ python -m alembic upgrade head
 
 echo "Step 4: Checking if data needs initialization..."
 if ! check_data_initialized; then
-    echo "Initializing roles and permissions (first time)..."
+    echo "Initializing database (first time)..."
     python scripts/init_db.py
 fi
 
-echo "Step 4b: Ensuring all role permissions are synced..."
+echo "Step 4b: Ensuring permission catalog is synced..."
 python -c "
 import sys
 sys.path.insert(0, '/app')
-from app.services.init_service import init_roles_permissions
-init_roles_permissions()
+from app.services.init_service import init_permissions
+init_permissions()
 "
 
 echo "Step 5: Starting application..."

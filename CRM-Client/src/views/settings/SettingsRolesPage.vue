@@ -78,12 +78,13 @@ const currentRole = ref<RoleWithPermissions | null>(null)
 const permissionGroups = ref<PermissionCatalogGroup[]>([])
 const selectedPermissionIds = ref<number[]>([])
 
+const syncDialogOpen = ref(false)
+const syncDialogSubmitting = ref(false)
+const syncRole = ref<RoleResponse | null>(null)
+const syncPending = ref<PermissionResponse[]>([])
+
 const roleSchema = toTypedSchema(
   z.object({
-    code: z.string()
-      .min(1, '请输入角色代码')
-      .max(50, '角色代码不能超过50字符')
-      .regex(/^[A-Z_]+$/, '角色代码只能包含大写字母和下划线'),
     name: z.string()
       .min(1, '请输入角色名称')
       .max(50, '角色名称不能超过50字符'),
@@ -97,7 +98,6 @@ const roleSchema = toTypedSchema(
 const { handleSubmit, resetForm } = useForm({
   validationSchema: roleSchema,
   initialValues: {
-    code: '',
     name: '',
     description: ''
   }
@@ -105,20 +105,18 @@ const { handleSubmit, resetForm } = useForm({
 
 const canManageRoles = computed(() => isOwner.value || permissionStore.hasPermission('role:manage'))
 const canManageRolePermissions = computed(() => isOwner.value || permissionStore.hasAnyPermission(['permission:manage', 'role:manage']))
+const canSyncTemplates = computed(() => isOwner.value || permissionStore.hasPermission('permission:manage'))
 
 const displayedRoles = computed(() => {
   const query = submittedSearch.value.trim().toLowerCase()
   if (query.length === 0) return roles.value
-  return roles.value.filter((role) => {
-    const name = role.name.toLowerCase()
-    const code = role.code.toLowerCase()
-    return name.includes(query) || code.includes(query)
-  })
+  return roles.value.filter((role) => role.name.toLowerCase().includes(query))
 })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'name', label: '角色', column: { fixed: 'left' } }),
-  settingsListColumn({ key: 'code', label: '代码', column: true }),
+  settingsListColumn({ key: 'template_key', label: '来源', column: true }),
+  settingsListColumn({ key: 'member_count', label: '成员数', column: true }),
   settingsListColumn({ key: 'updated_at', label: '更新时间', column: true }),
 ])
 
@@ -147,7 +145,6 @@ const showCreateDialog = (): void => {
   selectedRole.value = null
   resetForm({
     values: {
-      code: '',
       name: '',
       description: ''
     }
@@ -160,7 +157,6 @@ const handleEdit = (record: RoleResponse): void => {
   selectedRole.value = record
   resetForm({
     values: {
-      code: record.code,
       name: record.name,
       description: record.description ?? ''
     }
@@ -173,14 +169,13 @@ const onSubmit = handleSubmit(async (formValues) => {
   try {
     if (isEditMode.value && selectedRole.value) {
       const updateData = {
-        role_name: formValues.name,
+        name: formValues.name,
         description: formValues.description ?? null
       }
       await roleApi.updateRole(selectedRole.value.id, updateData)
       toast.success('角色更新成功')
     } else {
       const createData = {
-        code: formValues.code,
         name: formValues.name,
         description: formValues.description ?? null
       }
@@ -207,6 +202,39 @@ const handleDelete = async (record: RoleResponse): Promise<void> => {
   } catch (error) {
     handleApiError(error, '删除角色')
   }
+}
+
+const handleOpenTemplateSync = async (record: RoleResponse): Promise<void> => {
+  try {
+    const sync = await roleApi.getTemplateSync(record.id)
+    syncRole.value = record
+    syncPending.value = sync.pending
+    syncDialogOpen.value = true
+  } catch (error) {
+    handleApiError(error, '获取模板更新')
+  }
+}
+
+const handleConfirmTemplateSync = async (): Promise<void> => {
+  if (!syncRole.value) return
+
+  syncDialogSubmitting.value = true
+  try {
+    await roleApi.syncTemplate(syncRole.value.id)
+    toast.success('已同步模板权限')
+    syncDialogOpen.value = false
+    void loadRoles()
+  } catch (error) {
+    handleApiError(error, '同步模板权限')
+  } finally {
+    syncDialogSubmitting.value = false
+  }
+}
+
+const deleteDisabledReason = (role: RoleResponse): string | undefined => {
+  if (role.template_key === 'team_owner') return '团队负责人角色不可删除'
+  if (role.member_count > 0) return '请先移除该角色的成员'
+  return undefined
 }
 
 const handleConfigPermissions = async (record: RoleResponse): Promise<void> => {
@@ -277,7 +305,8 @@ const asRoleHandler = (handler: (row: RoleResponse) => void): ActionConfig['hand
   return (row) => { handler(row as RoleResponse) }
 }
 
-const getRowActions = (_row: RoleResponse): TableRowActionSet => {
+const getRowActions = (row: RoleResponse): TableRowActionSet => {
+  const deleteReason = deleteDisabledReason(row)
   return {
     primaryActions: [{
       label: '配置权限',
@@ -287,7 +316,16 @@ const getRowActions = (_row: RoleResponse): TableRowActionSet => {
     }],
     secondaryActions: [
       { id: 'edit', label: '编辑', visible: canManageRoles.value, handler: asRoleHandler(handleEdit) },
-      { id: 'delete', label: '删除', destructive: true, risk: 'destructive', visible: canManageRoles.value, handler: asRoleHandler((role) => { void handleDelete(role) }) },
+      {
+        id: 'delete',
+        label: '删除',
+        destructive: true,
+        risk: 'destructive',
+        visible: canManageRoles.value,
+        disabled: deleteReason !== undefined,
+        disabledReason: deleteReason,
+        handler: asRoleHandler((role) => { void handleDelete(role) }),
+      },
     ],
   }
 }
@@ -382,7 +420,7 @@ watch(() => route.query['action'], (action) => {
       :get-row-actions="getRowActions"
       search-enabled
       :search="submittedSearch"
-      search-placeholder="搜索角色代码、名称"
+      search-placeholder="搜索角色名称"
       :search-loading="loading"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
@@ -394,8 +432,23 @@ watch(() => route.query['action'], (action) => {
           {{ row.description }}
         </div>
       </template>
-      <template #cell-code="{ row }">
-        <Badge variant="outline">{{ row.code }}</Badge>
+      <template #cell-template_key="{ row }">
+        <div class="flex flex-wrap items-center gap-2">
+          <Badge variant="outline">{{ row.template_key ? '岗位模板' : '自定义' }}</Badge>
+          <Button
+            v-if="row.template_pending_count > 0 && canSyncTemplates"
+            type="button"
+            variant="link"
+            size="sm"
+            class="h-auto p-0"
+            @click="handleOpenTemplateSync(row)"
+          >
+            模板有更新 · 同步
+          </Button>
+        </div>
+      </template>
+      <template #cell-member_count="{ row }">
+        {{ row.member_count }}
       </template>
       <template #cell-updated_at="{ row }">
         {{ formatDate(row.updated_at) }}
@@ -409,27 +462,11 @@ watch(() => route.query['action'], (action) => {
       <DialogHeader>
         <DialogTitle>{{ isEditMode ? '编辑角色' : '新建角色' }}</DialogTitle>
         <DialogDescription>
-          {{ isEditMode ? '修改角色信息' : '创建新的系统角色' }}
+          {{ isEditMode ? '修改角色信息' : '创建仅在本团队生效的角色' }}
         </DialogDescription>
       </DialogHeader>
 
       <form class="space-y-4" @submit="onSubmit">
-        <!-- 角色代码 -->
-        <Field v-slot="{ value, handleChange, handleBlur, errorMessage }" name="code">
-          <InputField
-            id="role-code"
-            label="角色代码"
-            required
-            :model-value="value as string"
-            placeholder="如：SALES_DIRECTOR"
-            :disabled="isEditMode"
-            control-class="uppercase"
-            :error="errorMessage ?? ''"
-            @update:model-value="handleChange"
-            @blur="handleBlur"
-          />
-        </Field>
-
         <!-- 角色名称 -->
         <Field v-slot="{ value, handleChange, handleBlur, errorMessage }" name="name">
           <InputField
@@ -495,7 +532,7 @@ watch(() => route.query['action'], (action) => {
               <div class="font-semibold text-base">{{ currentRole.name }}</div>
               <div class="flex items-center gap-2 mt-1">
                 <Badge variant="outline" class="text-xs">
-                  {{ currentRole.code }}
+                  {{ currentRole.template_key ? '岗位模板' : '自定义' }}
                 </Badge>
                 <span v-if="currentRole.description" class="text-muted-foreground text-sm">
                   {{ currentRole.description }}
@@ -576,6 +613,50 @@ watch(() => route.query['action'], (action) => {
           @click="handleSavePermissions"
         >
           保存
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+
+  <!-- 同步模板权限 Dialog (z-[1000]) -->
+  <Dialog v-model:open="syncDialogOpen">
+    <DialogContent class="z-[1000]">
+      <DialogHeader>
+        <DialogTitle>同步岗位模板</DialogTitle>
+        <DialogDescription>
+          岗位模板新增了以下权限。同步后将加入「{{ syncRole?.name }}」，已有权限不变。
+        </DialogDescription>
+      </DialogHeader>
+
+      <ul v-if="syncPending.length > 0" class="space-y-2">
+        <li
+          v-for="permission in syncPending"
+          :key="permission.id"
+          class="flex items-center gap-2 text-sm"
+        >
+          <span>{{ permission.name }}</span>
+          <code class="text-xs text-muted-foreground">{{ permission.code }}</code>
+        </li>
+      </ul>
+      <p v-else class="text-sm text-muted-foreground">
+        模板权限已全部同步。
+      </p>
+
+      <DialogFooter class="pt-4 border-t">
+        <Button
+          type="button"
+          variant="outline"
+          @click="syncDialogOpen = false"
+        >
+          取消
+        </Button>
+        <Button
+          type="button"
+          :loading="syncDialogSubmitting"
+          :disabled="syncPending.length === 0"
+          @click="handleConfirmTemplateSync"
+        >
+          同步
         </Button>
       </DialogFooter>
     </DialogContent>

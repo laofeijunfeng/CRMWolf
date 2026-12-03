@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.redis import get_redis_client
 from app.models.permission import Permission
+from app.models.role import Role
 from app.models.role_permission import RolePermission
 from app.models.user_role import UserRole
 
@@ -102,6 +103,8 @@ class PermissionService:
             RolePermission, Permission.id == RolePermission.permission_id
         ).join(
             UserRole, RolePermission.role_id == UserRole.role_id
+        ).join(
+            Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id)
         ).filter(
             UserRole.user_id == user_id
         )

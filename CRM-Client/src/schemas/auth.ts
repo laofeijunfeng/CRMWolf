@@ -46,10 +46,7 @@ const NullableStringSchema = z.string().nullable().optional()
 export const RoleResponseSchema = z.object({
   id: z.number(),
   name: z.string(),
-  code: z.string(),
-  description: NullableStringSchema,
-  created_at: z.string(),
-  updated_at: z.string(),
+  template_key: z.string().nullable().optional(),
 }).passthrough()
 
 export const UserResponseSchema = z.object({

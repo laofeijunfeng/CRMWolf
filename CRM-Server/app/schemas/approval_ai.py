@@ -14,14 +14,12 @@ from app.schemas.approval import ApprovalNodeCreate
 class ApprovalAIParsedNode(ApprovalNodeCreate):
     """AI 解析的审批节点\uff08沿用标准审批节点配置\uff09。"""
 
-    @model_validator(mode="before")
-    @classmethod
-    def normalize_legacy_role(cls, value: object) -> object:
-        if isinstance(value, dict) and "approver_roles" not in value:
-            legacy_role = value.get("approve_role")
-            if isinstance(legacy_role, str):
-                return {**value, "approver_roles": [legacy_role]}
-        return value
+    # 预览表单直接编辑这两个列表\uff1aAI 只给角色或只给成员时\uff0c另一项必须是空列表而不是 null。
+    @model_validator(mode="after")
+    def _none_to_list(self) -> "ApprovalAIParsedNode":
+        self.approver_roles = self.approver_roles or []
+        self.approver_users = self.approver_users or []
+        return self
 
 
 class ApprovalAIParsedFlow(BaseModel):

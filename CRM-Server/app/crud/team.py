@@ -84,7 +84,7 @@ class TeamCRUD:
                    IFNULL(
                        JSON_ARRAYAGG(
                            CASE WHEN r.id IS NOT NULL
-                               THEN JSON_OBJECT('id', r.id, 'name', r.name, 'code', r.code)
+                               THEN JSON_OBJECT('id', r.id, 'name', r.name, 'template_key', r.template_key)
                                ELSE NULL
                            END
                        ),
@@ -93,7 +93,7 @@ class TeamCRUD:
             FROM users u
             JOIN user_teams ut ON u.id = ut.user_id
             LEFT JOIN user_roles ur ON u.id = ur.user_id AND ur.team_id = :team_id
-            LEFT JOIN roles r ON ur.role_id = r.id
+            LEFT JOIN roles r ON ur.role_id = r.id AND r.team_id = ur.team_id
             WHERE ut.team_id = :team_id
             GROUP BY u.id, u.name, u.email, u.avatar_url, ut.current_team, ut.joined_at
             ORDER BY ut.joined_at

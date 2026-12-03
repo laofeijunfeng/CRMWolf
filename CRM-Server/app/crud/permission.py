@@ -66,11 +66,14 @@ class PermissionCRUD:
         """获取用户的目录内权限，并在 Agent worker 请求中限制为原授权范围。"""
 
         from app.core.request_scope import agent_worker_permissions
+        from app.models.role import Role
         from app.models.user_role import UserRole
 
         query = db.query(Permission).join(
             RolePermission, Permission.id == RolePermission.permission_id
-        ).join(UserRole, RolePermission.role_id == UserRole.role_id).filter(
+        ).join(UserRole, RolePermission.role_id == UserRole.role_id).join(
+            Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id)
+        ).filter(
             UserRole.user_id == user_id, Permission.code.in_(CATALOG_CODES)
         )
         if team_id is not None:

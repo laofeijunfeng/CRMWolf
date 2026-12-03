@@ -248,7 +248,7 @@ def seed_payment_record(db_session, seed_contract_plan):
 @pytest.fixture
 def seed_payment_flow(db_session, current_user_rec):
     """一条 PAYMENT 类型审批流程 + 单节点。"""
-    role = Role(code="FINANCE", name="财务")
+    role = Role(id=13, team_id=1, name="财务", template_key="finance")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
@@ -267,7 +267,7 @@ def seed_payment_flow(db_session, current_user_rec):
         node_name="财务确认",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.commit()

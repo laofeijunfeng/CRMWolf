@@ -2,7 +2,7 @@
 团队权限数据迁移脚本
 
 用于生产环境部署后：
-1. 按权限目录对齐角色与权限（同应用启动初始化）
+1. 按权限目录对齐权限（同应用启动初始化）
 2. 清除所有权限缓存
 
 执行方式：
@@ -13,12 +13,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.services.init_service import init_roles_permissions  # noqa: E402
+from app.services.init_service import init_permissions  # noqa: E402
 from app.services.permission_service import permission_service  # noqa: E402
 
 
 def main() -> None:
-    init_roles_permissions()
+    init_permissions()
     if permission_service.clear_all_permissions_cache():
         print("权限缓存已清除")
     else:

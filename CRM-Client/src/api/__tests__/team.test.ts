@@ -6,7 +6,7 @@ const request = vi.hoisted(() => ({
 }))
 vi.mock('@/utils/request', () => ({ default: request }))
 
-const role = { id: 3, name: '销售成员', code: 'SALES_MEMBER' }
+const role = { id: 3, name: '销售成员', template_key: 'sales' }
 const member = {
   id: 8, name: 'Rayson', email: 'rayson@example.com', avatar_url: null,
   current_team: false, joined_at: '2026-01-01T00:00:00Z', roles: [role],

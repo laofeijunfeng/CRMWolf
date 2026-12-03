@@ -12,8 +12,8 @@ export interface ApprovalAIParsedNode {
   node_code: string
   node_order: number
   node_type: 'APPROVAL' | 'CC'
-  approver_roles: string[]
-  approver_users: { role: string; user_id: number }[]
+  approver_roles: number[]
+  approver_users: { role_id: number; user_id: number }[]
   description?: string
 }
 
@@ -92,8 +92,8 @@ export interface ApprovalAICreateResult {
       node_code: string
       node_order: number
       node_type: 'APPROVAL' | 'CC'
-      approver_roles: string[]
-      approver_users: { role: string; user_id: number }[]
+      approver_roles: number[]
+      approver_users: { role_id: number; user_id: number }[]
     }[]
   }
 }

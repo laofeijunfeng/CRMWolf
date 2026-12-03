@@ -13,7 +13,7 @@ class UserRole(Base):
 
     支持用户在不同团队拥有不同角色\uff1a
     - 同一用户在不同团队可分配不同角色
-    - 角色定义保持全局统一\uff08roles 表无 team_id\uff09
+    - 角色属于团队\uff08roles.team_id\uff09\uff0c只能分配本团队角色
     - 唯一约束\uff1a(user_id, team_id, role_id)
     """
     __tablename__ = "user_roles"

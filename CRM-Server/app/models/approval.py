@@ -104,8 +104,8 @@ class ApprovalNode(Base):
     description = Column(Text, nullable=True, comment="节点描述")
 
     node_type = Column(String(20), nullable=False, default="APPROVAL", comment="节点类型\uff1aAPPROVAL 审批 / CC 抄送")
-    approver_roles = Column(GenericJSON(), nullable=True, comment="整角色选择\uff1a角色编码列表")
-    approver_users = Column(GenericJSON(), nullable=True, comment="指定成员\uff1a[{role, user_id}]")
+    approver_roles = Column(GenericJSON(), nullable=True, comment="整角色选择\uff1a本团队角色ID列表")
+    approver_users = Column(GenericJSON(), nullable=True, comment="指定成员\uff1a[{role_id, user_id}]")
     is_archived: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, comment="是否已从流程移除\uff08保留给在审单据引用\uff09"
     )
