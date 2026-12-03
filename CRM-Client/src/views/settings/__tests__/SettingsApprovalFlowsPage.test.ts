@@ -69,6 +69,10 @@ function seedOwnerPinia(): void {
     updated_at: null,
   }
   permissionStore.loadState = 'ready'
+  permissionStore.permissions = [
+    { id: 1, code: 'approval:flow:create', name: 'approval:flow:create', resource: 'approval', action: 'flow:create' },
+    { id: 2, code: 'approval:flow:edit', name: 'approval:flow:edit', resource: 'approval', action: 'flow:edit' },
+  ]
 }
 
 describe('SettingsApprovalFlowsPage', () => {

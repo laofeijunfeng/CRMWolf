@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.core.security import create_access_token, decode_access_token
 from app.crud.oauth import oauth_provider_config_crud, user_oauth_account_crud
+from app.crud.permission import permission_crud
 from app.crud.team import team_crud
 from app.crud.user import user_crud
 from app.models.oauth import OAuthProviderConfig
@@ -30,14 +31,11 @@ from app.services.feishu_oauth import feishu_oauth_service
 router = APIRouter(tags=["第三方登录"])
 
 
-def _ensure_team_admin(db: Session, user_id: int, team_id: int) -> None:
-    from app.crud.role import role_crud
-    from app.permissions.catalog import TEAM_OWNER
-
-    if TEAM_OWNER not in role_crud.user_template_keys(db, user_id, team_id):
+def _ensure_system_config(db: Session, user_id: int, team_id: int) -> None:
+    if not any(p.code == "system:config" for p in permission_crud.get_user_permissions(db, user_id, team_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="需要团队管理员权限",
+            detail="缺少权限: system:config",
         )
 
 
@@ -132,7 +130,7 @@ def get_feishu_config(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    _ensure_team_admin(db, current_user.id, team_id)
+    _ensure_system_config(db, current_user.id, team_id)
     config = oauth_provider_config_crud.get(db, team_id, "feishu")
     return _config_response(config, team_id, request)
 
@@ -145,7 +143,7 @@ def update_feishu_config(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    _ensure_team_admin(db, current_user.id, team_id)
+    _ensure_system_config(db, current_user.id, team_id)
     existing = oauth_provider_config_crud.get(db, team_id, "feishu")
     app_secret_configured = bool(data.app_secret or (existing and existing.app_secret_encrypted))
     if data.enabled and not app_secret_configured:

@@ -56,6 +56,9 @@ const setupOwner = (): Pinia => {
   permissionStore.loadState = 'ready'
   teamStore.currentTeam = teamFixture
   userStore.userInfo = ownerFixture
+  permissionStore.permissions = [
+    { id: 1, code: 'system:config', name: 'system:config', resource: 'system', action: 'config' },
+  ]
   return pinia
 }
 

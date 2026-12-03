@@ -279,6 +279,13 @@ async def check_permission(
     return current_user
 
 
+def _has_permission(db: Session, user_id: int, team_id: int, permission_code: str) -> bool:
+    return any(
+        p.code == permission_code
+        for p in permission_crud.get_user_permissions(db, user_id, team_id)
+    )
+
+
 def require_permission(permission_code: str):
     def permission_checker(
         team_id: int = Depends(get_current_user_team),
@@ -305,9 +312,6 @@ def check_lead_access(
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):
-    from app.crud.role import role_crud
-    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
-
     lead = _get_lead_by_identifier(db, lead_id, team_id)
     if not lead:
         raise HTTPException(
@@ -315,14 +319,10 @@ def check_lead_access(
             detail="线索不存在"
         )
 
-    keys = role_crud.user_template_keys(db, current_user.id, team_id)
-
-    is_admin = TEAM_OWNER in keys
-    is_director = SALES_DIRECTOR in keys
-    is_owner = lead.owner_id == str(current_user.id)
-    is_creator = lead.creator_id == str(current_user.id)
-
-    if not (is_admin or is_director or is_owner or is_creator):
+    user_id = str(current_user.id)
+    if lead.owner_id != user_id and lead.creator_id != user_id and not _has_permission(
+        db, current_user.id, team_id, "lead:view:all"
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="无权访问该线索"
@@ -337,9 +337,6 @@ def check_lead_owner(
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db)
 ):
-    from app.crud.role import role_crud
-    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
-
     lead = _get_lead_by_identifier(db, lead_id, team_id)
     if not lead:
         raise HTTPException(
@@ -347,13 +344,9 @@ def check_lead_owner(
             detail="线索不存在"
         )
 
-    keys = role_crud.user_template_keys(db, current_user.id, team_id)
-
-    is_admin = TEAM_OWNER in keys
-    is_director = SALES_DIRECTOR in keys
-    is_owner = lead.owner_id == str(current_user.id)
-
-    if not (is_admin or is_director or is_owner):
+    if lead.owner_id != str(current_user.id) and not _has_permission(
+        db, current_user.id, team_id, "lead:edit:all"
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="只有线索负责人或管理员可以操作"

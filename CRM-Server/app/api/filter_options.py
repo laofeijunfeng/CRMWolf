@@ -8,11 +8,7 @@ from app.models.contract import Contract
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity
-from app.models.role import Role
-from app.models.team import UserTeam
 from app.models.user import User
-from app.models.user_role import UserRole
-from app.permissions.catalog import SALES, SALES_DIRECTOR, TEAM_OWNER
 from app.schemas.customer import OwnerListResponse, OwnerOption
 
 router = APIRouter(prefix="/v1/filter-options", tags=["筛选选项"])
@@ -50,23 +46,12 @@ def get_filter_owners(
             "sales_dashboard:view:team" in permission_codes
             or "sales_dashboard:view:all" in permission_codes
         )
-        users_query = (
-            db.query(User)
-            .join(UserTeam, UserTeam.user_id == User.id)
-            .join(UserRole, UserRole.user_id == User.id)
-            .join(Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id))
-            .filter(
-                UserTeam.team_id == team_id,
-                UserRole.team_id == team_id,
-                Role.template_key.in_([SALES, SALES_DIRECTOR, TEAM_OWNER])
-            )
-            .distinct()
-        )
+        owners = permission_crud.get_team_users_with_permission(db, team_id, "opportunity:create")
         if not has_view_all:
-            users_query = users_query.filter(User.id == current_user.id)
+            owners = [user for user in owners if user.id == current_user.id]
 
         owner_options = []
-        for user in users_query.order_by(User.name.asc()).all():
+        for user in owners:
             owner_id_str = str(user.id)
             is_me = user.id == current_user.id
             display_name = f"{user.name}（我）" if is_me else user.name

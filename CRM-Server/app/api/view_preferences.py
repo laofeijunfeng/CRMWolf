@@ -20,13 +20,9 @@ router = APIRouter(prefix="/v1/view-preferences", tags=["视图偏好"])
 
 def _ensure_can_manage_team_view(db: Session, team_id: int, user_id: int) -> None:
     from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-    from app.crud.team import team_crud
-    from app.permissions.catalog import TEAM_OWNER
 
-    template_keys = role_crud.user_template_keys(db, user_id, team_id)
     permission_codes = {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
-    if team_crud.is_owner(db, team_id, user_id) or TEAM_OWNER in template_keys or "system:config" in permission_codes:
+    if "system:config" in permission_codes:
         return
 
     raise HTTPException(

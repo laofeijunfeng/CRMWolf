@@ -47,7 +47,7 @@ usePageTitle()
 const route = useRoute()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { isOwner, canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
+const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
 const acquisitionSourcesSettings = getSettingsNavigationItem('acquisition-sources')
 const hasAccess = computed(() => acquisitionSourcesSettings !== undefined && canAccess(acquisitionSourcesSettings))
 const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
@@ -70,8 +70,8 @@ const dialogSubmitting = ref(false)
 const isEditMode = ref(false)
 const selectedSource = ref<AcquisitionSource | null>(null)
 
-const canCreate = computed(() => isOwner.value || permissionStore.hasPermission('acquisition_source:create'))
-const canUpdate = computed(() => isOwner.value || permissionStore.hasPermission('acquisition_source:update'))
+const canCreate = computed(() => permissionStore.hasPermission('acquisition_source:create'))
+const canUpdate = computed(() => permissionStore.hasPermission('acquisition_source:update'))
 
 const sourceFormSchema = toTypedSchema(
   z.object({

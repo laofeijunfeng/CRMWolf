@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.models.permission import Permission
 from app.models.role_permission import RolePermission
+from app.models.user import User
 from app.permissions.catalog import CATALOG_CODES
 
 
@@ -84,5 +85,25 @@ class PermissionCRUD:
             return permissions
         return [permission for permission in permissions if permission.code in granted]
 
+
+    def get_team_users_with_permission(self, db: Session, team_id: int, code: str) -> list[User]:
+        """当前团队中通过任一角色持有指定权限的成员\uff0c按姓名排序。"""
+
+        from app.models.role import Role
+        from app.models.team import UserTeam
+        from app.models.user_role import UserRole
+
+        return (
+            db.query(User)
+            .join(UserTeam, (UserTeam.user_id == User.id) & (UserTeam.team_id == team_id))
+            .join(UserRole, (UserRole.user_id == User.id) & (UserRole.team_id == team_id))
+            .join(Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id))
+            .join(RolePermission, RolePermission.role_id == Role.id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .filter(Permission.code == code)
+            .distinct()
+            .order_by(User.name.asc())
+            .all()
+        )
 
 permission_crud = PermissionCRUD()

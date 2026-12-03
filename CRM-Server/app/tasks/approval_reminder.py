@@ -13,8 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.core.database import SessionLocal
-from app.crud.role import role_crud
-from app.permissions.catalog import TEAM_OWNER
+from app.crud.permission import permission_crud
 from app.crud.team import team_crud
 from app.models.approval import Approval, ApprovalStatus
 from app.models.user import User
@@ -187,27 +186,15 @@ class ApprovalReminderScheduler:
         return approvers
 
     def _get_team_admins(self, db, team_id: int) -> list[User]:
-        """获取团队管理员列表
-
-        Args:
-            db: 数据库会话
-            team_id: 团队ID
-
-        Returns:
-            管理员用户列表
-        """
-        role = role_crud.get_by_template(db, team_id, TEAM_OWNER)
-        if not role:
-            # 团队没有负责人角色时退回团队创建者
-            team = team_crud.get_by_id(db, team_id)
-            if team and team.owner_id:
-                owner = db.query(User).filter(User.id == team.owner_id).first()
-                return [owner] if owner else []
-            return []
-
-        # 获取拥有该角色的用户
-        users = role_crud.get_role_users(db, role.id, team_id)
-        return users
+        """获取审批超时告警接收人\uff1a持有 approval:flow:edit 的团队成员\uff0c无人时退回团队创建者。"""
+        admins = permission_crud.get_team_users_with_permission(db, team_id, "approval:flow:edit")
+        if admins:
+            return admins
+        team = team_crud.get_by_id(db, team_id)
+        if team and team.owner_id:
+            owner = db.query(User).filter(User.id == team.owner_id).first()
+            return [owner] if owner else []
+        return []
 
     def _get_submitter(self, db, submitter_id: str) -> User | None:
         """按当前系统用户ID查找提交人\uff0c兼容历史飞书 open_id 数据。"""
