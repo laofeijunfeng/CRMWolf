@@ -28,9 +28,11 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Skeleton } from '@/components/ui/skeleton'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
@@ -622,9 +624,9 @@ watch(
 
       <DetailSheetHeader class="payment-sheet-header">
         <div class="payment-header-summary">
-          <div v-if="paymentPlan" class="title-avatar" aria-hidden="true">
-            {{ paymentPlan.stage_name.charAt(0) || '款' }}
-          </div>
+          <Avatar v-if="paymentPlan" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ paymentPlan.stage_name.charAt(0) || '款' }}</AvatarFallback>
+          </Avatar>
 
           <div class="header-title-block">
             <DetailSheetTitle class="payment-sheet-title">
@@ -670,9 +672,9 @@ watch(
           >
             <template #loading>
               <div class="loading-stack">
-                <div class="h-28 w-full animate-pulse rounded-md bg-muted" />
-                <div class="h-48 w-full animate-pulse rounded-md bg-muted" />
-                <div class="h-64 w-full animate-pulse rounded-md bg-muted" />
+                <Skeleton class="h-28 w-full" />
+                <Skeleton class="h-48 w-full" />
+                <Skeleton class="h-64 w-full" />
               </div>
             </template>
 
@@ -707,9 +709,9 @@ watch(
                 <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
                 <section class="payment-plan-mobile-hero mobile-detail-hero" aria-label="回款计划摘要">
                   <div class="mobile-detail-hero__head">
-                    <div class="mobile-detail-hero__avatar">
-                      {{ paymentPlan.stage_name.charAt(0) || '款' }}
-                    </div>
+                    <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                      <AvatarFallback>{{ paymentPlan.stage_name.charAt(0) || '款' }}</AvatarFallback>
+                    </Avatar>
                     <div class="mobile-detail-hero__heading">
                       <h2 class="mobile-detail-hero__title">
                         {{ paymentPlan.stage_name || '回款计划详情' }}
@@ -1020,20 +1022,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     align-items: flex-start;
     flex-wrap: wrap;
   }
-}
-
-.title-avatar {
-  width: $payment-title-avatar-size;
-  height: $payment-title-avatar-size;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .header-title-block {

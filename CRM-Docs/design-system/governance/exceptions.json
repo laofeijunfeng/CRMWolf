@@ -1,7 +1,7 @@
 {
   "$schema": "./exceptions.schema.json",
   "version": "1.0",
-  "lastVerified": "2026-11-20",
+  "lastVerified": "2026-12-03",
   "exceptions": [
     {
       "id": "FLT-001",
@@ -23,26 +23,6 @@
       ],
       "match": "components/ui/sheet['\\\"]",
       "reason": "侧边栏在移动端以 Sheet 抽屉呈现，属 shadcn sidebar 原件内部实现。",
-      "owner": "frontend-platform",
-      "reviewDate": "2027-02-19",
-      "status": "active"
-    },
-    {
-      "id": "GEO-001",
-      "category": "geometry-token",
-      "files": [
-        "CRM-Client/src/components/LeadConvertDialog.vue",
-        "CRM-Client/src/components/panels/ContractDetailContent.vue",
-        "CRM-Client/src/components/panels/CustomerDetailSheet.vue",
-        "CRM-Client/src/components/panels/DealJourneyDetailContent.vue",
-        "CRM-Client/src/components/panels/InvoiceDetailSheet.vue",
-        "CRM-Client/src/components/panels/LeadDetailSheet.vue",
-        "CRM-Client/src/components/panels/OpportunityDetailContent.vue",
-        "CRM-Client/src/components/panels/PaymentPlanDetailContent.vue",
-        "CRM-Client/src/components/panels/PaymentRecordDetailContent.vue"
-      ],
-      "match": "font-size:\\s*20px",
-      "reason": "详情/转化面板圆形头像内的首字母字形，随头像尺寸固定，不属于文字层级。",
       "owner": "frontend-platform",
       "reviewDate": "2027-02-19",
       "status": "active"
@@ -137,18 +117,6 @@
       "status": "active"
     },
     {
-      "id": "PFP-002",
-      "category": "page-form-primitive",
-      "files": [
-        "CRM-Client/src/views/ProcurementStagesSettings.vue"
-      ],
-      "match": "components/ui/label['\\\"]",
-      "reason": "Label 用于 Switch 行标签，不是文本输入字段。",
-      "owner": "frontend-platform",
-      "reviewDate": "2027-02-19",
-      "status": "active"
-    },
-    {
       "id": "PFP-003",
       "category": "page-form-primitive",
       "files": [
@@ -190,8 +158,8 @@
       "files": [
         "CRM-Client/src/views/settings/SettingsReminderRulesPage.vue"
       ],
-      "match": "components/ui/(?:input|label)['\\\"]",
-      "reason": "条件行的天数/不为空内联输入（aria-label）与 MultiSelect、Textarea 标签；文本字段已迁到 *Field。",
+      "match": "components/ui/input['\\\"]",
+      "reason": "条件行的天数/不为空内联输入（aria-label）；其余字段已迁到 *Field。",
       "owner": "frontend-platform",
       "reviewDate": "2027-02-19",
       "status": "active"

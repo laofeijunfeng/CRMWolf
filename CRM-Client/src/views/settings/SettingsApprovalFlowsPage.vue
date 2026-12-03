@@ -31,7 +31,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { AmountText, DataTable, DataViewStatePanel } from '@/components/crmwolf'
+import { AmountText, DataTable, DataViewStatePanel, StatusBadge } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -354,9 +354,11 @@ watch([hasAccess, teamId], (): void => {
         {{ row.nodes?.length || 0 }}
       </template>
       <template #cell-is_active="{ row }">
-        <Badge :variant="row.is_active ? 'default' : 'secondary'">
-          {{ row.is_active ? '启用' : '禁用' }}
-        </Badge>
+        <StatusBadge
+          type="generic"
+          :status="row.is_active ? 'active' : 'inactive'"
+          :label="row.is_active ? '启用' : '禁用'"
+        />
       </template>
     </DataTable>
   </SettingsContent>
@@ -413,9 +415,11 @@ watch([hasAccess, teamId], (): void => {
           <div class="space-y-1">
             <div class="text-sm text-muted-foreground">状态</div>
             <div class="font-medium">
-              <Badge :variant="currentFlow.is_active ? 'default' : 'secondary'">
-                {{ currentFlow.is_active ? '启用' : '禁用' }}
-              </Badge>
+              <StatusBadge
+                type="generic"
+                :status="currentFlow.is_active ? 'active' : 'inactive'"
+                :label="currentFlow.is_active ? '启用' : '禁用'"
+              />
             </div>
           </div>
         </div>

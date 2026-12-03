@@ -1,10 +1,11 @@
 <template>
   <nav class="mobile-bottom-nav" aria-label="移动端主导航">
     <div class="mobile-bottom-nav__dock">
-      <button
+      <Button
         v-for="item in navItems"
         :key="item.key"
         type="button"
+        variant="ghost"
         class="mobile-bottom-nav__item press-feedback"
         :class="{ 'is-active': item.active }"
         :aria-current="item.active ? 'page' : undefined"
@@ -22,7 +23,7 @@
           </span>
         </span>
         <span class="mobile-bottom-nav__label">{{ item.label }}</span>
-      </button>
+      </Button>
     </div>
   </nav>
 </template>
@@ -39,6 +40,7 @@ import {
   LayoutGrid,
   Sparkles,
 } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 import { useApprovalStore } from '@/stores/approval'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
@@ -189,6 +191,7 @@ onUnmounted(() => {
     min-height: var(--touch-target);
     min-width: 0;
     border: none;
+    padding: 0;
     border-radius: calc(var(--mobile-dock-radius) - $space-1);
     background: transparent;
     color: hsl(var(--muted-foreground));

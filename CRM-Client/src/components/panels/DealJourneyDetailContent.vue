@@ -13,11 +13,13 @@ import { formatLocalDate } from '@/utils/format'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation } from '@/utils/statusPresentation'
-import { AmountText, HoverInfo } from '@/components/crmwolf'
+import { AmountText } from '@/components/crmwolf'
 import { MobileDetailBar } from '@/components/ui/detail-sheet'
 import { Card, CardContent } from '@/components/ui/card'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Accordion,
   AccordionContent,
@@ -1039,20 +1041,20 @@ const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
     { key: 'approval_phase', label: '审批状态', icon: ShieldCheck, emphasis: true, empty: false },
     { key: 'unit_price', label: '标准单价', icon: Wallet, emphasis: true, numeric: true, empty: opportunity.value.unit_price == null },
     { key: 'expected_closing_date', label: '预计成交日期', value: formatDate(opportunity.value.expected_closing_date), icon: Calendar, numeric: true },
-    { key: 'owner', label: '负责人', value: opportunity.value.owner_info?.name || '待分配', icon: User },
+    { key: 'owner', label: '负责人', value: (opportunity.value.owner_info?.name ?? '') !== '' ? opportunity.value.owner_info?.name : '待分配', icon: User },
   ]
 })
 
 const dealJourneyMobileItems = computed<MobileAttributeItem[]>(() => {
   if (!opportunity.value) return []
-  const items: MobileAttributeItem[] = [
+  return [
     { key: 'customer', label: '客户名称', value: displayCustomerName.value, icon: Building2 },
     { key: 'product', label: '产品', value: formatOpportunityProductSummary(opportunity.value), icon: Box },
     {
       key: 'modules',
       label: '产品模块',
-      value: opportunity.value.product_modules?.length
-        ? opportunity.value.product_modules.map(module => module.name).join('、')
+      value: (opportunity.value.product_modules?.length ?? 0) > 0
+        ? (opportunity.value.product_modules ?? []).map(module => module.name).join('、')
         : null,
       icon: Layers,
       wide: true,
@@ -1060,7 +1062,7 @@ const dealJourneyMobileItems = computed<MobileAttributeItem[]>(() => {
     {
       key: 'user_count',
       label: '采购用户数',
-      value: opportunity.value.user_count ? `${opportunity.value.user_count} 人` : null,
+      value: (opportunity.value.user_count ?? 0) > 0 ? `${opportunity.value.user_count} 人` : null,
       icon: Users,
       numeric: true,
     },
@@ -1074,7 +1076,7 @@ const dealJourneyMobileItems = computed<MobileAttributeItem[]>(() => {
     {
       key: 'subscription_years',
       label: '订阅年限',
-      value: opportunity.value.subscription_years ? `${opportunity.value.subscription_years} 年` : null,
+      value: (opportunity.value.subscription_years ?? 0) > 0 ? `${opportunity.value.subscription_years} 年` : null,
       icon: CalendarClock,
       numeric: true,
     },
@@ -1085,17 +1087,16 @@ const dealJourneyMobileItems = computed<MobileAttributeItem[]>(() => {
       icon: CalendarCheck,
       numeric: true,
     },
+    ...(opportunity.value.status === 2
+      ? [{
+          key: 'loss_reason',
+          label: '输单原因',
+          value: opportunity.value.loss_reason,
+          icon: AlertCircle,
+          wide: true,
+        }]
+      : []),
   ]
-  if (opportunity.value.status === 2) {
-    items.push({
-      key: 'loss_reason',
-      label: '输单原因',
-      value: opportunity.value.loss_reason,
-      icon: AlertCircle,
-      wide: true,
-    })
-  }
-  return items
 })
 
 const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
@@ -1145,9 +1146,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </Breadcrumb>
 
       <div class="flex items-center gap-4">
-        <div v-if="journeyDetail" class="title-avatar">
-          {{ displayJourneyName.charAt(0) || '旅' }}
-        </div>
+        <Avatar v-if="journeyDetail" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+          <AvatarFallback>{{ displayJourneyName.charAt(0) || '旅' }}</AvatarFallback>
+        </Avatar>
         <div class="flex-1 min-w-0">
           <h2 class="text-lg font-semibold truncate text-foreground">
             {{ displayJourneyName }}
@@ -1195,9 +1196,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
           <section class="deal-journey-mobile-hero mobile-detail-hero" aria-label="业务旅程摘要">
             <div class="mobile-detail-hero__head">
-              <div class="mobile-detail-hero__avatar">
-                {{ displayJourneyName.charAt(0) || '旅' }}
-              </div>
+              <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                <AvatarFallback>{{ displayJourneyName.charAt(0) || '旅' }}</AvatarFallback>
+              </Avatar>
               <div class="mobile-detail-hero__heading">
                 <h2 class="mobile-detail-hero__title">
                   {{ displayJourneyName }}
@@ -1444,13 +1445,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </template>
             <template #itemActions="{ item }">
               <div class="opportunity-actions" data-testid="journey-opportunity-actions" @click.stop>
-                <HoverInfo
-                  v-if="canShowOpportunityEdit"
-                  side="top"
-                  align="center"
-                  content-class="opportunity-action-hover-card"
-                >
-                  <template #trigger>
+                <Tooltip v-if="canShowOpportunityEdit">
+                  <TooltipTrigger as-child>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -1460,9 +1456,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                     >
                       <Pencil class="w-4 h-4" />
                     </Button>
-                  </template>
-                  <span class="opportunity-action-hover-text">编辑</span>
-                </HoverInfo>
+                  </TooltipTrigger>
+                  <TooltipContent>编辑</TooltipContent>
+                </Tooltip>
               </div>
             </template>
           </ListCard>
@@ -1520,13 +1516,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </template>
               <template #itemActions="{ item }">
                 <div class="opportunity-actions" data-testid="journey-opportunity-actions" @click.stop>
-                  <HoverInfo
-                    v-if="canShowOpportunityEdit"
-                    side="top"
-                    align="center"
-                    content-class="opportunity-action-hover-card"
-                  >
-                    <template #trigger>
+                  <Tooltip v-if="canShowOpportunityEdit">
+                    <TooltipTrigger as-child>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -1536,16 +1527,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                       >
                         <Pencil class="w-4 h-4" />
                       </Button>
-                    </template>
-                    <span class="opportunity-action-hover-text">编辑</span>
-                  </HoverInfo>
-                  <HoverInfo
-                    v-if="canShowOpportunityWin"
-                    side="top"
-                    align="center"
-                    content-class="opportunity-action-hover-card"
-                  >
-                    <template #trigger>
+                    </TooltipTrigger>
+                    <TooltipContent>编辑</TooltipContent>
+                  </Tooltip>
+                  <Tooltip v-if="canShowOpportunityWin">
+                    <TooltipTrigger as-child>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -1555,16 +1541,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                       >
                         <Trophy class="w-4 h-4" />
                       </Button>
-                    </template>
-                    <span class="opportunity-action-hover-text">赢单</span>
-                  </HoverInfo>
-                  <HoverInfo
-                    v-if="canShowOpportunityLose && !lossUnavailableReason"
-                    side="top"
-                    align="center"
-                    content-class="opportunity-action-hover-card"
-                  >
-                    <template #trigger>
+                    </TooltipTrigger>
+                    <TooltipContent>赢单</TooltipContent>
+                  </Tooltip>
+                  <Tooltip v-if="canShowOpportunityLose && !lossUnavailableReason">
+                    <TooltipTrigger as-child>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -1574,28 +1555,31 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                       >
                         <XCircle class="w-4 h-4" />
                       </Button>
-                    </template>
-                    <span class="opportunity-action-hover-text">输单</span>
-                  </HoverInfo>
-                  <span
-                    v-else-if="canShowOpportunityLose"
-                    class="inline-flex items-center"
-                    :title="lossUnavailableReason"
-                    tabindex="0"
-                    role="group"
-                    :aria-label="`输单不可用：${lossUnavailableReason}`"
-                  >
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      class="opportunity-action-button opportunity-action-button--danger"
-                      disabled
-                      :aria-label="`输单（${lossUnavailableReason}）`"
-                    >
-                      <XCircle class="w-4 h-4" />
-                    </Button>
-                    <span class="sr-only">{{ lossUnavailableReason }}</span>
-                  </span>
+                    </TooltipTrigger>
+                    <TooltipContent>输单</TooltipContent>
+                  </Tooltip>
+                  <Tooltip v-else-if="canShowOpportunityLose">
+                    <TooltipTrigger as-child>
+                      <span
+                        class="inline-flex items-center"
+                        tabindex="0"
+                        role="group"
+                        :aria-label="`输单不可用：${lossUnavailableReason}`"
+                      >
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          class="opportunity-action-button opportunity-action-button--danger"
+                          disabled
+                          :aria-label="`输单（${lossUnavailableReason}）`"
+                        >
+                          <XCircle class="w-4 h-4" />
+                        </Button>
+                        <span class="sr-only">{{ lossUnavailableReason }}</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{{ lossUnavailableReason }}</TooltipContent>
+                  </Tooltip>
                 </div>
               </template>
             </ListCard>
@@ -1759,20 +1743,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   background: hsl(var(--card));
 }
 
-.title-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
 .detail-breadcrumb {
   margin-bottom: $space-3;
 }
@@ -1932,19 +1902,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   &:hover {
     color: hsl(var(--status-danger));
   }
-}
-
-:global(.opportunity-action-hover-card) {
-  width: auto;
-  padding: 6px 10px;
-}
-
-.opportunity-action-hover-text {
-  display: inline-flex;
-  white-space: nowrap;
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  color: hsl(var(--foreground));
 }
 
 @media (prefers-reduced-motion: reduce) {

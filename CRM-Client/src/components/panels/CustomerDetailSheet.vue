@@ -13,6 +13,8 @@ import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { ContextTabs } from '@/components/crmwolf'
@@ -1103,9 +1105,9 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
-                <div class="mobile-detail-hero__avatar">
-                  {{ customer.account_name?.charAt(0) || '客' }}
-                </div>
+                <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                  <AvatarFallback>{{ customer.account_name?.charAt(0) || '客' }}</AvatarFallback>
+                </Avatar>
                 <div class="mobile-detail-hero__heading">
                   <h2 class="mobile-detail-hero__title">
                     {{ customer.account_name || '客户详情' }}
@@ -1143,25 +1145,26 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </div>
             </section>
 
-            <div
+            <Tabs
               v-if="!isSourceMode"
-              class="customer-mobile-tabs mobile-detail-segmented"
-              role="tablist"
-              aria-label="客户详情分区"
+              :model-value="activePanel"
+              class="customer-mobile-tabs mobile-detail-segmented-tabs"
+              @update:model-value="setActivePanel"
             >
-              <button
-                v-for="tab in navTabs"
-                :key="tab.key"
-                type="button"
-                role="tab"
-                :aria-selected="activePanel === tab.key"
-                class="mobile-detail-segmented__item"
-                :class="{ 'is-active': activePanel === tab.key }"
-                @click="setActivePanel(tab.key)"
+              <TabsList
+                class="mobile-detail-segmented"
+                aria-label="客户详情分区"
               >
-                <span>{{ tab.label }}</span>
-              </button>
-            </div>
+                <TabsTrigger
+                  v-for="tab in navTabs"
+                  :key="tab.key"
+                  :value="tab.key"
+                  class="mobile-detail-segmented__item"
+                >
+                  <span>{{ tab.label }}</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
 
             <template v-if="activePanel === 'customer-info'">
               <MobileAttributeCard
@@ -1614,20 +1617,6 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 }
 
-.title-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
 .attributes-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1672,7 +1661,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 
   .customer-mobile-tabs {
-    display: flex;
+    display: block;
   }
 
   .customer-detail-sheet__body {

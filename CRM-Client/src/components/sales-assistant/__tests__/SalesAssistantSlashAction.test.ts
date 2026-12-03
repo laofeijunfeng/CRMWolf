@@ -55,7 +55,7 @@ const mountChat = async (overrides: Partial<ConversationView> = {}): Promise<Vue
     conversation: baseView({ version: 4 }),
     submission: null,
   })
-  wrapper = mount(SalesAssistantChat)
+  wrapper = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
   await flushPromises()
   return wrapper
 }

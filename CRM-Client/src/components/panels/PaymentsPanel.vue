@@ -12,7 +12,7 @@ import { CreditCard, Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import AmountText from '@/components/crmwolf/AmountText.vue'
-import { HoverInfo } from '@/components/crmwolf'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentPlanResponse } from '@/api/payment'
@@ -160,13 +160,8 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
 
     <template #itemActions="{ item }">
       <div v-if="hasActions(item)" class="payment-plan-actions" @click.stop>
-        <HoverInfo
-          v-if="shouldShowAction(canRecord, item)"
-          side="top"
-          align="center"
-          content-class="payment-plan-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canRecord, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -176,17 +171,12 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
             >
               <CreditCard class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="payment-plan-action-hover-text">登记回款</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">登记回款</TooltipContent>
+        </Tooltip>
 
-        <HoverInfo
-          v-if="shouldShowAction(canEdit, item)"
-          side="top"
-          align="center"
-          content-class="payment-plan-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canEdit, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -196,17 +186,12 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
             >
               <Pencil class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="payment-plan-action-hover-text">编辑</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">编辑</TooltipContent>
+        </Tooltip>
 
-        <HoverInfo
-          v-if="shouldShowAction(canDelete, item)"
-          side="top"
-          align="center"
-          content-class="payment-plan-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canDelete, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -216,9 +201,9 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
             >
               <Trash2 class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="payment-plan-action-hover-text">删除</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">删除</TooltipContent>
+        </Tooltip>
       </div>
     </template>
   </ListCard>
@@ -263,17 +248,5 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
   &:hover {
     color: hsl(var(--status-danger));
   }
-}
-
-:global(.payment-plan-action-hover-card) {
-  width: auto;
-  padding: 6px 10px;
-}
-
-.payment-plan-action-hover-text {
-  color: hsl(var(--foreground));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  white-space: nowrap;
 }
 </style>

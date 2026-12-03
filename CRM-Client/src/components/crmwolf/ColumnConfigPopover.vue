@@ -7,7 +7,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import TableToolbarButton from './TableToolbarButton.vue'
@@ -129,7 +128,6 @@ watch(() => props.scope, (scope) => {
   <Popover v-model:open="open">
     <PopoverAnchor v-if="iconOnly" as-child>
       <span class="inline-flex">
-        <TooltipProvider :delay-duration="250">
           <Tooltip>
             <TooltipTrigger as-child>
               <PopoverTrigger as-child>
@@ -146,7 +144,6 @@ watch(() => props.scope, (scope) => {
             </TooltipTrigger>
             <TooltipContent>{{ columnConfigTooltip }}</TooltipContent>
           </Tooltip>
-        </TooltipProvider>
       </span>
     </PopoverAnchor>
     <PopoverTrigger v-else as-child>

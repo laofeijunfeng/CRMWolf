@@ -12,14 +12,19 @@
         :key="followUp.id"
         class="follow-up-item"
       >
-        <HoverInfo side="top" align="center" content-class="follow-up-method-hover-card">
-          <template #trigger>
-            <div class="follow-up-method" aria-hidden="true">
-              <component :is="getMethodIcon(followUp)" class="method-icon" />
-            </div>
-          </template>
-          <div class="follow-up-hover-text">{{ followUp.method }}</div>
-        </HoverInfo>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span
+              class="follow-up-method"
+              tabindex="0"
+              role="img"
+              :aria-label="`跟进方式：${followUp.method}`"
+            >
+              <component :is="getMethodIcon(followUp)" class="method-icon" aria-hidden="true" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">{{ followUp.method }}</TooltipContent>
+        </Tooltip>
 
         <div class="follow-up-body">
           <div class="follow-up-content-row">
@@ -54,18 +59,21 @@
                   {{ followUp.source_content || getPrimaryContent(followUp) }}
                 </div>
               </HoverInfo>
-              <Button
-                v-if="hasContentOverflow(followUp.id)"
-                variant="ghost"
-                size="icon-sm"
-                class="content-expand-btn"
-                :aria-expanded="isContentExpanded(followUp.id)"
-                :aria-label="isContentExpanded(followUp.id) ? '收起活动内容' : '展开活动内容'"
-                :title="isContentExpanded(followUp.id) ? '收起' : '展开'"
-                @click.stop="toggleContentExpanded(followUp.id)"
-              >
-                <component :is="isContentExpanded(followUp.id) ? ChevronUp : ChevronDown" class="content-expand-icon" />
-              </Button>
+              <Tooltip v-if="hasContentOverflow(followUp.id)">
+                <TooltipTrigger as-child>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="content-expand-btn"
+                    :aria-expanded="isContentExpanded(followUp.id)"
+                    :aria-label="isContentExpanded(followUp.id) ? '收起活动内容' : '展开活动内容'"
+                    @click.stop="toggleContentExpanded(followUp.id)"
+                  >
+                    <component :is="isContentExpanded(followUp.id) ? ChevronUp : ChevronDown" class="content-expand-icon" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{{ isContentExpanded(followUp.id) ? '收起' : '展开' }}</TooltipContent>
+              </Tooltip>
             </div>
             <div
               v-if="shouldShowEffectiveness(followUp) || canProcess(followUp) || canDelete(followUp)"
@@ -122,30 +130,38 @@
                   </div>
                 </div>
               </HoverInfo>
-              <Button
-                v-if="canProcess(followUp)"
-                variant="ghost"
-                size="icon-sm"
-                class="process-btn"
-                :disabled="isRetrying(followUp.id)"
-                :aria-label="`重新整理 ${formatTime(followUp.created_time)} 的${recordLabel}`"
-                title="重新整理"
-                @click.stop="handleProcess(followUp)"
-              >
-                <Loader2 v-if="isRetrying(followUp.id)" class="process-icon effectiveness-icon-loading" />
-                <RefreshCw v-else class="process-icon" />
-              </Button>
-              <Button
-                v-if="canDelete(followUp)"
-                variant="ghost"
-                size="icon-sm"
-                class="delete-btn"
-                :aria-label="`删除 ${formatTime(followUp.created_time)} 的${recordLabel}`"
-                title="删除"
-                @click.stop="handleDelete(followUp)"
-              >
-                <Trash2 class="delete-icon" />
-              </Button>
+              <Tooltip v-if="canProcess(followUp)">
+                <TooltipTrigger as-child>
+                  <span class="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      class="process-btn"
+                      :disabled="isRetrying(followUp.id)"
+                      :aria-label="`重新整理 ${formatTime(followUp.created_time)} 的${recordLabel}`"
+                      @click.stop="handleProcess(followUp)"
+                    >
+                      <Loader2 v-if="isRetrying(followUp.id)" class="process-icon effectiveness-icon-loading" />
+                      <RefreshCw v-else class="process-icon" />
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>重新整理</TooltipContent>
+              </Tooltip>
+              <Tooltip v-if="canDelete(followUp)">
+                <TooltipTrigger as-child>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="delete-btn"
+                    :aria-label="`删除 ${formatTime(followUp.created_time)} 的${recordLabel}`"
+                    @click.stop="handleDelete(followUp)"
+                  >
+                    <Trash2 class="delete-icon" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>删除</TooltipContent>
+              </Tooltip>
             </div>
           </div>
 
@@ -225,6 +241,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Component, ComponentPublicInstance } from 'vue'
 import { CalendarClock, ChevronDown, ChevronUp, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw, ThumbsDown, ThumbsUp, Trash2, User, Users } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DataViewStatePanel, HoverInfo, type DataViewState } from '@/components/crmwolf'
 import { confirmDialog } from '@/utils/confirmDialog'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
@@ -752,12 +769,6 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   opacity: 1;
 }
 
-:global(.follow-up-method-hover-card) {
-  width: auto;
-  min-width: 56px;
-  padding: $space-1 $space-2;
-}
-
 :global(.follow-up-content-hover-card) {
   width: 320px;
   max-width: min(320px, calc(100vw - 32px));
@@ -961,11 +972,19 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   opacity: 1;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
+  .follow-up-content-cell.is-expandable .follow-up-content {
+    padding-right: calc(var(--touch-target) + 4px);
+  }
+
   .content-expand-btn,
   .delete-btn,
   .process-btn {
     opacity: 1;
+    width: var(--touch-target) !important;
+    height: var(--touch-target) !important;
+    min-width: var(--touch-target) !important;
+    min-height: var(--touch-target) !important;
   }
 }
 

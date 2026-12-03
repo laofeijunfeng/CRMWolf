@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, useSlots } from 'vue'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, StatusBadge } from '@/components/crmwolf'
-import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
@@ -259,13 +258,12 @@ function setDisplayMode(value: string): void {
       </div>
     </template>
     <template #cell-current_board_stage="{ row }">
-      <Badge
-        variant="status"
+      <StatusBadge
+        type="businessJourney"
+        :status="row.current_board_stage"
+        :label="getStageLabel(row.current_board_stage, row.current_board_stage_label)"
         data-testid="business-journey-stage-badge"
-        :data-tone="businessJourneyStageTone(row.current_board_stage)"
-      >
-        {{ getStageLabel(row.current_board_stage, row.current_board_stage_label) }}
-      </Badge>
+      />
     </template>
     <template #cell-progress="{ row }">
       <div

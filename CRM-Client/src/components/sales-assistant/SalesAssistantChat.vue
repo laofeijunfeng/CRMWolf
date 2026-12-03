@@ -12,7 +12,9 @@ import { useTeamStore } from '@/stores/team'
 import { useHeaderStore } from '@/stores/header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ZodError } from 'zod'
 import AgentUIMessage from '@/components/agent-ui/AgentUIMessage.vue'
 import AgentUIBanner from '@/components/agent-ui/AgentUIBanner.vue'
@@ -1805,6 +1807,13 @@ const closeSlashPopover = (): void => {
   slashActiveIndex.value = 0
 }
 
+const handleComposerPopoverOpenChange = (open: boolean): void => {
+  if (!open) {
+    closeMentionPopover()
+    closeSlashPopover()
+  }
+}
+
 const openSlashPopover = (): void => {
   if (inputDisabled.value) return
   closeMentionPopover()
@@ -3075,24 +3084,30 @@ void loadConversation()
             <div class="grid max-w-[72%] gap-space-2 rounded-lg bg-secondary px-space-3 py-space-2 text-body text-secondary-foreground [overflow-wrap:anywhere] max-[767px]:max-w-[88%]">
               <div v-if="entry.attachments && entry.attachments.length > 0" class="flex flex-wrap gap-space-2" data-assistant-user-attachments>
                 <template v-for="att in entry.attachments" :key="att.file_url">
-                  <img
-                    v-if="attachmentPreviewUrls[att.file_url]"
-                    :src="attachmentPreviewUrls[att.file_url]"
-                    :alt="att.file_name"
-                    :title="att.file_name"
-                    class="max-h-40 max-w-40 rounded-md border border-border bg-background object-cover"
-                    data-assistant-user-attachment-img
-                  />
-                  <span
-                    v-else
-                    class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-space-2 py-space-1 text-caption text-muted-foreground"
-                    :title="attachmentStatusText(att) === '' ? att.file_name : `${att.file_name} · ${attachmentStatusText(att)}`"
-                    :data-assistant-user-attachment-expired="att.expired ? '' : undefined"
-                    data-assistant-user-attachment-fallback
-                  >
-                    <span class="max-w-40 truncate">{{ att.file_name }}</span>
-                    <span v-if="attachmentStatusText(att) !== ''" class="shrink-0">· {{ attachmentStatusText(att) }}</span>
-                  </span>
+                  <Tooltip v-if="attachmentPreviewUrls[att.file_url]">
+                    <TooltipTrigger as-child>
+                      <img
+                        :src="attachmentPreviewUrls[att.file_url]"
+                        :alt="att.file_name"
+                        class="max-h-40 max-w-40 rounded-md border border-border bg-background object-cover"
+                        data-assistant-user-attachment-img
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent>{{ att.file_name }}</TooltipContent>
+                  </Tooltip>
+                  <Tooltip v-else>
+                    <TooltipTrigger as-child>
+                      <span
+                        class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-space-2 py-space-1 text-caption text-muted-foreground"
+                        :data-assistant-user-attachment-expired="att.expired ? '' : undefined"
+                        data-assistant-user-attachment-fallback
+                      >
+                        <span class="max-w-40 truncate">{{ att.file_name }}</span>
+                        <span v-if="attachmentStatusText(att) !== ''" class="shrink-0">· {{ attachmentStatusText(att) }}</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{{ attachmentStatusText(att) === '' ? att.file_name : `${att.file_name} · ${attachmentStatusText(att)}` }}</TooltipContent>
+                  </Tooltip>
                 </template>
               </div>
               <div v-if="entry.text" class="whitespace-pre-wrap">{{ entry.text }}</div>
@@ -3434,22 +3449,30 @@ void loadConversation()
       class="assistant-mobile-pill"
       :data-assistant-mobile-pill="hasComposerDraft ? 'draft' : 'idle'"
     >
-      <button
-        type="button"
-        class="assistant-mobile-pill__upload"
-        title="上传微信截图/图片"
-        aria-label="上传微信截图/图片"
-        :disabled="inputDisabled || pendingAttachments.length >= MAX_ATTACHMENTS"
-        data-assistant-mobile-image-upload
-        @click="openFilePicker"
-      >
-        <ImagePlus class="size-icon-sm" aria-hidden="true" />
-        <span
-          v-if="pendingAttachments.length > 0"
-          class="assistant-mobile-pill__badge"
-          data-assistant-mobile-attachment-badge
-        >{{ pendingAttachments.length }}</span>
-      </button>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <span class="inline-flex">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="assistant-mobile-pill__upload"
+              aria-label="上传微信截图/图片"
+              :disabled="inputDisabled || pendingAttachments.length >= MAX_ATTACHMENTS"
+              data-assistant-mobile-image-upload
+              @click="openFilePicker"
+            >
+              <ImagePlus class="size-icon-sm" aria-hidden="true" />
+              <span
+                v-if="pendingAttachments.length > 0"
+                class="assistant-mobile-pill__badge"
+                data-assistant-mobile-attachment-badge
+              >{{ pendingAttachments.length }}</span>
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>上传微信截图/图片</TooltipContent>
+      </Tooltip>
       <button
         type="button"
         class="assistant-mobile-pill__trigger"
@@ -3464,8 +3487,9 @@ void loadConversation()
         </template>
         <span v-else class="truncate">{{ mobileCollapsedPlaceholder }}</span>
       </button>
-      <button
+      <Button
         type="button"
+        size="icon"
         class="assistant-mobile-pill__send"
         :class="{ 'is-ready': !sendDisabled }"
         aria-label="发送"
@@ -3474,17 +3498,18 @@ void loadConversation()
         @click="submitText"
       >
         <ArrowUp class="size-icon-sm" aria-hidden="true" />
-      </button>
+      </Button>
     </div>
-    <div
-      v-else
-      class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
-      :class="{
-        'assistant-composer--mobile-sheet': isMobileComposerExpanded,
-        'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
-      }"
-      :style="isMobileComposerExpanded ? { '--mobile-keyboard-inset': `${mobileKeyboardInset}px` } : undefined"
-    >
+    <Popover v-else :open="mentionOpen || slashOpen" @update:open="handleComposerPopoverOpenChange">
+      <PopoverAnchor as-child>
+        <div
+          class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
+          :class="{
+            'assistant-composer--mobile-sheet': isMobileComposerExpanded,
+            'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
+          }"
+          :style="isMobileComposerExpanded ? { '--mobile-keyboard-inset': `${mobileKeyboardInset}px` } : undefined"
+        >
       <div
         v-if="isMobileComposerExpanded"
         class="assistant-composer__sheet-header mb-space-1 flex items-center justify-between gap-space-2"
@@ -3496,75 +3521,22 @@ void loadConversation()
             已选 {{ pendingAttachments.length }}/{{ MAX_ATTACHMENTS }} 张图片
           </span>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-          title="收起输入框"
-          aria-label="收起输入框"
-          data-assistant-mobile-collapse
-          @click="collapseMobileComposer"
-        >
-          <ChevronDown class="size-icon-sm" aria-hidden="true" />
-        </Button>
-      </div>
-      <div
-        v-if="mentionOpen"
-        class="absolute bottom-full left-0 right-0 z-20 mb-space-2 rounded-lg border border-border bg-card p-space-2 shadow-2"
-        role="listbox"
-        aria-label="选择关联客户"
-        data-assistant-mention-popover
-      >
-        <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
-          选择关联客户 · 输入关键词筛选（↑↓ 选择，Enter 确认）
-        </div>
-        <div v-if="mentionLoading" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索客户…</div>
-        <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的客户</div>
-        <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
-          <li v-for="(customer, idx) in mentionResults" :key="customer.public_id">
-            <button
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
               type="button"
-              role="option"
-              :aria-selected="idx === mentionActiveIndex"
-              class="flex w-full items-center justify-between rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
-              :class="idx === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
-              @mousedown.prevent="selectMentionCustomer(customer)"
-              @mouseenter="mentionActiveIndex = idx"
+              variant="ghost"
+              size="icon"
+              class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+              aria-label="收起输入框"
+              data-assistant-mobile-collapse
+              @click="collapseMobileComposer"
             >
-              <span class="truncate">{{ customer.account_name }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-      <div
-        v-if="slashOpen"
-        class="absolute bottom-full left-0 right-0 z-20 mb-space-2 rounded-lg border border-border bg-card p-space-2 shadow-2"
-        role="listbox"
-        aria-label="选择快捷操作"
-        data-assistant-slash-popover
-      >
-        <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
-          选择快捷操作 · 输入关键词筛选（↑↓ 选择，Enter 确认）
-        </div>
-        <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的操作</div>
-        <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
-          <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
-            <button
-              type="button"
-              role="option"
-              :aria-selected="idx === slashActiveIndex"
-              :data-assistant-slash-option="action.kind"
-              class="flex w-full items-center justify-between gap-space-2 rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
-              :class="idx === slashActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
-              @mousedown.prevent="selectSlashAction(action)"
-              @mouseenter="slashActiveIndex = idx"
-            >
-              <span class="shrink-0 font-medium">/ {{ action.label }}</span>
-              <span class="truncate text-caption text-muted-foreground">{{ action.description }}</span>
-            </button>
-          </li>
-        </ul>
+              <ChevronDown class="size-icon-sm" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>收起输入框</TooltipContent>
+        </Tooltip>
       </div>
       <p v-if="reconciliationRequired" class="mb-space-2 flex items-center gap-space-2 text-caption text-muted-foreground" data-assistant-reconcile-lock>
         <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
@@ -3619,7 +3591,12 @@ void loadConversation()
           class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-secondary px-space-2 py-space-1 text-caption text-secondary-foreground"
           data-assistant-slash-chip
         >
-          <span class="max-w-[160px] truncate" :title="selectedAction.label">/ {{ selectedAction.label }}</span>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="max-w-[160px] truncate">/ {{ selectedAction.label }}</span>
+            </TooltipTrigger>
+            <TooltipContent>{{ selectedAction.label }}</TooltipContent>
+          </Tooltip>
           <button
             type="button"
             class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
@@ -3634,7 +3611,12 @@ void loadConversation()
           class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-secondary px-space-2 py-space-1 text-caption text-secondary-foreground"
           data-assistant-mention-chip
         >
-          <span class="max-w-[160px] truncate" :title="mentionedCustomer.account_name">@ {{ mentionedCustomer.account_name }}</span>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="max-w-[160px] truncate">@ {{ mentionedCustomer.account_name }}</span>
+            </TooltipTrigger>
+            <TooltipContent>{{ mentionedCustomer.account_name }}</TooltipContent>
+          </Tooltip>
           <button
             type="button"
             class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
@@ -3651,7 +3633,12 @@ void loadConversation()
           data-assistant-attachment-chip
         >
           <span class="shrink-0 rounded-sm bg-secondary px-1 text-caption font-semibold text-secondary-foreground">IMG</span>
-          <span class="max-w-[160px] truncate" :title="att.file_name">{{ att.file_name }}</span>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="max-w-[160px] truncate">{{ att.file_name }}</span>
+            </TooltipTrigger>
+            <TooltipContent>{{ att.file_name }}</TooltipContent>
+          </Tooltip>
           <span class="shrink-0 text-muted-foreground">{{ formatFileSize(att.size_bytes) }}</span>
           <button
             type="button"
@@ -3670,52 +3657,70 @@ void loadConversation()
         :rows="2"
         :disabled="inputDisabled"
         :placeholder="inputPlaceholder"
-        class="resize-none border-0 p-0 max-[767px]:min-h-[72px] max-[767px]:p-0 max-[767px]:text-[16px] max-[767px]:leading-6"
+        class="resize-none border-0 p-0 max-[767px]:min-h-18 max-[767px]:p-0 max-[767px]:text-base max-[767px]:leading-6"
         :class="'shadow-none focus-visible:ring-0'"
         @keydown="onComposerKeydown"
         @paste="onComposerPaste"
       />
       <div class="assistant-composer__actions mt-space-2 flex flex-wrap items-center justify-between gap-space-2">
         <div class="assistant-composer__tools flex flex-wrap items-center gap-space-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-            title="@ 指定客户"
-            aria-label="@ 指定客户"
-            :disabled="inputDisabled"
-            data-assistant-mention-trigger
-            @click="openMentionPopover"
-          >
-            <AtSign class="size-icon-sm" aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-            title="/ 指定操作"
-            aria-label="/ 指定操作"
-            :disabled="inputDisabled"
-            data-assistant-slash-trigger
-            @click="openSlashPopover"
-          >
-            <Slash class="size-icon-sm" aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-            title="上传微信截图/图片"
-            aria-label="上传微信截图/图片"
-            :disabled="inputDisabled || pendingAttachments.length >= MAX_ATTACHMENTS"
-            data-assistant-image-upload
-            @click="openFilePicker"
-          >
-            <ImagePlus class="size-icon-sm" aria-hidden="true" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="inline-flex">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+                  aria-label="@ 指定客户"
+                  :disabled="inputDisabled"
+                  data-assistant-mention-trigger
+                  @click="openMentionPopover"
+                >
+                  <AtSign class="size-icon-sm" aria-hidden="true" />
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>@ 指定客户</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="inline-flex">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+                  aria-label="/ 指定操作"
+                  :disabled="inputDisabled"
+                  data-assistant-slash-trigger
+                  @click="openSlashPopover"
+                >
+                  <Slash class="size-icon-sm" aria-hidden="true" />
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>/ 指定操作</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="inline-flex">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+                  aria-label="上传微信截图/图片"
+                  :disabled="inputDisabled || pendingAttachments.length >= MAX_ATTACHMENTS"
+                  data-assistant-image-upload
+                  @click="openFilePicker"
+                >
+                  <ImagePlus class="size-icon-sm" aria-hidden="true" />
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>上传微信截图/图片</TooltipContent>
+          </Tooltip>
           <Badge v-if="activityBadge" variant="secondary" class="hidden sm:inline-flex">{{ activityBadge }}</Badge>
           <span class="hidden text-caption text-muted-foreground sm:inline">Enter 发送 · Shift+Enter 换行</span>
         </div>
@@ -3733,7 +3738,73 @@ void loadConversation()
           </Button>
         </div>
       </div>
-    </div>
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        side="top"
+        align="start"
+        :side-offset="8"
+        class="w-[var(--reka-popper-anchor-width)] p-space-2"
+        @open-auto-focus.prevent
+        @close-auto-focus.prevent
+      >
+        <div
+          v-if="mentionOpen"
+          role="listbox"
+          aria-label="选择关联客户"
+          data-assistant-mention-popover
+        >
+          <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
+            选择关联客户 · 输入关键词筛选（↑↓ 选择，Enter 确认）
+          </div>
+          <div v-if="mentionLoading" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索客户…</div>
+          <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的客户</div>
+          <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
+            <li v-for="(customer, idx) in mentionResults" :key="customer.public_id">
+              <button
+                type="button"
+                role="option"
+                :aria-selected="idx === mentionActiveIndex"
+                class="flex w-full items-center justify-between rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
+                :class="idx === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+                @mousedown.prevent="selectMentionCustomer(customer)"
+                @mouseenter="mentionActiveIndex = idx"
+              >
+                <span class="truncate">{{ customer.account_name }}</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+        <div
+          v-else-if="slashOpen"
+          role="listbox"
+          aria-label="选择快捷操作"
+          data-assistant-slash-popover
+        >
+          <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
+            选择快捷操作 · 输入关键词筛选（↑↓ 选择，Enter 确认）
+          </div>
+          <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的操作</div>
+          <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
+            <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
+              <button
+                type="button"
+                role="option"
+                :aria-selected="idx === slashActiveIndex"
+                :data-assistant-slash-option="action.kind"
+                class="flex w-full items-center justify-between gap-space-2 rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
+                :class="idx === slashActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+                @mousedown.prevent="selectSlashAction(action)"
+                @mouseenter="slashActiveIndex = idx"
+              >
+                <span class="shrink-0 font-medium">/ {{ action.label }}</span>
+                <span class="truncate text-caption text-muted-foreground">{{ action.description }}</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </PopoverContent>
+    </Popover>
   </div>
 </template>
 
@@ -3818,7 +3889,7 @@ void loadConversation()
     position: fixed;
     inset: 0;
     z-index: 96;
-    background: rgb(15 23 42 / 0.24);
+    background: hsl(var(--foreground) / 0.24);
   }
 
   .assistant-mobile-pill {
@@ -3920,7 +3991,7 @@ void loadConversation()
     border-radius: 999px;
     background: hsl(var(--brand));
     color: hsl(var(--brand-foreground));
-    font-size: 11px;
+    font-size: var(--font-size-caption);
     font-weight: 600;
     line-height: 1;
   }
@@ -4002,7 +4073,7 @@ void loadConversation()
     border-top: 1.5px solid hsl(var(--ring-input));
     border-radius: 22px 22px 0 0;
     background: hsl(var(--card));
-    box-shadow: 0 -8px 28px rgb(15 23 42 / 0.12);
+    box-shadow: var(--shadow-2);
     transition: bottom var(--duration-base) var(--ease-standard);
   }
 

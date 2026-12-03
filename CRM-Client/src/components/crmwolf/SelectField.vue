@@ -131,7 +131,6 @@ function handleUpdate(value: unknown): void {
           :value="String(option.value)"
           :disabled="option.disabled === true"
           :allow-disabled-hover="Boolean(option.disabledReason)"
-          :title="option.disabledReason"
         >
           <Tooltip v-if="option.disabledReason">
             <TooltipTrigger as-child>

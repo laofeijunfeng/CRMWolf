@@ -8,11 +8,10 @@ import type { GenericObject } from 'vee-validate'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { Plus } from 'lucide-vue-next'
-import { InputField, TextareaField } from '@/components/crmwolf'
+import { InputField, StatusBadge, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 
-import { Badge } from '@/components/ui/badge'
 import {
   Dialog,
   DialogContent,
@@ -427,9 +426,11 @@ watch([hasAccess, teamId], (): void => {
         <div class="mt-1 text-xs text-muted-foreground">{{ row.description || '暂无描述' }}</div>
       </template>
       <template #cell-status="{ row }">
-        <Badge :variant="row.is_active ? 'default' : 'secondary'">
-          {{ row.is_active ? '启用' : '停用' }}
-        </Badge>
+        <StatusBadge
+          type="generic"
+          :status="row.is_active ? 'active' : 'inactive'"
+          :label="row.is_active ? '启用' : '停用'"
+        />
       </template>
       <template #cell-modules="{ row }">
         <div class="text-sm">

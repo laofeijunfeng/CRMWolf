@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 import { renderActivityMarkdown } from '@/utils/activityMarkdown'
 
 interface Props {
@@ -81,17 +82,19 @@ watch(
         aria-hidden="true"
       />
     </div>
-    <button
+    <Button
       v-if="collapsible && isOverflowing"
       type="button"
-      class="mt-1.5 inline-flex items-center gap-1 text-caption font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      variant="link"
+      size="sm"
+      class="mt-1.5 h-auto px-0 gap-1 text-caption font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       data-activity-markdown-toggle
       @click="toggleExpanded"
     >
       <span>{{ expanded ? '收起' : '展开全文' }}</span>
       <ChevronUp v-if="expanded" class="h-3.5 w-3.5" />
       <ChevronDown v-else class="h-3.5 w-3.5" />
-    </button>
+    </Button>
   </div>
 </template>
 

@@ -25,11 +25,15 @@ describe('ApprovalStatusBadge', () => {
   })
 
   it('uses the shared status base and traces unknown backend values', () => {
-    const wrapper = mountBadge({ status: 'ARCHIVED' })
-    expect(wrapper.text()).toContain('未知状态')
-    expect(wrapper.attributes('data-tone')).toBe('neutral')
-    expect(wrapper.attributes('data-status-domain')).toBe('approval')
-    expect(wrapper.attributes('data-status-value')).toBe('ARCHIVED')
-    expect(wrapper.attributes('title')).toBe('approval: ARCHIVED')
+    const wrapper = mount(ApprovalStatusBadge, {
+      props: { status: 'ARCHIVED' },
+      global: { stubs: { TooltipContent: { template: '<span role="tooltip"><slot /></span>' } } },
+    })
+    const el = wrapper.get('[role="status"]')
+    expect(el.text()).toContain('未知状态')
+    expect(el.attributes('data-tone')).toBe('neutral')
+    expect(el.attributes('data-status-domain')).toBe('approval')
+    expect(el.attributes('data-status-value')).toBe('ARCHIVED')
+    expect(wrapper.get('[role="tooltip"]').text()).toBe('approval: ARCHIVED')
   })
 })

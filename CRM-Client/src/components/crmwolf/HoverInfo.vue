@@ -6,6 +6,12 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from '@/components/ui/hover-card'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { useMediaQuery } from '@vueuse/core'
 import { cn, omitUndefined } from '@/lib/utils'
 
 type Side = 'top' | 'right' | 'bottom' | 'left'
@@ -32,22 +38,27 @@ const props = withDefaults(defineProps<{
 })
 
 const instance = getCurrentInstance()
+const isTouchOrMobile = useMediaQuery('(max-width: 767px), (hover: none), (pointer: coarse)')
 
-const hoverCardProps = computed(() => {
+const controlledOpen = computed(() => {
   const assignedProps = instance?.vnode.props ?? {}
   // Vue boolean-casts an omitted `open?: boolean` to false. Reka treats any
   // defined `open` as controlled, so callers without v-model would stay closed.
-  const open = Object.prototype.hasOwnProperty.call(assignedProps, 'open')
+  return Object.prototype.hasOwnProperty.call(assignedProps, 'open')
     ? props.open
     : undefined
-
-  return omitUndefined({
-    open,
-    openDelay: props.openDelay,
-    closeDelay: props.closeDelay,
-    enableTouch: props.enableTouch,
-  })
 })
+
+const popoverProps = computed(() => omitUndefined({
+  open: controlledOpen.value,
+}))
+
+const hoverCardProps = computed(() => omitUndefined({
+  open: controlledOpen.value,
+  openDelay: props.openDelay,
+  closeDelay: props.closeDelay,
+  enableTouch: props.enableTouch,
+}))
 
 const isPanel = computed(() => cn(props.contentClass).split(/\s+/).includes('is-panel'))
 
@@ -61,7 +72,19 @@ const hoverContentClass = computed(() => cn(
 </script>
 
 <template>
-  <HoverCard v-bind="hoverCardProps" @update:open="emit('update:open', $event)">
+  <Popover v-if="isTouchOrMobile" v-bind="popoverProps" @update:open="emit('update:open', $event)">
+    <PopoverTrigger as-child>
+      <slot name="trigger" />
+    </PopoverTrigger>
+    <PopoverContent
+      :side="props.side"
+      :align="props.align"
+      :class="hoverContentClass"
+    >
+      <slot />
+    </PopoverContent>
+  </Popover>
+  <HoverCard v-else v-bind="hoverCardProps" @update:open="emit('update:open', $event)">
     <HoverCardTrigger as-child>
       <slot name="trigger" />
     </HoverCardTrigger>

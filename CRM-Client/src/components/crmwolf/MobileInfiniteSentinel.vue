@@ -17,14 +17,16 @@
     </template>
 
     <template v-else-if="hasMore && !disabled">
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         class="mobile-infinite-fallback"
         data-testid="mobile-infinite-load-more"
         @click="triggerIfEligible"
       >
         加载更多
-      </button>
+      </Button>
     </template>
 
     <template v-else-if="!hasMore && total > 0">
@@ -38,6 +40,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 
 const props = withDefaults(
   defineProps<{

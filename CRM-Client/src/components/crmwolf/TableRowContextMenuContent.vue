@@ -40,7 +40,6 @@ function executeAction(action: ActionConfig): void {
       :key="`${group.key}-${getTableRowActionKey(action, actionIndex)}`"
       :disabled="action.disabled === true"
       :class="['table-row-context-menu-item', { 'is-destructive': isDestructiveTableRowAction(action) }]"
-      :title="getTableRowActionLabel(action)"
       :aria-label="getTableRowActionLabel(action)"
       @select="executeAction(action)"
     >

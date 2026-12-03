@@ -1,20 +1,33 @@
 <template>
   <div class="mobile-more-page">
     <!-- 用户与团队摘要卡片 -->
-    <section class="more-profile-card" @click="go('/settings/account')">
-      <div class="more-profile-avatar" aria-hidden="true">
-        {{ userInitial }}
-      </div>
-      <div class="more-profile-info">
-        <div class="more-profile-name">{{ displayName }}</div>
-        <div class="more-profile-meta">
+    <Button
+      type="button"
+      variant="ghost"
+      class="more-profile-card press-feedback"
+      aria-label="个人账户设置"
+      @click="go('/settings/account')"
+    >
+      <Avatar class="more-profile-avatar" shape="square">
+        <AvatarImage
+          v-if="avatarUrl !== ''"
+          :src="avatarUrl"
+          :alt="`${displayName}的头像`"
+        />
+        <AvatarFallback class="more-profile-avatar-fallback">
+          {{ userInitial }}
+        </AvatarFallback>
+      </Avatar>
+      <span class="more-profile-info">
+        <span class="more-profile-name">{{ displayName }}</span>
+        <span class="more-profile-meta">
           <span>{{ currentTeamName }}</span>
           <span v-if="userInfo?.email" class="more-profile-sep">·</span>
           <span v-if="userInfo?.email" class="truncate">{{ userInfo.email }}</span>
-        </div>
-      </div>
+        </span>
+      </span>
       <ChevronRight class="more-chevron" aria-hidden="true" />
-    </section>
+    </Button>
 
     <!-- 分组功能入口 -->
     <section
@@ -24,10 +37,11 @@
     >
       <h2 class="more-group-title">{{ group.title }}</h2>
       <div class="more-group-card">
-        <button
+        <Button
           v-for="item in group.items"
           :key="item.to"
           type="button"
+          variant="ghost"
           class="more-row press-feedback"
           @click="go(item.to)"
         >
@@ -43,15 +57,16 @@
             桌面端
           </span>
           <ChevronRight class="more-chevron" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
     </section>
 
     <!-- 退出登录 -->
     <section class="more-group">
       <div class="more-group-card">
-        <button
+        <Button
           type="button"
+          variant="ghost"
           class="more-row more-row--danger press-feedback"
           @click="handleLogout"
         >
@@ -61,7 +76,7 @@
           <span class="more-row-body">
             <span class="more-row-label">退出登录</span>
           </span>
-        </button>
+        </Button>
       </div>
     </section>
   </div>
@@ -87,6 +102,8 @@ import {
   UserCog,
   Wallet,
 } from 'lucide-vue-next'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
@@ -119,7 +136,11 @@ const { userInfo } = storeToRefs(userStore)
 const { currentTeam } = storeToRefs(teamStore)
 
 const displayName = computed<string>(() => {
-  return userInfo.value?.name || userInfo.value?.email || '当前用户'
+  const name = userInfo.value?.name
+  if (name !== undefined && name !== null && name !== '') return name
+  const email = userInfo.value?.email
+  if (email !== undefined && email !== null && email !== '') return email
+  return '当前用户'
 })
 
 const userInitial = computed<string>(() => {
@@ -127,8 +148,13 @@ const userInitial = computed<string>(() => {
   return name ? name.slice(0, 1).toUpperCase() : 'U'
 })
 
+const avatarUrl = computed<string>(() => {
+  return userInfo.value?.avatar_url ?? ''
+})
+
 const currentTeamName = computed<string>(() => {
-  return currentTeam.value?.name || '个人空间'
+  const teamName = currentTeam.value?.name
+  return teamName !== undefined && teamName !== null && teamName !== '' ? teamName : '个人空间'
 })
 
 const canViewSalesDashboard = computed<boolean>(() => {
@@ -286,11 +312,16 @@ onMounted(() => {
 .more-profile-card {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: $space-3;
+  width: 100%;
+  height: auto;
   padding: $space-4;
   border-radius: var(--mobile-hero-radius, var(--radius-lg));
   background: var(--mobile-hero-gradient, hsl(var(--card)));
   box-shadow: var(--mobile-card-shadow, var(--shadow-1));
+  text-align: left;
+  white-space: normal;
   cursor: pointer;
 }
 
@@ -298,9 +329,6 @@ onMounted(() => {
   width: var(--touch-target);
   height: var(--touch-target);
   border-radius: var(--radius-lg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
   font-size: var(--font-size-title);
   font-weight: 600;
@@ -308,12 +336,22 @@ onMounted(() => {
   background: color-mix(in srgb, hsl(var(--brand)) 12%, hsl(var(--card)));
 }
 
+.more-profile-avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
 .more-profile-info {
+  display: block;
   flex: 1;
   min-width: 0;
 }
 
 .more-profile-name {
+  display: block;
   font-size: var(--font-size-subtitle);
   font-weight: 600;
   color: hsl(var(--foreground));
@@ -361,16 +399,19 @@ onMounted(() => {
 .more-row {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: $space-3;
   width: 100%;
+  height: auto;
   min-height: 54px;
   padding: $space-3 $space-4;
   border: none;
+  border-radius: 0;
   background: transparent;
   text-align: left;
+  white-space: normal;
   cursor: pointer;
   position: relative;
-
   & + &::before {
     content: '';
     position: absolute;

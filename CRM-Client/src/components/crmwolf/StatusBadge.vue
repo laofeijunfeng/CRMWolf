@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   getStatusPresentation,
   type StatusDomain,
@@ -29,6 +30,8 @@ export type IndustryType = string
 export type CompanyScaleType = '1-50人' | '51-200人' | '201-500人' | '501-1000人' | '1000人以上'
 
 export type StatusType = StatusDomain
+defineOptions({ inheritAttrs: false })
+
 
 const props = defineProps<{
   status: string
@@ -55,13 +58,32 @@ const statusTitle = computed(() => {
 </script>
 
 <template>
+  <Tooltip v-if="statusTitle">
+    <TooltipTrigger as-child>
+      <Badge
+        v-bind="$attrs"
+        variant="status"
+        :class="statusClasses"
+        :data-tone="statusTone"
+        :data-status-domain="domain"
+        :data-status-value="status"
+        role="status"
+        :aria-label="statusLabel"
+      >
+        <span class="status-badge-dot" aria-hidden="true"></span>
+        {{ statusLabel }}
+      </Badge>
+    </TooltipTrigger>
+    <TooltipContent>{{ statusTitle }}</TooltipContent>
+  </Tooltip>
   <Badge
+    v-else
+    v-bind="$attrs"
     variant="status"
     :class="statusClasses"
     :data-tone="statusTone"
     :data-status-domain="domain"
     :data-status-value="status"
-    :title="statusTitle"
     role="status"
     :aria-label="statusLabel"
   >

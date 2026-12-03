@@ -24,6 +24,7 @@ import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import { DetailSheetContent, DetailSheet, DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
 import { Card, CardHeader, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -312,9 +313,9 @@ watch(
       <!-- Header -->
       <DetailSheetHeader class="lead-detail-sheet__header p-6 pb-4 border-b border-border">
         <div class="flex items-center gap-4">
-          <div v-if="leadData" class="title-avatar">
-            {{ leadData.lead_name?.charAt(0) || '线' }}
-          </div>
+          <Avatar v-if="leadData" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ leadData.lead_name?.charAt(0) || '线' }}</AvatarFallback>
+          </Avatar>
           <div class="flex-1 min-w-0">
             <DetailSheetTitle class="text-lg font-semibold truncate">
               {{ leadData?.lead_name || '线索详情' }}
@@ -348,9 +349,9 @@ watch(
             <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
             <section class="lead-mobile-hero mobile-detail-hero" aria-label="线索摘要">
               <div class="mobile-detail-hero__head">
-                <div class="mobile-detail-hero__avatar">
-                  {{ leadData.lead_name?.charAt(0) || '线' }}
-                </div>
+                <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                  <AvatarFallback>{{ leadData.lead_name?.charAt(0) || '线' }}</AvatarFallback>
+                </Avatar>
                 <div class="mobile-detail-hero__heading">
                   <h2 class="mobile-detail-hero__title">
                     {{ leadData.lead_name || '线索详情' }}
@@ -566,20 +567,6 @@ watch(
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
-
-.title-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
 
 .attributes-grid {
   display: grid;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { BarChart3, Kanban, List } from 'lucide-vue-next'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 export type ListDisplayModeOption = 'table' | 'board' | 'chart'
 
@@ -26,7 +26,6 @@ const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List
 </script>
 
 <template>
-  <TooltipProvider :delay-duration="250">
     <Tabs
       :model-value="modelValue"
       class="w-auto shrink-0"
@@ -50,5 +49,4 @@ const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List
         </Tooltip>
       </TabsList>
     </Tabs>
-  </TooltipProvider>
 </template>

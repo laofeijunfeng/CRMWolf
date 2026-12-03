@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({
   getTurn: vi.fn(),
 }))
 
-const submitInputStream = vi.hoisted(() => vi.fn())
+const submitInputStream = vi.hoisted(() => vi.fn<typeof AssistantApi.submitInputStream>())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...await importOriginal<typeof AssistantApi>(),
@@ -290,8 +290,9 @@ describe('SalesAssistantChat follow_up_disposition in-place anchoring', () => {
     expect(wrapper.findAll('.agent-ui-message')).toHaveLength(1)
     const initialCardEl = wrapper.get('.agent-ui-message').element
 
-    const checkbox = wrapper.get('input[type="checkbox"][value="item_1"]')
-    await checkbox.trigger('change')
+    const checkbox = wrapper.findAll('[role="checkbox"]')[0]
+    if (!checkbox) throw new Error('checkbox not found')
+    await checkbox.trigger('click')
     const submitBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '提交')
     if (!submitBtn) throw new Error('submit button not found')
     await submitBtn.trigger('click')
@@ -299,7 +300,7 @@ describe('SalesAssistantChat follow_up_disposition in-place anchoring', () => {
 
     expect(wrapper.findAll('.agent-ui-message')).toHaveLength(1)
     expect(wrapper.get('.agent-ui-message').element).toBe(initialCardEl)
-    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.find('[role="checkbox"]').exists()).toBe(false)
 
     const userBubbles = wrapper.findAll('div.flex.justify-end')
     const replyBubble = userBubbles.find((b) => b.text().includes('标记完成：发送报价单'))

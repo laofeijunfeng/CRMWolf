@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { AlertCircle, CheckCircle2, RefreshCw, UserRound } from 'lucide-vue-next'
-import { AmountText, DataViewStatePanel, TableToolbarButton, type DataViewState } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, StatusBadge, TableToolbarButton, type DataViewState } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -9,10 +9,7 @@ import type {
   BusinessJourneyBoardCard,
   BusinessJourneyBoardResponse
 } from '@/schemas/dealJourney'
-import {
-  businessJourneyStageTone,
-  isBusinessJourneyEndStage
-} from './businessJourneyStagePresentation'
+import { isBusinessJourneyEndStage } from './businessJourneyStagePresentation'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 
 interface Props {
@@ -189,14 +186,14 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
                     </div>
 
                     <div class="journey-tag-row">
-                      <Badge
+                      <StatusBadge
                         v-if="isBusinessJourneyEndStage(card.current_board_stage)"
-                        variant="status"
+                        type="businessJourney"
+                        :status="card.current_board_stage"
+                        :label="getEndStageLabel(card)"
+                        size="small"
                         class="journey-info-tag"
-                        :data-tone="businessJourneyStageTone(card.current_board_stage)"
-                      >
-                        {{ getEndStageLabel(card) }}
-                      </Badge>
+                      />
                       <Badge
                         v-if="shouldShowOpportunityStage(card)"
                         variant="status"

@@ -51,7 +51,7 @@ afterEach(() => {
 
 describe('SalesAssistant @customer mention', () => {
   it('searches customers after @, picks one with the keyboard, and sends it as the mentioned customer', async () => {
-    const mounted = mount(SalesAssistantChat)
+    const mounted = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
     wrapper = mounted
     await flushPromises()
     const textarea = mounted.get('textarea')
@@ -74,7 +74,7 @@ describe('SalesAssistant @customer mention', () => {
     expect((textarea.element as HTMLTextAreaElement).value).toBe('联系 ')
     const chip = mounted.get('[data-assistant-mention-chip]')
     expect(chip.text()).toContain('@ 睿狐数据')
-    expect(chip.get('[title="睿狐数据"]').classes()).toContain('truncate')
+    expect(chip.get('span.truncate').text()).toContain('睿狐数据')
 
     conversationText.mockResolvedValue({ conversation: { ...view, version: 4 }, submission: null })
     await textarea.setValue('联系张总确认演示时间')
@@ -87,7 +87,7 @@ describe('SalesAssistant @customer mention', () => {
   })
 
   it('closes the popover on Escape without picking, and a picked customer can be removed before sending', async () => {
-    const mounted = mount(SalesAssistantChat)
+    const mounted = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
     wrapper = mounted
     await flushPromises()
     const textarea = mounted.get('textarea')

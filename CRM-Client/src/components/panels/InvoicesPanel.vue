@@ -9,11 +9,12 @@
 import { Plus, Pencil, Trash2, Star, Building2, User, ReceiptText, Download, Loader2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
-import { HoverInfo } from '@/components/crmwolf'
-import type { InvoiceApplicationResponse, InvoiceApplicationStatus, InvoiceTitleResponse, InvoiceType, TitleType } from '@/api/invoice'
+import { StatusBadge } from '@/components/crmwolf'
+import type { InvoiceApplicationResponse, InvoiceTitleResponse, InvoiceType, TitleType } from '@/api/invoice'
 import { hasDownloadableInvoiceFile } from '@/utils/invoiceDownload'
-import { getStatusPresentation, type StatusPresentation, type StatusTone } from '@/utils/statusPresentation'
+import type { StatusTone } from '@/utils/statusPresentation'
 
 // ==================== Props & Emits ====================
 interface Props {
@@ -106,8 +107,6 @@ const getInvoiceTypeLabel = (type: InvoiceType): string => {
   }
   return typeMap[type] ?? type
 }
-
-const getStatusInfo = (status: InvoiceApplicationStatus): StatusPresentation => getStatusPresentation('invoiceApplication', status)
 
 const canDownloadApplication = hasDownloadableInvoiceFile
 
@@ -255,26 +254,12 @@ const formatDate = (value: string | null): string => {
       </template>
 
       <template #itemBadges="{ item }">
-        <Badge
-          variant="status"
-          :data-tone="getStatusInfo(item.status).tone"
-          data-status-domain="invoiceApplication"
-          :data-status-value="item.status"
-          :title="getStatusInfo(item.status).traceValue === undefined ? undefined : `invoiceApplication: ${item.status}`"
-          class="text-xs"
-        >
-          {{ getStatusInfo(item.status).label }}
-        </Badge>
+        <StatusBadge type="invoiceApplication" :status="item.status" size="small" />
       </template>
 
       <template #itemActions="{ item }">
-        <HoverInfo
-          v-if="canDownloadApplication(item)"
-          side="top"
-          align="center"
-          content-class="invoice-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="canDownloadApplication(item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -286,9 +271,9 @@ const formatDate = (value: string | null): string => {
               <Loader2 v-if="downloadingApplicationId === item.id" class="w-4 h-4 animate-spin" />
               <Download v-else class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="invoice-action-hover-text">下载发票</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">下载发票</TooltipContent>
+        </Tooltip>
       </template>
     </ListCard>
   </div>
@@ -338,18 +323,5 @@ const formatDate = (value: string | null): string => {
   &:hover {
     color: hsl(var(--brand));
   }
-}
-
-:global(.invoice-action-hover-card) {
-  width: auto;
-  padding: 6px 10px;
-}
-
-.invoice-action-hover-text {
-  display: inline-flex;
-  color: hsl(var(--foreground));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  white-space: nowrap;
 }
 </style>

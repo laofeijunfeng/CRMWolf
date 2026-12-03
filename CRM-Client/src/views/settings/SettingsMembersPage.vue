@@ -6,6 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { Search, Plus } from 'lucide-vue-next'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -474,12 +475,10 @@ watch([hasAccess, teamId], (): void => {
     >
       <template #cell-member="{ row }">
         <div class="flex items-center gap-3">
-          <div v-if="row.avatar_url" class="h-9 w-9 overflow-hidden rounded-full">
-            <img :src="row.avatar_url" alt="头像" class="h-full w-full object-cover" />
-          </div>
-          <div v-else class="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground">
-            {{ row.name?.charAt(0) || 'U' }}
-          </div>
+          <Avatar class="h-9 w-9 bg-primary text-sm font-semibold text-primary-foreground">
+            <AvatarImage v-if="row.avatar_url" :src="row.avatar_url" alt="头像" />
+            <AvatarFallback>{{ row.name?.charAt(0) || 'U' }}</AvatarFallback>
+          </Avatar>
           <div class="min-w-0">
             <div class="font-medium text-foreground">{{ row.name }}</div>
             <div class="mt-1 text-xs text-muted-foreground">
@@ -538,12 +537,10 @@ watch([hasAccess, teamId], (): void => {
               class="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors"
             >
               <div class="flex items-center gap-3">
-                <div v-if="user.avatar_url" class="w-10 h-10 rounded-full overflow-hidden">
-                  <img :src="user.avatar_url" alt="头像" class="w-full h-full object-cover" />
-                </div>
-                <div v-else class="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-semibold">
-                  {{ user.name?.charAt(0) || 'U' }}
-                </div>
+                <Avatar class="h-10 w-10 bg-primary text-base font-semibold text-primary-foreground">
+                  <AvatarImage v-if="user.avatar_url" :src="user.avatar_url" alt="头像" />
+                  <AvatarFallback>{{ user.name?.charAt(0) || 'U' }}</AvatarFallback>
+                </Avatar>
                 <div>
                   <div class="font-medium">{{ user.name }}</div>
                   <div class="text-sm text-muted-foreground">{{ user.email }}</div>
@@ -575,12 +572,10 @@ watch([hasAccess, teamId], (): void => {
       <div v-if="selectedMember" class="space-y-4">
         <!-- 成员信息 -->
         <div class="flex items-center gap-3 pb-4 border-b">
-          <div v-if="selectedMember.avatar_url" class="w-12 h-12 rounded-full overflow-hidden">
-            <img :src="selectedMember.avatar_url" alt="头像" class="w-full h-full object-cover" />
-          </div>
-          <div v-else class="w-12 h-12 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-semibold">
-            {{ selectedMember.name?.charAt(0) || 'U' }}
-          </div>
+          <Avatar class="h-12 w-12 bg-primary text-base font-semibold text-primary-foreground">
+            <AvatarImage v-if="selectedMember.avatar_url" :src="selectedMember.avatar_url" alt="头像" />
+            <AvatarFallback>{{ selectedMember.name?.charAt(0) || 'U' }}</AvatarFallback>
+          </Avatar>
           <div>
             <div class="font-medium">{{ selectedMember.name }}</div>
             <div class="text-sm text-muted-foreground">{{ selectedMember.email }}</div>

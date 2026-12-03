@@ -631,9 +631,9 @@ describe('SalesAssistantChat optimistic user reply bubbles', () => {
     mounted = mount(SalesAssistantChat)
     await flushPromises()
 
-    const checkbox = mounted.find('input[type="checkbox"][value="item_1"]')
-    expect(checkbox.exists()).toBe(true)
-    await checkbox.trigger('change')
+    const checkbox = mounted.findAll('[role="checkbox"]')[0]
+    if (!checkbox) throw new Error('checkbox not found')
+    await checkbox.trigger('click')
     const submitButton = mounted.findAll('button').find((btn) => btn.text().trim() === block.submit_label)
     if (!submitButton) throw new Error('submit button not found')
     await submitButton.trigger('click')

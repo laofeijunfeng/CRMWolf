@@ -59,8 +59,7 @@
 | `--control-px-xs/sm/md/lg` | `8` / `10` / `12` / `14px` | 控件水平内边距。 |
 | `--control-gap-sm/md` | `4` / `6px` | 图标与文字间距（xs·sm / md·lg）。 |
 | `--icon-xs/sm/lg`；`--mobile-avatar/action-icon/dot-size` | `14` / `16` / `18px`；`44` / `36` / `8px` | 图标尺寸；仅 <768px 软渐变 Monogram / 一键致电按钮 / 单焦点状态圆点。 |
-| `--touch-target` | `44px` | 移动端可点下限，含输入控件。 |
-| `--menu-min-width` | `160px` | Menu 浮层最小宽度（右键菜单、下拉菜单）。 |
+| `--touch-target` / `--menu-min-width` | `44px` / `160px` | 移动端可点下限（含输入控件） / Menu 浮层最小宽度（右键菜单、下拉菜单）。 |
 | `--dialog-w-sm/md/lg/xl/full` | `440` / `560` / `720` / `960px` / `90vw` | Dialog 宽度档位（`DialogContent size`，默认 md）；AlertDialog 固定 sm；窄视口统一 `calc(100vw - 2rem)`。 |
 | 移动端输入字号 | `16px` | 防 iOS 缩放，`base.css` 统一设置。 |
 | `text-display` / `var(--font-size-display)` | `24/32px · 600` | 展示标题。 |

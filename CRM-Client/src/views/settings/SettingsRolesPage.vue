@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { Plus } from 'lucide-vue-next'
 import { InputField, TextareaField } from '@/components/crmwolf'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -502,9 +503,9 @@ watch(() => route.query['action'], (action) => {
         <!-- 角色信息卡片 -->
         <div class="p-4 rounded-lg bg-muted/50 border">
           <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-semibold text-lg">
-              {{ currentRole.name?.charAt(0) || '角' }}
-            </div>
+            <Avatar shape="square" class="h-12 w-12 rounded-lg bg-primary text-lg font-semibold text-primary-foreground">
+              <AvatarFallback>{{ currentRole.name?.charAt(0) || '角' }}</AvatarFallback>
+            </Avatar>
             <div class="flex-1">
               <div class="font-semibold text-base">{{ currentRole.name }}</div>
               <div class="flex items-center gap-2 mt-1">

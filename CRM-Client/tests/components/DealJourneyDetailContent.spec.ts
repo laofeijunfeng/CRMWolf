@@ -446,7 +446,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     const reasonWrapper = wrapper.get(`[aria-label="输单不可用：${reason}"]`)
     const loseButton = reasonWrapper.get('button')
 
-    expect(reasonWrapper.attributes('title')).toBe(reason)
+    expect(loseButton.attributes('aria-label')).toBe(`输单（${reason}）`)
     expect(reasonWrapper.attributes('tabindex')).toBe('0')
     expect(loseButton.attributes('disabled')).toBeDefined()
     expect(reasonWrapper.text()).toContain(reason)

@@ -12,7 +12,7 @@ import { Plus, Pencil, Send, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import AmountText from '@/components/crmwolf/AmountText.vue'
-import { HoverInfo } from '@/components/crmwolf'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import type { ContractListResponse, ContractStatus } from '@/api/contract'
 
@@ -143,13 +143,8 @@ const formatDate = (dateStr: string | null): string => {
 
     <template #itemActions="{ item }">
       <div v-if="hasActions(item)" class="contract-actions" @click.stop>
-        <HoverInfo
-          v-if="shouldShowAction(canEdit, item)"
-          side="top"
-          align="center"
-          content-class="contract-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canEdit, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -159,17 +154,12 @@ const formatDate = (dateStr: string | null): string => {
             >
               <Pencil class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="contract-action-hover-text">编辑</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">编辑</TooltipContent>
+        </Tooltip>
 
-        <HoverInfo
-          v-if="shouldShowAction(canSubmitApproval, item)"
-          side="top"
-          align="center"
-          content-class="contract-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canSubmitApproval, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -179,17 +169,12 @@ const formatDate = (dateStr: string | null): string => {
             >
               <Send class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="contract-action-hover-text">提交审批</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">提交审批</TooltipContent>
+        </Tooltip>
 
-        <HoverInfo
-          v-if="shouldShowAction(canWithdrawApproval, item)"
-          side="top"
-          align="center"
-          content-class="contract-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canWithdrawApproval, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -199,17 +184,12 @@ const formatDate = (dateStr: string | null): string => {
             >
               <RotateCcw class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="contract-action-hover-text">撤回审批</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">撤回审批</TooltipContent>
+        </Tooltip>
 
-        <HoverInfo
-          v-if="shouldShowAction(canDelete, item)"
-          side="top"
-          align="center"
-          content-class="contract-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="shouldShowAction(canDelete, item)">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -219,9 +199,9 @@ const formatDate = (dateStr: string | null): string => {
             >
               <Trash2 class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="contract-action-hover-text">删除</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">删除</TooltipContent>
+        </Tooltip>
       </div>
     </template>
   </ListCard>
@@ -253,18 +233,5 @@ const formatDate = (dateStr: string | null): string => {
   &:hover {
     color: hsl(var(--status-danger));
   }
-}
-
-:global(.contract-action-hover-card) {
-  width: auto;
-  padding: 6px 10px;
-}
-
-.contract-action-hover-text {
-  display: inline-flex;
-  white-space: nowrap;
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  color: hsl(var(--foreground));
 }
 </style>

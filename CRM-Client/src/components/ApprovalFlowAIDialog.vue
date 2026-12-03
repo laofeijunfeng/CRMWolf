@@ -283,36 +283,52 @@
                 </div>
 
                 <div class="node-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="上移"
-                    aria-label="上移节点"
-                    :disabled="index === 0"
-                    @click="handleMoveNode(index, -1)"
-                  >
-                    <ArrowUp class="w-4 h-4" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="下移"
-                    aria-label="下移节点"
-                    :disabled="index === flowForm.nodes.length - 1"
-                    @click="handleMoveNode(index, 1)"
-                  >
-                    <ArrowDown class="w-4 h-4" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="删除"
-                    aria-label="删除节点"
-                    class="danger-button"
-                    @click="handleRemoveNode(index)"
-                  >
-                    <Trash2 class="w-4 h-4" aria-hidden="true" />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <span class="inline-flex">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="上移节点"
+                          :disabled="index === 0"
+                          @click="handleMoveNode(index, -1)"
+                        >
+                          <ArrowUp class="w-4 h-4" aria-hidden="true" />
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>上移</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <span class="inline-flex">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="下移节点"
+                          :disabled="index === flowForm.nodes.length - 1"
+                          @click="handleMoveNode(index, 1)"
+                        >
+                          <ArrowDown class="w-4 h-4" aria-hidden="true" />
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>下移</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="删除节点"
+                        class="danger-button"
+                        @click="handleRemoveNode(index)"
+                      >
+                        <Trash2 class="w-4 h-4" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>删除</TooltipContent>
+                  </Tooltip>
                 </div>
               </div>
               <template #empty-action>
@@ -371,6 +387,7 @@ import type { ApprovalNodeAssignees, ApprovalNodeType } from '@/api/approvalFlow
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useUserStore } from '@/stores/user'
 import {
   approvalAiApi,

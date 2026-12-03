@@ -33,7 +33,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable } from '@/components/crmwolf'
+import { DataTable, StatusBadge } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -332,9 +332,11 @@ watch([hasAccess, teamId], (): void => {
         {{ row.lead_count + row.customer_count }}
       </template>
       <template #cell-is_active="{ row }">
-        <Badge :variant="row.is_active ? 'default' : 'secondary'">
-          {{ row.is_active ? '启用' : '停用' }}
-        </Badge>
+        <StatusBadge
+          type="generic"
+          :status="row.is_active ? 'active' : 'inactive'"
+          :label="row.is_active ? '启用' : '停用'"
+        />
       </template>
       <template #cell-sort_order="{ row }">
         {{ row.sort_order }}

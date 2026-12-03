@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ChartContainer, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AmountText, TableToolbarButton } from '@/components/crmwolf'
 import type {
   BusinessJourneyChartCard,
@@ -312,26 +313,30 @@ function openJourney(item: BusinessJourneyChartPreview): void {
               </ChartContainer>
             </div>
             <div v-else class="journey-chart-bars">
-              <button
-                v-for="segment in card.segments"
-                :key="segment.key"
-                type="button"
-                class="grid grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm disabled:cursor-default"
-                :class="{ 'is-selected': isSelected(card, segment) }"
-                :disabled="segment.count === 0"
-                :title="segment.label"
-                @click="selectSegment(card, segment)"
-              >
-                <span class="truncate">{{ segment.label }}</span>
-                <span class="h-2 overflow-hidden rounded-full bg-muted">
-                  <span
-                    class="block h-full rounded-full"
-                    :class="isMutedKey(segment.key) ? 'bg-muted-foreground' : 'bg-brand'"
-                    :style="{ width: barWidth(card, segment) }"
-                  />
-                </span>
-                <span class="whitespace-nowrap text-muted-foreground tabular-nums">{{ segmentText(segment) }}</span>
-              </button>
+              <Tooltip v-for="segment in card.segments" :key="segment.key">
+                <TooltipTrigger as-child>
+                  <span class="block">
+                    <button
+                      type="button"
+                      class="grid w-full grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm disabled:cursor-default"
+                      :class="{ 'is-selected': isSelected(card, segment) }"
+                      :disabled="segment.count === 0"
+                      @click="selectSegment(card, segment)"
+                    >
+                      <span class="truncate">{{ segment.label }}</span>
+                      <span class="h-2 overflow-hidden rounded-full bg-muted">
+                        <span
+                          class="block h-full rounded-full"
+                          :class="isMutedKey(segment.key) ? 'bg-muted-foreground' : 'bg-brand'"
+                          :style="{ width: barWidth(card, segment) }"
+                        />
+                      </span>
+                      <span class="whitespace-nowrap text-muted-foreground tabular-nums">{{ segmentText(segment) }}</span>
+                    </button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{{ segment.label }}</TooltipContent>
+              </Tooltip>
             </div>
           </CardContent>
         </Card>

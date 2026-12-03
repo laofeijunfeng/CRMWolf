@@ -48,7 +48,6 @@ it('collapses the activity confirmation card to a one-line summary once the serv
   const summary = wrapper.get('[data-agent-ui-submitted-choice]')
   expect(summary.text()).toBe('确认写入客户活动 · 已选「确认写入」 · 通力电梯')
   expect(summary.classes()).toContain('truncate')
-  expect(summary.attributes('title')).toBe('确认写入客户活动 · 已选「确认写入」 · 通力电梯')
   expect(wrapper.findAll('button')).toHaveLength(0)
   expect(wrapper.text()).not.toContain('电话沟通了二期电梯维保续约。')
   expect(wrapper.text()).toContain('已处理')

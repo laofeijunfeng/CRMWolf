@@ -559,63 +559,60 @@ watch(
     </template>
   </ListCard>
 
-  <Teleport to="body">
-    <Dialog v-model:open="recordsDialogOpen">
-      <DialogContent size="xl" class="contract-payment-records-dialog">
-        <DialogHeader>
-          <DialogTitle>{{ currentPlanDialogTitle }}</DialogTitle>
-          <DialogDescription>查看、修改或删除该阶段的回款登记历史。</DialogDescription>
-        </DialogHeader>
-        <PaymentRecordList
-          v-if="currentPlan"
-          :records="currentPlan.payment_records"
-          :can-register="!isMutationDisabled && currentPlan.status !== 'COMPLETED' && currentPlan.status !== 'INVALIDATED'"
-          :can-edit-record="canEditRecord"
-          :can-delete="canDeleteRecord"
-          @register="showPaymentDialog(currentPlan)"
-          @record-click="handleRecordClick"
-          @edit-record="handleEditRecord"
-          @delete-record="requestDeleteRecord"
-          @view-approval="handleViewApproval"
-        />
-      </DialogContent>
-    </Dialog>
+  <Dialog v-model:open="recordsDialogOpen">
+    <DialogContent size="xl" class="contract-payment-records-dialog">
+      <DialogHeader>
+        <DialogTitle>{{ currentPlanDialogTitle }}</DialogTitle>
+        <DialogDescription>查看、修改或删除该阶段的回款登记历史。</DialogDescription>
+      </DialogHeader>
+      <PaymentRecordList
+        v-if="currentPlan"
+        :records="currentPlan.payment_records"
+        :can-register="!isMutationDisabled && currentPlan.status !== 'COMPLETED' && currentPlan.status !== 'INVALIDATED'"
+        :can-edit-record="canEditRecord"
+        :can-delete="canDeleteRecord"
+        @register="showPaymentDialog(currentPlan)"
+        @record-click="handleRecordClick"
+        @edit-record="handleEditRecord"
+        @delete-record="requestDeleteRecord"
+        @view-approval="handleViewApproval"
+      />
+    </DialogContent>
+  </Dialog>
 
-    <PaymentRecordDialog
-      :open="recordDialogOpen"
-      :payment-plan-id="currentPlan?.id ?? null"
-      :default-amount="registerDefaultAmount"
-      :default-payer-name="registerDefaultPayerName"
-      :submitting="submittingRecord"
-      @update:open="handleRecordDialogOpenChange"
-      @submit="handleCreateRecord"
-    />
+  <PaymentRecordDialog
+    :open="recordDialogOpen"
+    :payment-plan-id="currentPlan?.id ?? null"
+    :default-amount="registerDefaultAmount"
+    :default-payer-name="registerDefaultPayerName"
+    :submitting="submittingRecord"
+    @update:open="handleRecordDialogOpenChange"
+    @submit="handleCreateRecord"
+  />
 
-    <EditRecordDialog
-      :open="editRecordDialogOpen"
-      :record="selectedRecord"
-      :submitting="editingRecord"
-      @update:open="closeEditRecordDialog"
-      @submit="handleEditRecordSubmit"
-    />
+  <EditRecordDialog
+    :open="editRecordDialogOpen"
+    :record="selectedRecord"
+    :submitting="editingRecord"
+    @update:open="closeEditRecordDialog"
+    @submit="handleEditRecordSubmit"
+  />
 
-    <PaymentPlanFormDialog
-      :open="planFormDialogOpen"
-      :mode="planFormMode"
-      :plan="editingPlan"
-      :fixed-contract="fixedContractForPlanForm"
-      @update:open="planFormDialogOpen = $event"
-      @success="handlePlanFormSuccess"
-    />
+  <PaymentPlanFormDialog
+    :open="planFormDialogOpen"
+    :mode="planFormMode"
+    :plan="editingPlan"
+    :fixed-contract="fixedContractForPlanForm"
+    @update:open="planFormDialogOpen = $event"
+    @success="handlePlanFormSuccess"
+  />
 
-
-    <PaymentNextStepDialog
-      :visible="nextStepDialogOpen"
-      :record="createdRecord"
-      @update:visible="handleNextStepClose"
-      @submitted="handleNextStepSubmitted"
-    />
-  </Teleport>
+  <PaymentNextStepDialog
+    :visible="nextStepDialogOpen"
+    :record="createdRecord"
+    @update:visible="handleNextStepClose"
+    @submitted="handleNextStepSubmitted"
+  />
 </template>
 
 <style scoped lang="scss">

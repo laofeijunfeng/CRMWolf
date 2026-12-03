@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends string | string[] = string">
 import { computed } from 'vue'
 import { CheckboxGroupRoot, CheckboxRoot, RadioGroupRoot, RadioGroupItem } from 'reka-ui'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 import { segmentedChoiceOptionId } from './segmentedChoiceControl'
 
@@ -117,17 +118,21 @@ function toggleOption(value: unknown): void {
   >
     <template v-for="(option, index) in options" :key="option.value">
       <p v-if="showsGroupLabel(option, index)" class="segmented-choice__group">{{ option.group }}</p>
-      <RadioGroupItem
-        :id="optionId(option.value)"
-        :value="option.value"
-        :disabled="optionDisabled(option)"
-        :title="wrap ? undefined : option.label"
-        class="segmented-choice__option"
-        :class="optionClasses(option)"
-      >
-        <span class="segmented-choice__label">{{ option.label }}</span>
-        <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
-      </RadioGroupItem>
+      <Tooltip :disabled="Boolean(wrap)">
+        <TooltipTrigger as-child>
+          <RadioGroupItem
+            :id="optionId(option.value)"
+            :value="option.value"
+            :disabled="optionDisabled(option)"
+            class="segmented-choice__option"
+            :class="optionClasses(option)"
+          >
+            <span class="segmented-choice__label">{{ option.label }}</span>
+            <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
+          </RadioGroupItem>
+        </TooltipTrigger>
+        <TooltipContent>{{ option.label }}</TooltipContent>
+      </Tooltip>
     </template>
   </RadioGroupRoot>
   <CheckboxGroupRoot
@@ -140,17 +145,21 @@ function toggleOption(value: unknown): void {
   >
     <template v-for="(option, index) in options" :key="option.value">
       <p v-if="showsGroupLabel(option, index)" class="segmented-choice__group">{{ option.group }}</p>
-      <CheckboxRoot
-        :id="optionId(option.value)"
-        :value="option.value"
-        :disabled="optionDisabled(option)"
-        :title="wrap ? undefined : option.label"
-        class="segmented-choice__option"
-        :class="optionClasses(option)"
-      >
-        <span class="segmented-choice__label">{{ option.label }}</span>
-        <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
-      </CheckboxRoot>
+      <Tooltip :disabled="Boolean(wrap)">
+        <TooltipTrigger as-child>
+          <CheckboxRoot
+            :id="optionId(option.value)"
+            :value="option.value"
+            :disabled="optionDisabled(option)"
+            class="segmented-choice__option"
+            :class="optionClasses(option)"
+          >
+            <span class="segmented-choice__label">{{ option.label }}</span>
+            <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
+          </CheckboxRoot>
+        </TooltipTrigger>
+        <TooltipContent>{{ option.label }}</TooltipContent>
+      </Tooltip>
     </template>
   </CheckboxGroupRoot>
 </template>

@@ -12,9 +12,11 @@ import CheckboxField from '@/components/crmwolf/CheckboxField.vue'
 import MultiSelectField from '@/components/crmwolf/MultiSelectField.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { AgentUIBlock, EntityRef, JsonObject, JsonValue } from '@/schemas/agent-contracts'
 import { isAgentEntityOpenable } from '@/components/agent/agentEntityNavigation'
 import { ENTITY_FORM_ACTIONS } from '@/schemas/agent-contracts/ui-interactions'
@@ -811,17 +813,15 @@ const submit = async (): Promise<void> => {
           class="grid gap-space-1 border-b border-border px-space-4 py-space-2 last:border-b-0"
         >
           <div class="flex items-start justify-between gap-space-2">
-            <label v-if="isActive" class="flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target min-w-0 cursor-pointer items-center gap-space-2 text-body text-foreground">
-              <input
-                type="checkbox"
-                class="size-4 shrink-0 rounded-sm border-input focus-visible:ring-ring"
+            <Label v-if="isActive" class="flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target min-w-0 cursor-pointer items-center gap-space-2 text-body font-normal text-foreground">
+              <Checkbox
                 :value="item.item_id"
-                :checked="optionSelected(item.item_id)"
+                :model-value="optionSelected(item.item_id)"
                 :disabled="controlsDisabled || block.options[groupIndex === 0 ? index : visibleDispositionCount + index]?.disabled !== false"
-                @change="toggleOption(item.item_id)"
+                @update:model-value="toggleOption(item.item_id)"
               />
               <span><span class="sr-only">标记完成：</span>{{ item.title }}</span>
-            </label>
+            </Label>
             <p v-else class="m-0 min-w-0 text-body text-foreground">{{ item.title }}</p>
             <StatusBadge
               class="shrink-0"
@@ -891,12 +891,16 @@ const submit = async (): Promise<void> => {
         :class="collapsedIconSuccess ? 'text-tone-success' : 'text-muted-foreground'"
         aria-hidden="true"
       />
-      <p
-        :id="`${block.id}-prompt`"
-        class="m-0 min-w-0 truncate text-body text-muted-foreground"
-        :data-agent-ui-submitted-choice="submittedChoiceValue !== null ? '' : undefined"
-        :title="collapsedSummary"
-      >{{ collapsedSummary }}</p>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <p
+            :id="`${block.id}-prompt`"
+            class="m-0 min-w-0 truncate text-body text-muted-foreground"
+            :data-agent-ui-submitted-choice="submittedChoiceValue !== null ? '' : undefined"
+          >{{ collapsedSummary }}</p>
+        </TooltipTrigger>
+        <TooltipContent>{{ collapsedSummary }}</TooltipContent>
+      </Tooltip>
     </div>
     <StatusBadge class="shrink-0" :status="stateStatus" type="agentInteraction" size="small" />
   </section>
@@ -1161,7 +1165,12 @@ const submit = async (): Promise<void> => {
                   {{ fact.label }}
                   <StatusBadge v-if="fact.status_label" :status="fact.status_label" type="agentFact" size="small" />
                 </dt>
-                <dd class="m-0 truncate text-body font-medium text-foreground" :title="fact.value">{{ fact.value }}</dd>
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <dd class="m-0 truncate text-body font-medium text-foreground">{{ fact.value }}</dd>
+                  </TooltipTrigger>
+                  <TooltipContent>{{ fact.value }}</TooltipContent>
+                </Tooltip>
                 <p v-if="fact.source" class="m-0 text-caption text-muted-foreground">{{ fact.source }}</p>
                 <Button
                   v-if="(fact.options?.length ?? 0) > 0 && fact.status_label !== '未识别 · 需要确认' && isActive"

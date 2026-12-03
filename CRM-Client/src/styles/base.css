@@ -267,12 +267,6 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
-    [data-state='inactive'] {
-      opacity: 0 !important;
-    }
-    [data-state='active'] {
-      opacity: 1 !important;
-    }
   }
 }
 

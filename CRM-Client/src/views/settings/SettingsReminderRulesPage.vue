@@ -8,14 +8,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import InputField from '@/components/crmwolf/InputField.vue'
 import MultiSelect from '@/components/crmwolf/MultiSelect.vue'
+import MultiSelectField from '@/components/crmwolf/MultiSelectField.vue'
 import SelectField from '@/components/crmwolf/SelectField.vue'
+import TextareaField from '@/components/crmwolf/TextareaField.vue'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DetailSheet, DetailSheetContent, DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -113,6 +112,11 @@ const teamMemberOptions = computed(() => [
   ...teamMembers.value.map(member => ({ value: member.id, label: member.name })),
 ])
 const conditionField = (condition: ReminderCondition): ReminderObjectCatalog['fields'][number] | undefined => fields.value.find(field => field.value === condition.field)
+const conditionFieldOptions = (index: number): { value: string; label: string; disabled: boolean }[] => fields.value.map(field => ({
+  value: field.value,
+  label: field.label,
+  disabled: draft.value.conditions?.some((item, position) => item.field === field.value && position !== index) ?? false,
+}))
 const conditionOptions = (condition: ReminderCondition): NonNullable<ReminderObjectCatalog['fields'][number]['options']> => conditionField(condition)?.options ?? []
 const selectedObject = computed(() => catalog.value.find(item => item.object_type === selectedRule.value?.object_type))
 const savedRecipientLabel = (recipient: string): string => selectedObject.value?.recipients.find(choice => choice.value === recipient)?.label
@@ -469,16 +473,8 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
               <span>字段</span><span>条件</span><span>值</span><span class="w-9" />
             </div>
             <div v-for="(condition, index) in draft.conditions" :key="index" class="grid items-center gap-2 rounded-lg bg-muted/50 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]">
-              <Select :model-value="condition.field" @update:model-value="changeConditionField(index, $event)">
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="field in fields" :key="field.value" :value="field.value" :disabled="draft.conditions?.some((item, position) => item.field === field.value && position !== index) ?? false">{{ field.label }}</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select :model-value="condition.operator" @update:model-value="changeConditionOperator(index, $event)">
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem v-for="operator in conditionField(condition)?.operators ?? []" :key="operator.value" :value="operator.value">{{ operator.label }}</SelectItem></SelectContent>
-              </Select>
+              <SelectField :model-value="condition.field" :options="conditionFieldOptions(index)" @update:model-value="changeConditionField(index, $event)" />
+              <SelectField :model-value="condition.operator" :options="conditionField(condition)?.operators ?? []" @update:model-value="changeConditionOperator(index, $event)" />
               <MultiSelect v-if="condition.operator === 'in'" :model-value="conditionValues(condition)" :options="conditionOptions(condition)" placeholder="选择状态" @update:model-value="condition.value = $event" />
               <Input v-else-if="condition.operator === 'not_empty'" value="是" disabled aria-label="不为空" />
               <div v-else class="flex items-center gap-2"><Input :model-value="String(condition.value ?? '')" type="number" min="0" max="36500" step="1" aria-label="天数" @update:model-value="updateConditionDays(condition, $event)" /><span class="text-sm">天</span></div>
@@ -492,10 +488,10 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           <h3 class="text-sm font-semibold">就执行以下操作</h3>
           <div class="space-y-4 rounded-xl border bg-background p-4">
             <Button type="button" variant="secondary" class="justify-start">发送飞书消息</Button>
-            <div class="space-y-2"><Label>对象成员</Label><MultiSelect :model-value="draft.recipients.filter(value => !value.startsWith('user:'))" :options="recipientChoices" placeholder="选择对象成员" @update:model-value="updateObjectRecipients" /></div>
-            <div class="space-y-2"><Label>指定团队成员</Label><MultiSelect v-model="selectedTeamMembers" :options="teamMemberOptions" placeholder="选择一个或多个团队成员" /></div>
+            <MultiSelectField label="对象成员" :model-value="draft.recipients.filter(value => !value.startsWith('user:'))" :options="recipientChoices" placeholder="选择对象成员" @update:model-value="updateObjectRecipients" />
+            <MultiSelectField v-model="selectedTeamMembers" label="指定团队成员" :options="teamMemberOptions" placeholder="选择一个或多个团队成员" />
             <InputField id="reminder-rule-title" label="标题" :model-value="draft.message_title ?? ''" placeholder="填写飞书消息标题" @update:model-value="draft.message_title = String($event)" />
-            <div class="space-y-2"><Label>内容</Label><Textarea v-model="draft.message_template" class="min-h-40" /></div>
+            <TextareaField v-model="draft.message_template" label="内容" control-class="min-h-40" />
             <p class="rounded-lg bg-muted p-3 text-sm leading-6">{{ sentence }}</p>
           </div>
         </section>

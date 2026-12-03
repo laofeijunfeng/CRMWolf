@@ -4,7 +4,7 @@
   <!-- UI/UX Pro Max §8: Confirm dialog container (global) -->
   <ConfirmDialog />
   <RenameDialog />
-  <TooltipProvider>
+  <TooltipProvider :delay-duration="250">
     <router-view />
   </TooltipProvider>
 </template>

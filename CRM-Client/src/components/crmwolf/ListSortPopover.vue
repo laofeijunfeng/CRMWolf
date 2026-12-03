@@ -11,7 +11,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { ListSortCondition, ListSortDirection, ListSortField, ListSortFieldType } from './listSortTypes'
@@ -184,7 +183,6 @@ onBeforeUnmount(() => {
   <Popover v-model:open="open">
     <PopoverAnchor v-if="iconOnly" as-child>
       <span class="inline-flex">
-        <TooltipProvider :delay-duration="250">
           <Tooltip>
             <TooltipTrigger as-child>
               <PopoverTrigger as-child>
@@ -201,7 +199,6 @@ onBeforeUnmount(() => {
             </TooltipTrigger>
             <TooltipContent>{{ sortTooltip }}</TooltipContent>
           </Tooltip>
-        </TooltipProvider>
       </span>
     </PopoverAnchor>
     <PopoverTrigger v-else as-child>

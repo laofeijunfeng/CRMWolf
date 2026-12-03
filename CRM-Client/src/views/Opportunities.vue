@@ -21,6 +21,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -1171,14 +1172,16 @@ defineExpose({
                 {{ getApprovalPhaseText(row.approval_phase) }}
               </span>
             </div>
-            <button
+            <Button
               v-if="row.customer_id"
               type="button"
+              variant="outline"
+              size="sm"
               class="crm-mobile-card__action"
               @click.stop="handleViewCustomer(row.customer_id)"
             >
               查看客户
-            </button>
+            </Button>
           </div>
         </div>
       </template>

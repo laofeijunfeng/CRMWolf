@@ -70,15 +70,17 @@ const currentTitle = computed<string>(() => {
         <ArrowLeft class="h-4 w-4 detail-context-header__desktop-icon" aria-hidden="true" />
         <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
       </Button>
-      <button
+      <Button
         v-else
         type="button"
+        variant="ghost"
+        size="icon"
         class="detail-context-header__mobile-back"
         aria-label="返回"
         @click="emit('close')"
       >
         <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
-      </button>
+      </Button>
 
       <h2 class="detail-context-header__mobile-title">{{ currentTitle }}</h2>
       <span class="detail-context-header__mobile-spacer" aria-hidden="true" />

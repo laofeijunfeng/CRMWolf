@@ -5,6 +5,7 @@
  */
 import { ArrowLeft, ChevronLeft } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 
 defineProps<{
@@ -21,8 +22,10 @@ const emit = defineEmits<{
 <template>
   <div class="approval-source-header">
     <nav class="approval-source-header__nav" aria-label="审批下钻路径">
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         class="approval-source-header__back"
         aria-label="返回审批详情"
         data-testid="approval-source-back-top"
@@ -30,18 +33,19 @@ const emit = defineEmits<{
       >
         <ArrowLeft class="h-4 w-4 approval-source-header__desktop-icon" aria-hidden="true" />
         <ChevronLeft class="approval-source-header__mobile-icon" aria-hidden="true" />
-      </button>
+      </Button>
       <h2 class="approval-source-header__mobile-title">{{ subjectLabel }}</h2>
       <span class="approval-source-header__mobile-spacer" aria-hidden="true" />
       <div class="approval-source-header__breadcrumb">
-        <button
+        <Button
           type="button"
+          variant="ghost"
           class="approval-source-header__breadcrumb-back"
           data-testid="approval-source-back-breadcrumb"
           @click="emit('back')"
         >
           审批详情
-        </button>
+        </Button>
         <span class="approval-source-header__sep" aria-hidden="true">/</span>
         <span class="approval-source-header__current" aria-current="page">{{ subjectLabel }}</span>
       </div>
@@ -83,6 +87,7 @@ const emit = defineEmits<{
   gap: $space-1;
   flex-shrink: 0;
   min-height: var(--touch-target);
+  height: auto;
   border: 0;
   background: transparent;
   padding: 0;

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RotateCw, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { FeedbackError } from '@/types/feedback'
 import type { FilterSummaryItem, SortSummaryItem } from './listViewState'
 
@@ -56,32 +56,34 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 <template>
   <section v-if="hasActiveContent" class="list-view-state-summary" aria-label="当前筛选条件">
     <div v-if="hasFilters" class="list-view-state-summary-card">
-      <TooltipProvider :delay-duration="250">
         <div class="list-view-state-summary-filters" aria-live="polite">
           <div
             v-for="filter in filters"
             :key="filter.id"
             class="list-view-state-summary-filter"
-            :title="getFilterSummaryTitle(filter)"
             :aria-label="getFilterSummaryTitle(filter)"
             role="group"
           >
-            <button
-              type="button"
-              class="list-view-state-summary-chip-body"
-              :aria-label="`编辑筛选：${getFilterSummaryTitle(filter)}`"
-              @click="emit('edit-filter', filter.field)"
-            >
-              <span class="list-view-state-summary-field">{{ filter.fieldLabel }}</span>
-              <span v-if="!filter.plainValue" class="list-view-state-summary-operator">{{ filter.operatorLabel }}</span>
-              <span v-if="filter.valueLabel" class="list-view-state-summary-value">{{ filter.valueLabel }}</span>
-            </button>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  class="list-view-state-summary-chip-body"
+                  :aria-label="`编辑筛选：${getFilterSummaryTitle(filter)}`"
+                  @click="emit('edit-filter', filter.field)"
+                >
+                  <span class="list-view-state-summary-field">{{ filter.fieldLabel }}</span>
+                  <span v-if="!filter.plainValue" class="list-view-state-summary-operator">{{ filter.operatorLabel }}</span>
+                  <span v-if="filter.valueLabel" class="list-view-state-summary-value">{{ filter.valueLabel }}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{{ getFilterSummaryTitle(filter) }}</TooltipContent>
+            </Tooltip>
             <Tooltip v-if="filter.removable">
               <TooltipTrigger as-child>
                 <button
                   type="button"
                   class="list-view-state-summary-remove"
-                  title=""
                   :aria-label="`移除筛选：${filter.fieldLabel}`"
                   @click.stop="emit('remove-filter', filter.id)"
                 >
@@ -92,7 +94,6 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
             </Tooltip>
           </div>
         </div>
-      </TooltipProvider>
 
       <div class="list-view-state-summary-actions">
         <Button

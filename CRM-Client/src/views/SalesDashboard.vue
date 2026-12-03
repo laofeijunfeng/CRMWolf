@@ -2,8 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, RefreshCw } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
-import { AmountText, AreaTrendChart, DataViewStatePanel, ListFilterPopover, MetricCard, TableToolbarButton } from '@/components/crmwolf'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { AmountText, AreaTrendChart, DataViewStatePanel, ListFilterPopover, MetricCard, SelectField, TableToolbarButton } from '@/components/crmwolf'
 import type { ListFilterCondition, ListFilterField } from '@/components/crmwolf/listFilterTypes'
 import salesDashboardApi, {
   type SalesDashboardFollowUpTrendPoint,
@@ -406,23 +405,14 @@ onMounted(() => {
           :tooltip-formatter="formatFollowUpTooltip"
         >
           <template #actions>
-            <Select v-model="trendRange" @update:model-value="handleTrendRangeChange">
-              <SelectTrigger
-                class="trend-range-select border-border/95 text-caption leading-[var(--line-height-body)] text-muted-foreground"
-                aria-label="选择跟进趋势范围"
-              >
-                <SelectValue placeholder="选择范围" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem
-                  v-for="option in trendRangeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                >
-                  {{ option.label }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+            <SelectField
+              v-model="trendRange"
+              :options="trendRangeOptions"
+              placeholder="选择范围"
+              aria-label="选择跟进趋势范围"
+              trigger-class="trend-range-select border-border/95 text-caption leading-[var(--line-height-body)] text-muted-foreground"
+              @update:model-value="handleTrendRangeChange"
+            />
           </template>
         </AreaTrendChart>
       </section>

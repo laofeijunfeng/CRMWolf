@@ -46,6 +46,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1135,7 +1136,7 @@ const basicInfoMobileItems = computed<MobileAttributeItem[]>(() => {
     {
       key: 'remark',
       label: '备注',
-      value: info?.remark?.trim() || null,
+      value: (info?.remark?.trim() ?? '') !== '' ? info?.remark?.trim() : null,
       icon: StickyNote,
       wide: true,
     },
@@ -1228,7 +1229,7 @@ const originalInvoiceMobileItems = computed<MobileAttributeItem[]>(() => {
       key: 'title_type',
       label: '抬头类型',
       icon: Building2,
-      empty: !info?.invoice_title_type,
+      empty: (info?.invoice_title_type ?? '') === '',
     },
     {
       key: 'invoice_title_text',
@@ -1318,9 +1319,9 @@ onBeforeUnmount((): void => {
       />
       <DetailSheetHeader class="invoice-sheet-header">
         <div class="invoice-header-summary">
-          <div v-if="invoiceInfo" class="title-avatar" aria-hidden="true">
-            {{ invoiceInfo.application_number.charAt(0) || '票' }}
-          </div>
+          <Avatar v-if="invoiceInfo" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ invoiceInfo.application_number.charAt(0) || '票' }}</AvatarFallback>
+          </Avatar>
 
           <div class="header-title-block">
             <DetailSheetTitle class="invoice-sheet-title">
@@ -1393,9 +1394,9 @@ onBeforeUnmount((): void => {
             <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
             <section class="invoice-mobile-hero mobile-detail-hero" aria-label="发票摘要">
               <div class="mobile-detail-hero__head">
-                <div class="mobile-detail-hero__avatar">
-                  {{ invoiceInfo.application_number.charAt(0) || '票' }}
-                </div>
+                <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                  <AvatarFallback>{{ invoiceInfo.application_number.charAt(0) || '票' }}</AvatarFallback>
+                </Avatar>
                 <div class="mobile-detail-hero__heading">
                   <h2 class="mobile-detail-hero__title">
                     {{ invoiceInfo.application_number }}
@@ -2219,7 +2220,6 @@ onBeforeUnmount((): void => {
 @use '@/styles/tokens.scss' as *;
 
 $invoice-border-width: 1px;
-$invoice-title-avatar-size: calc(var(--touch-target) + $space-1);
 $invoice-sheet-min-height: calc(#{var(--touch-target)} * 12 + #{$space-8});
 $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
@@ -2238,20 +2238,6 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   @media (max-width: $bp-sm - 1) {
     align-items: flex-start;
   }
-}
-
-.title-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: $invoice-title-avatar-size;
-  height: $invoice-title-avatar-size;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .header-title-block {
@@ -2568,12 +2554,6 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 @media (max-width: $bp-sm - 1) {
   .invoice-header-summary {
     gap: $space-2;
-  }
-
-  .title-avatar {
-    width: var(--mobile-avatar-size, 34px);
-    height: var(--mobile-avatar-size, 34px);
-    font-size: var(--font-size-body);
   }
 
   .invoice-sheet-header {

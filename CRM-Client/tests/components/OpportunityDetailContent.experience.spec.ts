@@ -330,7 +330,8 @@ describe('OpportunityDetailContent experience states', () => {
     const loseButton = wrapper.findAll('button').find(button => button.text().includes('输单'))
     expect(loseButton).toBeDefined()
     expect(loseButton?.attributes('disabled')).toBeDefined()
-    expect(loseButton?.attributes('title')).toBe(reason)
+    const reasonWrapper = wrapper.get(`[role="group"][aria-label="输单不可用：${reason}"]`)
+    expect(reasonWrapper.attributes('tabindex')).toBe('0')
     expect(loseButton?.attributes('aria-label')).toBe(`输单（${reason}）`)
   })
 

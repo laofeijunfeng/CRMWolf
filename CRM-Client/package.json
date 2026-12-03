@@ -20,7 +20,6 @@
   },
   "dependencies": {
     "@internationalized/date": "^3.12.2",
-    "@lucide/vue": "^1.24.0",
     "@unovis/ts": "^1.6.7",
     "@unovis/vue": "^1.6.7",
     "@vee-validate/zod": "^4.15.1",
@@ -30,7 +29,6 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "docx-preview": "^0.3.7",
-    "embla-carousel-vue": "^8.6.0",
     "lucide-vue-next": "^1.0.0",
     "lunar-javascript": "^1.7.7",
     "markdown-it": "^14.2.0",

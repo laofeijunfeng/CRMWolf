@@ -13,8 +13,11 @@ import {
   MinusCircle,
 } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import type { StatusTone } from '@/utils/statusPresentation'
+defineOptions({ inheritAttrs: false })
+
 
 const props = withDefaults(defineProps<{
   status: string
@@ -38,14 +41,39 @@ const title = computed(() => isUnknown.value ? `approval: ${presentation.value.t
 </script>
 
 <template>
+  <Tooltip v-if="title">
+    <TooltipTrigger as-child>
+      <Badge
+        v-bind="$attrs"
+        variant="status"
+        class="approval-status-badge"
+        :class="size === 'small' ? 'approval-status-badge--small' : ''"
+        :data-tone="tone"
+        data-status-domain="approval"
+        :data-status-value="status"
+        role="status"
+        :aria-label="presentation.label"
+      >
+        <component
+          :is="icon"
+          class="approval-status-badge__icon"
+          :size="size === 'small' ? 12 : 14"
+          aria-hidden="true"
+        />
+        <span class="approval-status-badge__label">{{ presentation.label }}</span>
+      </Badge>
+    </TooltipTrigger>
+    <TooltipContent>{{ title }}</TooltipContent>
+  </Tooltip>
   <Badge
+    v-else
+    v-bind="$attrs"
     variant="status"
     class="approval-status-badge"
     :class="size === 'small' ? 'approval-status-badge--small' : ''"
     :data-tone="tone"
     data-status-domain="approval"
     :data-status-value="status"
-    :title="title"
     role="status"
     :aria-label="presentation.label"
   >

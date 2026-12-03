@@ -22,7 +22,6 @@ import { Button } from '@/components/ui/button'
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { formatLocalDate } from '@/utils/format'
@@ -589,7 +588,6 @@ defineExpose({ openPopover })
   <component :is="RootShell" v-model:open="open">
     <PopoverAnchor v-if="!narrow" as-child>
       <span class="inline-flex">
-        <TooltipProvider :delay-duration="250">
           <Tooltip>
             <TooltipTrigger as-child>
               <PopoverTrigger as-child>
@@ -606,7 +604,6 @@ defineExpose({ openPopover })
             </TooltipTrigger>
             <TooltipContent>{{ filterTooltip }}</TooltipContent>
           </Tooltip>
-        </TooltipProvider>
       </span>
     </PopoverAnchor>
     <DialogTrigger v-else as-child>

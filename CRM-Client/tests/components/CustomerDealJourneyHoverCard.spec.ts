@@ -87,6 +87,11 @@ vi.mock('@/components/crmwolf', () => ({
       return h('div', attrs, slots.default?.())
     },
   }),
+  StatusBadge: defineComponent({
+    name: 'StatusBadge',
+    props: { type: String, status: [String, Number], label: String, size: String },
+    setup: (props, { attrs, slots }) => () => h('span', attrs, slots.default?.() ?? props.label ?? String(props.status ?? '')),
+  }),
 }))
 
 vi.mock('@/components/ui/empty', () => {

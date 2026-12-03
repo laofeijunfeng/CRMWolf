@@ -10,15 +10,16 @@ import { ref } from 'vue'
 import { Plus, Server, FileText, Download, Calendar, Hash, Loader2, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
-import { DataViewStatePanel, HoverInfo } from '@/components/crmwolf'
+import { DataViewStatePanel, StatusBadge } from '@/components/crmwolf'
 import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseType } from '@/api/licenseApplication'
 import type { DeploymentInfoResponse } from '@/api/deployment'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { getTodayLocalDate } from '@/utils/format'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
-import { getStatusPresentation, type StatusTone } from '@/utils/statusPresentation'
+import type { StatusTone } from '@/utils/statusPresentation'
 
 // ==================== Props & Emits ====================
 interface Props {
@@ -248,35 +249,19 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
         <Badge variant="status" :data-tone="getLicenseTypeInfo(item.license_type).tone" class="text-xs">
           {{ getLicenseTypeInfo(item.license_type).label }}
         </Badge>
-        <Badge
-          variant="status"
-          :data-tone="getStatusPresentation('licenseApplication', item.status).tone"
-          data-status-domain="licenseApplication"
-          :data-status-value="item.status"
-          :title="item.status == null || getStatusPresentation('licenseApplication', item.status).traceValue !== undefined ? `licenseApplication: ${String(item.status)}` : undefined"
-          class="text-xs"
-          role="status"
-        >
-          {{ getStatusPresentation('licenseApplication', item.status).label }}
-        </Badge>
-        <Badge
+        <StatusBadge type="licenseApplication" :status="item.status ?? ''" size="small" />
+        <StatusBadge
           v-if="isExpired(item.expiry_date)"
-          variant="status"
-          data-tone="danger"
-          class="text-xs"
-        >
-          已过期
-        </Badge>
+          type="licenseStatus"
+          status="expired"
+          label="已过期"
+          size="small"
+        />
       </template>
 
       <template #itemActions="{ item }">
-        <HoverInfo
-          v-if="item.status === 'ISSUED'"
-          side="top"
-          align="center"
-          content-class="license-action-hover-card"
-        >
-          <template #trigger>
+        <Tooltip v-if="item.status === 'ISSUED'">
+          <TooltipTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
@@ -288,9 +273,9 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
               <Loader2 v-if="downloadingApplicationId === item.id" class="w-4 h-4 animate-spin" />
               <Download v-else class="w-4 h-4" />
             </Button>
-          </template>
-          <span class="license-action-hover-text">下载 License</span>
-        </HoverInfo>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center">下载 License</TooltipContent>
+        </Tooltip>
         <Button
           v-if="canDeleteApplication && item.status === 'DRAFT'"
           variant="ghost"
@@ -329,19 +314,6 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
   &:hover {
     color: hsl(var(--brand));
   }
-}
-
-:global(.license-action-hover-card) {
-  width: auto;
-  padding: 6px 10px;
-}
-
-.license-action-hover-text {
-  display: inline-flex;
-  color: hsl(var(--foreground));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  white-space: nowrap;
 }
 
 .license-applications-error {

@@ -18,7 +18,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Badge } from '@/components/ui/badge'
 import procurementApi, {
   type ProcurementMethod,
   type ProcurementMethodCreate,
@@ -33,7 +32,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable } from '@/components/crmwolf'
+import { DataTable, StatusBadge } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -409,9 +408,11 @@ watch([hasAccess, teamId], (): void => {
         {{ Array.isArray(row.stage_templates) ? row.stage_templates.length : 0 }}
       </template>
       <template #cell-is_active="{ row }">
-        <Badge :variant="row.is_active ? 'default' : 'secondary'">
-          {{ row.is_active ? '启用' : '停用' }}
-        </Badge>
+        <StatusBadge
+          type="generic"
+          :status="row.is_active ? 'active' : 'inactive'"
+          :label="row.is_active ? '启用' : '停用'"
+        />
       </template>
     </DataTable>
   </SettingsContent>

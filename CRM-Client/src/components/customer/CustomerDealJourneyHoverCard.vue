@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
-import { AmountText, DataViewStatePanel, HoverInfo } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, HoverInfo, StatusBadge } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
-import { businessJourneyStageTone } from '@/components/business-journey/businessJourneyStagePresentation'
 
 const PREVIEW_LIMIT = 3
 const HIDDEN_JOURNEY_STATUSES = new Set(['LOST', 'ARCHIVED'])
@@ -91,20 +91,29 @@ const handleViewAll = (): void => {
     :open="open"
     :open-delay="250"
     :close-delay="180"
-    content-class="customer-deal-journey-hover-card is-panel w-[460px] p-0"
+    content-class="customer-deal-journey-hover-card is-panel w-[460px] max-w-[calc(100vw-2rem)] p-0"
     @update:open="handleOpenChange"
   >
     <template #trigger>
-      <span class="customer-deal-journey-trigger">
+      <button
+        type="button"
+        class="customer-deal-journey-trigger"
+        @click.stop
+      >
         <slot name="trigger" />
-      </span>
+      </button>
     </template>
 
     <section aria-label="客户业务旅程概览">
       <header class="flex items-start justify-between gap-3 px-3 pt-3 pb-3">
-        <h3 class="min-w-0 truncate text-body font-semibold text-foreground" :title="customerName">
-          {{ customerName }}
-        </h3>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <h3 class="min-w-0 truncate text-body font-semibold text-foreground">
+              {{ customerName }}
+            </h3>
+          </TooltipTrigger>
+          <TooltipContent>{{ customerName }}</TooltipContent>
+        </Tooltip>
         <Badge
           v-if="loaded"
           variant="status"
@@ -156,16 +165,22 @@ const handleViewAll = (): void => {
                 <span class="flex w-full min-w-0 flex-col">
                   <span class="flex min-w-0 items-start justify-between gap-3">
                     <span class="min-w-0">
-                      <span class="block truncate text-body font-medium text-muted-foreground" :title="journey.name">
-                        {{ journey.name }}
-                      </span>
-                      <span
-                        v-if="getProductName(journey)"
-                        class="mt-2 block truncate text-caption text-muted-foreground"
-                        :title="getProductName(journey)"
-                      >
-                        {{ getProductName(journey) }}
-                      </span>
+                      <Tooltip>
+                        <TooltipTrigger as-child>
+                          <span class="block truncate text-body font-medium text-muted-foreground">
+                            {{ journey.name }}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ journey.name }}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip v-if="getProductName(journey)">
+                        <TooltipTrigger as-child>
+                          <span class="mt-2 block truncate text-caption text-muted-foreground">
+                            {{ getProductName(journey) }}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ getProductName(journey) }}</TooltipContent>
+                      </Tooltip>
                     </span>
                     <AmountText
                       :value="journey.amount"
@@ -174,7 +189,7 @@ const handleViewAll = (): void => {
                       class="shrink-0 self-start text-foreground"
                     />
                   </span>
-                  <div class="mt-3 flex items-center gap-2">
+                  <span class="mt-3 flex items-center gap-2">
                     <Progress
                       :model-value="getJourneyProgressPercent(journey)"
                       class="h-1.5 min-w-0 flex-1 bg-muted"
@@ -183,17 +198,20 @@ const handleViewAll = (): void => {
                     <span class="shrink-0 tabular-nums text-caption text-muted-foreground">
                       {{ getJourneyProgressPercent(journey) }}%
                     </span>
-                  </div>
+                  </span>
                   <span class="mt-2 flex items-center justify-between gap-3">
-                    <Badge
-                      variant="status"
-                      :data-tone="businessJourneyStageTone(journey.current_board_stage)"
-                      class="status-badge shrink-0"
-                      :data-testid="`customer-deal-journey-stage-${journey.public_id}`"
-                      :title="`业务旅程当前状态：${journey.current_board_stage_label}`"
-                    >
-                      {{ journey.current_board_stage_label }}
-                    </Badge>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <StatusBadge
+                          type="businessJourney"
+                          :status="journey.current_board_stage"
+                          :label="journey.current_board_stage_label"
+                          class="shrink-0"
+                          :data-testid="`customer-deal-journey-stage-${journey.public_id}`"
+                        />
+                      </TooltipTrigger>
+                      <TooltipContent>业务旅程当前状态：{{ journey.current_board_stage_label }}</TooltipContent>
+                    </Tooltip>
                     <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-sidebar-accent-foreground" aria-hidden="true" />
                   </span>
                 </span>
@@ -227,7 +245,18 @@ const handleViewAll = (): void => {
   display: block;
   min-width: 0;
   max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
   overflow: hidden;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
 }
 
 .status-badge {

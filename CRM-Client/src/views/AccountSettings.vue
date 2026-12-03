@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { toTypedSchema } from '@vee-validate/zod'
 import { Field, useForm } from 'vee-validate'
 import { toast } from 'vue-sonner'
-import { CopyableText, DataViewStatePanel } from '@/components/crmwolf'
+import { CopyableText, DataViewStatePanel, StatusBadge } from '@/components/crmwolf'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -232,7 +232,7 @@ onMounted(() => {
             <dt>手机号</dt><dd>{{ displayValue(userInfo.mobile) }}</dd>
             <dt>所属区域</dt><dd>{{ displayValue(userInfo.region) }}</dd>
             <dt>工号</dt><dd>{{ displayValue(userInfo.employee_no) }}</dd>
-            <dt>账户状态</dt><dd><Badge>{{ displayValue(userInfo.status) }}</Badge></dd>
+            <dt>账户状态</dt><dd><StatusBadge type="generic" :status="(userInfo.status ?? 'inactive').toLowerCase()" :label="displayValue(userInfo.status)" /></dd>
             <dt>用户 ID</dt>
             <dd class="tabular-nums">
               <CopyableText :value="String(userInfo.id)" label="用户 ID" />

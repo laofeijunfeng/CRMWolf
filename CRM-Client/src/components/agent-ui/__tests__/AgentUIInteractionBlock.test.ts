@@ -383,9 +383,9 @@ it('discloses the remaining disposition rows and submits selected IDs in server 
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
   const collapsed = wrapper.get('details')
   expect(collapsed.attributes('open')).toBeUndefined()
-  expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(12)
-  expect(collapsed.findAll('input[type="checkbox"]')).toHaveLength(2)
-  const checkboxes = wrapper.findAll<HTMLInputElement>('input[type="checkbox"]')
+  expect(wrapper.findAll('[role="checkbox"]')).toHaveLength(12)
+  expect(collapsed.findAll('[role="checkbox"]')).toHaveLength(2)
+  const checkboxes = wrapper.findAll<HTMLButtonElement>('[role="checkbox"]')
   expect(checkboxes[1]?.element.disabled).toBe(true)
   expect(wrapper.get('details').text()).toContain('跟进任务 12')
   const toggles = wrapper.findAll('[data-agent-ui-related-toggle]')
@@ -398,8 +398,8 @@ it('discloses the remaining disposition rows and submits selected IDs in server 
     '本次跟进：“已和林女士核对采购安排”',
     '本次跟进：“林女士确认下周到场演示”',
   ])
-  await checkboxes[11]?.setValue(true)
-  await checkboxes[0]?.setValue(true)
+  await checkboxes[11]?.trigger('click')
+  await checkboxes[0]?.trigger('click')
   expect(wrapper.emitted('submit')).toBeUndefined()
   await wrapper.findAll('button').find(button => button.text() === '本周不再提示')?.trigger('click')
   expect(wrapper.emitted('submit')).toEqual([

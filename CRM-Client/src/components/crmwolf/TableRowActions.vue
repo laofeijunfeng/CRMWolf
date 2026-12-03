@@ -124,7 +124,6 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
       :class="['action-button', { 'action-destructive': isDestructiveTableRowAction(action), 'action-has-disabled-reason': hasDisabledReason(action) }]"
       @click="executeAction($event, action)"
       :aria-label="getTableRowActionLabel(action)"
-      :title="getTableRowActionLabel(action)"
     >
       <component :is="action.icon" v-if="action.icon" class="action-icon" aria-hidden="true" />
       <span class="action-copy">
@@ -162,7 +161,6 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
               role="menuitem"
               :aria-disabled="action.disabled === true ? 'true' : undefined"
               :class="['dropdown-item', { 'dropdown-item-destructive': isDestructiveTableRowAction(action), 'dropdown-item-has-disabled-reason': hasDisabledReason(action) }]"
-              :title="getTableRowActionLabel(action)"
               :aria-label="getTableRowActionLabel(action)"
             >
               <component :is="action.icon" v-if="action.icon" aria-hidden="true" />

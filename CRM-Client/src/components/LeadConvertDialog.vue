@@ -19,6 +19,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -400,9 +401,9 @@ watch(
         <!-- 线索信息卡片 -->
         <div v-else-if="leadData" class="info-card">
           <div class="info-header">
-            <div class="avatar">
-              {{ leadData.lead_name?.charAt(0) || '线' }}
-            </div>
+            <Avatar class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+              <AvatarFallback>{{ leadData.lead_name?.charAt(0) || '线' }}</AvatarFallback>
+            </Avatar>
             <div class="info-content">
               <div class="entity-name">{{ leadData.lead_name }}</div>
               <div class="info-badge">线索信息</div>
@@ -614,20 +615,6 @@ watch(
 .lead-convert-dialog__loading-attribute {
   width: 80%;
   height: 40px;
-}
-
-.avatar {
-  display: flex;
-  width: 48px;
-  height: 48px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  font-size: 20px;
-  font-weight: 600;
 }
 
 .info-content {

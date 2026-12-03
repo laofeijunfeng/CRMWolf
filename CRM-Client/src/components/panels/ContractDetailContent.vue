@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/dialog'
 import { Card, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Breadcrumb,
@@ -788,9 +789,9 @@ onBeforeUnmount((): void => {
       </Breadcrumb>
 
       <div class="contract-header-summary">
-        <div v-if="contractInfo" class="title-avatar" aria-hidden="true">
-          {{ contractInfo.contract_name?.charAt(0) || '合' }}
-        </div>
+        <Avatar v-if="contractInfo" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+          <AvatarFallback>{{ contractInfo.contract_name?.charAt(0) || '合' }}</AvatarFallback>
+        </Avatar>
 
         <div class="header-title-block">
           <DetailSheetTitle class="text-lg font-semibold truncate">
@@ -875,9 +876,9 @@ onBeforeUnmount((): void => {
            <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
            <section class="contract-mobile-hero mobile-detail-hero" aria-label="合同摘要">
              <div class="mobile-detail-hero__head">
-               <div class="mobile-detail-hero__avatar">
-                 {{ contractInfo.contract_name?.charAt(0) || '合' }}
-               </div>
+               <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                 <AvatarFallback>{{ contractInfo.contract_name?.charAt(0) || '合' }}</AvatarFallback>
+               </Avatar>
                <div class="mobile-detail-hero__heading">
                  <h2 class="mobile-detail-hero__title">
                    {{ contractInfo.contract_name || '合同详情' }}
@@ -1396,20 +1397,6 @@ onBeforeUnmount((): void => {
     align-items: flex-start;
     flex-wrap: wrap;
   }
-}
-
-.title-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .header-title-block {

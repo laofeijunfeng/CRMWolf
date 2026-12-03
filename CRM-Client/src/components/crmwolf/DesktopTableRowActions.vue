@@ -16,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ActionConfig } from './tableRowActionTypes'
 import {
   getTableRowActionKey,
@@ -72,7 +73,6 @@ function hasDisabledReason(action: ActionConfig): boolean {
       :class="{ 'is-destructive': isDestructiveTableRowAction(action), 'has-disabled-reason': hasDisabledReason(action) }"
       :aria-disabled="action.disabled === true ? 'true' : undefined"
       :aria-label="getTableRowActionLabel(action)"
-      :title="getTableRowActionLabel(action)"
       @click="executeAction($event, action)"
     >
       <component :is="action.icon" v-if="action.icon" class="desktop-table-row-action-icon" aria-hidden="true" />
@@ -83,18 +83,22 @@ function hasDisabledReason(action: ActionConfig): boolean {
     </Button>
 
     <DropdownMenu v-if="hasMenuActions">
-      <DropdownMenuTrigger as-child>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          class="desktop-table-row-more"
-          aria-label="更多操作"
-          title="更多操作"
-        >
-          <MoreHorizontal class="desktop-table-row-more-icon" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <DropdownMenuTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="desktop-table-row-more"
+              aria-label="更多操作"
+            >
+              <MoreHorizontal class="desktop-table-row-more-icon" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>更多操作</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" class="desktop-table-row-menu">
         <template v-for="(group, groupIndex) in desktopActions.menuGroups" :key="group.key">
           <DropdownMenuSeparator v-if="groupIndex > 0" />
@@ -111,7 +115,6 @@ function hasDisabledReason(action: ActionConfig): boolean {
                 role="menuitem"
                 :aria-disabled="action.disabled === true ? 'true' : undefined"
                 :class="{ 'is-destructive': isDestructiveTableRowAction(action), 'has-disabled-reason': hasDisabledReason(action) }"
-                :title="getTableRowActionLabel(action)"
                 :aria-label="getTableRowActionLabel(action)"
               >
                 <component :is="action.icon" v-if="action.icon" aria-hidden="true" />

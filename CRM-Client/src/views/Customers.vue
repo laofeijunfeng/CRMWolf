@@ -468,8 +468,8 @@ const CUSTOMER_AVATAR_TONE_CLASSES = [
   'bg-muted text-muted-foreground',
 ] as const
 
-function getAvatarToneClass(seed: string | null | undefined): string {
-  const text = seed?.trim() ?? ''
+function getAvatarToneClass(seed: string | number | null | undefined): string {
+  const text = String(seed ?? '').trim()
   let hash = 0
   for (let i = 0; i < text.length; i += 1) {
     hash = (hash * 31 + text.charCodeAt(i)) >>> 0
@@ -1641,14 +1641,16 @@ defineExpose({
                 {{ customerMobileSubtitle(row) }}
               </div>
             </div>
-            <button
+            <Button
               v-if="activeTab === 'public' && canAccessPublic"
               type="button"
+              variant="outline"
+              size="sm"
               class="crm-mobile-card__claim-btn"
               @click.stop="handleClaim(row)"
             >
               领取
-            </button>
+            </Button>
             <a
               v-else-if="row.primary_contact_mobile"
               :href="`tel:${row.primary_contact_mobile}`"

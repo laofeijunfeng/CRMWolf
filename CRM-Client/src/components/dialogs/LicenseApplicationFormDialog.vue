@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   DateField,
   InputField,
@@ -520,21 +521,26 @@ watch(
           :items="selectedDeploymentSummaryItems"
         />
 
-        <SelectField
-          v-if="form.licenseType === 'OFFICIAL'"
-          id="license-contract"
-          v-model="form.contractId"
-          class="license-application-dialog__field"
-          label="关联合同"
-          required
-          :options="contractOptions"
-          :placeholder="approvedContracts.length > 0 ? '请选择合同' : '暂无可关联的已签署合同'"
-          :disabled="submitting || hasFixedContract || approvedContracts.length === 0"
-          :error="errors.contractId"
-          :title="selectedContractLabel || undefined"
-          trigger-class="license-application-dialog__contract-trigger"
-          content-class="license-application-dialog__contract-content"
-        />
+        <Tooltip v-if="form.licenseType === 'OFFICIAL'" :disabled="!selectedContractLabel">
+          <TooltipTrigger as-child>
+            <div class="min-w-0">
+              <SelectField
+                id="license-contract"
+                v-model="form.contractId"
+                class="license-application-dialog__field"
+                label="关联合同"
+                required
+                :options="contractOptions"
+                :placeholder="approvedContracts.length > 0 ? '请选择合同' : '暂无可关联的已签署合同'"
+                :disabled="submitting || hasFixedContract || approvedContracts.length === 0"
+                :error="errors.contractId"
+                trigger-class="license-application-dialog__contract-trigger"
+                content-class="license-application-dialog__contract-content"
+              />
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>{{ selectedContractLabel }}</TooltipContent>
+        </Tooltip>
 
         <div class="license-application-dialog__field">
           <ProductIntentPicker

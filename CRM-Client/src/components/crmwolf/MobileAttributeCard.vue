@@ -83,9 +83,11 @@
       </div>
     </div>
 
-    <button
+    <Button
       v-if="shouldCollapse"
       type="button"
+      variant="ghost"
+      size="sm"
       class="mobile-attr-card__collapse"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
@@ -93,7 +95,7 @@
       <span>{{ expanded ? '收起未填项' : `展开未填项（${emptyItems.length} 项）` }}</span>
       <ChevronUp v-if="expanded" />
       <ChevronDown v-else />
-    </button>
+    </Button>
 
     <footer v-if="hasAudit" class="mobile-attr-card__audit">
       <span v-if="auditPrimaryText" class="mobile-attr-card__audit-primary">
@@ -112,6 +114,7 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from 'vue'
 import { ChevronDown, ChevronUp, Clock } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 
 export interface MobileAttributeTile {
   key: string
@@ -223,13 +226,13 @@ const auditPrimaryText = computed(() => {
     (part): part is string => !isValueBlank(part),
   )
   if (parts.length === 0) return ''
-  const label = props.audit.createdLabel || '创建'
+  const label = props.audit.createdLabel !== undefined && props.audit.createdLabel !== '' ? props.audit.createdLabel : '创建'
   return `${label}：${parts.join(' · ')}`
 })
 
 const auditSecondaryText = computed(() => {
   if (!props.audit || isValueBlank(props.audit.updatedAt)) return ''
-  const label = props.audit.updatedLabel || '更新'
+  const label = props.audit.updatedLabel !== undefined && props.audit.updatedLabel !== '' ? props.audit.updatedLabel : '更新'
   return `${label}：${props.audit.updatedAt}`
 })
 

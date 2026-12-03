@@ -84,7 +84,7 @@ function handleTabChange(value: string): void {
           'focus-visible:ring-offset-2',
           // Disabled state（MASTER.md §11.1）
           'disabled:pointer-events-none',
-          'disabled:opacity-40',
+          'disabled:opacity-disabled',
           // Active state
           'data-[state=active]:text-brand',
           'data-[state=active]:font-semibold',

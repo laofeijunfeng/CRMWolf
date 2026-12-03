@@ -69,7 +69,11 @@ const stubs = await vi.hoisted(async () => {
   return { passthrough, button, avatarImage, dialog, dataViewStatePanel }
 })
 
-vi.mock('@/components/crmwolf', () => ({ CopyableText, DataViewStatePanel: stubs.dataViewStatePanel }))
+vi.mock('@/components/crmwolf', () => ({
+  CopyableText,
+  DataViewStatePanel: stubs.dataViewStatePanel,
+  StatusBadge: stubs.passthrough('StatusBadge'),
+}))
 vi.mock('@/components/ui/avatar', () => ({
   Avatar: stubs.passthrough('Avatar'), AvatarFallback: stubs.passthrough('AvatarFallback'), AvatarImage: stubs.avatarImage,
 }))

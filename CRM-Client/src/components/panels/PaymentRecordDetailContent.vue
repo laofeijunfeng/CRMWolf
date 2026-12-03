@@ -39,7 +39,7 @@ import {
   CardTitle
 } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Empty,
@@ -266,17 +266,16 @@ function formatCreator(record: PaymentRecordDetailInfo | null | undefined): stri
 
 const basicInfoMobileItems = computed<MobileAttributeItem[]>(() => {
   const record = detailRecord.value
-  const items: MobileAttributeItem[] = []
   const stageName = record?.stage_name ?? props.stageName
-  if (stageName) {
-    items.push({
-      key: 'stage_name',
-      label: '回款阶段',
-      value: stageName,
-      icon: Layers,
-    })
-  }
-  items.push(
+  return [
+    ...(stageName !== undefined && stageName !== null && stageName !== ''
+      ? [{
+          key: 'stage_name',
+          label: '回款阶段',
+          value: stageName,
+          icon: Layers,
+        }]
+      : []),
     {
       key: 'payment_date',
       label: '回款日期',
@@ -290,8 +289,7 @@ const basicInfoMobileItems = computed<MobileAttributeItem[]>(() => {
       value: record?.actual_payer_name,
       icon: User,
     },
-  )
-  return items
+  ]
 })
 
 const basicInfoMobileAudit = computed<MobileAttributeAudit | null>(() => {
@@ -511,9 +509,9 @@ watch(
 
       <DetailSheetHeader class="record-sheet-header">
         <div class="record-header-summary">
-          <div v-if="hasRecord" class="title-avatar" aria-hidden="true">
-            {{ (detailRecord?.record_number ?? '款').charAt(0) }}
-          </div>
+          <Avatar v-if="hasRecord" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ (detailRecord?.record_number ?? '款').charAt(0) }}</AvatarFallback>
+          </Avatar>
 
           <div class="header-title-block">
             <DetailSheetTitle class="record-sheet-title">
@@ -525,17 +523,13 @@ watch(
                 type="paymentConfirmation"
                 :status="detailRecord?.confirmation_status ?? 'PENDING'"
               />
-              <Badge
+              <StatusBadge
                 v-if="hasRecord && isDraftApprovalPhase"
-                variant="status"
-                data-tone="neutral"
-                data-status-domain="paymentApprovalPhase"
-                data-status-value="draft"
-                role="status"
+                type="approvalPhase"
+                status="draft"
+                size="small"
                 aria-label="审批状态：待提交"
-              >
-                待提交
-              </Badge>
+              />
               <ApprovalStatusBadge
                 v-else-if="hasRecord && approvalStatus"
                 :status="approvalStatus ?? ''"
@@ -609,9 +603,9 @@ watch(
             <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
             <section class="payment-record-mobile-hero mobile-detail-hero" aria-label="回款记录摘要">
               <div class="mobile-detail-hero__head">
-                <div class="mobile-detail-hero__avatar">
-                  {{ (detailRecord?.record_number ?? '款').charAt(0) }}
-                </div>
+                <Avatar class="mobile-detail-hero__avatar" aria-hidden="true">
+                  <AvatarFallback>{{ (detailRecord?.record_number ?? '款').charAt(0) }}</AvatarFallback>
+                </Avatar>
                 <div class="mobile-detail-hero__heading">
                   <h2 class="mobile-detail-hero__title">
                     {{ detailRecord?.record_number ?? '回款记录详情' }}
@@ -996,20 +990,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     align-items: flex-start;
     flex-wrap: wrap;
   }
-}
-
-.title-avatar {
-  width: $record-title-avatar-size;
-  height: $record-title-avatar-size;
-  border-radius: 9999px;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .header-title-block {

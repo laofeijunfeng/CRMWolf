@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
@@ -28,8 +27,7 @@ const props = withDefaults(defineProps<{
 </script>
 
 <template>
-  <TooltipProvider v-if="props.tooltip" :delay-duration="250">
-    <Tooltip>
+  <Tooltip v-if="props.tooltip">
       <TooltipTrigger as-child>
         <Button
           v-bind="$attrs"
@@ -58,7 +56,6 @@ const props = withDefaults(defineProps<{
       </TooltipTrigger>
       <TooltipContent>{{ props.tooltip }}</TooltipContent>
     </Tooltip>
-  </TooltipProvider>
 
   <Button
     v-else

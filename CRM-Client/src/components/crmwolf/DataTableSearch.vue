@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
   }
 
   .data-table-search-input {
-    font-size: 16px;
+    font-size: 1rem;
   }
 }
 </style>

@@ -156,7 +156,6 @@ describe('ListViewStateSummary', () => {
 
     const pill = wrapper.get('.list-view-state-summary-filter')
     expect(pill.attributes('aria-label')).toBe('累计进度 50% – 80%')
-    expect(pill.attributes('title')).toBe('累计进度 50% – 80%')
     expect(pill.get('.list-view-state-summary-chip-body').text()).toContain('累计进度')
     expect(pill.get('.list-view-state-summary-chip-body').text()).toContain('50% – 80%')
     await wrapper.get('.list-view-state-summary-remove').trigger('click')

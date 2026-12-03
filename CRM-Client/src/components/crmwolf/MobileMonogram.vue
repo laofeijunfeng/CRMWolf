@@ -1,11 +1,19 @@
 <template>
-  <span class="mobile-monogram" :data-tone="resolvedTone" aria-hidden="true">
-    {{ initial }}
-  </span>
+  <Avatar
+    class="mobile-monogram"
+    shape="square"
+    :data-tone="resolvedTone"
+    aria-hidden="true"
+  >
+    <AvatarFallback class="mobile-monogram__fallback">
+      {{ initial }}
+    </AvatarFallback>
+  </Avatar>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 
 type MonogramTone = 'info' | 'success' | 'warning' | 'danger' | 'neutral'
 
@@ -47,5 +55,13 @@ const resolvedTone = computed<MonogramTone>(() => {
   line-height: 1;
   background-color: color-mix(in srgb, hsl(var(--tone, var(--brand))) 13%, hsl(var(--card)));
   color: color-mix(in srgb, hsl(var(--tone, var(--brand))) 82%, hsl(var(--foreground)));
+}
+
+.mobile-monogram__fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
 }
 </style>

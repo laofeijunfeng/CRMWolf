@@ -1,13 +1,15 @@
 <template>
   <div class="detail-sheet-mobile-bar">
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon"
       class="detail-sheet-mobile-bar__back"
       :aria-label="backLabel"
       @click="emit('back')"
     >
       <ChevronLeft class="detail-sheet-mobile-bar__icon" aria-hidden="true" />
-    </button>
+    </Button>
     <h2 class="detail-sheet-mobile-bar__title">{{ title }}</h2>
     <div v-if="$slots['right']" class="detail-sheet-mobile-bar__right">
       <slot name="right" />
@@ -18,6 +20,7 @@
 
 <script setup lang="ts">
 import { ChevronLeft } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 
 withDefaults(
   defineProps<{

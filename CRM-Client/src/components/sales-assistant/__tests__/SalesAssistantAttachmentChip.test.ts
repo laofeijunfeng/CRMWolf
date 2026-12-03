@@ -45,7 +45,7 @@ it('keeps a long attachment name on one truncated line with the full name in its
   await input.trigger('change')
 
   const chip = mounted.get('[data-assistant-attachment-chip]')
-  const name = chip.get(`[title="${LONG_NAME}"]`)
+  const name = chip.get('span.truncate')
   expect(name.text()).toBe(LONG_NAME)
   expect(name.classes()).toContain('truncate')
   expect(chip.get('button').attributes('aria-label')).toBe(`移除附件 ${LONG_NAME}`)
@@ -175,7 +175,6 @@ it('renders filename fallback chip when authenticated attachment preview fetch f
   expect(fallback.text()).toContain('broken.png')
   expect(fallback.text()).toContain('图片加载失败')
   expect(fallback.text()).not.toContain('已过期')
-  expect(fallback.attributes('title')).toBe('broken.png · 图片加载失败')
 })
 
 it('labels server-expired attachments without fetching them and keeps the message text', async () => {
@@ -206,7 +205,6 @@ it('labels server-expired attachments without fetching them and keeps the messag
   const label = mounted.get('[data-assistant-user-attachment-fallback]')
   expect(label.text()).toContain('图片已过期（保留 90 天）')
   expect(label.text()).not.toContain('加载失败')
-  expect(label.attributes('title')).toBe(`${LONG_NAME} · 图片已过期（保留 90 天）`)
   expect(label.get(`span.truncate`).text()).toBe(LONG_NAME)
   expect(label.find('button').exists()).toBe(false)
   expect(mounted.text()).toContain('三个月前的截图')

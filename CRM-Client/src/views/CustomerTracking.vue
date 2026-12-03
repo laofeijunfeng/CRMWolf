@@ -18,7 +18,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
-import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, TableRowActions } from '@/components/crmwolf'
+import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions } from '@/components/crmwolf'
 import type { ActionConfig, MobileStatusTone, TableRowActionSet } from '@/components/crmwolf'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -26,8 +26,8 @@ import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DateField, TextareaField } from '@/components/crmwolf'
 import {
   Dialog,
@@ -837,11 +837,11 @@ function statusLabel(status: string): string {
   return '待处理'
 }
 
-function statusVariant(status: string, requiresConfirmation = false): 'default' | 'secondary' | 'destructive' | 'outline' {
-  if (requiresConfirmation) return 'secondary'
-  if (status === 'COMPLETED') return 'default'
-  if (status === 'CANCELLED') return 'secondary'
-  return 'outline'
+function trackingStatusKey(status: string, requiresConfirmation = false): 'warning' | 'success' | 'inactive' | 'pending' {
+  if (requiresConfirmation) return 'warning'
+  if (status === 'COMPLETED') return 'success'
+  if (status === 'CANCELLED') return 'inactive'
+  return 'pending'
 }
 
 function statusDotTone(status: string, requiresConfirmation = false): MobileStatusTone {
@@ -1117,12 +1117,14 @@ watchEffect(() => {
             :aria-label="`查看客户追踪详情，追踪内容：${row.tracking_content}`"
             @click.stop="openDetail(row)"
           >
-            <span
-              class="block max-w-full line-clamp-2 whitespace-normal underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline"
-              :title="row.tracking_content"
-            >
-              {{ row.tracking_content }}
-            </span>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <span class="block max-w-full line-clamp-2 whitespace-normal underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline">
+                  {{ row.tracking_content }}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent class="max-w-sm whitespace-pre-wrap">{{ row.tracking_content }}</TooltipContent>
+            </Tooltip>
           </button>
           <div
             v-if="firstPendingConfirmation(row)"
@@ -1141,15 +1143,15 @@ watchEffect(() => {
       </template>
 
       <template #cell-status_label="{ row }">
-        <Badge :variant="statusVariant(row.status, hasPendingConfirmation(row))">{{ row.status_label }}</Badge>
+        <StatusBadge type="generic" :status="trackingStatusKey(row.status, hasPendingConfirmation(row))" :label="row.status_label" />
       </template>
 
       <template #cell-tracking_time="{ row }">
         <HoverInfo side="top" align="start" content-class="tracking-time-hover-card">
           <template #trigger>
-            <span class="tracking-time-badge" :class="`tracking-time-badge--${row.tracking_time_tone}`">
+            <button type="button" class="tracking-time-badge" :class="`tracking-time-badge--${row.tracking_time_tone}`" @click.stop>
               {{ row.tracking_time }}
-            </span>
+            </button>
           </template>
           <div class="grid gap-space-1">
             <div
@@ -1282,9 +1284,11 @@ watchEffect(() => {
                 :items="selectedTaskMobileItems"
               >
                 <template #item-status="{ item }">
-                  <Badge :variant="statusVariant(selectedTask.status, selectedPendingConfirmation !== null)">
-                    {{ item.value }}
-                  </Badge>
+                  <StatusBadge
+                    type="generic"
+                    :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
+                    :label="item.value != null ? String(item.value) : undefined"
+                  />
                 </template>
               </MobileAttributeCard>
               <Card v-else class="tracking-detail-card rounded-lg">
@@ -1297,7 +1301,7 @@ watchEffect(() => {
                       <div v-for="attribute in selectedTaskAttributes" :key="attribute.label" class="flex min-w-0 flex-col gap-space-1">
                         <dt class="text-caption font-medium leading-[var(--line-height-body)] text-muted-foreground">{{ attribute.label }}</dt>
                         <dd class="min-w-0 text-body font-medium text-muted-foreground [overflow-wrap:anywhere]">
-                          <Badge v-if="attribute.status" :variant="statusVariant(selectedTask.status, selectedPendingConfirmation !== null)">{{ attribute.value }}</Badge>
+                          <StatusBadge v-if="attribute.status" type="generic" :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)" :label="attribute.value" />
                           <template v-else>{{ attribute.value }}</template>
                         </dd>
                       </div>

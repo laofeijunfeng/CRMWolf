@@ -359,23 +359,17 @@
                     :value="field.value"
                     tone="warning"
                   />
-                  <Badge
+                  <StatusBadge
                     v-else-if="field.statusDomain"
-                    variant="status"
-                    :data-tone="getStatusPresentation(field.statusDomain, field.value?.toString()).tone"
-                    :data-status-domain="field.statusDomain"
-                    :data-status-value="field.value"
-                    :title="field.value == null || getStatusPresentation(field.statusDomain, field.value.toString()).traceValue !== undefined ? `${field.statusDomain}: ${String(field.value)}` : undefined"
-                    role="status"
-                  >
-                    {{ getStatusPresentation(field.statusDomain, field.value?.toString()).label }}
-                  </Badge>
-                  <Badge
+                    :type="field.statusDomain"
+                    :status="field.value?.toString() ?? ''"
+                  />
+                  <StatusBadge
                     v-else-if="field.type === 'status'"
-                    variant="outline"
-                  >
-                    {{ displayFieldValue(field.value) }}
-                  </Badge>
+                    type="generic"
+                    :status="field.value?.toString() ?? ''"
+                    :label="displayFieldValue(field.value)"
+                  />
                 </template>
                 <template v-if="invoiceBillingType" #after>
                   <section class="approval-mobile-billing" aria-label="开票信息">
@@ -472,19 +466,17 @@
                         <AmountText :value="field.value" tone="warning" />
                       </div>
                       <div v-else-if="field.statusDomain" class="break-all text-body font-medium text-muted-foreground">
-                        <Badge
-                          variant="status"
-                          :data-tone="getStatusPresentation(field.statusDomain, field.value?.toString()).tone"
-                          :data-status-domain="field.statusDomain"
-                          :data-status-value="field.value"
-                          :title="field.value == null || getStatusPresentation(field.statusDomain, field.value.toString()).traceValue !== undefined ? `${field.statusDomain}: ${String(field.value)}` : undefined"
-                          role="status"
-                        >
-                          {{ getStatusPresentation(field.statusDomain, field.value?.toString()).label }}
-                        </Badge>
+                        <StatusBadge
+                          :type="field.statusDomain"
+                          :status="field.value?.toString() ?? ''"
+                        />
                       </div>
                       <div v-else-if="field.type === 'status'" class="break-all text-body font-medium text-muted-foreground">
-                        <Badge variant="outline">{{ displayFieldValue(field.value) }}</Badge>
+                        <StatusBadge
+                          type="generic"
+                          :status="field.value?.toString() ?? ''"
+                          :label="displayFieldValue(field.value)"
+                        />
                       </div>
                       <div v-else-if="field.type === 'mono'" class="break-all font-mono text-sm font-medium text-muted-foreground">{{ displayFieldValue(field.value) }}</div>
                       <div v-else class="break-all text-body font-medium text-muted-foreground">{{ displayFieldValue(field.value) }}</div>
@@ -716,26 +708,17 @@
         </DialogHeader>
 
         <div class="space-y-4">
-          <Textarea
+          <TextareaField
+            id="quick-reject-reason"
             v-model="quickRejectReason"
             data-testid="quick-reject-reason"
             placeholder="请填写驳回理由"
             :rows="4"
             :maxlength="500"
-            class="min-h-[44px]"
-            id="quick-reject-reason"
-            :aria-invalid="quickRejectReasonError ? 'true' : undefined"
-            :aria-describedby="quickRejectReasonError ? 'quick-reject-reason-error' : undefined"
+            control-class="min-h-[44px]"
+            :error="quickRejectReasonError"
             @update:model-value="quickRejectReasonError = ''"
           />
-          <p
-            v-if="quickRejectReasonError"
-            id="quick-reject-reason-error"
-            class="text-sm text-destructive"
-            role="alert"
-          >
-            {{ quickRejectReasonError }}
-          </p>
           <p class="text-sm text-muted-foreground text-right">
             {{ quickRejectReason.length }} / 500
           </p>
@@ -797,7 +780,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-vue-next'
-import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot } from '@/components/crmwolf'
+import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -809,7 +792,6 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'

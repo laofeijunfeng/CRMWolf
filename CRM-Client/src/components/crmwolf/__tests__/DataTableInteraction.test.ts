@@ -364,7 +364,7 @@ describe('DataTable row context menu', () => {
     const wrapper = mountActionTable()
     expect(wrapper.get('th.data-table-actions-header').text()).toBe('操作')
     expect(wrapper.get('.data-table-actions-cell').text()).toContain('编辑')
-    expect(wrapper.get('[aria-label="更多操作"]').attributes('title')).toBe('更多操作')
+    expect(wrapper.find('[aria-label="更多操作"]').exists()).toBe(true)
     expect(wrapper.get('.data-table-actions-cell').findAll('button')).toHaveLength(2)
 
     await wrapper.get('.data-table-actions-cell button').trigger('click')
