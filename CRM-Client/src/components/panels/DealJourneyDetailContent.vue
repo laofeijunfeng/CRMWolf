@@ -1176,7 +1176,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     </div>
 
     <ScrollArea class="flex-1">
-      <div class="deal-journey-detail-body p-6 sm:space-y-6">
+      <div class="deal-journey-detail-body p-6 flex flex-col gap-6">
         <div
           v-if="loading"
           role="status"

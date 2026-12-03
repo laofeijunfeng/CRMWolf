@@ -607,6 +607,7 @@ onMounted(() => {
     :visible="customerDetailVisible"
     @update:visible="handleCustomerDetailVisibleChange"
     @refresh="refreshJourneyProjection"
+    @view-customer="handleViewCustomer"
   />
 </template>
 

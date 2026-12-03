@@ -335,7 +335,7 @@ watch(
 
       <!-- Content -->
       <ScrollArea class="flex-1">
-        <div class="lead-detail-sheet__body p-6 sm:space-y-6 min-h-[600px] transition-opacity duration-200">
+        <div class="lead-detail-sheet__body p-6 flex flex-col gap-6 min-h-[600px] transition-opacity duration-200">
           <!-- 加载骨架屏（保持与实际内容相近的高度，避免加载时抖动）-->
           <template v-if="loading">
             <div class="space-y-4">

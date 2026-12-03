@@ -19,6 +19,7 @@ const routerReplace = vi.hoisted(() => vi.fn(() => Promise.resolve()))
 const customerApi = vi.hoisted(() => ({
   getCustomerDetail: vi.fn(),
   getCustomerMembers: vi.fn(),
+  getCustomerRelations: vi.fn(),
 }))
 const customerActivityApi = vi.hoisted(() => ({ getActivities: vi.fn() }))
 const dealJourneyApi = vi.hoisted(() => ({
@@ -166,6 +167,7 @@ vi.mock('@/components/ui/accordion', () => ({
 
 vi.mock('@/components/panels/FollowUpPanel.vue', () => ({ default: defineComponent({ name: 'FollowUpPanel', setup: () => () => h('div', 'followup') }) }))
 vi.mock('@/components/panels/ContactsPanel.vue', () => ({ default: defineComponent({ name: 'ContactsPanel', setup: () => () => h('div', 'contacts') }) }))
+vi.mock('@/components/panels/CustomerRelationsPanel.vue', () => ({ default: defineComponent({ name: 'CustomerRelationsPanel', setup: () => () => h('div', 'relations') }) }))
 vi.mock('@/components/panels/DealJourneysPanel.vue', () => ({
   default: defineComponent({
     name: 'DealJourneysPanel',
@@ -251,6 +253,7 @@ vi.mock('@/components/dialogs/DeploymentInfoFormDialog.vue', () => ({
     }),
   }),
 }))
+vi.mock('@/components/dialogs/CustomerRelationDialog.vue', () => ({ default: defineComponent({ name: 'CustomerRelationDialog', setup: () => () => null }) }))
 
 const JOURNEY_PUBLIC_ID = 'djy_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const SECOND_JOURNEY_PUBLIC_ID = 'djy_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -330,6 +333,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
     invoiceApi.getInvoiceTitles.mockResolvedValue({ invoice_titles: [] })
     deploymentApi.list.mockResolvedValue([])
     customerApi.getCustomerMembers.mockResolvedValue([])
+    customerApi.getCustomerRelations.mockResolvedValue([])
   })
 
 

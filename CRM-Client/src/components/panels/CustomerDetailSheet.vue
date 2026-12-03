@@ -24,6 +24,7 @@ import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 // Panels
 import FollowUpPanel from '@/components/panels/FollowUpPanel.vue'
 import ContactsPanel from '@/components/panels/ContactsPanel.vue'
+import CustomerRelationsPanel from '@/components/panels/CustomerRelationsPanel.vue'
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
@@ -37,14 +38,17 @@ import ContactFormDialog from '@/components/dialogs/ContactFormDialog.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import InvoiceTitleFormDialog from '@/components/dialogs/InvoiceTitleFormDialog.vue'
 import DeploymentInfoFormDialog from '@/components/dialogs/DeploymentInfoFormDialog.vue'
+import CustomerRelationDialog from '@/components/dialogs/CustomerRelationDialog.vue'
 
-import { Box, Building2, Calendar, Compass, MapPin, Pencil, Plus, ShieldCheck, ShoppingBag, User, Users } from 'lucide-vue-next'
+import { AlertTriangle, Box, Building2, Calendar, Compass, MapPin, Pencil, Plus, ShieldCheck, ShoppingBag, User, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
-import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberResponse } from '@/api/customer'
+import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberResponse, type CustomerRelationResponse } from '@/api/customer'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
+import { confirmDialog } from '@/utils/confirmDialog'
+import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
 import customerActivityApi, { type CustomerActivityResponse } from '@/api/customerActivity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
@@ -113,10 +117,12 @@ const contactDialogOpen = ref(false)
 const opportunityDialogOpen = ref(false)
 const invoiceTitleDialogOpen = ref(false)
 const deploymentDialogOpen = ref(false)
+const relationDialogOpen = ref(false)
 
 // ==================== Edit States ====================
 const editingContact = ref<ContactResponse | null>(null)
 const editingInvoiceTitle = ref<InvoiceTitleResponse | null>(null)
+const editingRelation = ref<CustomerRelationResponse | null>(null)
 
 // ==================== Detail Sheet States (Task 6) ====================
 const selectedJourneyId = ref<string | null>(null)
@@ -135,12 +141,15 @@ const selectedJourney = computed(() => (
 const invoiceTitles = ref<InvoiceTitleResponse[]>([])
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerMembers = ref<CustomerMemberResponse[]>([])
+const customerRelations = ref<CustomerRelationResponse[]>([])
+const entityChangeNewEntities = computed(() => getEntityChangeNewEntityRelations(customerRelations.value))
 type CustomerDetailPanelKey =
   | 'followUps'
   | 'journeys'
   | 'invoiceTitles'
   | 'deployments'
   | 'customerMembers'
+  | 'customerRelations'
 const panelErrors = ref<Partial<Record<CustomerDetailPanelKey, FeedbackError | undefined>>>({})
 const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   followUps: false,
@@ -148,6 +157,7 @@ const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   invoiceTitles: false,
   deployments: false,
   customerMembers: false,
+  customerRelations: false,
 })
 const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'followUps',
@@ -155,6 +165,7 @@ const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'invoiceTitles',
   'deployments',
   'customerMembers',
+  'customerRelations',
 ]
 const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   followUps: 0,
@@ -162,6 +173,7 @@ const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   invoiceTitles: 0,
   deployments: 0,
   customerMembers: 0,
+  customerRelations: 0,
 }
 let latestLoadRequestId = 0
 const detailScrollAreaRef = ref<ComponentPublicInstance | HTMLElement | null>(null)
@@ -493,7 +505,8 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       journeysResult,
       invoiceTitlesResult,
       deploymentsResult,
-      customerMembersResult
+      customerMembersResult,
+      customerRelationsResult,
     ] = await Promise.allSettled([
       customerApi.getCustomerDetail(customerId),
       customerActivityApi.getActivities(customerId),
@@ -503,6 +516,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
         : Promise.resolve<InvoiceTitleListResponse>({ invoice_titles: [] }),
       deploymentApi.list(customerId),
       customerApi.getCustomerMembers(customerId),
+      customerApi.getCustomerRelations(customerId),
     ])
 
     if (customerDetailResult.status === 'rejected') {
@@ -519,12 +533,14 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       invoiceTitles: invoiceTitlesResult.status === 'fulfilled' && isCurrentPanelLoad('invoiceTitles'),
       deployments: deploymentsResult.status === 'fulfilled' && isCurrentPanelLoad('deployments'),
       customerMembers: customerMembersResult.status === 'fulfilled' && isCurrentPanelLoad('customerMembers'),
+      customerRelations: customerRelationsResult.status === 'fulfilled' && isCurrentPanelLoad('customerRelations'),
     }
     const followUpsData = readPanel(followUpsResult, 'followUps', '客户活动', followUps.value)
     const journeysData = readPanel(journeysResult, 'journeys', '业务旅程', journeys.value)
     const invoiceTitlesData = readPanel(invoiceTitlesResult, 'invoiceTitles', '发票抬头', { invoice_titles: invoiceTitles.value })
     const deploymentsData = readPanel(deploymentsResult, 'deployments', '部署信息', deployments.value)
     const customerMembersData = readPanel(customerMembersResult, 'customerMembers', '客户团队', customerMembers.value)
+    const customerRelationsData = readPanel(customerRelationsResult, 'customerRelations', '关联客户', customerRelations.value)
     if (isCurrentPanelLoad('followUps')) followUps.value = followUpsData
     if (isCurrentPanelLoad('journeys')) {
       journeys.value = journeysData
@@ -533,7 +549,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (isCurrentPanelLoad('invoiceTitles')) invoiceTitles.value = invoiceTitlesData.invoice_titles ?? []
     if (isCurrentPanelLoad('deployments')) deployments.value = deploymentsData
     if (isCurrentPanelLoad('customerMembers')) customerMembers.value = customerMembersData
-
+    if (isCurrentPanelLoad('customerRelations')) customerRelations.value = customerRelationsData
     CUSTOMER_DETAIL_PANELS.forEach((panel) => {
       if (isCurrentPanelLoad(panel)) setPanelLoading(panel, false)
     })
@@ -587,6 +603,8 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
       return runPanelRequest(panel, '部署信息', () => deploymentApi.list(customerId), (data) => { deployments.value = data })
     case 'customerMembers':
       return runPanelRequest(panel, '客户团队', () => customerApi.getCustomerMembers(customerId), (data) => { customerMembers.value = data })
+    case 'customerRelations':
+      return runPanelRequest(panel, '关联客户', () => customerApi.getCustomerRelations(customerId), (data) => { customerRelations.value = data })
   }
 }
 
@@ -594,6 +612,66 @@ const refreshCustomerMembers = async (): Promise<void> => {
   const refreshed = await retryPanel('customerMembers')
   warnIfCustomerDetailRefreshFailed(refreshed, '客户团队操作')
   emit('refresh')
+}
+
+const handleCreateRelation = (): void => {
+  if (!canEditCurrentCustomer.value) {
+    toast.error('你没有编辑该客户关联关系的权限')
+    return
+  }
+  editingRelation.value = null
+  relationDialogOpen.value = true
+}
+
+const handleEditRelation = (relation: CustomerRelationResponse): void => {
+  if (!canEditCurrentCustomer.value) {
+    toast.error('你没有编辑该客户关联关系的权限')
+    return
+  }
+  editingRelation.value = relation
+  relationDialogOpen.value = true
+}
+
+const handleRelationDialogClose = (open: boolean): void => {
+  relationDialogOpen.value = open
+  if (!open) {
+    editingRelation.value = null
+  }
+}
+
+const handleRelationSuccess = async (): Promise<void> => {
+  relationDialogOpen.value = false
+  editingRelation.value = null
+  const refreshed = await retryPanel('customerRelations')
+  warnIfCustomerDetailRefreshFailed(refreshed, '关联客户更新')
+  emit('refresh')
+}
+
+const handleDeleteRelation = async (relation: CustomerRelationResponse): Promise<void> => {
+  if (!canEditCurrentCustomer.value || props.customerId === null) {
+    toast.error('你没有解除该客户关联关系的权限')
+    return
+  }
+  const confirmed = await confirmDialog(
+    `确定解除与「${relation.related_customer.account_name}」的关联关系？解除后双方客户详情中的关联记录将同步移除。`,
+    '解除关联',
+    { variant: 'destructive', confirmText: '确认解除' },
+  )
+  if (!confirmed) return
+  try {
+    await customerApi.deleteCustomerRelation(props.customerId, relation.id)
+    toast.success('关联关系已解除')
+    const refreshed = await retryPanel('customerRelations')
+    warnIfCustomerDetailRefreshFailed(refreshed, '关联关系解除')
+    emit('refresh')
+  } catch (error) {
+    handleApiError(error, '解除关联关系')
+  }
+}
+
+const handleViewRelatedCustomer = (targetCustomerId: string): void => {
+  if (isSourceMode.value) return
+  emit('view-customer', targetCustomerId)
 }
 
 // ==================== Dialog Handlers ====================
@@ -953,15 +1031,20 @@ watch(() => props.visible, (visible): void => {
     journeys.value = []
     invoiceTitles.value = []
     deployments.value = []
+    customerRelations.value = []
     // Clear nested sheet states
     customerEditDialogOpen.value = false
     deploymentDialogOpen.value = false
+    relationDialogOpen.value = false
+    editingRelation.value = null
   }
 }, { immediate: true })
 
 watch(() => props.customerId, (customerId, previousCustomerId): void => {
   if (customerId !== previousCustomerId) {
     deploymentDialogOpen.value = false
+    relationDialogOpen.value = false
+    editingRelation.value = null
     clearFollowUpPollingTimer()
   }
   if (!props.visible || customerId === null || customerId === previousCustomerId) return
@@ -1099,7 +1182,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </template>
             </ErrorState>
           </div>
-          <div v-else class="customer-detail-sheet__body p-6 sm:space-y-6">
+          <div v-else class="customer-detail-sheet__body p-6 flex flex-col gap-6">
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -1165,6 +1248,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </Tabs>
 
             <template v-if="activePanel === 'customer-info'">
+              <div
+                v-if="entityChangeNewEntities.length > 0"
+                class="customer-entity-change-banner"
+                role="status"
+              >
+                <div
+                  v-for="relation in entityChangeNewEntities"
+                  :key="relation.id"
+                  class="customer-entity-change-banner__row"
+                >
+                  <div class="customer-entity-change-banner__content">
+                    <AlertTriangle class="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>
+                      已变更签约主体 → 新主体：{{ relation.related_customer.account_name }}（{{ formatRelatedCustomerLicenseText(relation.related_customer) }}）
+                    </span>
+                  </div>
+                  <button
+                    v-if="!isSourceMode"
+                    type="button"
+                    class="customer-entity-change-banner__link"
+                    @click="handleViewRelatedCustomer(relation.related_customer.id)"
+                  >
+                    查看新主体 →
+                  </button>
+                </div>
+              </div>
               <MobileAttributeCard
                 v-if="isMobile"
                 :title="isSourceMode ? (customer?.account_name || '基本信息') : '基本信息'"
@@ -1245,6 +1354,37 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   </div>
                 </CardContent>
               </Card>
+
+              <ErrorState
+                v-if="panelErrors.customerRelations"
+                :variant="panelErrors.customerRelations.variant ?? 'error'"
+                :title="panelErrors.customerRelations.title"
+                :description="panelErrors.customerRelations.description"
+              >
+                <template #action>
+                  <Button
+                    v-if="panelErrors.customerRelations.retryable !== false"
+                    type="button"
+                    size="sm"
+                    @click="retryPanel('customerRelations')"
+                  >
+                    重新加载
+                  </Button>
+                </template>
+              </ErrorState>
+              <CustomerRelationsPanel
+                v-else
+                :relations="customerRelations"
+                :loading="panelLoading.customerRelations"
+                :show-add="!isSourceMode && canEditCurrentCustomer"
+                :can-edit="!isSourceMode && canEditCurrentCustomer"
+                :can-delete="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @add="handleCreateRelation"
+                @edit="handleEditRelation"
+                @delete="handleDeleteRelation"
+                @view-customer="handleViewRelatedCustomer"
+              />
 
               <ContactsPanel
                 :customer-id="customerId ?? ''"
@@ -1533,6 +1673,16 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
     @update:open="deploymentDialogOpen = $event"
     @success="handleDeploymentSuccess"
   />
+
+  <CustomerRelationDialog v-bind="elevated ? { elevated: true } : {}"
+    v-if="customerId !== null"
+    :customer-id="customerId"
+    :current-customer="customer"
+    :open="relationDialogOpen"
+    :relation="editingRelation"
+    @update:open="handleRelationDialogClose"
+    @success="handleRelationSuccess"
+  />
 </template>
 
 <style scoped lang="scss">
@@ -1557,6 +1707,49 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   .drilldown-fade-enter-active,
   .drilldown-fade-leave-active {
     transition-duration: 0.01ms;
+  }
+}
+
+.customer-entity-change-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #f5d08a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.customer-entity-change-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.customer-entity-change-banner__content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.customer-entity-change-banner__link {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--primary));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
   }
 }
 

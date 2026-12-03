@@ -438,3 +438,57 @@ export const InvoiceApplicationResponseSchema = z.object({
 })
 
 export type InvoiceApplicationResponse = z.infer<typeof InvoiceApplicationResponseSchema>
+
+// ===== 客户双向关联 =====
+export const CustomerRelationTypeSchema = z.enum([
+  'GROUP_SUBSIDIARY',
+  'SIBLING',
+  'REFERRAL',
+  'ENTITY_CHANGE',
+  'OTHER',
+])
+
+export type CustomerRelationType = z.infer<typeof CustomerRelationTypeSchema>
+
+export const CustomerRelationDirectionSchema = z.enum([
+  'PARENT_GROUP',
+  'SUBSIDIARY',
+  'SIBLING',
+  'REFERRER',
+  'REFERRED',
+  'OLD_ENTITY',
+  'NEW_ENTITY',
+  'OTHER',
+])
+
+export type CustomerRelationDirection = z.infer<typeof CustomerRelationDirectionSchema>
+
+export const RelatedCustomerSummarySchema = z.object({
+  id: z.string().min(1),
+  public_id: z.string().min(1),
+  account_name: z.string().min(1),
+  city: z.string().default(''),
+  derived_status: z.string(),
+  derived_status_label: z.string(),
+  license_type: z.string().nullable().optional(),
+  license_expiry_date: z.string().nullable().optional(),
+  license_is_permanent: z.boolean().default(false),
+  license_status: z.string(),
+})
+
+export type RelatedCustomerSummary = z.infer<typeof RelatedCustomerSummarySchema>
+
+export const CustomerRelationResponseSchema = z.object({
+  id: z.number().int().positive(),
+  relation_type: CustomerRelationTypeSchema,
+  direction: CustomerRelationDirectionSchema,
+  remark: z.string().nullable().optional(),
+  created_time: z.string(),
+  updated_time: z.string(),
+  related_customer: RelatedCustomerSummarySchema,
+})
+
+export type CustomerRelationResponse = z.infer<typeof CustomerRelationResponseSchema>
+
+export const CustomerRelationListSchema = z.array(CustomerRelationResponseSchema)
+export const RelatedCustomerSummaryListSchema = z.array(RelatedCustomerSummarySchema)

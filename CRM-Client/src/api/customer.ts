@@ -20,8 +20,19 @@ import {
   CustomerChartBucketCustomersSchema,
   CustomerAssignmentPreviewResponseSchema,
   CustomerIndustryHierarchySchema,
+  CustomerRelationResponseSchema,
+  CustomerRelationListSchema,
+  RelatedCustomerSummaryListSchema,
 } from '@/schemas/customer'
-import type { CustomerChartBucketCustomers, CustomerChartResponse, CustomerIndustryHierarchy } from '@/schemas/customer'
+import type {
+  CustomerChartBucketCustomers,
+  CustomerChartResponse,
+  CustomerIndustryHierarchy,
+  CustomerRelationDirection,
+  CustomerRelationResponse,
+  CustomerRelationType,
+  RelatedCustomerSummary,
+} from '@/schemas/customer'
 
 /**
  * 验证 API 响应数据
@@ -480,6 +491,30 @@ export interface CustomerMemberPayload {
   remark?: string | null
 }
 
+export type {
+  CustomerRelationDirection,
+  CustomerRelationResponse,
+  CustomerRelationType,
+  RelatedCustomerSummary,
+}
+
+export interface CustomerRelationCreatePayload {
+  related_customer_id: string
+  direction: CustomerRelationDirection
+  remark?: string | null
+}
+
+export interface CustomerRelationUpdatePayload {
+  remark?: string | null
+}
+
+export interface CustomerCreatePrefill {
+  account_name?: string
+  city?: string
+  product_public_id?: string
+  industry?: string
+}
+
 export type CustomerExportTab = 'all' | 'collaborated' | 'public'
 
 export interface PublicCustomerQueryParams {
@@ -665,6 +700,49 @@ const customerApi = {
 
   removeCustomerMember: (customerId: string, memberId: number): Promise<{ message: string }> =>
     api.delete<{ message: string }>('/v1/customers/' + customerId + '/members/' + memberId),
+
+  getCustomerRelations: (customerId: string): Promise<CustomerRelationResponse[]> =>
+    api.get<CustomerRelationResponse[]>(
+      '/v1/customers/' + customerId + '/relations',
+      undefined,
+      CustomerRelationListSchema,
+    ),
+
+  searchRelationCandidates: (
+    customerId: string,
+    params?: { q?: string; limit?: number },
+  ): Promise<RelatedCustomerSummary[]> =>
+    api.get<RelatedCustomerSummary[]>(
+      '/v1/customers/' + customerId + '/relation-candidates',
+      { params },
+      RelatedCustomerSummaryListSchema,
+    ),
+
+  createCustomerRelation: (
+    customerId: string,
+    data: CustomerRelationCreatePayload,
+  ): Promise<CustomerRelationResponse> =>
+    api.post<CustomerRelationResponse>(
+      '/v1/customers/' + customerId + '/relations',
+      data,
+      undefined,
+      CustomerRelationResponseSchema,
+    ),
+
+  updateCustomerRelation: (
+    customerId: string,
+    relationId: number,
+    data: CustomerRelationUpdatePayload,
+  ): Promise<CustomerRelationResponse> =>
+    api.put<CustomerRelationResponse>(
+      '/v1/customers/' + customerId + '/relations/' + relationId,
+      data,
+      undefined,
+      CustomerRelationResponseSchema,
+    ),
+
+  deleteCustomerRelation: (customerId: string, relationId: number): Promise<{ message: string }> =>
+    api.delete<{ message: string }>('/v1/customers/' + customerId + '/relations/' + relationId),
 
   getIndustryOptions: (): Promise<CustomerIndustryOption[]> =>
     api.get<CustomerIndustryOption[]>('/v1/customers/industries'),

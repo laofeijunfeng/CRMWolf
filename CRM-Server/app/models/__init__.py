@@ -21,6 +21,11 @@ from app.models.contract_change import ContractChangeRequest
 from app.models.contract_revoke import ContractRevokeRequest
 from app.models.conversation_log import ConversationLog
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
+from app.models.customer_relation import (
+    CustomerRelation,
+    CustomerRelationDirection,
+    CustomerRelationType,
+)
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_cutover_run import CustomerActivityCutoverRun
@@ -196,6 +201,9 @@ __all__ = [
     "CustomerProfileCurrent",
     "CustomerProfileProjectionVersion",
     "CustomerProfilePublicationStatus",
+    "CustomerRelation",
+    "CustomerRelationDirection",
+    "CustomerRelationType",
     "CustomerProfileStatus",
     "CustomerVectorDocument",
     "CustomerVectorDocumentSourceType",

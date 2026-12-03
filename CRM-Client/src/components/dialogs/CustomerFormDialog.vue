@@ -37,6 +37,7 @@ import { productPublicIdFromIntent } from '@/utils/productIntent'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import customerApi, {
   type CustomerCreate,
+  type CustomerCreatePrefill,
   type CustomerDetailResponse,
   type CustomerResponse,
 } from '@/api/customer'
@@ -57,7 +58,7 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { FormSuccessPayload } from '@/types/actionOutcome'
 
-interface Props { open: boolean; mode: 'create' | 'edit'; customerId?: string; customer?: CustomerDetailResponse | null; elevated?: boolean }
+interface Props { open: boolean; mode: 'create' | 'edit'; customerId?: string; customer?: CustomerDetailResponse | null; elevated?: boolean; prefill?: CustomerCreatePrefill | null }
 interface Emits {
   (e: 'update:open', value: boolean): void
   (e: 'success', payload?: FormSuccessPayload): void
@@ -495,14 +496,15 @@ watch(
       rawText.value = ''
       parseStatus.value = ''
       applyingFormValues.value = true
+      const prefill = props.prefill
       resetForm({
         values: {
-          account_name: '',
-          city: '',
+          account_name: prefill?.account_name ?? '',
+          city: prefill?.city ?? '',
           address: '',
           company_scale: undefined,
           source_public_id: undefined,
-          product_public_id: '',
+          product_public_id: prefill?.product_public_id ?? '',
           default_procurement_method_id: undefined,
           contact_name: '',
           contact_mobile: '',
@@ -511,6 +513,11 @@ watch(
         } as unknown as CustomerCreateForm,
       })
       resetCreateMoreInformation()
+      const prefillIndustry = prefill?.industry?.trim() ?? ''
+      if (prefillIndustry !== '') {
+        industryValue.value = prefillIndustry
+        industryBaseline.value = prefillIndustry
+      }
       isDirty.value = false
       await nextTick()
       applyingFormValues.value = false
