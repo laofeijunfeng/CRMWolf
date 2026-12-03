@@ -36,11 +36,12 @@ engine = create_engine(
 )
 
 
-# 设置 MySQL 时区为北京时间
+# MySQL 会话: 北京时区; 连接排序规则对齐表默认 utf8mb4_general_ci,
+# 否则 CAST/字面量生成的字符串 (utf8mb4_0900_ai_ci) 与列混用时报 1267.
 @event.listens_for(engine, "connect")
-def set_timezone(dbapi_connection: _DBAPIConnection, _connection_record: object) -> None:
+def set_session_defaults(dbapi_connection: _DBAPIConnection, _connection_record: object) -> None:
     cursor = dbapi_connection.cursor()
-    cursor.execute("SET time_zone = '+08:00'")
+    cursor.execute("SET time_zone = '+08:00', collation_connection = 'utf8mb4_general_ci'")
     cursor.close()
 
 

@@ -80,14 +80,9 @@
         </template>
 
         <template #cell-business_type="{ row }">
-          <Badge
-            v-if="row.business_type === 'CONTRACT_REVOKE'"
-            variant="outline"
-            class="border-danger/30 bg-danger/10 text-danger"
-          >
+          <Badge variant="outline" class="whitespace-nowrap font-normal text-muted-foreground">
             {{ businessTypeLabel(row.business_type) }}
           </Badge>
-          <span v-else class="text-muted-foreground">{{ businessTypeLabel(row.business_type) }}</span>
         </template>
 
         <template #cell-cc_time="{ row }">
@@ -96,7 +91,7 @@
 
         <!-- 实体列 -->
         <template #cell-entity_name="{ row }">
-          <span>{{ row.entity_name || '-' }}</span>
+          <ApprovalEntityName :business-type="row.business_type" :entity-name="row.entity_name" />
         </template>
 
         <!-- 金额列：mono font + 强调 -->
@@ -149,7 +144,7 @@
               <MobileStatusDot :label="getStatusPresentation('approval', row.status).label" :tone="getStatusPresentation('approval', row.status).tone" />
             </div>
             <div class="flex justify-between items-center mb-3 gap-3">
-              <span class="text-base font-medium min-w-0 flex-1 truncate">{{ row.entity_name || '-' }}</span>
+              <span class="text-base font-medium min-w-0 flex-1 truncate"><ApprovalEntityName :business-type="row.business_type" :entity-name="row.entity_name" /></span>
               <AmountText :value="row.entity_amount" size="lg" tone="warning" />
             </div>
             <div class="flex justify-between text-sm text-muted-foreground mb-3 gap-3">
@@ -797,6 +792,7 @@ import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalEntityName from '@/components/ApprovalEntityName.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
@@ -1351,7 +1347,7 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
     ]
     case 'LICENSE': return [
       { key: 'number', label: '申请编号', value: detail('application_number') ?? subjectNumber.value, type: 'copy' },
-      { key: 'type', label: 'License 类型', value: licenseTypeLabel(detail('license_type')?.toString() ?? subjectName.value?.toString()) },
+      { key: 'type', label: 'License 类型', value: licenseTypeLabel(detail('license_type')?.toString()) },
       { key: 'status', label: '签发状态', value: activeApprovalDetail.value?.license_status ?? selected.license_status, type: 'status', statusDomain: 'licenseApplication' }, customerField,
       { key: 'deployment', label: '部署名称', value: detail('deployment_name') },
       { key: 'users', label: '使用人数', value: detail('authorized_users') },
@@ -1461,7 +1457,7 @@ const approvalStatusOptions = getStatusOptions('approval')
 
 const fields: ListFieldDefinition[] = [
   { key: 'application_number', label: '单号', type: 'text', column: { width: '170px', fixed: 'left' }, filter: true },
-  { key: 'business_type', label: '类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '84px', align: 'center' }, filter: { label: '单据类型' } },
+  { key: 'business_type', label: '类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '100px', align: 'center' }, filter: { label: '单据类型' } },
   { key: 'entity_name', label: '实体', type: 'text', column: { width: '150px' }, filter: true },
   { key: 'entity_amount', label: '金额', type: 'number', column: { width: '120px', align: 'right' }, filter: true },
   { key: 'submitter_name', label: '提交人', type: 'text', column: { width: '100px' }, filter: true },

@@ -8,6 +8,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models.license_application import LicenseType as LicenseTypeModel
+
 
 class LicenseApplicationStatus(str, Enum):
     """License 申请状态枚举"""
@@ -36,11 +38,7 @@ class LicenseType(str, Enum):
 
     @property
     def description(self) -> str:
-        descriptions = {
-            "TRIAL": "试用版",
-            "OFFICIAL": "正式版"
-        }
-        return descriptions.get(self.value, self.value)
+        return LicenseTypeModel.LABELS.get(self.value, self.value)
 
 
 TRIAL_PERMANENT_ERROR = "试用 License 不能设为永久"

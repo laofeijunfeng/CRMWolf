@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import create_engine
+from sqlalchemy.schema import CreateTable
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import BigInteger
 from sqlalchemy.orm import sessionmaker
@@ -43,7 +44,9 @@ from app.models.approval import (
 from app.models.contract import Contract, ContractStatus
 from app.models.contract_change import ContractChangeRequest
 from app.models.contract_revoke import ContractRevokeRequest
+from app.models.customer import Customer
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus, InvoiceType
+from app.models.license_application import LicenseApplication, LicenseType
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentRecord, PaymentConfirmationStatus
 from app.models.user import User, UserStatus
@@ -78,6 +81,9 @@ def db_session():
     ]
     Base.metadata.create_all(engine, tables=tables)
     with engine.begin() as conn:
+        # SQLite 索引名全库唯一，这两张表的 idx_team_id 会与 crm_contracts 冲突，只建表不建索引。
+        conn.execute(CreateTable(Customer.__table__))
+        conn.execute(CreateTable(LicenseApplication.__table__))
         conn.exec_driver_sql("""
             CREATE TABLE crm_opportunities (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,14 +128,6 @@ def db_session():
                 application_number VARCHAR(50),
                 invoice_title_text VARCHAR(255),
                 invoice_amount NUMERIC(12, 2)
-            )
-        """)
-        conn.exec_driver_sql("""
-            CREATE TABLE crm_license_applications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                team_id INTEGER NOT NULL,
-                application_number VARCHAR(50),
-                license_type VARCHAR(20)
             )
         """)
         conn.exec_driver_sql("""
@@ -763,6 +761,74 @@ def test_entity_summary_opportunity_uses_persisted_number(
     assert item["application_number"] == opp.opportunity_number
     assert item["entity_name"] == "统一编号商机"
     assert item["entity_amount"] == 66000.0
+
+
+def _make_customer(db_session, account_name, team_id=1):
+    customer = Customer(team_id=team_id, account_name=account_name, city="杭州", creator_id="1")
+    db_session.add(customer)
+    db_session.commit()
+    return customer
+
+
+def _make_license(db_session, license_type, customer_id, team_id=1):
+    lic = LicenseApplication(
+        team_id=team_id,
+        application_number=f"LIC-{team_id}-{db_session.query(LicenseApplication).count() + 1}",
+        customer_id=customer_id,
+        license_type=license_type,
+        authorized_users=10,
+        applicant_id="1",
+    )
+    db_session.add(lic)
+    db_session.commit()
+    return lic
+
+
+def test_entity_summary_license_shows_version_and_customer(
+    client, db_session, seed_invoice_flow, seed_finance_role,
+):
+    """LICENSE 行 entity_name =「中文版本 · 客户名」；无本团队客户时只显示版本。"""
+    _flow, node = seed_invoice_flow
+    own = _make_customer(db_session, "杭州小招网络")
+    foreign = _make_customer(db_session, "跨团队机密客户", team_id=2)
+    official = _make_license(db_session, LicenseType.OFFICIAL, own.id)
+    trial = _make_license(db_session, LicenseType.TRIAL, foreign.id)
+    _make_approval(db_session, BusinessType.LICENSE, official.id, 1, node)
+    _make_approval(db_session, BusinessType.LICENSE, trial.id, 1, node)
+
+    r = client.get("/v1/approvals?tab=pending")
+    assert r.status_code == 200, r.text
+    names = {it["business_id"]: it["entity_name"] for it in r.json()["items"]}
+    assert names[official.id] == "正式版 · 杭州小招网络"
+    assert names[trial.id] == "试用版"
+
+
+@pytest.mark.parametrize("query_param", ["filters", "search"])
+def test_license_approval_is_found_by_customer_name(
+    client, db_session, seed_invoice_flow, seed_finance_role, query_param,
+):
+    """实体筛选与统一搜索都能按客户名命中 LICENSE 审批，且不读取他队客户。"""
+    _flow, node = seed_invoice_flow
+    own = _make_customer(db_session, "杭州小招网络")
+    foreign = _make_customer(db_session, "小招机密客户", team_id=2)
+    hit = _make_license(db_session, LicenseType.OFFICIAL, own.id)
+    miss = _make_license(db_session, LicenseType.TRIAL, foreign.id)
+    _make_approval(db_session, BusinessType.LICENSE, hit.id, 1, node)
+    _make_approval(db_session, BusinessType.LICENSE, miss.id, 1, node)
+
+    params = {"tab": "pending", "sorts": "[]"}
+    if query_param == "filters":
+        params["filters"] = json.dumps([{"field": "entity_name", "op": "contains", "value": "小招"}])
+    else:
+        params["filters"] = "[]"
+        params["search"] = "小招"
+    response = client.get("/v1/approvals", params=params)
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["total"] == 1
+    assert [it["business_id"] for it in payload["items"]] == [hit.id]
+    assert payload["items"][0]["entity_name"] == "正式版 · 杭州小招网络"
 
 
 # ---------- 统一字段目录协议 -----------------------------------------------

@@ -1441,7 +1441,7 @@ class ApprovalCRUD:
         """
         from app.models.customer import Customer
         from app.models.invoice import InvoiceApplication, InvoiceReissueApplication
-        from app.models.license_application import LicenseApplication
+        from app.models.license_application import LICENSE_ENTITY_SEPARATOR, LicenseApplication, LicenseType
         from app.models.opportunity import Opportunity
         from app.models.payment import PaymentPlan, PaymentRecord
 
@@ -1664,12 +1664,17 @@ class ApprovalCRUD:
             customers_by_id = fetch_customers([cast("int", lic.customer_id) for lic in licenses])
             for lic in licenses:
                 license_id = cast("int", lic.id)
+                license_customer = customers_by_id.get(cast("int", lic.customer_id))
+                license_type = cast("str", lic.license_type)
+                license_label = LicenseType.LABELS.get(license_type, license_type)
+                if license_customer and license_customer.get("account_name"):
+                    license_label = f"{license_label}{LICENSE_ENTITY_SEPARATOR}{license_customer['account_name']}"
                 summaries[(BusinessType.LICENSE, license_id)] = {
                     "application_number": lic.application_number or f"LICENSE-{lic.id}",
-                    "entity_name": lic.license_type,
+                    "entity_name": license_label,
                     "entity_amount": None,
                     "license_status": lic.status,
-                    "customer_info": customers_by_id.get(cast("int", lic.customer_id)),
+                    "customer_info": license_customer,
                 }
 
         # OPPORTUNITY

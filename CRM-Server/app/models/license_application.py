@@ -1,3 +1,7 @@
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import ClassVar
+
 from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import expression
@@ -18,6 +22,11 @@ class LicenseApplicationStatus:
 class LicenseType:
     TRIAL = "TRIAL"
     OFFICIAL = "OFFICIAL"
+    LABELS: ClassVar[Mapping[str, str]] = MappingProxyType({TRIAL: "试用版", OFFICIAL: "正式版"})
+
+
+# 审批中心 License 实体名「中文版本 · 客户名」; 前端按首个分隔符拆分.
+LICENSE_ENTITY_SEPARATOR = " · "
 
 
 class LicenseApplication(Base):

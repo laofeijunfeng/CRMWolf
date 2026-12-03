@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from sqlalchemy import Integer, String, and_, case, cast, exists, func, literal, or_, select
+from sqlalchemy import Integer, ScalarSelect, String, and_, case, cast, exists, func, literal, or_, select
 
 from app.constants.business_types import BusinessType
 from app.core.list_query.catalog import ListQueryField, SearchPredicate
@@ -22,7 +22,12 @@ from app.models.invoice import (
     InvoiceReissueApplication,
     InvoiceReissueApplicationStatus,
 )
-from app.models.license_application import LicenseApplication, LicenseApplicationStatus, LicenseType
+from app.models.license_application import (
+    LICENSE_ENTITY_SEPARATOR,
+    LicenseApplication,
+    LicenseApplicationStatus,
+    LicenseType,
+)
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
@@ -446,6 +451,33 @@ def approval_payment_contract_name_expression():
     )
 
 
+def approval_license_entity_name_expression() -> ScalarSelect[Any]:
+    """与 crud 摘要一致「中文版本 · 客户名」; 无本团队客户时只有版本."""
+    version = case(
+        *((LicenseApplication.license_type == value, literal(label)) for value, label in LicenseType.LABELS.items()),
+        else_=LicenseApplication.license_type,
+    )
+    label = case(
+        (
+            func.coalesce(Customer.account_name, "") != "",
+            version + literal(LICENSE_ENTITY_SEPARATOR) + Customer.account_name,
+        ),
+        else_=version,
+    )
+    return (
+        select(label)
+        .select_from(LicenseApplication)
+        .outerjoin(
+            Customer,
+            and_(Customer.id == LicenseApplication.customer_id, Customer.team_id == Approval.team_id),
+        )
+        .where(LicenseApplication.id == Approval.business_id, LicenseApplication.team_id == Approval.team_id)
+        .limit(1)
+        .correlate_except(LicenseApplication, Customer)
+        .scalar_subquery()
+    )
+
+
 def approval_entity_name_expression():
     return case(
         (Approval.business_type == BusinessType.CONTRACT, _approval_scalar(Contract, Contract.contract_name)),
@@ -480,10 +512,7 @@ def approval_entity_name_expression():
             _approval_scalar(InvoiceReissueApplication, InvoiceReissueApplication.invoice_title_text),
         ),
         (Approval.business_type == BusinessType.PAYMENT, approval_payment_contract_name_expression()),
-        (
-            Approval.business_type == BusinessType.LICENSE,
-            _approval_scalar(LicenseApplication, LicenseApplication.license_type),
-        ),
+        (Approval.business_type == BusinessType.LICENSE, approval_license_entity_name_expression()),
         (
             Approval.business_type == BusinessType.OPPORTUNITY,
             _approval_scalar(Opportunity, Opportunity.opportunity_name),
