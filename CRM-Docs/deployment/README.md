@@ -195,6 +195,26 @@ docker exec crm-backend python -c "from app.core.database import SessionLocal; f
 4. 执行合并：`docker exec crm-backend python scripts/dedupe_customer_children.py apply --plan /tmp/dedupe-plan.csv`。一个事务内把合同签约人、汇报对象、开票申请、License 申请的引用改到保留记录，把主联系人/默认标记交给它，再删除其余记录并核对引用总数。导出后数据有变化时拒绝执行、不改任何数据，重新导出即可。
 5. 再次 `export`，确认 `0 duplicate groups` 后，发布包含 172 的版本。
 
+## 角色权限体系升级上线检查（CRM-227 / CRM-233）
+
+Alembic 迁移 `177_permission_catalog_cleanup` ~ `182_role_capability_parity_migration` 将权限目录、团队级角色与审批节点升级到新版权限体系（Q5 B：存量角色能力保持不变，仅 Q2 发票可见性按设计收紧）：
+
+- 既有角色（`team_owner` / `sales_director` / `sales` / `finance` 及自定义角色）按团队复制并保留原有权限，同时补齐被权限码替代的历史角色名判断，以及 `customer:follow_up:all -> customer:follow_up:own` 依赖。
+- 审批流程节点（`crm_approval_nodes`）中的角色引用统一迁移为本团队 `roles.id`，跨团队或不可解析的引用会被清理并记录到迁移日志。
+- **Q2 发票可见性变更（不自动补发 `invoice:*`）**：升级前仅凭客户可见性查看发票、但角色本身未持有 `invoice:view:own` / `invoice:view:all` 的角色，升级后**不会**自动获得 `invoice:*` 权限，需由团队管理员根据下方迁移报告决定是否手动授予。
+
+迁移完成后执行以下命令生成巡检报告（支持 `markdown` / `json`）：
+
+```bash
+docker exec crm-backend python scripts/role_migration_report.py --format markdown
+docker exec crm-backend python scripts/role_migration_report.py --format json --out /tmp/role-migration-report.json
+```
+
+上线核对项：
+
+1. 查看报告中的「Q2 发票可见性受影响角色」清单，通知对应团队管理员评估是否需要为相关角色补勾 `invoice:view:own` 或 `invoice:view:all`。
+2. 查看报告中的「无法解析或无有效审批人的审批节点」清单；如存在缺失团队归属或无有效审批人的活跃审批节点，需管理员在审批流程配置页重新选择本团队角色。
+
 ## 文件说明
 
 - `deploy.sh`：远程服务器一键部署脚本。
