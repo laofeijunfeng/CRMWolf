@@ -349,7 +349,8 @@ def seed_license(env, *, applicant_id="1"):
     return application
 
 
-def seed_flow(env, business_type, role_code="FINANCE", flow_code=None):
+def seed_flow(env, business_type, role_key="finance", flow_code=None):
+    role = seed_role_for_user(env, 2 if role_key == "sales" else 1, role_key)
     flow = ApprovalFlow(
         team_id=1,
         flow_name=f"{business_type} 审批流",
@@ -363,25 +364,24 @@ def seed_flow(env, business_type, role_code="FINANCE", flow_code=None):
         team_id=1,
         flow_id=flow.id,
         node_name="财务审批",
-        node_code=role_code,
+        node_code=role_key.upper(),
         node_order=1,
-        approver_roles=[role_code],
+        approver_roles=[role.id],
         approver_users=[],
     )
     env.db.add(node)
-    seed_role_for_user(env, 2 if role_code == "SALES_MEMBER" else 1, role_code)
     env.db.commit()
     return flow, node
 
 
-def seed_role(env, role_code="FINANCE"):
-    return seed_role_for_user(env, 1, role_code)
+def seed_role(env, role_key="finance"):
+    return seed_role_for_user(env, 1, role_key)
 
 
-def seed_role_for_user(env, user_id, role_code):
-    role = env.db.query(Role).filter(Role.code == role_code).first()
+def seed_role_for_user(env, user_id, role_key):
+    role = env.db.query(Role).filter_by(team_id=1, template_key=role_key).first()
     if role is None:
-        role = Role(name=role_code, code=role_code)
+        role = Role(team_id=1, name=role_key, template_key=role_key)
         env.db.add(role)
         env.db.flush()
     membership = env.db.query(UserRole).filter_by(user_id=user_id, role_id=role.id, team_id=1).first()
@@ -400,8 +400,8 @@ def seed_sales_owned_invoice_created_by_team_owner(env):
         env.db.add(User(id=2, email="sales@example.com", name="销售李", status=UserStatus.ACTIVE))
         env.db.commit()
 
-    seed_role_for_user(env, 1, "TEAM_ADMIN")
-    seed_role_for_user(env, 2, "SALES_MEMBER")
+    seed_role_for_user(env, 1, "team_owner")
+    seed_role_for_user(env, 2, "sales")
 
     invoice = seed_invoice(env, applicant_id="1")
     customer = env.db.get(Customer, invoice.customer_id)
@@ -578,7 +578,7 @@ def run_customer_owner_reads_owner_created_invoice_only_with_invoice_view(env):
 
 
 def run_customer_owner_views_owner_created_invoice_approval_only_with_invoice_view(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
+    seed_flow(env, BusinessType.INVOICE, role_key="finance")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
 
@@ -597,7 +597,7 @@ def run_customer_owner_views_owner_created_invoice_approval_only_with_invoice_vi
 
 
 def run_owner_created_invoice_visible_when_sales_is_current_approver(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="SALES_MEMBER")
+    seed_flow(env, BusinessType.INVOICE, role_key="sales")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
 
@@ -612,7 +612,7 @@ def run_owner_created_invoice_visible_when_sales_is_current_approver(env):
 
 
 def run_customer_owner_cannot_mutate_or_approve_owner_created_invoice(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
+    seed_flow(env, BusinessType.INVOICE, role_key="finance")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
     switch_to_sales_customer_owner(env)
@@ -627,7 +627,7 @@ def run_customer_view_member_cannot_read_owner_created_invoice_without_invoice_v
 
 
 def run_customer_view_member_cannot_mutate_or_approve_owner_created_invoice(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
+    seed_flow(env, BusinessType.INVOICE, role_key="finance")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     seed_view_member_on_invoice_customer(env, invoice)
     submit_approval(env, "INVOICE", invoice.id)
@@ -645,7 +645,7 @@ def run_customer_owner_invoice_file_without_upload_is_not_found(env):
 
 
 def run_customer_owner_can_request_approval_file_after_permission_check(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
+    seed_flow(env, BusinessType.INVOICE, role_key="finance")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
     switch_to_sales_customer_owner(env)
@@ -656,7 +656,7 @@ def run_customer_owner_can_request_approval_file_after_permission_check(env):
 
 
 def run_unrelated_user_cannot_download_invoice_or_approval_file(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
+    seed_flow(env, BusinessType.INVOICE, role_key="finance")
     invoice = seed_sales_owned_invoice_created_by_team_owner(env)
     submit_approval(env, "INVOICE", invoice.id)
     env.current_user.id = 99
@@ -682,7 +682,7 @@ def run_approval_cancel_by_submitter(env):
 
 def run_approval_self_invoice_approver_passes(env):
     seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
+    seed_role(env, "finance")
     invoice = seed_invoice(env, applicant_id="1")
     submit_approval(env, "INVOICE", invoice.id)
     approval = current_approval(env, BusinessType.INVOICE, invoice.id)
@@ -698,7 +698,7 @@ def run_approval_self_invoice_approver_passes(env):
 
 def run_approval_non_self_invoice_without_own_perm_passes(env):
     seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
+    seed_role(env, "finance")
     invoice = seed_invoice(env, applicant_id="2")
     submit_approval(env, "INVOICE", invoice.id)
     approval = current_approval(env, BusinessType.INVOICE, invoice.id)
@@ -711,7 +711,7 @@ def run_approval_non_self_invoice_without_own_perm_passes(env):
 
 def run_approval_invoice_reject_updates_status(env):
     seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
+    seed_role(env, "finance")
     invoice = seed_invoice(env, applicant_id="2")
     submit_approval(env, "INVOICE", invoice.id)
     response = env.client.post(
@@ -724,7 +724,7 @@ def run_approval_invoice_reject_updates_status(env):
 
 def run_approval_bulk_partial_success(env):
     seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
+    seed_role(env, "finance")
     invoice = seed_invoice(env, applicant_id="2")
     submit_approval(env, "INVOICE", invoice.id)
     approval = current_approval(env, BusinessType.INVOICE, invoice.id)
@@ -745,7 +745,7 @@ def run_approval_bulk_partial_success(env):
 
 def run_approval_optimistic_lock_conflict(env):
     seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
+    seed_role(env, "finance")
     invoice = seed_invoice(env, applicant_id="2")
     submit_approval(env, "INVOICE", invoice.id)
     approval = current_approval(env, BusinessType.INVOICE, invoice.id)
@@ -916,7 +916,7 @@ def run_license_create_and_list(env):
 
 
 def run_license_submit_creates_approval(env):
-    seed_flow(env, BusinessType.LICENSE, role_code="TEAM_OWNER")
+    seed_flow(env, BusinessType.LICENSE, role_key="team_owner")
     application = seed_license(env)
     response = env.client.post(f"/v1/license-applications/{application.id}/submit")
     assert response.status_code == 200, response.text

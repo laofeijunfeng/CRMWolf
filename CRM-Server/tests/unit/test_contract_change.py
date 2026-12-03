@@ -51,6 +51,7 @@ from app.services.contract_change import (  # noqa: E402
 from app.services.file_storage import FileStorageService  # noqa: E402
 
 TEAM_ID = 1
+SALES_DIRECTOR_ROLE = 11
 OTHER_TEAM_ID = 2
 CREATOR_ID = "7"
 PENDING_MESSAGE = "已有一条变更在审批中，审批结束前不能再次发起"
@@ -95,7 +96,7 @@ def db_session(monkeypatch, tmp_path):
     monkeypatch.setattr(contract_change_module, "file_storage_service", FileStorageService(base_dir=str(tmp_path)))
     session = sessionmaker(bind=engine)()
     session.add(User(id=9, email="reviewer@example.com", name="审批人", status=UserStatus.ACTIVE))
-    role = Role(name="销售总监", code="SALES_DIRECTOR")
+    role = Role(id=SALES_DIRECTOR_ROLE, team_id=TEAM_ID, name="销售总监", template_key="sales_director")
     session.add(role)
     session.flush()
     session.add(UserRole(user_id=9, role_id=role.id, team_id=TEAM_ID))
@@ -127,7 +128,7 @@ def _make_flow(db, *, team_id=TEAM_ID, min_amount=1, max_amount=1_000_000, flow_
             node_name=f"节点{order}",
             node_code=f"{flow_code}_N{order}",
             node_order=order,
-            approver_roles=["SALES_DIRECTOR"],
+            approver_roles=[SALES_DIRECTOR_ROLE],
             approver_users=[],
         ))
     db.commit()

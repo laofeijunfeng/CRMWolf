@@ -16,7 +16,7 @@ def test_float_amount_serialization():
                 node_name="审批节点",
                 node_code="TEST_NODE",
                 node_order=1,
-                approve_role="SALES_DIRECTOR",
+                approver_roles=[11],
             )
         ],
     )
@@ -42,7 +42,7 @@ def test_null_amount_allowed():
                 node_name="审批节点",
                 node_code="TEST_NODE",
                 node_order=1,
-                approve_role="SALES_DIRECTOR",
+                approver_roles=[11],
             )
         ],
     )

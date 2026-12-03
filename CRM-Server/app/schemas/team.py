@@ -7,7 +7,7 @@ class RoleSimpleResponse(BaseModel):
     """角色简要信息"""
     id: int = Field(..., description="角色ID")
     name: str = Field(..., description="角色名称")
-    code: str = Field(..., description="角色代码")
+    template_key: str | None = Field(None, description="来源岗位模板; 自定义角色为空")
 
 
 class AssignRolesRequest(BaseModel):

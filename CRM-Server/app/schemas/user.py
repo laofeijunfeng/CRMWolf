@@ -8,7 +8,7 @@ from app.models.user import UserStatus
 class RoleInfo(BaseModel):
     id: int = Field(..., description="角色ID\uff08主键\uff09")
     name: str = Field(..., description="角色名称\uff08如\uff1a销售成员、销售经理等\uff09")
-    code: str = Field(..., description="角色代码\uff08唯一标识符\uff09")
+    template_key: str | None = Field(None, description="来源岗位模板; 自定义角色为空")
 
     class Config:
         from_attributes = True

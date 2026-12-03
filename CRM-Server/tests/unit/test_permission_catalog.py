@@ -1,13 +1,12 @@
 from app.permissions.catalog import (
     CATALOG_CODES,
-    FINANCE,
     GROUPS,
     OPT_IN_CODES,
-    SALES_DIRECTOR,
-    SALES_MEMBER,
-    TEAM_ADMIN,
+    TEAM_OWNER,
+    TEMPLATE_KEYS,
+    TEMPLATES,
     catalog_groups,
-    default_codes_for,
+    template_codes,
 )
 
 EXPORT_PERMISSION_CODES = {
@@ -23,14 +22,23 @@ EXPORT_PERMISSION_CODES = {
 }
 
 
-def test_datatable_export_permissions_are_admin_only_by_default() -> None:
-    assert EXPORT_PERMISSION_CODES <= default_codes_for(TEAM_ADMIN)
-    for role_code in (SALES_DIRECTOR, SALES_MEMBER, FINANCE):
-        assert EXPORT_PERMISSION_CODES.isdisjoint(default_codes_for(role_code))
+def test_datatable_export_permissions_are_owner_only_by_default() -> None:
+    assert EXPORT_PERMISSION_CODES <= template_codes(TEAM_OWNER)
+    for key in TEMPLATE_KEYS - {TEAM_OWNER}:
+        assert EXPORT_PERMISSION_CODES.isdisjoint(template_codes(key)), key
 
 
-def test_team_admin_template_excludes_only_opt_in_codes() -> None:
-    assert default_codes_for(TEAM_ADMIN) == CATALOG_CODES - OPT_IN_CODES
+def test_team_owner_template_excludes_only_opt_in_codes() -> None:
+    assert template_codes(TEAM_OWNER) == CATALOG_CODES - OPT_IN_CODES
+
+
+def test_templates_are_seven_distinct_jobs_within_the_catalog() -> None:
+    assert len(TEMPLATES) == len(TEMPLATE_KEYS) == 7
+    assert len({template.name for template in TEMPLATES}) == 7
+    for template in TEMPLATES:
+        assert template.codes and template.codes <= CATALOG_CODES, template.key
+        assert template.codes.isdisjoint(OPT_IN_CODES), template.key
+    assert template_codes("custom") == frozenset()
 
 
 def test_role_page_groups_are_ordered_and_scope_comes_first() -> None:

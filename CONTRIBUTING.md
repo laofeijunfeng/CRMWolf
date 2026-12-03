@@ -86,10 +86,10 @@ def create_customer(data: CustomerCreate) -> CustomerResponse:
 
 ### 权限
 
-权限规则见 `docs/adr/0008-permission-catalog.md`。新增或修改需要权限控制的功能时，必须同时声明三件事：
+权限规则见 `docs/adr/0008-permission-catalog.md`，角色按团队隔离与岗位模板见 `docs/adr/0009-team-scoped-roles.md`。新增或修改需要权限控制的功能时，必须同时声明三件事：
 
 1. **权限码**：在 `CRM-Server/app/permissions/catalog.py` 的 `PERMISSIONS` 中声明（分组、显示名、`scope`/`feature` 类型），并在对应端点用 `require_permission(...)` / `check_permission(...)` 校验；新增或删除权限码必须附 Alembic migration 同步 `crm_permissions` 与角色授权。
-2. **默认模板**：在条目中写明默认授予的内置角色（团队所有者自动拥有全部非 `OPT_IN_CODES` 权限）。
+2. **默认模板**：在条目中写明默认授予的岗位模板（`template_key`；团队所有者自动拥有全部非 `OPT_IN_CODES` 权限）。模板只决定新团队的初始授权；已有团队不会在启动或迁移时自动获得新权限，而是在角色页看到「模板有更新 · 同步」，由团队确认后授予。不要在 migration 里给已有团队的角色补授权。
 3. **显示条件**：前端入口（侧边栏、卡片、按钮）用同一个权限码控制显示（`v-permission` / `v-any-permission` / `permissionStore.hasPermission`），不做「点进去再拒绝」，不按角色名判断。
 
 目录与后端校验点必须一一对应：`tests/unit/test_permission_catalog_enforced.py` 在 pre-commit 与 CI 中校验，只在目录里声明、后端未校验（或反之）的权限码会直接失败。

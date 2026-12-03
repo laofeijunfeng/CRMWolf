@@ -37,6 +37,6 @@ def mock_current_user():
     return {
         "id": "ou_test123",
         "name": "测试用户",
-        "roles": ["SALES_MEMBER"],
+        "roles": ["sales"],
         "permissions": ["customer:view_own", "customer:create"]
     }

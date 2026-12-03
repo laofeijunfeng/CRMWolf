@@ -27,7 +27,9 @@ from app.models.customer_legacy_source_progress import CustomerLegacySourceProgr
 from app.models.deal_journey import CustomerDealJourney
 from app.models.lead import Lead, LeadFollowUp, LeadProduct, LeadStatus
 from app.models.product import Product, ProductModule
+from app.models.permission import Permission
 from app.models.role import Role
+from app.models.role_permission import RolePermission
 from app.models.team import Team, UserTeam
 from app.models.user import User, UserStatus
 from app.models.user_role import UserRole
@@ -63,6 +65,8 @@ def api_env(monkeypatch):
         UserTeam.__table__,
         Role.__table__,
         UserRole.__table__,
+        Permission.__table__,
+        RolePermission.__table__,
         AcquisitionSource.__table__,
         Product.__table__,
         ProductModule.__table__,
@@ -92,7 +96,6 @@ def api_env(monkeypatch):
     db = Session()
     current_user = User(id=1, email="admin@example.com", name="管理员", status=UserStatus.ACTIVE)
     db.add(current_user)
-    db.add(Role(id=1, name="团队管理员", code="TEAM_ADMIN"))
     db.commit()
 
     permissions = {

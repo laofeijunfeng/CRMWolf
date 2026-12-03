@@ -7,7 +7,6 @@ from app.schemas.permission import PermissionResponse
 
 class RoleBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=50, description="角色名称")
-    code: str = Field(..., min_length=1, max_length=50, description="角色代码")
     description: str | None = Field(None, description="角色描述")
 
 
@@ -22,6 +21,10 @@ class RoleUpdate(BaseModel):
 
 class RoleResponse(RoleBase):
     id: int
+    team_id: int
+    template_key: str | None = Field(None, description="来源岗位模板; 自定义角色为空")
+    template_pending_count: int = Field(0, description="模板新增但尚未同步的权限数")
+    member_count: int = Field(0, description="团队内持有该角色的成员数")
     created_at: datetime
     updated_at: datetime
 
@@ -31,6 +34,13 @@ class RoleResponse(RoleBase):
 
 class RoleWithPermissions(RoleResponse):
     permissions: list[PermissionResponse] = []
+
+
+class RoleTemplateSync(BaseModel):
+    """模板新增、尚未同步到该角色的权限"""
+    role_id: int
+    template_key: str | None
+    pending: list[PermissionResponse] = []
 
 
 class UserRoleCreate(BaseModel):

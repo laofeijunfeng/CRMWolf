@@ -5,7 +5,7 @@ AI 解析审批流程配置 Schema
 """
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.constants.business_types import BusinessType, is_valid_business_type
 from app.schemas.approval import ApprovalNodeCreate
@@ -13,15 +13,6 @@ from app.schemas.approval import ApprovalNodeCreate
 
 class ApprovalAIParsedNode(ApprovalNodeCreate):
     """AI 解析的审批节点\uff08沿用标准审批节点配置\uff09。"""
-
-    @model_validator(mode="before")
-    @classmethod
-    def normalize_legacy_role(cls, value: object) -> object:
-        if isinstance(value, dict) and "approver_roles" not in value:
-            legacy_role = value.get("approve_role")
-            if isinstance(legacy_role, str):
-                return {**value, "approver_roles": [legacy_role]}
-        return value
 
 
 class ApprovalAIParsedFlow(BaseModel):

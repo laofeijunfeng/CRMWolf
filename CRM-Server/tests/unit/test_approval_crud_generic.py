@@ -30,6 +30,8 @@ from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus, Inv
 from app.crud.approval import approval_crud, approval_flow_crud
 from app.models.customer import Customer
 
+SALES_DIRECTOR_ROLE, DIRECTOR_ROLE, FINANCE_ROLE, UNSTAFFED_ROLE = 11, 12, 13, 99
+
 
 # SQLite 把 BigInteger 编译为 INTEGER，确保 BigInteger 主键在 SQLite 上能自增
 # （SQLite 仅对 INTEGER PRIMARY KEY 启用 rowid 自增；BIGINT不具备此行为）。
@@ -72,9 +74,9 @@ def db_session():
         User(id=3, email="director@example.com", name="总监审批人", status=UserStatus.ACTIVE),
     ])
     session.flush()
-    sales = Role(name="销售总监", code="SALES_DIRECTOR")
-    director = Role(name="总监", code="DIRECTOR")
-    finance = Role(name="财务", code="FINANCE")
+    sales = Role(id=SALES_DIRECTOR_ROLE, team_id=1, name="销售总监", template_key="sales_director")
+    director = Role(id=DIRECTOR_ROLE, team_id=1, name="总监")
+    finance = Role(id=FINANCE_ROLE, team_id=1, name="财务", template_key="finance")
     session.add_all([sales, director, finance])
     session.flush()
     session.add_all([
@@ -112,7 +114,7 @@ def seed_flow_with_one_node(db_session):
         node_name="销售总监审批",
         node_code="SALES_DIRECTOR",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"],
+        approver_roles=[SALES_DIRECTOR_ROLE],
         approver_users=[],
     )
     db_session.add(node)
@@ -138,7 +140,7 @@ def seed_invoice_flow_with_one_node(db_session):
         node_name="财务审批",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[FINANCE_ROLE],
         approver_users=[],
     )
     db_session.add(node)
@@ -401,7 +403,7 @@ def test_approval_hands_off_participants_before_final_contract_signing(
     flow, _ = seed_flow_with_one_node
     db_session.add(ApprovalNode(
         team_id=1, flow_id=flow.id, node_name="终审", node_code="FINAL",
-        node_order=2, approver_roles=["DIRECTOR"],
+        node_order=2, approver_roles=[DIRECTOR_ROLE],
     ))
     db_session.commit()
     approval = approval_crud.create_approval(db_session, seed_contract_draft, flow, "1", "提交人")
@@ -440,7 +442,7 @@ def test_flow_update_rejects_unknown_node_id(db_session, seed_flow_with_one_node
                 "node_name": "伪造节点",
                 "node_code": "FORGED",
                 "node_order": 1,
-                "approver_roles": ["SALES_DIRECTOR"],
+                "approver_roles": [SALES_DIRECTOR_ROLE],
             }]),
         )
 
@@ -456,7 +458,7 @@ def test_flow_update_rejects_cc_as_first_merged_node(db_session, seed_flow_with_
             ApprovalFlowUpdate(nodes=[{
                 "id": node.id,
                 "node_type": "CC",
-                "approver_roles": ["SALES_DIRECTOR"],
+                "approver_roles": [SALES_DIRECTOR_ROLE],
             }]),
         )
 
@@ -478,7 +480,7 @@ def test_create_with_approval_surfaces_empty_approver_message(
     from app.services.approval_transaction_manager import approval_transaction_manager
 
     _, node = seed_flow_with_one_node
-    node.approver_roles = ["UNSTAFFED_ROLE"]
+    node.approver_roles = [UNSTAFFED_ROLE]
     db_session.commit()
 
     result = approval_transaction_manager.create_with_approval(

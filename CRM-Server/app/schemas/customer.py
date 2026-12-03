@@ -510,7 +510,7 @@ class CustomerMemberCandidate(BaseModel):
     id: str = Field(..., description="系统用户ID")
     name: str = Field(..., description="用户姓名")
     avatar_url: str | None = Field(None, description="用户头像URL")
-    roles: list[str] = Field(default_factory=list, description="团队角色编码")
+    roles: list[str] = Field(default_factory=list, description="团队角色名称")
     already_member: bool = Field(False, description="是否已是该客户成员")
 
 

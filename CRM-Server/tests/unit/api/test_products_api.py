@@ -72,7 +72,6 @@ def api_env(monkeypatch):
         id=7,
         status="active",
         name="销售成员",
-        roles=[SimpleNamespace(code="TEAM_ADMIN")],
     )
     team_state = {"id": 1}
     permissions = {"product:view", "product:create", "product:edit", "product:delete"}
@@ -118,10 +117,9 @@ def _create_product(api_env, *, team_id: int = 1, name: str = "CRM"):
 
 
 def _grant_only(api_env, required_permission: str):
-    """Grant one product permission while retaining unrelated access and TEAM_ADMIN role."""
+    """Grant one product permission while retaining unrelated access."""
     api_env.permissions.clear()
     api_env.permissions.update({"unrelated:permission", required_permission})
-    assert api_env.current_user.roles[0].code == "TEAM_ADMIN"
 
 
 def test_detail_requires_view_permission(api_env):

@@ -3,11 +3,13 @@ import {
   PermissionResponseSchema,
   RoleMutationResponseSchema,
   RoleResponseSchema,
+  RoleTemplateSyncSchema,
   RoleUserResponseSchema,
   RoleWithPermissionsSchema,
   type PermissionResponse,
   type RoleMutationResponse,
   type RoleResponse,
+  type RoleTemplateSync,
   type RoleUserResponse,
   type RoleWithPermissions,
 } from '@/schemas/role'
@@ -15,18 +17,18 @@ import {
 export type {
   PermissionResponse,
   RoleResponse,
+  RoleTemplateSync,
   RoleUserResponse,
   RoleWithPermissions,
 } from '@/schemas/role'
 
 export interface RoleCreate {
-  code: string
   name: string
   description?: string | null
 }
 
 export interface RoleUpdate {
-  role_name?: string | null
+  name?: string | null
   description?: string | null
 }
 
@@ -100,6 +102,18 @@ const roleApi = {
       permission_ids: permissionIds
     })
     return PermissionResponseSchema.array().parse(response)
+  },
+
+  getTemplateSync: async (roleId: number): Promise<RoleTemplateSync> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.get(`/v1/roles/${roleId}/template-sync`)
+    return RoleTemplateSyncSchema.parse(response)
+  },
+
+  syncTemplate: async (roleId: number): Promise<RoleResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.post(`/v1/roles/${roleId}/template-sync`)
+    return RoleResponseSchema.parse(response)
   }
 }
 

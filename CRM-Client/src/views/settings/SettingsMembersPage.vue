@@ -596,7 +596,7 @@ watch([hasAccess, teamId], (): void => {
             />
             <Label :for="`role-${role.id}`" class="flex-1 cursor-pointer">
               <div class="font-medium">{{ role.name }}</div>
-              <div class="text-xs text-muted-foreground">{{ role.code }}</div>
+              <div v-if="role.description" class="text-xs text-muted-foreground">{{ role.description }}</div>
             </Label>
           </div>
         </div>

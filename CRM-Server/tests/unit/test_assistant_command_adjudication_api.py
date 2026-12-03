@@ -82,7 +82,7 @@ def _seed(db, *, operator: bool = False) -> int:
     db.add(UserTeam(user_id=501, team_id=1, current_team=True))
     if operator:
         db.add(Permission(id=91, name="核对", code="assistant:commands:reconcile:team", resource="assistant_command", action="reconcile", scope="team", is_active=True))
-        db.add(Role(id=91, name="核对员", code="ASSISTANT_COMMAND_OPERATOR", description=""))
+        db.add(Role(id=91, team_id=1, name="核对员", description=""))
         db.add(RolePermission(role_id=91, permission_id=91))
         db.add(UserRole(user_id=501, role_id=91, team_id=1))
     db.commit()

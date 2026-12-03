@@ -183,7 +183,7 @@ def _current_user_stub():
 @pytest.fixture
 def seed_finance_role(db_session, current_user_rec):
     """创建 FINANCE 角色并把 current_user 关联到 team_id=1。"""
-    role = Role(name="财务", code="FINANCE")
+    role = Role(id=13, team_id=1, name="财务", template_key="finance")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
@@ -209,7 +209,7 @@ def seed_invoice_flow(db_session):
         node_name="财务审批",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.commit()
@@ -234,7 +234,7 @@ def seed_invoice_flow_team2(db_session):
         node_name="财务审批-T2",
         node_code="FINANCE_T2",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.commit()

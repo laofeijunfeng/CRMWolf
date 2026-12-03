@@ -19,33 +19,56 @@ NODE_TYPE_APPROVAL = "APPROVAL"
 NODE_TYPE_CC = "CC"
 
 
-def _role_members(db: Session, role_codes: Iterable[str], team_id: int) -> dict[str, set[int]]:
-    codes = [code for code in dict.fromkeys(role_codes) if code]
-    if not codes:
+def _role_members(db: Session, role_ids: Iterable[int | None], team_id: int) -> dict[int, set[int]]:
+    ids = [int(role_id) for role_id in dict.fromkeys(role_ids) if role_id]
+    if not ids:
         return {}
     rows = (
-        db.query(Role.code, UserRole.user_id)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .filter(Role.code.in_(codes), UserRole.team_id == team_id)
+        db.query(Role.id, UserRole.user_id)
+        .join(UserRole, (UserRole.role_id == Role.id) & (UserRole.team_id == Role.team_id))
+        .filter(Role.id.in_(ids), Role.team_id == team_id)
         .all()
     )
-    members: dict[str, set[int]] = {code: set() for code in codes}
-    for code, user_id in rows:
-        members[code].add(int(user_id))
+    members: dict[int, set[int]] = {role_id: set() for role_id in ids}
+    for role_id, user_id in rows:
+        members[role_id].add(int(user_id))
     return members
+
+
+def validate_node_roles(db: Session, nodes: Iterable[Any], team_id: int) -> None:
+    """节点角色须属本团队\uff0c指定成员须仍持有所选角色\uff1b否则抛 ValueError。"""
+    nodes = list(nodes)
+    role_ids = {
+        int(role_id)
+        for node in nodes
+        for role_id in (node.approver_roles or []) + [user.role_id for user in node.approver_users or []]
+    }
+    if not role_ids:
+        return
+    team_role_ids = {
+        role_id for (role_id,) in db.query(Role.id).filter(Role.id.in_(role_ids), Role.team_id == team_id)
+    }
+    invalid_roles = role_ids - team_role_ids
+    if invalid_roles:
+        raise ValueError(f"审批角色 {min(invalid_roles)} 不属于当前团队")
+    members = _role_members(db, role_ids, team_id)
+    for node in nodes:
+        for user in node.approver_users or []:
+            if int(user.user_id) not in members.get(int(user.role_id), set()):
+                raise ValueError(f"指定成员 {user.user_id} 不属于角色 {user.role_id}")
 
 
 def resolve_node_user_ids(db: Session, node: ApprovalNode, team_id: int) -> list[int]:
     """整角色成员 \u222a 仍持有所选角色的指定成员\uff08Q3\uff1a离开角色的指定成员不再有效\uff09。"""
     roles = list(node.approver_roles or [])
     users = list(node.approver_users or [])
-    members = _role_members(db, roles + [u.get("role") for u in users], team_id)
+    members = _role_members(db, roles + [u.get("role_id") for u in users], team_id)
     result: set[int] = set()
-    for code in roles:
-        result |= members.get(code, set())
+    for role_id in roles:
+        result |= members.get(int(role_id), set())
     for item in users:
-        uid = item.get("user_id")
-        if uid is not None and int(uid) in members.get(item.get("role"), set()):
+        uid, role_id = item.get("user_id"), item.get("role_id")
+        if uid is not None and role_id is not None and int(uid) in members.get(int(role_id), set()):
             result.add(int(uid))
     return sorted(result)
 

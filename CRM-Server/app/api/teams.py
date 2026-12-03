@@ -5,10 +5,12 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
+from app.crud.permission import permission_crud
 from app.crud.role import role_crud
 from app.crud.team import team_crud
 from app.crud.user import user_crud
 from app.models.user import User
+from app.permissions.catalog import SALES, TEAM_OWNER
 from app.schemas.team import (
     AddMemberRequest,
     AssignRolesRequest,
@@ -31,9 +33,8 @@ router = APIRouter(prefix="/v1/teams", tags=["团队"])
 
 
 def is_team_admin(db: Session, team_id: int, user_id: int) -> bool:
-    """判断用户是否为团队管理员\uff08拥有 TEAM_ADMIN 角色\uff09"""
-    user_roles = role_crud.get_user_roles(db, user_id, team_id)
-    return any(r.code == "TEAM_ADMIN" for r in user_roles)
+    """判断用户是否为团队管理员（持有团队负责人模板角色）"""
+    return TEAM_OWNER in role_crud.user_template_keys(db, user_id, team_id)
 
 
 @router.post(
@@ -51,10 +52,9 @@ def create_team(
     try:
         team = team_crud.create(db, request, owner_id=current_user.id, commit=False)
         team_crud.add_member(db, team.id, current_user.id, set_current=True, commit=False)
-        admin_role = role_crud.get_by_code(db, "TEAM_ADMIN")
-        if admin_role:
-            role_crud.assign_to_user(db, current_user.id, admin_role.id, team.id, commit=False)
-            permission_service.clear_user_permissions_cache(current_user.id, team.id)
+        roles = role_crud.create_from_templates(db, team.id, permission_crud.get_catalog_ids(db))
+        role_crud.assign_to_user(db, current_user.id, roles[TEAM_OWNER].id, team.id, commit=False)
+        permission_service.clear_user_permissions_cache(current_user.id, team.id)
         seed_default_sources(db, team.id, str(current_user.id))
         db.commit()
         db.refresh(team)
@@ -244,7 +244,7 @@ def get_team_members(
             current_team=m["current_team"],
             joined_at=m["joined_at"],
             roles=[
-                RoleSimpleResponse(id=r["id"], name=r["name"], code=r["code"])
+                RoleSimpleResponse(id=r["id"], name=r["name"], template_key=r["template_key"])
                 for r in (json.loads(m["roles"]) if isinstance(m["roles"], str) else m["roles"])
             ]
         )
@@ -372,16 +372,11 @@ def add_member_direct(
     # 添加用户到团队
     team_crud.add_member(db, team_id, request.user_id, set_current=True)
 
-    # 自动分配 SALES_MEMBER 角色
-    sales_member_role = role_crud.get_by_code(db, "SALES_MEMBER")
-    if sales_member_role:
-        # 检查是否已有该角色
-        existing_roles = role_crud.get_user_roles(db, request.user_id, team_id)
-        role_codes_existing = {r.code for r in existing_roles}
-        if "SALES_MEMBER" not in role_codes_existing:
-            role_crud.assign_to_user(db, request.user_id, sales_member_role.id, team_id)
-            # 清除用户权限缓存
-            permission_service.clear_user_permissions_cache(request.user_id, team_id)
+    # 自动分配本团队的销售模板角色
+    sales_role = role_crud.get_by_template(db, team_id, SALES)
+    if sales_role and SALES not in role_crud.user_template_keys(db, request.user_id, team_id):
+        role_crud.assign_to_user(db, request.user_id, sales_role.id, team_id)
+        permission_service.clear_user_permissions_cache(request.user_id, team_id)
 
     return {"message": "成员已添加", "user_id": request.user_id}
 
@@ -406,7 +401,7 @@ def assign_member_roles(
             detail="只有团队管理员可以分配角色"
         )
 
-    # 不能修改自己的角色(防止误删自己的 TEAM_ADMIN)
+    # 不能修改自己的角色(防止误删自己的团队负责人角色)
     if user_id == current_user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -420,10 +415,10 @@ def assign_member_roles(
             detail="该用户不在团队中"
         )
 
-    # 验证角色是否存在
+    # 验证角色属于本团队
+    team_role_ids = role_crud.get_ids(db, team_id)
     for role_id in request.role_ids:
-        role = role_crud.get_by_id(db, role_id)
-        if not role:
+        if role_id not in team_role_ids:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"角色 ID {role_id} 不存在"
@@ -463,13 +458,13 @@ def get_member_roles(
         )
 
     roles = role_crud.get_user_roles(db, user_id, team_id)
-    return [RoleSimpleResponse(id=r.id, name=r.name, code=r.code) for r in roles]
+    return [RoleSimpleResponse(id=r.id, name=r.name, template_key=r.template_key) for r in roles]
 
 
 @router.put(
     "/{team_id}/members/{user_id}/name",
     summary="修改成员用户名",
-    description="修改团队成员用户名\uff08仅 TEAM_ADMIN 可调用\uff09",
+    description="修改团队成员用户名\uff08仅团队负责人 可调用\uff09",
 )
 async def update_member_name(
     team_id: int,
@@ -479,9 +474,9 @@ async def update_member_name(
     db: Session = Depends(get_db)
 ):
     """
-    修改团队成员用户名\uff08仅 TEAM_ADMIN 可调用\uff09
+    修改团队成员用户名\uff08仅团队负责人 可调用\uff09
     """
-    # 权限检查:仅 TEAM_ADMIN 可调用
+    # 权限检查:仅团队负责人 可调用
     if not is_team_admin(db, team_id, current_user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -513,7 +508,7 @@ async def update_member_name(
 @router.post(
     "/{team_id}/members/{user_id}/reset-password",
     summary="重置成员密码",
-    description="重置团队成员密码\uff08仅 TEAM_ADMIN 可调用\uff09",
+    description="重置团队成员密码\uff08仅团队负责人 可调用\uff09",
 )
 async def reset_member_password(
     team_id: int,
@@ -523,11 +518,11 @@ async def reset_member_password(
     db: Session = Depends(get_db)
 ):
     """
-    重置团队成员密码\uff08仅 TEAM_ADMIN 可调用\uff09
+    重置团队成员密码\uff08仅团队负责人 可调用\uff09
 
     直接设置新密码\uff0c无需验证旧密码
     """
-    # 权限检查:仅 TEAM_ADMIN 可调用
+    # 权限检查:仅团队负责人 可调用
     if not is_team_admin(db, team_id, current_user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

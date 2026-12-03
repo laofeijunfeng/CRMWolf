@@ -21,8 +21,7 @@ from app.schemas.auth import (
     SendCodeRequest,
 )
 from app.schemas.permission import UserPermissionResponse, UserPermissionsListResponse
-from app.schemas.role import RoleResponse
-from app.schemas.user import UserResponse
+from app.schemas.user import RoleInfo, UserResponse
 from app.services.email_service import email_service
 from app.services.permission_service import permission_service
 
@@ -252,7 +251,7 @@ async def get_current_user_info(
 
 @router.get(
     "/me/roles",
-    response_model=list[RoleResponse],
+    response_model=list[RoleInfo],
     summary="获取当前用户角色",
     description="获取当前登录用户在当前团队的拥有角色",
 )

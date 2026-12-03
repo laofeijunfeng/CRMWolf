@@ -3,12 +3,12 @@ import request from '@/utils/request'
 export type ApprovalNodeType = 'APPROVAL' | 'CC'
 
 export interface ApprovalUserSelection {
-  role: string
+  role_id: number
   user_id: number
 }
 
 export interface ApprovalNodeAssignees {
-  roles: string[]
+  roles: number[]
   users: ApprovalUserSelection[]
 }
 
@@ -19,7 +19,7 @@ export interface ApprovalNode {
   node_order: number
   description?: string
   node_type: ApprovalNodeType
-  approver_roles: string[]
+  approver_roles: number[]
   approver_users: ApprovalUserSelection[]
 }
 

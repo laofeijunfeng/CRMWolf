@@ -34,13 +34,13 @@ def get_users(
     result = []
     for user in users:
         roles = db.execute(text("""
-            SELECT DISTINCT r.id, r.name, r.code
+            SELECT DISTINCT r.id, r.name, r.template_key
             FROM roles r
-            JOIN user_roles ur ON r.id = ur.role_id
+            JOIN user_roles ur ON r.id = ur.role_id AND r.team_id = ur.team_id
             WHERE ur.user_id = :user_id AND ur.team_id = :team_id
         """), {"user_id": user.id, "team_id": team_id}).fetchall()
 
-        role_list = [{"id": r[0], "name": r[1], "code": r[2]} for r in roles]
+        role_list = [{"id": r[0], "name": r[1], "template_key": r[2]} for r in roles]
 
         user_dict = {
             "id": user.id,
@@ -144,13 +144,13 @@ def get_user(
         )
 
     roles = db.execute(text("""
-        SELECT DISTINCT r.id, r.name, r.code
+        SELECT DISTINCT r.id, r.name, r.template_key
         FROM roles r
-        JOIN user_roles ur ON r.id = ur.role_id
+        JOIN user_roles ur ON r.id = ur.role_id AND r.team_id = ur.team_id
         WHERE ur.user_id = :user_id AND ur.team_id = :team_id
     """), {"user_id": user_id, "team_id": team_id}).fetchall()
 
-    role_list = [{"id": r[0], "name": r[1], "code": r[2]} for r in roles]
+    role_list = [{"id": r[0], "name": r[1], "template_key": r[2]} for r in roles]
 
     user_dict = {
         "id": user.id,

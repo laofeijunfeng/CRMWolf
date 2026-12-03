@@ -5,7 +5,7 @@ import { ApprovalRecordSchema, MessageResponseSchema } from './approvalGeneric'
 const NullableString = z.string().nullable()
 
 const ApprovalUserSelectionSchema = z.object({
-  role: z.string().min(1),
+  role_id: z.number().int().positive(),
   user_id: z.number().int().positive(),
 })
 
@@ -17,7 +17,7 @@ export const ApprovalNodeResponseSchema = z.object({
   node_order: z.number().int().positive(),
   description: NullableString,
   node_type: z.enum(['APPROVAL', 'CC']).default('APPROVAL'),
-  approver_roles: z.array(z.string()).default([]),
+  approver_roles: z.array(z.number().int().positive()).default([]),
   approver_users: z.array(ApprovalUserSelectionSchema).default([]),
   created_time: BusinessDateTimeStringSchema
 })

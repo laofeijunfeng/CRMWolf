@@ -144,12 +144,12 @@ class CustomerMemberCRUD:
             UserTeam.team_id == team_id
         ).order_by(User.name.asc()).all()
 
-        role_rows = db.query(UserRole.user_id, Role.code).join(
-            Role, UserRole.role_id == Role.id
+        role_rows = db.query(UserRole.user_id, Role.name).join(
+            Role, (UserRole.role_id == Role.id) & (Role.team_id == UserRole.team_id)
         ).filter(UserRole.team_id == team_id).all()
         roles_by_user: dict[str, list[str]] = {}
-        for user_id, role_code in role_rows:
-            roles_by_user.setdefault(str(user_id), []).append(role_code)
+        for user_id, role_name in role_rows:
+            roles_by_user.setdefault(str(user_id), []).append(role_name)
 
         return [
             {

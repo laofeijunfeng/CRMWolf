@@ -24,6 +24,7 @@ import approvalFlowApi, {
 } from '@/api/approvalFlow'
 import ApprovalFlowFormDialog from '@/components/dialogs/ApprovalFlowFormDialog.vue'
 import ApprovalFlowAIDialog from '@/components/ApprovalFlowAIDialog.vue'
+import ApprovalNodeApproverPicker from '@/components/ApprovalNodeApproverPicker.vue'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
@@ -452,8 +453,14 @@ watch([hasAccess, teamId], (): void => {
                 </div>
                 <div class="text-sm text-muted-foreground space-y-1">
                   <div>编码：{{ node.node_code }}</div>
-                  <div>角色：{{ node.approver_roles.length > 0 ? node.approver_roles.join('、') : '无' }}</div>
-                  <div>指定成员：{{ node.approver_users.length > 0 ? node.approver_users.map(user => `${user.role} #${user.user_id}`).join('、') : '无' }}</div>
+                  <div class="flex items-center gap-2">
+                    <span class="shrink-0">审批人：</span>
+                    <ApprovalNodeApproverPicker
+                      :model-value="{ roles: node.approver_roles, users: node.approver_users }"
+                      placeholder="无"
+                      disabled
+                    />
+                  </div>
                   <div v-if="node.description">描述：{{ node.description }}</div>
                 </div>
               </div>

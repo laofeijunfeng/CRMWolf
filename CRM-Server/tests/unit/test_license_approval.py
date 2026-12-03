@@ -167,7 +167,7 @@ def test_user(db):
 @pytest.fixture
 def team_owner_approver(db, test_team, test_user):
     user = User(id=test_user.id, email="owner@example.com", name=test_user.name, status=UserStatus.ACTIVE)
-    role = Role(code="TEAM_OWNER", name="团队所有者")
+    role = Role(team_id=test_team.id, name="团队负责人", template_key="team_owner")
     db.add_all([user, role])
     db.flush()
     db.add(UserRole(user_id=user.id, role_id=role.id, team_id=test_team.id))
@@ -192,7 +192,7 @@ def test_license_application_submit_creates_approval(
                     node_name="团队所有者审批",
                     node_code="TEAM_OWNER",
                     node_order=1,
-                    approver_roles=["TEAM_OWNER"],
+                    approver_roles=[team_owner_approver.id],
                 )
             ]
         ),
@@ -305,7 +305,7 @@ def test_license_approval_flow_visible_in_approval_center(
                     node_name="团队所有者审批",
                     node_code="TEAM_OWNER",
                     node_order=1,
-                    approver_roles=["TEAM_OWNER"],
+                    approver_roles=[team_owner_approver.id],
                 )
             ]
         ),

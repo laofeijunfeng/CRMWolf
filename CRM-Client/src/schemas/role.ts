@@ -35,15 +35,24 @@ export const PermissionCatalogResponseSchema = z.object({
 
 export const RoleResponseSchema = z.object({
   id: z.number(),
-  code: z.string(),
+  team_id: z.number(),
   name: z.string(),
   description: NullableStringSchema,
+  template_key: NullableStringSchema,
+  template_pending_count: z.number().default(0),
+  member_count: z.number().default(0),
   created_at: z.string(),
   updated_at: z.string(),
 }).passthrough()
 
 export const RoleWithPermissionsSchema = RoleResponseSchema.extend({
   permissions: z.array(PermissionResponseSchema),
+})
+
+export const RoleTemplateSyncSchema = z.object({
+  role_id: z.number(),
+  template_key: NullableStringSchema,
+  pending: z.array(PermissionResponseSchema),
 })
 
 export const RoleUserResponseSchema = z.object({
@@ -63,5 +72,6 @@ export type PermissionCatalogItem = z.infer<typeof PermissionCatalogItemSchema>
 export type PermissionCatalogGroup = z.infer<typeof PermissionCatalogGroupSchema>
 export type RoleResponse = z.infer<typeof RoleResponseSchema>
 export type RoleWithPermissions = z.infer<typeof RoleWithPermissionsSchema>
+export type RoleTemplateSync = z.infer<typeof RoleTemplateSyncSchema>
 export type RoleUserResponse = z.infer<typeof RoleUserResponseSchema>
 export type RoleMutationResponse = z.infer<typeof RoleMutationResponseSchema>

@@ -22,10 +22,11 @@ def _ensure_can_manage_team_view(db: Session, team_id: int, user_id: int) -> Non
     from app.crud.permission import permission_crud
     from app.crud.role import role_crud
     from app.crud.team import team_crud
+    from app.permissions.catalog import TEAM_OWNER
 
-    role_codes = {role.code for role in role_crud.get_user_roles(db, user_id, team_id)}
+    template_keys = role_crud.user_template_keys(db, user_id, team_id)
     permission_codes = {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
-    if team_crud.is_owner(db, team_id, user_id) or "TEAM_ADMIN" in role_codes or "system:config" in permission_codes:
+    if team_crud.is_owner(db, team_id, user_id) or TEAM_OWNER in template_keys or "system:config" in permission_codes:
         return
 
     raise HTTPException(

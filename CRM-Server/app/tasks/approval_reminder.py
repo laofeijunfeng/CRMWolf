@@ -14,6 +14,7 @@ from typing import Any
 
 from app.core.database import SessionLocal
 from app.crud.role import role_crud
+from app.permissions.catalog import TEAM_OWNER
 from app.crud.team import team_crud
 from app.models.approval import Approval, ApprovalStatus
 from app.models.user import User
@@ -195,10 +196,9 @@ class ApprovalReminderScheduler:
         Returns:
             管理员用户列表
         """
-        # 获取 TEAM_ADMIN 角色
-        role = role_crud.get_by_code(db, "TEAM_ADMIN")
+        role = role_crud.get_by_template(db, team_id, TEAM_OWNER)
         if not role:
-            # 如果没有 TEAM_ADMIN 角色,则获取团队创建者
+            # 团队没有负责人角色时退回团队创建者
             team = team_crud.get_by_id(db, team_id)
             if team and team.owner_id:
                 owner = db.query(User).filter(User.id == team.owner_id).first()

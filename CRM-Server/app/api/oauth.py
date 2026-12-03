@@ -32,9 +32,9 @@ router = APIRouter(tags=["第三方登录"])
 
 def _ensure_team_admin(db: Session, user_id: int, team_id: int) -> None:
     from app.crud.role import role_crud
+    from app.permissions.catalog import TEAM_OWNER
 
-    roles = role_crud.get_user_roles(db, user_id, team_id)
-    if not any(role.code == "TEAM_ADMIN" for role in roles):
+    if TEAM_OWNER not in role_crud.user_template_keys(db, user_id, team_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="需要团队管理员权限",

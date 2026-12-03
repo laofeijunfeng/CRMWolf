@@ -51,7 +51,7 @@ def db_session():
     db.add(Team(id=1, name="销售团队", code="TEAM001", owner_id=2))
     db.add(UserTeam(user_id=1, team_id=1, current_team=True))
     db.add(UserTeam(user_id=2, team_id=1, current_team=True))
-    db.add(Role(id=1, name="团队管理员", code="TEAM_ADMIN"))
+    db.add(Role(id=1, team_id=1, name="团队负责人", template_key="team_owner"))
     db.add(UserRole(user_id=2, role_id=1, team_id=1))
     db.commit()
     try:

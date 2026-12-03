@@ -192,13 +192,13 @@ describe('SettingsMembersPage', () => {
 
   it('opens role assignment for a numeric member id and keeps the current role selected', async () => {
     seedTeamUser()
-    getRoles.mockResolvedValue([{ id: 3, name: '销售成员', code: 'SALES_MEMBER' }])
+    getRoles.mockResolvedValue([{ id: 3, name: '销售成员', template_key: 'sales' }])
     getTeamMembers.mockResolvedValue([{
       id: 8,
       name: '成员一',
       email: 'member@example.com',
       joined_at: '2026-01-01T00:00:00Z',
-      roles: [{ id: 3, name: '销售成员', code: 'SALES_MEMBER' }],
+      roles: [{ id: 3, name: '销售成员', template_key: 'sales' }],
     }])
 
     const wrapper = mount(SettingsMembersPage, {

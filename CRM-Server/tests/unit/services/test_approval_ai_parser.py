@@ -4,17 +4,17 @@ from app.services.approval_ai_parser import PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLAT
 def test_prompt_format_no_keyerror():
     """Test that template formatting doesn't raise KeyError."""
     current_date = "2026-07-02"
-    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date=current_date)
+    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date=current_date, roles_table="| 13 | 财务 |  |")
     assert "今天是 2026-07-02" in prompt
     assert "{{" not in prompt  # 双花括号应被 format 转为单花括号
     assert '"flow"' in prompt  # JSON 结构应存在
 
 def test_prompt_contains_json_example():
     """Test that formatted prompt contains valid JSON structure."""
-    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date="2026-07-02")
+    prompt = PARSE_APPROVAL_SYSTEM_PROMPT_TEMPLATE.format(current_date="2026-07-02", roles_table="| 13 | 财务 |  |")
     assert '"flow_name"' in prompt
     assert '"node_name"' in prompt
-    assert '"approve_role"' in prompt
+    assert '"approver_roles"' in prompt
 
 
 def test_parsed_event_serialization():
@@ -33,7 +33,7 @@ def test_parsed_event_serialization():
                 node_name="测试节点",
                 node_code="TEST",
                 node_order=1,
-                approve_role="SALES_DIRECTOR",
+                approver_roles=[11],
             )
         ],
     )
@@ -56,6 +56,7 @@ async def test_http_error_event_has_recovery_hint(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
 
     from app.crud import ai_config
+    from app.crud.role import role_crud
     from app.services import approval_ai_parser as parser_module
     from app.services.approval_ai_parser import approval_ai_parser_service
 
@@ -67,6 +68,8 @@ async def test_http_error_event_has_recovery_hint(monkeypatch):
     monkeypatch.setattr(
         ai_config.ai_config_crud, "get_decrypted_api_key", lambda db, tid: "key",
     )
+
+    monkeypatch.setattr(role_crud, "get_multi", lambda db, tid, limit: [])
 
     # mock httpx：raise_for_status 抛 HTTPStatusError
     fake_response = MagicMock()

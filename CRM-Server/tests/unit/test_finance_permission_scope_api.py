@@ -180,7 +180,7 @@ def _seed_invoice_approval(db_session, application: InvoiceApplication, *, appro
     db_session.add(flow)
     db_session.flush()
     node = ApprovalNode(team_id=1, flow_id=flow.id, node_name="财务审批", node_code="FINANCE", node_order=1,
-                        approver_roles=["FINANCE"])
+                        approver_roles=[13])
     db_session.add(node)
     db_session.flush()
     approval = Approval(

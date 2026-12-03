@@ -107,7 +107,10 @@ describe('SettingsRolesPage', () => {
 
     getRoles.mockResolvedValue([{
       id: 1,
-      code: 'ADMIN',
+      team_id: 7,
+      template_key: 'team_owner',
+      template_pending_count: 0,
+      member_count: 1,
       name: '管理员',
       description: null,
       created_at: '2026-01-01T00:00:00Z',
@@ -149,7 +152,8 @@ describe('SettingsRolesPage', () => {
     permissionStore.loadState = 'ready'
 
     const role = {
-      id: 1, code: 'FINANCE', name: '财务人员', description: null,
+      id: 1, team_id: 7, template_key: 'finance', template_pending_count: 0, member_count: 0,
+      name: '财务人员', description: null,
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
     }
     mocks.getRoles.mockResolvedValue([role])
@@ -209,7 +213,8 @@ describe('SettingsRolesPage', () => {
     }
     usePermissionStore().loadState = 'ready'
     mocks.getRoles.mockResolvedValue([{
-      id: 3, code: 'SALES', name: '销售', description: null,
+      id: 3, team_id: 7, template_key: 'sales', template_pending_count: 0, member_count: 0,
+      name: '销售', description: null,
       created_at: '2026-01-01T00:00:00Z',
     }])
     return mount(SettingsRolesPage, {

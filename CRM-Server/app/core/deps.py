@@ -299,27 +299,6 @@ def require_permission(permission_code: str):
     return permission_checker
 
 
-def require_role(role_code: str):
-    def role_checker(
-        current_user = Depends(get_current_active_user),
-        team_id: int = Depends(get_current_user_team),
-        db: Session = Depends(get_db)
-    ):
-        from app.crud.role import role_crud
-        user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-        role_codes = {r.code for r in user_roles}
-
-        if role_code not in role_codes:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"缺少角色: {role_code}"
-            )
-
-        return current_user
-
-    return role_checker
-
-
 def check_lead_access(
     lead_id: str,
     current_user = Depends(get_current_active_user),
@@ -327,6 +306,7 @@ def check_lead_access(
     db: Session = Depends(get_db)
 ):
     from app.crud.role import role_crud
+    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
 
     lead = _get_lead_by_identifier(db, lead_id, team_id)
     if not lead:
@@ -335,11 +315,10 @@ def check_lead_access(
             detail="线索不存在"
         )
 
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
+    keys = role_crud.user_template_keys(db, current_user.id, team_id)
 
-    is_admin = "TEAM_ADMIN" in role_codes
-    is_director = "SALES_DIRECTOR" in role_codes
+    is_admin = TEAM_OWNER in keys
+    is_director = SALES_DIRECTOR in keys
     is_owner = lead.owner_id == str(current_user.id)
     is_creator = lead.creator_id == str(current_user.id)
 
@@ -359,6 +338,7 @@ def check_lead_owner(
     db: Session = Depends(get_db)
 ):
     from app.crud.role import role_crud
+    from app.permissions.catalog import SALES_DIRECTOR, TEAM_OWNER
 
     lead = _get_lead_by_identifier(db, lead_id, team_id)
     if not lead:
@@ -367,11 +347,10 @@ def check_lead_owner(
             detail="线索不存在"
         )
 
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
+    keys = role_crud.user_template_keys(db, current_user.id, team_id)
 
-    is_admin = "TEAM_ADMIN" in role_codes
-    is_director = "SALES_DIRECTOR" in role_codes
+    is_admin = TEAM_OWNER in keys
+    is_director = SALES_DIRECTOR in keys
     is_owner = lead.owner_id == str(current_user.id)
 
     if not (is_admin or is_director or is_owner):

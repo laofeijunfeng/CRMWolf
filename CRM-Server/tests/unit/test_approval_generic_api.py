@@ -202,7 +202,7 @@ def seed_invoice_flow_with_finance_node(db_session, seed_finance_role_and_link):
         node_name="财务审批",
         node_code="FINANCE",
         node_order=1,
-        approver_roles=["FINANCE"],
+        approver_roles=[13],
     )
     db_session.add(node)
     db_session.commit()
@@ -212,7 +212,7 @@ def seed_invoice_flow_with_finance_node(db_session, seed_finance_role_and_link):
 @pytest.fixture
 def seed_finance_role_and_link(db_session, current_user_rec):
     """创建 FINANCE 角色并把 current_user 关联到 team_id=1\uFF0C授予发票提交/撤回权限。"""
-    role = Role(name="财务", code="FINANCE")
+    role = Role(id=13, team_id=1, name="财务", template_key="finance")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
@@ -321,7 +321,7 @@ def seed_payment_flow_with_director_node(db_session):
         node_name="销售总监审批",
         node_code="SALES_DIRECTOR",
         node_order=1,
-        approver_roles=["SALES_DIRECTOR"],
+        approver_roles=[11],
     )
     db_session.add(node)
     db_session.commit()
@@ -331,7 +331,7 @@ def seed_payment_flow_with_director_node(db_session):
 @pytest.fixture
 def seed_sales_director_role_and_link(db_session, current_user_rec):
     """创建 SALES_DIRECTOR 角色并把 current_user 关联到 team_id=1\uFF0C仅授予 payment:submit\u3002"""
-    role = Role(name="销售总监", code="SALES_DIRECTOR")
+    role = Role(id=11, team_id=1, name="销售总监", template_key="sales_director")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
@@ -494,7 +494,7 @@ def test_approve_rejects_non_participant(
     db_session.add(UserRole(user_id=other_finance.id, role_id=seed_finance_role_and_link.id, team_id=1))
     _, node = seed_invoice_flow_with_finance_node
     node.approver_roles = []
-    node.approver_users = [{"role": "FINANCE", "user_id": other_finance.id}]
+    node.approver_users = [{"role_id": seed_finance_role_and_link.id, "user_id": other_finance.id}]
     db_session.commit()
 
     response = client.post(f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/submit", json={"comment": "请审批"})
