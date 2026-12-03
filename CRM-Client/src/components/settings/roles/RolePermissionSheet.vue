@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { Check, Copy, Info, X } from 'lucide-vue-next'
-import { ContextTabs, DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge, type DataViewState } from '@/components/crmwolf'
+import { DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge, type DataViewState } from '@/components/crmwolf'
 import {
   DetailSheetDescription,
   DetailSheetFooter,
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import roleApi from '@/api/role'
 import type { PermissionResponse, RoleResponse, RoleUserResponse, RoleWithPermissions } from '@/api/role'
 import permissionApi from '@/api/permissions'
@@ -230,7 +231,7 @@ const handleSync = async (): Promise<void> => {
 
 <template>
   <DetailSheetSurface :open="open" @update:open="handleOpenChange">
-    <DetailSheetHeader class="border-b px-6 py-4">
+    <DetailSheetHeader class="border-b px-6 pt-4 pb-0">
       <div class="flex items-start justify-between gap-4">
         <div class="grid min-w-0 gap-1">
           <DetailSheetTitle class="truncate text-title font-semibold">
@@ -256,7 +257,22 @@ const handleSync = async (): Promise<void> => {
           复制为新角色
         </Button>
       </div>
-      <ContextTabs v-model:active-tab="activeTab" :tabs="TABS" class="mt-3" />
+      <Tabs
+        :model-value="activeTab"
+        class="mt-3"
+        @update:model-value="activeTab = String($event)"
+      >
+        <TabsList class="-mb-px h-auto w-full justify-start gap-6 rounded-none bg-transparent p-0 text-muted-foreground">
+          <TabsTrigger
+            v-for="tab in TABS"
+            :key="tab.key"
+            :value="tab.key"
+            class="rounded-none border-b-2 border-transparent px-1 pt-1 pb-2.5 text-body font-medium text-muted-foreground shadow-none hover:text-foreground data-[state=active]:border-brand data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-brand data-[state=active]:shadow-none"
+          >
+            {{ tab.label }}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
     </DetailSheetHeader>
 
     <ScrollArea class="flex-1">
@@ -335,18 +351,25 @@ const handleSync = async (): Promise<void> => {
 
               <section v-if="activeModule" class="grid content-start gap-4" :aria-label="`${activeModule.name}权限`">
                 <template v-if="query.trim() === ''">
-                  <div v-for="control in activeModule.scopes" :key="control.key" class="grid gap-2">
-                    <span :id="`role-scope-${control.key}`" class="text-caption font-medium text-foreground">
+                  <div
+                    v-for="control in activeModule.scopes"
+                    :key="control.key"
+                    class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
+                  >
+                    <span :id="`role-scope-${control.key}`" class="inline-flex h-5 items-center text-body font-medium text-foreground">
                       {{ control.label }}
                     </span>
-                    <SegmentedChoiceControl
-                      :model-value="readScope(control, draft)"
-                      :options="control.options.map(option => ({ value: option.value, label: option.label }))"
-                      :disabled="!canEditPermissions"
-                      :labelled-by="`role-scope-${control.key}`"
-                      :id-prefix="`role-scope-${control.key}`"
-                      @update:model-value="handleScopeChange(control, $event as ScopeLevel)"
-                    />
+                    <div class="w-full sm:w-64">
+                      <SegmentedChoiceControl
+                        :model-value="readScope(control, draft)"
+                        :options="control.options.map(option => ({ value: option.value, label: option.label, tone: 'choice' as const }))"
+                        :disabled="!canEditPermissions"
+                        :labelled-by="`role-scope-${control.key}`"
+                        :id-prefix="`role-scope-${control.key}`"
+                        :style="{ '--segmented-choice-columns': String(control.options.length) }"
+                        @update:model-value="handleScopeChange(control, $event as ScopeLevel)"
+                      />
+                    </div>
                   </div>
                 </template>
                 <div class="divide-y rounded-lg border">
