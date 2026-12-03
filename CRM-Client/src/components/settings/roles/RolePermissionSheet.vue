@@ -5,8 +5,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Copy } from 'lucide-vue-next'
-import { ContextTabs, DataViewStatePanel, InputField, SegmentedChoiceControl, type DataViewState } from '@/components/crmwolf'
+import { Check, Copy, Info, X } from 'lucide-vue-next'
+import { ContextTabs, DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge, type DataViewState } from '@/components/crmwolf'
 import {
   DetailSheetDescription,
   DetailSheetFooter,
@@ -61,10 +61,19 @@ const TABS = [
   { key: 'preview', label: '预览' },
 ]
 
-const MEMBER_STATUS_LABELS: Readonly<Record<string, string>> = {
-  active: '正常',
-  inactive: '未激活',
-  suspended: '已停用',
+const MEMBER_STATUS_MAP: Readonly<Record<string, { status: 'active' | 'inactive' | 'danger', label: string }>> = {
+  active: { status: 'active', label: '正常' },
+  inactive: { status: 'inactive', label: '未激活' },
+  suspended: { status: 'danger', label: '已停用' },
+}
+
+const resolveMemberStatus = (status: string): { status: 'active' | 'inactive' | 'danger', label: string } =>
+  MEMBER_STATUS_MAP[status] ?? { status: 'inactive', label: '未知' }
+
+const scopeValueClass = (value: string): string => {
+  if (value === '无' || value === '不可见') return 'text-destructive'
+  if (value === '仅自己' || value === '仅本人') return 'text-muted-foreground'
+  return 'font-medium text-success'
 }
 
 const activeTab = ref('permissions')
@@ -229,8 +238,9 @@ const handleSync = async (): Promise<void> => {
           </DetailSheetTitle>
           <DetailSheetDescription class="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
             <template v-if="role">
-              <Badge variant="outline">{{ role.template_key ? '系统模板' : '自定义' }}</Badge>
-              <span>{{ memberCount }} 名成员</span>
+              <Badge v-if="role.template_key" variant="secondary">系统模板</Badge>
+              <Badge v-else variant="secondary" class="bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
+              <span class="tabular-nums">{{ memberCount }} 名成员</span>
             </template>
             <span v-else>正在加载角色</span>
           </DetailSheetDescription>
@@ -259,9 +269,15 @@ const handleSync = async (): Promise<void> => {
           @retry="roleId !== null && loadPermissions(roleId, loadId)"
         >
           <div v-if="activeTab === 'permissions'" class="grid gap-4">
-            <div v-if="canEditPermissions && pending.length > 0" class="rounded-lg border bg-muted/40 p-3">
+            <div
+              v-if="canEditPermissions && pending.length > 0"
+              class="rounded-lg border border-warning/30 bg-warning/10 p-3"
+            >
               <div class="flex flex-wrap items-center justify-between gap-2 text-body">
-                <span>模板新增 {{ pending.length }} 项权限</span>
+                <span class="flex items-center gap-2 text-foreground">
+                  <Info class="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                  <span>模板新增 <span class="tabular-nums font-medium">{{ pending.length }}</span> 项权限</span>
+                </span>
                 <Button
                   type="button"
                   variant="link"
@@ -300,12 +316,17 @@ const handleSync = async (): Promise<void> => {
                   type="button"
                   variant="ghost"
                   class="h-auto justify-between gap-2 px-3 py-2"
-                  :class="module.key === activeModule?.key ? 'bg-wash-hover text-brand' : ''"
+                  :class="module.key === activeModule?.key ? 'bg-brand/10 text-brand hover:bg-brand/10 hover:text-brand' : ''"
                   :aria-current="module.key === activeModule?.key ? 'true' : undefined"
                   @click="activeModuleKey = module.key"
                 >
                   <span class="font-medium">{{ module.name }}</span>
-                  <span class="text-caption text-muted-foreground">{{ moduleSummary(module, draft) }}</span>
+                  <span
+                    class="text-caption tabular-nums"
+                    :class="module.key === activeModule?.key ? 'text-brand' : 'text-muted-foreground'"
+                  >
+                    {{ moduleSummary(module, draft) }}
+                  </span>
                 </Button>
                 <p v-if="visibleModules.length === 0" class="px-3 text-caption text-muted-foreground">
                   没有匹配的权限
@@ -360,41 +381,66 @@ const handleSync = async (): Promise<void> => {
           </div>
 
           <div v-else class="grid gap-6">
-            <p v-if="changeCount > 0" class="text-caption text-muted-foreground">
-              预览包含 {{ changeCount }} 项未保存的修改。
+            <p v-if="changeCount > 0" class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
+              预览包含 <span class="tabular-nums font-medium">{{ changeCount }}</span> 项未保存的修改。
             </p>
-            <section class="grid gap-2" aria-labelledby="role-preview-menus">
-              <h3 id="role-preview-menus" class="text-body font-semibold text-foreground">可见菜单</h3>
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div v-for="group in preview.businessMenus" :key="group.label" class="grid content-start gap-1">
-                  <span class="text-caption text-muted-foreground">{{ group.label }}</span>
-                  <span v-for="item in group.items" :key="item.path" class="text-body">{{ item.label }}</span>
+            <div class="grid gap-4 md:grid-cols-2">
+              <section class="grid content-start gap-3 rounded-lg border bg-card p-4" aria-labelledby="role-preview-menus">
+                <h3 id="role-preview-menus" class="text-body font-semibold text-foreground">可见菜单</h3>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div v-for="group in preview.businessMenus" :key="group.label" class="grid content-start gap-1">
+                    <span class="text-caption text-muted-foreground">{{ group.label }}</span>
+                    <span v-for="item in group.items" :key="item.path" class="text-body text-foreground">{{ item.label }}</span>
+                  </div>
+                  <div class="grid content-start gap-1">
+                    <span class="text-caption text-muted-foreground">设置</span>
+                    <span v-for="item in preview.settingsMenus" :key="item.id" class="text-body text-foreground">{{ item.label }}</span>
+                  </div>
                 </div>
-                <div class="grid content-start gap-1">
-                  <span class="text-caption text-muted-foreground">设置</span>
-                  <span v-for="item in preview.settingsMenus" :key="item.id" class="text-body">{{ item.label }}</span>
-                </div>
-              </div>
-            </section>
-            <section class="grid gap-2" aria-labelledby="role-preview-scopes">
-              <h3 id="role-preview-scopes" class="text-body font-semibold text-foreground">数据范围</h3>
-              <dl class="grid gap-1 sm:grid-cols-2">
-                <div v-for="scope in preview.scopes" :key="`${scope.module}-${scope.label}`" class="flex justify-between gap-2 text-body">
-                  <dt class="text-muted-foreground">{{ scope.module }} · {{ scope.label }}</dt>
-                  <dd>{{ scope.value }}</dd>
-                </div>
-              </dl>
-            </section>
+              </section>
+              <section class="grid content-start gap-3 rounded-lg border bg-card p-4" aria-labelledby="role-preview-scopes">
+                <h3 id="role-preview-scopes" class="text-body font-semibold text-foreground">数据范围</h3>
+                <dl class="grid gap-2">
+                  <div
+                    v-for="scope in preview.scopes"
+                    :key="`${scope.module}-${scope.label}`"
+                    class="flex items-center justify-between gap-2 text-body"
+                  >
+                    <dt class="text-muted-foreground">{{ scope.module }} · {{ scope.label }}</dt>
+                    <dd :class="scopeValueClass(scope.value)">{{ scope.value }}</dd>
+                  </div>
+                </dl>
+              </section>
+            </div>
             <section class="grid gap-3" aria-labelledby="role-preview-abilities">
               <h3 id="role-preview-abilities" class="text-body font-semibold text-foreground">能做与不能做</h3>
-              <div v-for="module in preview.modules" :key="module.key" class="grid gap-1 rounded-lg border p-3">
-                <span class="font-medium">{{ module.name }}</span>
-                <p class="text-caption">
-                  <span class="text-muted-foreground">能：</span>{{ module.can.join('、') || '无' }}
-                </p>
-                <p class="text-caption">
-                  <span class="text-muted-foreground">不能：</span>{{ module.cannot.join('、') || '无' }}
-                </p>
+              <div class="grid gap-3 md:grid-cols-2">
+                <div v-for="module in preview.modules" :key="module.key" class="grid content-start gap-2 rounded-lg border bg-card p-4">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-body font-medium text-foreground">{{ module.name }}</span>
+                    <span class="text-caption tabular-nums text-muted-foreground">
+                      {{ module.can.length }}/{{ module.can.length + module.cannot.length }}
+                    </span>
+                  </div>
+                  <ul class="grid gap-1">
+                    <li
+                      v-for="item in module.can"
+                      :key="`can-${item}`"
+                      class="flex items-center gap-2 text-caption text-foreground"
+                    >
+                      <Check class="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+                      <span>{{ item }}</span>
+                    </li>
+                    <li
+                      v-for="item in module.cannot"
+                      :key="`cannot-${item}`"
+                      class="flex items-center gap-2 text-caption text-muted-foreground"
+                    >
+                      <X class="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                      <span>{{ item }}</span>
+                    </li>
+                  </ul>
+                </div>
               </div>
             </section>
           </div>
@@ -417,11 +463,16 @@ const handleSync = async (): Promise<void> => {
           >
             <ul class="divide-y rounded-lg border">
               <li v-for="member in members" :key="member.id" class="flex items-center justify-between gap-4 px-4 py-3">
-                <div class="grid min-w-0 gap-0.5">
-                  <span class="truncate font-medium">{{ member.name }}</span>
+                <div class="grid min-w-0 gap-1">
+                  <span class="truncate text-body font-medium text-foreground">{{ member.name }}</span>
                   <span class="truncate text-caption text-muted-foreground">{{ member.email }}</span>
                 </div>
-                <Badge variant="outline">{{ MEMBER_STATUS_LABELS[member.status] ?? '未知' }}</Badge>
+                <StatusBadge
+                  type="generic"
+                  :status="resolveMemberStatus(member.status).status"
+                  :label="resolveMemberStatus(member.status).label"
+                  size="small"
+                />
               </li>
             </ul>
           </DataViewStatePanel>

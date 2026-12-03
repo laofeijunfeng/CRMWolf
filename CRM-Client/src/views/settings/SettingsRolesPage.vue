@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { Plus } from 'lucide-vue-next'
-import { InputField, SelectField, TextareaField } from '@/components/crmwolf'
+import { InputField, StatusBadge, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -57,14 +57,14 @@ const retryPermissions = async (): Promise<void> => {
   await teamStore.retryPermissionSync()
 }
 
-const BASE_TEMPLATE_OPTIONS: readonly { value: RoleBaseTemplate, label: string }[] = [
-  { value: 'sales_director', label: '销售总监' },
-  { value: 'sales', label: '销售' },
-  { value: 'presales', label: '售前' },
-  { value: 'delivery', label: '交付·售后' },
-  { value: 'finance', label: '财务' },
-  { value: 'exec_readonly', label: '管理层只读' },
-  { value: 'blank', label: '空白角色' },
+const BASE_TEMPLATE_OPTIONS: readonly { value: RoleBaseTemplate, label: string, description: string }[] = [
+  { value: 'sales_director', label: '销售总监', description: '全部业务数据，含审批与经营看板' },
+  { value: 'sales', label: '销售', description: '自己负责的线索、客户、商机与合同' },
+  { value: 'presales', label: '售前', description: '售前支持与客户跟进，无财务权限' },
+  { value: 'delivery', label: '交付·售后', description: '客户交付、授权与续费跟进' },
+  { value: 'finance', label: '财务', description: '合同、回款、开票与收款确认' },
+  { value: 'exec_readonly', label: '管理层只读', description: '全局查看与经营看板，不可修改' },
+  { value: 'blank', label: '空白角色', description: '不含任何权限，从零逐项勾选' },
 ]
 
 const isBaseTemplate = (value: string | undefined): value is RoleBaseTemplate =>
@@ -345,32 +345,45 @@ watch(() => route.query['action'], (action) => {
         <span class="font-medium text-foreground">{{ row.name }}</span>
       </template>
       <template #cell-template_key="{ row }">
-        <Badge variant="outline">
-          {{ row.template_key ? (row.template_pending_count > 0 ? '模板有更新' : '系统模板') : '自定义' }}
-        </Badge>
+        <StatusBadge
+          v-if="row.template_key && row.template_pending_count > 0"
+          type="generic"
+          status="warning"
+          label="模板有更新"
+          size="small"
+        />
+        <Badge v-else-if="row.template_key" variant="secondary">系统模板</Badge>
+        <Badge v-else variant="secondary" class="bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
       </template>
       <template #cell-member_count="{ row }">
-        {{ row.member_count }}
+        <span class="tabular-nums">{{ row.member_count }}</span>
       </template>
       <template #cell-description="{ row }">
         <span class="text-muted-foreground">{{ row.description || '-' }}</span>
       </template>
       <template #cell-updated_at="{ row }">
-        {{ formatDate(row.updated_at) }}
+        <span class="tabular-nums">{{ formatDate(row.updated_at) }}</span>
       </template>
       <template #mobile-card="{ row }">
         <div class="flex items-start justify-between gap-2">
           <span class="font-medium text-foreground truncate">{{ row.name }}</span>
-          <Badge variant="outline" class="shrink-0">
-            {{ row.template_key ? (row.template_pending_count > 0 ? '模板有更新' : '系统模板') : '自定义' }}
-          </Badge>
+          <StatusBadge
+            v-if="row.template_key && row.template_pending_count > 0"
+            type="generic"
+            status="warning"
+            label="模板有更新"
+            size="small"
+            class="shrink-0"
+          />
+          <Badge v-else-if="row.template_key" variant="secondary" class="shrink-0">系统模板</Badge>
+          <Badge v-else variant="secondary" class="shrink-0 bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
         </div>
-        <div v-if="row.description" class="mt-1 text-sm text-muted-foreground line-clamp-2">
+        <div v-if="row.description" class="mt-1 text-body text-muted-foreground line-clamp-2">
           {{ row.description }}
         </div>
-        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span>成员数：{{ row.member_count }}</span>
-          <span>更新时间：{{ formatDate(row.updated_at) }}</span>
+        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          <span class="tabular-nums">成员数：{{ row.member_count }}</span>
+          <span class="tabular-nums">更新时间：{{ formatDate(row.updated_at) }}</span>
         </div>
       </template>
     </DataTable>
@@ -407,17 +420,36 @@ watch(() => route.query['action'], (action) => {
         </Field>
 
         <Field v-if="formMode === 'create'" v-slot="{ value, handleChange, errorMessage }" name="base_template">
-          <SelectField
-            id="role-base-template"
-            label="基础模板"
-            required
-            placeholder="选择基础模板"
-            helper-text="新角色从所选模板带入权限，创建后可继续调整。"
-            :options="BASE_TEMPLATE_OPTIONS"
-            :model-value="value as string"
-            :error="errorMessage ?? ''"
-            @update:model-value="handleChange"
-          />
+          <div class="grid gap-2">
+            <span id="role-base-template-label" class="text-caption font-medium text-foreground">
+              基础模板 <span class="text-destructive" aria-hidden="true">*</span>
+            </span>
+            <div
+              id="role-base-template"
+              role="radiogroup"
+              aria-labelledby="role-base-template-label"
+              class="grid gap-2 sm:grid-cols-2"
+            >
+              <button
+                v-for="option in BASE_TEMPLATE_OPTIONS"
+                :key="option.value"
+                type="button"
+                role="radio"
+                :aria-checked="value === option.value"
+                :data-template-value="option.value"
+                class="flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                :class="value === option.value
+                  ? 'border-brand bg-brand/10 text-brand'
+                  : 'border-border bg-card text-foreground hover:bg-wash-hover'"
+                @click="handleChange(option.value)"
+              >
+                <span class="text-body font-medium">{{ option.label }}</span>
+                <span class="text-caption text-muted-foreground">{{ option.description }}</span>
+              </button>
+            </div>
+            <p v-if="errorMessage" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-else class="text-caption text-muted-foreground">新角色从所选模板带入权限，创建后可继续调整。</p>
+          </div>
         </Field>
 
         <Field v-slot="{ value, handleChange, handleBlur, errorMessage }" name="description">

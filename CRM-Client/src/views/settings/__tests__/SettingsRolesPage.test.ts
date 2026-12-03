@@ -80,18 +80,6 @@ const DataTableStub = defineComponent({
   },
 })
 
-const SelectFieldStub = defineComponent({
-  name: 'SelectField',
-  props: { modelValue: { type: String, default: '' }, error: { type: String, default: '' } },
-  emits: ['update:modelValue'],
-  setup(props, { emit }): () => VNode {
-    return () => h('div', [
-      h('button', { type: 'button', 'data-testid': 'pick-blank', onClick: () => emit('update:modelValue', 'blank') }, '空白角色'),
-      h('span', props.error),
-    ])
-  },
-})
-
 const role = (overrides: Record<string, unknown>): Record<string, unknown> => ({
   id: 3, team_id: 7, template_key: 'sales', template_pending_count: 0, member_count: 0,
   name: '销售', description: null,
@@ -121,7 +109,6 @@ const mountPage = (options: { owner?: boolean, permissions?: string[], roles?: R
       plugins: [pinia],
       stubs: {
         DataTable: DataTableStub,
-        SelectField: SelectFieldStub,
         RolePermissionSheet: true,
         SettingsContent: { template: '<main><slot /></main>' },
         Dialog: { template: '<div><slot /></div>' },
@@ -225,7 +212,7 @@ describe('SettingsRolesPage', () => {
     mocks.createRole.mockResolvedValue(role({ id: 9, name: '华东销售', template_key: null }))
     const wrapper = mountPage()
     await wrapper.get('#role-name').setValue('华东销售')
-    await wrapper.get('[data-testid="pick-blank"]').trigger('click')
+    await wrapper.get('[data-template-value="blank"]').trigger('click')
 
     await wrapper.get('form').trigger('submit')
     await vi.waitFor(() => expect(mocks.createRole).toHaveBeenCalled())
