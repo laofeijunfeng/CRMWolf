@@ -40,6 +40,12 @@ import {
 import { DetailSheetContent, DetailSheet, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
+import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
+import {
+  isDuplicateTrackingDescription,
+  stripActivityMarkdownToPlainText,
+  stripInternalActionIds,
+} from '@/utils/activityMarkdown'
 import {
   followUpTaskApi,
   type FollowUpTaskExportTab,
@@ -263,24 +269,41 @@ const allTabs = computed(() => customFilterViews.mergeTabs(tabs.value))
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({ version: 1, columns: activeColumns.value }))
 const columnPreferenceMode = computed<'default' | 'custom'>(() => isCustomFilterViewTab(activeTab.value) ? 'custom' : 'default')
 
-const rows = computed<TrackingRow[]>(() => tasks.value.map((task) => ({
-  ...task,
-  customer_name: task.customer?.name ?? '-',
-  product_name: task.customer?.product_name ?? '-',
-  owner_name: task.owner_info?.name ?? task.owner_id,
-  tracking_content: task.title.trim().length > 0
-    ? task.title
-    : task.description !== undefined && task.description !== null && task.description.trim().length > 0
-      ? task.description
-      : '-',
-  tracking_time: formatTrackingDueLabel(task),
-  tracking_time_tone: getTrackingDueTone(task),
-  tracking_time_tooltip_rows: getTrackingDueTooltipRows(task),
-  status_label: hasPendingConfirmation(task) ? '需确认' : statusLabel(task.status),
-})))
+const rows = computed<TrackingRow[]>(() => tasks.value.map((task) => {
+  const fallbackDescription = stripActivityMarkdownToPlainText(task.description)
+  return {
+    ...task,
+    customer_name: task.customer?.name ?? '-',
+    product_name: task.customer?.product_name ?? '-',
+    owner_name: task.owner_info?.name ?? task.owner_id,
+    tracking_content: task.title.trim().length > 0
+      ? task.title
+      : fallbackDescription.length > 0
+        ? fallbackDescription
+        : '-',
+    tracking_time: formatTrackingDueLabel(task),
+    tracking_time_tone: getTrackingDueTone(task),
+    tracking_time_tooltip_rows: getTrackingDueTooltipRows(task),
+    status_label: hasPendingConfirmation(task) ? '需确认' : statusLabel(task.status),
+  }
+}))
 
 const selectedCustomerId = computed(() => selectedTask.value?.customer?.id ?? selectedTask.value?.customer?.public_id ?? null)
 const selectedPendingConfirmation = computed(() => firstPendingConfirmation(selectedTask.value))
+const selectedSourceBody = computed(() => {
+  const activity = selectedTask.value?.source_activity
+  if (!activity) return ''
+  const summary = activity.summary?.trim() ?? ''
+  if (summary.length > 0) return activity.summary ?? ''
+  const title = activity.title?.trim() ?? ''
+  return title.length > 0 ? (activity.title ?? '') : ''
+})
+const showSelectedTaskDescription = computed(() => {
+  const description = selectedTask.value?.description
+  if (description === undefined || description === null) return false
+  if (stripInternalActionIds(description).trim().length === 0) return false
+  return !isDuplicateTrackingDescription(description, selectedSourceBody.value)
+})
 const selectedTaskAttributes = computed(() => {
   const task = selectedTask.value
   if (!task) return []
@@ -1255,25 +1278,29 @@ watchEffect(() => {
           </Button>
         </DetailSheetHeader>
 
-        <ScrollArea class="flex-1">
-          <div class="mobile-detail-sheet-body p-space-6">
+        <ScrollArea class="min-w-0 flex-1 [&_[data-reka-scroll-area-viewport]>div]:!block">
+          <div class="mobile-detail-sheet-body min-w-0 p-space-6">
             <div v-if="detailLoading" class="text-muted-foreground">正在加载...</div>
-            <div v-else-if="selectedTask" class="mobile-detail-sections flex flex-col gap-space-4">
+            <div v-else-if="selectedTask" class="mobile-detail-sections flex min-w-0 flex-col gap-space-4">
               <div v-if="selectedPendingConfirmation" class="flex items-baseline gap-space-2 px-space-1" role="status">
                 <span class="shrink-0 font-semibold text-warning">需确认</span>
                 <p class="text-body text-muted-foreground">{{ selectedPendingConfirmation.question_text }}</p>
               </div>
 
-              <Card class="mobile-detail-card rounded-lg">
-                <CardContent class="p-0">
+              <Card class="mobile-detail-card min-w-0 rounded-lg">
+                <CardContent class="min-w-0 p-0">
                   <div class="mobile-detail-card__head border-b border-border p-space-4">
                     <h3 class="text-body font-semibold text-foreground">追踪内容</h3>
                   </div>
-                  <div class="mobile-detail-card__body p-space-4">
+                  <div class="mobile-detail-card__body min-w-0 p-space-4">
                     <p class="whitespace-pre-wrap text-body font-medium text-muted-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
-                    <p v-if="selectedTask.description" class="mt-space-2 whitespace-pre-wrap text-caption leading-[var(--line-height-body)] text-muted-foreground [overflow-wrap:anywhere]">
-                      {{ selectedTask.description }}
-                    </p>
+                    <ActivityMarkdownContent
+                      v-if="showSelectedTaskDescription && selectedTask.description"
+                      :content="selectedTask.description"
+                      :collapsible="false"
+                      class="mt-space-2"
+                      data-testid="tracking-detail-description"
+                    />
                   </div>
                 </CardContent>
               </Card>
@@ -1317,19 +1344,25 @@ watchEffect(() => {
                 hide-progress
                 disable-collapse
               >
-                <template v-if="selectedTask.source_activity?.summary || selectedTask.source_activity?.title" #after>
-                  <div class="tracking-mobile-source-summary">
-                    {{ selectedTask.source_activity?.summary || selectedTask.source_activity?.title }}
+                <template v-if="selectedSourceBody" #after>
+                  <div class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
+                    <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
                   </div>
                 </template>
               </MobileAttributeCard>
-              <Card v-else class="tracking-detail-card rounded-lg">
-                <CardContent class="p-0">
+              <Card v-else class="tracking-detail-card min-w-0 rounded-lg">
+                <CardContent class="min-w-0 p-0">
                   <div class="border-b border-border p-space-4">
                     <h3 class="text-body font-semibold text-foreground">来源跟进</h3>
                   </div>
-                  <div class="p-space-4">
-                    <p class="whitespace-pre-wrap text-body font-medium text-muted-foreground [overflow-wrap:anywhere]">{{ selectedTask.source_activity?.summary || selectedTask.source_activity?.title || '-' }}</p>
+                  <div class="min-w-0 p-space-4">
+                    <ActivityMarkdownContent
+                      v-if="selectedSourceBody"
+                      :content="selectedSourceBody"
+                      :collapsible="false"
+                      data-testid="tracking-detail-source-body"
+                    />
+                    <p v-else class="text-body font-medium text-muted-foreground">-</p>
                     <dl class="mt-space-4 grid grid-cols-2 gap-x-space-4 gap-y-space-3 border-t border-border pt-space-4 max-sm:grid-cols-1">
                       <div v-for="attribute in selectedSourceAttributes" :key="attribute.label" class="flex min-w-0 flex-col gap-space-1">
                         <dt class="text-caption font-medium leading-[var(--line-height-body)] text-muted-foreground">{{ attribute.label }}</dt>

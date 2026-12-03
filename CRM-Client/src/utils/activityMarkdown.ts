@@ -353,3 +353,82 @@ export function renderActivityMarkdown(raw: string | null | undefined): string {
     return `<p>${escapeHtml(normalized).replace(/\n/g, '<br>')}</p>`
   }
 }
+
+const FENCE_LINE_RE = /^\s*(?:```+|~~~+).*$/
+const HR_LINE_RE = /^\s*(?:[-*_]\s*){3,}$/
+const TABLE_SEPARATOR_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
+const CALLOUT_ONLY_RE = /^\[!(?:WARNING|NOTE|TIP|IMPORTANT|CAUTION)\]\s*$/i
+const CALLOUT_PREFIX_RE = /^\[!(?:WARNING|NOTE|TIP|IMPORTANT|CAUTION)\]\s*/i
+const HEADING_PREFIX_RE = /^\s*#{1,6}\s+/
+const HEADING_SUFFIX_RE = /\s+#+\s*$/
+const LIST_PREFIX_RE = /^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/
+const BLOCKQUOTE_PREFIX_RE = /^(?:\s*>\s*)+/
+const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\([^)]*\)/g
+const MARKDOWN_LINK_RE = /\[([^\]]+)\]\([^)]*\)/g
+const INLINE_CODE_RE = /`([^`]+)`/g
+const BOLD_STAR_RE = /\*\*([^*]+)\*\*/g
+const BOLD_UNDER_RE = /__([^_]+)__/g
+const STRIKE_RE = /~~([^~]+)~~/g
+const ITALIC_STAR_RE = /(?<!\*)\*([^*\n]+)\*(?!\*)/g
+const ITALIC_UNDER_RE = /(?<!\w)_([^_\n]+)_(?!\w)/g
+const ESCAPED_MD_CHAR_RE = /\\([\\`*_{}[\]()#+\-.!|>~])/g
+
+export function normalizeActivityTextForDedup(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw.length === 0) return ''
+  return stripInternalActionIds(raw).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
+}
+
+export function isDuplicateTrackingDescription(
+  description: string | null | undefined,
+  sourceBody: string | null | undefined,
+): boolean {
+  const normalizedDescription = normalizeActivityTextForDedup(description)
+  const normalizedSource = normalizeActivityTextForDedup(sourceBody)
+  return normalizedDescription.length > 0 && normalizedSource.length > 0 && normalizedDescription === normalizedSource
+}
+
+export function stripActivityMarkdownToPlainText(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw.length === 0) return ''
+  const normalized = stripInternalActionIds(raw).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const outputLines: string[] = []
+
+  for (const originalLine of normalized.split('\n')) {
+    if (FENCE_LINE_RE.test(originalLine)) continue
+    if (HR_LINE_RE.test(originalLine)) continue
+    if (TABLE_SEPARATOR_RE.test(originalLine)) continue
+
+    let line = originalLine.replace(BLOCKQUOTE_PREFIX_RE, '').trim()
+    if (line.length === 0) continue
+    if (CALLOUT_ONLY_RE.test(line)) continue
+    line = line.replace(CALLOUT_PREFIX_RE, '')
+
+    line = line
+      .replace(HEADING_PREFIX_RE, '')
+      .replace(HEADING_SUFFIX_RE, '')
+      .replace(LIST_PREFIX_RE, '')
+
+    if (line.includes('|')) {
+      line = line
+        .replace(/^\s*\|/, '')
+        .replace(/(?<!\\)\|\s*$/, '')
+        .replace(/\s*(?<!\\)\|\s*/g, ' ')
+    }
+
+    line = line
+      .replace(MARKDOWN_IMAGE_RE, '$1')
+      .replace(MARKDOWN_LINK_RE, '$1')
+      .replace(INLINE_CODE_RE, '$1')
+      .replace(BOLD_STAR_RE, '$1')
+      .replace(BOLD_UNDER_RE, '$1')
+      .replace(STRIKE_RE, '$1')
+      .replace(ITALIC_STAR_RE, '$1')
+      .replace(ITALIC_UNDER_RE, '$1')
+      .replace(ESCAPED_MD_CHAR_RE, '$1')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    if (line.length > 0) outputLines.push(line)
+  }
+
+  return outputLines.join(' ').replace(/\s+/g, ' ').trim()
+}

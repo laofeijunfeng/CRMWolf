@@ -555,11 +555,12 @@
   }
 
   .tracking-mobile-source-summary {
+    min-width: 0;
+    max-width: 100%;
     padding: 4px var(--mobile-card-pad) 14px;
     font-size: var(--font-size-body);
     line-height: 1.5;
-    color: hsl(var(--muted-foreground));
-    white-space: pre-wrap;
+    color: hsl(var(--foreground));
     overflow-wrap: anywhere;
   }
 

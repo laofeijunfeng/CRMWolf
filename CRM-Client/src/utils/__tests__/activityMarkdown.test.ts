@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMeetingMarkdownFromContentJson,
   formatMeetingActionItem,
+  isDuplicateTrackingDescription,
   isSafeActivityLink,
   renderActivityMarkdown,
+  stripActivityMarkdownToPlainText,
   stripInternalActionIds,
 } from '../activityMarkdown'
 
@@ -302,6 +304,58 @@ describe('activityMarkdown', () => {
       expect(html).toContain('</table></div>')
       expect(html).toContain('<th>负责人</th>')
       expect(html).toContain('<td>张三</td>')
+    })
+  })
+
+  describe('tracking deduplication and plain-text fallback stripping', () => {
+    it('detects duplicate tracking description ignoring surrounding whitespace, line endings, and internal action IDs', () => {
+      const source = '### 会议要点\n- **预算**：50万\n> [!WARNING]\n> - 法务审批周期长'
+      const descWithCrlfAndSpaces = `  \r\n### 会议要点\r\n- **预算**：50万\r\n> [!WARNING]\r\n> - 法务审批周期长  \n`
+      expect(isDuplicateTrackingDescription(descWithCrlfAndSpaces, source)).toBe(true)
+      expect(
+        isDuplicateTrackingDescription(
+          '周四前发方案（act_7920528c3ef90b77）',
+          '周四前发方案',
+        ),
+      ).toBe(true)
+    })
+
+    it('returns false when description differs from source body or either side is empty', () => {
+      expect(isDuplicateTrackingDescription('补充说明：重点确认报价', '来源跟进完整摘要')).toBe(false)
+      expect(isDuplicateTrackingDescription('', '来源跟进')).toBe(false)
+      expect(isDuplicateTrackingDescription('   ', '   ')).toBe(false)
+      expect(isDuplicateTrackingDescription('仅追踪说明', null)).toBe(false)
+    })
+
+    it('strips Markdown syntax and internal action IDs into readable plain text for list fallback', () => {
+      const raw = [
+        '### 沟通要点',
+        '- **预算**：`50万`（act_7920528c3ef90b77）',
+        '1. 下周安排 [演示文档](https://example.com/demo)',
+        '> [!WARNING]',
+        '> - 法务审批周期较长',
+        '| 负责人 | 事项 |',
+        '| --- | --- |',
+        '| 张三 | 发送报价单 |',
+      ].join('\n')
+      const plain = stripActivityMarkdownToPlainText(raw)
+      expect(plain).toBe('沟通要点 预算：50万 下周安排 演示文档 法务审批周期较长 负责人 事项 张三 发送报价单')
+      expect(plain).not.toContain('**')
+      expect(plain).not.toContain('###')
+      expect(plain).not.toContain('[!WARNING]')
+      expect(plain).not.toContain('act_7920528c3ef90b77')
+      expect(plain).not.toContain('---')
+    })
+
+    it('unescapes escaped pipes inside table cells without leaving stray backslashes', () => {
+      const plain = stripActivityMarkdownToPlainText('| 权限 | 按部门 \\| 角色隔离 |')
+      expect(plain).toBe('权限 按部门 | 角色隔离')
+    })
+
+    it('preserves plain text and returns empty string for blank or syntax-only input', () => {
+      expect(stripActivityMarkdownToPlainText('普通纯文本说明')).toBe('普通纯文本说明')
+      expect(stripActivityMarkdownToPlainText('   \n> [!WARNING]\n---')).toBe('')
+      expect(stripActivityMarkdownToPlainText(null)).toBe('')
     })
   })
 })
