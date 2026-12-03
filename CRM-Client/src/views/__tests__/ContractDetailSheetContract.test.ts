@@ -15,7 +15,7 @@ vi.mock('@/stores/user', () => ({
 }))
 
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean; canApproveAll: () => boolean; canApproveOwn: () => boolean } => ({ canEditAll: (): boolean => false, canEditOwn: (): boolean => true, canApproveAll: (): boolean => false, canApproveOwn: (): boolean => false })
+  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean } => ({ canEditAll: (): boolean => false, canEditOwn: (): boolean => true })
 }))
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: { props: ['open'], template: '<div v-if="open" role="dialog"><slot /></div>' },

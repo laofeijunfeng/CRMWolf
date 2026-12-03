@@ -64,14 +64,6 @@ export const usePermissionStore = defineStore('permissions', () => {
     return hasPermission(`${resource}:delete_all`)
   }
 
-  const canApproveOwn = (resource: string): boolean => {
-    return hasPermission(`${resource}:approve:own`)
-  }
-
-  const canApproveAll = (resource: string): boolean => {
-    return hasPermission(`${resource}:approve:all`)
-  }
-
   const canSubmitApproval = (resource: string): boolean => {
     return hasPermission(`${resource}:submit`)
   }
@@ -173,8 +165,6 @@ export const usePermissionStore = defineStore('permissions', () => {
     canEditAll,
     canDeleteOwn,
     canDeleteAll,
-    canApproveOwn,
-    canApproveAll,
     canSubmitApproval,
     canCancelApproval,
     fetchPermissions,

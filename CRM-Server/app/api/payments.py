@@ -98,7 +98,7 @@ _db_dependency = Depends(get_db)
 _create_plan_permission = Depends(require_permission("payment:plan:create"))
 _edit_plan_permission = Depends(require_permission("payment:plan:edit"))
 _delete_plan_permission = Depends(require_permission("payment:plan:delete"))
-_register_payment_permission = Depends(require_permission("payment:register"))
+_confirm_payment_permission = Depends(require_permission("payment:confirm"))
 _delete_record_permission = Depends(require_permission("payment:record:delete"))
 _submit_payment_permission = Depends(require_permission("payment:submit"))
 _due_date_start_query = Query(None, description="计划回款日期起始\uff08YYYY-MM-DD\uff09")
@@ -1423,7 +1423,7 @@ async def create_payment_record(
     plan_id: int,
     record_data: PaymentRecordCreate,
     team_id: int = _team_dependency,
-    current_user: User = _register_payment_permission,
+    current_user: User = _confirm_payment_permission,
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     operation_id: str | None = Header(None, alias="X-Operation-Id"),
     correlation_id: str | None = Header(None, alias="X-Correlation-Id"),

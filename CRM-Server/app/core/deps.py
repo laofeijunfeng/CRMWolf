@@ -884,7 +884,7 @@ def check_follow_up_task_direct_view_permission(
     权限规则\uff1a
     - task public_id 必须合法\uff0c内部不接受数据库主键作为对外入参。
     - 任务 owner 可查看自己的任务。
-    - 预留 follow_up_task:view:team / follow_up_task:view:all 用于后续管理视图。
+    - 持有 follow_up_task:view:all 可查看团队内所有任务。
     """
     task = _get_follow_up_task_by_public_id(db, task_id, team_id)
     if not task:
@@ -899,7 +899,7 @@ def check_follow_up_task_direct_view_permission(
     user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
     permission_codes = {p.code for p in user_permissions}
 
-    if "follow_up_task:view:all" in permission_codes or "follow_up_task:view:team" in permission_codes:
+    if "follow_up_task:view:all" in permission_codes:
         return task
 
     raise HTTPException(
@@ -933,7 +933,7 @@ def check_follow_up_task_view_permission(
     user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
     permission_codes = {p.code for p in user_permissions}
 
-    if "follow_up_task:view:all" in permission_codes or "follow_up_task:view:team" in permission_codes:
+    if "follow_up_task:view:all" in permission_codes:
         return task
 
     check_customer_view_permission(task.customer_id, team_id, current_user, db)
@@ -950,7 +950,7 @@ def check_follow_up_task_owner_permission(
     检查跟进任务状态操作权限。
 
     能查看客户或任务\uff0c不代表能完成/取消任务\uff1bPhase 1 以任务 owner 为准\uff0c
-    并预留 follow_up_task:operate:all / follow_up_task:edit:all 给后续管理能力。
+    持有 follow_up_task:operate:all 可处理他人的任务。
     """
     task = _get_follow_up_task_by_public_id(db, task_id, team_id)
     if not task:
@@ -964,7 +964,7 @@ def check_follow_up_task_owner_permission(
 
     user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
     permission_codes = {p.code for p in user_permissions}
-    if "follow_up_task:operate:all" in permission_codes or "follow_up_task:edit:all" in permission_codes:
+    if "follow_up_task:operate:all" in permission_codes:
         return task
 
     raise HTTPException(

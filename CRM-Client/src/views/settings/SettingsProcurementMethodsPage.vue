@@ -74,9 +74,7 @@ const dialogSubmitting = ref(false)
 const isEditMode = ref(false)
 const selectedMethod = ref<ProcurementMethodRow | null>(null)
 
-const canCreate = computed(() => isOwner.value || permissionStore.hasPermission('procurement_method:create'))
-const canUpdate = computed(() => isOwner.value || permissionStore.hasPermission('procurement_method:update'))
-const canDelete = computed(() => isOwner.value || permissionStore.hasPermission('procurement_method:delete'))
+const canManage = computed(() => isOwner.value || permissionStore.hasPermission('procurement_method:manage'))
 
 const procurementSchema = toTypedSchema(
   z.object({
@@ -287,16 +285,16 @@ const getRowActions = (row: ProcurementMethodRow): TableRowActionSet => {
       handler: asMethodHandler(openStageTemplates),
     }],
     secondaryActions: [
-      { id: 'edit', label: '编辑', visible: canUpdate.value, handler: asMethodHandler(handleEdit) },
+      { id: 'edit', label: '编辑', visible: canManage.value, handler: asMethodHandler(handleEdit) },
       {
         label: row.is_active ? '停用' : '启用',
-        visible: canUpdate.value,
+        visible: canManage.value,
         handler: asMethodHandler((method) => { void handleToggleActive(method) }),
       },
       {
         id: 'delete',
         label: '删除',
-        visible: canDelete.value,
+        visible: canManage.value,
         destructive: true,
         risk: 'destructive',
         handler: asMethodHandler((method) => { void handleDelete(method) }),
@@ -306,13 +304,13 @@ const getRowActions = (row: ProcurementMethodRow): TableRowActionSet => {
 }
 
 useTopBarRegistration({
-  actionDeps: [canCreate],
+  actionDeps: [canManage],
   actions: () => [{
     id: 'create-method',
     label: '新建采购方式',
     type: 'primary',
     icon: Plus,
-    visible: canCreate.value,
+    visible: canManage.value,
     handler: showCreateDialog,
   }],
 })
@@ -325,16 +323,16 @@ const handleSearchClear = (): void => {
   submittedSearch.value = ''
 }
 
-watch(() => [route.query['action'], canCreate.value] as const, ([action]) => {
-  if (queryParam(action) === 'create' && canCreate.value) {
+watch(() => [route.query['action'], canManage.value] as const, ([action]) => {
+  if (queryParam(action) === 'create' && canManage.value) {
     showCreateDialog()
   }
 }, { immediate: true })
 
-watch(() => [route.query['action'], route.query['id'], methods.value.length, canUpdate.value] as const, ([action, id]) => {
+watch(() => [route.query['action'], route.query['id'], methods.value.length, canManage.value] as const, ([action, id]) => {
   const actionValue = queryParam(action)
   const idValue = queryParam(id)
-  if (actionValue === 'edit' && idValue !== '' && canUpdate.value) {
+  if (actionValue === 'edit' && idValue !== '' && canManage.value) {
     const method = methods.value.find(item => String(item.id) === idValue)
     if (method !== undefined) handleEdit(method)
   }

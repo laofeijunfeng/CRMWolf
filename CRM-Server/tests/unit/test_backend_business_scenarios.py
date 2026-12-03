@@ -158,6 +158,9 @@ def scenario_env(monkeypatch):
         "customer:edit:all",
         "payment:view:all",
         "payment:submit",
+        "payment:withdraw",
+        "invoice:submit",
+        "invoice:withdraw",
         "payment:record:edit",
         "payment:record:delete",
         "sales_dashboard:view:all",
@@ -659,32 +662,9 @@ def run_approval_cancel_by_submitter(env):
     assert "撤回" in response.json()["message"]
 
 
-def run_approval_role_mismatch_blocks_approve(env):
-    seed_flow(env, BusinessType.INVOICE, role_code="FINANCE")
-    invoice = seed_invoice(env)
-    submit_approval(env, "INVOICE", invoice.id)
-    response = env.client.post(
-        f"/v1/approvals/INVOICE/{invoice.id}/approve", json={"action": "APPROVE", "comment": "同意"}
-    )
-    assert response.status_code == 403, response.text
-
-
-def run_approval_self_invoice_without_perm_blocks(env):
+def run_approval_self_invoice_approver_passes(env):
     seed_flow(env, BusinessType.INVOICE)
     seed_role(env, "FINANCE")
-    invoice = seed_invoice(env, applicant_id="1")
-    submit_approval(env, "INVOICE", invoice.id)
-    response = env.client.post(
-        f"/v1/approvals/INVOICE/{invoice.id}/approve", json={"action": "APPROVE", "comment": "同意"}
-    )
-    assert response.status_code == 403, response.text
-    assert "自己创建的发票" in response.json()["detail"]
-
-
-def run_approval_self_invoice_with_perm_passes(env):
-    seed_flow(env, BusinessType.INVOICE)
-    seed_role(env, "FINANCE")
-    env.permissions.add("invoice:approve:own")
     invoice = seed_invoice(env, applicant_id="1")
     submit_approval(env, "INVOICE", invoice.id)
     approval = current_approval(env, BusinessType.INVOICE, invoice.id)
@@ -976,9 +956,7 @@ APPROVAL_SCENARIOS = [
         run_unrelated_user_cannot_download_invoice_or_approval_file,
     ),
     ("approval_cancel_by_submitter", run_approval_cancel_by_submitter),
-    ("approval_role_mismatch_blocks_approve", run_approval_role_mismatch_blocks_approve),
-    ("approval_self_invoice_without_perm_blocks", run_approval_self_invoice_without_perm_blocks),
-    ("approval_self_invoice_with_perm_passes", run_approval_self_invoice_with_perm_passes),
+    ("approval_self_invoice_approver_passes", run_approval_self_invoice_approver_passes),
     ("approval_non_self_invoice_without_own_perm_passes", run_approval_non_self_invoice_without_own_perm_passes),
     ("approval_invoice_reject_updates_status", run_approval_invoice_reject_updates_status),
     ("approval_bulk_partial_success", run_approval_bulk_partial_success),

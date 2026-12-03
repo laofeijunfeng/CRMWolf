@@ -31,6 +31,7 @@ from app.core.logging import get_logger, log_with_fields
 from app.crud.approval import approval_crud, approval_flow_crud
 from app.crud.contract import contract_crud
 from app.crud.opportunity import opportunity_crud
+from app.crud.permission import permission_crud
 from app.crud.role import role_crud
 from app.models.approval import (
     Approval,
@@ -709,7 +710,7 @@ def update_approval_flow(
 
 
 _contract_submit_team_dependency = Depends(get_current_user_team)
-_contract_submit_current_user_dependency = Depends(get_current_active_user)
+_contract_submit_current_user_dependency = Depends(require_permission("contract:submit"))
 _contract_submit_db_dependency = Depends(get_db)
 
 
@@ -894,7 +895,6 @@ _contract_approve_db_dependency = Depends(get_db)
 
 **权限要求\uff1a**
 - 必须是提交时确定的当前节点审批人
-- 如审批自己创建的合同\uff0c需要额外权限\uff1acontract:approve:own
 
 **业务规则\uff1a**
 - 只有当前节点审批人才能操作
@@ -934,10 +934,7 @@ async def approve_contract(
             detail="合同不存在"
         )
 
-    _check_approve_permissions(
-        db, approval, current_user, team_id,
-        entity_type=BusinessType.CONTRACT, entity_id=contract_id,
-    )
+    _check_approve_permissions(db, approval, current_user, team_id)
 
     try:
         # 记录当前节点(审批前的状态)
@@ -1086,7 +1083,7 @@ async def approve_contract(
 
 
 _contract_cancel_team_dependency = Depends(get_current_user_team)
-_contract_cancel_current_user_dependency = Depends(get_current_active_user)
+_contract_cancel_current_user_dependency = Depends(require_permission("contract:cancel"))
 _contract_cancel_db_dependency = Depends(get_db)
 
 
@@ -1410,93 +1407,19 @@ def _queue_outbound_notification(
     return {"success": 0, "failed": 0, "skipped": 0, "queued": 1}
 
 
-# 自审追加权限校验失败文案(按 entity_type 分发)。
-# 按 entity_type 统一分发自审权限提示。
-_SELF_APPROVE_DENY_MSG = {
-    BusinessType.CONTRACT: "您没有权限审批自己创建的合同",
-    BusinessType.CONTRACT_CHANGE: "您没有权限审批自己创建的合同",
-    BusinessType.CONTRACT_REVOKE: "您没有权限审批自己创建的合同",
-    BusinessType.PAYMENT: "您没有权限审批自己创建的回款",
-    BusinessType.INVOICE: "您没有权限审批自己创建的发票",
-    BusinessType.INVOICE_REISSUE: "您没有权限审批自己创建的发票重开申请",
-    BusinessType.LICENSE: "您没有权限审批自己创建的License申请",
-    BusinessType.OPPORTUNITY: "您没有权限审批自己创建的商机",
-}
-
-
-def _check_self_approval_permission(
-    db: Session,
-    current_user: User,
-    team_id: int,
-    entity_type: str,
-    entity_id: int,
-) -> None:
-    """自审追加权限校验\uff1a审批人 == 单据提交人时需 `<resource>:approve:own` 权限码。
-
-    泛化自原 CONTRACT 自审校验\uff08contract.creator_id + contract:approve:own\uff09\uff0c
-    按 entity_type 分发到 A4 适配器取实体 / 提交人\uff0c避免在 API 层硬编码各模型
-    字段名\uff08CONTRACT/PAYMENT→creator_id\uff0cINVOICE→applicant_id\uff09。
-
-    - entity 为 None\uff08单据已删 / 跨 team\uff09时跳过\uff08对齐原 `if contract and ...` 语义\uff09
-    - 提交人 id == str(current_user.id) 视为自审\uff0c查用户权限码\uff0c
-      缺 `<resource>:approve:own`\uff08contract/payment/invoice/invoice_reissue/...\uff09→ 403
-    - 重复查 DB\uff08approve 端点已取过 entity\uff09可接受——审批非高频\uff0c留 M-1 一并优化
-    """
-    adapter = get_adapter(entity_type)
-    entity = adapter.get_entity(db, entity_id, team_id)
-    if entity is None:
-        return
-    submitter_id, _ = adapter.get_submitter(entity)
-    if submitter_id != str(current_user.id):
-        return
-    from app.crud.permission import permission_crud
-    user_permissions = permission_crud.get_user_permissions(
-        db, current_user.id, team_id
-    )
-    permission_codes = {p.code for p in user_permissions}
-    permission_resource = (
-        BusinessType.CONTRACT
-        if entity_type in (BusinessType.CONTRACT_CHANGE, BusinessType.CONTRACT_REVOKE)
-        else entity_type
-    )
-    required_code = f"{permission_resource.lower()}:approve:own"
-    if required_code not in permission_codes:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=_SELF_APPROVE_DENY_MSG[entity_type],
-        )
-
-
 def _check_approve_permissions(
     db: Session,
     approval: Approval,
     current_user: User,
     team_id: int,
-    *,
-    entity_type: str | None = None,
-    entity_id: int | None = None,
 ) -> None:
-    """审批权限校验\uff08旧 `/contracts/{id}/approve` 与新 generic approve 共用\uff09。
-
-    - 当前节点冻结审批人校验 → 403
-    - 自审追加\uff1acurrent_user 是单据提交人时需 `<resource>:approve:own` 权限 → 403
-      \uff08CONTRACT/PAYMENT/INVOICE/LICENSE/OPPORTUNITY 均校验\uff0c泛化自原 CONTRACT-only 逻辑\uff0cM-3\uff09
-
-    旧合同端点传 entity_type=BusinessType.CONTRACT / entity_id=contract_id\uff1b
-    新通用端点传路由参数 entity_type / entity_id。
-    """
+    """审批权限校验: 只认提交时冻结的当前节点审批人, 否则 403。"""
     if approval.team_id != team_id or not is_participant(
         db, approval, current_user.id, ApprovalParticipantKind.APPROVER
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="您不是当前节点的审批人",
-        )
-
-    # 自审追加权限校验(CONTRACT/PAYMENT/INVOICE/INVOICE_REISSUE/LICENSE/OPPORTUNITY 通用)
-    if entity_type is not None and entity_id is not None:
-        _check_self_approval_permission(
-            db, current_user, team_id, entity_type, entity_id
         )
 
 
@@ -2066,14 +1989,7 @@ async def bulk_approve(
                 failed.append({"id": entity_id, "reason": "当前审批节点不存在"})
                 continue
 
-            _check_approve_permissions(
-                db,
-                approval,
-                current_user,
-                team_id,
-                entity_type=request.entity_type,
-                entity_id=entity_id,
-            )
+            _check_approve_permissions(db, approval, current_user, team_id)
             action_request = ApprovalActionRequest(
                 action=request.action,
                 comment=request.comment,
@@ -2124,6 +2040,39 @@ async def bulk_approve(
     }
 
 
+# 通用提交/撤回端点按单据类型校验各自的权限; 未列出的类型不在角色页开放开关。
+APPROVAL_SUBMIT_PERMISSIONS: dict[str, str] = {
+    BusinessType.CONTRACT: "contract:submit",
+    BusinessType.PAYMENT: "payment:submit",
+    BusinessType.INVOICE: "invoice:submit",
+    BusinessType.INVOICE_REISSUE: "invoice:submit",
+}
+APPROVAL_CANCEL_PERMISSIONS: dict[str, str] = {
+    BusinessType.CONTRACT: "contract:cancel",
+    BusinessType.PAYMENT: "payment:withdraw",
+    BusinessType.INVOICE: "invoice:withdraw",
+    BusinessType.INVOICE_REISSUE: "invoice:withdraw",
+}
+
+
+def _require_entity_permission(
+    db: Session,
+    current_user: User,
+    team_id: int,
+    permissions: dict[str, str],
+    entity_type: str,
+) -> None:
+    required = permissions.get(entity_type)
+    if required is None:
+        return
+    codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if required not in codes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"缺少权限: {required}",
+        )
+
+
 _generic_submit_db_dependency = Depends(get_db)
 _generic_submit_team_dependency = Depends(get_current_user_team)
 _generic_submit_current_user_dependency = Depends(get_current_active_user)
@@ -2156,6 +2105,7 @@ async def submit_generic_approval(
 ) -> GenericApprovalSubmitResponse:
     del submit_data
     _validate_entity_type(entity_type)
+    _require_entity_permission(db, current_user, team_id, APPROVAL_SUBMIT_PERMISSIONS, entity_type)
     resolved_entity_id = _resolve_generic_entity_id(
         db, entity_type=entity_type, entity_ref=entity_id, team_id=team_id
     )
@@ -2258,11 +2208,8 @@ async def approve_generic_approval(
             detail="当前审批节点不存在",
         )
 
-    # 校验冻结的当前节点审批人及自审权限(与合同端点共用)。
-    _check_approve_permissions(
-        db, approval, current_user, team_id,
-        entity_type=entity_type, entity_id=resolved_entity_id,
-    )
+    # 校验冻结的当前节点审批人(与合同端点共用)。
+    _check_approve_permissions(db, approval, current_user, team_id)
 
     current_node_name = _approval_current_node_name(approval) or ""
     flow_name = approval.flow.flow_name if approval.flow else ""
@@ -2393,6 +2340,7 @@ async def cancel_generic_approval(
     current_user: User = _generic_cancel_current_user_dependency,
 ) -> MessageResponse:
     _validate_entity_type(entity_type)
+    _require_entity_permission(db, current_user, team_id, APPROVAL_CANCEL_PERMISSIONS, entity_type)
     resolved_entity_id = _resolve_generic_entity_id(
         db, entity_type=entity_type, entity_ref=entity_id, team_id=team_id
     )

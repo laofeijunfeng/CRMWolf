@@ -56,6 +56,13 @@ if [ -n "$STAGED_BE" ]; then
     echo "📝 Ruff (staged: $(echo "$STAGED_BE" | grep -c .) files)..."
     echo "$BE_REL" | xargs -r ruff check || { echo "::error::Ruff failed on staged files"; exit 1; }
   fi
+  # 权限目录 = 后端实际校验的权限码集合（硬阻断）
+  if echo "$BE_REL" | grep -qE '^(app/|tests/unit/test_permission_catalog_enforced\.py$)'; then
+    PY=python3
+    [ -x .venv/bin/python ] && PY=.venv/bin/python
+    echo "🔐 Permission catalog check..."
+    $PY -m pytest tests/unit/test_permission_catalog_enforced.py -q --no-cov -p no:cacheprovider || { echo "::error::Permission catalog differs from backend permission checks"; exit 1; }
+  fi
   if command -v mypy >/dev/null 2>&1; then
     echo "🔢 MyPy (warning only)..."
     mypy app/ 2>/dev/null || echo "::warning::MyPy has issues (non-blocking)"

@@ -19,6 +19,7 @@ import {
   AlertTriangle
 } from 'lucide-vue-next'
 import { useApprovalStore } from '@/stores/approval'
+import { usePermissionStore } from '@/stores/permissions'
 import { handleApiError } from '@/utils/errorHandler'
 import { confirmDialog } from '@/utils/confirmDialog'
 import type {
@@ -53,14 +54,14 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
 
-const SUBMIT_PERMISSIONS: Record<EntityType, string[]> = {
+// 未列出的类型（LICENSE）后端不校验提交权限，前端同样不拦截。
+const SUBMIT_PERMISSIONS: Partial<Record<EntityType, string[]>> = {
   CONTRACT: ['contract:submit'],
   CONTRACT_CHANGE: ['contract:submit'],
   CONTRACT_REVOKE: ['contract:submit'],
   PAYMENT: ['payment:submit'],
   INVOICE: ['invoice:submit'],
-  INVOICE_REISSUE: ['invoice_reissue:submit'],
-  LICENSE: ['license:submit'],
+  INVOICE_REISSUE: ['invoice:submit'],
   OPPORTUNITY: ['opportunity:create', 'opportunity:edit:own', 'opportunity:edit:all']
 }
 
@@ -104,6 +105,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useApprovalStore()
+const permissionStore = usePermissionStore()
 const isMobile = useMobileViewport()
 
 // ===== 本地 UI 状态（必须 ref<Type>(...) 显式类型）=====
@@ -139,7 +141,10 @@ const actionButtonSize = computed<'default' | 'sm'>(() => (isMobile.value ? 'def
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
 
-const submitPermissionCodes = computed<string[]>(() => SUBMIT_PERMISSIONS[props.entityType])
+const canSubmit = computed<boolean>(() => {
+  const codes = SUBMIT_PERMISSIONS[props.entityType]
+  return codes === undefined || permissionStore.hasAnyPermission(codes)
+})
 const approvalTitle = computed<string>(() =>
   props.title.trim().length > 0 ? props.title.trim() : detail.value?.flow_name ?? '审批进度'
 )
@@ -411,7 +416,7 @@ watch(
       </EmptyHeader>
       <EmptyContent v-if="isSubmitter && !isContractChange">
         <Button
-          v-any-permission="submitPermissionCodes"
+          v-if="canSubmit"
           size="sm"
           data-testid="submit-approval-btn"
           :disabled="actionPending"

@@ -85,7 +85,7 @@ def create_stage_template(
     template_in: ProcurementStageTemplateCreate,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_stage:create"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         template = procurement_stage_template_crud.create(
@@ -120,7 +120,7 @@ def update_stage_template(
     template_in: ProcurementStageTemplateUpdate,
     db: Session = Depends(get_db),
     reason: str = Query(None, description="修改原因\uff08可选\uff09"),
-    current_user: User = Depends(require_permission("procurement_stage:update"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     template = procurement_stage_template_crud.get(db, template_id)
     if not template:
@@ -162,7 +162,7 @@ def update_stage_template(
 def delete_stage_template(
     template_id: int = Path(..., description="阶段模板ID\uff08路径参数\uff09"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_stage:delete"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         success = procurement_stage_template_crud.delete(db, template_id)

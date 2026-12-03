@@ -15,6 +15,24 @@ export const PermissionResponseSchema = z.object({
   updated_at: z.string(),
 }).passthrough()
 
+export const PermissionCatalogItemSchema = z.object({
+  id: z.number(),
+  code: z.string(),
+  name: z.string(),
+  kind: z.enum(['scope', 'feature']),
+  description: NullableStringSchema.optional(),
+})
+
+export const PermissionCatalogGroupSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  permissions: z.array(PermissionCatalogItemSchema),
+})
+
+export const PermissionCatalogResponseSchema = z.object({
+  groups: z.array(PermissionCatalogGroupSchema),
+})
+
 export const RoleResponseSchema = z.object({
   id: z.number(),
   code: z.string(),
@@ -41,6 +59,8 @@ export const RoleMutationResponseSchema = z.object({
 }).passthrough()
 
 export type PermissionResponse = z.infer<typeof PermissionResponseSchema>
+export type PermissionCatalogItem = z.infer<typeof PermissionCatalogItemSchema>
+export type PermissionCatalogGroup = z.infer<typeof PermissionCatalogGroupSchema>
 export type RoleResponse = z.infer<typeof RoleResponseSchema>
 export type RoleWithPermissions = z.infer<typeof RoleWithPermissionsSchema>
 export type RoleUserResponse = z.infer<typeof RoleUserResponseSchema>

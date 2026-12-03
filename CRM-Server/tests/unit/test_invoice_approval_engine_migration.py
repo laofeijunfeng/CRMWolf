@@ -287,10 +287,10 @@ def test_mark_issued_blocked_when_approval_pending(
 # ---------- E7-3: 旧 /review 端点硬废弃 → 404 -------------------------------
 
 def test_legacy_review_endpoint_removed(client, seed_invoice_pending_review, patched_perms):
-    # 注入 invoice:approve 权限，避免 require_permission 在权限层就 403/500 干扰。
+    # 注入 invoice:mark_issued 权限，避免 require_permission 在权限层就 403/500 干扰。
     # 端点删除前：路由存在 → 进入 handler 走 review CRUD → 200。
     # 端点删除后：路由不存在 → FastAPI 返 404（测试期望值）。
-    patched_perms(["invoice:approve"])
+    patched_perms(["invoice:mark_issued"])
     r = client.post(
         f"/v1/invoice-applications/{seed_invoice_pending_review.id}/review",
         json={"action": "approve", "comment": ""},

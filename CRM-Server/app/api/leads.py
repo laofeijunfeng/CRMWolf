@@ -367,6 +367,7 @@ async def parse_lead_info(
 @router.post(
     "/",
     response_model=LeadResponse,
+    dependencies=[Depends(require_permission("lead:create"))],
     status_code=status.HTTP_201_CREATED,
     summary="创建线索",
     description="创建新的线索",
@@ -392,6 +393,7 @@ def create_lead(
 
 @router.post(
     "/batch-import",
+    dependencies=[Depends(require_permission("lead:import"))],
     response_model=LeadBatchImportResponse,
     summary="批量导入线索",
     description="批量导入线索\uff08最多100条\uff09",
@@ -663,7 +665,13 @@ def delete_lead(
         )
 
 
-@router.post("/{lead_id}/claim", response_model=LeadResponse, summary="领取线索", description="从公海领取线索")
+@router.post(
+    "/{lead_id}/claim",
+    response_model=LeadResponse,
+    dependencies=[Depends(require_permission("lead:claim"))],
+    summary="领取线索",
+    description="从公海领取线索",
+)
 async def claim_lead(
     lead_id: str,
     team_id: int = Depends(get_current_user_team),
@@ -697,7 +705,13 @@ async def claim_lead(
     return _build_lead_response(db, claimed_lead)
 
 
-@router.post("/{lead_id}/assign", response_model=LeadResponse, summary="分配线索", description="将线索分配给指定负责人")
+@router.post(
+    "/{lead_id}/assign",
+    response_model=LeadResponse,
+    dependencies=[Depends(require_permission("lead:assign"))],
+    summary="分配线索",
+    description="将线索分配给指定负责人",
+)
 async def assign_lead(
     lead_id: str,
     request: LeadAssignRequest,
@@ -747,7 +761,13 @@ async def assign_lead(
     return _build_lead_response(db, assigned_lead)
 
 
-@router.post("/{lead_id}/return", response_model=LeadResponse, summary="退回线索", description="将线索退回公海")
+@router.post(
+    "/{lead_id}/return",
+    response_model=LeadResponse,
+    dependencies=[Depends(require_permission("lead:return"))],
+    summary="退回线索",
+    description="将线索退回公海",
+)
 def return_lead(
     lead_id: str,
     team_id: int = Depends(get_current_user_team),
@@ -765,6 +785,7 @@ def return_lead(
 
 @router.post(
     "/{lead_id}/follow-ups",
+    dependencies=[Depends(require_permission("lead:follow_up:create"))],
     response_model=LeadFollowUpResponse,
     status_code=status.HTTP_201_CREATED,
     summary="添加跟进记录",
@@ -832,6 +853,7 @@ def delete_follow_up(
 
 @router.post(
     "/{lead_id}/convert",
+    dependencies=[Depends(require_permission("lead:convert"))],
     response_model=ConvertResponse,
     response_model_exclude_none=True,
     # Preserve the legacy endpoint's 200 response semantics while routing

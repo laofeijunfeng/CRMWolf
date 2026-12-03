@@ -5,7 +5,14 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_permission
 from app.crud.permission import permission_crud
-from app.schemas.permission import PermissionCreate, PermissionResponse, PermissionUpdate, RolePermissionCreate
+from app.permissions.catalog import catalog_groups
+from app.schemas.permission import (
+    PermissionCatalogGroup,
+    PermissionCatalogItem,
+    PermissionCatalogResponse,
+    PermissionResponse,
+    RolePermissionCreate,
+)
 from app.services.permission_service import permission_service
 
 router = APIRouter(prefix="/permissions", tags=["权限管理"])
@@ -38,6 +45,37 @@ def get_permissions(
 
 
 @router.get(
+    "/catalog",
+    response_model=PermissionCatalogResponse,
+    summary="获取权限目录",
+    description="角色页使用的权限目录: 按业务分组, 组内数据范围在前、功能开关在后",
+    dependencies=[Depends(require_permission("permission:manage"))],
+)
+def get_permission_catalog(db: Session = Depends(get_db)) -> PermissionCatalogResponse:  # noqa: B008
+    ids = permission_crud.get_catalog_ids(db)
+    return PermissionCatalogResponse(
+        groups=[
+            PermissionCatalogGroup(
+                key=group.key,
+                name=group.name,
+                permissions=[
+                    PermissionCatalogItem(
+                        id=ids[entry.code],
+                        code=entry.code,
+                        name=entry.name,
+                        kind=entry.kind,
+                        description=entry.description,
+                    )
+                    for entry in entries
+                    if entry.code in ids
+                ],
+            )
+            for group, entries in catalog_groups()
+        ]
+    )
+
+
+@router.get(
     "/{permission_id}",
     response_model=PermissionResponse,
     summary="获取权限详情",
@@ -49,60 +87,6 @@ def get_permission(
     db: Session = Depends(get_db)
 ):
     permission = permission_crud.get_by_id(db, permission_id)
-    if not permission:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="权限不存在"
-        )
-    return permission
-
-
-@router.post(
-    "",
-    response_model=PermissionResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="创建权限",
-    description="创建新的权限\uff0c需要提供权限名称、代码、资源和操作类型",
-)
-def create_permission(
-    permission: PermissionCreate,
-    current_user = Depends(require_permission("permission:manage")),
-    db: Session = Depends(get_db)
-):
-    existing_permission = permission_crud.get_by_code(db, permission.code)
-    if existing_permission:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="权限代码已存在"
-        )
-    
-    return permission_crud.create(db, permission)
-
-
-@router.put("/{permission_id}", response_model=PermissionResponse, summary="更新权限", description="更新指定权限的信息")
-def update_permission(
-    permission_id: int,
-    permission: PermissionUpdate,
-    current_user = Depends(require_permission("permission:manage")),
-    db: Session = Depends(get_db)
-):
-    db_permission = permission_crud.get_by_id(db, permission_id)
-    if not db_permission:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="权限不存在"
-        )
-    
-    return permission_crud.update(db, db_permission, permission)
-
-
-@router.delete("/{permission_id}", response_model=PermissionResponse, summary="删除权限", description="删除指定的权限")
-def delete_permission(
-    permission_id: int,
-    current_user = Depends(require_permission("permission:manage")),
-    db: Session = Depends(get_db)
-):
-    permission = permission_crud.delete(db, permission_id)
     if not permission:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

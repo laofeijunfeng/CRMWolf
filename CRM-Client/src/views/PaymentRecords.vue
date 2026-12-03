@@ -284,10 +284,10 @@ const purchaseSegmentsById = computed(() => new Map(
 ))
 
 // ==================== 权限 ====================
-const canCreateRecord = computed(() => permissionStore.hasPermission('payment:create'))
-const canEditAnyRecord = computed(() => permissionStore.hasAnyPermission(['payment:record:edit', 'payment:edit']))
+const canCreateRecord = computed(() => permissionStore.hasPermission('payment:confirm'))
+const canEditAnyRecord = computed(() => permissionStore.hasPermission('payment:record:edit'))
 const canDeleteRecord = computed(() =>
-  permissionStore.hasAnyPermission(['payment:record:delete', 'payment:delete'])
+  permissionStore.hasPermission('payment:record:delete')
 )
 const canExportRecords = computed(() => permissionStore.hasPermission('payment:record:export'))
 

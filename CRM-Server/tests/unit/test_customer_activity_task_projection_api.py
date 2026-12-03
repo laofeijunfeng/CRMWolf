@@ -163,6 +163,10 @@ def client(db_session, monkeypatch):
         "app.services.operation_log_service.operation_log_service.log_customer_activity",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        "app.core.deps.permission_crud.get_user_permissions",
+        lambda *args, **kwargs: [SimpleNamespace(code="customer:activity:delete")],
+    )
 
     test_app.dependency_overrides[deps.get_db] = lambda: db_session
     test_app.dependency_overrides[deps.get_current_user_team] = lambda: 1

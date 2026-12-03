@@ -41,7 +41,7 @@ def _permissions(db: Session, user: User) -> list[Permission]:
 
 
 def _require_read(db: Session, user: User) -> None:
-    if not any(p.code in ["system:config", "ai:manage", "ai:read"] for p in _permissions(db, user)):
+    if not any(p.code in ("system:config", "ai:manage") for p in _permissions(db, user)):
         raise HTTPException(status_code=403, detail="无权限访问 AI 配置")
 
 

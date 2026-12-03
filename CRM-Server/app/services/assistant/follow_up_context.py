@@ -529,7 +529,7 @@ def read_follow_up_evidence(
         logger.exception("follow-up opportunity evidence failed")
         _failed_section(pack, "opportunities")
 
-    view_all_tasks = bool(codes.intersection({"follow_up_task:view:all", "follow_up_task:view:team"}))
+    view_all_tasks = "follow_up_task:view:all" in codes
     try:
         query = db.query(FollowUpTask).filter(
             FollowUpTask.team_id == team_id,

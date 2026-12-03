@@ -173,10 +173,8 @@ const canViewBusinessJourneys = computed<boolean>(() => {
     permissionStore.loadState !== 'ready' ||
     permissionStore.hasAnyPermission([
       'opportunity:view:own',
-      'opportunity:view:team',
       'opportunity:view:all',
       'contract:view:own',
-      'contract:view:team',
       'contract:view:all',
     ])
   )

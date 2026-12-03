@@ -427,6 +427,7 @@ def _lock_created_contract_for_file_commit(
     "/",
     response_model=ContractResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permission("contract:create"))],
     summary="创建合同",
     description="""
 手动创建新合同\uff0c系统自动生成合同编号并计算标准单价。
@@ -586,6 +587,7 @@ async def download_contract_file(
 
 @router.post(
     "/from-opportunity/{opportunity_id}",
+    dependencies=[Depends(require_permission("contract:create"))],
     response_model=ContractResponse,
     status_code=status.HTTP_201_CREATED,
     summary="根据商机创建合同",

@@ -583,7 +583,7 @@ def _revalidate(
 
 def _build_batch(db: Session, task: AssistantTask, activity: CustomerActivity) -> dict[str, object] | None:
     codes = _permission_codes(db, task)
-    privileged = bool(codes.intersection({"follow_up_task:operate:all", "follow_up_task:edit:all"}))
+    privileged = "follow_up_task:operate:all" in codes
     operable_filter = true() if privileged else FollowUpTask.owner_id == str(task.user_id)
     rows = (
         db.query(FollowUpTask)
@@ -721,7 +721,7 @@ def _can_operate(db: Session, task: AssistantTask, row: FollowUpTask, codes: set
     if row.owner_id == str(task.user_id):
         return True
     granted = codes if codes is not None else _permission_codes(db, task)
-    return bool(granted.intersection({"follow_up_task:operate:all", "follow_up_task:edit:all"}))
+    return "follow_up_task:operate:all" in granted
 
 
 def _task_row(db: Session, task: AssistantTask, public_id: str, *, lock: bool = False) -> FollowUpTask | None:

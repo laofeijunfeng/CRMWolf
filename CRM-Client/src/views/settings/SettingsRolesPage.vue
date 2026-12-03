@@ -27,6 +27,7 @@ import { confirmDelete } from '@/utils/confirmDialog'
 import roleApi from '@/api/role'
 import type { RoleResponse, RoleWithPermissions, PermissionResponse } from '@/api/role'
 import permissionApi from '@/api/permissions'
+import type { PermissionCatalogGroup } from '@/api/permissions'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
@@ -42,12 +43,6 @@ import { settingsListColumn } from '@/views/settings/settingsListCatalog'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
-import {
-  getPermissionActionName,
-  getPermissionResourceName,
-  groupAssignablePermissions,
-  mergePermissionIdsPreservingDeprecated,
-} from '@/constants/permissions'
 
 usePageTitle()
 
@@ -80,7 +75,7 @@ const selectedRole = ref<RoleResponse | null>(null)
 const permissionsDialogOpen = ref(false)
 const permissionsDialogSubmitting = ref(false)
 const currentRole = ref<RoleWithPermissions | null>(null)
-const allPermissions = ref<PermissionResponse[]>([])
+const permissionGroups = ref<PermissionCatalogGroup[]>([])
 const selectedPermissionIds = ref<number[]>([])
 
 const roleSchema = toTypedSchema(
@@ -108,9 +103,6 @@ const { handleSubmit, resetForm } = useForm({
   }
 })
 
-const getResourceName = getPermissionResourceName
-const getActionName = getPermissionActionName
-
 const canManageRoles = computed(() => isOwner.value || permissionStore.hasPermission('role:manage'))
 const canManageRolePermissions = computed(() => isOwner.value || permissionStore.hasAnyPermission(['permission:manage', 'role:manage']))
 
@@ -129,8 +121,6 @@ const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'code', label: '代码', column: true }),
   settingsListColumn({ key: 'updated_at', label: '更新时间', column: true }),
 ])
-
-const permissionGroups = computed(() => groupAssignablePermissions(allPermissions.value))
 
 const loadRoles = async (): Promise<void> => {
   if (!hasAccess.value) return
@@ -224,8 +214,7 @@ const handleConfigPermissions = async (record: RoleResponse): Promise<void> => {
     const roleData = await roleApi.getRole(record.id)
     currentRole.value = roleData
 
-    const permsData = await permissionApi.getAllPermissions()
-    allPermissions.value = permsData
+    permissionGroups.value = await permissionApi.getCatalog()
 
     selectedPermissionIds.value = roleData.permissions?.map((p: PermissionResponse) => p.id) ?? []
 
@@ -235,21 +224,21 @@ const handleConfigPermissions = async (record: RoleResponse): Promise<void> => {
   }
 }
 
-const isGroupAllSelected = (resource: string): boolean => {
-  const group = permissionGroups.value.find(g => g.resource === resource)
+const isGroupAllSelected = (key: string): boolean => {
+  const group = permissionGroups.value.find(g => g.key === key)
   if (!group) return false
   return group.permissions.every(p => selectedPermissionIds.value.includes(p.id))
 }
 
-const isGroupIndeterminate = (resource: string): boolean => {
-  const group = permissionGroups.value.find(g => g.resource === resource)
+const isGroupIndeterminate = (key: string): boolean => {
+  const group = permissionGroups.value.find(g => g.key === key)
   if (!group) return false
   const selectedCount = group.permissions.filter(p => selectedPermissionIds.value.includes(p.id)).length
   return selectedCount > 0 && selectedCount < group.permissions.length
 }
 
-const handleGroupSelect = (resource: string, checked: boolean): void => {
-  const group = permissionGroups.value.find(g => g.resource === resource)
+const handleGroupSelect = (key: string, checked: boolean): void => {
+  const group = permissionGroups.value.find(g => g.key === key)
   if (!group) return
 
   if (checked) {
@@ -274,11 +263,7 @@ const handleSavePermissions = async (): Promise<void> => {
 
   permissionsDialogSubmitting.value = true
   try {
-    const permissionIds = mergePermissionIdsPreservingDeprecated(
-      selectedPermissionIds.value,
-      currentRole.value.permissions,
-    )
-    await roleApi.updateRolePermissions(currentRole.value.id, permissionIds)
+    await roleApi.updateRolePermissions(currentRole.value.id, selectedPermissionIds.value)
     toast.success('权限配置保存成功')
     permissionsDialogOpen.value = false
   } catch (error) {
@@ -527,21 +512,21 @@ watch(() => route.query['action'], (action) => {
         <div class="space-y-3">
           <div
             v-for="group in permissionGroups"
-            :key="group.resource"
+            :key="group.key"
             class="p-4 rounded-lg border bg-card"
           >
             <!-- 分组标题 -->
             <div class="flex items-center justify-between pb-3 border-b mb-3">
-              <span class="font-semibold">{{ getResourceName(group.resource) }}</span>
+              <span class="font-semibold">{{ group.name }}</span>
               <div class="flex items-center gap-2">
                 <Checkbox
-                  :id="`group-${group.resource}`"
-                  :checked="isGroupAllSelected(group.resource)"
-                  :indeterminate="isGroupIndeterminate(group.resource)"
-                  @update:checked="handleGroupSelect(group.resource, $event)"
+                  :id="`group-${group.key}`"
+                  :checked="isGroupAllSelected(group.key)"
+                  :indeterminate="isGroupIndeterminate(group.key)"
+                  @update:checked="handleGroupSelect(group.key, $event)"
                 />
                 <Label
-                  :for="`group-${group.resource}`"
+                  :for="`group-${group.key}`"
                   class="text-sm text-muted-foreground cursor-pointer"
                 >
                   全选
@@ -565,8 +550,8 @@ watch(() => route.query['action'], (action) => {
                   :for="`permission-${permission.id}`"
                   class="flex items-center gap-2 cursor-pointer"
                 >
-                  <Badge variant="outline" class="text-xs">
-                    {{ getActionName(permission.action) }}
+                  <Badge v-if="permission.kind === 'scope'" variant="outline" class="text-xs">
+                    数据范围
                   </Badge>
                   <span class="text-sm">{{ permission.name }}</span>
                   <code class="text-xs text-muted-foreground">{{ permission.code }}</code>

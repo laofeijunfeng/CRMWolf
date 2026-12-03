@@ -55,16 +55,6 @@ export const canViewAllResource = (resource: string): boolean => {
   return permissionStore.canViewAll(resource)
 }
 
-export const canApproveOwnResource = (resource: string): boolean => {
-  const permissionStore = usePermissionStore()
-  return permissionStore.canApproveOwn(resource)
-}
-
-export const canApproveAllResource = (resource: string): boolean => {
-  const permissionStore = usePermissionStore()
-  return permissionStore.canApproveAll(resource)
-}
-
 export const canSubmitApproval = (resource: string): boolean => {
   const permissionStore = usePermissionStore()
   return permissionStore.canSubmitApproval(resource)

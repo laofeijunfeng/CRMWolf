@@ -123,9 +123,9 @@ const fixedContractForPlanForm = computed(() => {
 const isRevokedContract = computed<boolean>(() => props.contractStatus === 'REVOKED')
 const isMutationDisabled = computed<boolean>(() => isRevokedContract.value || props.hasPendingRevoke === true)
 
-const canEditAnyRecord = computed<boolean>(() => permissionStore.hasAnyPermission(['payment:record:edit', 'payment:edit']))
+const canEditAnyRecord = computed<boolean>(() => permissionStore.hasPermission('payment:record:edit'))
 const canDeleteAnyRecord = computed<boolean>(() =>
-  permissionStore.hasAnyPermission(['payment:record:delete', 'payment:delete'])
+  permissionStore.hasPermission('payment:record:delete')
 )
 
 const canEditRecord = (record: PaymentRecordInfo): boolean => {

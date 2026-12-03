@@ -110,6 +110,10 @@ def convert_client(monkeypatch):
         "app.crud.operation_log.operation_log_crud.migrate_lead_logs_to_customer",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        "app.core.deps.permission_crud.get_user_permissions",
+        lambda *args, **kwargs: [SimpleNamespace(code="lead:convert")],
+    )
 
     app = FastAPI()
     app.include_router(customers_api.router)

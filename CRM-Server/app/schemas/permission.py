@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -9,15 +10,6 @@ class PermissionBase(BaseModel):
     resource: str = Field(..., min_length=1, max_length=50, description="资源类型")
     action: str = Field(..., min_length=1, max_length=50, description="操作类型")
     scope: str | None = Field(None, max_length=50, description="权限范围")
-    description: str | None = Field(None, description="权限描述")
-
-
-class PermissionCreate(PermissionBase):
-    pass
-
-
-class PermissionUpdate(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=100, description="权限名称")
     description: str | None = Field(None, description="权限描述")
 
 
@@ -63,3 +55,21 @@ class UserPermissionsListResponse(BaseModel):
     permissions: list[UserPermissionResponse] = Field(..., description="权限列表")
     total: int = Field(..., description="权限总数")
     cached: bool = Field(False, description="是否来自缓存")
+
+
+class PermissionCatalogItem(BaseModel):
+    id: int = Field(..., description="权限ID")
+    code: str = Field(..., description="权限编码")
+    name: str = Field(..., description="权限名称")
+    kind: Literal["scope", "feature"] = Field(..., description="scope=数据范围\uff0cfeature=功能开关")
+    description: str | None = Field(None, description="权限说明")
+
+
+class PermissionCatalogGroup(BaseModel):
+    key: str = Field(..., description="分组键")
+    name: str = Field(..., description="分组名称")
+    permissions: list[PermissionCatalogItem]
+
+
+class PermissionCatalogResponse(BaseModel):
+    groups: list[PermissionCatalogGroup]

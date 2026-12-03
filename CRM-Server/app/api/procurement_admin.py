@@ -35,7 +35,7 @@ def assess_template_change_impact(
     template_id: int,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement:admin:assess"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         impact = procurement_management_tool_crud.assess_template_change_impact(
@@ -75,7 +75,7 @@ def batch_migrate_opportunities(
     request: BatchMigrateProcurementMethodRequest,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement:admin:migrate"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         result = procurement_management_tool_crud.batch_migrate_procurement_method(
@@ -130,7 +130,7 @@ def rollback_template_version(
     reason: str | None = Query(None, description="回滚原因"),
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement:admin:rollback"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         rolled_back_template = procurement_management_tool_crud.rollback_template_version(
@@ -172,7 +172,7 @@ def get_active_opportunities_by_stage(
     stage_template_id: int,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement:admin:assess"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     opportunities = procurement_management_tool_crud.get_active_opportunities_by_stage(
         db, stage_template_id, team_id

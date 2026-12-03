@@ -84,6 +84,16 @@ def create_customer(data: CustomerCreate) -> CustomerResponse:
 - 不在 API 层随意直接 `db.query(...)` 绕过既有 CRUD 规则。
 - 唯一例外是仅由 `scripts/` 入口执行、不会进入 API/运行时调用链的一次性离线迁移与全库盘点；此类代码可以跨团队扫描，但必须输出无业务内容的聚合证据、逐条校验记录中的 `team_id` 所有权，并在迁移发布门禁完成后删除。
 
+### 权限
+
+权限规则见 `docs/adr/0008-permission-catalog.md`。新增或修改需要权限控制的功能时，必须同时声明三件事：
+
+1. **权限码**：在 `CRM-Server/app/permissions/catalog.py` 的 `PERMISSIONS` 中声明（分组、显示名、`scope`/`feature` 类型），并在对应端点用 `require_permission(...)` / `check_permission(...)` 校验；新增或删除权限码必须附 Alembic migration 同步 `crm_permissions` 与角色授权。
+2. **默认模板**：在条目中写明默认授予的内置角色（团队所有者自动拥有全部非 `OPT_IN_CODES` 权限）。
+3. **显示条件**：前端入口（侧边栏、卡片、按钮）用同一个权限码控制显示（`v-permission` / `v-any-permission` / `permissionStore.hasPermission`），不做「点进去再拒绝」，不按角色名判断。
+
+目录与后端校验点必须一一对应：`tests/unit/test_permission_catalog_enforced.py` 在 pre-commit 与 CI 中校验，只在目录里声明、后端未校验（或反之）的权限码会直接失败。
+
 ### 数据库迁移
 
 所有表结构变更必须创建 Alembic migration：

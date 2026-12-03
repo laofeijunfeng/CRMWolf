@@ -12,6 +12,7 @@ from app.core.deps import (
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
+    require_permission,
 )
 from app.crud.customer_activity import customer_activity_crud
 from app.crud.sales_commitment import follow_up_task_crud
@@ -356,7 +357,12 @@ def get_activities(
     return [_build_activity_response(db, item) for item in activities]
 
 
-@router.delete("/{activity_id}", response_model=MessageResponse, summary="删除客户活动")
+@router.delete(
+    "/{activity_id}",
+    response_model=MessageResponse,
+    dependencies=[Depends(require_permission("customer:activity:delete"))],
+    summary="删除客户活动",
+)
 def delete_activity(
     activity_id: int,
     team_id: int = Depends(get_current_user_team),

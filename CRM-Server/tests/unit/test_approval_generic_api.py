@@ -10,11 +10,8 @@
 - GET  /v1/approvals/INVOICE/{id}/detail —— 返回审批实例
 - POST /v1/approvals/INVOICE/{id}/cancel —— 仅提交人可撤回
 
-M-3\uFF1Apayment/invoice 的 :approve:own 自审校验真正生效。
-- PAYMENT 自审\uFF1Asubmitter==approver 无 payment:approve:own → 403\uFF1B有 → 通过
-- INVOICE 自审\uFF1Aapplicant==approver 无 invoice:approve:own → 403\uFF1B有 → 通过
-- 非自审\uFF08submitter!=approver\uFF09→ 不需 :approve:own\uFF0C角色校验通过即可
-- bulk-approve 自审 403 → failed 条目 reason=detail 文案
+提交/撤回按业务类型校验自身权限码\uFF08invoice:submit / invoice:withdraw / payment:submit\uFF09\u3002
+审批只校验冻结的当前节点审批人\uFF0C提交人是审批人时同样可审批\u3002
 """
 from datetime import date, timedelta
 from app.utils.time import business_now
@@ -214,12 +211,14 @@ def seed_invoice_flow_with_finance_node(db_session, seed_finance_role_and_link):
 
 @pytest.fixture
 def seed_finance_role_and_link(db_session, current_user_rec):
-    """创建 FINANCE 角色并把 current_user 关联到 team_id=1。"""
+    """创建 FINANCE 角色并把 current_user 关联到 team_id=1\uFF0C授予发票提交/撤回权限。"""
     role = Role(name="财务", code="FINANCE")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
     db_session.commit()
+    _grant_perm_code(db_session, role, "invoice:submit", resource="invoice", action="submit", scope=None)
+    _grant_perm_code(db_session, role, "invoice:withdraw", resource="invoice", action="withdraw", scope=None)
     return role
 
 
@@ -235,19 +234,6 @@ def _grant_perm_code(db, role, code, *, resource="x", action="approve", scope="o
     db.add(RolePermission(role_id=role.id, permission_id=perm.id))
     db.commit()
     return perm
-
-
-@pytest.fixture
-def grant_invoice_approve_own(seed_finance_role_and_link, db_session):
-    """给 FINANCE 角色授予 invoice:approve:own —— 让自审批能通过。
-
-    既有 D3 reviewer 回写 / bulk 自审 / 乐观锁冲突等用例的发票 applicant
-    都是 current_user\uFF0CM-3 后自审需 :approve:own\uFF0C故这些用例需此 fixture。
-    """
-    return _grant_perm_code(
-        db_session, seed_finance_role_and_link, "invoice:approve:own",
-        resource="invoice", action="approve", scope="own",
-    )
 
 
 @pytest.fixture
@@ -344,12 +330,13 @@ def seed_payment_flow_with_director_node(db_session):
 
 @pytest.fixture
 def seed_sales_director_role_and_link(db_session, current_user_rec):
-    """创建 SALES_DIRECTOR 角色并把 current_user 关联到 team_id=1\uFF08不授任何权限码\uFF09。"""
+    """创建 SALES_DIRECTOR 角色并把 current_user 关联到 team_id=1\uFF0C仅授予 payment:submit\u3002"""
     role = Role(name="销售总监", code="SALES_DIRECTOR")
     db_session.add(role)
     db_session.flush()
     db_session.add(UserRole(user_id=current_user_rec.id, role_id=role.id, team_id=1))
     db_session.commit()
+    _grant_perm_code(db_session, role, "payment:submit", resource="payment", action="submit", scope=None)
     return role
 
 
@@ -460,7 +447,7 @@ def test_invalid_entity_type_rejected(client):
 
 def test_approve_invoice_writes_reviewer_via_endpoint(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link, grant_invoice_approve_own, current_user_rec,
+    seed_finance_role_and_link, current_user_rec,
 ):
     # 先提交
     r = client.post(
@@ -498,9 +485,9 @@ def test_approve_invoice_writes_reviewer_via_endpoint(
 
 def test_approve_rejects_non_participant(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link, grant_invoice_approve_own,
+    seed_finance_role_and_link,
 ):
-    """拥有财务角色和自审权限，但未被选为审批人时仍返回 403。"""
+    """拥有财务角色，但未被选为审批人时仍返回 403。"""
     other_finance = User(email="other-finance@example.com", name="另一财务")
     db_session.add(other_finance)
     db_session.flush()
@@ -872,7 +859,7 @@ def test_remind_pending_approval_by_submitter_sends_notification(
 
 def test_bulk_approve_partial_success(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link, grant_invoice_approve_own, current_user_rec,
+    seed_finance_role_and_link, current_user_rec,
 ):
     """逐条独立事务\uFF1A一条成功 + 一条不存在汇总失败。"""
     # 第 1 条:提交一份发票
@@ -917,7 +904,7 @@ def test_bulk_approve_invalid_entity_type(client):
 
 def test_bulk_approve_optimistic_lock_conflict(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link, grant_invoice_approve_own, current_user_rec,
+    seed_finance_role_and_link, current_user_rec,
 ):
     """E6 乐观锁冲突\uFF1A审批已被他人处理 → failed reason='已被他人处理'。
 
@@ -984,92 +971,59 @@ def test_bulk_approve_optimistic_lock_conflict(
     assert body["failed"][0]["reason"] == "已被他人处理"
 
 
-# ---------- M-3: payment/invoice :approve:own 自审校验真正生效 ---------------
+# ---------- 提交/撤回权限 + 提交人即审批人 ------------------------------------
 
-def test_approve_invoice_self_without_own_perm_403(
+def _revoke_perm_code(db, code):
+    perm = db.query(Permission).filter(Permission.code == code).one()
+    db.query(RolePermission).filter(RolePermission.permission_id == perm.id).delete()
+    db.commit()
+
+
+def test_submit_invoice_without_submit_perm_403(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link,
 ):
-    """INVOICE 自审\uFF1Aapplicant==approver 且无 invoice:approve:own → 403。
-
-    FINANCE 角色校验通过\uFF0C但发票 applicant_id == current_user.id 触发自审\uFF0C
-    缺 invoice:approve:own 权限码 → 403「您没有权限审批自己创建的发票」。
-    """
+    _revoke_perm_code(db_session, "invoice:submit")
     r = client.post(
         f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/submit",
         json={"comment": "请审批"},
-    )
-    assert r.status_code == 200, r.text
-
-    r = client.post(
-        f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/approve",
-        json={"action": "APPROVE", "comment": "同意", "updated_time": None},
     )
     assert r.status_code == 403, r.text
-    assert r.json()["detail"] == "您没有权限审批自己创建的发票"
+    assert r.json()["detail"] == "缺少权限: invoice:submit"
 
 
-def test_approve_invoice_self_with_own_perm_passes(
+def test_cancel_invoice_without_withdraw_perm_403(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node,
-    seed_finance_role_and_link, grant_invoice_approve_own,
 ):
-    """INVOICE 自审\uFF1Aapplicant==approver 且有 invoice:approve:own → 200。"""
     r = client.post(
         f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/submit",
         json={"comment": "请审批"},
     )
     assert r.status_code == 200, r.text
-    ap = db_session.query(Approval).filter(
-        Approval.business_id == seed_invoice_draft.id,
-        Approval.business_type == BusinessType.INVOICE,
-    ).one()
+    _revoke_perm_code(db_session, "invoice:withdraw")
 
-    r = client.post(
-        f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/approve",
-        json={
-            "action": "APPROVE",
-            "comment": "同意开票",
-            "updated_time": ap.updated_time.isoformat() if ap.updated_time else None,
-        },
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "APPROVED"
+    r = client.post(f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/cancel")
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "缺少权限: invoice:withdraw"
 
 
-def test_approve_payment_self_without_own_perm_403(
+def test_submit_payment_without_submit_perm_403(
     db_session, client, seed_payment_record_self,
     seed_payment_flow_with_director_node, seed_sales_director_role_and_link,
 ):
-    """PAYMENT 自审\uFF1Acreator==approver 且无 payment:approve:own → 403。
-
-    SALES_DIRECTOR 角色校验通过\uFF0C但回款 creator_id == current_user.id 触发自审\uFF0C
-    缺 payment:approve:own 权限码 → 403「您没有权限审批自己创建的回款」。
-    """
+    _revoke_perm_code(db_session, "payment:submit")
     r = client.post(
         f"/v1/approvals/PAYMENT/{seed_payment_record_self.id}/submit",
         json={"comment": "请审批"},
     )
-    assert r.status_code == 200, r.text
-
-    r = client.post(
-        f"/v1/approvals/PAYMENT/{seed_payment_record_self.id}/approve",
-        json={"action": "APPROVE", "comment": "同意", "updated_time": None},
-    )
     assert r.status_code == 403, r.text
-    assert r.json()["detail"] == "您没有权限审批自己创建的回款"
+    assert r.json()["detail"] == "缺少权限: payment:submit"
 
 
-def test_approve_payment_self_with_own_perm_passes(
+def test_submitter_who_is_current_approver_can_approve_payment(
     db_session, client, seed_payment_record_self,
     seed_payment_flow_with_director_node, seed_sales_director_role_and_link,
 ):
-    """PAYMENT 自审\uFF1Acreator==approver 且有 payment:approve:own → 200。"""
-    # 授予 payment:approve:own
-    _grant_perm_code(
-        db_session, seed_sales_director_role_and_link, "payment:approve:own",
-        resource="payment", action="approve", scope="own",
-    )
-
+    """审批只看冻结的审批人: 提交人恰好是当前节点审批人时无需额外权限。"""
     r = client.post(
         f"/v1/approvals/PAYMENT/{seed_payment_record_self.id}/submit",
         json={"comment": "请审批"},
@@ -1090,75 +1044,3 @@ def test_approve_payment_self_with_own_perm_passes(
     )
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "APPROVED"
-
-
-def test_approve_non_self_no_own_perm_passes(
-    db_session, client, seed_invoice_draft_other_submitter,
-    seed_invoice_flow_with_finance_node, seed_finance_role_and_link,
-):
-    """非自审\uFF1Asubmitter!=approver → 不需 :approve:own\uFF0C角色校验通过即可 → 200。
-
-    发票 applicant_id="other_user" != current_user.id\uFF0C不触发自审校验\uFF0C
-    即便没有 invoice:approve:own 也能审批\uFF08沿用既有角色校验\uFF09。
-    """
-    r = client.post(
-        f"/v1/approvals/INVOICE/{seed_invoice_draft_other_submitter.id}/submit",
-        json={"comment": "请审批"},
-    )
-    assert r.status_code == 200, r.text
-    ap = db_session.query(Approval).filter(
-        Approval.business_id == seed_invoice_draft_other_submitter.id,
-        Approval.business_type == BusinessType.INVOICE,
-    ).one()
-
-    r = client.post(
-        f"/v1/approvals/INVOICE/{seed_invoice_draft_other_submitter.id}/approve",
-        json={
-            "action": "APPROVE",
-            "comment": "同意开票",
-            "updated_time": ap.updated_time.isoformat() if ap.updated_time else None,
-        },
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "APPROVED"
-
-
-def test_bulk_approve_payment_self_without_own_perm_fails(
-    db_session, client, seed_payment_record_self,
-    seed_payment_flow_with_director_node, seed_sales_director_role_and_link,
-):
-    """bulk-approve PAYMENT 自审无 payment:approve:own → failed 条目 reason=detail 文案。
-
-    验证 bulk_approve 泛化自审校验\uFF1Ahelper 抛 HTTPException → 转 ValueError →
-    计入 failed\uFF0Creason 为「您没有权限审批自己创建的回款」。
-    """
-    r = client.post(
-        f"/v1/approvals/PAYMENT/{seed_payment_record_self.id}/submit",
-        json={"comment": "请审批"},
-    )
-    assert r.status_code == 200, r.text
-    ap = db_session.query(Approval).filter(
-        Approval.business_id == seed_payment_record_self.id,
-        Approval.business_type == BusinessType.PAYMENT,
-    ).one()
-
-    r = client.post(
-        "/v1/approvals/bulk-approve",
-        json={
-            "entity_type": "PAYMENT",
-            "ids": [seed_payment_record_self.id],
-            "action": "APPROVE",
-            "comment": "批量通过",
-            "updated_times": {
-                str(seed_payment_record_self.id): (
-                    ap.updated_time.isoformat() if ap.updated_time else ""
-                ),
-            },
-        },
-    )
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["success_count"] == 0
-    assert len(body["failed"]) == 1
-    assert body["failed"][0]["id"] == seed_payment_record_self.id
-    assert body["failed"][0]["reason"] == "您没有权限审批自己创建的回款"

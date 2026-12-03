@@ -174,21 +174,10 @@ const isSubmitterGeneric = computed<boolean>(() => {
 })
 
 const canApproveGeneric = computed<boolean>(() => {
-  return contractInfo.value?.status === 'PENDING_REVIEW' &&
-    (
-      props.canApprove ||
-      permissionStore.canApproveAll('contract') ||
-      permissionStore.canApproveOwn('contract')
-    )
+  return contractInfo.value?.status === 'PENDING_REVIEW' && props.canApprove
 })
 
 
-const canApproveContractChange = computed<boolean>(() => {
-  return props.canApprove || permissionStore.canApproveAll('contract') || permissionStore.canApproveOwn('contract')
-})
-const canApproveContractRevoke = computed<boolean>(() => {
-  return props.canApprove || permissionStore.canApproveAll('contract') || permissionStore.canApproveOwn('contract')
-})
 const isRevoked = computed<boolean>(() => contractInfo.value?.status === 'REVOKED')
 const canShowPaymentPlans = computed<boolean>(() => {
   const status = contractInfo.value?.status
@@ -1047,7 +1036,7 @@ onBeforeUnmount((): void => {
                       :entity-id="pendingContractChange.id"
                       title="合同变更审批"
                       :is-submitter="pendingContractChange.creator_id === currentUserId"
-                      :can-approve="canApproveContractChange"
+                      :can-approve="props.canApprove"
                       :allow-resubmit="false"
                       @approved="handleApprovalActionDone"
                       @rejected="handleApprovalActionDone"
@@ -1103,7 +1092,7 @@ onBeforeUnmount((): void => {
                     :entity-id="pendingContractRevoke.id"
                     title="合同撤销审批"
                     :is-submitter="pendingContractRevoke.creator_id === currentUserId"
-                    :can-approve="canApproveContractRevoke"
+                    :can-approve="props.canApprove"
                     :allow-resubmit="false"
                     @approved="handleApprovalActionDone"
                     @rejected="handleApprovalActionDone"

@@ -239,10 +239,10 @@ describe('SettingsAIPage', () => {
     const permissionStore = usePermissionStore()
     permissionStore.permissions = [{
       id: 1,
-      code: 'ai:read',
-      name: 'ai:read',
+      code: 'ai:manage',
+      name: 'ai:manage',
       resource: 'ai',
-      action: 'read',
+      action: 'manage',
       scope: null,
       description: null,
     }]

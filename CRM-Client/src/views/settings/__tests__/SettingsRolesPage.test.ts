@@ -7,12 +7,11 @@ import SettingsRolesPage from '@/views/settings/SettingsRolesPage.vue'
 import { useTeamStore } from '@/stores/team'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
-import type { PermissionResponse } from '@/schemas/role'
 
 const mocks = vi.hoisted(() => ({
   getRoles: vi.fn(),
   getRole: vi.fn(),
-  getAllPermissions: vi.fn(),
+  getCatalog: vi.fn(),
   deleteRole: vi.fn(),
   confirmDelete: vi.fn(),
 }))
@@ -35,7 +34,7 @@ vi.mock('@/utils/confirmDialog', () => ({
 
 vi.mock('@/api/permissions', () => ({
   default: {
-    getAllPermissions: mocks.getAllPermissions,
+    getCatalog: mocks.getCatalog,
   },
 }))
 
@@ -76,15 +75,6 @@ const DataTableStub = defineComponent({
       }),
     )
   },
-})
-
-const permissionResponse = (id: number, code: string, resource: string, name: string, action: string): PermissionResponse => ({
-  id, code, resource, name, action,
-  scope: null,
-  description: null,
-  is_active: true,
-  created_at: '2026-09-28T00:00:00Z',
-  updated_at: '2026-09-28T00:00:00Z',
 })
 
 describe('SettingsRolesPage', () => {
@@ -142,7 +132,7 @@ describe('SettingsRolesPage', () => {
     expect(wrapper.find('[data-testid="roles-table"]').exists()).toBe(true)
     wrapper.unmount()
   })
-  it('shows one payment group containing the record export permission', async () => {
+  it('renders catalog groups in API order with scope permissions badged', async () => {
     pinia = createPinia()
     setActivePinia(pinia)
     const teamStore = useTeamStore()
@@ -164,10 +154,18 @@ describe('SettingsRolesPage', () => {
     }
     mocks.getRoles.mockResolvedValue([role])
     mocks.getRole.mockResolvedValue({ ...role, permissions: [] })
-    mocks.getAllPermissions.mockResolvedValue([
-      permissionResponse(1, 'payment:approve', 'payment', '审批回款', 'approve'),
-      permissionResponse(2, 'payment:plan:export', 'payment_plan', '导出回款计划', 'export'),
-      permissionResponse(3, 'payment:record:export', 'payment_record', '导出回款记录', 'export'),
+    mocks.getCatalog.mockResolvedValue([
+      {
+        key: 'payment', name: '回款', permissions: [
+          { id: 1, code: 'payment:view:all', name: '查看全部回款', kind: 'scope', description: null },
+          { id: 3, code: 'payment:confirm', name: '确认回款', kind: 'feature', description: null },
+        ],
+      },
+      {
+        key: 'invoice', name: '发票', permissions: [
+          { id: 2, code: 'invoice:mark_issued', name: '发票审批（开票/红冲/重开）', kind: 'feature', description: null },
+        ],
+      },
     ])
 
     const wrapper = mount(SettingsRolesPage, {
@@ -191,11 +189,10 @@ describe('SettingsRolesPage', () => {
     await flushPromises()
 
     const groupHeadings = wrapper.findAll('.font-semibold').map(item => item.text())
-    expect(groupHeadings.filter(heading => heading === '回款')).toHaveLength(1)
-    expect(groupHeadings).not.toContain('回款计划')
-    expect(groupHeadings).not.toContain('回款记录')
-    expect(wrapper.text()).toContain('导出回款记录')
-    expect(wrapper.text()).toContain('payment:record:export')
+    expect(groupHeadings.filter(heading => heading === '回款' || heading === '发票')).toEqual(['回款', '发票'])
+    const permissionCodes = wrapper.findAll('code').map(item => item.text())
+    expect(permissionCodes).toEqual(['payment:view:all', 'payment:confirm', 'invoice:mark_issued'])
+    expect(wrapper.text()).toContain('数据范围')
     wrapper.unmount()
   })
 

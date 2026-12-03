@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.models.permission import Permission
 from app.models.role_permission import RolePermission
-from app.schemas.permission import PermissionCreate, PermissionUpdate
+from app.permissions.catalog import CATALOG_CODES
 
 
 class PermissionCRUD:
@@ -33,29 +33,10 @@ class PermissionCRUD:
         
         return query.order_by(Permission.id).offset(skip).limit(limit).all()
 
-    def create(self, db: Session, obj_in: PermissionCreate) -> Permission:
-        db_obj = Permission(**obj_in.model_dump())
-        db.add(db_obj)
-        db.commit()
-        db.refresh(db_obj)
-        return db_obj
-
-    def update(self, db: Session, db_obj: Permission, obj_in: PermissionUpdate) -> Permission:
-        update_data = obj_in.model_dump(exclude_unset=True)
-        
-        for field, value in update_data.items():
-            setattr(db_obj, field, value)
-        
-        db.commit()
-        db.refresh(db_obj)
-        return db_obj
-
-    def delete(self, db: Session, permission_id: int) -> Permission:
-        obj = db.query(Permission).filter(Permission.id == permission_id).first()
-        if obj:
-            db.delete(obj)
-            db.commit()
-        return obj
+    def get_catalog_ids(self, db: Session) -> dict[str, int]:
+        """目录权限码 → 数据库 id。"""
+        rows = db.query(Permission.code, Permission.id).filter(Permission.code.in_(CATALOG_CODES))
+        return {row.code: row.id for row in rows}
 
     def assign_to_role(self, db: Session, role_id: int, permission_id: int) -> RolePermission:
         role_permission = RolePermission(role_id=role_id, permission_id=permission_id)
@@ -82,14 +63,16 @@ class PermissionCRUD:
         ).all()
 
     def get_user_permissions(self, db: Session, user_id: int, team_id: int | None = None) -> list[Permission]:
-        """获取用户权限，并在 Agent worker 请求中限制为原授权范围。"""
+        """获取用户的目录内权限，并在 Agent worker 请求中限制为原授权范围。"""
 
         from app.core.request_scope import agent_worker_permissions
         from app.models.user_role import UserRole
 
         query = db.query(Permission).join(
             RolePermission, Permission.id == RolePermission.permission_id
-        ).join(UserRole, RolePermission.role_id == UserRole.role_id).filter(UserRole.user_id == user_id)
+        ).join(UserRole, RolePermission.role_id == UserRole.role_id).filter(
+            UserRole.user_id == user_id, Permission.code.in_(CATALOG_CODES)
+        )
         if team_id is not None:
             query = query.filter(UserRole.team_id == team_id)
         permissions = query.all()

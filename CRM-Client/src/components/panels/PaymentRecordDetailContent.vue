@@ -174,14 +174,6 @@ const currentUserId = computed<string>(() => {
   return id === undefined || id === null ? '' : String(id)
 })
 
-const canApproveGeneric = computed<boolean>(() => {
-  return permissionStore.hasAnyPermission([
-    'payment:approve',
-    'payment:approve:own',
-    'payment:approve:all'
-  ])
-})
-
 const isSubmitterGeneric = computed<boolean>(() => {
   const approval = detailApproval.value
   if (approval !== null && 'submitter_id' in approval && approval.submitter_id !== undefined) {
@@ -202,7 +194,7 @@ const canEditRecord = computed<boolean>(() => {
   const approvalStatus = detailApproval.value?.status ?? record.approval?.status
   if (approvalStatus === 'PENDING') return false
   if (record.confirmation_status === 'CONFIRMED') return false
-  if (permissionStore.hasAnyPermission(['payment:record:edit', 'payment:edit'])) return true
+  if (permissionStore.hasPermission('payment:record:edit')) return true
   return record.creator_id === currentUserId.value
 })
 
@@ -892,7 +884,6 @@ watch(
                 <ApprovalProcessGeneric
                   entity-type="PAYMENT"
                   :entity-id="recordEntityId"
-                  :can-approve="canApproveGeneric"
                   :is-submitter="isSubmitterGeneric"
                   @submitted="handleApprovalChanged"
                   @approved="handleApprovalChanged"

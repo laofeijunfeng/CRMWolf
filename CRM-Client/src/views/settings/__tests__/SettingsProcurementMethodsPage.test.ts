@@ -76,9 +76,7 @@ function seedOwnerPinia(): void {
   }
   permissionStore.loadState = 'ready'
   permissionStore.permissions = [
-    { id: 1, code: 'procurement_method:create', name: '创建采购方式', resource: 'procurement_method', action: 'create' },
-    { id: 2, code: 'procurement_method:update', name: '更新采购方式', resource: 'procurement_method', action: 'update' },
-    { id: 3, code: 'procurement_method:delete', name: '删除采购方式', resource: 'procurement_method', action: 'delete' },
+    { id: 1, code: 'procurement_method:manage', name: '管理采购方式与阶段模板', resource: 'procurement_method', action: 'manage' },
   ]
 }
 

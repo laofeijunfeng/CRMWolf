@@ -27,7 +27,6 @@ from app.api import (
     customer_procurement,
     customers,
     filter_options,
-    finance,
     follow_up_tasks,
     industry,
     invoices,
@@ -141,7 +140,6 @@ api_router.include_router(view_preferences.router)
 api_router.include_router(payments.router)
 api_router.include_router(invoices.router, prefix="/v1")
 api_router.include_router(invoices.invoice_router, prefix="/v1")
-api_router.include_router(finance.router, prefix="/v1")
 api_router.include_router(operation_logs.router, prefix="/v1")
 api_router.include_router(operations.router)
 api_router.include_router(acquisition_sources.router)

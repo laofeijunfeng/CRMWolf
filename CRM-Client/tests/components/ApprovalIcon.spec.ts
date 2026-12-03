@@ -49,7 +49,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const wrapper = mount(ApprovalIcon, {
       global: {
@@ -83,7 +83,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const approvalStore = useApprovalStore()
     approvalStore.pendingCount = 5
@@ -104,7 +104,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const approvalStore = useApprovalStore()
     approvalStore.pendingCount = 0
@@ -125,7 +125,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const wrapper = mount(ApprovalIcon, {
       global: {
@@ -145,7 +145,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const approvalStore = useApprovalStore()
     approvalStore.pendingCount = 3
@@ -166,7 +166,7 @@ describe('ApprovalIcon', () => {
     setActivePinia(pinia)
 
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['invoice:approve'])
+    setApprovalPermissions(permissionStore, ['invoice:mark_issued'])
 
     const approvalStore = useApprovalStore()
     approvalStore.pendingCount = 0
@@ -182,13 +182,13 @@ describe('ApprovalIcon', () => {
     expect(button.attributes('aria-label')).toContain('无待办')
   })
 
-  it('includes all approval permissions in check', async () => {
+  it('renders for payment confirmers', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
 
-    // 测试合同审批人能看到
+    // 回款确认人能看到
     const permissionStore = usePermissionStore()
-    setApprovalPermissions(permissionStore, ['contract:approve:own'])
+    setApprovalPermissions(permissionStore, ['payment:confirm'])
 
     const wrapper = mount(ApprovalIcon, {
       global: {
@@ -196,7 +196,7 @@ describe('ApprovalIcon', () => {
       },
     })
 
-    // 应该渲染（合同审批人能看到）
+    // 应该渲染（回款确认人能看到）
     expect(wrapper.find('[data-testid="approval-button"]').exists()).toBe(true)
   })
 

@@ -499,6 +499,7 @@ def get_customer_industries(
 
 @router.post(
     "/convert-from-lead",
+    dependencies=[Depends(require_permission("lead:convert"))],
     response_model=ConvertResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
@@ -1320,6 +1321,7 @@ def get_customer_invoice_titles(
 
 @router.post(
     "/", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permission("customer:create"))],
     summary="创建客户", description="手动创建客户\uff0cAI自动生成档案",
 )
 async def create_customer(
@@ -2536,6 +2538,7 @@ def delete_customer(
 
 @router.post(
     "/{customer_id}/contacts", response_model=ContactResponse,
+    dependencies=[Depends(require_permission("customer:contact:create"))],
     status_code=status.HTTP_201_CREATED, summary="添加联系人",
     description="为指定客户添加新联系人",
 )
@@ -2572,6 +2575,7 @@ def get_contacts(
 
 @router.put(
     "/contacts/{contact_id}", response_model=ContactResponse,
+    dependencies=[Depends(require_permission("customer:contact:edit"))],
     summary="编辑联系人", description="更新联系人信息",
 )
 async def update_contact(
@@ -2595,6 +2599,7 @@ async def update_contact(
 
 @router.patch(
     "/contacts/{contact_id}/set-primary", response_model=ContactResponse,
+    dependencies=[Depends(require_permission("customer:contact:edit"))],
     summary="设置主联系人", description="设置某联系人为主联系人",
 )
 async def set_primary_contact(
@@ -2615,7 +2620,13 @@ async def set_primary_contact(
     return _contact_response(updated_contact, customer.public_id)
 
 
-@router.delete("/contacts/{contact_id}", response_model=MessageResponse, summary="删除联系人", description="删除联系人")
+@router.delete(
+    "/contacts/{contact_id}",
+    response_model=MessageResponse,
+    dependencies=[Depends(require_permission("customer:contact:delete"))],
+    summary="删除联系人",
+    description="删除联系人",
+)
 async def delete_contact(
     contact_id: int,
     team_id: int = _team_dependency,
@@ -2670,6 +2681,7 @@ def get_trend(
 @router.post(
     "/{customer_id}/return-to-pool",
     response_model=None,
+    dependencies=[Depends(require_permission("customer:return"))],
     summary="客户退回公海",
     description="将客户退回到公海池\uff0c解除与负责人的绑定。新客户端使用命令结果查询保证幂等和并发安全。",
 )
@@ -2684,7 +2696,7 @@ async def return_customer_to_pool(
     correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
     expected_version_header: int | None = Header(None, alias="X-Expected-Version"),
 ) -> object:
-    from app.crud.role import role_crud
+    from app.crud.permission import permission_crud
 
     operation_id = _normalize_optional_header_text(operation_id)
     idempotency_key = _normalize_optional_header_text(idempotency_key)
@@ -2706,11 +2718,8 @@ async def return_customer_to_pool(
         if return_data.expected_version is not None else expected_version_header
     )
     customer = _get_customer_or_404(db, customer_id, team_id)
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
-    is_admin = "TEAM_ADMIN" in role_codes
-    is_director = "SALES_DIRECTOR" in role_codes
-    if not (is_admin or is_director or customer.owner_id == str(current_user.id)):
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if not ("customer:view:all" in permission_codes or customer.owner_id == str(current_user.id)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权限操作此客户")
 
     modern_command = operation_id is not None or idempotency_key is not None
@@ -3003,6 +3012,7 @@ def get_public_customers(
 @router.post(
     "/{customer_id}/claim",
     response_model=None,
+    dependencies=[Depends(require_permission("customer:claim"))],
     summary="领取客户",
     description="从公海池中领取客户。新客户端使用命令结果查询保证幂等和并发安全。",
 )

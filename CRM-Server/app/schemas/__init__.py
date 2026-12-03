@@ -16,9 +16,7 @@ from app.schemas.deployment import (
 )
 from app.schemas.permission import (
     PermissionBase,
-    PermissionCreate,
     PermissionResponse,
-    PermissionUpdate,
     RolePermissionCreate,
     RolePermissionResponse,
 )
@@ -98,9 +96,7 @@ __all__ = [
     "FollowUpTaskTransitionPolicyDecisionLogInternalCreate",
     "LoginResponse",
     "PermissionBase",
-    "PermissionCreate",
     "PermissionResponse",
-    "PermissionUpdate",
     "RoleBase",
     "RoleCreate",
     "RolePermissionCreate",

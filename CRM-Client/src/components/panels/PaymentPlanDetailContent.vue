@@ -132,7 +132,7 @@ const hasRejectedApproval = computed<boolean>(() => latestApproval.value?.status
 const hasPendingApproval = computed<boolean>(() => latestApproval.value?.status === 'PENDING')
 const hasApprovedApproval = computed<boolean>(() => latestApproval.value?.status === 'APPROVED')
 const canRegisterPayment = computed<boolean>(() => paymentPlan.value !== null && paymentPlan.value.status !== 'COMPLETED')
-const canEditAnyRecord = computed<boolean>(() => permissionStore.hasAnyPermission(['payment:record:edit', 'payment:edit']))
+const canEditAnyRecord = computed<boolean>(() => permissionStore.hasPermission('payment:record:edit'))
 const canSubmitApproval = computed<boolean>(() => {
   return paymentPlan.value !== null && canRegisterPayment.value && hasPendingRecord.value && latestApproval.value === null
 })

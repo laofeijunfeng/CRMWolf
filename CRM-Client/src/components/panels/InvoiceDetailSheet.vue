@@ -289,19 +289,6 @@ const canRedOffset = computed<boolean>(() => {
     permissionStore.hasPermission('invoice:mark_issued')
 })
 
-const canApproveGeneric = computed<boolean>(() => {
-  return invoiceInfo.value?.status === 'PENDING_REVIEW' &&
-    permissionStore.hasPermission('invoice:approve')
-})
-
-const canApproveReissue = computed<boolean>(() =>
-  permissionStore.hasAnyPermission([
-    'invoice_reissue:approve',
-    'invoice_reissue:approve:own',
-    'invoice_reissue:approve:all'
-  ])
-)
-
 const reissueDialogTitle = computed<string>(() => {
   return editingReissueApplication.value === null ? '申请重开发票' : '修改并重新提交重开发票'
 })
@@ -1556,7 +1543,6 @@ onBeforeUnmount((): void => {
                         entity-type="INVOICE_REISSUE"
                         :entity-id="card.reissue.id"
                         title="发票重开审批进度"
-                        :can-approve="canApproveReissue && card.reissue.status === 'PENDING_REVIEW'"
                         :is-submitter="card.reissue.applicant_id === currentUserId"
                         :allow-resubmit="canReviseReissue(card.reissue, invoiceInfo.reissue_applications)"
                         @submitted="handleApprovalChanged"
@@ -1645,7 +1631,6 @@ onBeforeUnmount((): void => {
                     entity-type="INVOICE_REISSUE"
                     :entity-id="card.reissue.id"
                     title="发票重开审批进度"
-                    :can-approve="canApproveReissue && card.reissue.status === 'PENDING_REVIEW'"
                     :is-submitter="card.reissue.applicant_id === currentUserId"
                     :allow-resubmit="canReviseReissue(card.reissue, invoiceInfo.reissue_applications)"
                     @submitted="handleApprovalChanged"
@@ -1747,7 +1732,6 @@ onBeforeUnmount((): void => {
                       entity-type="INVOICE"
                       :entity-id="invoiceInfo.id"
                       title="原发票审批进度"
-                      :can-approve="canApproveGeneric"
                       :is-submitter="isSubmitterGeneric"
                       @submitted="handleApprovalChanged"
                       @approved="handleApprovalChanged"
@@ -1840,7 +1824,6 @@ onBeforeUnmount((): void => {
                     entity-type="INVOICE"
                     :entity-id="invoiceInfo.id"
                     title="原发票审批进度"
-                    :can-approve="canApproveGeneric"
                     :is-submitter="isSubmitterGeneric"
                     @submitted="handleApprovalChanged"
                     @approved="handleApprovalChanged"

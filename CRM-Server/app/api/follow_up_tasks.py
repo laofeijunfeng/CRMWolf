@@ -689,10 +689,8 @@ def _ensure_projection_debug_permission(db: Session, *, team_id: int, user_id: i
     permission_codes = {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
     if permission_codes.intersection(
         {
-            "follow_up_task:view:team",
             "follow_up_task:view:all",
             "follow_up_task:operate:all",
-            "follow_up_task:edit:all",
         }
     ):
         return

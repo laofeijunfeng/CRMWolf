@@ -131,7 +131,7 @@ def create_procurement_method(
     method_in: ProcurementMethodCreate,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_method:create"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         method = procurement_method_crud.create(
@@ -160,7 +160,7 @@ def update_procurement_method(
     method_id: int,
     method_in: ProcurementMethodUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_method:update"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     method = procurement_method_crud.get(db, method_id)
     if not method:
@@ -195,7 +195,7 @@ def update_procurement_method(
 def delete_procurement_method(
     method_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_method:delete"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     try:
         success = procurement_method_crud.delete(db, method_id)
@@ -238,7 +238,7 @@ def batch_update_stages(
     stages_in: BatchUpdateStagesRequest,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("procurement_stage:update"))
+    current_user: User = Depends(require_permission("procurement_method:manage"))
 ):
     
     # 验证采购方式是否存在

@@ -828,7 +828,7 @@ def test_projection_runs_by_activity_requires_debug_permission_and_returns_publi
     denied = client.get("/v1/follow-up-task-projection-runs/by-activity/101")
     assert denied.status_code == 403
 
-    permission_codes[:] = ["follow_up_task:view:team"]
+    permission_codes[:] = ["follow_up_task:view:all"]
     response = client.get("/v1/follow-up-task-projection-runs/by-activity/101")
 
     assert response.status_code == 200
@@ -841,7 +841,7 @@ def test_projection_runs_by_activity_requires_debug_permission_and_returns_publi
 
 
 def test_failed_projection_runs_can_be_listed_and_retried_by_public_id(client, db_session, permission_codes):
-    permission_codes[:] = ["follow_up_task:view:team"]
+    permission_codes[:] = ["follow_up_task:view:all"]
     failed_run = _create_failed_projection_run(db_session)
 
     failed_response = client.get("/v1/follow-up-task-projection-runs/failed")
@@ -889,7 +889,7 @@ def test_transition_observability_summary_requires_debug_permission_and_returns_
     )
     assert denied.status_code == 403
 
-    permission_codes[:] = ["follow_up_task:view:team"]
+    permission_codes[:] = ["follow_up_task:view:all"]
     response = client.get(
         "/v1/follow-up-task-transition-observability/summary",
         params={
