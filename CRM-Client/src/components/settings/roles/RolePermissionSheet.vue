@@ -140,6 +140,11 @@ watch(() => [props.open, props.roleId] as const, ([open, roleId]) => {
   if (!open || roleId === null) return
   const requestId = ++loadId
   role.value = null
+  savedIdByCode.value = new Map()
+  saved.value = new Set()
+  draft.value = new Set()
+  pending.value = []
+  members.value = []
   activeTab.value = 'permissions'
   query.value = ''
   activeModuleKey.value = ''
@@ -203,6 +208,7 @@ const handleSync = async (): Promise<void> => {
     saved.value = new Set([...saved.value, ...added.map(permission => permission.code)])
     draft.value = new Set([...draft.value, ...added.map(permission => permission.code)])
     pending.value = []
+    bannerExpanded.value = false
     toast.success(`已同步 ${added.length} 项模板权限`)
     emit('changed')
   } catch (error) {

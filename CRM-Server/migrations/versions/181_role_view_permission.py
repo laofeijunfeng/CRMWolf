@@ -67,14 +67,12 @@ def upgrade() -> None:
     if _has_is_active(inspector):
         columns += ", is_active"
         values += ", 1"
-    connection.execute(
-        sa.text(f"""
-            INSERT INTO permissions ({columns})
-            SELECT {values}
-            WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE code = :code)
-        """),
-        {"name": NAME, "code": CODE, "description": DESCRIPTION},
-    )
+    exists = connection.execute(sa.text("SELECT 1 FROM permissions WHERE code = :code"), {"code": CODE}).first()
+    if exists is None:
+        connection.execute(
+            sa.text(f"INSERT INTO permissions ({columns}) VALUES ({values})"),
+            {"name": NAME, "code": CODE, "description": DESCRIPTION},
+        )
     grant = sa.text("""
         INSERT INTO role_permissions (role_id, permission_id)
         SELECT DISTINCT r.id, target.id
