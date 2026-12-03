@@ -2,6 +2,7 @@ from app.permissions.catalog import (
     CATALOG_CODES,
     GROUPS,
     OPT_IN_CODES,
+    PERMISSIONS,
     TEAM_OWNER,
     TEMPLATE_KEYS,
     TEMPLATES,
@@ -49,3 +50,17 @@ def test_role_page_groups_are_ordered_and_scope_comes_first() -> None:
         kinds = [entry.kind for entry in entries]
         assert kinds == sorted(kinds, key=lambda kind: kind != "scope")
     assert {entry.code for _, entries in groups for entry in entries} == CATALOG_CODES
+
+
+def test_every_permission_explains_itself_in_one_line() -> None:
+    for entry in PERMISSIONS:
+        assert entry.description and "\n" not in entry.description, entry.code
+
+
+def test_dependencies_are_closed_within_every_template() -> None:
+    # 模板里不能出现「开着但置灰」的权限: 子项在模板内, 它依赖的父项也必须在。
+    requires = {entry.code: entry.requires for entry in PERMISSIONS}
+    assert all(parents <= CATALOG_CODES for parents in requires.values())
+    for template in TEMPLATES:
+        for code in template.codes:
+            assert requires[code] <= template.codes, (template.key, code)

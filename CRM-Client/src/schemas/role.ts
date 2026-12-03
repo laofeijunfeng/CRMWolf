@@ -21,6 +21,7 @@ export const PermissionCatalogItemSchema = z.object({
   name: z.string(),
   kind: z.enum(['scope', 'feature']),
   description: NullableStringSchema.optional(),
+  requires: z.array(z.string()).default([]),
 })
 
 export const PermissionCatalogGroupSchema = z.object({

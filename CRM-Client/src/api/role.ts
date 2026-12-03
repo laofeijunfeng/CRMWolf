@@ -22,7 +22,23 @@ export type {
   RoleWithPermissions,
 } from '@/schemas/role'
 
+/** 新建角色的基础模板; 团队所有者不可选, blank = 空白角色。 */
+export type RoleBaseTemplate =
+  | 'sales_director'
+  | 'sales'
+  | 'presales'
+  | 'delivery'
+  | 'finance'
+  | 'exec_readonly'
+  | 'blank'
+
 export interface RoleCreate {
+  name: string
+  description?: string | null
+  base_template: RoleBaseTemplate
+}
+
+export interface RoleCopy {
   name: string
   description?: string | null
 }
@@ -63,6 +79,12 @@ const roleApi = {
   createRole: async (data: RoleCreate): Promise<RoleResponse> => {
     // eslint-disable-next-line crmwolf/require-zod-schema
     const response: unknown = await request.post('/v1/roles', data)
+    return RoleResponseSchema.parse(response)
+  },
+
+  copyRole: async (roleId: number, data: RoleCopy): Promise<RoleResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const response: unknown = await request.post(`/v1/roles/${roleId}/copy`, data)
     return RoleResponseSchema.parse(response)
   },
 

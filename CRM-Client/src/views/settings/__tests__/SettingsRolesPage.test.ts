@@ -8,233 +8,170 @@ import { useTeamStore } from '@/stores/team'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
 
+interface TopBarAction { id: string, visible?: boolean, handler: () => void }
+
 const mocks = vi.hoisted(() => ({
   getRoles: vi.fn(),
-  getRole: vi.fn(),
-  getCatalog: vi.fn(),
+  createRole: vi.fn(),
   deleteRole: vi.fn(),
   confirmDelete: vi.fn(),
+  confirmDialog: vi.fn(),
+  push: vi.fn(),
+  query: {} as Record<string, string | undefined>,
+  topBarActions: (): TopBarAction[] => [],
 }))
-
-const { getRoles } = mocks
-
-let pinia = createPinia()
 
 vi.mock('@/api/role', () => ({
   default: {
     getRoles: mocks.getRoles,
-    getRole: mocks.getRole,
+    createRole: mocks.createRole,
     deleteRole: mocks.deleteRole,
   },
 }))
 
 vi.mock('@/utils/confirmDialog', () => ({
   confirmDelete: mocks.confirmDelete,
+  confirmDialog: mocks.confirmDialog,
 }))
 
-vi.mock('@/api/permissions', () => ({
-  default: {
-    getCatalog: mocks.getCatalog,
+vi.mock('@/composables/useTopBarRegistration', () => ({
+  useTopBarRegistration: (options: { actions: () => TopBarAction[] }): void => {
+    mocks.topBarActions = options.actions
   },
 }))
 
 vi.mock('vue-router', () => ({
   useRoute: (): { meta: { title: string }; query: Record<string, string | undefined> } => ({
     meta: { title: '角色管理' },
-    query: {},
+    query: mocks.query,
   }),
+  useRouter: (): { push: typeof mocks.push } => ({ push: mocks.push }),
 }))
+
+interface RowAction { id?: string, visible?: boolean, handler?: (value: Record<string, unknown>) => void }
 
 const DataTableStub = defineComponent({
   name: 'DataTable',
   props: {
     data: { type: Array, default: () => [] },
     getRowActions: { type: Function, required: true },
+    rowInteractive: { type: Boolean, default: false },
   },
-  setup(props): () => VNode {
+  emits: ['row-click'],
+  setup(props, { emit }): () => VNode {
     const getRowActions = props.getRowActions as (row: Record<string, unknown>) => {
-      primaryActions?: { handler?: (value: Record<string, unknown>) => void }[]
-      secondaryActions?: { id?: string; handler?: (value: Record<string, unknown>) => void }[]
+      primaryActions?: RowAction[]
+      secondaryActions?: RowAction[]
     }
     return () => h('div', { 'data-testid': 'roles-table' },
-      (props.data as Record<string, unknown>[]).flatMap(row => {
+      (props.data as Record<string, unknown>[]).flatMap((row) => {
         const actions = getRowActions(row)
         return [
-          h('div', { key: `name-${row['id']}` }, String(row['name'])),
-          h('button', {
-            key: `permissions-${row['id']}`,
-            'data-testid': `permissions-${row['id']}`,
-            onClick: () => actions.primaryActions?.[0]?.handler?.(row),
-          }, '配置权限'),
-          h('button', {
-            key: `delete-${row['id']}`,
-            'data-testid': `delete-${row['id']}`,
-            onClick: () => actions.secondaryActions?.find(action => action.id === 'delete')?.handler?.(row),
-          }, '删除'),
+          h('button', { 'data-testid': `row-${row['id']}`, onClick: () => { if (props.rowInteractive) emit('row-click', row, 0) } }, String(row['name'])),
+          ...[...(actions.primaryActions ?? []), ...(actions.secondaryActions ?? [])]
+            .filter(action => action.visible !== false)
+            .map(action => h('button', {
+              'data-testid': `${action.id}-${row['id']}`,
+              onClick: () => action.handler?.(row),
+            }, action.id)),
         ]
       }),
     )
   },
 })
 
+const role = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+  id: 3, team_id: 7, template_key: 'sales', template_pending_count: 0, member_count: 0,
+  name: '销售', description: null,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  ...overrides,
+})
+
+const mountPage = (options: { owner?: boolean, permissions?: string[], roles?: Record<string, unknown>[] } = {}): VueWrapper => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useTeamStore().currentTeam = {
+    id: 7, name: '演示团队', code: 'DEMO', owner_id: '42',
+    created_at: '2026-01-01T00:00:00Z',
+  }
+  useUserStore().userInfo = {
+    id: options.owner === false ? 43 : 42, name: '成员', email: 'member@example.com',
+    status: 'active', created_at: null, updated_at: null,
+  }
+  const permissionStore = usePermissionStore()
+  permissionStore.loadState = 'ready'
+  permissionStore.permissions = (options.permissions ?? []).map(code => ({
+    id: 1, code, name: code, resource: code.split(':')[0] ?? code, action: 'view',
+  }))
+  mocks.getRoles.mockResolvedValue(options.roles ?? [role({})])
+  return mount(SettingsRolesPage, {
+    global: {
+      plugins: [pinia],
+      stubs: {
+        DataTable: DataTableStub,
+        RolePermissionSheet: true,
+        SettingsContent: { template: '<main><slot /></main>' },
+        Dialog: { template: '<div><slot /></div>' },
+        DialogContent: { template: '<div><slot /></div>' },
+        DialogHeader: true, DialogTitle: true, DialogDescription: true,
+        DialogFooter: { template: '<div><slot /></div>' },
+      },
+    },
+  })
+}
+
+interface SheetProps { open: boolean, roleId: number | null, canEditPermissions: boolean, canManageRoles: boolean }
+
+const sheetProps = (wrapper: VueWrapper): SheetProps =>
+  wrapper.findComponent({ name: 'RolePermissionSheet' }).props() as SheetProps
+
 describe('SettingsRolesPage', () => {
   afterEach(() => {
     vi.clearAllMocks()
+    mocks.query = {}
   })
 
-  it('loads roles into a DataTable without a sheet title', async () => {
-    pinia = createPinia()
-    setActivePinia(pinia)
-    const teamStore = useTeamStore()
-    const userStore = useUserStore()
-    const permissionStore = usePermissionStore()
-    teamStore.currentTeam = {
-      id: 7,
-      name: '演示团队',
-      code: 'DEMO',
-      owner_id: '42',
-      created_at: '2026-01-01T00:00:00Z',
-    }
-    userStore.userInfo = {
-      id: 42,
-      name: '团队所有者',
-      email: 'owner@example.com',
-      status: 'active',
-      created_at: null,
-      updated_at: null,
-    }
-    permissionStore.loadState = 'ready'
+  it('opens the permission drawer for the clicked role', async () => {
+    const wrapper = mountPage()
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="row-3"]').exists()).toBe(true))
 
-    getRoles.mockResolvedValue([{
-      id: 1,
-      team_id: 7,
-      template_key: 'team_owner',
-      template_pending_count: 0,
-      member_count: 1,
-      name: '管理员',
-      description: null,
-      created_at: '2026-01-01T00:00:00Z',
-    }])
+    await wrapper.get('[data-testid="row-3"]').trigger('click')
 
-    const wrapper = mount(SettingsRolesPage, {
-      global: {
-        plugins: [pinia],
-        stubs: {
-          DataTable: DataTableStub,
-          TableRowActions: true,
-          SettingsContent: { template: '<main><slot /></main>' },
-          Dialog: { template: '<div><slot /></div>' },
-          DialogContent: { template: '<div><slot /></div>' },
-          DialogHeader: true, DialogTitle: true, DialogDescription: true, DialogFooter: true,
-        },
-      },
-    })
-    await vi.waitFor(() => expect(getRoles).toHaveBeenCalled())
-    expect(getRoles.mock.calls[0]?.[0]).toBeUndefined()
-    expect(wrapper.text()).toContain('管理员')
-    expect(wrapper.find('[data-testid="roles-table"]').exists()).toBe(true)
+    expect(sheetProps(wrapper)).toMatchObject({ open: true, roleId: 3, canEditPermissions: true, canManageRoles: true })
     wrapper.unmount()
   })
-  it('renders catalog groups in API order with scope permissions badged', async () => {
-    pinia = createPinia()
-    setActivePinia(pinia)
-    const teamStore = useTeamStore()
-    const userStore = useUserStore()
-    const permissionStore = usePermissionStore()
-    teamStore.currentTeam = {
-      id: 7, name: '演示团队', code: 'DEMO', owner_id: '42',
-      created_at: '2026-01-01T00:00:00Z',
-    }
-    userStore.userInfo = {
-      id: 42, name: '团队所有者', email: 'owner@example.com',
-      status: 'active', created_at: null, updated_at: null,
-    }
-    permissionStore.loadState = 'ready'
 
-    const role = {
-      id: 1, team_id: 7, template_key: 'finance', template_pending_count: 0, member_count: 0,
-      name: '财务人员', description: null,
-      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-    }
-    mocks.getRoles.mockResolvedValue([role])
-    mocks.getRole.mockResolvedValue({ ...role, permissions: [] })
-    mocks.getCatalog.mockResolvedValue([
-      {
-        key: 'payment', name: '回款', permissions: [
-          { id: 1, code: 'payment:view:all', name: '查看全部回款', kind: 'scope', description: null },
-          { id: 3, code: 'payment:confirm', name: '确认回款', kind: 'feature', description: null },
-        ],
-      },
-      {
-        key: 'invoice', name: '发票', permissions: [
-          { id: 2, code: 'invoice:mark_issued', name: '发票审批（开票/红冲/重开）', kind: 'feature', description: null },
-        ],
-      },
-    ])
+  it('lets a view-only member browse roles but hides every change action', async () => {
+    const wrapper = mountPage({ owner: false, permissions: ['role:view'] })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="row-3"]').exists()).toBe(true))
 
-    const wrapper = mount(SettingsRolesPage, {
-      global: {
-        plugins: [pinia],
-        stubs: {
-          DataTable: DataTableStub,
-          TableRowActions: true,
-          SettingsContent: { template: '<main><slot /></main>' },
-          Dialog: { template: '<div><slot /></div>' },
-          DialogContent: { template: '<div><slot /></div>' },
-          DialogHeader: true, DialogTitle: true, DialogDescription: true, DialogFooter: true,
-          Checkbox: { template: '<input type="checkbox">' },
-          Label: { template: '<label><slot /></label>' },
-          Badge: { template: '<span><slot /></span>' },
-        },
-      },
-    })
-    await vi.waitFor(() => expect(mocks.getRoles).toHaveBeenCalled())
-    await wrapper.get('[data-testid="permissions-1"]').trigger('click')
+    expect(wrapper.find('[data-testid="edit-3"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="copy-3"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="delete-3"]').exists()).toBe(false)
+    expect(mocks.topBarActions().find(action => action.id === 'create-role')?.visible).toBe(false)
+    expect(sheetProps(wrapper)).toMatchObject({ canEditPermissions: false, canManageRoles: false })
+    wrapper.unmount()
+  })
+
+  it('blocks deleting a role that still has members and offers the jump to member management', async () => {
+    mocks.confirmDialog.mockResolvedValue(true)
+    const wrapper = mountPage({ roles: [role({ member_count: 2 })] })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="delete-3"]').exists()).toBe(true))
+
+    await wrapper.get('[data-testid="delete-3"]').trigger('click')
     await flushPromises()
 
-    const groupHeadings = wrapper.findAll('.font-semibold').map(item => item.text())
-    expect(groupHeadings.filter(heading => heading === '回款' || heading === '发票')).toEqual(['回款', '发票'])
-    const permissionCodes = wrapper.findAll('code').map(item => item.text())
-    expect(permissionCodes).toEqual(['payment:view:all', 'payment:confirm', 'invoice:mark_issued'])
-    expect(wrapper.text()).toContain('数据范围')
+    expect(mocks.confirmDialog.mock.calls[0]?.[0]).toContain('该角色仍有 2 名成员')
+    expect(mocks.confirmDialog.mock.calls[0]?.[2]).toMatchObject({ confirmText: '去调整成员' })
+    expect(mocks.confirmDelete).not.toHaveBeenCalled()
+    expect(mocks.deleteRole).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledWith('/settings/members')
     wrapper.unmount()
   })
-
-  const mountWithRole = (): VueWrapper => {
-    pinia = createPinia()
-    setActivePinia(pinia)
-    useTeamStore().currentTeam = {
-      id: 7, name: '演示团队', code: 'DEMO', owner_id: '42',
-      created_at: '2026-01-01T00:00:00Z',
-    }
-    useUserStore().userInfo = {
-      id: 42, name: '团队所有者', email: 'owner@example.com',
-      status: 'active', created_at: null, updated_at: null,
-    }
-    usePermissionStore().loadState = 'ready'
-    mocks.getRoles.mockResolvedValue([{
-      id: 3, team_id: 7, template_key: 'sales', template_pending_count: 0, member_count: 0,
-      name: '销售', description: null,
-      created_at: '2026-01-01T00:00:00Z',
-    }])
-    return mount(SettingsRolesPage, {
-      global: {
-        plugins: [pinia],
-        stubs: {
-          DataTable: DataTableStub,
-          TableRowActions: true,
-          SettingsContent: { template: '<main><slot /></main>' },
-          Dialog: { template: '<div><slot /></div>' },
-          DialogContent: { template: '<div><slot /></div>' },
-          DialogHeader: true, DialogTitle: true, DialogDescription: true, DialogFooter: true,
-        },
-      },
-    })
-  }
 
   it('keeps the role when delete confirmation is cancelled', async () => {
     mocks.confirmDelete.mockResolvedValue(false)
-    const wrapper = mountWithRole()
+    const wrapper = mountPage()
     await vi.waitFor(() => expect(wrapper.find('[data-testid="delete-3"]').exists()).toBe(true))
 
     await wrapper.get('[data-testid="delete-3"]').trigger('click')
@@ -242,14 +179,13 @@ describe('SettingsRolesPage', () => {
 
     expect(mocks.confirmDelete).toHaveBeenCalledWith('角色"销售"')
     expect(mocks.deleteRole).not.toHaveBeenCalled()
-    expect(mocks.getRoles).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
-  it('deletes the role and reloads the list after confirmation', async () => {
+  it('deletes an empty role and reloads the list after confirmation', async () => {
     mocks.confirmDelete.mockResolvedValue(true)
     mocks.deleteRole.mockResolvedValue(undefined)
-    const wrapper = mountWithRole()
+    const wrapper = mountPage()
     await vi.waitFor(() => expect(wrapper.find('[data-testid="delete-3"]').exists()).toBe(true))
 
     await wrapper.get('[data-testid="delete-3"]').trigger('click')
@@ -257,6 +193,33 @@ describe('SettingsRolesPage', () => {
 
     expect(mocks.deleteRole).toHaveBeenCalledWith(3)
     expect(mocks.getRoles).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('requires a base template before creating a role', async () => {
+    mocks.query = { action: 'create' }
+    const wrapper = mountPage()
+    await wrapper.get('#role-name').setValue('华东销售')
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('请选择基础模板'))
+    expect(mocks.createRole).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('creates the role from the chosen template and opens its drawer', async () => {
+    mocks.query = { action: 'create' }
+    mocks.createRole.mockResolvedValue(role({ id: 9, name: '华东销售', template_key: null }))
+    const wrapper = mountPage()
+    await wrapper.get('#role-name').setValue('华东销售')
+    await wrapper.get('[data-template-value="blank"]').trigger('click')
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(mocks.createRole).toHaveBeenCalled())
+    await flushPromises()
+
+    expect(mocks.createRole.mock.calls[0]?.[0]).toMatchObject({ name: '华东销售', base_template: 'blank' })
+    expect(sheetProps(wrapper)).toMatchObject({ open: true, roleId: 9 })
     wrapper.unmount()
   })
 })

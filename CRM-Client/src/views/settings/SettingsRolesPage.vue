@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Field, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { Plus } from 'lucide-vue-next'
-import { InputField, TextareaField } from '@/components/crmwolf'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { InputField, StatusBadge, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,18 +16,16 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
-import { Label } from '@/components/ui/label'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
+import RolePermissionSheet from '@/components/settings/roles/RolePermissionSheet.vue'
 import { handleApiError } from '@/utils/errorHandler'
-import { confirmDelete } from '@/utils/confirmDialog'
+import { confirmDelete, confirmDialog } from '@/utils/confirmDialog'
 
 import roleApi from '@/api/role'
-import type { RoleResponse, RoleWithPermissions, PermissionResponse } from '@/api/role'
-import permissionApi from '@/api/permissions'
-import type { PermissionCatalogGroup } from '@/api/permissions'
+import type { RoleBaseTemplate, RoleResponse } from '@/api/role'
 import { useTeamStore } from '@/stores/team'
+import type { HeaderAction } from '@/stores/header'
 import { usePermissionStore } from '@/stores/permissions'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
@@ -47,6 +44,7 @@ import SettingsContent from '@/views/settings/SettingsContent.vue'
 usePageTitle()
 
 const route = useRoute()
+const router = useRouter()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
 const { isOwner, canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
@@ -55,11 +53,30 @@ const hasAccess = computed(() => rolesSettings !== undefined && canAccess(rolesS
 const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
 const teamId = computed(() => teamStore.currentTeam?.id)
 
-
 const retryPermissions = async (): Promise<void> => {
   await teamStore.retryPermissionSync()
 }
 
+const BASE_TEMPLATE_OPTIONS: readonly { value: RoleBaseTemplate, label: string, description: string }[] = [
+  { value: 'sales_director', label: '销售总监', description: '全部业务数据，含审批与经营看板' },
+  { value: 'sales', label: '销售', description: '自己负责的线索、客户、商机与合同' },
+  { value: 'presales', label: '售前', description: '售前支持与客户跟进，无财务权限' },
+  { value: 'delivery', label: '交付·售后', description: '客户交付、授权与续费跟进' },
+  { value: 'finance', label: '财务', description: '合同、回款、开票与收款确认' },
+  { value: 'exec_readonly', label: '管理层只读', description: '全局查看与经营看板，不可修改' },
+  { value: 'blank', label: '空白角色', description: '不含任何权限，从零逐项勾选' },
+]
+
+const isBaseTemplate = (value: string | undefined): value is RoleBaseTemplate =>
+  BASE_TEMPLATE_OPTIONS.some(option => option.value === value)
+
+type RoleFormMode = 'create' | 'edit' | 'copy'
+
+const ROLE_FORM_COPY: Readonly<Record<RoleFormMode, { title: string, description: string, submit: string, action: string }>> = {
+  create: { title: '新建角色', description: '选择一个基础模板，创建后继续配置权限。', submit: '创建并配置权限', action: '创建角色' },
+  edit: { title: '编辑信息', description: '修改角色名称与说明，不影响权限。', submit: '保存', action: '更新角色' },
+  copy: { title: '复制为新角色', description: '新角色带上原角色的全部权限，不带成员。', submit: '复制并配置权限', action: '复制角色' },
+}
 
 const submittedSearch = ref('')
 const roles = ref<RoleResponse[]>([])
@@ -69,43 +86,37 @@ const listRequestId = ref(0)
 
 const roleDialogOpen = ref(false)
 const roleDialogSubmitting = ref(false)
-const isEditMode = ref(false)
+const formMode = ref<RoleFormMode>('create')
 const selectedRole = ref<RoleResponse | null>(null)
 
-const permissionsDialogOpen = ref(false)
-const permissionsDialogSubmitting = ref(false)
-const currentRole = ref<RoleWithPermissions | null>(null)
-const permissionGroups = ref<PermissionCatalogGroup[]>([])
-const selectedPermissionIds = ref<number[]>([])
-
-const syncDialogOpen = ref(false)
-const syncDialogSubmitting = ref(false)
-const syncRole = ref<RoleResponse | null>(null)
-const syncPending = ref<PermissionResponse[]>([])
+const sheetOpen = ref(false)
+const sheetRoleId = ref<number | null>(null)
 
 const roleSchema = toTypedSchema(
   z.object({
     name: z.string()
+      .trim()
       .min(1, '请输入角色名称')
       .max(50, '角色名称不能超过50字符'),
     description: z.string()
       .max(200, '描述不能超过200字符')
       .optional()
-      .nullable()
+      .nullable(),
+    base_template: z.string().optional(),
+  }).superRefine((values, ctx) => {
+    if (formMode.value === 'create' && !isBaseTemplate(values.base_template)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['base_template'], message: '请选择基础模板' })
+    }
   })
 )
 
 const { handleSubmit, resetForm } = useForm({
   validationSchema: roleSchema,
-  initialValues: {
-    name: '',
-    description: ''
-  }
+  initialValues: { name: '', description: '', base_template: '' },
 })
 
 const canManageRoles = computed(() => isOwner.value || permissionStore.hasPermission('role:manage'))
-const canManageRolePermissions = computed(() => isOwner.value || permissionStore.hasAnyPermission(['permission:manage', 'role:manage']))
-const canSyncTemplates = computed(() => isOwner.value || permissionStore.hasPermission('permission:manage'))
+const canEditPermissions = computed(() => isOwner.value || permissionStore.hasPermission('permission:manage'))
 
 const displayedRoles = computed(() => {
   const query = submittedSearch.value.trim().toLowerCase()
@@ -114,9 +125,10 @@ const displayedRoles = computed(() => {
 })
 
 const fields: ListFieldDefinition[] = defineListFields([
-  settingsListColumn({ key: 'name', label: '角色', column: { fixed: 'left' } }),
-  settingsListColumn({ key: 'template_key', label: '来源', column: true }),
+  settingsListColumn({ key: 'name', label: '角色名称', column: { fixed: 'left' } }),
+  settingsListColumn({ key: 'template_key', label: '类型', column: true }),
   settingsListColumn({ key: 'member_count', label: '成员数', column: true }),
+  settingsListColumn({ key: 'description', label: '说明', column: true }),
   settingsListColumn({ key: 'updated_at', label: '更新时间', column: true }),
 ])
 
@@ -140,164 +152,73 @@ const loadRoles = async (): Promise<void> => {
   }
 }
 
-const showCreateDialog = (): void => {
-  isEditMode.value = false
-  selectedRole.value = null
-  resetForm({
-    values: {
-      name: '',
-      description: ''
-    }
-  })
-  roleDialogOpen.value = true
+const openRoleSheet = (roleId: number): void => {
+  sheetRoleId.value = roleId
+  sheetOpen.value = true
 }
 
-const handleEdit = (record: RoleResponse): void => {
-  isEditMode.value = true
+const openRoleDialog = (mode: RoleFormMode, record: RoleResponse | null): void => {
+  formMode.value = mode
   selectedRole.value = record
   resetForm({
     values: {
-      name: record.name,
-      description: record.description ?? ''
-    }
+      name: mode === 'copy' && record ? `${record.name} 副本` : record?.name ?? '',
+      description: record?.description ?? '',
+      base_template: '',
+    },
   })
   roleDialogOpen.value = true
 }
 
+const handleCopyFromSheet = (record: RoleResponse): void => {
+  sheetOpen.value = false
+  openRoleDialog('copy', record)
+}
+
 const onSubmit = handleSubmit(async (formValues) => {
+  const mode = formMode.value
+  const description = formValues.description ?? null
   roleDialogSubmitting.value = true
   try {
-    if (isEditMode.value && selectedRole.value) {
-      const updateData = {
-        name: formValues.name,
-        description: formValues.description ?? null
-      }
-      await roleApi.updateRole(selectedRole.value.id, updateData)
-      toast.success('角色更新成功')
-    } else {
-      const createData = {
-        name: formValues.name,
-        description: formValues.description ?? null
-      }
-      await roleApi.createRole(createData)
-      toast.success('角色创建成功')
+    if (mode === 'edit' && selectedRole.value) {
+      await roleApi.updateRole(selectedRole.value.id, { name: formValues.name, description })
+      toast.success('角色信息已更新')
+    } else if (mode === 'copy' && selectedRole.value) {
+      const created = await roleApi.copyRole(selectedRole.value.id, { name: formValues.name, description })
+      toast.success('角色已复制')
+      openRoleSheet(created.id)
+    } else if (mode === 'create' && isBaseTemplate(formValues.base_template)) {
+      const created = await roleApi.createRole({ name: formValues.name, description, base_template: formValues.base_template })
+      toast.success('角色已创建')
+      openRoleSheet(created.id)
     }
-
     roleDialogOpen.value = false
     void loadRoles()
   } catch (error) {
-    handleApiError(error, isEditMode.value ? '更新角色' : '创建角色')
+    handleApiError(error, ROLE_FORM_COPY[mode].action)
   } finally {
     roleDialogSubmitting.value = false
   }
 })
 
 const handleDelete = async (record: RoleResponse): Promise<void> => {
+  if (record.member_count > 0) {
+    const goAdjust = await confirmDialog(
+      `该角色仍有 ${record.member_count} 名成员，请先在成员管理中为他们调整角色后再删除。`,
+      '暂不能删除角色',
+      { confirmText: '去调整成员', cancelText: '取消' },
+    )
+    if (goAdjust) void router.push('/settings/members')
+    return
+  }
   if (!(await confirmDelete(`角色"${record.name}"`))) return
 
   try {
     await roleApi.deleteRole(record.id)
-    toast.success('角色删除成功')
+    toast.success('角色已删除')
     void loadRoles()
   } catch (error) {
     handleApiError(error, '删除角色')
-  }
-}
-
-const handleOpenTemplateSync = async (record: RoleResponse): Promise<void> => {
-  try {
-    const sync = await roleApi.getTemplateSync(record.id)
-    syncRole.value = record
-    syncPending.value = sync.pending
-    syncDialogOpen.value = true
-  } catch (error) {
-    handleApiError(error, '获取模板更新')
-  }
-}
-
-const handleConfirmTemplateSync = async (): Promise<void> => {
-  if (!syncRole.value) return
-
-  syncDialogSubmitting.value = true
-  try {
-    await roleApi.syncTemplate(syncRole.value.id)
-    toast.success('已同步模板权限')
-    syncDialogOpen.value = false
-    void loadRoles()
-  } catch (error) {
-    handleApiError(error, '同步模板权限')
-  } finally {
-    syncDialogSubmitting.value = false
-  }
-}
-
-const deleteDisabledReason = (role: RoleResponse): string | undefined => {
-  if (role.template_key === 'team_owner') return '团队负责人角色不可删除'
-  if (role.member_count > 0) return '请先移除该角色的成员'
-  return undefined
-}
-
-const handleConfigPermissions = async (record: RoleResponse): Promise<void> => {
-  try {
-    const roleData = await roleApi.getRole(record.id)
-    currentRole.value = roleData
-
-    permissionGroups.value = await permissionApi.getCatalog()
-
-    selectedPermissionIds.value = roleData.permissions?.map((p: PermissionResponse) => p.id) ?? []
-
-    permissionsDialogOpen.value = true
-  } catch (error) {
-    handleApiError(error, '获取角色权限')
-  }
-}
-
-const isGroupAllSelected = (key: string): boolean => {
-  const group = permissionGroups.value.find(g => g.key === key)
-  if (!group) return false
-  return group.permissions.every(p => selectedPermissionIds.value.includes(p.id))
-}
-
-const isGroupIndeterminate = (key: string): boolean => {
-  const group = permissionGroups.value.find(g => g.key === key)
-  if (!group) return false
-  const selectedCount = group.permissions.filter(p => selectedPermissionIds.value.includes(p.id)).length
-  return selectedCount > 0 && selectedCount < group.permissions.length
-}
-
-const handleGroupSelect = (key: string, checked: boolean): void => {
-  const group = permissionGroups.value.find(g => g.key === key)
-  if (!group) return
-
-  if (checked) {
-    const newIds = group.permissions.map(p => p.id)
-    selectedPermissionIds.value = [...new Set([...selectedPermissionIds.value, ...newIds])]
-  } else {
-    const groupIds = group.permissions.map(p => p.id)
-    selectedPermissionIds.value = selectedPermissionIds.value.filter(id => !groupIds.includes(id))
-  }
-}
-
-const handlePermissionSelect = (permissionId: number, checked: boolean): void => {
-  if (checked) {
-    selectedPermissionIds.value = [...selectedPermissionIds.value, permissionId]
-  } else {
-    selectedPermissionIds.value = selectedPermissionIds.value.filter(id => id !== permissionId)
-  }
-}
-
-const handleSavePermissions = async (): Promise<void> => {
-  if (!currentRole.value) return
-
-  permissionsDialogSubmitting.value = true
-  try {
-    await roleApi.updateRolePermissions(currentRole.value.id, selectedPermissionIds.value)
-    toast.success('权限配置保存成功')
-    permissionsDialogOpen.value = false
-  } catch (error) {
-    handleApiError(error, '保存权限配置')
-  } finally {
-    permissionsDialogSubmitting.value = false
   }
 }
 
@@ -306,24 +227,20 @@ const asRoleHandler = (handler: (row: RoleResponse) => void): ActionConfig['hand
 }
 
 const getRowActions = (row: RoleResponse): TableRowActionSet => {
-  const deleteReason = deleteDisabledReason(row)
+  const isOwnerRole = row.template_key === 'team_owner'
   return {
-    primaryActions: [{
-      label: '配置权限',
-      desktopPrimary: true,
-      visible: canManageRolePermissions.value,
-      handler: asRoleHandler((role) => { void handleConfigPermissions(role) }),
-    }],
+    primaryActions: [],
     secondaryActions: [
-      { id: 'edit', label: '编辑', visible: canManageRoles.value, handler: asRoleHandler(handleEdit) },
+      { id: 'edit', label: '编辑信息', visible: canManageRoles.value, handler: asRoleHandler(role => { openRoleDialog('edit', role) }) },
+      { id: 'copy', label: '复制为新角色', visible: canManageRoles.value, handler: asRoleHandler(role => { openRoleDialog('copy', role) }) },
       {
         id: 'delete',
         label: '删除',
         destructive: true,
         risk: 'destructive',
         visible: canManageRoles.value,
-        disabled: deleteReason !== undefined,
-        disabledReason: deleteReason,
+        disabled: isOwnerRole,
+        disabledReason: isOwnerRole ? '团队所有者角色不可删除' : undefined,
         handler: asRoleHandler((role) => { void handleDelete(role) }),
       },
     ],
@@ -332,13 +249,13 @@ const getRowActions = (row: RoleResponse): TableRowActionSet => {
 
 useTopBarRegistration({
   actionDeps: [canManageRoles],
-  actions: () => [{
+  actions: (): HeaderAction[] => [{
     id: 'create-role',
     label: '新建角色',
     type: 'primary',
     icon: Plus,
     visible: canManageRoles.value,
-    handler: showCreateDialog,
+    handler: (): void => { openRoleDialog('create', null) },
   }],
 })
 
@@ -367,16 +284,13 @@ watch([hasAccess, teamId], (): void => {
   void loadRoles()
 }, { immediate: true })
 
-
-
-
 watch(() => route.query['action'], (action) => {
-  if (action === 'create' && canManageRoles.value) showCreateDialog()
+  if (action === 'create' && canManageRoles.value) openRoleDialog('create', null)
 }, { immediate: true })
 </script>
 
 <template>
-  <SettingsContent ariaLabel="角色管理" description="配置角色、权限集合和角色成员。短任务继续用对话框。">
+  <SettingsContent ariaLabel="角色管理" description="配置角色与权限。点击角色查看权限、成员与预览。">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"
@@ -404,7 +318,6 @@ watch(() => route.query['action'], (action) => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
       :data="displayedRoles"
       :loading="loading"
@@ -418,6 +331,7 @@ watch(() => route.query['action'], (action) => {
       empty-title="暂无角色数据"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
+      row-interactive
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索角色名称"
@@ -425,69 +339,125 @@ watch(() => route.query['action'], (action) => {
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
       @retry="loadRoles"
+      @row-click="(row: RoleResponse) => openRoleSheet(row.id)"
     >
       <template #cell-name="{ row }">
-        <div class="font-medium text-foreground">{{ row.name }}</div>
-        <div v-if="row.description" class="mt-1 text-sm text-muted-foreground">
-          {{ row.description }}
-        </div>
+        <span class="font-medium text-foreground">{{ row.name }}</span>
       </template>
       <template #cell-template_key="{ row }">
-        <div class="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">{{ row.template_key ? '岗位模板' : '自定义' }}</Badge>
-          <Button
-            v-if="row.template_pending_count > 0 && canSyncTemplates"
-            type="button"
-            variant="link"
-            size="sm"
-            class="h-auto p-0"
-            @click="handleOpenTemplateSync(row)"
-          >
-            模板有更新 · 同步
-          </Button>
-        </div>
+        <StatusBadge
+          v-if="row.template_key && row.template_pending_count > 0"
+          type="generic"
+          status="warning"
+          label="模板有更新"
+          size="small"
+        />
+        <Badge v-else-if="row.template_key" variant="secondary">系统模板</Badge>
+        <Badge v-else variant="secondary" class="bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
       </template>
       <template #cell-member_count="{ row }">
-        {{ row.member_count }}
+        <span class="tabular-nums">{{ row.member_count }}</span>
+      </template>
+      <template #cell-description="{ row }">
+        <span class="text-muted-foreground">{{ row.description || '-' }}</span>
       </template>
       <template #cell-updated_at="{ row }">
-        {{ formatDate(row.updated_at) }}
+        <span class="tabular-nums">{{ formatDate(row.updated_at) }}</span>
+      </template>
+      <template #mobile-card="{ row }">
+        <div class="flex items-start justify-between gap-2">
+          <span class="font-medium text-foreground truncate">{{ row.name }}</span>
+          <StatusBadge
+            v-if="row.template_key && row.template_pending_count > 0"
+            type="generic"
+            status="warning"
+            label="模板有更新"
+            size="small"
+            class="shrink-0"
+          />
+          <Badge v-else-if="row.template_key" variant="secondary" class="shrink-0">系统模板</Badge>
+          <Badge v-else variant="secondary" class="shrink-0 bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
+        </div>
+        <div v-if="row.description" class="mt-1 text-body text-muted-foreground line-clamp-2">
+          {{ row.description }}
+        </div>
+        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          <span class="tabular-nums">成员数：{{ row.member_count }}</span>
+          <span class="tabular-nums">更新时间：{{ formatDate(row.updated_at) }}</span>
+        </div>
       </template>
     </DataTable>
   </SettingsContent>
 
-  <!-- 新建/编辑角色 Dialog (z-[1000]) -->
+  <RolePermissionSheet
+    v-model:open="sheetOpen"
+    :role-id="sheetRoleId"
+    :can-edit-permissions="canEditPermissions"
+    :can-manage-roles="canManageRoles"
+    @copy="handleCopyFromSheet"
+    @changed="loadRoles"
+  />
+
   <Dialog v-model:open="roleDialogOpen">
-    <DialogContent class="z-[1000]">
+    <DialogContent>
       <DialogHeader>
-        <DialogTitle>{{ isEditMode ? '编辑角色' : '新建角色' }}</DialogTitle>
-        <DialogDescription>
-          {{ isEditMode ? '修改角色信息' : '创建仅在本团队生效的角色' }}
-        </DialogDescription>
+        <DialogTitle>{{ ROLE_FORM_COPY[formMode].title }}</DialogTitle>
+        <DialogDescription>{{ ROLE_FORM_COPY[formMode].description }}</DialogDescription>
       </DialogHeader>
 
       <form class="space-y-4" @submit="onSubmit">
-        <!-- 角色名称 -->
         <Field v-slot="{ value, handleChange, handleBlur, errorMessage }" name="name">
           <InputField
             id="role-name"
             label="角色名称"
             required
             :model-value="value as string"
-            placeholder="如：销售总监"
+            placeholder="如：华东区销售"
             :error="errorMessage ?? ''"
             @update:model-value="handleChange"
             @blur="handleBlur"
           />
         </Field>
 
-        <!-- 描述 -->
+        <Field v-if="formMode === 'create'" v-slot="{ value, handleChange, errorMessage }" name="base_template">
+          <div class="grid gap-2">
+            <span id="role-base-template-label" class="text-caption font-medium text-foreground">
+              基础模板 <span class="text-destructive" aria-hidden="true">*</span>
+            </span>
+            <div
+              id="role-base-template"
+              role="radiogroup"
+              aria-labelledby="role-base-template-label"
+              class="grid gap-2 sm:grid-cols-2"
+            >
+              <button
+                v-for="option in BASE_TEMPLATE_OPTIONS"
+                :key="option.value"
+                type="button"
+                role="radio"
+                :aria-checked="value === option.value"
+                :data-template-value="option.value"
+                class="flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                :class="value === option.value
+                  ? 'border-brand bg-brand/10 text-brand'
+                  : 'border-border bg-card text-foreground hover:bg-wash-hover'"
+                @click="handleChange(option.value)"
+              >
+                <span class="text-body font-medium">{{ option.label }}</span>
+                <span class="text-caption text-muted-foreground">{{ option.description }}</span>
+              </button>
+            </div>
+            <p v-if="errorMessage" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-else class="text-caption text-muted-foreground">新角色从所选模板带入权限，创建后可继续调整。</p>
+          </div>
+        </Field>
+
         <Field v-slot="{ value, handleChange, handleBlur, errorMessage }" name="description">
           <TextareaField
             id="role-description"
-            label="描述"
+            label="说明"
             :model-value="value as string"
-            placeholder="请输入角色描述"
+            placeholder="这个角色负责什么（选填）"
             :rows="3"
             :error="errorMessage ?? ''"
             @update:model-value="handleChange"
@@ -496,169 +466,14 @@ watch(() => route.query['action'], (action) => {
         </Field>
 
         <DialogFooter class="pt-4 border-t">
-          <Button
-            type="button"
-            variant="outline"
-            @click="roleDialogOpen = false"
-          >
+          <Button type="button" variant="outline" @click="roleDialogOpen = false">
             取消
           </Button>
           <Button type="submit" :loading="roleDialogSubmitting">
-            确定
+            {{ ROLE_FORM_COPY[formMode].submit }}
           </Button>
         </DialogFooter>
       </form>
-    </DialogContent>
-  </Dialog>
-
-  <!-- 配置权限 Dialog (z-[1000]) -->
-  <Dialog v-model:open="permissionsDialogOpen">
-    <DialogContent size="lg" class="max-h-[90vh] overflow-y-auto z-[1000]">
-      <DialogHeader>
-        <DialogTitle>配置角色权限</DialogTitle>
-        <DialogDescription>
-          为角色分配系统操作权限
-        </DialogDescription>
-      </DialogHeader>
-
-      <div v-if="currentRole" class="space-y-4">
-        <!-- 角色信息卡片 -->
-        <div class="p-4 rounded-lg bg-muted/50 border">
-          <div class="flex items-center gap-3">
-            <Avatar shape="square" class="h-12 w-12 rounded-lg bg-primary text-lg font-semibold text-primary-foreground">
-              <AvatarFallback>{{ currentRole.name?.charAt(0) || '角' }}</AvatarFallback>
-            </Avatar>
-            <div class="flex-1">
-              <div class="font-semibold text-base">{{ currentRole.name }}</div>
-              <div class="flex items-center gap-2 mt-1">
-                <Badge variant="outline" class="text-xs">
-                  {{ currentRole.template_key ? '岗位模板' : '自定义' }}
-                </Badge>
-                <span v-if="currentRole.description" class="text-muted-foreground text-sm">
-                  {{ currentRole.description }}
-                </span>
-              </div>
-              <div class="text-muted-foreground text-sm mt-1">
-                已选择 {{ selectedPermissionIds.length }} 项权限
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 权限列表 -->
-        <div class="space-y-3">
-          <div
-            v-for="group in permissionGroups"
-            :key="group.key"
-            class="p-4 rounded-lg border bg-card"
-          >
-            <!-- 分组标题 -->
-            <div class="flex items-center justify-between pb-3 border-b mb-3">
-              <span class="font-semibold">{{ group.name }}</span>
-              <div class="flex items-center gap-2">
-                <Checkbox
-                  :id="`group-${group.key}`"
-                  :checked="isGroupAllSelected(group.key)"
-                  :indeterminate="isGroupIndeterminate(group.key)"
-                  @update:checked="handleGroupSelect(group.key, $event)"
-                />
-                <Label
-                  :for="`group-${group.key}`"
-                  class="text-sm text-muted-foreground cursor-pointer"
-                >
-                  全选
-                </Label>
-              </div>
-            </div>
-
-            <!-- 权限项 -->
-            <div class="flex flex-wrap gap-3">
-              <div
-                v-for="permission in group.permissions"
-                :key="permission.id"
-                class="flex items-center gap-2"
-              >
-                <Checkbox
-                  :id="`permission-${permission.id}`"
-                  :checked="selectedPermissionIds.includes(permission.id)"
-                  @update:checked="handlePermissionSelect(permission.id, $event)"
-                />
-                <Label
-                  :for="`permission-${permission.id}`"
-                  class="flex items-center gap-2 cursor-pointer"
-                >
-                  <Badge v-if="permission.kind === 'scope'" variant="outline" class="text-xs">
-                    数据范围
-                  </Badge>
-                  <span class="text-sm">{{ permission.name }}</span>
-                  <code class="text-xs text-muted-foreground">{{ permission.code }}</code>
-                </Label>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <DialogFooter class="pt-4 border-t">
-        <Button
-          type="button"
-          variant="outline"
-          @click="permissionsDialogOpen = false"
-        >
-          取消
-        </Button>
-        <Button
-          type="button"
-          :loading="permissionsDialogSubmitting"
-          @click="handleSavePermissions"
-        >
-          保存
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
-
-  <!-- 同步模板权限 Dialog (z-[1000]) -->
-  <Dialog v-model:open="syncDialogOpen">
-    <DialogContent class="z-[1000]">
-      <DialogHeader>
-        <DialogTitle>同步岗位模板</DialogTitle>
-        <DialogDescription>
-          岗位模板新增了以下权限。同步后将加入「{{ syncRole?.name }}」，已有权限不变。
-        </DialogDescription>
-      </DialogHeader>
-
-      <ul v-if="syncPending.length > 0" class="space-y-2">
-        <li
-          v-for="permission in syncPending"
-          :key="permission.id"
-          class="flex items-center gap-2 text-sm"
-        >
-          <span>{{ permission.name }}</span>
-          <code class="text-xs text-muted-foreground">{{ permission.code }}</code>
-        </li>
-      </ul>
-      <p v-else class="text-sm text-muted-foreground">
-        模板权限已全部同步。
-      </p>
-
-      <DialogFooter class="pt-4 border-t">
-        <Button
-          type="button"
-          variant="outline"
-          @click="syncDialogOpen = false"
-        >
-          取消
-        </Button>
-        <Button
-          type="button"
-          :loading="syncDialogSubmitting"
-          :disabled="syncPending.length === 0"
-          @click="handleConfirmTemplateSync"
-        >
-          同步
-        </Button>
-      </DialogFooter>
     </DialogContent>
   </Dialog>
 </template>

@@ -63,6 +63,7 @@ class PermissionCatalogItem(BaseModel):
     name: str = Field(..., description="权限名称")
     kind: Literal["scope", "feature"] = Field(..., description="scope=数据范围\uff0cfeature=功能开关")
     description: str | None = Field(None, description="权限说明")
+    requires: list[str] = Field(default_factory=list, description="依赖的权限码: 依赖未开启时不可开启")
 
 
 class PermissionCatalogGroup(BaseModel):
