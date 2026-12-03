@@ -135,7 +135,7 @@ test.beforeEach(async ({ page }) => {
     if (url.includes('/v1/auth/me/permissions')) {
       await route.fulfill({
         json: {
-          permissions: [{ id: 1, code: 'customer:activity:create', name: '创建活动', resource: 'customer', action: 'create', scope: null, description: null }],
+          permissions: [{ id: 1, code: 'customer:follow_up:own', name: '跟进负责的客户', resource: 'customer', action: 'follow_up', scope: null, description: null }],
           total: 1,
           cached: false
         }

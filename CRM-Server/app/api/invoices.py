@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.constants.business_types import BusinessType
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
-    check_customer_edit_permission,
+    check_customer_right,
     check_customer_view_permission,
     check_invoice_edit_permission,
     check_invoice_view_permission,
@@ -133,7 +133,7 @@ def create_invoice_title(
     current_user: User = _CREATE_TITLE_USER,
     db: Session = _DB
 ) -> InvoiceTitleResponse:
-    customer = check_customer_edit_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "billing")
     title = invoice_title_crud.create(db, customer.id, title_data, team_id)
     return _invoice_title_response(db, title, team_id)
 
@@ -196,7 +196,7 @@ def update_invoice_title(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="开票抬头不存在"
         )
-    check_customer_edit_permission(title.customer_id, team_id, current_user, db)
+    check_customer_right(title.customer_id, team_id, current_user, db, "billing")
 
     updated_title = invoice_title_crud.update(db, title, title_data)
     return _invoice_title_response(db, updated_title, team_id)
@@ -220,7 +220,7 @@ def set_default_invoice_title(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="开票抬头不存在"
         )
-    check_customer_edit_permission(title.customer_id, team_id, current_user, db)
+    check_customer_right(title.customer_id, team_id, current_user, db, "billing")
 
     updated_title = invoice_title_crud.set_default(db, title.customer_id, title_id)
     if not updated_title:
@@ -244,7 +244,7 @@ def delete_invoice_title(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="开票抬头不存在"
         )
-    check_customer_edit_permission(title.customer_id, team_id, current_user, db)
+    check_customer_right(title.customer_id, team_id, current_user, db, "billing")
 
     success = invoice_title_crud.delete(db, title_id, team_id)
     if not success:

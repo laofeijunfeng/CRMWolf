@@ -327,7 +327,7 @@ async def test_create_contract_rejects_opportunity_that_cannot_create(
     monkeypatch, status_value, approval_phase, detail,
 ) -> None:
     monkeypatch.setattr(
-        contracts_api, "check_customer_edit_permission", lambda customer_id, team_id, current_user, db: _customer()
+        contracts_api, "check_customer_view_permission", lambda customer_id, team_id, current_user, db: _customer()
     )
     monkeypatch.setattr(
         contracts_api,
@@ -376,7 +376,7 @@ async def test_create_contract_resolves_public_ids_into_internal_create(monkeypa
     captured = []
 
     monkeypatch.setattr(
-        contracts_api, "check_customer_edit_permission", lambda customer_id, team_id, current_user, db: _customer()
+        contracts_api, "check_customer_view_permission", lambda customer_id, team_id, current_user, db: _customer()
     )
     monkeypatch.setattr(
         contracts_api,
@@ -445,7 +445,7 @@ async def test_create_contract_resolves_public_ids_into_internal_create(monkeypa
 async def test_create_contract_value_error_has_no_post_create_side_effect(monkeypatch) -> None:
     side_effects = []
     monkeypatch.setattr(
-        contracts_api, "check_customer_edit_permission", lambda customer_id, team_id, current_user, db: _customer()
+        contracts_api, "check_customer_view_permission", lambda customer_id, team_id, current_user, db: _customer()
     )
     monkeypatch.setattr(
         contracts_api,
@@ -561,8 +561,8 @@ def test_deployment_info_converts_public_customer_id(monkeypatch) -> None:
 
     monkeypatch.setattr(
         deployment_api,
-        "check_customer_edit_permission",
-        lambda customer_id, team_id, current_user, db: _customer(),
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
     )
     monkeypatch.setattr(deployment_api, "create_deployment_info", fake_create)
 
@@ -588,8 +588,8 @@ def test_deployment_value_error(monkeypatch) -> None:
 
     monkeypatch.setattr(
         deployment_api,
-        "check_customer_edit_permission",
-        lambda customer_id, team_id, current_user, db: _customer(),
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
     )
     monkeypatch.setattr(
         deployment_api,
@@ -621,8 +621,8 @@ def test_create_license_application_converts_public_customer_id_to_internal_sche
 
     monkeypatch.setattr(
         license_application_api,
-        "check_customer_edit_permission",
-        lambda customer_id, team_id, current_user, db: _customer(),
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
     )
     monkeypatch.setattr(
         license_application_api,
@@ -661,8 +661,8 @@ def test_create_license_application_value_error_returns_bad_request_without_enqu
 
     monkeypatch.setattr(
         license_application_api,
-        "check_customer_edit_permission",
-        lambda customer_id, team_id, current_user, db: _customer(),
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
     )
     monkeypatch.setattr(
         license_application_api,

@@ -8,7 +8,7 @@ const customerId = `cus_${'b'.repeat(32)}`
 const opportunityId = `opp_${'c'.repeat(32)}`
 const date = '2026-11-16T09:00:00'
 const user = { id: 7, name: '李娜', email: 'lina@example.com', mobile: null, avatar_url: null, employee_no: 'E007', region: null, status: 'active', created_at: date, updated_at: date, roles: [] }
-const permissions = ['customer:view:all', 'customer:edit:all', 'opportunity:view:all', 'opportunity:edit:all', 'opportunity:create'].map((code, index) => ({ id: index + 1, code, name: code, resource: code.split(':')[0], action: code.split(':')[1], scope: null, description: null }))
+const permissions = ['customer:view:all', 'customer:profile_edit:all', 'opportunity:view:all', 'opportunity:edit:all', 'opportunity:create'].map((code, index) => ({ id: index + 1, code, name: code, resource: code.split(':')[0], action: code.split(':')[1], scope: null, description: null }))
 const baseOpportunity = {
   id: opportunityId, public_id: opportunityId, deal_journey_id: journeyId,
   opportunity_number: 'OPP-123', opportunity_name: '星河 CRM 升级', customer_id: customerId,

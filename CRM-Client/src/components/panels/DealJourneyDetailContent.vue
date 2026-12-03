@@ -80,6 +80,7 @@ import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseTyp
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 import { downloadResolvedInvoice, resolveInvoiceDownload } from '@/utils/invoiceDownload'
 import { usePermissionStore } from '@/stores/permissions'
+import { hasCustomerRight } from '@/utils/customerRights'
 import { useUserStore } from '@/stores/user'
 
 interface CustomerContext {
@@ -95,7 +96,7 @@ interface Props {
   embedded?: boolean
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
-  canEditCustomerContext?: boolean | null
+  canEditCustomerBilling?: boolean | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -103,7 +104,7 @@ const props = withDefaults(defineProps<Props>(), {
   embedded: false,
   showBreadcrumb: true,
   customerContext: null,
-  canEditCustomerContext: null
+  canEditCustomerBilling: null
 })
 
 const emit = defineEmits<{
@@ -181,12 +182,13 @@ const isOwner = computed(() =>
 const currentCustomerPermissionMember = computed(() =>
   customerPermissionMembers.value.find(member => member.user_id === currentUserId.value)
 )
-const resolvedCanEditCustomerContext = computed(() => {
-  if (props.canEditCustomerContext !== null) return props.canEditCustomerContext
-  if (permissionStore.hasPermission('customer:edit:all')) return true
-  if (currentCustomerPermissionMember.value?.access_level === 'EDIT') return true
-  return customerPermissionDetail.value?.owner_id === currentUserId.value
-    && permissionStore.hasPermission('customer:edit:own')
+const resolvedCanEditCustomerBilling = computed(() => {
+  if (props.canEditCustomerBilling !== null) return props.canEditCustomerBilling
+  return hasCustomerRight('billing', {
+    hasPermission: permissionStore.hasPermission,
+    isOwner: customerPermissionDetail.value?.owner_id === currentUserId.value,
+    memberLevel: currentCustomerPermissionMember.value?.access_level
+  })
 })
 const canEditOpportunity = computed(() => {
   if (opportunity.value === null) return false
@@ -213,7 +215,7 @@ const canDeletePaymentPlanPermission = computed(() => permissionStore.hasPermiss
 const canRecordPaymentPermission = computed(() => permissionStore.hasPermission('payment:confirm'))
 const canCreateInvoice = computed(() => permissionStore.hasPermission('invoice:create'))
 const canCreateInvoiceTitle = computed(() =>
-  resolvedCanEditCustomerContext.value && permissionStore.hasPermission('invoice:title:create')
+  resolvedCanEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:create')
 )
 
 const isActive = computed(() => opportunity.value?.status === 0)
@@ -284,13 +286,12 @@ const defaultLicenseApplicationType = computed<LicenseApplicationType>(() =>
 )
 const canCreateRelatedContract = computed(() =>
   canCreateContractPermission.value
-    && resolvedCanEditCustomerContext.value
     && opportunity.value?.status === 1
     && isApprovalApproved.value
     && relatedContract.value === null
 )
-const canCreateLicenseApplication = computed(() => resolvedCanEditCustomerContext.value)
-const canDeleteLicenseApplication = computed(() => resolvedCanEditCustomerContext.value)
+const canCreateLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
+const canDeleteLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
 const relatedContractTotalAmount = computed(() => Number(relatedContract.value?.total_amount ?? 0))
 const plannedPaymentAmount = computed(() =>
   paymentPlans.value.reduce((total, plan) => total + Number(plan.planned_amount ?? 0), 0)
@@ -446,7 +447,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
   licenseApplications.value = []
   licenseApplicationsLoadError.value = false
   deployments.value = []
-  if (props.canEditCustomerContext === null) {
+  if (props.canEditCustomerBilling === null) {
     customerPermissionDetail.value = null
     customerPermissionMembers.value = []
   }
@@ -476,7 +477,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
         (error: unknown) => ({ ok: false as const, error })
       ),
       deploymentApi.list(opportunityData.customer_id).catch(() => []),
-      props.canEditCustomerContext === null
+      props.canEditCustomerBilling === null
         ? fetchCustomerPermissionContext(opportunityData.customer_id)
         : Promise.resolve(null)
     ])

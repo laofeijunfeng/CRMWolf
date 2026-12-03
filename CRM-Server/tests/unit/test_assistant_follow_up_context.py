@@ -297,12 +297,12 @@ def db_session(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.assistant.customer_resolution.permission_crud.get_user_permissions",
-        lambda *args, **kwargs: [SimpleNamespace(code="customer:activity:create")],
+        lambda *args, **kwargs: [SimpleNamespace(code="customer:follow_up:own")],
     )
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions",
         lambda *args, **kwargs: [
-            SimpleNamespace(code="customer:activity:create"),
+            SimpleNamespace(code="customer:follow_up:own"),
             SimpleNamespace(code="customer:view:own"),
             SimpleNamespace(code="opportunity:view:own"),
         ],

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from app.core.deps import CustomerRight
     from app.models.assistant import AssistantTask
     from app.models.assistant_crm_effect import AssistantCRMEffect
     from app.models.opportunity import Opportunity
@@ -95,10 +96,16 @@ def _permissions(db: Session, task: AssistantTask) -> set[str]:
     return {permission.code for permission in permission_crud.get_user_permissions(db, task.user_id, task.team_id)}
 
 
-def _customer_edit(db: Session, task: AssistantTask, customer: Customer) -> None:
-    from app.core.deps import check_customer_edit_permission
+def _customer_right(db: Session, task: AssistantTask, customer: Customer, right: CustomerRight) -> None:
+    from app.core.deps import check_customer_right
 
-    check_customer_edit_permission(customer.public_id, task.team_id, _user(db, task), db)
+    check_customer_right(customer.public_id, task.team_id, _user(db, task), db, right)
+
+
+def _customer_view(db: Session, task: AssistantTask, customer: Customer) -> None:
+    from app.core.deps import check_customer_view_permission
+
+    check_customer_view_permission(customer.public_id, task.team_id, _user(db, task), db)
 
 
 def _opportunity(db: Session, task: AssistantTask, public_id: str) -> Opportunity | None:
@@ -390,7 +397,7 @@ def validate_candidate(
             if "opportunity:create" not in codes:
                 reject("permission")
                 return None
-            _customer_edit(db, task, customer)
+            _customer_view(db, task, customer)
             segment_id = candidate.get("segment_id")
             if segment_id is not None and not _matches_create_segment(activity, segment_id, quote.strip()):
                 reject("literal")

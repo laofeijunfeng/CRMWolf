@@ -155,7 +155,7 @@ def scenario_env(monkeypatch):
 
     permissions = {
         "customer:view:all",
-        "customer:edit:all",
+        "customer:billing_edit:all",
         "payment:view:all",
         "payment:submit",
         "payment:withdraw",
@@ -463,7 +463,7 @@ def switch_to_sales_customer_owner(env):
     env.current_user.id = 2
     env.current_user.name = "销售李"
     env.permissions.discard("customer:view:all")
-    env.permissions.discard("customer:edit:all")
+    env.permissions.discard("customer:billing_edit:all")
     env.permissions.add("customer:view:own")
 
 
@@ -488,7 +488,7 @@ def switch_to_customer_view_member(env, user_id=3, name="只读成员"):
     env.current_user.id = user_id
     env.current_user.name = name
     env.permissions.discard("customer:view:all")
-    env.permissions.discard("customer:edit:all")
+    env.permissions.discard("customer:billing_edit:all")
     env.permissions.discard("customer:view:own")
 
 
@@ -554,7 +554,7 @@ def run_approval_detail_forbidden_for_unrelated_user(env):
     env.current_user.id = 99
     env.current_user.name = "无关用户"
     env.permissions.discard("customer:view:all")
-    env.permissions.discard("customer:edit:all")
+    env.permissions.discard("customer:billing_edit:all")
     response = env.client.get(f"/v1/approvals/INVOICE/{invoice.id}/detail")
     assert response.status_code == 403, response.text
 
@@ -644,7 +644,7 @@ def run_unrelated_user_cannot_download_invoice_or_approval_file(env):
     env.current_user.id = 99
     env.current_user.name = "无关用户"
     env.permissions.discard("customer:view:all")
-    env.permissions.discard("customer:edit:all")
+    env.permissions.discard("customer:billing_edit:all")
 
     invoice_file = env.client.get(f"/v1/invoice-applications/{invoice.id}/file")
     assert invoice_file.status_code == 403, invoice_file.text

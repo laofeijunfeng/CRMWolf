@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import case
 
-from app.core.deps import check_customer_edit_permission
+from app.core.deps import check_customer_view_permission
 from app.crud.opportunity import opportunity_crud
 from app.crud.permission import permission_crud
 from app.models.customer import CustomerProduct
@@ -111,9 +111,9 @@ def _authority(db: Session, task: AssistantTask, candidate: dict[str, Any]) -> t
     if not any(p.code == "opportunity:create" for p in permissions):
         raise _error("缺少创建商机权限")
     try:
-        checked = check_customer_edit_permission(str(customer.public_id), task.team_id, actor, db)
+        checked = check_customer_view_permission(str(customer.public_id), task.team_id, actor, db)
     except (HTTPException, PermissionError) as exc:
-        raise _error("当前用户无权编辑客户", "customer_id") from exc
+        raise _error("当前用户无权为该客户新建商机", "customer_id") from exc
     if checked.id != customer.id:
         raise _error("客户绑定已失效", "customer_id")
     return activity, customer, actor

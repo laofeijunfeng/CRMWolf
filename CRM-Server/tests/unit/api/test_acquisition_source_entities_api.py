@@ -106,7 +106,7 @@ def api_env(monkeypatch):
         "lead:view:all",
         "customer:view:all",
         "customer:view:own",
-        "customer:edit:all",
+        "customer:profile_edit:all",
     }
 
     def _permission_stub(_db, user_id, team_id=None):

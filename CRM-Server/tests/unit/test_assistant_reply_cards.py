@@ -88,7 +88,7 @@ def db(monkeypatch):
         "app.crud.permission.permission_crud.get_user_permissions",
         lambda *_args, **_kwargs: [
             SimpleNamespace(code="customer:view:all"),
-            SimpleNamespace(code="customer:activity:create"),
+            SimpleNamespace(code="customer:follow_up:own"),
         ],
     )
     with sessionmaker(bind=engine)() as session:

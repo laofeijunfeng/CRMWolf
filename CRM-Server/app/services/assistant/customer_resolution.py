@@ -1,4 +1,4 @@
-"""Resolve assistant customer names to activity-write-authorized identities."""
+"""Resolve assistant customer names to identities the user may act on."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+CustomerResolutionAccess = Literal["follow_up", "view"]
+
 CustomerResolutionStatus = Literal[
     "RESOLVED", "NOT_FOUND", "AMBIGUOUS", "PERMISSION_DENIED", "DEPENDENCY_FAILURE"
 ]
@@ -33,13 +35,22 @@ class CustomerResolution:
 
 
 def resolve_customer_candidates_for_assistant(
-    db: Session, *, team_id: int, user_id: int, customer_name: str
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    customer_name: str,
+    access: CustomerResolutionAccess = "follow_up",
 ) -> CustomerResolution:
-    """Find a customer without exposing or binding identities the user cannot write to.
+    """Find a customer without exposing or binding identities outside the user's access.
+
+    ``follow_up`` admits customers the user may write follow-ups to; ``view`` admits
+    visible customers and leaves the per-right check to the caller.
 
     A confident identity match is not authoritative when other matches exist.
     Disambiguation still requires the user to select an authorized customer.
     """
+    from app.core.deps import user_can_view_customer
     from app.models.customer import Customer
     from app.services.customer_identity_resolution_service import customer_identity_resolution_service
 
@@ -49,7 +60,7 @@ def resolve_customer_candidates_for_assistant(
 
     try:
         permission_codes = {permission.code for permission in permission_crud.get_user_permissions(
-            db, user_id, team_id)}
+            db, user_id, team_id)} if access == "follow_up" else set()
         exact = db.query(Customer).filter(Customer.team_id == team_id, Customer.account_name == name).limit(2).all()
         if exact:
             identities = [customer.public_id for customer in exact]
@@ -71,19 +82,29 @@ def resolve_customer_candidates_for_assistant(
             if public_id in seen:
                 continue
             seen.add(public_id)
-            try:
-                customer = customer_activity_access_policy.resolve_customer(
-                    db,
-                    customer_identifier=public_id,
-                    team_id=team_id,
-                    user_id=user_id,
-                    permission_codes=permission_codes,
-                )
-            except CustomerActivityCustomerNotFoundError:
-                continue
-            except CustomerActivityAccessDeniedError:
-                denied = True
-                continue
+            if access == "view":
+                found = db.query(Customer).filter(
+                    Customer.team_id == team_id, Customer.public_id == public_id).one_or_none()
+                if found is None:
+                    continue
+                if not user_can_view_customer(db, team_id, found.id, user_id):
+                    denied = True
+                    continue
+                customer = found
+            else:
+                try:
+                    customer = customer_activity_access_policy.resolve_customer(
+                        db,
+                        customer_identifier=public_id,
+                        team_id=team_id,
+                        user_id=user_id,
+                        permission_codes=permission_codes,
+                    )
+                except CustomerActivityCustomerNotFoundError:
+                    continue
+                except CustomerActivityAccessDeniedError:
+                    denied = True
+                    continue
             authorized.append(customer)
             candidates.append({"id": customer.public_id, "account_name": customer.account_name})
 

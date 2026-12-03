@@ -30,7 +30,7 @@ def db_session(monkeypatch):
         tables=[Customer.__table__, CustomerProduct.__table__, CustomerMember.__table__, CustomerIdentityTerm.__table__],
     )
     session = sessionmaker(bind=engine)()
-    grants = {1: ["customer:edit:all"]}
+    grants = {1: ["customer:follow_up:all"]}
     monkeypatch.setattr(
         permission_crud,
         "get_user_permissions",
@@ -108,7 +108,7 @@ def test_duplicate_exact_names_are_ambiguous_when_legacy_data_lacks_unique_const
 
 def test_identity_result_cannot_bind_customer_from_another_team(db_session, monkeypatch):
     session, grants = db_session
-    grants[2] = ["customer:edit:all"]
+    grants[2] = ["customer:follow_up:all"]
     other = _customer(session, "睿狐科技", "cus_other_team", team_id=2)
     monkeypatch.setattr(
         customer_identity_resolution_service,
@@ -202,7 +202,7 @@ def test_same_alias_for_two_customers_remains_ambiguous(db_session):
 
 def test_cross_team_customer_is_not_found_and_never_exposed(db_session):
     session, grants = db_session
-    grants[2] = ["customer:edit:all"]
+    grants[2] = ["customer:follow_up:all"]
     other = _customer(session, "广州睿狐科技有限公司", "cus_other_team", team_id=2)
     _alias(session, other, "睿狐科技")
 
@@ -230,7 +230,7 @@ def test_alias_candidates_filter_inaccessible_customers_before_exposure(db_sessi
     denied = _customer(session, "深圳睿狐软件有限公司", "cus_denied")
     _alias(session, allowed, "睿狐")
     _alias(session, denied, "睿狐")
-    grants[1] = ["customer:activity:create"]
+    grants[1] = ["customer:follow_up:own"]
 
     result = _resolve(session, "睿狐")
     assert result.status == "AMBIGUOUS"
@@ -250,7 +250,7 @@ def test_all_alias_matches_inaccessible_returns_permission_denied(db_session):
 def test_withdrawn_owner_permission_prevents_resolving_on_next_attempt(db_session):
     session, grants = db_session
     customer = _customer(session, "睿狐科技", "cus_owner", owner_id="2")
-    grants[1] = ["customer:activity:create"]
+    grants[1] = ["customer:follow_up:own"]
     assert _resolve(session, customer.account_name).status == "RESOLVED"
 
     grants[1] = []

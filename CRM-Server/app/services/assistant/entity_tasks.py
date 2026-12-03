@@ -245,17 +245,27 @@ def _permission_refusal(db: Session, task: AssistantTask, kind: str, customer: C
     from fastapi import HTTPException
 
     from app.core.exceptions import AppException
-    from app.services.assistant.crm_proposal_commands import _customer_edit, _permissions
+    from app.services.assistant.crm_proposal_commands import _customer_right, _customer_view, _permissions
 
     try:
         if kind == _CUSTOMER_KIND:
             return None if "customer:create" in _permissions(db, task) else "你没有新建客户的权限"
         if customer is None:
             raise InvalidTaskTransitionError("entity permission check requires a bound customer")
+        name = customer.account_name
         try:
-            _customer_edit(db, task, customer)
+            if kind == "opportunity_create":
+                _customer_view(db, task, customer)
+            elif kind in (_CONTACT_CREATE_KIND, _CONTACT_SUPPLEMENT_KIND):
+                _customer_right(db, task, customer, "contact")
+            else:
+                _customer_right(db, task, customer, "billing")
         except (HTTPException, AppException):
-            return f"你没有修改客户“{customer.account_name}”资料的权限"
+            if kind == "opportunity_create":
+                return f"你没有查看客户“{name}”的权限"
+            if kind in (_CONTACT_CREATE_KIND, _CONTACT_SUPPLEMENT_KIND):
+                return f"你没有管理客户“{name}”联系人的权限"
+            return f"你没有修改客户“{name}”开票或部署信息的权限"
         if kind == "invoice_title_create" and "invoice:title:create" not in _permissions(db, task):
             return "你没有新建开票抬头的权限"
         if kind == "opportunity_create" and "opportunity:create" not in _permissions(db, task):
@@ -429,7 +439,7 @@ def _resolve_customer(
     if not name:
         return _ask_customer(db, task, entity, "存到哪个客户？")
     resolution = resolve_customer_candidates_for_assistant(
-        db, team_id=task.team_id, user_id=task.user_id, customer_name=name,
+        db, team_id=task.team_id, user_id=task.user_id, customer_name=name, access="view",
     )
     if resolution.status == "RESOLVED" and resolution.customer is not None:
         return _bind_and_issue(db, task, module, user, entity, resolution.customer)

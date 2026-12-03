@@ -124,7 +124,7 @@ def crm_session(monkeypatch):
         return nominations
 
     monkeypatch.setattr(OpportunityNominator, "nominate", nominate)
-    permissions = {"opportunity:create", "customer:edit:own"}
+    permissions = {"opportunity:create", "customer:view:own"}
     from app.crud.permission import permission_crud
 
     monkeypatch.setattr(
@@ -355,7 +355,7 @@ async def test_distinct_target_does_not_bypass_existing_validation(crm_session, 
     if invalidated == "create-permission":
         permissions.remove("opportunity:create")
     elif invalidated == "customer-permission":
-        permissions.remove("customer:edit:own")
+        permissions.remove("customer:view:own")
     elif invalidated == "membership":
         db.delete(db.query(UserTeam).one())
     elif invalidated == "inactive-user":

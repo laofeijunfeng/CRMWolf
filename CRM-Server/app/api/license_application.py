@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.constants.business_types import BusinessType
 from app.core.database import get_db
 from app.core.deps import (
-    check_customer_edit_permission,
+    check_customer_right,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
@@ -114,7 +114,7 @@ def create_application(
     db: Session = Depends(get_db)
 ):
     """创建 License 申请\uff08草稿状态\uff09"""
-    customer = check_customer_edit_permission(application.customer_id, team_id, current_user, db)
+    customer = check_customer_right(application.customer_id, team_id, current_user, db, "billing")
     internal_application = LicenseApplicationInternalCreate(
         customer_id=customer.id,
         deployment_info_id=application.deployment_info_id,
@@ -187,7 +187,7 @@ def update_application(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="仅草稿状态的申请可以编辑"
         )
-    check_customer_edit_permission(existing.customer_id, team_id, current_user, db)
+    check_customer_right(existing.customer_id, team_id, current_user, db, "billing")
     updated = update_license_application(db, team_id, application_id, application)
     if not updated:
         raise HTTPException(
@@ -216,7 +216,7 @@ def delete_application(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="只有草稿且未处于审批中/审批通过的申请可以删除"
         )
-    check_customer_edit_permission(existing.customer_id, team_id, current_user, db)
+    check_customer_right(existing.customer_id, team_id, current_user, db, "billing")
     delete_license_application(db, team_id, application_id)
 
 
@@ -248,7 +248,7 @@ def submit_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="License申请不存在"
         )
-    check_customer_edit_permission(existing.customer_id, team_id, current_user, db)
+    check_customer_right(existing.customer_id, team_id, current_user, db, "billing")
 
     try:
         application = license_application_crud.submit(

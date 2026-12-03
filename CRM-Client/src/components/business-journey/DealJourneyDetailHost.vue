@@ -32,7 +32,7 @@ interface Props {
   journeyName?: string
   journey?: DealJourney | null
   embedded?: boolean
-  canEditCustomerContext?: boolean | null
+  canEditCustomerBilling?: boolean | null
   contextPrefix?: readonly DetailContextNode[]
 }
 
@@ -86,7 +86,7 @@ const props = withDefaults(defineProps<Props>(), {
   journeyName: '',
   journey: null,
   embedded: false,
-  canEditCustomerContext: null,
+  canEditCustomerBilling: null,
   contextPrefix: () => [],
 })
 
@@ -517,7 +517,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :embedded="embedded ?? false"
         :show-breadcrumb="false"
         :customer-context="{ customerId, customerName }"
-        :can-edit-customer-context="canEditCustomerContext ?? null"
+        :can-edit-customer-billing="canEditCustomerBilling ?? null"
         @back="emit('close')"
         @close="emit('close')"
         @refresh="emit('refresh')"

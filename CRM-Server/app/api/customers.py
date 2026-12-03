@@ -15,11 +15,11 @@ from app.constants.operation_log_events import EventTypes
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
     check_customer_delete_permission,
-    check_customer_edit_permission,
-    check_customer_member_manage_permission,
+    check_customer_right,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
+    has_customer_right,
     require_permission,
 )
 from app.core.exceptions import ConflictException, DuplicateRecordError
@@ -147,7 +147,6 @@ _user_dependency = Depends(get_current_active_user)
 _db_dependency = Depends(get_db)
 _customer_delete_dependency = Depends(check_customer_delete_permission)
 _customer_assign_dependency = Depends(require_permission("customer:assign"))
-_customer_edit_all_dependency = Depends(require_permission("customer:edit:all"))
 _transfer_scope_query = Query(CustomerTransferScope.CUSTOMER_ONLY)
 _created_time_start_query = Query(None, description="创建时间起始")
 _created_time_end_query = Query(None, description="创建时间结束")
@@ -331,11 +330,6 @@ def _get_customer_or_404(db: Session, customer_public_id: str, team_id: int) -> 
 
 def _get_viewable_customer(db: Session, customer_public_id: str, team_id: int, current_user: User) -> Customer:
     return cast("Customer", check_customer_view_permission(customer_public_id, team_id, current_user, db))
-
-
-def _get_editable_customer(db: Session, customer_id: str | int, team_id: int, current_user: User) -> Customer:
-    # The permission helper also accepts legacy internal IDs when called directly.
-    return cast("Customer", check_customer_edit_permission(cast("str", customer_id), team_id, current_user, db))
 
 
 def _get_user_basic_info(db: Session, user_id: str | None) -> dict[str, str | None] | None:
@@ -2037,21 +2031,6 @@ def resolve_customer_identity(
     }
 
 
-def _can_manage_customer_members(db: Session, customer: Customer, team_id: int, current_user: User) -> bool:
-    from app.crud.permission import permission_crud
-    from app.crud.role import role_crud
-
-    if customer.owner_id == str(current_user.id):
-        return True
-
-    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
-    if "customer:assign" in permission_codes or "customer:edit:all" in permission_codes:
-        return True
-
-    role_codes = {r.code for r in role_crud.get_user_roles(db, current_user.id, team_id)}
-    return "TEAM_ADMIN" in role_codes
-
-
 def _build_customer_member_response(
     db: Session, member: CustomerMember, customer_public_id: str, can_manage: bool,
 ) -> CustomerMemberResponse:
@@ -2092,7 +2071,10 @@ def get_customer_members(
     db: Session = _db_dependency
 ) -> list[CustomerMemberResponse]:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    can_manage = _can_manage_customer_members(db, customer, team_id, current_user)
+    from app.crud.permission import permission_crud
+
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    can_manage = has_customer_right(db, customer, team_id, current_user.id, "member", permission_codes)
     members = customer_member_crud.get_by_customer(db, team_id, customer.id)
     return [_build_customer_member_response(db, member, customer.public_id, can_manage) for member in members]
 
@@ -2107,7 +2089,7 @@ def get_customer_member_candidates(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> list[dict[str, object]]:
-    customer = check_customer_member_manage_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "member")
     return customer_member_crud.get_candidates(db, team_id, customer.id)
 
 
@@ -2122,7 +2104,7 @@ def add_customer_member(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> CustomerMemberResponse:
-    customer = check_customer_member_manage_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "member")
     if customer.owner_id == str(member_in.user_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2153,7 +2135,7 @@ def update_customer_member(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> CustomerMemberResponse:
-    customer = check_customer_member_manage_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "member")
     member = customer_member_crud.get_by_id(db, member_id, team_id)
     if not member or member.customer_id != customer.id:
         raise HTTPException(
@@ -2172,7 +2154,7 @@ def remove_customer_member(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> MessageResponse:
-    customer = check_customer_member_manage_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "member")
     member = customer_member_crud.get_by_id(db, member_id, team_id)
     if not member or member.customer_id != customer.id:
         raise HTTPException(
@@ -2191,7 +2173,7 @@ async def update_customer_lifecycle_status(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> CustomerResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
     try:
         decision = customer_status_transition_service.plan(
             current_status=customer.status,
@@ -2250,7 +2232,7 @@ async def update_customer_license_snapshot(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> CustomerResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
     try:
         updated_customer, before, after = customer_crud.update_license_snapshot(
             db,
@@ -2394,7 +2376,7 @@ def update_customer(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> CustomerResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
 
     if customer_update.account_name:
         _ensure_customer_name_available(db, customer_update.account_name, team_id, exclude_customer_id=customer.id)
@@ -2448,7 +2430,7 @@ async def update_customer_status(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> CustomerResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
 
     new_status = status_update.status
     previous_status = customer.status
@@ -2486,7 +2468,7 @@ async def mark_customer_as_lost(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> CustomerResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
 
     if customer.status == 2:
         raise HTTPException(
@@ -2538,7 +2520,6 @@ def delete_customer(
 
 @router.post(
     "/{customer_id}/contacts", response_model=ContactResponse,
-    dependencies=[Depends(require_permission("customer:contact:create"))],
     status_code=status.HTTP_201_CREATED, summary="添加联系人",
     description="为指定客户添加新联系人",
 )
@@ -2549,7 +2530,7 @@ async def create_contact(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> ContactResponse:
-    customer = _get_editable_customer(db, customer_id, team_id, current_user)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "contact")
 
     created_contact = contact_crud.create(db, contact, customer.id, team_id)
     return _contact_response(created_contact, customer.public_id)
@@ -2575,7 +2556,6 @@ def get_contacts(
 
 @router.put(
     "/contacts/{contact_id}", response_model=ContactResponse,
-    dependencies=[Depends(require_permission("customer:contact:edit"))],
     summary="编辑联系人", description="更新联系人信息",
 )
 async def update_contact(
@@ -2591,7 +2571,7 @@ async def update_contact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="联系人不存在"
         )
-    customer = _get_editable_customer(db, contact.customer_id, team_id, current_user)
+    customer = check_customer_right(contact.customer_id, team_id, current_user, db, "contact")
 
     updated_contact = contact_crud.update(db, contact, contact_update)
     return _contact_response(updated_contact, customer.public_id)
@@ -2599,7 +2579,6 @@ async def update_contact(
 
 @router.patch(
     "/contacts/{contact_id}/set-primary", response_model=ContactResponse,
-    dependencies=[Depends(require_permission("customer:contact:edit"))],
     summary="设置主联系人", description="设置某联系人为主联系人",
 )
 async def set_primary_contact(
@@ -2614,7 +2593,7 @@ async def set_primary_contact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="联系人不存在"
         )
-    customer = _get_editable_customer(db, contact.customer_id, team_id, current_user)
+    customer = check_customer_right(contact.customer_id, team_id, current_user, db, "contact")
 
     updated_contact = contact_crud.set_primary(db, contact, team_id)
     return _contact_response(updated_contact, customer.public_id)
@@ -2623,7 +2602,6 @@ async def set_primary_contact(
 @router.delete(
     "/contacts/{contact_id}",
     response_model=MessageResponse,
-    dependencies=[Depends(require_permission("customer:contact:delete"))],
     summary="删除联系人",
     description="删除联系人",
 )
@@ -2639,7 +2617,7 @@ async def delete_contact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="联系人不存在"
         )
-    _get_editable_customer(db, contact.customer_id, team_id, current_user)
+    check_customer_right(contact.customer_id, team_id, current_user, db, "contact")
 
     try:
         contact_crud.delete(db, contact)

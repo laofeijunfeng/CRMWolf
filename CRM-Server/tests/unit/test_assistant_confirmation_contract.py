@@ -82,7 +82,7 @@ def db(tmp_path, monkeypatch):
         "app.services.customer_vector_document_service.customer_vector_document_service.upsert_customer_activity",
         lambda db, activity, commit=True: None,
     )
-    permissions = [SimpleNamespace(code="customer:activity:create")]
+    permissions = [SimpleNamespace(code="customer:follow_up:own")]
     monkeypatch.setattr(
         "app.services.assistant.customer_resolution.permission_crud.get_user_permissions", lambda *args: permissions
     )
@@ -1251,7 +1251,7 @@ async def test_follow_up_accepted_date_survives_cross_night_supplement_and_real_
         return []
 
     monkeypatch.setattr(OpportunityNominator, "nominate", no_opportunity_signals)
-    permissions.append(SimpleNamespace(code="customer:edit:own"))
+    permissions.append(SimpleNamespace(code="customer:view:own"))
     session.add_all(
         [
             User(id=2, name="虚构销售", email="assistant-chain@example.invalid"),

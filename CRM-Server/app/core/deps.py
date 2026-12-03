@@ -1,4 +1,6 @@
 
+from typing import TYPE_CHECKING, Literal
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -11,6 +13,10 @@ from app.crud.team import user_team_crud
 from app.crud.user import user_crud
 from app.models.team import UserTeam
 from app.utils.public_id import is_follow_up_task_public_id, is_opportunity_public_id
+
+if TYPE_CHECKING:
+    from app.models.customer import Customer
+    from app.models.user import User
 
 security = HTTPBearer()
 
@@ -75,13 +81,6 @@ def get_viewable_customer_ids(db: Session, team_id: int, user_id: int) -> set[in
         if ACCESS_LEVEL_RANK.get(access_level, 0) >= view_rank:
             customer_ids.add(customer_id)
     return customer_ids
-
-
-def _user_has_team_role(db: Session, team_id: int, user_id: int, role_code: str) -> bool:
-    from app.crud.role import role_crud
-
-    user_roles = role_crud.get_user_roles(db, user_id, team_id)
-    return role_code in {r.code for r in user_roles}
 
 
 def _get_customer_by_identifier(db: Session, customer_identifier, team_id: int):
@@ -513,53 +512,64 @@ def check_customer_delete_permission(
     )
 
 
-def check_customer_edit_permission(
-    customer_id: str,
-    team_id: int = Depends(get_current_user_team),
-    current_user = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """
-    检查客户编辑权限\uff08基于权限码\uff09
+CustomerRight = Literal["profile", "contact", "billing", "member"]
 
-    权限规则\uff1a
-    - customer:edit:all → 可编辑任何客户
-    - customer:edit:own → 可编辑自己负责的客户
-    - 客户团队成员 EDIT → 可编辑被授权的客户
-    """
+# 客户各项维护权限 -> (自己的客户, 所有客户); 写跟进走 customer_activity_access_policy
+CUSTOMER_RIGHT_PERMISSIONS: dict[str, tuple[str, str]] = {
+    "profile": ("customer:profile_edit:own", "customer:profile_edit:all"),
+    "contact": ("customer:contact_manage:own", "customer:contact_manage:all"),
+    "billing": ("customer:billing_edit:own", "customer:billing_edit:all"),
+    "member": ("customer:member_manage:own", "customer:member_manage:all"),
+}
+# 客户成员 EDIT 可维护资料/联系人/开票部署, 但不能管理成员
+_CUSTOMER_RIGHT_MEMBER_LEVEL: dict[str, str | None] = {
+    "profile": "EDIT",
+    "contact": "EDIT",
+    "billing": "EDIT",
+    "member": None,
+}
+_CUSTOMER_RIGHT_DENIED: dict[str, str] = {
+    "profile": "你没有修改该客户资料的权限",
+    "contact": "你没有管理该客户联系人的权限",
+    "billing": "你没有修改该客户开票或部署信息的权限",
+    "member": "你没有管理该客户成员的权限",
+}
 
-    customer = _get_customer_by_identifier(db, customer_id, team_id)
+
+def has_customer_right(
+    db: Session,
+    customer: "Customer",
+    team_id: int,
+    user_id: int,
+    right: CustomerRight,
+    permission_codes: set[str] | frozenset[str],
+) -> bool:
+    """所有客户权限 / 客户成员级别 / 负责人 + 自己客户权限, 任一满足即可"""
+    own_code, all_code = CUSTOMER_RIGHT_PERMISSIONS[right]
+    if all_code in permission_codes:
+        return True
+    member_level = _CUSTOMER_RIGHT_MEMBER_LEVEL[right]
+    if member_level and _customer_member_has_access(db, team_id, customer.id, user_id, member_level):
+        return True
+    return customer.owner_id == str(user_id) and own_code in permission_codes
+
+
+def check_customer_right(
+    customer_id: object, team_id: int, current_user: "User", db: Session, right: CustomerRight,
+) -> "Customer":
+    customer: Customer | None = _get_customer_by_identifier(db, customer_id, team_id)
     if not customer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="客户不存在"
         )
-
-    # 获取用户权限
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    # 检查是否有全部编辑权限
-    if "customer:edit:all" in permission_codes:
-        return customer
-
-    if _customer_member_has_access(db, team_id, customer.id, current_user.id, "EDIT"):
-        return customer
-
-    # 检查是否有编辑自己客户的权限
-    if "customer:edit:own" in permission_codes:
-        if customer.owner_id == str(current_user.id):
-            return customer
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if not has_customer_right(db, customer, team_id, current_user.id, right, permission_codes):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="只能编辑自己负责或被授予编辑权限的客户"
+            detail=_CUSTOMER_RIGHT_DENIED[right]
         )
-
-    # 无任何编辑权限
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="缺少权限: customer:edit:own 或 customer:edit:all"
-    )
+    return customer
 
 
 def check_opportunity_delete_permission(
@@ -868,7 +878,7 @@ def check_customer_activity_permission(
     except CustomerActivityAccessDeniedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="缺少客户活动权限",
+            detail="你没有跟进该客户的权限",
         ) from exc
 
 
@@ -970,36 +980,6 @@ def check_follow_up_task_owner_permission(
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="只能操作自己的跟进任务",
-    )
-
-
-def check_customer_member_manage_permission(
-    customer_id: str,
-    team_id: int = Depends(get_current_user_team),
-    current_user = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-
-    customer = _get_customer_by_identifier(db, customer_id, team_id)
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="客户不存在"
-        )
-
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    if customer.owner_id == str(current_user.id):
-        return customer
-    if "customer:assign" in permission_codes or "customer:edit:all" in permission_codes:
-        return customer
-    if _user_has_team_role(db, team_id, current_user.id, "TEAM_ADMIN"):
-        return customer
-
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="缺少客户团队成员管理权限"
     )
 
 

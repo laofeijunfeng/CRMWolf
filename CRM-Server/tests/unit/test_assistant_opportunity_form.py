@@ -81,7 +81,7 @@ def form_context():
                 UserTeam(user_id=2, team_id=1), UserTeam(user_id=3, team_id=1), UserTeam(user_id=4, team_id=2),
                 Role(id=1, name="销售", code="sales"), UserRole(user_id=2, team_id=1, role_id=1),
                 Permission(id=1, name="创建商机", code="opportunity:create", resource="opportunity", action="create"),
-                Permission(id=2, name="负责的客户", code="customer:edit:own", resource="customer", action="edit"),
+                Permission(id=2, name="负责的客户", code="customer:view:own", resource="customer", action="view"),
                 RolePermission(role_id=1, permission_id=1), RolePermission(role_id=1, permission_id=2),
                 Customer(id=7, public_id="cus_7", team_id=1, account_name="北方科技", city="北京", owner_id="2",
                          creator_id="2", default_procurement_method_id=11),

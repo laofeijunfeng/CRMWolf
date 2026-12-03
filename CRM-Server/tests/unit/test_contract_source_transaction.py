@@ -99,7 +99,7 @@ async def test_contract_file_second_transaction_preserves_source_and_team(
             ),
         )
         monkeypatch.setattr(
-            contracts_api, "check_customer_edit_permission",
+            contracts_api, "check_customer_view_permission",
             lambda customer_id, team_id, current_user, db: SimpleNamespace(id=101),
         )
         monkeypatch.setattr(

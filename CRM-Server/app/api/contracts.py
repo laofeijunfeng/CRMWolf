@@ -3,7 +3,7 @@ import os
 from collections.abc import Callable, Iterator
 from datetime import date
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -17,7 +17,6 @@ from app.core.deps import (
     check_contract_delete_permission,
     check_contract_edit_permission,
     check_contract_view_permission,
-    check_customer_edit_permission,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
@@ -458,7 +457,7 @@ async def create_contract(
             detail="请上传合同邮件附件"
         )
 
-    customer = check_customer_edit_permission(contract.customer_id, team_id, current_user, db)
+    customer = check_customer_view_permission(contract.customer_id, team_id, current_user, db)
 
     opportunity = _get_opportunity_by_public_id_or_404(db, contract.opportunity_id, team_id)
 
@@ -617,6 +616,7 @@ async def create_contract_from_opportunity(
     from app.models.opportunity import OpportunityStatus
 
     opportunity = _get_opportunity_by_public_id_or_404(db, opportunity_id, team_id)
+    check_customer_view_permission(cast("str", opportunity.customer_id), team_id, current_user, db)
 
     if opportunity.status != OpportunityStatus.WON.value:
         raise HTTPException(

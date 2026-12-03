@@ -52,6 +52,7 @@ import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
+import { hasCustomerRight, type CustomerRight } from '@/utils/customerRights'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { DetailContextNode } from '@/types/detailContext'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
@@ -359,43 +360,36 @@ const formatDate = (dateStr: string | null | undefined): string => {
   return `${year}-${month}-${day}`
 }
 
-const canManageCustomerMembers = computed(() => {
-  if (isSourceMode.value || !customer.value) return false
-  if (customer.value.owner_id === String(userStore.userInfo?.id)) return true
-  if (userStore.userInfo?.roles?.some(role => role.code === 'TEAM_ADMIN') === true) return true
-  return permissionStore.hasAnyPermission(['customer:assign', 'customer:edit:all'])
-})
-
 const currentCustomerMember = computed(() => {
   const currentUserId = String(userStore.userInfo?.id ?? '')
   if (currentUserId === '') return undefined
   return customerMembers.value.find(member => member.user_id === currentUserId)
 })
 
-const canEditCurrentCustomer = computed(() => {
+const canUseCustomerRight = (right: CustomerRight): boolean => {
   if (isSourceMode.value || !customer.value) return false
-  if (permissionStore.hasPermission('customer:edit:all')) return true
-  if (currentCustomerMember.value?.access_level === 'EDIT') return true
-  return customer.value.owner_id === String(userStore.userInfo?.id) && permissionStore.hasPermission('customer:edit:own')
-})
+  return hasCustomerRight(right, {
+    hasPermission: permissionStore.hasPermission,
+    isOwner: customer.value.owner_id === String(userStore.userInfo?.id),
+    memberLevel: currentCustomerMember.value?.access_level
+  })
+}
 
-const canCreateActivity = computed(() => {
-  if (isSourceMode.value || !customer.value) return false
-  if (permissionStore.hasPermission('customer:edit:all')) return true
-  if (['FOLLOW_UP', 'EDIT'].includes(currentCustomerMember.value?.access_level ?? '')) return true
-  return customer.value.owner_id === String(userStore.userInfo?.id)
-    && permissionStore.hasAnyPermission(['customer:activity:create', 'customer:follow_up:create', 'customer:edit:own'])
-})
+const canManageCustomerMembers = computed(() => canUseCustomerRight('member'))
+const canEditCurrentCustomer = computed(() => canUseCustomerRight('profile'))
+const canManageContacts = computed(() => canUseCustomerRight('contact'))
+const canEditCustomerBilling = computed(() => canUseCustomerRight('billing'))
+const canCreateActivity = computed(() => canUseCustomerRight('followUp'))
 
-const canCreateContact = computed(() => canEditCurrentCustomer.value)
-const canEditContact = computed(() => canEditCurrentCustomer.value)
-const canDeleteContact = computed(() => canEditCurrentCustomer.value)
-const canSetPrimaryContact = computed(() => canEditCurrentCustomer.value)
+const canCreateContact = computed(() => canManageContacts.value)
+const canEditContact = computed(() => canManageContacts.value)
+const canDeleteContact = computed(() => canManageContacts.value)
+const canSetPrimaryContact = computed(() => canManageContacts.value)
 const canCreateInvoiceTitle = computed(() =>
-  canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:create')
+  canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:create')
 )
 const canEditInvoiceTitle = computed(() =>
-  canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:edit')
+  canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:edit')
 )
 const hasMobileFooterAction = computed(() => {
   if (activePanel.value === 'customer-info') {
@@ -410,16 +404,17 @@ const hasMobileFooterAction = computed(() => {
   return false
 })
 const canDeleteInvoiceTitle = computed(() =>
-  canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:delete')
+  canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:delete')
 )
 const canSetDefaultInvoiceTitle = computed(() =>
-  canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:set_default')
+  canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:set_default')
 )
-const canCreateDeployment = computed(() => canEditCurrentCustomer.value)
-const canDeleteDeployment = computed(() => canEditCurrentCustomer.value)
-const canCreateOpportunityForCustomer = computed(() => (
-  permissionStore.hasPermission('opportunity:create') && canEditCurrentCustomer.value
-))
+const canCreateDeployment = computed(() => canEditCustomerBilling.value)
+const canDeleteDeployment = computed(() => canEditCustomerBilling.value)
+const canCreateOpportunityForCustomer = computed(() => {
+  if (isSourceMode.value || !customer.value) return false
+  return permissionStore.hasPermission('opportunity:create')
+})
 
 // ==================== Data Loading ====================
 const setPanelError = (panel: CustomerDetailPanelKey, error: FeedbackError | null): void => {
@@ -1056,7 +1051,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
           :journey="selectedJourney"
           :context-prefix="customerId === null ? [] : [createCustomerContextNode(customerId)]"
           embedded
-          :can-edit-customer-context="canEditCurrentCustomer"
+          :can-edit-customer-billing="canEditCustomerBilling"
           @close="handleContextClose"
           @refresh="handleJourneyDetailRefresh"
           @view-customer="handleJourneyHostViewCustomer"

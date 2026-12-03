@@ -67,6 +67,7 @@ import customerApi, {
 import type { CustomerChartBucket, CustomerChartBucketCustomers, CustomerChartCard, CustomerChartResponse } from '@/schemas/customer'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
+import { hasCustomerRight } from '@/utils/customerRights'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
@@ -510,8 +511,7 @@ const { exportFields: exportCustomerFields } = useDataTableExport({
   ),
 })
 
-const canEditAllCustomer = computed(() => permissionStore.hasPermission('customer:edit:all'))
-const canEditOwnCustomer = computed(() => permissionStore.hasPermission('customer:edit:own'))
+const canViewAllCustomer = computed(() => permissionStore.hasPermission('customer:view:all'))
 const canDeleteAllCustomer = computed(() => permissionStore.hasPermission('customer:delete:all'))
 const canDeleteOwnCustomer = computed(() => permissionStore.hasPermission('customer:delete:own'))
 const canReturnCustomer = computed(() => permissionStore.hasPermission('customer:return'))
@@ -523,23 +523,13 @@ const canCreateInvoiceTitle = computed(() => permissionStore.hasPermission('invo
 const canAccessPublic = computed(() => permissionStore.hasAnyPermission(['customer:view:own', 'customer:view:all']))
 
 // 行级权限检查函数
-const canEditRow = (row: CustomerResponse): boolean => {
-  if (canEditAllCustomer.value) return true
-  if (canEditOwnCustomer.value && row['owner_id'] === String(userStore.userInfo?.id)) return true
-  return false
-}
+const isRowOwner = (row: CustomerResponse): boolean => row.owner_id === String(userStore.userInfo?.id)
 
-const canCreateOpportunityForRow = (row: CustomerResponse): boolean => (
-  canCreateOpportunity.value && canEditRow(row)
-)
-
-const canCreateContractForRow = (row: CustomerResponse): boolean => (
-  canCreateContract.value && canEditRow(row)
-)
-
-const canCreateInvoiceForRow = (row: CustomerResponse): boolean => (
-  canCreateInvoice.value && canEditRow(row)
-)
+// 列表无当前用户的成员级别, 成员授权在详情页生效。
+const canEditRow = (row: CustomerResponse): boolean => hasCustomerRight('profile', {
+  hasPermission: permissionStore.hasPermission,
+  isOwner: isRowOwner(row)
+})
 
 const canDeleteRow = (row: CustomerResponse): boolean => {
   if (canDeleteAllCustomer.value) return true
@@ -550,9 +540,7 @@ const canDeleteRow = (row: CustomerResponse): boolean => {
 const canReturnRow = (row: CustomerResponse): boolean => {
   if (!canReturnCustomer.value) return false
   if (row.owner_id === null || row.owner_id.trim() === '') return false
-  if (canEditAllCustomer.value) return true
-  if (canEditOwnCustomer.value && row.owner_id === String(userStore.userInfo?.id)) return true
-  return false
+  return canViewAllCustomer.value || isRowOwner(row)
 }
 
 interface CustomerListEnvelope {
@@ -657,7 +645,7 @@ const getRowActions = (row: CustomerResponse): TableRowActionSet => {
         desktopPrimary: true,
         resultType: 'entity-created',
         handler: asCustomerActionHandler(handleCreateOpportunity),
-        visible: canCreateOpportunityForRow(row),
+        visible: canCreateOpportunity.value,
         icon: Sparkles as Component
       },
       {
@@ -665,7 +653,7 @@ const getRowActions = (row: CustomerResponse): TableRowActionSet => {
         label: '新建合同',
         resultType: 'entity-created',
         handler: asCustomerActionHandler(handleCreateContract),
-        visible: canCreateContractForRow(row),
+        visible: canCreateContract.value,
         icon: FileText as Component
       },
       {
@@ -673,7 +661,7 @@ const getRowActions = (row: CustomerResponse): TableRowActionSet => {
         label: '申请发票',
         resultType: 'entity-created',
         handler: asCustomerActionHandler(handleCreateInvoice),
-        visible: canCreateInvoiceForRow(row),
+        visible: canCreateInvoice.value,
         icon: Receipt as Component
       },
       {
@@ -1133,7 +1121,7 @@ const clearOpportunityCustomer = (): void => {
 }
 
 const handleCreateOpportunity = (record: CustomerResponse, authorized = false): void => {
-  if (!authorized && !canCreateOpportunityForRow(record)) {
+  if (!authorized && !canCreateOpportunity.value) {
     toast.error('你没有在该客户下新建商机的权限')
     return
   }
@@ -1160,7 +1148,7 @@ const clearContractCustomer = (): void => {
 }
 
 const handleCreateContract = (record: CustomerResponse, authorized = false): void => {
-  if (!authorized && !canCreateContractForRow(record)) {
+  if (!authorized && !canCreateContract.value) {
     toast.error('你没有在该客户下新建合同的权限')
     return
   }
@@ -1187,7 +1175,7 @@ const clearInvoiceCustomer = (): void => {
 }
 
 const handleCreateInvoice = (record: CustomerResponse, authorized = false): void => {
-  if (!authorized && !canCreateInvoiceForRow(record)) {
+  if (!authorized && !canCreateInvoice.value) {
     toast.error('你没有在该客户下申请发票的权限')
     return
   }

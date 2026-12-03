@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import (
-    check_customer_edit_permission,
+    check_customer_right,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
@@ -56,7 +56,7 @@ def create_deployment(
     db: Session = Depends(get_db)
 ):
     """创建部署信息"""
-    customer = check_customer_edit_permission(deployment.customer_id, team_id, current_user, db)
+    customer = check_customer_right(deployment.customer_id, team_id, current_user, db, "billing")
     deployment_data = DeploymentInfoInternalCreate(
         customer_id=customer.id,
         deployment_name=deployment.deployment_name,
@@ -117,7 +117,7 @@ def update_deployment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="部署信息不存在"
         )
-    check_customer_edit_permission(existing.customer_id, team_id, current_user, db)
+    check_customer_right(existing.customer_id, team_id, current_user, db, "billing")
     updated = update_deployment_info(db, team_id, deployment_id, deployment)
     if not updated:
         raise HTTPException(
@@ -141,7 +141,7 @@ def delete_deployment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="部署信息不存在"
         )
-    check_customer_edit_permission(deployment.customer_id, team_id, current_user, db)
+    check_customer_right(deployment.customer_id, team_id, current_user, db, "billing")
     if not delete_deployment_info(db, team_id, deployment_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -158,7 +158,7 @@ def set_default_deployment(
     db: Session = Depends(get_db)
 ):
     """设置默认部署信息"""
-    customer = check_customer_edit_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "billing")
     deployment = set_default_deployment_info(db, team_id, customer.id, deployment_id)
     if not deployment:
         raise HTTPException(

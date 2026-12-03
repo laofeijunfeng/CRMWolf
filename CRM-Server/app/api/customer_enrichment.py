@@ -37,7 +37,7 @@ from app.services.customer_enrichment_reconciliation_service import (
 from app.utils.time import business_now
 
 router = APIRouter(prefix="/v1/customers/enrichment", tags=["customer-enrichment"])
-_admin = Depends(require_permission("customer:edit:all"))
+_admin = Depends(require_permission("customer:profile_edit:all"))
 
 
 def list_enrichment_jobs_for_team(

@@ -196,7 +196,7 @@ vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
       journeyName: String,
       journey: Object as PropType<DealJourney | null>,
       embedded: Boolean,
-      canEditCustomerContext: { type: Boolean, default: null },
+      canEditCustomerBilling: { type: Boolean, default: null },
       contextPrefix: { type: Array, default: () => [] },
     },
     emits: ['close', 'refresh', 'view-customer'],
@@ -314,8 +314,9 @@ describe('CustomerDetailSheet journey drilldown', () => {
     userStore.userInfo = { id: 9, name: '测试用户', email: 'test@example.com' } as typeof userStore.userInfo
     permissionStore.loadState = 'ready'
     permissionStore.permissions = [
-      { code: 'customer:edit:own' },
-      { code: 'customer:activity:create' },
+      { code: 'customer:profile_edit:own' },
+      { code: 'customer:billing_edit:own' },
+      { code: 'customer:follow_up:own' },
       { code: 'opportunity:create' },
     ] as typeof permissionStore.permissions
     vi.clearAllMocks()

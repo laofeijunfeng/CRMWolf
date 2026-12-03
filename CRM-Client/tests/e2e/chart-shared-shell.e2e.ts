@@ -215,7 +215,7 @@ async function installApi(page: Page, state: FixtureState): Promise<void> {
     if (pathname === '/api/v1/auth/me/roles') return fulfill(route, [])
     if (pathname === '/api/v1/auth/me/permissions') {
       return fulfill(route, { permissions: [
-        permission('contract:view:all', 1), permission('customer:view:all', 2), permission('opportunity:view:all', 3), permission('payment:view', 4), permission('payment:record:view', 5), permission('payment:record:edit', 6), permission('payment:record:delete', 7), permission('contract:edit:all', 8), permission('customer:edit:all', 9), permission('opportunity:edit:all', 10),
+        permission('contract:view:all', 1), permission('customer:view:all', 2), permission('opportunity:view:all', 3), permission('payment:view', 4), permission('payment:record:view', 5), permission('payment:record:edit', 6), permission('payment:record:delete', 7), permission('contract:edit:all', 8), permission('customer:profile_edit:all', 9), permission('opportunity:edit:all', 10),
       ], total: 10, cached: false })
     }
     if (pathname === '/api/v1/teams/user-teams') return fulfill(route, { teams: [team], current_team_id: 1 })

@@ -107,7 +107,7 @@ def env(monkeypatch):
         "app.services.customer_vector_document_service.customer_vector_document_service.upsert_customer_activity",
         lambda db, activity, commit=True: None,
     )
-    permissions = [SimpleNamespace(code="customer:activity:create")]
+    permissions = [SimpleNamespace(code="customer:follow_up:own")]
     monkeypatch.setattr(
         "app.services.assistant.customer_resolution.permission_crud.get_user_permissions",
         lambda *args: permissions,

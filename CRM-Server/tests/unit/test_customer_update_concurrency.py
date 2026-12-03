@@ -80,7 +80,7 @@ def test_update_customer_logs_only_changed_fields(monkeypatch) -> None:
     )
     user = SimpleNamespace(id=7, name="操作人")
     logged = []
-    monkeypatch.setattr(customers_api, "_get_editable_customer", lambda *args: customer)
+    monkeypatch.setattr(customers_api, "check_customer_right", lambda *args: customer)
     monkeypatch.setattr(customers_api, "_ensure_customer_name_available", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         customers_api.customer_crud,
@@ -129,7 +129,7 @@ def test_update_customer_logs_source_public_id_changes(monkeypatch) -> None:
     )
     user = SimpleNamespace(id=7, name="操作人")
     logged = []
-    monkeypatch.setattr(customers_api, "_get_editable_customer", lambda *args: customer)
+    monkeypatch.setattr(customers_api, "check_customer_right", lambda *args: customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
         "update_with_audit",
@@ -181,7 +181,7 @@ def test_update_customer_logs_both_submitted_source_fields(monkeypatch) -> None:
     )
     user = SimpleNamespace(id=7, name="操作人")
     logged = []
-    monkeypatch.setattr(customers_api, "_get_editable_customer", lambda *args: customer)
+    monkeypatch.setattr(customers_api, "check_customer_right", lambda *args: customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
         "update_with_audit",
@@ -329,7 +329,7 @@ def test_update_customer_skips_audit_and_refresh_for_noop(monkeypatch) -> None:
     )
     user = SimpleNamespace(id=7, name="操作人")
     logged = []
-    monkeypatch.setattr(customers_api, "_get_editable_customer", lambda *args: customer)
+    monkeypatch.setattr(customers_api, "check_customer_right", lambda *args: customer)
     monkeypatch.setattr(
         customers_api.customer_crud,
         "update_with_audit",

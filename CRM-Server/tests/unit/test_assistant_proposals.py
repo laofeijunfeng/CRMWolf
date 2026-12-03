@@ -470,7 +470,8 @@ def crm_session(db_session, monkeypatch):
         permission_crud,
         "get_user_permissions",
         lambda db, user_id, team_id: [
-            type("Permission", (), {"code": "customer:edit:own"})(),
+            type("Permission", (), {"code": "customer:view:own"})(),
+            type("Permission", (), {"code": "customer:follow_up:own"})(),
         ],
     )
     return db_session
@@ -820,7 +821,7 @@ async def test_approval_business_rejection_settles_as_no_effect_with_its_reason(
 
     # Only the collaborators this fixture has no tables for are stubbed; the approval
     # transaction itself is the real one.
-    monkeypatch.setattr(opportunities, "check_customer_edit_permission", lambda *args: SimpleNamespace(id=7))
+    monkeypatch.setattr(opportunities, "check_customer_view_permission", lambda *args: SimpleNamespace(id=7))
     monkeypatch.setattr(user_crud, "get_by_id", lambda *args: None)
     monkeypatch.setattr(approval_flow_crud, "match_flow_generic", lambda *args, **kwargs: (SimpleNamespace(id=1), None))
     def no_approver(*args, **kwargs):

@@ -47,7 +47,7 @@ class CustomerActivityAccessPolicy:
         if customer is None:
             raise CustomerActivityCustomerNotFoundError("customer not found")
 
-        if "customer:edit:all" in permission_codes:
+        if "customer:follow_up:all" in permission_codes:
             return customer
         if customer_member_crud.has_access(
             db=db,
@@ -57,14 +57,7 @@ class CustomerActivityAccessPolicy:
             required_level="FOLLOW_UP",
         ):
             return customer
-        if customer.owner_id == str(user_id) and bool(
-            set(permission_codes)
-            & {
-                "customer:activity:create",
-                "customer:follow_up:create",
-                "customer:edit:own",
-            }
-        ):
+        if customer.owner_id == str(user_id) and "customer:follow_up:own" in permission_codes:
             return customer
 
         raise CustomerActivityAccessDeniedError("customer activity access denied")

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import (
-    check_customer_edit_permission,
+    check_customer_right,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
@@ -41,7 +41,7 @@ def set_customer_default_procurement_method(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    customer = check_customer_edit_permission(customer_id, team_id, current_user, db)
+    customer = check_customer_right(customer_id, team_id, current_user, db, "profile")
     
     # 检查采购方式是否存在
     if procurement_method_id != 0:

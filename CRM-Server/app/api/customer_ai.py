@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.customers import _ensure_customer_name_available
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
-    check_customer_edit_permission,
+    check_customer_activity_permission,
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
@@ -104,7 +104,7 @@ async def create_customer_activity_from_ai(
 
     处理 next_action 和 next_follow_time\uff08相对时间转换为具体日期\uff09
     """
-    customer = check_customer_edit_permission(request.customer_id, team_id, current_user, db)
+    customer = check_customer_activity_permission(request.customer_id, team_id, current_user, db)
     result = await customer_ai_confirmed_write_service.create_customer_activity(
         db=db,
         customer_id=customer.id,

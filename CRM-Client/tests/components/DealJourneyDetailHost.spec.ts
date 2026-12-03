@@ -52,7 +52,7 @@ vi.mock('@/components/panels/DealJourneyDetailContent.vue', () => ({
       embedded: Boolean,
       showBreadcrumb: Boolean,
       customerContext: Object,
-      canEditCustomerContext: { type: Boolean, default: null },
+      canEditCustomerBilling: { type: Boolean, default: null },
     },
     emits: [
       'close',

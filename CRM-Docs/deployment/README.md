@@ -136,7 +136,7 @@ CUSTOMER_INITIAL_ENRICHMENT_RECONCILIATION_BATCH_SIZE=50
 
 三条“已启动”日志必须同时出现；后续有历史任务登记时还会出现“客户初始补全历史回填已调度”。证据向量同步日志不能证明主数据补全 worker 已启动。
 
-历史回填前先使用具备 `customer:edit:all` 权限的管理员凭证查看团队级 preview；接口均位于统一 `/api` 前缀下：
+历史回填前先使用具备 `customer:profile_edit:all` 权限的管理员凭证查看团队级 preview；接口均位于统一 `/api` 前缀下：
 
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" \

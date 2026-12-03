@@ -41,7 +41,7 @@ def _allow_edit_permission(monkeypatch, customer):
     monkeypatch.setattr(
         deps.permission_crud,
         "get_user_permissions",
-        lambda db, user_id, team_id: [SimpleNamespace(code="customer:edit:all")],
+        lambda db, user_id, team_id: [SimpleNamespace(code="customer:profile_edit:all")],
     )
     monkeypatch.setattr(deps, "_customer_member_has_access", lambda *args, **kwargs: False)
 

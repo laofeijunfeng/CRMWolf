@@ -55,7 +55,9 @@ def db(tmp_path, monkeypatch):
         AssistantAction.__table__, AssistantRequest.__table__, AssistantTurn.__table__,
         AssistantTurnEvent.__table__, User.__table__, Team.__table__, UserTeam.__table__,
     ])
-    permissions = [SimpleNamespace(code="customer:edit:own")]
+    permissions = [SimpleNamespace(code=code) for code in (
+        "customer:view:own", "customer:contact_manage:own", "customer:billing_edit:own",
+    )]
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions", lambda *args: permissions,
     )

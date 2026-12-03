@@ -11,7 +11,6 @@ from app.api import contracts, customer_activities, customers, leads
 from app.core import deps
 
 GUARDED_ROUTES = [
-    ("post", "/v1/customers/7/contacts", "customer:contact:create"),
     ("post", "/v1/customers/7/return-to-pool", "customer:return"),
     ("post", "/v1/leads/7/assign", "lead:assign"),
     ("post", "/v1/contracts/", "contract:create"),

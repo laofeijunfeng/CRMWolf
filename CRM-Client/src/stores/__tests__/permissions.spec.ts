@@ -12,7 +12,7 @@ import { usePermissionStore } from '@/stores/permissions'
 const permissionsResponse = {
   permissions: [{
     id: 1,
-    code: 'customer:edit:all',
+    code: 'customer:profile_edit:all',
     name: '编辑全部客户',
     resource: 'customer',
     action: 'edit',
@@ -39,7 +39,7 @@ describe('usePermissionStore loading contract', () => {
     expect(store.loadState).toBe('ready')
     expect(store.loadError).toBeNull()
     expect(store.initialized).toBe(true)
-    expect(store.hasPermission('customer:edit:all')).toBe(true)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(true)
   })
 
   it('fails closed for direct permission consumers while a refresh is pending', async () => {
@@ -56,13 +56,13 @@ describe('usePermissionStore loading contract', () => {
     await Promise.resolve()
 
     expect(store.loadState).toBe('loading')
-    expect(store.hasPermission('customer:edit:all')).toBe(false)
-    expect(store.hasAnyPermission(['customer:edit:all'])).toBe(false)
-    expect(store.hasAllPermissions(['customer:edit:all'])).toBe(false)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(false)
+    expect(store.hasAnyPermission(['customer:profile_edit:all'])).toBe(false)
+    expect(store.hasAllPermissions(['customer:profile_edit:all'])).toBe(false)
 
     resolveRefresh?.(permissionsResponse)
     await refresh
-    expect(store.hasPermission('customer:edit:all')).toBe(true)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(true)
   })
 
   it('fails closed and exposes an actionable error state when loading fails', async () => {
@@ -74,7 +74,7 @@ describe('usePermissionStore loading contract', () => {
     expect(store.loadState).toBe('error')
     expect(store.loadError).toBeInstanceOf(Error)
     expect(store.initialized).toBe(false)
-    expect(store.hasPermission('customer:edit:all')).toBe(false)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(false)
   })
 
 
@@ -101,7 +101,7 @@ describe('usePermissionStore loading contract', () => {
     expect(permissionApi.getUserPermissions).toHaveBeenCalledTimes(2)
     expect(store.loadState).toBe('ready')
     expect(store.permissions).toEqual([])
-    expect(store.hasPermission('customer:edit:all')).toBe(false)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(false)
   })
 
   it('clears the previous permission snapshot before a new request settles', async () => {
@@ -120,12 +120,12 @@ describe('usePermissionStore loading contract', () => {
 
     expect(store.loadState).toBe('loading')
     expect(store.permissions).toEqual([])
-    expect(store.hasPermission('customer:edit:all')).toBe(false)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(false)
 
     resolveRefresh?.(permissionsResponse)
     await refresh
     expect(store.loadState).toBe('ready')
-    expect(store.hasPermission('customer:edit:all')).toBe(true)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(true)
   })
 
   it('keeps the refreshed request authoritative when the invalidated request fails', async () => {
@@ -149,7 +149,7 @@ describe('usePermissionStore loading contract', () => {
 
     expect(store.loadState).toBe('ready')
     expect(store.loadError).toBeNull()
-    expect(store.hasPermission('customer:edit:all')).toBe(true)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(true)
   })
 
   it('clears stale permissions before a refresh and returns to ready after retry', async () => {
@@ -163,6 +163,6 @@ describe('usePermissionStore loading contract', () => {
 
     expect(store.loadState).toBe('ready')
     expect(store.permissions).toEqual([])
-    expect(store.hasPermission('customer:edit:all')).toBe(false)
+    expect(store.hasPermission('customer:profile_edit:all')).toBe(false)
   })
 })

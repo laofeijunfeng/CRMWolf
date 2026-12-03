@@ -90,7 +90,7 @@ def db_session(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.assistant.customer_resolution.permission_crud.get_user_permissions",
-        lambda *args: [SimpleNamespace(code="customer:activity:create")],
+        lambda *args: [SimpleNamespace(code="customer:follow_up:own")],
     )
     session = sessionmaker(bind=engine)()
     session.add(Customer(

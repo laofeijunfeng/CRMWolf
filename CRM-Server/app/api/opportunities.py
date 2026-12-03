@@ -11,7 +11,6 @@ from app.constants.business_types import BusinessType
 from app.constants.opportunity_loss import CONTRACT_LOSS_BLOCK_REASON
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
-    check_customer_edit_permission,
     check_customer_view_permission,
     check_opportunity_delete_permission,
     check_opportunity_edit_permission,
@@ -184,7 +183,7 @@ async def create_opportunity(
     *,
     assistant_command: AssistantCRMCommand | None = None,
 ):
-    customer = check_customer_edit_permission(opportunity.customer_id, team_id, current_user, db)
+    customer = check_customer_view_permission(opportunity.customer_id, team_id, current_user, db)
     opportunity.customer_id = customer.id
 
     from app.crud.user import user_crud

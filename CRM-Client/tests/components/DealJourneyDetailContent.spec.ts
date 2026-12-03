@@ -322,7 +322,7 @@ async function mountDetail(props: Record<string, unknown> = {}) {
       journeyId: JOURNEY_PUBLIC_ID,
       customerId: CUSTOMER_PUBLIC_ID,
       embedded: true,
-      canEditCustomerContext: true,
+      canEditCustomerBilling: true,
       ...props,
     },
   })

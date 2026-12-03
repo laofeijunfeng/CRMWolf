@@ -10,8 +10,8 @@ const TestSubject = defineComponent({
   template: `
     <div>
       <button v-permission="'customer:create'">创建客户</button>
-      <button v-any-permission="['customer:edit:all', 'customer:edit:own']">编辑客户</button>
-      <button v-all-permission="['customer:view:all', 'customer:edit:all']">维护客户</button>
+      <button v-any-permission="['customer:profile_edit:all', 'customer:profile_edit:own']">编辑客户</button>
+      <button v-all-permission="['customer:view:all', 'customer:profile_edit:all']">维护客户</button>
     </div>
   `,
 })
@@ -79,7 +79,7 @@ describe('permission directives', () => {
     const { wrapper, store } = mountSubject()
     const editButton = getButton(wrapper, 2)
 
-    store.permissions = [permission('customer:edit:all')]
+    store.permissions = [permission('customer:profile_edit:all')]
     store.loadState = 'ready'
     await nextTick()
     expect(editButton.element.hidden).toBe(false)
@@ -96,14 +96,14 @@ describe('permission directives', () => {
     const editButton = getButton(wrapper, 2)
     const maintainButton = getButton(wrapper, 3)
 
-    store.permissions = [permission('customer:edit:own')]
+    store.permissions = [permission('customer:profile_edit:own')]
     store.loadState = 'ready'
     await nextTick()
 
     expect(editButton.element.hidden).toBe(false)
     expect(maintainButton.element.hidden).toBe(true)
 
-    store.permissions = [permission('customer:view:all'), permission('customer:edit:all')]
+    store.permissions = [permission('customer:view:all'), permission('customer:profile_edit:all')]
     await nextTick()
     expect(maintainButton.element.hidden).toBe(false)
     wrapper.unmount()
