@@ -1,4 +1,4 @@
-"""Regression coverage for revision 179: global roles -> per-team roles (CRM-232)."""
+"""Regression coverage for revision 180: global roles -> per-team roles (CRM-232)."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-MIGRATION_PATH = Path(__file__).resolve().parents[2] / "migrations/versions/179_team_scoped_roles.py"
+MIGRATION_PATH = Path(__file__).resolve().parents[2] / "migrations/versions/180_team_scoped_roles.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("team_scoped_roles_179", MIGRATION_PATH)
+    spec = importlib.util.spec_from_file_location("team_scoped_roles_180", MIGRATION_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

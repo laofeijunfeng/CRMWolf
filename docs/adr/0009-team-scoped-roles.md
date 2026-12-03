@@ -40,7 +40,7 @@
 
 ## 迁移
 
-`179_team_scoped_roles` 把全局角色复制到每个团队：
+`180_team_scoped_roles` 把全局角色复制到每个团队：
 
 - `TEAM_ADMIN`/`SALES_DIRECTOR`/`SALES_MEMBER`/`FINANCE` 映射到 `team_owner`/`sales_director`/`sales`/`finance`，复制到每个团队并带上原授权；
 - 其他全局角色只复制到实际有成员使用它的团队（`template_key` 为空，视为自定义角色）；

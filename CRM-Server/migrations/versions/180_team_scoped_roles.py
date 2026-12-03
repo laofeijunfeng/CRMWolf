@@ -11,8 +11,8 @@ Upgrade:
 Downgrade is lossy: per-team copies collapse back into one global role per code (lowest id wins, its grants
 keep), custom roles get `R<id>` codes and duplicate names get a `#<id>` suffix.
 
-Revision ID: 179_team_scoped_roles
-Revises: 178_split_customer_edit
+Revision ID: 180_team_scoped_roles
+Revises: 179_customer_relations
 """
 
 import json
@@ -23,8 +23,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "179_team_scoped_roles"
-down_revision: str | None = "178_split_customer_edit"
+revision: str = "180_team_scoped_roles"
+down_revision: str | None = "179_customer_relations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
