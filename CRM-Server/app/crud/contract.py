@@ -131,7 +131,8 @@ class ContractCRUD:
         team_id: int | None = None,
         skip: int = 0,
         limit: int = 100,
-        status: str | None = None
+        status: str | None = None,
+        owner_id: str | None = None,
     ) -> tuple[list[Contract], int]:
         query = db.query(Contract).filter(Contract.customer_id == customer_id)
         if team_id is not None:
@@ -139,6 +140,8 @@ class ContractCRUD:
 
         if status:
             query = query.filter(Contract.status == status)
+        if owner_id is not None:
+            query = query.filter(Contract.owner_id == owner_id)
 
         total = query.count()
         contracts = query.order_by(Contract.created_time.desc()).offset(skip).limit(limit).all()

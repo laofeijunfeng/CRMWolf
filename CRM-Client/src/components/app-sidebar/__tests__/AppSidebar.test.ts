@@ -108,6 +108,14 @@ const journeyPermissionCodes = [
 const firstJourneyPermissionCode = journeyPermissionCodes[0]
 
 const dashboardPermissionCode = 'sales_dashboard:view:own'
+const businessViewCodes = [
+  'lead:view:own',
+  'customer:view:all',
+  'opportunity:view:own',
+  'contract:view:own',
+  'payment:view:own',
+  'invoice:view:own',
+]
 
 describe('AppSidebar business navigation', () => {
   let wrappers: VueWrapper[] = []
@@ -124,7 +132,7 @@ describe('AppSidebar business navigation', () => {
   })
 
   it('groups sales work, transactions, finance, and dashboards in the required order', () => {
-    const wrapper = mountSidebar('ready', [firstJourneyPermissionCode, dashboardPermissionCode])
+    const wrapper = mountSidebar('ready', [...businessViewCodes, dashboardPermissionCode])
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '交易管理', '财务管理', '数据看板'])
@@ -136,6 +144,14 @@ describe('AppSidebar business navigation', () => {
     const journeyItem = groupsFor(wrapper).flatMap(group => group.items).find(item => item.label === '业务旅程')
     expect(journeyItem?.icon).toBe(GitBranch)
     expect(wrapper.text()).not.toContain('业务看板')
+  })
+
+  it('hides finance entries for a customer:view:all role without finance permissions', () => {
+    const wrapper = mountSidebar('ready', ['customer:view:all'])
+    wrappers.push(wrapper)
+
+    expect(groupLabels(wrapper)).toEqual(['销售工作'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '客户追踪', '业务旅程'])
   })
 
   it.each(journeyPermissionCodes)('shows business journeys when ready with %s', (code) => {

@@ -20,8 +20,8 @@ from app.core.deps import (
     check_payment_view_permission,
     get_current_active_user,
     get_current_user_team,
-    get_viewable_customer_ids,
     require_permission,
+    require_view_scope_user_id,
 )
 from app.core.list_export import (
     INVOICES_LIST_EXPORT_CATALOG,
@@ -151,6 +151,7 @@ def list_invoice_titles(
     db: Session = _DB
 ) -> _InvoiceTitleListPayload:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
+    require_view_scope_user_id(db, current_user, team_id, "invoice")
     titles = invoice_title_crud.get_by_customer_id(db, customer.id, team_id)
     return {"invoice_titles": [_invoice_title_response(db, title, team_id) for title in titles]}
 
@@ -174,6 +175,7 @@ def get_invoice_title(
             detail="开票抬头不存在"
         )
     check_customer_view_permission(title.customer_id, team_id, current_user, db)
+    require_view_scope_user_id(db, current_user, team_id, "invoice")
     return _invoice_title_response(db, title, team_id)
 
 
@@ -293,35 +295,6 @@ INVOICE_TAB_STEMS = {
     "approved": "已批准",
     "invoiced": "已开票",
 }
-
-
-def _invoice_view_scope(
-    db: Session, current_user: User, team_id: int, *, me: bool = False
-) -> tuple[str | None, set[int] | None]:
-    from app.crud.permission import permission_crud
-
-    permission_codes = {
-        permission.code
-        for permission in permission_crud.get_user_permissions(db, current_user.id, team_id)
-    }
-    has_view_all = "invoice:view:all" in permission_codes
-    has_view_own = "invoice:view:own" in permission_codes
-    viewable_customer_ids = get_viewable_customer_ids(db, team_id, current_user.id)
-    current_user_id = None
-    visible_customer_ids = None
-    if me:
-        current_user_id = str(current_user.id)
-    elif not has_view_all:
-        if not has_view_own and viewable_customer_ids is not None and not viewable_customer_ids:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="没有查看发票申请的权限",
-            )
-        if has_view_own:
-            current_user_id = str(current_user.id)
-        if viewable_customer_ids is not None:
-            visible_customer_ids = viewable_customer_ids
-    return current_user_id, visible_customer_ids
 
 
 def _invoice_effective_status_from_maps(
@@ -695,18 +668,12 @@ def list_invoice_applications(
 
     权限逻辑\uff1a
     - invoice:view:all → 可查看所有发票申请
-    - 指定 customer_id 且能查看该客户 → 返回该客户树上的发票
-    - invoice:view:own / 客户可见范围 → 自己申请的发票\uff0c或所属客户对自己可见的发票
+    - invoice:view:own → 只看自己申请的发票
+    - customer_id 只是筛选条件\uff08仍校验客户可见\uff09\uff0c不会扩大发票可见范围
     """
-    from app.crud.permission import permission_crud
-
-    # 权限检查
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
-
-    has_view_all = "invoice:view:all" in permission_codes
-    has_view_own = "invoice:view:own" in permission_codes
-    viewable_customer_ids = get_viewable_customer_ids(db, team_id, current_user.id)
+    current_user_id = require_view_scope_user_id(
+        db, current_user, team_id, "invoice", me=me, missing_detail="没有查看发票申请的权限",
+    )
 
     effective_limit = page_size if page_size is not None else limit
     effective_skip = (page - 1) * effective_limit if page is not None else skip
@@ -715,29 +682,6 @@ def list_invoice_applications(
     if customer_id:
         customer = check_customer_view_permission(customer_id, team_id, current_user, db)
         internal_customer_id = customer.id
-
-    if (
-        not has_view_all
-        and not has_view_own
-        and internal_customer_id is None
-        and viewable_customer_ids is not None
-        and not viewable_customer_ids
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="没有查看发票申请的权限"
-        )
-
-    # 数据所有权隔离
-    current_user_id = None
-    visible_customer_ids = None
-    if me:
-        current_user_id = str(current_user.id)
-    elif not has_view_all and internal_customer_id is None:
-        if has_view_own:
-            current_user_id = str(current_user.id)
-        if viewable_customer_ids is not None:
-            visible_customer_ids = viewable_customer_ids
 
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
@@ -759,7 +703,6 @@ def list_invoice_applications(
         invoice_effective_status=invoice_effective_status,
         applicant_id=applicant_id,
         current_user_id=current_user_id,
-        visible_customer_ids=visible_customer_ids,
         keyword=keyword,
         search=search,
         created_time_start=created_time_start,
@@ -795,13 +738,14 @@ def export_invoice_applications(
     current_user: User = _ACTIVE_USER,
     db: Session = _DB,
 ) -> FileResponse:
-    current_user_id, visible_customer_ids = _invoice_view_scope(db, current_user, team_id)
+    current_user_id = require_view_scope_user_id(
+        db, current_user, team_id, "invoice", missing_detail="没有查看发票申请的权限",
+    )
     query = run_or_400(lambda: invoice_application_crud.build_list_query(
         db,
         team_id=team_id,
         status=INVOICE_TAB_STATUS.get(request.tab),
         current_user_id=current_user_id,
-        visible_customer_ids=visible_customer_ids,
         search=request.search,
         filters=request.filters,
         sorts=request.sorts,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from app.core.deps import view_scope_from_codes
+from app.models.contract import Contract
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.registry import (
     CustomerContextCitation,
@@ -74,8 +76,8 @@ class DefaultCustomerContextReader:
                     retryable=False,
                 )
             ) from exc
-        payload = self._payload(intelligence)
-        sections, returned, unavailable = _project_sections(request, payload)
+        payload, hidden = _scope_finance_facts(self._payload(intelligence), context)
+        sections, returned, unavailable = _project_sections(request, payload, hidden)
         citations = _project_citations(request, payload, returned)
         degraded_reasons = _degraded_reasons(request, payload, unavailable)
         return CustomerContextResult(
@@ -179,10 +181,99 @@ _DEGRADED_EVIDENCE_STATES = {
     "skipped_empty_query",
 }
 
+_FINANCE_SECTION_MODULES: tuple[tuple[CustomerContextSection, str], ...] = (
+    ("contracts", "contract"),
+    ("payments", "payment"),
+)
+
+
+def _contract_id_key(strong_key: str) -> str:
+    return "id" if strong_key == "contracts" else "contract_id"
+
+
+def _scope_finance_facts(
+    payload: JsonDict,
+    context: AgentToolContext,
+) -> tuple[JsonDict, set[CustomerContextSection]]:
+    """合同/回款事实跟随各自模块的查看权限与数据范围\uff0c必须在剥离内部 id 之前执行。
+
+    无权限\uff1a整段不可用\uff1b own\uff1a仅保留本人负责合同及其回款\uff1b
+    非 all 范围时对应来源的语义证据一律丢弃 (fail-closed)。
+    """
+    scopes = {
+        section: view_scope_from_codes(context.permission_codes, module)
+        for section, module in _FINANCE_SECTION_MODULES
+    }
+    if all(scope == "all" for scope in scopes.values()):
+        return payload, set()
+    strong = payload.get("strong_context")
+    strong_context: JsonDict = dict(strong) if isinstance(strong, dict) else {}
+    own_sections = [section for section, scope in scopes.items() if scope == "own"]
+    owned_contract_ids = _owned_contract_ids(strong_context, own_sections, context)
+    for section, scope in scopes.items():
+        if scope == "all":
+            continue
+        for key in _STRONG_SECTION_KEYS[section]:
+            rows = strong_context.get(key)
+            if scope is None or not isinstance(rows, list):
+                strong_context[key] = []
+                continue
+            id_key = _contract_id_key(key)
+            strong_context[key] = [
+                row
+                for row in rows
+                if isinstance(row, dict) and row.get(id_key) in owned_contract_ids
+            ]
+    restricted_source_types = {
+        module for section, module in _FINANCE_SECTION_MODULES if scopes[section] != "all"
+    }
+    scoped: JsonDict = {**payload, "strong_context": strong_context}
+    for key in ("semantic_evidence", "citations"):
+        evidence_rows = payload.get(key)
+        if isinstance(evidence_rows, list):
+            scoped[key] = [
+                row
+                for row in evidence_rows
+                if not (isinstance(row, dict) and row.get("source_type") in restricted_source_types)
+            ]
+    hidden = {section for section, scope in scopes.items() if scope is None}
+    return scoped, hidden
+
+
+def _owned_contract_ids(
+    strong_context: JsonDict,
+    own_sections: list[CustomerContextSection],
+    context: AgentToolContext,
+) -> set[object]:
+    candidate_ids: set[object] = set()
+    for section in own_sections:
+        for key in _STRONG_SECTION_KEYS[section]:
+            rows = strong_context.get(key)
+            if not isinstance(rows, list):
+                continue
+            id_key = _contract_id_key(key)
+            candidate_ids.update(
+                row[id_key] for row in rows if isinstance(row, dict) and row.get(id_key) is not None
+            )
+    if not candidate_ids:
+        return set()
+    owned = (
+        context.db.query(Contract.id)
+        .filter(
+            Contract.team_id == context.team_id,
+            Contract.owner_id == str(context.user_id),
+            Contract.id.in_(candidate_ids),
+        )
+        .all()
+    )
+    return {row[0] for row in owned}
+
+
 
 def _project_sections(
     request: CustomerContextRequest,
     payload: JsonDict,
+    hidden: set[CustomerContextSection],
 ) -> tuple[JsonDict, list[CustomerContextSection], list[CustomerContextSection]]:
     strong = payload.get("strong_context")
     strong_context = strong if isinstance(strong, dict) else {}
@@ -190,6 +281,9 @@ def _project_sections(
     returned: list[CustomerContextSection] = []
     unavailable: list[CustomerContextSection] = []
     for section in request.sections:
+        if section in hidden:
+            unavailable.append(section)
+            continue
         if section == "evidence":
             evidence = payload.get("semantic_evidence")
             retrieval = payload.get("retrieval")

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 const authState = vi.hoisted(() => ({ loggedIn: false }))
 const teamState = vi.hoisted(() => ({
@@ -15,11 +16,19 @@ vi.mock('@/stores/team', () => ({
     fetchUserTeams: teamState.fetchUserTeams,
   }),
 }))
+vi.mock('@/api/permissions', () => ({
+  default: {
+    getUserPermissions: vi.fn().mockResolvedValue({
+      permissions: [{ code: 'customer:view:all' }, { code: 'opportunity:view:all' }],
+    }),
+  },
+}))
 
 import router from '@/router'
 
 describe('auth and team route recovery', () => {
   beforeEach(async () => {
+    setActivePinia(createPinia())
     authState.loggedIn = false
     teamState.hasTeam = false
     teamState.fetchUserTeams.mockReset()

@@ -20,7 +20,9 @@ from app.core.deps import (
     check_customer_view_permission,
     get_current_active_user,
     get_current_user_team,
+    get_view_scope,
     require_permission,
+    require_view_scope_user_id,
 )
 from app.core.exceptions import ConflictException, DuplicateRecordError
 from app.core.list_export import (
@@ -1016,13 +1018,16 @@ def get_customer_contracts(
     customer = _get_viewable_customer(db, customer_id, team_id, current_user)
     internal_customer_id = customer.id
 
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+
     contracts, _ = contract_crud.get_multi(
         db=db,
         team_id=team_id,
         skip=skip,
         limit=limit,
         customer_id=internal_customer_id,
-        status=ContractStatus[status] if status else None
+        status=ContractStatus[status] if status else None,
+        owner_id=owner_id,
     )
 
     result = []
@@ -1106,6 +1111,8 @@ def get_customer_payment_plans(
 
     customer = _get_viewable_customer(db, customer_id, team_id, current_user)
     internal_customer_id = customer.id
+    payment_owner_id = require_view_scope_user_id(db, current_user, team_id, "payment")
+    invoice_scope = get_view_scope(db, current_user.id, team_id, "invoice")
     
     status_map = {
         PaymentPlanStatus.PENDING: "待回款",
@@ -1115,8 +1122,15 @@ def get_customer_payment_plans(
         PaymentPlanStatus.INVALIDATED: "已作废",
     }
     
-    from sqlalchemy import text
-    
+    plan_params: dict[str, Any] = {"customer_id": internal_customer_id, "team_id": team_id}
+    plan_filters = ""
+    if status:
+        plan_filters += " AND p.status = :status"
+        plan_params["status"] = status
+    if payment_owner_id is not None:
+        plan_filters += " AND c.owner_id = :owner_id"
+        plan_params["owner_id"] = payment_owner_id
+
     plans_query = text("""
         SELECT
             p.*,
@@ -1133,35 +1147,11 @@ def get_customer_payment_plans(
         WHERE c.customer_id = :customer_id
           AND p.team_id = :team_id
           AND c.team_id = :team_id
-          AND c.deleted_at IS NULL
+          AND c.deleted_at IS NULL""" + plan_filters + """
         ORDER BY p.due_date ASC, p.id DESC
     """)
-    if status:
-        plans_query = text("""
-            SELECT
-                p.*,
-                c.contract_name AS contract_name,
-                c.contract_number AS contract_number,
-                c.customer_id AS customer_id,
-                c.opportunity_id AS opportunity_id,
-                o.opportunity_name AS opportunity_name,
-                c.owner_id AS owner_id,
-                c.creator_id AS creator_id
-            FROM crm_contract_payment_plans p
-            JOIN crm_contracts c ON p.contract_id = c.id
-            LEFT JOIN crm_opportunities o ON c.opportunity_id = o.id
-            WHERE c.customer_id = :customer_id
-              AND p.team_id = :team_id
-              AND c.team_id = :team_id
-              AND c.deleted_at IS NULL
-              AND p.status = :status
-            ORDER BY p.due_date ASC, p.id DESC
-        """)
-    
-    plans_result = db.execute(
-        plans_query,
-        {"customer_id": internal_customer_id, "team_id": team_id, "status": status}
-    ).fetchall()
+
+    plans_result = db.execute(plans_query, plan_params).fetchall()
     
     plans = []
     for row in plans_result:
@@ -1172,10 +1162,12 @@ def get_customer_payment_plans(
         
         records_query = text("""
             SELECT * FROM crm_payment_records
-            WHERE payment_plan_id = :plan_id
+            WHERE payment_plan_id = :plan_id AND team_id = :team_id
             ORDER BY payment_date DESC
         """)
-        records_result = db.execute(records_query, {"plan_id": plan_dict['id']}).fetchall()
+        records_result = db.execute(
+            records_query, {"plan_id": plan_dict['id'], "team_id": team_id}
+        ).fetchall()
         
         for record_row in records_result:
             record_dict = dict(record_row._mapping)
@@ -1192,15 +1184,27 @@ def get_customer_payment_plans(
         plan_dict['opportunity_name'] = plan_dict.get('opportunity_name')
         plan_dict['status_name'] = status_map.get(plan_dict['status'], plan_dict['status'])
         
-        invoice_query = text("""
-            SELECT COUNT(*) as count, COALESCE(SUM(invoice_amount), 0) as total_amount
-            FROM crm_invoice_applications
-            WHERE payment_plan_id = :plan_id AND status != 'DRAFT'
-        """)
-        invoice_result = db.execute(invoice_query, {"plan_id": plan_dict['id']}).first()
-        plan_dict['is_invoiced'] = invoice_result.count > 0
-        plan_dict['invoice_count'] = invoice_result.count
-        plan_dict['invoiced_amount'] = float(invoice_result.total_amount) if invoice_result.total_amount else 0.0
+        if invoice_scope is None:
+            plan_dict['is_invoiced'] = None
+            plan_dict['invoice_count'] = None
+            plan_dict['invoiced_amount'] = None
+        else:
+            invoice_params: dict[str, Any] = {"plan_id": plan_dict['id'], "team_id": team_id}
+            invoice_owner_clause = ""
+            if invoice_scope == "own":
+                invoice_owner_clause = " AND applicant_id = :applicant_id"
+                invoice_params["applicant_id"] = str(current_user.id)
+            invoice_result = db.execute(text(
+                "SELECT COUNT(*) as count, COALESCE(SUM(invoice_amount), 0) as total_amount"
+                " FROM crm_invoice_applications"
+                " WHERE payment_plan_id = :plan_id AND team_id = :team_id AND status != 'DRAFT'"
+                + invoice_owner_clause
+            ), invoice_params).first()
+            plan_dict['is_invoiced'] = invoice_result.count > 0
+            plan_dict['invoice_count'] = invoice_result.count
+            plan_dict['invoiced_amount'] = (
+                float(invoice_result.total_amount) if invoice_result.total_amount else 0.0
+            )
         
         plans.append(plan_dict)
     
@@ -1262,7 +1266,8 @@ def get_customer_invoices(
         customer_id=customer.id,
         status=status,
         skip=skip,
-        limit=limit
+        limit=limit,
+        current_user_id=require_view_scope_user_id(db, current_user, team_id, "invoice"),
     )
     
     populated_invoices = []
@@ -1314,6 +1319,7 @@ def get_customer_invoice_titles(
     db: Session = _db_dependency
 ) -> list[InvoiceTitleResponse]:
     customer = _get_viewable_customer(db, customer_id, team_id, current_user)
+    require_view_scope_user_id(db, current_user, team_id, "invoice")
 
     invoice_titles = invoice_title_crud.get_by_customer_id(db, customer.id, team_id)
     return [_invoice_title_response(db, invoice_title, team_id) for invoice_title in invoice_titles]

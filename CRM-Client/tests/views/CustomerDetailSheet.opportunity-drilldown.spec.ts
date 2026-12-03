@@ -317,6 +317,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
       { code: 'customer:edit:own' },
       { code: 'customer:activity:create' },
       { code: 'opportunity:create' },
+      { code: 'invoice:view:own' },
     ] as typeof permissionStore.permissions
     vi.clearAllMocks()
     routeState.path = '/customers'
@@ -536,6 +537,24 @@ describe('CustomerDetailSheet journey drilldown', () => {
     expect(invoiceApi.getInvoiceTitles).toHaveBeenCalledWith('cus_test_42')
     expect(deploymentApi.list).toHaveBeenCalledWith('cus_test_42')
     expect(customerApi.getCustomerMembers).toHaveBeenCalledWith('cus_test_42')
+    expect(wrapper.findComponent({ name: 'InvoicesPanel' }).exists()).toBe(true)
+  })
+
+  it('neither loads nor shows invoice titles without invoice view permission', async () => {
+    const permissionStore = usePermissionStore()
+    permissionStore.permissions = permissionStore.permissions.filter(permission => !permission.code.startsWith('invoice:'))
+
+    const wrapper = mount(CustomerDetailSheet, {
+      props: {
+        customerId: 'cus_test_19',
+        visible: true,
+      },
+    })
+    await flushPromises()
+
+    expect(customerApi.getCustomerDetail).toHaveBeenCalledWith('cus_test_19')
+    expect(invoiceApi.getInvoiceTitles).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'InvoicesPanel' }).exists()).toBe(false)
   })
 
   it('closes the deployment dialog when customerId changes while visible', async () => {

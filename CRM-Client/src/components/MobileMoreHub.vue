@@ -107,6 +107,7 @@ import { Button } from '@/components/ui/button'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
+import { canAccessBusinessPath } from '@/businessNavigation'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitleStore } from '@/stores/pageTitle'
 
@@ -275,7 +276,10 @@ const visibleGroups = computed<MoreGroup[]>(() => {
   return allGroups.value
     .map(group => ({
       ...group,
-      items: group.items.filter(item => item.visible !== false),
+      items: group.items.filter(item => (
+        item.visible !== false
+        && canAccessBusinessPath(item.to, codes => permissionStore.hasAnyPermission(codes))
+      )),
     }))
     .filter(group => group.items.length > 0)
 })

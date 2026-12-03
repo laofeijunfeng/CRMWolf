@@ -16,6 +16,7 @@ from app.core.database import SessionLocal, get_db
 from app.core.deps import (
     get_current_active_user,
     get_current_user_team,
+    get_view_scope,
     require_permission,
     user_can_view_customer,
 )
@@ -1423,21 +1424,58 @@ def _check_approve_permissions(
         )
 
 
+_FINANCE_APPROVAL_VIEW_MODULES = {
+    BusinessType.CONTRACT: "contract",
+    BusinessType.CONTRACT_CHANGE: "contract",
+    BusinessType.CONTRACT_REVOKE: "contract",
+    BusinessType.PAYMENT: "payment",
+    BusinessType.INVOICE: "invoice",
+    BusinessType.INVOICE_REISSUE: "invoice",
+}
+
+
+def _finance_approval_scope_owner_id(db: Session, business_type: str, entity: object, team_id: int) -> str | None:
+    """财务单据 own 范围的归属人\uff1a合同/回款看合同负责人\uff0c发票看申请人。"""
+    from app.models.contract import Contract
+    from app.models.payment import PaymentPlan
+
+    if business_type in (BusinessType.INVOICE, BusinessType.INVOICE_REISSUE):
+        return getattr(entity, "applicant_id", None)
+    if business_type == BusinessType.CONTRACT:
+        return getattr(entity, "owner_id", None)
+    query = db.query(Contract.owner_id).filter(Contract.team_id == team_id)
+    if business_type == BusinessType.PAYMENT:
+        query = query.join(PaymentPlan, PaymentPlan.contract_id == Contract.id).filter(
+            PaymentPlan.team_id == team_id,
+            PaymentPlan.id == getattr(entity, "payment_plan_id", None),
+        )
+    else:
+        query = query.filter(Contract.id == getattr(entity, "contract_id", None))
+    owner_id: str | None = query.scalar()
+    return owner_id
+
+
 def _check_approval_detail_permissions(
     db: Session,
     approval: Approval,
     current_user: User,
     team_id: int,
 ) -> None:
-    """审批详情允许提交人、当前审批人、已处理人、团队管理员\uff0c以及可查看该客户的人只读。"""
+    """审批详情允许提交人、当前审批人、已处理人只读\uff1b财务单据另按模块查看权限及数据范围放行\uff0c
+    其他单据另按团队管理员或客户可见性放行。"""
     if approval.team_id != team_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="审批流程不存在")
     user_id_str = str(current_user.id)
-    user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
-    role_codes = {r.code for r in user_roles}
+    business_type = cast("str", approval.business_type)
+    finance_module = _FINANCE_APPROVAL_VIEW_MODULES.get(business_type)
+    finance_scope = get_view_scope(db, current_user.id, team_id, finance_module) if finance_module else None
 
-    if "TEAM_ADMIN" in role_codes:
+    if finance_scope == "all":
         return
+    if finance_module is None:
+        user_roles = role_crud.get_user_roles(db, current_user.id, team_id)
+        if "TEAM_ADMIN" in {r.code for r in user_roles}:
+            return
 
     if approval.submitter_id == user_id_str:
         return
@@ -1457,13 +1495,21 @@ def _check_approval_detail_permissions(
         return
 
     try:
-        adapter = get_adapter(cast("str", approval.business_type))
+        adapter = get_adapter(business_type)
     except ValueError:
         adapter = None
     entity = adapter.get_entity(db, cast("int", approval.business_id), team_id) if adapter is not None else None
-    customer_id = get_approval_customer_id(db, cast("str", approval.business_type), entity)
-    if customer_id and user_can_view_customer(db, team_id, customer_id, current_user.id):
-        return
+    if finance_module is not None:
+        if (
+            finance_scope == "own"
+            and entity is not None
+            and _finance_approval_scope_owner_id(db, business_type, entity, team_id) == user_id_str
+        ):
+            return
+    else:
+        customer_id = get_approval_customer_id(db, business_type, entity)
+        if customer_id and user_can_view_customer(db, team_id, customer_id, current_user.id):
+            return
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

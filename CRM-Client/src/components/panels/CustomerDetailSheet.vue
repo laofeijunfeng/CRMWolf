@@ -47,7 +47,7 @@ import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
 import customerActivityApi, { type CustomerActivityResponse } from '@/api/customerActivity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
-import invoiceApi, { type InvoiceTitleResponse } from '@/api/invoice'
+import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 
 import { useUserStore } from '@/stores/user'
@@ -391,6 +391,7 @@ const canCreateContact = computed(() => canEditCurrentCustomer.value)
 const canEditContact = computed(() => canEditCurrentCustomer.value)
 const canDeleteContact = computed(() => canEditCurrentCustomer.value)
 const canSetPrimaryContact = computed(() => canEditCurrentCustomer.value)
+const canViewInvoices = computed(() => permissionStore.hasAnyPermission(['invoice:view:all', 'invoice:view:own']))
 const canCreateInvoiceTitle = computed(() =>
   canEditCurrentCustomer.value && permissionStore.hasPermission('invoice:title:create')
 )
@@ -502,7 +503,9 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       customerApi.getCustomerDetail(customerId),
       customerActivityApi.getActivities(customerId),
       dealJourneyApi.listByCustomer(customerId),
-      invoiceApi.getInvoiceTitles(customerId),
+      canViewInvoices.value
+        ? invoiceApi.getInvoiceTitles(customerId)
+        : Promise.resolve<InvoiceTitleListResponse>({ invoice_titles: [] }),
       deploymentApi.list(customerId),
       customerApi.getCustomerMembers(customerId),
     ])
@@ -1261,38 +1264,40 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 @set-primary="handleSetPrimaryContact"
               />
 
-              <div v-if="panelLoading.invoiceTitles" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-                <div class="loading-spinner loading-spinner--small" />
-                <span>正在加载发票抬头…</span>
-              </div>
-              <ErrorState
-                v-else-if="panelErrors.invoiceTitles"
-                :variant="panelErrors.invoiceTitles.variant ?? 'error'"
-                :title="panelErrors.invoiceTitles.title"
-                :description="panelErrors.invoiceTitles.description"
-              >
-                <template #action>
-                  <Button v-if="panelErrors.invoiceTitles.retryable !== false" type="button" :loading="panelLoading.invoiceTitles" @click="retryPanel('invoiceTitles')">
-                    重试加载发票抬头
-                  </Button>
-                </template>
-              </ErrorState>
-              <InvoicesPanel
-                v-else
-                :customer-id="customerId ?? ''"
-                :invoice-titles="invoiceTitles"
-                :invoice-applications="[]"
-                :show-invoice-applications="false"
-                :show-add-title="!isSourceMode && canCreateInvoiceTitle"
-                :show-title-apply-action="false"
-                :can-edit-title="!isSourceMode && canEditInvoiceTitle"
-                :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
-                :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
-                @add="handleCreateInvoiceTitle"
-                @edit="handleEditInvoiceTitle"
-                @delete="handleDeleteInvoiceTitle"
-                @set-default="handleSetDefaultInvoiceTitle"
-              />
+              <template v-if="canViewInvoices">
+                <div v-if="panelLoading.invoiceTitles" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
+                  <div class="loading-spinner loading-spinner--small" />
+                  <span>正在加载发票抬头…</span>
+                </div>
+                <ErrorState
+                  v-else-if="panelErrors.invoiceTitles"
+                  :variant="panelErrors.invoiceTitles.variant ?? 'error'"
+                  :title="panelErrors.invoiceTitles.title"
+                  :description="panelErrors.invoiceTitles.description"
+                >
+                  <template #action>
+                    <Button v-if="panelErrors.invoiceTitles.retryable !== false" type="button" :loading="panelLoading.invoiceTitles" @click="retryPanel('invoiceTitles')">
+                      重试加载发票抬头
+                    </Button>
+                  </template>
+                </ErrorState>
+                <InvoicesPanel
+                  v-else
+                  :customer-id="customerId ?? ''"
+                  :invoice-titles="invoiceTitles"
+                  :invoice-applications="[]"
+                  :show-invoice-applications="false"
+                  :show-add-title="!isSourceMode && canCreateInvoiceTitle"
+                  :show-title-apply-action="false"
+                  :can-edit-title="!isSourceMode && canEditInvoiceTitle"
+                  :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
+                  :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
+                  @add="handleCreateInvoiceTitle"
+                  @edit="handleEditInvoiceTitle"
+                  @delete="handleDeleteInvoiceTitle"
+                  @set-default="handleSetDefaultInvoiceTitle"
+                />
+              </template>
 
               <div v-if="panelLoading.deployments" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
                 <div class="loading-spinner loading-spinner--small" />

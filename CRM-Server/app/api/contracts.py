@@ -19,9 +19,11 @@ from app.core.deps import (
     check_contract_view_permission,
     check_customer_edit_permission,
     check_customer_view_permission,
+    check_opportunity_view_permission,
     get_current_active_user,
     get_current_user_team,
     require_permission,
+    require_view_scope_user_id,
 )
 from app.core.list_export import (
     CONTRACTS_LIST_EXPORT_CATALOG,
@@ -1043,12 +1045,17 @@ def get_contract_by_opportunity(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> ContractListResponse | None:
-    del current_user  # The dependency still requires an active user.
-    opportunity = _get_opportunity_by_public_id_or_404(db, opportunity_id, team_id)
+    opportunity = check_opportunity_view_permission(opportunity_id, team_id, current_user, db)
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
 
     contract = contract_crud.get_by_opportunity_id(db, opportunity.id, team_id)
     if not contract:
         return None
+    if owner_id is not None and contract.owner_id != owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只能查看自己负责的合同",
+        )
     
     customer_info = _get_customer_basic_info(db, contract.customer_id)
     opportunity_info: _OpportunityInfo = {
@@ -1568,14 +1575,16 @@ def get_customer_contracts(
     db: Session = _db_dependency,
 ) -> list[ContractListResponse]:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    
+    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+
     contracts, _total = contract_crud.get_by_customer_id(
         db=db,
         customer_id=customer.id,
         team_id=team_id,
         skip=skip,
         limit=limit,
-        status=status
+        status=status,
+        owner_id=owner_id,
     )
     
     result = []

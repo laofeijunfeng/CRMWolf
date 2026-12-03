@@ -300,12 +300,12 @@ def _seed_completed_reissue(db_session, original: InvoiceApplication, **override
 
 
 
-def test_invoice_export_requires_permission_and_keeps_view_own_customer_scope(
+def test_invoice_export_requires_permission_and_keeps_view_own_applicant_scope(
     client,
     db_session,
     monkeypatch,
 ):
-    _grant(monkeypatch, "invoice:view:own", "customer:view:own")
+    _grant(monkeypatch, "invoice:view:own")
     _seed_graph(db_session, owner_id="1", graph_id=1)
     _seed_graph(db_session, owner_id="2", graph_id=2)
     _seed_invoice(db_session, application_number="INV-MINE", customer_id=1, applicant_id="1")
@@ -320,7 +320,7 @@ def test_invoice_export_requires_permission_and_keeps_view_own_customer_scope(
     })
     assert denied.status_code == 403
 
-    _grant(monkeypatch, "invoice:export", "invoice:view:own", "customer:view:own")
+    _grant(monkeypatch, "invoice:export", "invoice:view:own")
     allowed = client.post("/v1/invoice-applications/export", json={
         "fields": ["application_number"],
         "tab": "all",

@@ -111,9 +111,9 @@ class PaymentPlanResponse(PaymentPlanBase):
     opportunity_name: str | None = Field(None, description="商机名称")
     owner_id: str | None = Field(None, description="负责人ID\uff08商机负责人\uff09")
     owner_name: str | None = Field(None, description="负责人姓名")
-    is_invoiced: bool = Field(False, description="是否已开票")
-    invoice_count: int = Field(0, description="开票数量")
-    invoiced_amount: float | None = Field(None, description="已开票金额")
+    is_invoiced: bool | None = Field(False, description="是否已开票\uff1b无发票查看权限时为 null")
+    invoice_count: int | None = Field(0, description="开票数量\uff1b无发票查看权限时为 null")
+    invoiced_amount: float | None = Field(None, description="已开票金额\uff1b无发票查看权限时为 null")
 
     @field_validator('status_name', mode='before')
     def set_status_name(cls, v: object, info: ValidationInfo) -> object:
