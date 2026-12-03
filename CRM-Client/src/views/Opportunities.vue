@@ -1049,7 +1049,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="opportunities-page" :class="{ 'h-auto overflow-visible': displayMode === 'chart' }">
+  <div class="opportunities-page">
     <!-- DataTable -->
     <DataTable
       :export-enabled="canExportOpportunities"

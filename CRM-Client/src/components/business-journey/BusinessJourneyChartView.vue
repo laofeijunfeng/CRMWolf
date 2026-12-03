@@ -389,11 +389,14 @@ function openJourney(item: BusinessJourneyChartPreview): void {
 
 .journey-chart {
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: $space-3;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: $space-3;
 }
 

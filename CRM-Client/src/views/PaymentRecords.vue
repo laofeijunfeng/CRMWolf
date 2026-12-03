@@ -918,7 +918,7 @@ defineExpose({
       :page-size="pagination.pageSize"
       :total="pagination.total"
       view-key="payment-records.list"
-      :view-display-mode="displayMode"
+      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"

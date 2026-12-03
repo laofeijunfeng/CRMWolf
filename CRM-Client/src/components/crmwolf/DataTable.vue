@@ -328,8 +328,8 @@ const listBodyHidden = computed(() =>
 )
 const tableCardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
-  if (props.embedded || props.heightStrategy === 'page' || props.heightStrategy === 'auto' || listBodyHidden.value) {
-    // 图表/看板替换表格时按内容增高。
+  if (props.embedded || props.heightStrategy === 'page' || props.heightStrategy === 'auto') {
+    // 嵌入态及 page/auto 高度策略按内容增高。
   } else {
     // 固定高度优先于 fill：列表页显式传入的 height 是防止页面随行数增长的
     // 关键约束。fill 只负责让表格内容区在这个固定卡片内占满剩余空间。

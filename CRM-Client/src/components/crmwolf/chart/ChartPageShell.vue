@@ -46,7 +46,9 @@ defineSlots<{
   flex: 1 1 auto;
   flex-direction: column;
   gap: $space-3;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: $space-3;
 }
 </style>

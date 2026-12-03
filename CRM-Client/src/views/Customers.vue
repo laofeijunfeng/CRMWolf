@@ -1545,7 +1545,6 @@ defineExpose({
 <template>
   <div
     class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2"
-    :class="{ 'h-auto overflow-visible': effectiveDisplayMode === 'chart' }"
   >
     <!-- DataTable -->
     <DataTable

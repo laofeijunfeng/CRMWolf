@@ -906,7 +906,7 @@ defineExpose({
       v-model:filters="activeFilters"
       :sorts="activeSorts"
       view-key="contracts.list"
-      :view-display-mode="displayMode"
+      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"

@@ -380,7 +380,6 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-.opportunity-chart-page { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; flex-direction: column; gap: $space-3; overflow: auto; padding: $space-3; }
 .opportunity-chart-summary h2 { margin: 0; color: hsl(var(--foreground)); font-size: var(--font-size-body-strong); line-height: 1.25; }
 .opportunity-chart-summary p { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); }
 .opportunity-chart-state, .opportunity-chart-refreshing, .opportunity-chart-dialog-state { display: flex; align-items: center; justify-content: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
