@@ -331,6 +331,7 @@ watch(() => route.query['action'], (action) => {
       empty-title="暂无角色数据"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
+      row-interactive
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索角色名称"
@@ -356,6 +357,21 @@ watch(() => route.query['action'], (action) => {
       </template>
       <template #cell-updated_at="{ row }">
         {{ formatDate(row.updated_at) }}
+      </template>
+      <template #mobile-card="{ row }">
+        <div class="flex items-start justify-between gap-2">
+          <span class="font-medium text-foreground truncate">{{ row.name }}</span>
+          <Badge variant="outline" class="shrink-0">
+            {{ row.template_key ? (row.template_pending_count > 0 ? '模板有更新' : '系统模板') : '自定义' }}
+          </Badge>
+        </div>
+        <div v-if="row.description" class="mt-1 text-sm text-muted-foreground line-clamp-2">
+          {{ row.description }}
+        </div>
+        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>成员数：{{ row.member_count }}</span>
+          <span>更新时间：{{ formatDate(row.updated_at) }}</span>
+        </div>
       </template>
     </DataTable>
   </SettingsContent>

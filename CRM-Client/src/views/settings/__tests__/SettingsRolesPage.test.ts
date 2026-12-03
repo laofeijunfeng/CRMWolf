@@ -55,6 +55,7 @@ const DataTableStub = defineComponent({
   props: {
     data: { type: Array, default: () => [] },
     getRowActions: { type: Function, required: true },
+    rowInteractive: { type: Boolean, default: false },
   },
   emits: ['row-click'],
   setup(props, { emit }): () => VNode {
@@ -66,7 +67,7 @@ const DataTableStub = defineComponent({
       (props.data as Record<string, unknown>[]).flatMap((row) => {
         const actions = getRowActions(row)
         return [
-          h('button', { 'data-testid': `row-${row['id']}`, onClick: () => emit('row-click', row, 0) }, String(row['name'])),
+          h('button', { 'data-testid': `row-${row['id']}`, onClick: () => { if (props.rowInteractive) emit('row-click', row, 0) } }, String(row['name'])),
           ...[...(actions.primaryActions ?? []), ...(actions.secondaryActions ?? [])]
             .filter(action => action.visible !== false)
             .map(action => h('button', {
