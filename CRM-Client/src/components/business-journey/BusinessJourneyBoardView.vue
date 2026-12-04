@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AlertCircle, CheckCircle2, RefreshCw, UserRound } from 'lucide-vue-next'
+import { AlertCircle, RefreshCw, UserRound } from 'lucide-vue-next'
 import { AmountText, DataViewStatePanel, StatusBadge, TableToolbarButton, type DataViewState } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import type {
   BusinessJourneyBoardCard,
@@ -215,10 +216,11 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
                   </CardContent>
                 </Card>
 
-                <div v-if="column.cards.length === 0" class="column-empty">
-                  <CheckCircle2 class="empty-icon" aria-hidden="true" />
-                  <span>暂无旅程</span>
-                </div>
+                <Empty v-if="column.cards.length === 0" density="compact" class="column-empty" role="status">
+                  <EmptyHeader>
+                    <EmptyTitle>暂无旅程</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
               </div>
             </section>
           </div>
@@ -446,24 +448,16 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   line-height: 1.35;
 }
 
-.tag-icon,
-.empty-icon {
+.tag-icon {
   width: var(--icon-xs);
   height: var(--icon-xs);
   flex-shrink: 0;
 }
 
 .column-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   min-height: 96px;
-  border: 1px dashed hsl(var(--border));
   border-radius: 8px;
-  color: hsl(var(--muted-foreground));
   background: hsl(var(--card) / 0.64);
-  font-size: var(--font-size-control-sm);
 }
 
 .spinning {

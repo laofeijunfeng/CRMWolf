@@ -22,6 +22,7 @@ interface Props {
   label?: string
   placeholder?: string
   searchPlaceholder?: string
+  emptyText?: string
   helperText?: string
   error?: string
   required?: boolean
@@ -37,6 +38,7 @@ const props = withDefaults(defineProps<Props>(), {
   label: '',
   placeholder: '请选择',
   searchPlaceholder: '搜索...',
+  emptyText: '未找到匹配项',
   helperText: '',
   error: '',
   required: false,
@@ -76,6 +78,7 @@ const describedBy = computed(() => {
       :options="options ?? []"
       :placeholder="placeholder ?? '请选择'"
       :search-placeholder="searchPlaceholder ?? '搜索...'"
+      :empty-text="emptyText ?? '未找到匹配项'"
       :disabled="disabled === true"
       :class="controlClass"
       :aria-labelledby="label ? labelId : undefined"

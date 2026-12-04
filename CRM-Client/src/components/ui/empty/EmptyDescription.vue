@@ -11,7 +11,7 @@ const props = defineProps<{
   <p
     data-slot="empty-description"
     :class="cn(
-      'text-muted-foreground [&>a:hover]:text-brand text-sm/relaxed [&>a]:underline [&>a]:underline-offset-4',
+      'text-muted-foreground [&>a:hover]:text-brand text-[13px] leading-relaxed [&>a]:underline [&>a]:underline-offset-4 group-data-[density=compact]/empty:text-xs',
       props.class,
     )"
   >

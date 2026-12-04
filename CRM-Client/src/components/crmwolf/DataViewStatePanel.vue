@@ -6,11 +6,14 @@ import { Button } from '@/components/ui/button'
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
+  type EmptyVariants,
 } from '@/components/ui/empty'
+import { getEmptyStateCopy, type EmptyStateReason } from '@/types/feedback'
 
 export type DataViewState = 'loading' | 'error' | 'empty' | 'ready'
 
@@ -24,8 +27,10 @@ interface Props {
   loadingRows?: number
   errorTitle?: string
   errorDescription?: string
-  emptyTitle?: string
-  emptyDescription?: string
+  density?: EmptyVariants['density']
+  emptyReason?: EmptyStateReason | undefined
+  emptyTitle?: string | undefined
+  emptyDescription?: string | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -34,16 +39,23 @@ const props = withDefaults(defineProps<Props>(), {
   loadingRows: 3,
   errorTitle: '加载失败',
   errorDescription: '请检查网络连接后重试。',
-  emptyTitle: '暂无数据',
-  emptyDescription: '',
+  density: 'default',
+  emptyReason: undefined,
+  emptyTitle: undefined,
+  emptyDescription: undefined,
 })
 
 const loadingType = computed(() => props.loadingType ?? 'card')
 const loadingRows = computed(() => props.loadingRows ?? 3)
 const errorTitle = computed(() => props.errorTitle ?? '加载失败')
 const errorDescription = computed(() => props.errorDescription ?? '请检查网络连接后重试。')
-const emptyTitle = computed(() => props.emptyTitle ?? '暂无数据')
-const emptyDescription = computed(() => props.emptyDescription ?? '')
+const density = computed(() => props.density ?? 'default')
+const resolvedEmptyTitle = computed(() => (
+  props.emptyTitle ?? (props.emptyReason ? getEmptyStateCopy(props.emptyReason).title : '暂无数据')
+))
+const resolvedEmptyDescription = computed(() => (
+  props.emptyDescription ?? (props.emptyReason ? getEmptyStateCopy(props.emptyReason).description : '')
+))
 
 const emit = defineEmits<{
   retry: []
@@ -81,22 +93,23 @@ const emit = defineEmits<{
 
     <Empty
       v-else-if="state === 'empty'"
+      :density="density"
       class="data-view-state-panel__empty"
       role="status"
       aria-live="polite"
     >
       <EmptyHeader>
-        <EmptyMedia v-if="$slots['empty-media']">
+        <EmptyMedia v-if="$slots['empty-media']" variant="icon">
           <slot name="empty-media" />
         </EmptyMedia>
-        <EmptyTitle>{{ emptyTitle }}</EmptyTitle>
-        <EmptyDescription v-if="emptyDescription">
-          {{ emptyDescription }}
+        <EmptyTitle>{{ resolvedEmptyTitle }}</EmptyTitle>
+        <EmptyDescription v-if="resolvedEmptyDescription">
+          {{ resolvedEmptyDescription }}
         </EmptyDescription>
       </EmptyHeader>
-      <div v-if="$slots['empty-action']" class="flex items-center justify-center gap-2">
+      <EmptyContent v-if="$slots['empty-action']" class="flex-row justify-center gap-2">
         <slot name="empty-action" />
-      </div>
+      </EmptyContent>
     </Empty>
 
     <slot v-else />

@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
-import { DataViewStatePanel, StatusBadge } from '@/components/crmwolf'
+import { StatusBadge } from '@/components/crmwolf'
 import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseType } from '@/api/licenseApplication'
 import type { DeploymentInfoResponse } from '@/api/deployment'
 import { toast } from 'vue-sonner'
@@ -203,11 +203,10 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       :items="licenseApplications"
       empty-text="暂无许可证申请"
     >
-      <template #empty>
-        <div v-if="loadError" class="license-applications-error" role="alert">
+      <template v-if="loadError" #empty>
+        <div class="license-applications-error" role="alert">
           许可证申请加载失败
         </div>
-        <DataViewStatePanel v-else state="empty" class="w-full" empty-title="暂无许可证申请" />
       </template>
       <template #headerActions>
         <Button v-if="showApply" size="sm" @click="handleApply">

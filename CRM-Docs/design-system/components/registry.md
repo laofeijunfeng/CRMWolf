@@ -62,8 +62,8 @@
 
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
 | --- | --- | --- | --- | --- | --- |
-| DataViewStatePanel | crmwolf | candidate | 空、错、加载状态 | 手写状态块、EmptyState | [状态面板](data-view-state-panel.md) |
-| ErrorState | crmwolf | candidate | 错误、无权限状态块 | — | 待补 |
+| DataViewStatePanel | crmwolf | candidate | 空、错、加载状态（三层密度规范：`default` / `compact`） | 手写状态块、EmptyState | [状态面板](data-view-state-panel.md) |
+| ErrorState | crmwolf | candidate | 错误、无权限状态块（Error ≠ Empty，不得用 `ui/empty` 替代） | `<Empty>` 错误误用 | [状态面板](data-view-state-panel.md#使用约束) |
 | LoadingSkeleton | crmwolf | candidate | 加载骨架 | — | 待补 |
 | LiveRegion | crmwolf | candidate | 读屏播报 | — | 待补 |
 | ConfirmDialog | crmwolf | candidate | 确认操作 | 原生 `confirm()` | [确认对话框](confirm-dialog.md) |
@@ -92,5 +92,5 @@
 以下组件已在阶段 3 删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。
 
 - crmwolf：TouchInput、TouchCard。
-- ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`。
+- ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`。
 - 业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。

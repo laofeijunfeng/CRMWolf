@@ -8,7 +8,6 @@
 import { nextTick, watch } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { DataViewStatePanel } from '@/components/crmwolf'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import type { DealJourney } from '@/api/dealJourney'
@@ -78,22 +77,6 @@ watch(
           <Plus class="w-4 h-4 mr-1" />
           新建商机
         </Button>
-      </template>
-
-      <template #empty>
-        <DataViewStatePanel state="empty" class="w-full" empty-title="暂无业务旅程">
-          <template v-if="showAdd" #empty-action>
-            <Button
-              type="button"
-              size="sm"
-              data-testid="empty-create-opportunity"
-              @click="handleAdd"
-            >
-              <Plus class="w-4 h-4 mr-1" />
-              新建商机
-            </Button>
-          </template>
-        </DataViewStatePanel>
       </template>
 
       <template #itemMain="{ item }">

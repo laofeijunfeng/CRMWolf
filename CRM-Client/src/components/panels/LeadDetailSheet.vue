@@ -17,7 +17,7 @@ import { computed, nextTick, ref, reactive, watch, type ComponentPublicInstance 
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
 import { toast } from 'vue-sonner'
-import { Box, Building2, CheckCircle, Compass, MapPin, Pencil, Phone, Plus, TrendingUp, User } from 'lucide-vue-next'
+import { Box, Building2, CheckCircle, Compass, MapPin, Pencil, Phone, Plus, User } from 'lucide-vue-next'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
@@ -35,13 +35,7 @@ import {
   DialogDescription,
   DialogFooter
 } from '@/components/ui/dialog'
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  EmptyDescription
-} from '@/components/ui/empty'
+import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   DateField,
@@ -454,16 +448,13 @@ watch(
             </Card>
           </template>
 
-          <!-- 空状态 -->
-          <Empty v-else>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TrendingUp class="w-10 h-10" />
-              </EmptyMedia>
-            </EmptyHeader>
-            <EmptyTitle>线索信息加载失败</EmptyTitle>
-            <EmptyDescription>请稍后重试</EmptyDescription>
-          </Empty>
+          <!-- 错误状态 -->
+          <ErrorState
+            v-else
+            variant="error"
+            title="线索信息加载失败"
+            description="请稍后重试"
+          />
         </div>
       </ScrollArea>
 

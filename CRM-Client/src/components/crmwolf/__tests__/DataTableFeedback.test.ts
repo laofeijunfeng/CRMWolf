@@ -100,6 +100,21 @@ describe('DataTable feedback states', () => {
     expect(wrapper.emitted('filter-reset')).toHaveLength(1)
   })
 
+  it('does not leak custom no-data emptyTitle into filtered empty state', () => {
+    const wrapper = mount(DataTable, {
+      props: {
+        ...baseProps,
+        data: [],
+        emptyTitle: '暂无客户',
+        filters: [{ field: 'name', op: 'contains', value: 'missing' }],
+      },
+    })
+
+    expect(wrapper.text()).toContain('未找到匹配结果')
+    expect(wrapper.text()).not.toContain('暂无客户')
+    expect(wrapper.text()).toContain('请调整筛选条件或清除筛选后重试')
+  })
+
   it('keeps the explicit fixed height when fill strategy is used', () => {
     const wrapper = mount(DataTable, {
       props: {

@@ -304,13 +304,18 @@ const previewAllowsDownload = computed(() =>
       </article>
     </div>
 
-    <Empty v-else class="file-attachment__empty">
+    <Empty
+      v-else
+      density="compact"
+      :variant="compact ? 'plain' : 'dashed'"
+      class="file-attachment__empty"
+    >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <CheckCircle2 v-if="mode === 'readonly'" class="h-5 w-5" aria-hidden="true" />
-          <Upload v-else class="h-5 w-5" aria-hidden="true" />
+          <CheckCircle2 v-if="mode === 'readonly'" aria-hidden="true" />
+          <Upload v-else aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle class="text-sm font-medium">{{ emptyText }}</EmptyTitle>
+        <EmptyTitle>{{ emptyText }}</EmptyTitle>
       </EmptyHeader>
     </Empty>
 
@@ -510,23 +515,10 @@ const previewAllowsDownload = computed(() =>
 }
 
 .file-attachment__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: $space-2;
   min-height: 56px;
   padding: $space-2 $space-3;
-  border: 1px dashed hsl(var(--border));
   border-radius: var(--radius-md);
-  color: hsl(var(--muted-foreground));
   background: var(--wash-hover);
-  font-size: var(--font-size-body);
-}
-
-.file-attachment__empty-icon {
-  width: 18px;
-  height: 18px;
-  color: hsl(var(--muted-foreground));
 }
 
 .file-attachment--compact {

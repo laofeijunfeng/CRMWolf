@@ -9,6 +9,7 @@
  * 无障碍：WCAG AA 级别（焦点、对比度、aria-label）
  */
 import { Card } from '@/components/ui/card'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 
 interface Props {
   /** 标题 */
@@ -91,9 +92,11 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
       <!-- Empty State -->
       <div v-else-if="items.length === 0" class="list-card-empty">
         <slot name="empty">
-          <div class="list-card-empty-state" role="status">
-            {{ emptyText }}
-          </div>
+          <Empty density="compact" class="list-card-empty-state w-full" role="status">
+            <EmptyHeader>
+              <EmptyTitle>{{ emptyText }}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
         </slot>
       </div>
 
@@ -234,16 +237,6 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 68px;
-  padding: $space-3 $space-4;
-}
-
-.list-card-empty-state {
-  width: 100%;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: hsl(var(--muted-foreground));
-  text-align: center;
 }
 
 // ==================== List Items ====================
@@ -332,15 +325,13 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   box-shadow: none;
 
   .list-card-empty {
-    min-height: 36px;
     justify-content: flex-start;
-    padding: $space-2 $space-3;
   }
 
   .list-card-empty-state {
-    color: hsl(var(--muted-foreground));
-    font-size: var(--font-size-caption);
-    font-weight: 400;
+    min-height: 36px;
+    align-items: flex-start;
+    padding: $space-2 $space-3;
     text-align: left;
   }
 
@@ -364,7 +355,6 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 // ==================== Responsive ====================
 @media (max-width: $bp-md - 1) {
   .list-card-header,
-  .list-card-empty,
   .list-card-item {
     padding-left: $space-3;
     padding-right: $space-3;

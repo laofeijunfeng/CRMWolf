@@ -28,12 +28,14 @@ const props = withDefaults(defineProps<{
   options?: readonly MultiSelectOption[]
   placeholder?: string
   searchPlaceholder?: string
+  emptyText?: string
   disabled?: boolean
 }>(), {
   modelValue: () => [],
   options: () => [],
   placeholder: '请选择',
   searchPlaceholder: '搜索...',
+  emptyText: '未找到匹配项',
   disabled: false,
 })
 
@@ -81,7 +83,7 @@ function toggleValue(value: string): void {
       <Command>
         <CommandInput :placeholder="props.searchPlaceholder" />
         <CommandList class="max-h-64">
-          <CommandEmpty>没有匹配成员</CommandEmpty>
+          <CommandEmpty>{{ props.emptyText }}</CommandEmpty>
           <CommandGroup>
             <CommandItem
               v-for="option in props.options"

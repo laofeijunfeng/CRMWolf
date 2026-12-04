@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { DetailSheet, DetailSheetContent, DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { DataViewStatePanel } from '@/components/crmwolf'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -402,9 +403,13 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
         <ErrorState v-if="recipientsError" variant="error" :title="recipientsError.title" :description="recipientsError.description" />
         <ErrorState v-if="publishError" variant="error" :title="publishError.title" :description="publishError.description" />
         <ErrorState v-if="loadError" variant="error" :title="loadError.title" :description="loadError.description" />
-        <div v-if="!loadError && rules.length === 0" class="rounded-lg border border-dashed p-8 text-sm text-muted-foreground">
-          {{ loading ? '正在加载提醒规则' : '还没有提醒规则。新建一条按字段条件每天检查的提醒。' }}
-        </div>
+        <DataViewStatePanel
+          v-if="!loadError && rules.length === 0"
+          :state="loading ? 'loading' : 'empty'"
+          empty-reason="not-created"
+          empty-title="还没有提醒规则"
+          empty-description="新建一条按字段条件每天检查的提醒。"
+        />
         <div v-else-if="rules.length" class="divide-y">
           <article v-for="rule in rules" :key="rule.id" class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-4">
             <Switch :model-value="rule.enabled" :disabled="!canPublish || saving" :aria-label="`${rule.enabled ? '停用' : '启用'}${rule.name}`" @update:model-value="toggleEnabled(rule, $event)" />
@@ -415,7 +420,11 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
       </TabsContent>
       <TabsContent value="runs">
         <ErrorState v-if="runsError" variant="error" :title="runsError.title" :description="runsError.description" />
-        <div v-if="runs.length === 0" class="py-8 text-sm text-muted-foreground">还没有发出的提醒。</div>
+        <DataViewStatePanel
+          v-if="!runsError && runs.length === 0"
+          state="empty"
+          empty-title="还没有发出的提醒"
+        />
         <article v-for="run in runs" :key="run.id" class="border-b py-4">
           <div class="font-medium">{{ run.message }}</div>
           <p class="mt-1 text-sm text-muted-foreground">送达 {{ run.sent_count }} 人，跳过 {{ run.skipped_count }} 人</p>

@@ -19,12 +19,14 @@ import {
   PaginationPrevious,
   PaginationNext
 } from '@/components/ui/pagination'
+import { Inbox, Lock, SearchX } from 'lucide-vue-next'
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyTitle,
-  EmptyContent
+  EmptyMedia,
+  EmptyTitle
 } from '@/components/ui/empty'
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import LiveRegion from './LiveRegion.vue'
@@ -103,10 +105,14 @@ interface Props {
   scrollMode?: 'contained' | 'page' | 'none' | undefined
   /** 窄屏分页使用紧凑布局 */
   compactPagination?: boolean
-  /** 空状态标题 */
+  /** 空状态标题（无数据 / 未创建场景） */
   emptyTitle?: string
-  /** 空状态说明 */
+  /** 空状态说明（无数据 / 未创建场景） */
   emptyDescription?: string
+  /** 筛选无匹配时的自定义标题；未传时使用「未找到匹配结果」 */
+  filteredEmptyTitle?: string
+  /** 筛选无匹配时的自定义说明 */
+  filteredEmptyDescription?: string
   /** 默认固定左侧列数（默认 1，优先级低于 column.fixed） */
   fixedLeftCount?: number
   /** 默认固定右侧列数（默认 0，优先级低于 column.fixed） */
@@ -215,6 +221,8 @@ const props = withDefaults(defineProps<Props>(), {
   emptyTitle: '暂无数据',
   emptyReason: null,
   emptyDescription: '',
+  filteredEmptyTitle: '',
+  filteredEmptyDescription: '',
   fixedLeftCount: 1,
   fixedRightCount: 0,
   rowInteractive: false,
@@ -359,15 +367,27 @@ const hasBlockingError = computed(() =>
 const hasRefreshError = computed(() =>
   effectiveViewState.value === 'error' && props.data.length > 0
 )
+const hasActiveSearch = computed(() => (props.search ?? '').trim().length > 0)
 const emptyReason = computed<EmptyStateReason>(() =>
-  props.emptyReason ?? (effectiveFilters.value.length > 0 ? 'filtered' : 'no-data')
+  props.emptyReason ?? (effectiveFilters.value.length > 0 || hasActiveSearch.value ? 'filtered' : 'no-data')
 )
-const emptyCopy = computed(() =>
-  getEmptyStateCopy(emptyReason.value, {
+const emptyCopy = computed(() => {
+  if (emptyReason.value === 'filtered') {
+    return getEmptyStateCopy('filtered', {
+      ...(props.filteredEmptyTitle !== '' ? { title: props.filteredEmptyTitle } : {}),
+      ...(props.filteredEmptyDescription !== '' ? { description: props.filteredEmptyDescription } : {})
+    })
+  }
+  return getEmptyStateCopy(emptyReason.value, {
     ...(props.emptyTitle !== '暂无数据' ? { title: props.emptyTitle } : {}),
     ...(props.emptyDescription !== '' ? { description: props.emptyDescription } : {})
   })
-)
+})
+const emptyIcon = computed(() => {
+  if (emptyReason.value === 'filtered') return SearchX
+  if (emptyReason.value === 'forbidden') return Lock
+  return Inbox
+})
 const paginationEntries = computed<PaginationEntry[]>(() =>
   buildPaginationEntries(props.page, totalPages.value)
 )
@@ -1294,8 +1314,11 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="data.length === 0" class="data-table-mobile-empty">
-            <Empty class="border-0">
+            <Empty role="status">
               <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <component :is="emptyIcon" aria-hidden="true" />
+                </EmptyMedia>
                 <EmptyTitle>{{ emptyCopy.title }}</EmptyTitle>
                 <EmptyDescription v-if="emptyCopy.description">
                   {{ emptyCopy.description }}
@@ -1433,8 +1456,11 @@ onBeforeUnmount(() => {
             </tr>
             <tr v-if="data.length === 0" class="data-table-empty-row">
               <td :colspan="processedColumns.length + (selectable ? 1 : 0) + (hasDesktopRowActions ? 1 : 0)" class="data-table-empty-cell">
-                <Empty class="border-0">
+                <Empty role="status">
                   <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <component :is="emptyIcon" aria-hidden="true" />
+                    </EmptyMedia>
                     <EmptyTitle>{{ emptyCopy.title }}</EmptyTitle>
                     <EmptyDescription v-if="emptyCopy.description">
                       {{ emptyCopy.description }}

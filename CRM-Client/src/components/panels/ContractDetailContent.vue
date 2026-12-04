@@ -9,7 +9,6 @@ import { toast } from 'vue-sonner'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
-  AlertCircle,
   Briefcase,
   Building2,
   Calendar,
@@ -844,19 +843,18 @@ onBeforeUnmount((): void => {
           <template v-else-if="errorMessage">
             <Card class="state-card">
               <CardContent class="state-card-content">
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <AlertCircle class="w-10 h-10" />
-                    </EmptyMedia>
-                  </EmptyHeader>
-                  <EmptyTitle>{{ errorMessage }}</EmptyTitle>
-                  <EmptyDescription>请检查网络连接后重试。</EmptyDescription>
-                </Empty>
-                <Button variant="outline" @click="handleRetry">
-                  <RefreshCw class="w-4 h-4 mr-2" />
-                  重新加载
-                </Button>
+                <ErrorState
+                  variant="error"
+                  :title="errorMessage"
+                  description="请检查网络连接后重试。"
+                >
+                  <template #action>
+                    <Button variant="outline" @click="handleRetry">
+                      <RefreshCw class="w-4 h-4 mr-2" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
               </CardContent>
             </Card>
           </template>
@@ -1135,27 +1133,27 @@ onBeforeUnmount((): void => {
             />
             <Card v-else-if="readonly && canShowPaymentPlans" class="state-card" data-testid="contract-payment-plans-readonly">
               <CardContent class="payment-placeholder-content">
-                <Empty>
+                <Empty role="status">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
-                      <ReceiptText class="w-10 h-10" />
+                      <ReceiptText aria-hidden="true" />
                     </EmptyMedia>
+                    <EmptyTitle>此处不展示回款计划</EmptyTitle>
+                    <EmptyDescription>如需查看或登记回款计划，请前往合同管理。</EmptyDescription>
                   </EmptyHeader>
-                  <EmptyTitle>此处不展示回款计划</EmptyTitle>
-                  <EmptyDescription>如需查看或登记回款计划，请前往合同管理。</EmptyDescription>
                 </Empty>
               </CardContent>
             </Card>
             <Card v-else class="state-card">
               <CardContent class="payment-placeholder-content">
-                <Empty>
+                <Empty role="status">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
-                      <ReceiptText class="w-10 h-10" />
+                      <ReceiptText aria-hidden="true" />
                     </EmptyMedia>
+                    <EmptyTitle>回款计划暂不可用</EmptyTitle>
+                    <EmptyDescription>合同签署后可创建和登记回款计划。</EmptyDescription>
                   </EmptyHeader>
-                  <EmptyTitle>回款计划暂不可用</EmptyTitle>
-                  <EmptyDescription>合同签署后可创建和登记回款计划。</EmptyDescription>
                 </Empty>
               </CardContent>
             </Card>

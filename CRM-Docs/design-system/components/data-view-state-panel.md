@@ -12,7 +12,9 @@
 | `state` | `loading` / `error` / `empty` / `ready`；ready 渲染默认插槽 | 必填 |
 | `loadingType` · `loadingRows` | 默认骨架类型（list / card / table）与行数 | card · 3 |
 | `errorTitle` · `errorDescription` | 失败文案 | 「加载失败」·「请检查网络连接后重试。」 |
-| `emptyTitle` · `emptyDescription` | 空状态文案 | 「暂无数据」· 空 |
+| `emptyReason` | 空状态原因（`no-data` / `filtered` / `not-created` / `forbidden`），自动映射默认文案 | — |
+| `emptyTitle` · `emptyDescription` | 空状态文案（显式传入时覆盖 `emptyReason` 默认文案） | 「暂无数据」· 空 |
+| `density` | 空状态密度：`default`（标准） / `compact`（紧凑） | `default` |
 | `class` | 外层样式，不得覆盖页面滚动容器 | — |
 
 事件：`retry`，由默认「重新加载」按钮触发。
@@ -25,11 +27,19 @@
 - `empty-action`：空状态下的后续动作。
 - 默认插槽：ready 时的内容。
 
+## 空状态三层密度规范
+
+所有空状态统一复用 `components/ui/empty` 原语（默认 `variant="plain"` 无边框，仅上传/拖放区使用 `variant="dashed"`），禁止另建第三套空状态组件或手写空状态块：
+
+1. **Standard（`density="default"`）**：页面、列表与主标签页空态（`DataViewStatePanel`、`DataTable`）。`py-9 px-6`，15px 标题 / 13px 说明，可选 36px `EmptyMedia variant="icon"`，最多 1 个主 CTA。
+2. **Compact（`density="compact"`）**：卡片、详情子面板、看板空列、图表与附件区（`ListCard`、`DataViewStatePanel(density="compact")`、`FileAttachment`、`AreaTrendChart`）。最小高度 76px，14px 柔和正文；卡片头部已有「+ 添加 / + 新建 / 管理成员」等入口时，空态内不重复放置 CTA。
+3. **Inline（下拉/选择器）**：`CommandEmpty` 及 Combobox 下拉空态，统一使用 `py-6 text-center text-sm text-muted-foreground` 与 `role="status"`。
+
 ## 使用约束
 
 - 页面不得另建 EmptyState 或手写空、错、加载块；DataTable 已内置本组件，见[表格](table.md#实现契约)。
-- 空状态区分无数据、筛选无结果与无权限，文案说明原因与下一步。
-- 空状态主 CTA 用 lg 尺寸，每个空状态只有一个主操作，见[按钮](button.md)。
+- 错误态与无权限态必须使用 `ErrorState` 或 `DataViewStatePanel state="error"`，不得用 `<Empty>` 承载错误反馈。
+- 空状态区分 `no-data` / `filtered` / `not-created` / `forbidden`，筛选无匹配时展示「未找到匹配结果」与清除筛选动作，不泄露无数据时的「暂无某对象」标题。
 - 加载区域带 `role="status"` 与 `aria-busy`，骨架本身对读屏隐藏。
 
 [返回组件契约](README.md)

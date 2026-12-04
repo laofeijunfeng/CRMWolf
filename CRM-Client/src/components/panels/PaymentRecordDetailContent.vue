@@ -14,7 +14,6 @@
  */
 import { computed, ref, watch } from 'vue'
 import {
-  AlertCircle,
   Calendar,
   CheckCircle2,
   Eye,
@@ -41,13 +40,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle
-} from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
@@ -561,19 +553,18 @@ watch(
           <template v-else-if="errorMessage && !hasRecord">
             <Card class="state-card">
               <CardContent class="state-card-content">
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <AlertCircle aria-hidden="true" />
-                    </EmptyMedia>
-                    <EmptyTitle>{{ errorMessage }}</EmptyTitle>
-                    <EmptyDescription>请检查网络连接后重试。</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-                <Button variant="outline" type="button" @click="loadDetail">
-                  <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                  重新加载
-                </Button>
+                <ErrorState
+                  variant="error"
+                  :title="errorMessage"
+                  description="请检查网络连接后重试。"
+                >
+                  <template #action>
+                    <Button variant="outline" type="button" @click="loadDetail">
+                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
               </CardContent>
             </Card>
           </template>
@@ -581,9 +572,9 @@ watch(
           <template v-else-if="hasRecord">
             <Card v-if="errorMessage" class="state-card" role="alert">
               <CardContent class="state-card-content state-card-content-inline">
-                <div>
-                  <EmptyTitle>{{ errorMessage }}</EmptyTitle>
-                  <EmptyDescription>当前显示的是最近一次已知状态，可重新加载确认最终结果。</EmptyDescription>
+                <div class="space-y-1">
+                  <p class="text-sm font-medium text-foreground">{{ errorMessage }}</p>
+                  <p class="text-xs text-muted-foreground">当前显示的是最近一次已知状态，可重新加载确认最终结果。</p>
                 </div>
                 <Button variant="outline" type="button" @click="loadDetail">
                   <RefreshCw data-icon="inline-start" aria-hidden="true" />

@@ -52,23 +52,6 @@ export function getSuccessMessage(action: string, target?: string): string {
     : `操作${verb}，可以继续下一步`
 }
 
-export function getEmptyStateMessage(context: string): { title: string; description: string } {
-  const emptyStateMap: Record<string, { title: string; description: string }> = {
-    审批节点: { title: '设置审批流程', description: '点击添加审批节点，配置审批权限' },
-    审批流程: { title: '创建审批流程', description: '点击新建按钮，定义审批规则' },
-    客户列表: { title: '添加客户', description: '点击新建客户，开始管理销售业务' },
-    商机列表: { title: '创建商机', description: '点击新建商机，跟进销售机会' },
-    合同列表: { title: '创建合同', description: '点击新建合同，管理合同签署' },
-    待办事项: { title: '添加待办', description: '点击创建待办，规划日常工作' },
-    客户活动: { title: '记录客户活动', description: '点击添加活动，维护客户关系' },
-  }
-
-  return emptyStateMap[context] ?? {
-    title: `开始添加${context}`,
-    description: `点击操作按钮，创建新${context}`,
-  }
-}
-
 export function showError(error: unknown, context: string): void {
   toast.error(getErrorMessage(error, context))
 }
