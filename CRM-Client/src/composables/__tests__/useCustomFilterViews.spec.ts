@@ -753,4 +753,91 @@ describe('useCustomFilterViews', () => {
 
     expect(displayMode.value).toBe('board')
   })
+
+  it('creates a blank custom view with an unused sequential name and activates it', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([{ field: 'status', op: 'in', value: ['active'] }])
+    const activeSorts = ref<ListSortCondition[]>([{ field: 'created_time', direction: 'desc' }])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([
+      { key: 'account_name', order: 0, visible: true },
+    ])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const onViewApplySuccess = vi.fn()
+    const views = useCustomFilterViews({
+      viewKey: 'customers.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      refresh,
+      onViewApplySuccess,
+    })
+    views.customViews.value = [{ ...customView, name: '未命名视图 1' }]
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValue({
+      ...customView,
+      id: 9,
+      preference_key: 'custom:9',
+      name: '未命名视图 2',
+      config: { version: 1, columns: activeColumns.value, filters: [], sorts: [] },
+    })
+
+    await views.createBlankCustomView()
+
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('customers.list', {
+      name: '未命名视图 2',
+      config: { version: 1, columns: activeColumns.value, filters: [], sorts: [] },
+    })
+    expect(activeTab.value).toBe('custom-view:9')
+    expect(activeFilters.value).toEqual([])
+    expect(activeSorts.value).toEqual([])
+    expect(onViewApplySuccess).toHaveBeenCalledWith('custom-view:9')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('duplicates a custom view via tab.onDuplicate and exposes filterConditions on custom tabs', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([])
+    const activeSorts = ref<ListSortCondition[]>([])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const views = useCustomFilterViews({
+      viewKey: 'customers.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      refresh,
+    })
+    const sourceView: ViewPreferenceItem = {
+      ...customView,
+      id: 3,
+      name: '重点客户',
+      config: {
+        version: 1,
+        columns: [{ key: 'account_name', order: 0, visible: true }],
+        filters: [{ field: 'status', op: 'eq', value: ['active'] }],
+        sorts: [{ field: 'created_time', direction: 'desc' }],
+      },
+    }
+    views.customViews.value = [sourceView]
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValue({
+      ...sourceView,
+      id: 4,
+      preference_key: 'custom:4',
+      name: '重点客户 副本',
+    })
+
+    const [tab] = views.customViewTabs.value
+    expect(tab?.filterConditions).toEqual([{ field: 'status', op: 'eq', value: ['active'] }])
+    tab?.onDuplicate?.()
+    await flushPromises()
+
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('customers.list', {
+      name: '重点客户 副本',
+      config: sourceView.config,
+    })
+    expect(activeTab.value).toBe('custom-view:4')
+    expect(activeFilters.value).toEqual([{ field: 'status', op: 'eq', value: ['active'] }])
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
 })

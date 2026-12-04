@@ -9,7 +9,7 @@ const props = defineProps<{
   class?: HTMLAttributes["class"]
 }>()
 
-const { toggleSidebar } = useSidebar()
+const { state, toggleSidebar } = useSidebar()
 </script>
 
 <template>
@@ -18,6 +18,7 @@ const { toggleSidebar } = useSidebar()
     variant="ghost"
     size="icon"
     :class="cn('size-7', props.class)"
+    :title="state === 'collapsed' ? '展开侧边栏' : '收起侧边栏'"
     aria-label="切换侧边栏"
     @click="toggleSidebar"
   >

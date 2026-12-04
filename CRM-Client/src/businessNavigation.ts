@@ -34,20 +34,47 @@ export const canAccessBusinessPath = (
 }
 
 export const BUSINESS_JOURNEYS_PATH = '/business-journeys'
+export const APPROVALS_PATH = '/approvals'
 export const SALES_DASHBOARD_PATH = '/sales-dashboard'
+
+/**
+ * 审批中心入口权限。
+ * 审批中心同时承载“待我审批”和“我提交的”，所以普通销售只有提交/查看业务权限时也应看到入口。
+ */
+export const APPROVAL_ENTRY_PERMISSIONS: readonly string[] = [
+  'contract:view:own',
+  'contract:view:all',
+  'contract:create',
+  'contract:submit',
+  'contract:cancel',
+  'invoice:view:own',
+  'invoice:view:all',
+  'invoice:create',
+  'invoice:submit',
+  'invoice:withdraw',
+  'invoice:mark_issued',
+  'invoice_reissue:create',
+  'payment:view:own',
+  'payment:view:all',
+  'payment:confirm',
+  'payment:submit',
+  'payment:withdraw',
+  'license:issue',
+]
 
 /** 仅控制菜单入口、不进入路由守卫的权限要求。 */
 const NAV_ONLY_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [BUSINESS_JOURNEYS_PATH]: ['customer:view:all', 'customer:view:own', 'opportunity:view:all', 'opportunity:view:own'],
+  [APPROVALS_PATH]: APPROVAL_ENTRY_PERMISSIONS,
   [SALES_DASHBOARD_PATH]: ['sales_dashboard:view:own', 'sales_dashboard:view:team', 'sales_dashboard:view:all'],
 }
-
 export type BusinessNavPath =
   | '/assistant'
   | '/leads'
   | '/customers'
   | '/customer-tracking'
   | typeof BUSINESS_JOURNEYS_PATH
+  | typeof APPROVALS_PATH
   | '/opportunities'
   | '/contracts'
   | '/payments/plans'
@@ -75,6 +102,7 @@ export const BUSINESS_NAV_GROUPS: readonly BusinessNavGroup[] = [
       { label: '客户管理', path: '/customers' },
       { label: '客户追踪', path: '/customer-tracking' },
       { label: '业务旅程', path: BUSINESS_JOURNEYS_PATH },
+      { label: '审批中心', path: APPROVALS_PATH },
     ],
   },
   {

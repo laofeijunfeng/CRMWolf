@@ -1,13 +1,17 @@
+import type { ComputedRef, InjectionKey } from 'vue'
 import type { ColumnConfigOption } from './columnConfigTypes'
 import {
   isDatePresetOperator,
   listFilterOperatorsByType,
+  normalizeListFilterOperator,
   type ListFilterCondition,
   type ListFilterField,
   type ListFilterOption,
   type ListFilterRangeConfig,
 } from './listFilterTypes'
 import type { ListSortCondition, ListSortField } from './listSortTypes'
+export const DATA_TABLE_FILTER_FIELDS_KEY: InjectionKey<ComputedRef<ListFilterField[]>> = Symbol('data-table-filter-fields')
+
 
 export interface FilterSummaryItem {
   id: string
@@ -134,12 +138,16 @@ export function buildFilterSummaryItems(
     if (!field) return []
 
     const isNumberRangeBetween = field.type === 'number' && condition.op === 'between' && field.range !== undefined
+    const normalizedOperator = isNumberRangeBetween
+      ? 'between'
+      : normalizeListFilterOperator(field.type, condition.op)
+    if (normalizedOperator === undefined) return []
     const operatorLabel = isNumberRangeBetween
       ? ''
-      : operatorLabelByType.get(`${field.type}:${condition.op}`)
+      : operatorLabelByType.get(`${field.type}:${normalizedOperator}`)
     if (operatorLabel === undefined) return []
 
-    if (condition.op === 'between') {
+    if (normalizedOperator === 'between') {
       const validBetween = isNumberRangeBetween
         ? formatNumberRange(condition.value, field.range) !== undefined
         : formatDateRange(condition.value) !== undefined

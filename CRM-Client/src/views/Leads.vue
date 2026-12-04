@@ -21,7 +21,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, SelectField, TableRowActions, TextareaField } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, SelectField, TableRowActions, TableToolbarButton, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -698,6 +698,10 @@ useTopBarRegistration({
   ]
 })
 
+const handleTabChange = (key: string): void => {
+  headerStore.setActiveTab(key)
+}
+
 // Watch activeTab changes from headerStore
 watchEffect(() => {
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
@@ -735,7 +739,7 @@ watchEffect(() => {
       :page="pagination.current"
       :page-size="pagination.pageSize"
       :total="pagination.total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       empty-title="暂无线索"
@@ -782,6 +786,25 @@ watchEffect(() => {
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="handleTabChange"
+        />
+      </template>
+      <template v-if="canCreateLead && !isMobile" #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="新增线索"
+          aria-label="新增线索"
+          @click="showLeadCreateDialog = true"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
           <div class="crm-mobile-card__header">

@@ -276,21 +276,26 @@ onMounted(() => {
 
 <template>
   <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
-    <div class="mb-space-3 flex min-h-control items-center justify-start gap-space-2" aria-label="销售漏斗工具栏">
+    <div class="mb-space-3 flex min-h-8 items-center justify-start gap-1.5 max-md:min-h-control md:justify-end" aria-label="销售漏斗工具栏">
       <ListFilterPopover
         :model-value="activeFilters"
         :fields="filterFields"
         @update:model-value="activeFilters = $event"
         @apply="handleFilterApply"
       />
+      <span class="h-4 w-px mx-1 bg-border shrink-0" aria-hidden="true" />
       <TableToolbarButton
-        class="shrink-0 grow-0 [&_svg]:size-icon-xs"
+        icon-only
+        tooltip="刷新"
+        aria-label="刷新"
         :disabled="loading"
-        aria-label="刷新销售看板"
         @click="loadDashboard"
       >
-        <RefreshCw :class="{ 'animate-spin motion-reduce:animate-none': loading }" aria-hidden="true" />
-        刷新
+        <RefreshCw
+          class="size-4"
+          :class="{ 'animate-spin motion-reduce:animate-none': loading }"
+          aria-hidden="true"
+        />
       </TableToolbarButton>
     </div>
 

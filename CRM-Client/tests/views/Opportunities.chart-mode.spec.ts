@@ -93,6 +93,8 @@ vi.mock('@/api/procurement', () => ({
 vi.mock('@/components/crmwolf', () => ({
   AmountText: defineComponent({ name: 'AmountText', setup: (_, { slots }) => () => h('span', slots.default?.()) }),
   TableRowActions: defineComponent({ name: 'TableRowActions', setup: () => () => h('div') }),
+  TableToolbarButton: defineComponent({ name: 'TableToolbarButton', setup: (_, { slots }) => () => h('button', slots.default?.()) }),
+  TopBarTabs: defineComponent({ name: 'TopBarTabs', setup: () => () => h('div') }),
   DataTable: defineComponent({
     name: 'DataTable',
     props: {

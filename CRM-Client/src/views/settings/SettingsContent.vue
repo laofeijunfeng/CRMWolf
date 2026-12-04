@@ -6,12 +6,9 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 
 interface Props {
   ariaLabel: string
-  description?: string
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  description: '',
-})
+defineProps<Props>()
 
 const route = useRoute()
 const isMobile = useMobileViewport()
@@ -22,7 +19,6 @@ const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['
   <main class="settings-content" :class="{ 'settings-content--gated': isDesktopOnlyGated }" :aria-label="ariaLabel">
     <MobileDesktopOnlyGuard v-if="isDesktopOnlyGated" :title="ariaLabel" />
     <template v-else>
-      <p v-if="props.description.length > 0" class="settings-content__description">{{ props.description }}</p>
       <slot />
     </template>
   </main>
@@ -38,12 +34,6 @@ const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['
   display: flex;
   flex-direction: column;
   gap: $space-4;
-}
-
-.settings-content__description {
-  margin: 0;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
 }
 
 :deep(.settings-form-grid) {

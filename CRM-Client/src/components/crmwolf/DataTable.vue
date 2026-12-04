@@ -9,7 +9,7 @@
  * - 桌面行操作采用“主操作 + 更多菜单”，右键作为快捷入口
  * - 统一样式（行高 44px、语义表头背景等）
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   Pagination,
@@ -43,7 +43,12 @@ import DataTableSearch from './DataTableSearch.vue'
 import SelectField from './SelectField.vue'
 import type { ColumnConfigOption } from './columnConfigTypes'
 import type { ListFilterCondition } from './listFilterTypes'
-import { buildFilterSummaryItems, buildSortSummaryItems, countHiddenColumns } from './listViewState'
+import {
+  buildFilterSummaryItems,
+  buildSortSummaryItems,
+  countHiddenColumns,
+  DATA_TABLE_FILTER_FIELDS_KEY,
+} from './listViewState'
 import type { ListSortCondition } from './listSortTypes'
 import { projectListFieldCatalog, type DataTableColumn, type ListFieldDefinition } from './listFieldCatalog'
 import { buildPaginationEntries, type PaginationEntry } from './paginationWindow'
@@ -394,6 +399,7 @@ const paginationEntries = computed<PaginationEntry[]>(() =>
 const projectedFields = computed(() => projectListFieldCatalog(props.fields))
 const tableColumns = computed<DataTableColumn[]>(() => projectedFields.value.columns)
 const normalizedFilterFields = computed(() => projectedFields.value.filterFields)
+provide(DATA_TABLE_FILTER_FIELDS_KEY, normalizedFilterFields)
 const normalizedFilters = computed<ListFilterCondition[]>(() => props.filters ?? [])
 const effectiveFilters = computed<ListFilterCondition[]>(() => props.effectiveFilters ?? normalizedFilters.value)
 const filterViewSaveAvailable = computed(() => props.filterViewSaveEnabled === true)
@@ -1080,19 +1086,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="data-table-wrapper">
-    <!-- 加载状态 -->
-    <LoadingSkeleton
-      v-if="isInitialLoading"
-      type="list"
-      :rows="10"
-      show-avatar
-    />
-
     <!-- 表格卡片 -->
     <div
-      v-else
       ref="tableCardRef"
-      :aria-busy="isRefreshing ? 'true' : undefined"
+      :aria-busy="isRefreshing || isInitialLoading ? 'true' : undefined"
       class="data-table-card"
       :class="[{ 'has-mobile-cards': resolvedMobileMode === 'card' }, tableCardClass]"
       :style="tableCardStyle"
@@ -1115,10 +1112,13 @@ onBeforeUnmount(() => {
         </ContextMenuContent>
       </ContextMenu>
       <div
-        v-if="hasTableTools || $slots['tableTools']"
+        v-if="hasTableTools || $slots['tableTools'] || $slots['toolbarLeft']"
         class="data-table-tools"
         :class="{ 'data-table-tools--desktop-only': !props.searchEnabled }"
       >
+        <div v-if="$slots['toolbarLeft']" class="data-table-tools-left">
+          <slot name="toolbarLeft" />
+        </div>
         <div class="data-table-tools-actions">
           <DataTableSearch
             v-if="props.searchEnabled"
@@ -1202,6 +1202,16 @@ onBeforeUnmount(() => {
       <!-- 非列表展示优先于列表错误，避免列表失败盖住看板或图表 -->
       <div v-if="$slots['replacement']" class="data-table-content data-table-content--replacement">
         <slot name="replacement" />
+      </div>
+      <div
+        v-else-if="isInitialLoading"
+        class="data-table-loading"
+      >
+        <LoadingSkeleton
+          type="list"
+          :rows="10"
+          show-avatar
+        />
       </div>
       <div
         v-else-if="hasBlockingError"
@@ -1480,7 +1490,7 @@ onBeforeUnmount(() => {
 
       <!-- 分页区（固定在卡片底部） -->
       <div
-        v-if="!$slots['replacement'] && !embedded"
+        v-if="!$slots['replacement'] && !embedded && !isInitialLoading"
         class="data-table-footer"
         :class="{
           'data-table-footer--compact': compactPagination,
@@ -1543,6 +1553,12 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-xl);
+}
+
+.data-table-loading {
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
 }
 
 .data-table-refreshing {
@@ -1921,20 +1937,29 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   background: hsl(var(--card));
   flex-shrink: 0;
 }
+.data-table-tools-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
 
 .data-table-tools-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 6px;
   margin-left: auto;
 }
 
 .data-table-tools-divider {
   width: 1px;
-  height: 16px;
-  margin: 0 2px;
+  height: 18px;
+  margin: 0 4px;
   background: hsl(var(--border));
   flex-shrink: 0;
 }
@@ -2236,6 +2261,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     margin-left: 0;
   }
 
+  .data-table-tools-left,
   .data-table-desktop-only-tools {
     display: none;
   }
@@ -2284,8 +2310,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
     .data-table-tools {
       min-height: 32px;
+      gap: 16px;
       padding: 0;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       border-bottom: 0;
       background: transparent;
     }

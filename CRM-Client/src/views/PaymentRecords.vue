@@ -19,7 +19,7 @@ import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -931,7 +931,7 @@ defineExpose({
       search-enabled
       search-placeholder="搜索回款编号、客户、合同、阶段、付款方或发票抬头"
       :search-loading="loading"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       compact-pagination
@@ -963,7 +963,30 @@ defineExpose({
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="headerStore.setActiveTab"
+        />
+      </template>
       <template #tableTools>
+        <TableToolbarButton
+          v-if="canCreateRecord"
+          icon-only
+          tooltip="登记回款"
+          aria-label="登记回款"
+          @click="handleCreateRecord"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+        <span
+          v-if="canCreateRecord && !isMobile"
+          class="h-4 w-px mx-1 bg-border shrink-0"
+          aria-hidden="true"
+        />
         <ListDisplayModeSwitcher
           v-if="!isMobile"
           :model-value="displayMode"

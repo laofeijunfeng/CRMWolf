@@ -47,31 +47,7 @@ import { ClipboardCheck } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
-
-/**
- * 审批中心入口权限。
- * 审批中心同时承载“待我审批”和“我提交的”，所以普通销售只有提交/查看业务权限时也应看到入口。
- */
-const APPROVAL_ENTRY_PERMISSIONS = [
-  'contract:view:own',
-  'contract:view:all',
-  'contract:create',
-  'contract:submit',
-  'contract:cancel',
-  'invoice:view:own',
-  'invoice:view:all',
-  'invoice:create',
-  'invoice:submit',
-  'invoice:withdraw',
-  'invoice:mark_issued',
-  'invoice_reissue:create',
-  'payment:view:own',
-  'payment:view:all',
-  'payment:confirm',
-  'payment:submit',
-  'payment:withdraw',
-  'license:issue'
-]
+import { APPROVAL_ENTRY_PERMISSIONS } from '@/businessNavigation'
 
 const router = useRouter()
 const store = useApprovalStore()
@@ -83,7 +59,7 @@ const { pendingCount } = storeToRefs(store)
 // contract for this high-sensitivity navigation entry.
 const canAccessApprovalCenter = computed(() =>
   permissionStore.loadState === 'ready' &&
-  permissionStore.hasAnyPermission(APPROVAL_ENTRY_PERMISSIONS),
+  permissionStore.hasAnyPermission([...APPROVAL_ENTRY_PERMISSIONS]),
 )
 
 /**

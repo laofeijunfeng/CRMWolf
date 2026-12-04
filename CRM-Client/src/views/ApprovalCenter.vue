@@ -40,7 +40,7 @@
         view-key="approval-center.list"
         :effective-filters="effectiveFilters"
         column-config-enabled
-        height="calc(100vh - 108px)"
+        height="calc(100vh - 52px)"
         height-strategy="fill"
         scroll-mode="contained"
         :empty-title="activeTab === 'cc' ? '暂无抄送事项' : '暂无待审批事项'"
@@ -69,6 +69,13 @@
         @retry="reload"
         @load-more="handleLoadMore"
       >
+        <template #toolbarLeft>
+          <TopBarTabs
+            :tabs="tabs"
+            :active-tab="activeTab"
+            @change="headerStore.setActiveTab"
+          />
+        </template>
 
         <!-- 单号列：mono font + 点击复制 -->
         <template #cell-application_number="{ row }">
@@ -830,7 +837,7 @@ import {
   Wallet,
   X,
 } from 'lucide-vue-next'
-import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField } from '@/components/crmwolf'
+import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -2367,7 +2374,6 @@ watch(activeTab, (): void => {
   resetCcDetail()
   sheetVisible.value = false
   page.value = 1
-  rows.value = []
   void fetchList()
 })
 

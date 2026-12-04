@@ -319,7 +319,7 @@ const handleHeaderBack = (): void => {
   const historyBack = typeof window !== 'undefined'
     ? (window.history.state as { back?: string | null } | null)?.back
     : null
-  if (historyBack) {
+  if (typeof historyBack === 'string' && historyBack.length > 0) {
     router.back()
   } else if (isMobileSecondaryRoute.value) {
     router.push('/more')
@@ -493,6 +493,10 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   position: sticky;
   top: 0;
   z-index: $z-index-topbar;  // 90
+
+  @media (min-width: $bp-sm) {  // >=768px 桌面端去全局 Header
+    display: none;
+  }
 
   @media (max-width: $bp-sm - 1) {  // <768px
     height: var(--topbar-height);

@@ -19,7 +19,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -719,7 +719,7 @@ watchEffect(() => {
       :page="pagination.current"
       :page-size="pagination.pageSize"
       :total="pagination.total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       empty-title="暂无发票申请"
@@ -766,6 +766,25 @@ watchEffect(() => {
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="headerStore.setActiveTab"
+        />
+      </template>
+      <template v-if="canCreateInvoice" #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="新建发票"
+          aria-label="新建发票申请"
+          @click="handleCreate"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card__header">
           <MobileMonogram :name="row.customer_name || row.invoice_title_text || row.application_number" />

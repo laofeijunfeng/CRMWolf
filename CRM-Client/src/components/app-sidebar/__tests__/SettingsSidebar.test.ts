@@ -32,7 +32,7 @@ describe('SettingsSidebar navigation contract', () => {
           SidebarFooter: passthrough, SidebarMenu: passthrough, SidebarMenuItem: passthrough,
           SidebarGroup: passthrough, SidebarGroupContent: passthrough,
           SidebarMenuButton: { template: '<button><slot /></button>' },
-          SidebarRail: true, NavMain: true, NavUser: true,
+          SidebarRail: true, SidebarTrigger: true, NavMain: true, NavUser: true,
         },
       },
     })

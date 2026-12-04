@@ -54,6 +54,28 @@ describe('list view state summaries', () => {
     ])
   })
 
+  it('normalizes legacy enum eq/neq operators so saved custom views still render filter summaries', () => {
+    expect(buildFilterSummaryItems([
+      { field: 'status', op: 'eq', value: ['active'] },
+      { field: 'status', op: 'neq', value: ['won'] },
+    ], filterFields)).toEqual([
+      expect.objectContaining({
+        field: 'status',
+        fieldLabel: '客户状态',
+        operator: 'eq',
+        operatorLabel: '属于',
+        valueLabel: '跟进中',
+      }),
+      expect.objectContaining({
+        field: 'status',
+        fieldLabel: '客户状态',
+        operator: 'neq',
+        operatorLabel: '不属于',
+        valueLabel: '已签约',
+      }),
+    ])
+  })
+
   it('formats a date range with 至 and drops an incomplete range', () => {
     const [item] = buildFilterSummaryItems([
       { field: 'created_at', op: 'between', value: ['2026-10-20', '2026-10-01'] },

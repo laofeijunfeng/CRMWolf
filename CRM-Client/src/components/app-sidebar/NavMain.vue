@@ -18,7 +18,12 @@
           </SidebarMenuButton>
           <SidebarMenuBadge
             v-if="item.badge !== undefined"
-            class="bg-brand/10 text-brand"
+            :class="[
+              'peer-data-[size=default]/menu-button:top-1/2 -translate-y-1/2 leading-none',
+              item.badgeTone === 'danger'
+                ? 'min-w-5 h-5 px-1.5 rounded-full bg-danger text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground text-xs font-semibold'
+                : 'bg-brand/10 text-brand',
+            ]"
             data-testid="nav-item-badge"
           >
             {{ item.badge }}
@@ -48,6 +53,7 @@ export interface NavMainItem {
   active: boolean
   badge?: number | string
   badgeDescription?: string
+  badgeTone?: 'brand' | 'danger'
 }
 
 export interface NavMainGroup {

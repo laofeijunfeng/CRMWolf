@@ -234,12 +234,12 @@ describe('DataTable row interaction', () => {
 
     for (const viewName of fixedHeightViews) {
       const source = readView(viewName)
-      const expectedHeight = 'height="calc(100vh - 121px)"'
+      const expectedHeight = 'height="calc(100vh - 65px)"'
       expect(source).toContain(expectedHeight)
     }
 
     const approvalSource = readView('ApprovalCenter')
-    expect(approvalSource).toContain('height="calc(100vh - 108px)"')
+    expect(approvalSource).toContain('height="calc(100vh - 52px)"')
 
     for (const viewName of [...fixedHeightViews, 'ApprovalCenter']) {
       const source = readView(viewName)

@@ -186,7 +186,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="账户设置" description="个人资料和登录安全。飞书个人绑定与团队级飞书应用配置不是同一件事。" class="account-settings">
+  <SettingsContent ariaLabel="账户设置" class="account-settings">
     <DataViewStatePanel
       :state="isInitialLoad ? 'loading' : loadError ? 'error' : userInfo === null ? 'empty' : 'ready'"
       error-title="账户信息加载失败"

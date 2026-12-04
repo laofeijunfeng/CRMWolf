@@ -2,6 +2,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Component } from 'vue'
+import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
+import type { FilterSummaryItem } from '@/components/crmwolf/listViewState'
 
 export interface HeaderAction {
   id: string
@@ -40,10 +42,16 @@ export interface TabItem {
   viewKind?: 'built-in' | 'custom'
   /** 自定义视图 ID */
   customViewId?: number
+  /** 视图保存的筛选条件（用于桌面端悬浮预览） */
+  filterConditions?: ListFilterCondition[]
+  /** 视图预计算的筛选摘要（用于无 DataTable 上下文时的悬浮预览） */
+  filterSummary?: FilterSummaryItem[]
   /** 重命名处理 */
   onRename?: () => void
-  /** 移到最前处理 */
+  /** 移到最前 / 置顶处理 */
   onMoveToFirst?: () => void
+  /** 复制处理 */
+  onDuplicate?: () => void
   /** 删除处理 */
   onDelete?: () => void
 }

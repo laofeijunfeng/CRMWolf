@@ -2,13 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Plus } from 'lucide-vue-next'
+import { ArrowLeft, Plus } from 'lucide-vue-next'
 import { Field, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
-import { CheckboxField, DataTable, InputField, TextareaField } from '@/components/crmwolf'
+import { CheckboxField, DataTable, InputField, TableToolbarButton, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
@@ -30,6 +30,7 @@ import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 const route = useRoute()
+const router = useRouter()
 const headerStore = useHeaderStore()
 headerStore.setBack(true, '/settings/procurement-methods')
 const permissionStore = usePermissionStore()
@@ -195,7 +196,28 @@ useTopBarRegistration({
 </script>
 
 <template>
-  <SettingsContent ariaLabel="采购阶段模板" :description="`配置采购方式“${method?.name ?? '未找到'}”的阶段顺序、赢率和跳过规则。`">
+  <SettingsContent ariaLabel="采购阶段模板">
+    <div class="hidden md:flex items-center justify-between gap-4">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="h-8 gap-1.5 rounded-md bg-card border-border shadow-1 text-foreground"
+        @click="router.push('/settings/procurement-methods')"
+      >
+        <ArrowLeft class="size-4" aria-hidden="true" />
+        返回
+      </Button>
+      <TableToolbarButton
+        v-if="hasAccess && canCreate && method !== null"
+        icon-only
+        tooltip="新增阶段"
+        aria-label="新增阶段"
+        @click="showCreate"
+      >
+        <Plus class="size-4" aria-hidden="true" />
+      </TableToolbarButton>
+    </div>
     <ErrorState v-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问采购阶段模板的权限。" />
     <ErrorState v-else-if="methodId === null" variant="error" title="采购方式不存在" description="请从采购方式管理页面选择有效的采购方式。" />
     <DataTable

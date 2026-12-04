@@ -20,7 +20,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Send, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -840,6 +840,10 @@ useTopBarRegistration({
   ]
 })
 
+const handleTabChange = (key: string): void => {
+  headerStore.setActiveTab(key)
+}
+
 // Watch activeTab changes from headerStore
 watchEffect(() => {
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
@@ -887,7 +891,7 @@ defineExpose({
       :page="pagination.current"
       :page-size="pagination.pageSize"
       :total="pagination.total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       compact-pagination
@@ -937,9 +941,31 @@ defineExpose({
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
     >
-      <template #tableTools>
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="handleTabChange"
+        />
+      </template>
+      <template v-if="!isMobile" #tableTools>
+        <TableToolbarButton
+          v-if="canCreateContract"
+          icon-only
+          tooltip="新增合同"
+          aria-label="新增合同"
+          @click="handleCreate"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+        <span
+          v-if="canCreateContract"
+          class="h-4 w-px mx-1 bg-border shrink-0"
+          aria-hidden="true"
+        />
         <ListDisplayModeSwitcher
-          v-if="!isMobile"
           :model-value="displayMode"
           aria-label="合同展示"
           @update:model-value="handleDisplayModeChange"

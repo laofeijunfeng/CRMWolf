@@ -35,6 +35,7 @@ interface UseCustomFilterViewsReturn {
   loadCustomViews: () => Promise<void>
   saveAsCustomView: (filters: ListFilterCondition[]) => Promise<void>
   saveCurrentAsCustomView: () => Promise<void>
+  createBlankCustomView: () => Promise<void>
   mergeTabs: (builtInTabs: TabItem[]) => TabItem[]
   applyCustomViewTab: (tabKey: string) => boolean
   applying: Ref<boolean>
@@ -207,11 +208,15 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
       isCustomView: true,
       viewKind: 'custom',
       customViewId: view.id,
+      filterConditions: cloneFilters((view.config.filters ?? []) as unknown as ListFilterCondition[]),
       onMoveToFirst: (): void => {
         void moveCustomViewToFirst(view)
       },
       onRename: (): void => {
         void renameCustomView(view)
+      },
+      onDuplicate: (): void => {
+        void duplicateCustomView(view)
       },
       onDelete: (): void => {
         void deleteCustomView(view)
@@ -322,6 +327,105 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
     await promptAndCreate(options.activeFilters.value)
   }
 
+  function nextBlankViewName(): string {
+    const existing = new Set(customViews.value.map((item) => (item.name ?? '').trim()))
+    let index = 1
+    while (existing.has(`未命名视图 ${index}`)) {
+      index += 1
+    }
+    return `未命名视图 ${index}`
+  }
+
+  function nextDuplicateViewName(sourceName: string): string {
+    const base = sourceName.trim() || '未命名视图'
+    const existing = new Set(customViews.value.map((item) => (item.name ?? '').trim()))
+    const first = `${base} 副本`
+    if (!existing.has(first)) return first
+    let index = 2
+    while (existing.has(`${first} ${index}`)) {
+      index += 1
+    }
+    return `${first} ${index}`
+  }
+
+  async function createBlankCustomView(): Promise<void> {
+    if (saving.value) return
+    const source = captureCurrentSnapshot()
+    saving.value = true
+    try {
+      const view = await viewPreferenceApi.createCustomView(options.viewKey, {
+        name: nextBlankViewName(),
+        config: buildViewConfig(
+          [],
+          [],
+          options.activeColumns.value.map((column) => ({ ...column })),
+          writableDisplayMode(),
+        ),
+      })
+      if (!isCustomFilterViewTab(source.activeTab)) {
+        builtInViewSnapshot.value = cloneSnapshot(source)
+      }
+      customViews.value = [...customViews.value, view]
+      options.activeFilters.value = []
+      options.activeSorts.value = []
+      options.activeColumns.value = view.config.columns ?? []
+      const tabKey = buildTabKey(view.id)
+      options.activeTab.value = tabKey
+      options.onViewApplySuccess?.(tabKey)
+      await options.refresh()
+      toast.success('已新建视图')
+    } catch {
+      toast.error('新建视图失败')
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function duplicateCustomView(view: ViewPreferenceItem): Promise<void> {
+    if (saving.value) return
+    const source = captureCurrentSnapshot()
+    saving.value = true
+    try {
+      const duplicatedFilters = cloneFilters((view.config.filters ?? []) as unknown as ListFilterCondition[])
+      const duplicatedSorts = ((view.config.sorts ?? []) as unknown as ListSortCondition[]).map((sort) => ({ ...sort }))
+      const duplicatedColumns = (view.config.columns ?? []).map((column) => ({ ...column }))
+      const created = await viewPreferenceApi.createCustomView(options.viewKey, {
+        name: nextDuplicateViewName(view.name ?? '未命名视图'),
+        config: buildViewConfig(
+          duplicatedFilters,
+          duplicatedSorts,
+          duplicatedColumns,
+          options.persistDisplayMode === false ? undefined : view.config.display_mode ?? writableDisplayMode(),
+        ),
+      })
+      if (!isCustomFilterViewTab(source.activeTab)) {
+        builtInViewSnapshot.value = cloneSnapshot(source)
+      }
+      customViews.value = [...customViews.value, created]
+      options.activeFilters.value = cloneFilters((created.config.filters ?? []) as unknown as ListFilterCondition[])
+      options.activeSorts.value = (created.config.sorts ?? []) as unknown as ListSortCondition[]
+      options.activeColumns.value = created.config.columns ?? []
+      if (
+        options.persistDisplayMode !== false
+        && options.activeDisplayMode !== undefined
+        && created.config.display_mode != null
+      ) {
+        options.activeDisplayMode.value = options.normalizeDisplayMode === undefined
+          ? created.config.display_mode
+          : options.normalizeDisplayMode(created.config.display_mode)
+      }
+      const tabKey = buildTabKey(created.id)
+      options.activeTab.value = tabKey
+      options.onViewApplySuccess?.(tabKey)
+      await options.refresh()
+      toast.success('已复制视图')
+    } catch {
+      toast.error('复制视图失败')
+    } finally {
+      saving.value = false
+    }
+  }
+
   function mergeTabs(builtInTabs: TabItem[]): TabItem[] {
     const pinnedTabs = customViews.value
       .filter((view) => view.sort_order !== null)
@@ -334,6 +438,9 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
       ...tab,
       viewKind: 'built-in' as const,
       isCustomView: false,
+      ...(options.getBuiltInFilters === undefined
+        ? {}
+        : { filterConditions: cloneFilters(options.getBuiltInFilters(tab.key)) }),
     }))
 
     return [...pinnedTabs, ...normalizedBuiltInTabs, ...normalTabs]
@@ -547,6 +654,7 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
     loadCustomViews,
     saveAsCustomView,
     saveCurrentAsCustomView,
+    createBlankCustomView,
     mergeTabs,
     applyCustomViewTab,
     applying,

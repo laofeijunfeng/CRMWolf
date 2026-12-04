@@ -3,15 +3,18 @@
     <SidebarHeader>
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton size="lg" class="cursor-default">
-            <div class="flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-card">
-              <img src="/logo.png" alt="CRMWolf Logo" class="size-8 object-contain" />
-            </div>
-            <div class="grid flex-1 text-left text-sm leading-tight">
-              <span class="truncate font-semibold">系统设置</span>
-              <span class="truncate text-xs text-muted-foreground">CRMWolf</span>
-            </div>
-          </SidebarMenuButton>
+          <div class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
+            <SidebarMenuButton size="lg" class="cursor-default flex-1 min-w-0">
+              <div class="flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-card">
+                <img src="/logo.png" alt="CRMWolf Logo" class="size-8 object-contain" />
+              </div>
+              <div class="grid flex-1 text-left text-sm leading-tight">
+                <span class="truncate font-semibold">系统设置</span>
+                <span class="truncate text-xs text-muted-foreground">CRMWolf</span>
+              </div>
+            </SidebarMenuButton>
+            <SidebarTrigger class="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" />
+          </div>
         </SidebarMenuItem>
       </SidebarMenu>
     </SidebarHeader>
@@ -62,6 +65,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  SidebarTrigger,
 } from '@/components/ui/sidebar'
 import NavMain, { type NavMainGroup, type NavMainItem } from './NavMain.vue'
 import NavUser from './NavUser.vue'

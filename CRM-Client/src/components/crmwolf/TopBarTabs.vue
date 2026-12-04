@@ -13,7 +13,7 @@
  * - Badge：支持显示待办数量（红色徽标）
  * - 参考 shadcn-vue 官网顶部导航样式
  */
-import { computed } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TabItem } from '@/stores/header'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
@@ -22,10 +22,38 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { ArrowLeftToLine, MoreVertical, Pencil, Trash2 } from 'lucide-vue-next'
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Layers,
+  ListPlus,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Trash2,
+} from 'lucide-vue-next'
+import type { ListFilterField } from './listFilterTypes'
+import {
+  buildFilterSummaryItems,
+  DATA_TABLE_FILTER_FIELDS_KEY,
+  type FilterSummaryItem,
+} from './listViewState'
 
 // ==================== Types ====================
 interface Props {
@@ -33,24 +61,70 @@ interface Props {
   tabs: TabItem[]
   /** 当前激活的 Tab */
   activeTab: string
-  /** 是否展示自定义视图操作菜单（移动端仅展示名称，操作留给桌面端） */
+  /** 是否展示自定义视图操作菜单及悬浮摘要（移动端仅展示名称，操作留给桌面端） */
   showCustomMenu?: boolean
+  /** 是否展示无外框新建自定义视图按钮（ListPlus） */
+  canAddView?: boolean
+  /** 可选筛选字段定义（未传时自动从 DataTable 注入） */
+  filterFields?: ListFilterField[] | undefined
   /** 额外 class */
-  class?: string
+  class?: string | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   showCustomMenu: true,
+  canAddView: false,
+  filterFields: undefined,
+  class: '',
 })
 
 const emit = defineEmits<{
   'update:activeTab': [value: string]
   'change': [value: string]
+  'add-view': []
 }>()
+
+const injectedFilterFields = inject(DATA_TABLE_FILTER_FIELDS_KEY, null)
+
+// ==================== State ====================
+const hoveredTabKey = ref<string | null>(null)
+const menuOpenTabKey = ref<string | null>(null)
+const overflowOpen = ref(false)
+const overflowMenuTabKey = ref<string | null>(null)
+const shellRef = ref<HTMLElement | null>(null)
+const measureRef = ref<HTMLElement | null>(null)
+const visibleTabCount = ref<number | null>(null)
+
+let openTimer: ReturnType<typeof setTimeout> | null = null
+let closeTimer: ReturnType<typeof setTimeout> | null = null
+let resizeObserver: ResizeObserver | null = null
+
+const TAB_LIST_GAP = 6
+const SHELL_GAP = 4
+const ADD_VIEW_BTN_WIDTH = 32
+const OVERFLOW_BTN_RESERVE = 68
 
 // ==================== Computed ====================
 const activeTabKey = computed(() => props.activeTab)
-
+const resolvedFilterFields = computed<ListFilterField[]>(() =>
+  props.filterFields ?? injectedFilterFields?.value ?? []
+)
+const showAddViewButton = computed(() => props.showCustomMenu && props.canAddView)
+const visibleTabs = computed<TabItem[]>(() => {
+  if (!props.showCustomMenu || visibleTabCount.value === null || visibleTabCount.value >= props.tabs.length) {
+    return props.tabs
+  }
+  return props.tabs.slice(0, visibleTabCount.value)
+})
+const overflowTabs = computed<TabItem[]>(() => {
+  if (!props.showCustomMenu || visibleTabCount.value === null || visibleTabCount.value >= props.tabs.length) {
+    return []
+  }
+  return props.tabs.slice(visibleTabCount.value)
+})
+const hasActiveOverflowTab = computed(() =>
+  overflowTabs.value.some((tab) => tab.key === activeTabKey.value)
+)
 // ==================== Methods ====================
 function isCustomView(tab: TabItem): boolean {
   return tab.viewKind === 'custom' || tab.isCustomView === true
@@ -70,114 +144,825 @@ function hasCustomMenu(tab: TabItem): boolean {
   return props.showCustomMenu && isCustomView(tab)
 }
 
+function getTabFilterSummary(tab: TabItem): FilterSummaryItem[] {
+  if (tab.filterSummary !== undefined) return tab.filterSummary
+  if (tab.filterConditions !== undefined && tab.filterConditions.length > 0 && resolvedFilterFields.value.length > 0) {
+    return buildFilterSummaryItems(tab.filterConditions, resolvedFilterFields.value)
+  }
+  return []
+}
+
+function shouldShowPopover(tab: TabItem): boolean {
+  if (!props.showCustomMenu) return false
+  if (isCustomView(tab)) return true
+  return getTabFilterSummary(tab).length > 0
+}
+
+function clearHoverTimers(): void {
+  if (openTimer !== null) {
+    clearTimeout(openTimer)
+    openTimer = null
+  }
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer)
+    closeTimer = null
+  }
+}
+
+function scheduleOpen(tabKey: string): void {
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer)
+    closeTimer = null
+  }
+  if (hoveredTabKey.value === tabKey) return
+  if (openTimer !== null) {
+    clearTimeout(openTimer)
+    openTimer = null
+  }
+  if (hoveredTabKey.value !== null && menuOpenTabKey.value === null) {
+    hoveredTabKey.value = tabKey
+    return
+  }
+  openTimer = setTimeout(() => {
+    hoveredTabKey.value = tabKey
+    openTimer = null
+  }, 160)
+}
+
+function scheduleClose(tabKey: string): void {
+  if (openTimer !== null) {
+    clearTimeout(openTimer)
+    openTimer = null
+  }
+  if (menuOpenTabKey.value === tabKey) return
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer)
+  }
+  closeTimer = setTimeout(() => {
+    if (hoveredTabKey.value === tabKey && menuOpenTabKey.value !== tabKey) {
+      hoveredTabKey.value = null
+    }
+    closeTimer = null
+  }, 150)
+}
+
+function keepOpen(tabKey: string): void {
+  clearHoverTimers()
+  hoveredTabKey.value = tabKey
+}
+
+function isPopoverOpen(tabKey: string): boolean {
+  return hoveredTabKey.value === tabKey || menuOpenTabKey.value === tabKey
+}
+
+function handlePopoverOpenChange(tabKey: string, open: boolean): void {
+  if (open) return
+  if (menuOpenTabKey.value === tabKey) return
+  if (hoveredTabKey.value === tabKey) {
+    hoveredTabKey.value = null
+  }
+}
+
+function handleMenuOpenChange(tabKey: string, open: boolean): void {
+  if (open) {
+    clearHoverTimers()
+    menuOpenTabKey.value = tabKey
+    hoveredTabKey.value = tabKey
+    return
+  }
+  if (menuOpenTabKey.value === tabKey) {
+    menuOpenTabKey.value = null
+  }
+}
+
+function closeTabOverlays(): void {
+  clearHoverTimers()
+  menuOpenTabKey.value = null
+  hoveredTabKey.value = null
+  overflowMenuTabKey.value = null
+  overflowOpen.value = false
+}
+
 function handleRename(tab: TabItem): void {
+  closeTabOverlays()
   tab.onRename?.()
 }
 
 function handleMoveToFirst(tab: TabItem): void {
+  closeTabOverlays()
   tab.onMoveToFirst?.()
 }
 
+function handleDuplicate(tab: TabItem): void {
+  closeTabOverlays()
+  tab.onDuplicate?.()
+}
+
 function handleDelete(tab: TabItem): void {
+  closeTabOverlays()
   tab.onDelete?.()
 }
+
+function handleOverflowSelect(tab: TabItem): void {
+  if (tab.disabled === true) return
+  overflowMenuTabKey.value = null
+  overflowOpen.value = false
+  handleTabChange(tab.key)
+}
+
+function handleOverflowOpenChange(open: boolean): void {
+  if (!open && overflowMenuTabKey.value !== null) return
+  overflowOpen.value = open
+  if (!open) {
+    overflowMenuTabKey.value = null
+  }
+}
+
+function handleOverflowMenuOpenChange(tabKey: string, open: boolean): void {
+  if (open) {
+    overflowMenuTabKey.value = tabKey
+    return
+  }
+  if (overflowMenuTabKey.value === tabKey) {
+    overflowMenuTabKey.value = null
+  }
+}
+
+function recalculateVisibleTabs(): void {
+  if (!props.showCustomMenu) {
+    visibleTabCount.value = null
+    return
+  }
+  const shellEl = shellRef.value
+  const measureEl = measureRef.value
+  if (!shellEl || !measureEl || props.tabs.length === 0) {
+    visibleTabCount.value = null
+    return
+  }
+
+  const containerWidth = shellEl.clientWidth
+  if (containerWidth <= 0) {
+    visibleTabCount.value = null
+    return
+  }
+
+  const itemEls = Array.from(measureEl.children) as HTMLElement[]
+  if (itemEls.length !== props.tabs.length) {
+    visibleTabCount.value = null
+    return
+  }
+
+  const itemWidths = itemEls.map((el) => Math.ceil(el.getBoundingClientRect().width || el.offsetWidth))
+  if (itemWidths.every((w) => w <= 0)) {
+    visibleTabCount.value = null
+    return
+  }
+
+  const addReserve = showAddViewButton.value ? ADD_VIEW_BTN_WIDTH + SHELL_GAP : 0
+  const totalTabsWidth = itemWidths.reduce(
+    (sum, width, idx) => sum + width + (idx > 0 ? TAB_LIST_GAP : 0),
+    0
+  )
+
+  if (totalTabsWidth <= containerWidth - addReserve) {
+    visibleTabCount.value = null
+    overflowOpen.value = false
+    overflowMenuTabKey.value = null
+    return
+  }
+
+  const overflowReserve = OVERFLOW_BTN_RESERVE + SHELL_GAP
+  const budget = Math.max(0, containerWidth - addReserve - overflowReserve)
+  let used = 0
+  let count = 0
+  for (const width of itemWidths) {
+    const nextUsed = used + (count > 0 ? TAB_LIST_GAP : 0) + width
+    if (count > 0 && nextUsed > budget) break
+    used = nextUsed
+    count += 1
+    if (used > budget) break
+  }
+
+  visibleTabCount.value = Math.max(1, count)
+}
+
+onMounted(() => {
+  void nextTick(() => {
+    recalculateVisibleTabs()
+    const shellEl = shellRef.value
+    if (shellEl && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        recalculateVisibleTabs()
+      })
+      resizeObserver.observe(shellEl)
+    }
+  })
+})
+
+watch(
+  () => [props.tabs, props.showCustomMenu, props.canAddView] as const,
+  () => {
+    void nextTick(recalculateVisibleTabs)
+  },
+  { deep: false }
+)
+
+onBeforeUnmount(() => {
+  clearHoverTimers()
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 </script>
 
 <template>
-  <Tabs
-    :model-value="activeTabKey"
-    :class="cn('top-bar-tabs', props.class)"
-    @update:model-value="handleTabChange"
-  >
-    <TabsList class="tabs-list-underline">
-      <div
+  <div ref="shellRef" :class="cn('top-bar-tabs-shell', props.class)">
+    <div
+      v-if="showCustomMenu"
+      ref="measureRef"
+      class="tabs-measure-strip"
+      aria-hidden="true"
+    >
+      <span
         v-for="tab in tabs"
-        :key="tab.key"
-        class="tabs-item"
-        :class="{
-          'tabs-item--custom': hasCustomMenu(tab),
-        }"
+        :key="`measure:${tab.key}`"
+        class="tabs-measure-item"
       >
-        <TabsTrigger
-          :value="tab.key"
-          :disabled="tab.disabled ?? false"
-          class="tabs-trigger-underline"
-        >
-          <span class="tab-trigger-content">
-            {{ tab.label }}
-            <Badge
-              v-if="hasBadge(tab.badge)"
-              variant="destructive"
-              class="ml-1 tab-badge"
-            >
-              {{ tab.badge }}
-            </Badge>
-          </span>
-        </TabsTrigger>
+        <span class="tab-trigger-content">
+          <span v-if="isCustomView(tab)" class="tab-custom-dot" />
+          {{ tab.label }}
+          <span v-if="hasBadge(tab.badge)" class="tab-badge ml-1">{{ tab.badge }}</span>
+        </span>
+      </span>
+    </div>
 
-        <DropdownMenu v-if="hasCustomMenu(tab)">
-          <DropdownMenuTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              class="tab-menu-trigger"
-              aria-label="视图操作"
-              @click.stop
+    <div class="tabs-scroll-viewport">
+      <Tabs
+        :model-value="activeTabKey"
+        class="top-bar-tabs"
+        @update:model-value="handleTabChange"
+      >
+        <TabsList class="tabs-list-underline">
+          <div
+            v-for="tab in visibleTabs"
+            :key="tab.key"
+            class="tabs-item"
+            @mouseenter="shouldShowPopover(tab) && scheduleOpen(tab.key)"
+            @mouseleave="shouldShowPopover(tab) && scheduleClose(tab.key)"
+          >
+            <Popover
+              v-if="shouldShowPopover(tab)"
+              :open="isPopoverOpen(tab.key)"
+              @update:open="(open) => handlePopoverOpenChange(tab.key, open)"
             >
-              <MoreVertical class="w-4 h-4" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" side="bottom" :side-offset="6" class="tab-menu-content">
-            <DropdownMenuItem class="tab-menu-item" @select="handleMoveToFirst(tab)">
-              <ArrowLeftToLine aria-hidden="true" />
-              <span>移到最前</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem class="tab-menu-item" @select="handleRename(tab)">
-              <Pencil aria-hidden="true" />
-              <span>重命名</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem class="tab-menu-item tab-menu-item--danger" @select="handleDelete(tab)">
-              <Trash2 aria-hidden="true" />
-              <span>删除</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </TabsList>
-  </Tabs>
+              <PopoverAnchor as-child>
+                <TabsTrigger
+                  :value="tab.key"
+                  :disabled="tab.disabled ?? false"
+                  class="tabs-trigger-underline"
+                >
+                  <span class="tab-trigger-content">
+                    <span
+                      v-if="isCustomView(tab)"
+                      class="tab-custom-dot"
+                      aria-hidden="true"
+                    />
+                    {{ tab.label }}
+                    <Badge
+                      v-if="hasBadge(tab.badge)"
+                      variant="destructive"
+                      class="ml-1 tab-badge"
+                    >
+                      {{ tab.badge }}
+                    </Badge>
+                  </span>
+                </TabsTrigger>
+              </PopoverAnchor>
+
+              <PopoverContent
+                side="bottom"
+                align="start"
+                :side-offset="8"
+                class="tab-view-popover"
+                @open-auto-focus.prevent
+                @mouseenter="keepOpen(tab.key)"
+                @mouseleave="scheduleClose(tab.key)"
+              >
+                <div class="tab-popover-header">
+                  <div class="tab-popover-title">
+                    <span class="tab-popover-title-text">{{ tab.label }}</span>
+                    <span v-if="isCustomView(tab)" class="tab-popover-badge">自定义</span>
+                  </div>
+
+                  <DropdownMenu
+                    v-if="hasCustomMenu(tab)"
+                    :open="menuOpenTabKey === tab.key"
+                    @update:open="(open) => handleMenuOpenChange(tab.key, open)"
+                  >
+                    <DropdownMenuTrigger as-child>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="tab-popover-more"
+                        aria-label="视图操作"
+                        @click.stop
+                      >
+                        <MoreHorizontal class="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      side="right"
+                      :side-offset="6"
+                      class="tab-menu-content"
+                    >
+                      <DropdownMenuItem
+                        v-if="tab.onRename"
+                        class="tab-menu-item"
+                        @select="handleRename(tab)"
+                      >
+                        <Pencil class="size-3.5" aria-hidden="true" />
+                        <span>重命名</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        v-if="tab.onMoveToFirst"
+                        class="tab-menu-item"
+                        @select="handleMoveToFirst(tab)"
+                      >
+                        <Pin class="size-3.5" aria-hidden="true" />
+                        <span>置顶</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        v-if="tab.onDuplicate"
+                        class="tab-menu-item"
+                        @select="handleDuplicate(tab)"
+                      >
+                        <Copy class="size-3.5" aria-hidden="true" />
+                        <span>复制</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator
+                        v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                      />
+                      <DropdownMenuItem
+                        v-if="tab.onDelete"
+                        class="tab-menu-item tab-menu-item--danger"
+                        @select="handleDelete(tab)"
+                      >
+                        <Trash2 class="size-3.5" aria-hidden="true" />
+                        <span>删除</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+
+                <template v-if="getTabFilterSummary(tab).length > 0">
+                  <div class="tab-popover-label">
+                    当前筛选条件（{{ getTabFilterSummary(tab).length }} 项）
+                  </div>
+                  <div class="tab-popover-conditions">
+                    <div
+                      v-for="item in getTabFilterSummary(tab)"
+                      :key="item.id"
+                      class="tab-popover-condition"
+                    >
+                      <span class="tab-popover-condition-field">{{ item.fieldLabel }}</span>
+                      <span v-if="item.operatorLabel" class="tab-popover-condition-op">{{ item.operatorLabel }}</span>
+                      <span v-if="item.valueLabel" class="tab-popover-condition-value">{{ item.valueLabel }}</span>
+                    </div>
+                  </div>
+                </template>
+                <div v-else class="tab-popover-empty">
+                  <div class="tab-popover-empty-title">无筛选</div>
+                  <div class="tab-popover-empty-desc">点击右侧筛选图标配置条件并自动保存</div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            <TabsTrigger
+              v-else
+              :value="tab.key"
+              :disabled="tab.disabled ?? false"
+              class="tabs-trigger-underline"
+            >
+              <span class="tab-trigger-content">
+                <span
+                  v-if="isCustomView(tab)"
+                  class="tab-custom-dot"
+                  aria-hidden="true"
+                />
+                {{ tab.label }}
+                <Badge
+                  v-if="hasBadge(tab.badge)"
+                  variant="destructive"
+                  class="ml-1 tab-badge"
+                >
+                  {{ tab.badge }}
+                </Badge>
+              </span>
+            </TabsTrigger>
+          </div>
+        </TabsList>
+      </Tabs>
+    </div>
+
+    <Popover
+      v-if="overflowTabs.length > 0"
+      :open="overflowOpen"
+      @update:open="handleOverflowOpenChange"
+    >
+      <PopoverTrigger as-child>
+        <button
+          type="button"
+          class="tabs-overflow-trigger"
+          :class="{ 'tabs-overflow-trigger--active': hasActiveOverflowTab }"
+          :aria-label="`展开更多视图（还有 ${overflowTabs.length} 个）`"
+        >
+          <span v-if="hasActiveOverflowTab" class="tab-custom-dot" aria-hidden="true" />
+          <span>+{{ overflowTabs.length }}</span>
+          <ChevronDown class="size-3.5" aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="end"
+        :side-offset="8"
+        class="tabs-overflow-popover"
+      >
+        <div class="tabs-overflow-header">
+          {{ overflowTabs.length }} 个更多视图
+        </div>
+        <div class="tabs-overflow-list" role="listbox" aria-label="更多视图列表">
+          <div
+            v-for="tab in overflowTabs"
+            :key="tab.key"
+            class="tabs-overflow-item"
+            :class="{
+              'tabs-overflow-item--active': tab.key === activeTabKey,
+              'tabs-overflow-item--disabled': tab.disabled,
+            }"
+          >
+            <button
+              type="button"
+              class="tabs-overflow-item-main"
+              :disabled="tab.disabled ?? false"
+              :title="tab.label"
+              @click="handleOverflowSelect(tab)"
+            >
+              <span
+                v-if="isCustomView(tab)"
+                class="tab-custom-dot"
+                aria-hidden="true"
+              />
+              <Layers
+                v-else
+                class="tabs-overflow-item-icon size-3.5"
+                aria-hidden="true"
+              />
+              <span class="tabs-overflow-item-label">{{ tab.label }}</span>
+              <Badge
+                v-if="hasBadge(tab.badge)"
+                variant="destructive"
+                class="tab-badge"
+              >
+                {{ tab.badge }}
+              </Badge>
+              <Check
+                v-if="tab.key === activeTabKey"
+                class="tabs-overflow-item-check size-3.5"
+                aria-hidden="true"
+              />
+            </button>
+
+            <DropdownMenu
+              v-if="hasCustomMenu(tab)"
+              :open="overflowMenuTabKey === tab.key"
+              @update:open="(open) => handleOverflowMenuOpenChange(tab.key, open)"
+            >
+              <DropdownMenuTrigger as-child>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="tabs-overflow-item-more"
+                  aria-label="视图操作"
+                  @click.stop
+                >
+                  <MoreHorizontal class="size-3.5" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                side="right"
+                :side-offset="6"
+                class="tab-menu-content"
+              >
+                <DropdownMenuItem
+                  v-if="tab.onRename"
+                  class="tab-menu-item"
+                  @select="handleRename(tab)"
+                >
+                  <Pencil class="size-3.5" aria-hidden="true" />
+                  <span>重命名</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="tab.onMoveToFirst"
+                  class="tab-menu-item"
+                  @select="handleMoveToFirst(tab)"
+                >
+                  <Pin class="size-3.5" aria-hidden="true" />
+                  <span>置顶</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="tab.onDuplicate"
+                  class="tab-menu-item"
+                  @select="handleDuplicate(tab)"
+                >
+                  <Copy class="size-3.5" aria-hidden="true" />
+                  <span>复制</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator
+                  v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                />
+                <DropdownMenuItem
+                  v-if="tab.onDelete"
+                  class="tab-menu-item tab-menu-item--danger"
+                  @select="handleDelete(tab)"
+                >
+                  <Trash2 class="size-3.5" aria-hidden="true" />
+                  <span>删除</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+    <Tooltip v-if="showAddViewButton">
+      <TooltipTrigger as-child>
+        <button
+          type="button"
+          class="tabs-add-view-btn"
+          aria-label="新增自定义视图"
+          @click="emit('add-view')"
+        >
+          <ListPlus class="size-4" aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>新增自定义视图</TooltipContent>
+    </Tooltip>
+  </div>
 </template>
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
 // ==================== Tabs 容器 ====================
-.top-bar-tabs {
-  height: 40px;  // 适配 TopBar 56px
+.top-bar-tabs-shell {
+  position: relative;
   display: flex;
   align-items: center;
+  gap: 4px;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  height: 32px;
+
+  @media (max-width: $bp-md - 1) {
+    height: 44px;
+    gap: 0;
+  }
 }
 
-// ==================== TabsList 容器样式（Underline 模式 - 扁平）====================
-// MASTER.md §5.5: Underline Tabs - 无容器背景
-.tabs-list-underline {
-  // ========== 移除容器背景（扁平）==========
-  background: transparent;  // 无灰色背景
+.tabs-measure-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
 
-  // ========== 容器布局 ==========
-  height: 40px;
+.tabs-measure-item {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.tabs-scroll-viewport {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+
+  @media (max-width: $bp-md - 1) {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+}
+
+.tabs-overflow-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: hsl(var(--muted) / 0.7);
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
+
+  &:hover {
+    background: hsl(var(--muted));
+    color: hsl(var(--foreground));
+  }
+
+  &--active {
+    background: hsl(var(--card));
+    border-color: hsl(var(--border));
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
+
+    &:hover {
+      background: hsl(var(--card));
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: $bp-md - 1) {
+    display: none;
+  }
+}
+
+:global(.tabs-overflow-popover) {
+  width: 240px;
+  padding: 6px;
+  border-radius: var(--radius-xl);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-2);
+}
+
+:global(.tabs-overflow-header) {
+  padding: 6px 10px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid hsl(var(--border));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+:global(.tabs-overflow-list) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+:global(.tabs-overflow-item) {
   display: flex;
   align-items: center;
-  gap: $space-1;  // 4px（紧凑）
+  gap: 4px;
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-base) var(--ease-standard);
+
+  &:hover {
+    background: hsl(var(--muted) / 0.7);
+  }
+}
+
+:global(.tabs-overflow-item--active) {
+  background: hsl(var(--muted));
+}
+
+:global(.tabs-overflow-item--disabled) {
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
+}
+
+:global(.tabs-overflow-item-main) {
+  flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-size: var(--font-size-body);
+  text-align: left;
+  cursor: pointer;
+}
 
-  // 移除圆角容器
+:global(.tabs-overflow-item-icon) {
+  flex-shrink: 0;
+  color: hsl(var(--muted-foreground));
+}
+
+:global(.tabs-overflow-item-label) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.tabs-overflow-item-check) {
+  flex-shrink: 0;
+  color: hsl(var(--brand));
+}
+
+:global(.tabs-overflow-item-more) {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  color: hsl(var(--muted-foreground));
+
+  &:hover {
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+  }
+}
+.tabs-add-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
+
+  &:hover {
+    background: var(--wash-hover);
+    color: hsl(var(--foreground));
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.5);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: $bp-md - 1) {
+    display: none;
+  }
+}
+
+.top-bar-tabs {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  min-width: max-content;
+}
+
+.tabs-list-underline {
+  background: transparent;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: max-content;
   border-radius: 0;
-
-  // 移除内边距
   padding: 0;
-
   // 移动端 Touch Target 合规
   @media (max-width: $bp-md - 1) {
     height: 44px;  // Touch Target minimum
@@ -189,36 +974,147 @@ function handleDelete(tab: TabItem): void {
 .tabs-item {
   display: inline-flex;
   align-items: center;
-  min-width: 0;
+  flex-shrink: 0;
   border-radius: var(--radius-md);
 }
 
-.tabs-item--custom {
-  padding-right: 2px;
+@media (max-width: $bp-sm - 1) {
+  .top-bar-tabs-shell {
+    height: 40px;
+  }
+
+  .tab-custom-dot {
+    display: none;
+  }
 }
 
-.tab-menu-trigger {
+:global(.tab-view-popover) {
+  width: 260px;
+  padding: 12px;
+  border-radius: var(--radius-xl);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-2);
+}
+
+:global(.tab-popover-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+:global(.tab-popover-title) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+:global(.tab-popover-title-text) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.tab-popover-badge) {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+
+:global(.tab-popover-more) {
   width: 28px;
   height: 28px;
   min-height: 28px;
-  margin-left: -4px;
-  color: hsl(var(--brand));
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  color: hsl(var(--muted-foreground));
+
+  &:hover {
+    background: hsl(var(--muted));
+    color: hsl(var(--foreground));
+  }
 }
 
-@media (max-width: $bp-sm - 1) {
-  .tabs-item--custom {
-    padding-right: 0;
-  }
+:global(.tab-popover-label) {
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+  margin-bottom: 6px;
+}
 
-  .tab-menu-trigger {
-    display: none;
-  }
+:global(.tab-popover-conditions) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:global(.tab-popover-condition) {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+  color: hsl(var(--foreground));
+}
+
+:global(.tab-popover-condition-field) {
+  color: hsl(var(--muted-foreground));
+}
+
+:global(.tab-popover-condition-op) {
+  color: hsl(var(--muted-foreground));
+  opacity: 0.85;
+}
+
+:global(.tab-popover-condition-value) {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+:global(.tab-popover-empty) {
+  padding: 16px 12px;
+  border: 1px dashed hsl(var(--border));
+  border-radius: var(--radius-md);
+  background: hsl(var(--background));
+  text-align: center;
+}
+
+:global(.tab-popover-empty-title) {
+  font-size: var(--font-size-control-sm);
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  margin-bottom: 4px;
+}
+
+:global(.tab-popover-empty-desc) {
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+  opacity: 0.85;
+}
+
+:global(.tab-menu-content) {
+  min-width: 152px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-2);
 }
 
 :global(.tab-menu-item--danger) {
   color: hsl(var(--destructive));
 }
-
 .tab-trigger-content {
   display: inline-flex;
   align-items: center;
@@ -227,57 +1123,46 @@ function handleDelete(tab: TabItem): void {
   white-space: nowrap;
 }
 
+.tab-custom-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--brand));
+  flex-shrink: 0;
+}
+
 // ==================== TabsTrigger Item 样式（Underline 模式）====================
 // 用户需求：轻量扁平样式
 .tabs-trigger-underline {
-  // ========== 视觉高度 ==========
   height: 32px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: 0 12px;
+  background: transparent;
+  font-size: var(--font-size-body);
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
 
-  // Touch Target（移动端合规）
-  min-height: 44px;
-
-  // ========== 圆角（轻度）==========
-  border-radius: var(--radius-md);  // 6px
-
-  // ========== 内边距 ==========
-  padding: $space-1 $space-2;  // 4px 8px（紧凑）
-
-  // ========== 字体 ==========
-  font-size: var(--font-size-body);  // 14px，与 SidebarMenuButton text-sm 一致
-  font-weight: 500;  // 500，与 SidebarMenuButton font-medium 一致
-
-  // ========== 颜色（default）==========
-  color: hsl(var(--sidebar-foreground));
-
-  // ========== 过渡动画 ==========
-  transition: all all var(--duration-base) var(--ease-standard);  // 150ms ease
-
-  // ========== Hover 状态（用户需求 2）==========
-  // 鼠标 hover 时显示浅 blue 背景（非激活态）
   &:hover:not([data-state="active"]):not(:disabled) {
-    background: hsl(var(--accent));
-    color: hsl(var(--accent-foreground));
+    background: hsl(var(--muted));
+    color: hsl(var(--foreground));
   }
 
-  // ========== Active 状态（用户需求 1）==========
-  // 选中时文字显示系统主题色
   &[data-state="active"] {
-    // 文字主色
-    color: hsl(var(--brand));
+    background: hsl(var(--card));
+    border-color: hsl(var(--border));
+    color: hsl(var(--foreground));
+    font-weight: 500;
+    box-shadow: var(--shadow-1);
 
-    // 字重加粗
-    font-weight: 600;  // 600
-
-    // 移除白色背景（扁平）
-    background: transparent;
-
-    // 移除阴影（扁平）
-    box-shadow: none;
-
-    // Hover 时保持激活态样式
     &:hover {
-      background: transparent;
-      color: hsl(var(--brand));
+      background: hsl(var(--card));
+      color: hsl(var(--foreground));
     }
   }
 

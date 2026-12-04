@@ -290,7 +290,7 @@ watch(hasAccess, (ok) => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="AI 配置" description="配置当前团队使用的大模型接口。密钥不明文回显，空值保存表示保持原密钥。">
+  <SettingsContent ariaLabel="AI 配置">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"

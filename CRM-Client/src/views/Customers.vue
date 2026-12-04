@@ -22,7 +22,7 @@ import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
@@ -1474,6 +1474,16 @@ onMounted(() => {
   fetchCustomerList()
 })
 
+const handleOpenCreateCustomer = (): void => {
+  editingCustomerId.value = null
+  editingCustomer.value = null
+  showCustomerForm.value = true
+}
+
+const handleTabChange = (key: string): void => {
+  headerStore.setActiveTab(key)
+}
+
 useTopBarRegistration({
   tabs: allTabs,
   activeTab,
@@ -1484,11 +1494,7 @@ useTopBarRegistration({
       label: '创建客户',
       icon: Plus,
       type: 'default',
-      handler: (): void => {
-        editingCustomerId.value = null
-        editingCustomer.value = null
-        showCustomerForm.value = true
-      },
+      handler: handleOpenCreateCustomer,
       visible: canCreateCustomer.value,
       ariaLabel: '创建客户'
     }
@@ -1548,7 +1554,7 @@ defineExpose({
       :page="pagination.current"
       :page-size="pagination.pageSize"
       :total="pagination.total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       compact-pagination
@@ -1593,8 +1599,32 @@ defineExpose({
       @retry="refreshVisibleCustomers"
       @column-config-current-change="handleColumnConfigCurrentChange"
     >
-      <template v-if="activeTab !== 'public' && !isMobile" #tableTools>
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="handleTabChange"
+        />
+      </template>
+      <template v-if="!isMobile && (canCreateCustomer || activeTab !== 'public')" #tableTools>
+        <TableToolbarButton
+          v-if="canCreateCustomer"
+          icon-only
+          tooltip="新增客户"
+          aria-label="新增客户"
+          @click="handleOpenCreateCustomer"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+        <span
+          v-if="canCreateCustomer && activeTab !== 'public'"
+          class="h-4 w-px mx-1 bg-border shrink-0"
+          aria-hidden="true"
+        />
         <ListDisplayModeSwitcher
+          v-if="activeTab !== 'public'"
           :model-value="displayMode"
           aria-label="客户展示"
           @update:model-value="setCustomerDisplayMode"

@@ -106,18 +106,6 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '客户追踪' }
       },
       {
-        path: 'customers/create',
-        name: 'CustomerCreate',
-        component: () => import('@/views/CustomerEdit.vue'),
-        meta: { requiresAuth: true }
-      },
-      {
-        path: 'customers/:id/edit',
-        name: 'CustomerEdit',
-        component: () => import('@/views/CustomerEdit.vue'),
-        meta: { requiresAuth: true }
-      },
-      {
         path: 'public-customers',
         name: 'PublicCustomers',
         redirect: '/customers'

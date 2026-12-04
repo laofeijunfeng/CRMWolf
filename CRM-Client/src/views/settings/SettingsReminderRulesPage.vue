@@ -25,8 +25,7 @@ import {
   DetailSheetTitle,
 } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DataViewStatePanel } from '@/components/crmwolf'
+import { DataViewStatePanel, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -34,6 +33,7 @@ import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
+import type { TabItem } from '@/stores/header'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import { handleApiError } from '@/utils/errorHandler'
@@ -80,6 +80,16 @@ const saving = ref(false)
 const saveError = ref<FeedbackError | null>(null)
 const publishError = ref<FeedbackError | null>(null)
 const draft = ref<ReminderRuleWrite>(blankRule())
+const activeTab = ref<'rules' | 'runs'>('rules')
+const reminderTabs: TabItem[] = [
+  { key: 'rules', label: '规则' },
+  { key: 'runs', label: '运行记录' },
+]
+const handleTabChange = (key: string): void => {
+  if (key === 'rules' || key === 'runs') {
+    activeTab.value = key
+  }
+}
 let loadGeneration = 0
 let editorSession = 0
 
@@ -400,16 +410,30 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
 </script>
 
 <template>
-  <SettingsContent ariaLabel="提醒规则" description="当业务对象满足条件时通知相关人。规则按团队生效，不改变审批结果，也不自动修改客户、商机或回款。">
+  <SettingsContent ariaLabel="提醒规则">
     <ErrorState v-if="permissionsUnavailable" variant="error" title="权限信息暂不可用" description="暂时无法确认你的团队设置权限。" />
     <ErrorState v-else-if="permissionsPending" variant="error" title="正在同步权限" description="正在确认你的访问权限，请稍候。" />
     <ErrorState v-else-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问提醒规则的权限。" />
-    <Tabs v-else default-value="rules">
-      <TabsList>
-        <TabsTrigger value="rules">规则</TabsTrigger>
-        <TabsTrigger value="runs">运行记录</TabsTrigger>
-      </TabsList>
-      <TabsContent value="rules">
+    <div v-else class="flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-4">
+        <TopBarTabs
+          :tabs="reminderTabs"
+          :active-tab="activeTab"
+          :show-custom-menu="false"
+          @change="handleTabChange"
+        />
+        <TableToolbarButton
+          v-if="canCreate"
+          class="hidden md:inline-flex"
+          icon-only
+          tooltip="新建规则"
+          aria-label="新建规则"
+          @click="openCreate"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </div>
+      <div v-if="activeTab === 'rules'">
         <ErrorState v-if="catalogError" variant="error" :title="catalogError.title" :description="catalogError.description" />
         <ErrorState v-if="recipientsError" variant="error" :title="recipientsError.title" :description="recipientsError.description" />
         <ErrorState v-if="publishError" variant="error" :title="publishError.title" :description="publishError.description" />
@@ -428,8 +452,8 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
             <Badge variant="secondary">{{ catalog.find(item => item.object_type === rule.object_type)?.label ?? rule.object_type }}</Badge>
           </article>
         </div>
-      </TabsContent>
-      <TabsContent value="runs">
+      </div>
+      <div v-else>
         <ErrorState v-if="runsError" variant="error" :title="runsError.title" :description="runsError.description" />
         <DataViewStatePanel
           v-if="!runsError && runs.length === 0"
@@ -440,8 +464,8 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           <div class="font-medium">{{ run.message }}</div>
           <p class="mt-1 text-sm text-muted-foreground">送达 {{ run.sent_count }} 人，跳过 {{ run.skipped_count }} 人</p>
         </article>
-      </TabsContent>
-    </Tabs>
+      </div>
+    </div>
   </SettingsContent>
 
   <DetailSheet :open="sheetOpen" @update:open="(open: boolean): void => { if (!open) closeSheet() }">

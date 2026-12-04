@@ -148,7 +148,7 @@ watch(hasAccess, (ok) => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="第三方集成" description="当前团队的飞书应用配置。和个人账户里的飞书绑定分开。">
+  <SettingsContent ariaLabel="第三方集成">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"

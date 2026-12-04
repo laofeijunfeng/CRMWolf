@@ -20,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -1016,6 +1016,10 @@ useTopBarRegistration({
   ]
 })
 
+const handleTabChange = (key: string): void => {
+  headerStore.setActiveTab(key)
+}
+
 // Watch activeTab changes from headerStore
 watchEffect(() => {
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
@@ -1062,7 +1066,7 @@ defineExpose({
       :page="pagination.current"
       :page-size="pagination.pageSize"
       :total="pagination.total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       empty-title="暂无商机"
@@ -1110,7 +1114,30 @@ defineExpose({
       @row-click="handleViewDetail"
       @retry="refreshActiveOpportunityView"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="handleTabChange"
+        />
+      </template>
       <template v-if="!isMobile" #tableTools>
+        <TableToolbarButton
+          v-if="canCreateOpportunity"
+          icon-only
+          tooltip="新增商机"
+          aria-label="新增商机"
+          @click="opportunityDialogOpen = true"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+        <span
+          v-if="canCreateOpportunity"
+          class="h-4 w-px mx-1 bg-border shrink-0"
+          aria-hidden="true"
+        />
         <ListDisplayModeSwitcher
           :model-value="displayMode"
           aria-label="商机展示"

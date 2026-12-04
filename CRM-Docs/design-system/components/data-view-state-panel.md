@@ -31,8 +31,8 @@
 
 所有空状态统一复用 `components/ui/empty` 原语（默认 `variant="plain"` 无边框，仅上传/拖放区使用 `variant="dashed"`），禁止另建第三套空状态组件或手写空状态块：
 
-1. **Standard（`density="default"`）**：页面、列表与主标签页空态（`DataViewStatePanel`、`DataTable`）。`py-9 px-6`，15px 标题 / 13px 说明，可选 36px `EmptyMedia variant="icon"`，最多 1 个主 CTA。
-2. **Compact（`density="compact"`）**：卡片、详情子面板、看板空列、图表与附件区（`ListCard`、`DataViewStatePanel(density="compact")`、`FileAttachment`、`AreaTrendChart`）。最小高度 76px，14px 柔和正文；卡片头部已有「+ 添加 / + 新建 / 管理成员」等入口时，空态内不重复放置 CTA。
+1. **Standard（`density="default"`）**：页面、列表与主标签页空态（`DataViewStatePanel`、`DataTable`）。宽裕留白（`py-9 px-6`），标题使用 `--font-size-body` 略大档位、说明使用 `--font-size-control-sm`，可选标准图标尺寸 `EmptyMedia variant="icon"`，最多 1 个主 CTA。
+2. **Compact（`density="compact"`）**：卡片、详情子面板、看板空列、图表与附件区（`ListCard`、`DataViewStatePanel(density="compact")`、`FileAttachment`、`AreaTrendChart`）。紧凑最小高度配合 `--font-size-body` 柔和正文（具体数值见[令牌数值](../foundations/token-values.md)）；卡片头部已有「+ 添加 / + 新建 / 管理成员」等入口时，空态内不重复放置 CTA。
 3. **Inline（下拉/选择器）**：`CommandEmpty` 及 Combobox 下拉空态，统一使用 `py-6 text-center text-sm text-muted-foreground` 与 `role="status"`。
 
 ## 使用约束

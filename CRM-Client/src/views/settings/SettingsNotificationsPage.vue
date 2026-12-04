@@ -218,7 +218,7 @@ watch(hasAccess, (ok) => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="通知配置" description="审批相关的团队通知通道。这里改的是怎么通知，不是审批流程本身。">
+  <SettingsContent ariaLabel="通知配置">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"

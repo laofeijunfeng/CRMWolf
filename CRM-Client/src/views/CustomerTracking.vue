@@ -23,7 +23,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
-import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions } from '@/components/crmwolf'
+import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, MobileStatusTone, TableRowActionSet } from '@/components/crmwolf'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -1109,7 +1109,7 @@ watchEffect(() => {
       :page="page"
       :page-size="pageSize"
       :total="total"
-      height="calc(100vh - 121px)"
+      height="calc(100vh - 65px)"
       height-strategy="fill"
       scroll-mode="contained"
       compact-pagination
@@ -1158,6 +1158,32 @@ watchEffect(() => {
       @row-click="openDetail"
       @retry="fetchTasks"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="headerStore.setActiveTab($event)"
+        />
+      </template>
+
+      <template #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="刷新"
+          aria-label="刷新"
+          :disabled="loading"
+          @click="refreshActiveView"
+        >
+          <RefreshCw
+            class="size-4"
+            :class="{ 'animate-spin motion-reduce:animate-none': loading }"
+            aria-hidden="true"
+          />
+        </TableToolbarButton>
+      </template>
+
       <template #cell-customer_name="{ row }">
         <span class="cursor-pointer font-semibold text-foreground">{{ row.customer_name }}</span>
       </template>

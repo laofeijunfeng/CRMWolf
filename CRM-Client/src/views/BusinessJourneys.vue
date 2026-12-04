@@ -5,7 +5,7 @@ import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
 import BusinessJourneyBoardView from '@/components/business-journey/BusinessJourneyBoardView.vue'
 import BusinessJourneyChartView from '@/components/business-journey/BusinessJourneyChartView.vue'
-import { TableToolbarButton } from '@/components/crmwolf'
+import { TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import BusinessJourneyTableView from '@/components/business-journey/BusinessJourneyTableView.vue'
 import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
@@ -305,6 +305,13 @@ watch(isMobile, (mobile) => {
   }
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(builtInTabs))
+const activeProjectionLoading = computed(() => (
+  effectiveDisplayMode.value === 'table'
+    ? tableLoading.value
+    : effectiveDisplayMode.value === 'board'
+      ? boardLoading.value
+      : chartLoading.value
+))
 
 useTopBarRegistration({
   tabs: allTabs,
@@ -506,11 +513,7 @@ onMounted(() => {
       :total="pagination.total"
       :page="pagination.current"
       :page-size="pagination.pageSize"
-      :loading="effectiveDisplayMode === 'table'
-        ? tableLoading
-        : effectiveDisplayMode === 'board'
-          ? boardLoading
-          : chartLoading"
+      :loading="activeProjectionLoading"
       :load-error="effectiveDisplayMode === 'table' ? tableError : null"
       :filters="activeFilters"
       :sorts="activeSorts"
@@ -544,17 +547,28 @@ onMounted(() => {
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
     >
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="allTabs"
+          :active-tab="activeTab"
+          can-add-view
+          @add-view="customFilterViews.createBlankCustomView"
+          @change="headerStore.setActiveTab($event)"
+        />
+      </template>
+
       <template #tableTools>
         <TableToolbarButton
           icon-only
-          tooltip="刷新业务旅程"
-          :disabled="effectiveDisplayMode === 'table' ? tableLoading : effectiveDisplayMode === 'board' ? boardLoading : chartLoading"
-          aria-label="刷新业务旅程"
+          tooltip="刷新"
+          aria-label="刷新"
+          :disabled="activeProjectionLoading"
           @click="refreshActiveProjection"
         >
           <RefreshCw
-            class="refresh-icon"
-            :class="{ spinning: effectiveDisplayMode === 'table' ? tableLoading : effectiveDisplayMode === 'board' ? boardLoading : chartLoading }"
+            class="size-4"
+            :class="{ 'animate-spin motion-reduce:animate-none': activeProjectionLoading }"
+            aria-hidden="true"
           />
         </TableToolbarButton>
       </template>
@@ -630,17 +644,5 @@ onMounted(() => {
     padding: var(--page-padding);
     padding-bottom: calc(var(--page-padding) + var(--safe-bottom));
   }
-}
-.refresh-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.spinning {
-  animation: business-journey-spin 0.8s linear infinite;
-}
-
-@keyframes business-journey-spin {
-  to { transform: rotate(360deg); }
 }
 </style>

@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Sparkles } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 
 import {
@@ -32,7 +32,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { AmountText, DataTable, DataViewStatePanel, StatusBadge } from '@/components/crmwolf'
+import { AmountText, DataTable, DataViewStatePanel, StatusBadge, TableToolbarButton } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -276,7 +276,7 @@ watch([hasAccess, teamId], (): void => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="审批流程管理" description="配置审批流程、节点和启停状态。短任务继续用对话框。">
+  <SettingsContent ariaLabel="审批流程管理">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"
@@ -326,6 +326,24 @@ watch([hasAccess, teamId], (): void => {
       @search-clear="handleSearchClear"
       @retry="loadApprovalFlows"
     >
+      <template v-if="canCreate" #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="AI 创建"
+          aria-label="AI 创建"
+          @click="handleAICreate"
+        >
+          <Sparkles class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+        <TableToolbarButton
+          icon-only
+          tooltip="手动创建"
+          aria-label="手动创建"
+          @click="handleManualCreate"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </template>
       <template #cell-flow_name="{ row }">
         <div class="font-medium text-foreground">{{ row.flow_name }}</div>
         <div class="mt-1 text-xs text-muted-foreground">

@@ -173,8 +173,17 @@ function setDisplayMode(value: string): void {
     @search-clear="emit('search-clear')"
     @load-more="emit('load-more')"
   >
+    <template v-if="slots['toolbarLeft']" #toolbarLeft>
+      <slot name="toolbarLeft" />
+    </template>
+
     <template #tableTools>
       <slot name="tableTools" />
+      <span
+        v-if="slots['tableTools'] && !isMobile"
+        class="h-4 w-px mx-1 bg-border shrink-0"
+        aria-hidden="true"
+      />
       <ListDisplayModeSwitcher
         v-if="!isMobile"
         :model-value="displayMode"

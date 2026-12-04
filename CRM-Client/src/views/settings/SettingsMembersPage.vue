@@ -38,7 +38,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, DataViewStatePanel } from '@/components/crmwolf'
+import { DataTable, DataViewStatePanel, TableToolbarButton } from '@/components/crmwolf'
 import type { ActionConfig, DataViewState, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -423,7 +423,7 @@ watch([hasAccess, teamId], (): void => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="团队成员" description="管理当前团队成员、邀请和角色。邀请、改名、重置密码等短任务继续用对话框。">
+  <SettingsContent ariaLabel="团队成员">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"
@@ -473,6 +473,16 @@ watch([hasAccess, teamId], (): void => {
       @search-clear="handleSearchClear"
       @retry="loadMembers"
     >
+      <template v-if="canInviteMembers" #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="邀请成员"
+          aria-label="邀请成员"
+          @click="showInviteDialog"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </template>
       <template #cell-member="{ row }">
         <div class="flex items-center gap-3">
           <Avatar class="h-9 w-9 bg-primary text-sm font-semibold text-primary-foreground">

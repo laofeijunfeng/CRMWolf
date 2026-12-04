@@ -131,7 +131,7 @@ watch(hasAccess, (ok) => {
 </script>
 
 <template>
-  <SettingsContent ariaLabel="团队信息与安全" description="维护当前团队资料和邀请入口。重置邀请码后，旧链接立即失效。">
+  <SettingsContent ariaLabel="团队信息与安全">
     <ErrorState
       v-if="permissionsUnavailable"
       variant="error"

@@ -13,12 +13,16 @@ const confirmationApiMocks = vi.hoisted(() => ({
   getPendingCount: vi.fn().mockResolvedValue(0),
   resolve: vi.fn(),
 }))
+const approvalApiMocks = vi.hoisted(() => ({
+  listApprovals: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 1 }),
+}))
 
 vi.mock('vue-router', (): { useRoute: () => typeof route; useRouter: () => typeof router } => ({
   useRoute: (): typeof route => route,
   useRouter: (): typeof router => router,
 }))
 vi.mock('@/api/followUpTask', () => ({ followUpConfirmationApi: confirmationApiMocks }))
+vi.mock('@/api/approvalGeneric', () => ({ approvalGenericApi: approvalApiMocks }))
 vi.mock('@/utils/logger', () => ({ logger: { warn: vi.fn() } }))
 
 interface SidebarNavItem {
@@ -28,6 +32,7 @@ interface SidebarNavItem {
   active: boolean
   badge?: number | string
   badgeDescription?: string
+  badgeTone?: 'brand' | 'danger'
 }
 
 interface SidebarNavGroup {
@@ -83,6 +88,7 @@ const mountSidebar = (loadState: PermissionLoadState, codes: string[] = []): Vue
         SidebarMenuItem: { template: '<div><slot /></div>' },
         SidebarMenuButton: { template: '<button><slot /></button>' },
         SidebarRail: true,
+        SidebarTrigger: true,
       },
     },
   })
@@ -136,7 +142,7 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '交易管理', '财务管理', '数据看板'])
-    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '客户追踪', '业务旅程'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '客户追踪', '业务旅程', '审批中心'])
     expect(items(wrapper, '交易管理')).toEqual(['商机管理', '合同管理', '回款计划'])
     expect(items(wrapper, '财务管理')).toEqual(['回款管理', '发票管理'])
     expect(items(wrapper, '数据看板')).toEqual(['销售看板'])

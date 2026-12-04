@@ -1,6 +1,18 @@
-import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import TopBarTabs from '../TopBarTabs.vue'
+import type { ListFilterField } from '../listFilterTypes'
+
+const filterFields: ListFilterField[] = [
+  {
+    key: 'status',
+    label: '状态',
+    type: 'enum',
+    options: [{ value: 'active', label: '跟进中' }],
+  },
+]
 
 const tabs = [
   { key: 'all', label: '全部客户', viewKind: 'built-in' as const },
@@ -10,49 +22,164 @@ const tabs = [
     label: '重点客户',
     viewKind: 'custom' as const,
     isCustomView: true,
+    filterConditions: [{ field: 'status', op: 'eq' as const, value: ['active'] }],
     onRename: vi.fn(),
     onMoveToFirst: vi.fn(),
+    onDuplicate: vi.fn(),
     onDelete: vi.fn(),
   },
 ]
 
-describe('TopBarTabs', () => {
-  it('keeps the existing tab presentation and does not add view-group labels', () => {
-    const wrapper = mount(TopBarTabs, {
-      props: {
+const mountedWrappers: VueWrapper[] = []
+function mountTabs(props: Record<string, unknown> = {}): VueWrapper {
+  const wrapper = mount(TooltipProvider, {
+    attachTo: document.body,
+    slots: {
+      default: () => h(TopBarTabs, {
         tabs,
         activeTab: 'all',
-      },
-    })
+        filterFields,
+        ...props,
+      }),
+    },
+  })
+  mountedWrappers.push(wrapper)
+  return wrapper
+}
 
+describe('TopBarTabs', () => {
+  afterEach(() => {
+    while (mountedWrappers.length > 0) {
+      mountedWrappers.pop()?.unmount()
+    }
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
+
+  it('renders plain tab labels without redundant view-kind tooltips or inline action buttons', () => {
+    const wrapper = mountTabs()
     expect(wrapper.find('[aria-label="系统视图：全部客户"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="系统视图：公海客户"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="我的视图：重点客户"]').exists()).toBe(false)
     expect(wrapper.find('[role="separator"]').exists()).toBe(false)
     expect(wrapper.find('.tabs-item--group-start').exists()).toBe(false)
+    // No always-visible inline ⋮ button in the tab bar
+    expect(wrapper.findAll('[aria-label="视图操作"]')).toHaveLength(0)
+    expect(document.body.querySelectorAll('[aria-label="视图操作"]')).toHaveLength(0)
   })
 
-  it('keeps view actions only on personal views', () => {
-    const wrapper = mount(TopBarTabs, {
-      props: {
-        tabs,
-        activeTab: 'all',
-      },
-    })
+  it('opens a hover filter summary popover with 视图操作 menu on custom views', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountTabs()
 
-    expect(wrapper.findAll('[aria-label="视图操作"]')).toHaveLength(1)
+    const tabItems = wrapper.findAll('.tabs-item')
+    expect(tabItems).toHaveLength(3)
+    const customTab = tabItems[2]
+    expect(customTab).toBeDefined()
+    await customTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(180)
+    await wrapper.vm.$nextTick()
+
+    const popover = document.body.querySelector('.tab-view-popover')
+    expect(popover).not.toBeNull()
+    expect(popover?.textContent).toContain('重点客户')
+    expect(popover?.textContent).toContain('自定义')
+    expect(popover?.textContent).toContain('当前筛选条件（1 项）')
+    expect(popover?.textContent).toContain('状态')
+    expect(popover?.textContent).toContain('属于')
+    expect(popover?.textContent).toContain('跟进中')
+    expect(popover?.querySelector('[aria-label="视图操作"]')).not.toBeNull()
   })
 
-  it('hides custom view action menus when showCustomMenu is false', () => {
-    const wrapper = mount(TopBarTabs, {
-      props: {
-        tabs,
-        activeTab: 'all',
-        showCustomMenu: false,
-      },
-    })
+  it('hides custom view hover popover and add-view button when showCustomMenu is false', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountTabs({ showCustomMenu: false, canAddView: true })
 
     expect(wrapper.text()).toContain('重点客户')
-    expect(wrapper.findAll('[aria-label="视图操作"]')).toHaveLength(0)
+    expect(wrapper.find('[aria-label="新增自定义视图"]').exists()).toBe(false)
+
+    const tabItems = wrapper.findAll('.tabs-item')
+    const customTab = tabItems[2]
+    expect(customTab).toBeDefined()
+    await customTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(200)
+    await wrapper.vm.$nextTick()
+
+    expect(document.body.querySelector('.tab-view-popover')).toBeNull()
+  })
+
+  it('renders ghost add-view button and emits add-view when canAddView is true', async () => {
+    const onAddView = vi.fn()
+    const wrapper = mountTabs({ canAddView: true, onAddView })
+
+    const addBtn = wrapper.find('[aria-label="新增自定义视图"]')
+    expect(addBtn.exists()).toBe(true)
+    await addBtn.trigger('click')
+    expect(onAddView).toHaveBeenCalledTimes(1)
+  })
+
+  it('collapses overflowing tabs into +N dropdown and switches view when selected', async () => {
+    const resizeCallbacks: (() => void)[] = []
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(() => cb([], this as unknown as ResizeObserver))
+      }
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    const onChange = vi.fn()
+    const manyTabs = [
+      { key: 'all', label: '全部客户', viewKind: 'built-in' as const },
+      { key: 'public', label: '公海客户', viewKind: 'built-in' as const },
+      { key: 'custom-view:1', label: '重点客户', viewKind: 'custom' as const, isCustomView: true, onRename: vi.fn(), onDelete: vi.fn() },
+      { key: 'custom-view:2', label: '本周新增', viewKind: 'custom' as const, isCustomView: true, onRename: vi.fn(), onDelete: vi.fn() },
+    ]
+    const wrapper = mountTabs({ tabs: manyTabs, activeTab: 'custom-view:2', canAddView: true, onChange })
+    await wrapper.vm.$nextTick()
+
+    const shell = wrapper.find('.top-bar-tabs-shell').element as HTMLElement
+    Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 300 })
+    const measureItems = wrapper.findAll('.tabs-measure-item')
+    measureItems.forEach((item) => {
+      vi.spyOn(item.element, 'getBoundingClientRect').mockReturnValue({
+        width: 90,
+        height: 32,
+        top: 0,
+        left: 0,
+        right: 90,
+        bottom: 32,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+    })
+
+    resizeCallbacks.forEach((fn) => fn())
+    await wrapper.vm.$nextTick()
+
+    // 300 - (32 + 4) - (68 + 4) = 192px budget -> fits 2 tabs (90 + 6 + 90 = 186), 2 overflow
+    expect(wrapper.findAll('.tabs-item')).toHaveLength(2)
+    const trigger = wrapper.find('.tabs-overflow-trigger')
+    expect(trigger.exists()).toBe(true)
+    expect(trigger.text()).toContain('+2')
+    expect(trigger.classes()).toContain('tabs-overflow-trigger--active')
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    const popover = document.body.querySelector('.tabs-overflow-popover')
+    expect(popover).not.toBeNull()
+    expect(popover?.textContent).toContain('2 个更多视图')
+    expect(popover?.textContent).toContain('重点客户')
+    expect(popover?.textContent).toContain('本周新增')
+
+    const overflowButtons = popover?.querySelectorAll<HTMLButtonElement>('.tabs-overflow-item-main')
+    overflowButtons?.[0]?.click()
+    await wrapper.vm.$nextTick()
+
+    expect(onChange).toHaveBeenCalledWith('custom-view:1')
   })
 })
