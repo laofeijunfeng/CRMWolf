@@ -6,7 +6,7 @@ import type { TeamResponse } from '@/api/team'
 
 interface UserInfoMock { id: number; name: string; avatar_url?: string }
 
-const route = vi.hoisted(() => ({ path: '/customers', meta: {}, params: {}, query: {} }))
+const route = vi.hoisted<{ path: string; name?: string; meta: Record<string, unknown>; params: Record<string, unknown>; query: Record<string, unknown> }>(() => ({ path: '/customers', name: 'Customers', meta: {}, params: {}, query: {} }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), go: vi.fn(), back: vi.fn() }))
 const userStore = vi.hoisted<{ userInfo: UserInfoMock | null; isLoggedIn: ReturnType<typeof vi.fn>; fetchUserInfo: ReturnType<typeof vi.fn>; logout: ReturnType<typeof vi.fn> }>(() => ({
   userInfo: null,
@@ -51,6 +51,8 @@ describe('AppLayout user menu', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    route.path = '/customers'
+    route.name = 'Customers'
     userStore.userInfo = { id: 1, name: '王小明' }
     teamStore.currentTeam = null
     teamStore.teams = []
@@ -85,5 +87,73 @@ describe('AppLayout user menu', () => {
     const accountItem = document.body.querySelector('[role="menuitem"][aria-label="系统设置"]') as HTMLElement
     accountItem.click()
     expect(router.push).toHaveBeenCalledWith('/settings/account')
+  })
+
+  const stubViewport = (mobile: boolean): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)' ? mobile : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }))
+  }
+
+  it('disables fixed workspace overflow lock on BusinessJourneys mobile while preserving desktop and SalesDashboard', () => {
+    route.path = '/business-journeys'
+    route.name = 'BusinessJourneys'
+    stubViewport(true)
+
+    wrapper = mount(AppLayout, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          ApprovalIcon: true,
+          TopBarTabs: true,
+          'router-view': true,
+        },
+      },
+    })
+
+    expect(wrapper.find('.app-layout--fixed').exists()).toBe(false)
+    expect(wrapper.find('.main-content--fixed').exists()).toBe(false)
+    expect(wrapper.find('.main-view--fixed').exists()).toBe(false)
+    wrapper.unmount()
+
+    stubViewport(false)
+    wrapper = mount(AppLayout, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          ApprovalIcon: true,
+          TopBarTabs: true,
+          'router-view': true,
+        },
+      },
+    })
+
+    expect(wrapper.find('.app-layout--fixed').exists()).toBe(true)
+    expect(wrapper.find('.main-content--fixed').exists()).toBe(true)
+    expect(wrapper.find('.main-view--fixed').exists()).toBe(true)
+    wrapper.unmount()
+
+    route.path = '/sales-dashboard'
+    route.name = 'SalesDashboard'
+    stubViewport(true)
+    wrapper = mount(AppLayout, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          ApprovalIcon: true,
+          TopBarTabs: true,
+          'router-view': true,
+        },
+      },
+    })
+
+    expect(wrapper.find('.main-view--fixed').exists()).toBe(true)
   })
 })

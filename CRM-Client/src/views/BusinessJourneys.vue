@@ -506,7 +506,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="business-journeys-page">
+  <div class="business-journeys-page box-border flex flex-col min-h-0 bg-background gap-3 md:gap-4 h-auto md:h-full overflow-visible md:overflow-hidden">
     <BusinessJourneyTableView
       :fields="fields"
       :data="tableItems"
@@ -626,23 +626,21 @@ onMounted(() => {
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
 
 .business-journeys-page {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  gap: 16px;
-  background: hsl(var(--background));
+  padding: var(--page-padding);
 }
 
 @media (max-width: 900px) {
   .business-journeys-page {
-    padding: var(--page-padding);
     padding-bottom: calc(var(--page-padding) + var(--safe-bottom));
+  }
+}
+
+@media (max-width: $bp-sm - 1) {
+  .business-journeys-page {
+    padding: $space-2 var(--page-padding) var(--page-padding);
   }
 }
 </style>

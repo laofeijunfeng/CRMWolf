@@ -177,12 +177,15 @@ const boardCardFixture = {
 const TableStub = defineComponent({
   name: 'BusinessJourneyTableView',
   props: {
+    data: { type: Array, default: () => [] },
     viewApplyError: { type: Object, default: null },
     displayMode: { type: String, default: 'table' },
     contentHidden: { type: Boolean, default: false },
     loading: { type: Boolean, default: false },
+    mobileInfiniteScroll: { type: Boolean, default: false },
+    mobileLoadingMore: { type: Boolean, default: false },
   },
-  emits: ['update:view-display-mode', 'row-click', 'retry-view-apply', 'filter-apply', 'save-current-view'],
+  emits: ['update:view-display-mode', 'row-click', 'retry-view-apply', 'filter-apply', 'save-current-view', 'load-more', 'search-apply'],
   setup: (props, { emit, slots }) => () => h('section', {
     'data-testid': 'table-projection',
     'data-display-mode': props.displayMode,
@@ -630,5 +633,87 @@ describe('BusinessJourneys', () => {
       visible: true,
     })
     expect(routerMocks.push).not.toHaveBeenCalled()
+  })
+
+  it('appends next page on mobile load-more and resets pagination after tab or search changes', async () => {
+    const originalMatchMedia = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }))
+    try {
+      const pageOneItems = Array.from({ length: 20 }, (_, index) => ({
+        ...listItemFixture,
+        public_id: `djy_p1_${index + 1}`,
+        name: `旅程 ${index + 1}`,
+      }))
+      const pageTwoItems = Array.from({ length: 5 }, (_, index) => ({
+        ...listItemFixture,
+        public_id: `djy_p2_${index + 1}`,
+        name: `旅程 ${index + 21}`,
+      }))
+      const activeTabPageOne = Array.from({ length: 20 }, (_, index) => ({
+        ...listItemFixture,
+        public_id: `djy_active_p1_${index + 1}`,
+        name: `进行中旅程 ${index + 1}`,
+      }))
+      const activeTabPageTwo = [{
+        ...listItemFixture,
+        public_id: 'djy_active_p2_1',
+        name: '进行中旅程 21',
+      }]
+
+      journeyApiMocks.list
+        .mockResolvedValueOnce({ items: pageOneItems, total: 25, page: 1, page_size: 20, total_pages: 2 })
+        .mockResolvedValueOnce({ items: pageTwoItems, total: 25, page: 2, page_size: 20, total_pages: 2 })
+        .mockResolvedValueOnce({ items: activeTabPageOne, total: 21, page: 1, page_size: 20, total_pages: 2 })
+        .mockResolvedValueOnce({ items: activeTabPageTwo, total: 21, page: 2, page_size: 20, total_pages: 2 })
+
+      const wrapper = mountPage()
+      await flushPromises()
+
+      const tableView = wrapper.getComponent(BusinessJourneyTableView)
+      expect(tableView.props('mobileInfiniteScroll')).toBe(true)
+      expect(tableView.props('data')).toHaveLength(20)
+
+      tableView.vm.$emit('load-more')
+      await flushPromises()
+
+      expect(journeyApiMocks.list).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        skip: 20,
+        limit: 20,
+        tab: 'all',
+      }))
+      expect(tableView.props('data')).toHaveLength(25)
+
+      const headerStore = useHeaderStore()
+      headerStore.setActiveTab('active')
+      await flushPromises()
+
+      expect(journeyApiMocks.list).toHaveBeenNthCalledWith(3, expect.objectContaining({
+        skip: 0,
+        limit: 20,
+        tab: 'active',
+      }))
+      expect(tableView.props('data')).toHaveLength(20)
+
+      tableView.vm.$emit('load-more')
+      await flushPromises()
+
+      expect(journeyApiMocks.list).toHaveBeenNthCalledWith(4, expect.objectContaining({
+        skip: 20,
+        limit: 20,
+        tab: 'active',
+      }))
+      expect(tableView.props('data')).toHaveLength(21)
+    } finally {
+      vi.stubGlobal('matchMedia', originalMatchMedia)
+    }
   })
 })

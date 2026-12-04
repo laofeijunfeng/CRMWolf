@@ -212,6 +212,7 @@ import MobileBottomNav from '@/components/MobileBottomNav.vue'
 import { TopBarTabs } from '@/components/crmwolf'
 import { logger } from '@/utils/logger'
 import { watchAssistantBackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 
 const router = useRouter()
@@ -251,9 +252,10 @@ const mobileOverflowHeaderActions = computed<HeaderAction[]>(() => {
   if (primaryAction === null) return visibleHeaderActions.value
   return visibleHeaderActions.value.filter(action => action.id !== primaryAction.id)
 })
+const isMobile = useMobileViewport()
 const isFixedWorkspaceRoute = computed(() => (
   route.name === 'SalesDashboard' ||
-  route.name === 'BusinessJourneys'
+  (route.name === 'BusinessJourneys' && !isMobile.value)
 ))
 const appLayoutClass = computed(() => ({
   'app-layout--fixed': isFixedWorkspaceRoute.value,
