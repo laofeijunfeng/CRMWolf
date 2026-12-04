@@ -1888,20 +1888,32 @@ onBeforeUnmount((): void => {
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canDelete && !canMarkIssued && !canRedOffset && !canCreateReissue }"
       >
+        <div v-if="canDelete || canRedOffset" class="invoice-sheet-footer__secondary">
+          <Button
+            v-if="canDelete"
+            variant="destructive"
+            type="button"
+            :disabled="deleting"
+            @click="handleDelete"
+          >
+            <Loader2 v-if="deleting" class="h-3.5 w-3.5 animate-spin" data-icon="inline-start" aria-hidden="true" />
+            <Trash2 v-else class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+            {{ deleting ? '删除中...' : '删除' }}
+          </Button>
+          <Button
+            v-if="canRedOffset"
+            variant="destructive"
+            type="button"
+            :disabled="redOffsetting"
+            @click="handleOpenRedOffset"
+          >
+            <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+            冲红
+          </Button>
+        </div>
         <Button v-if="canEdit" variant="outline" type="button" @click="handleEdit">
           <Pencil class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           编辑
-        </Button>
-        <Button
-          v-if="canDelete"
-          variant="destructive"
-          type="button"
-          :disabled="deleting"
-          @click="handleDelete"
-        >
-          <Loader2 v-if="deleting" class="h-3.5 w-3.5 animate-spin" data-icon="inline-start" aria-hidden="true" />
-          <Trash2 v-else class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-          {{ deleting ? '删除中...' : '删除' }}
         </Button>
         <Button
           v-if="canMarkIssued"
@@ -1910,16 +1922,6 @@ onBeforeUnmount((): void => {
         >
           <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           开票
-        </Button>
-        <Button
-          v-if="canRedOffset"
-          variant="destructive"
-          type="button"
-          :disabled="redOffsetting"
-          @click="handleOpenRedOffset"
-        >
-          <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-          冲红
         </Button>
         <Button
           v-if="canCreateReissue"
@@ -2467,6 +2469,14 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-wrap: wrap;
 }
 
+.invoice-sheet-footer__secondary {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: $space-2;
+  margin-right: auto;
+}
+
 .dialog-form {
   display: flex;
   flex-direction: column;
@@ -2648,6 +2658,10 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
       flex: 1 1 0;
       min-height: var(--touch-target);
     }
+  }
+
+  .invoice-sheet-footer__secondary {
+    display: contents;
   }
 
   .red-offset-context__grid {
