@@ -293,25 +293,38 @@
           @back="sheetVisible = false"
         />
         <!-- Header -->
-        <DetailSheetHeader class="mobile-detail-desktop-header p-6 pb-4 border-b border-border">
-          <DetailSheetTitle v-if="drillTarget === null" class="text-lg font-semibold">{{ activeTab === 'cc' && selectedApproval ? `${selectedApproval.application_number || '-'} · ${businessTypeLabel(selectedApproval.business_type)}审批` : '审批详情' }}</DetailSheetTitle>
-          <p class="font-mono text-sm mt-1">
-            <CopyableText
-              v-if="selectedApproval?.application_number"
-              :value="selectedApproval.application_number"
-              label="审批单号"
-              data-testid="copy-number-detail"
-            />
-            <template v-else>-</template>
-          </p>
+        <DetailSheetHeader class="mobile-detail-desktop-header flex flex-row items-center gap-space-4 border-b border-border p-space-6 pb-space-4 pr-16">
+          <Avatar v-if="selectedApproval" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ approvalHeaderInitial }}</AvatarFallback>
+          </Avatar>
+          <div class="flex min-w-0 flex-1 flex-col gap-space-1.5">
+            <DetailSheetTitle v-if="drillTarget === null" class="text-lg font-semibold leading-snug text-foreground break-words">
+              {{ activeTab === 'cc' && selectedApproval ? `${selectedApproval.application_number || '-'} · ${businessTypeLabel(selectedApproval.business_type)}审批` : selectedApproval ? `${businessTypeLabel(selectedApproval.business_type)}审批` : '审批详情' }}
+            </DetailSheetTitle>
+            <div class="flex flex-wrap items-center gap-space-2 text-body text-muted-foreground">
+              <ApprovalStatusBadge v-if="selectedApproval" :status="selectedApproval.status" />
+              <Badge v-if="selectedApproval" variant="secondary">{{ businessTypeLabel(selectedApproval.business_type) }}</Badge>
+              <span class="inline-flex items-center font-mono text-caption tabular-nums text-foreground">
+                <CopyableText
+                  v-if="selectedApproval?.application_number"
+                  :value="selectedApproval.application_number"
+                  label="审批单号"
+                  data-testid="copy-number-detail"
+                />
+                <template v-else>-</template>
+              </span>
+            </div>
+          </div>
         </DetailSheetHeader>
 
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
-          <div class="mobile-detail-sheet-body p-6 flex flex-col gap-6 min-h-[400px]">
-            <Alert v-if="activeTab === 'cc' && selectedApproval" variant="info" class="order-first border" data-testid="approval-cc-readonly-notice">
-              <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
-            </Alert>
+          <div class="mobile-detail-sheet-body flex min-h-[400px] flex-col gap-space-6 p-space-6">
+            <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-border bg-card p-space-4 shadow-1">
+              <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
+                <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
+              </Alert>
+            </div>
             <!-- 申请主体信息：优先展示审批关联业务内容 -->
             <template v-if="selectedApproval">
               <MobileAttributeCard
@@ -422,105 +435,126 @@
                   </section>
                 </template>
               </MobileAttributeCard>
-              <Card v-else class="mobile-detail-card rounded-lg">
-              <CardContent class="p-0">
-                <div class="p-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
-                  <h3 class="text-sm font-semibold text-foreground">{{ activeTab === 'cc' ? '单据信息' : approvalSubjectTitle }}</h3>
+              <DetailSheetSectionCard
+                v-else
+                :title="activeTab === 'cc' ? '单据信息' : approvalSubjectTitle"
+                class="mobile-detail-card"
+              >
+                <template v-if="invoiceBillingType" #action>
                   <Button
-                    v-if="invoiceBillingType"
                     type="button"
                     variant="secondary"
                     size="sm"
                     :disabled="invoiceBillingFields.length === 0"
                     @click="copyAllInvoiceBilling"
                   >
-                    <Copy class="h-4 w-4 mr-2" aria-hidden="true" />
+                    <Copy class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
                     复制全部开票信息
                   </Button>
-                </div>
-                <div class="p-4">
-                  <div class="grid grid-cols-1 gap-x-space-4 gap-y-space-3 sm:grid-cols-2 md:grid-cols-4">
-                    <div
-                      v-for="field in approvalSubjectFields"
-                      :key="field.key"
-                      :class="cn('attribute-item flex flex-col gap-space-1', field.wide && 'sm:col-span-2')"
+                </template>
+                <DetailSheetFieldGrid>
+                  <DetailSheetField
+                    v-for="field in approvalSubjectFields"
+                    :key="field.key"
+                    :label="field.label"
+                    :icon="approvalSubjectIconMap[field.key] ?? FileText"
+                    :wide="field.wide"
+                    :mono="isApprovalSubjectMono(field)"
+                    :tabular="isApprovalSubjectTabular(field)"
+                  >
+                    <CopyableText
+                      v-if="field.type === 'copy' && hasFieldValue(field.value)"
+                      :value="String(field.value)"
+                      :label="field.label"
+                    />
+                    <button
+                      v-else-if="field.type === 'link' && hasFieldDrilldown(field)"
+                      type="button"
+                      class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline"
+                      @click="openFieldDrilldown(field)"
                     >
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">{{ field.label }}</div>
-                      <div v-if="field.type === 'copy' && hasFieldValue(field.value)" class="break-all text-body font-medium text-muted-foreground">
-                        <CopyableText :value="String(field.value)" :label="field.label" />
-                      </div>
-                      <button
-                        v-else-if="field.type === 'link' && hasFieldDrilldown(field)"
-                        type="button"
-                        class="break-all text-body font-medium cursor-pointer border-0 bg-transparent p-0 text-left text-brand hover:underline"
-                        @click="openFieldDrilldown(field)"
-                      >
-                        {{ displayFieldValue(field.value) }}
-                      </button>
-                      <div v-else-if="field.type === 'amount'" class="break-all text-body font-medium text-muted-foreground">
-                        <AmountText :value="field.value" tone="warning" />
-                      </div>
-                      <div v-else-if="field.statusDomain" class="break-all text-body font-medium text-muted-foreground">
-                        <StatusBadge
-                          :type="field.statusDomain"
-                          :status="field.value?.toString() ?? ''"
-                        />
-                      </div>
-                      <div v-else-if="field.type === 'status'" class="break-all text-body font-medium text-muted-foreground">
-                        <StatusBadge
-                          type="generic"
-                          :status="field.value?.toString() ?? ''"
-                          :label="displayFieldValue(field.value)"
-                        />
-                      </div>
-                      <div v-else-if="field.type === 'mono'" class="break-all font-mono text-sm font-medium text-muted-foreground">{{ displayFieldValue(field.value) }}</div>
-                      <div v-else class="break-all text-body font-medium text-muted-foreground">{{ displayFieldValue(field.value) }}</div>
-                    </div>
+                      {{ displayFieldValue(field.value) }}
+                    </button>
+                    <AmountText v-else-if="field.type === 'amount'" :value="field.value" tone="warning" />
+                    <StatusBadge
+                      v-else-if="field.statusDomain"
+                      :type="field.statusDomain"
+                      :status="field.value?.toString() ?? ''"
+                    />
+                    <StatusBadge
+                      v-else-if="field.type === 'status'"
+                      type="generic"
+                      :status="field.value?.toString() ?? ''"
+                      :label="displayFieldValue(field.value)"
+                    />
+                    <template v-else>{{ displayFieldValue(field.value) }}</template>
+                  </DetailSheetField>
+                </DetailSheetFieldGrid>
+                <section v-if="invoiceBillingType" class="mt-space-1 min-w-0 border-t border-dashed border-border pt-space-4" aria-label="开票信息">
+                  <div class="mb-space-4 flex flex-wrap items-center gap-x-space-3 gap-y-space-1">
+                    <h4 class="text-body font-semibold text-foreground">{{ invoiceBillingType === 'INVOICE_REISSUE' ? '新开票信息' : '开票信息' }}</h4>
+                    <span class="text-caption text-muted-foreground">点击内容即可复制</span>
                   </div>
-                  <section v-if="invoiceBillingType" class="mt-5 border-t border-dashed border-border pt-5 min-w-0" aria-label="开票信息">
-                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4">
-                      <h4 class="text-sm font-semibold text-foreground">{{ invoiceBillingType === 'INVOICE_REISSUE' ? '新开票信息' : '开票信息' }}</h4>
-                      <span class="text-xs text-muted-foreground">点击内容即可复制</span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 min-w-0">
+                  <DetailSheetFieldGrid>
+                    <template v-for="field in invoiceBillingDisplayFields" :key="field.key">
                       <div
-                        v-for="field in invoiceBillingDisplayFields"
-                        :key="field.key"
-                        :class="['min-w-0', field.changed ? 'rounded-md border border-warning/20 bg-warning/5 p-3' : 'space-y-1', (field.wide || field.changed) && 'sm:col-span-2']"
+                        v-if="field.changed"
+                        class="col-span-full flex min-w-0 flex-col gap-space-1 rounded-md border border-warning/20 bg-warning/5 p-space-3"
                       >
-                        <div v-if="field.changed" class="flex items-center gap-2 mb-1">
-                          <span class="text-xs text-muted-foreground">{{ field.label }}</span>
+                        <div class="flex items-center gap-space-2">
+                          <span class="inline-flex items-center gap-space-1 text-caption font-medium text-muted-foreground">
+                            <component :is="invoiceBillingIconMap[field.key] ?? Receipt" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span>{{ field.label }}</span>
+                          </span>
                           <Badge variant="outline" class="border-warning/30 bg-warning/10 text-warning">已改</Badge>
                         </div>
-                        <div v-else class="text-xs text-muted-foreground">{{ field.label }}</div>
-                        <button type="button" class="billing-copy-value" :aria-label="`复制${field.label}：${field.displayValue}`" @click="copyInvoiceBillingField(field)">
+                        <button
+                          type="button"
+                          :class="cn('billing-copy-value font-medium', isInvoiceBillingMono(field.key) && 'font-mono tabular-nums', isInvoiceBillingTabular(field.key) && 'tabular-nums')"
+                          :aria-label="`复制${field.label}：${field.displayValue}`"
+                          @click="copyInvoiceBillingField(field)"
+                        >
                           <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" class="billing-copy-amount" />
                           <template v-else>{{ field.displayValue }}</template>
                         </button>
-                        <div v-if="field.changed" class="mt-1 text-xs text-muted-foreground break-all whitespace-pre-wrap">原：<span class="line-through">{{ field.originalValue }}</span></div>
+                        <div class="mt-space-1 whitespace-pre-wrap break-all text-caption text-muted-foreground">原：<span class="line-through">{{ field.originalValue }}</span></div>
                       </div>
-                    </div>
-                  </section>
-                </div>
-              </CardContent>
-            </Card>
+                      <DetailSheetField
+                        v-else
+                        :label="field.label"
+                        :icon="invoiceBillingIconMap[field.key] ?? Receipt"
+                        :wide="field.wide"
+                        :mono="isInvoiceBillingMono(field.key)"
+                        :tabular="isInvoiceBillingTabular(field.key)"
+                      >
+                        <button
+                          type="button"
+                          :class="cn('billing-copy-value font-medium', isInvoiceBillingMono(field.key) && 'font-mono tabular-nums', isInvoiceBillingTabular(field.key) && 'tabular-nums')"
+                          :aria-label="`复制${field.label}：${field.displayValue}`"
+                          @click="copyInvoiceBillingField(field)"
+                        >
+                          <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" class="billing-copy-amount" />
+                          <template v-else>{{ field.displayValue }}</template>
+                        </button>
+                      </DetailSheetField>
+                    </template>
+                  </DetailSheetFieldGrid>
+                </section>
+              </DetailSheetSectionCard>
             </template>
-            <Card v-if="(selectedApproval?.business_type === 'CONTRACT_CHANGE' || selectedApproval?.business_type === 'CONTRACT_REVOKE') && contractChangeFiles.length > 0" class="mobile-detail-card rounded-lg">
-              <CardContent class="p-0">
-                <div class="mobile-detail-card__head p-4 border-b border-border">
-                  <h3 class="text-sm font-semibold text-foreground">{{ selectedApproval?.business_type === 'CONTRACT_REVOKE' ? '撤销凭证' : '变更附件' }}</h3>
-                </div>
-                <div class="p-4">
-                  <FileAttachment
-                    mode="readonly"
-                    :files="contractChangeFiles"
-                    :preview-in-dialog="false"
-                    @preview="handleSelectedAttachmentPreview"
-                    @download="handleSelectedAttachmentDownload"
-                  />
-                </div>
-              </CardContent>
-            </Card>
+            <DetailSheetSectionCard
+              v-if="(selectedApproval?.business_type === 'CONTRACT_CHANGE' || selectedApproval?.business_type === 'CONTRACT_REVOKE') && contractChangeFiles.length > 0"
+              :title="selectedApproval?.business_type === 'CONTRACT_REVOKE' ? '撤销凭证' : '变更附件'"
+              class="mobile-detail-card"
+            >
+              <FileAttachment
+                mode="readonly"
+                :files="contractChangeFiles"
+                :preview-in-dialog="false"
+                @preview="handleSelectedAttachmentPreview"
+                @download="handleSelectedAttachmentDownload"
+              />
+            </DetailSheetSectionCard>
 
             <template v-if="approvalCustomerInfo">
               <MobileAttributeCard
@@ -547,88 +581,97 @@
                   </button>
                 </template>
               </MobileAttributeCard>
-              <Card v-else class="mobile-detail-card rounded-lg">
-              <CardContent class="p-0">
-                <div class="p-4 border-b border-border">
-                  <h3 class="text-sm font-semibold text-foreground">关联客户</h3>
-                </div>
-                <div class="p-4">
-                  <div class="grid grid-cols-1 gap-x-space-4 gap-y-space-3 sm:grid-cols-2 md:grid-cols-4">
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">客户名称</div>
-                      <div class="break-all text-body font-medium text-muted-foreground"><button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left text-brand hover:underline" @click="openDrilldown('customer', approvalCustomerInfo.id)">{{ approvalCustomerInfo.account_name }}</button></div>
-                    </div>
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">客户详情</div>
-                      <div class="break-all text-body font-medium text-muted-foreground"><button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left text-brand hover:underline" @click="openDrilldown('customer', approvalCustomerInfo.id)">查看客户详情</button></div>
-                    </div>
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">所在城市</div>
-                      <div class="break-all text-body font-medium text-muted-foreground">{{ approvalCustomerInfo.city || '-' }}</div>
-                    </div>
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">所属行业</div>
-                      <div class="break-all text-body font-medium text-muted-foreground">{{ approvalCustomerInfo.industry || '-' }}</div>
-                    </div>
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">客户来源</div>
-                      <div class="break-all text-body font-medium text-muted-foreground">{{ getAcquisitionSourceDisplayName(approvalCustomerInfo) }}</div>
-                    </div>
-                    <div class="attribute-item flex flex-col gap-space-1">
-                      <div class="attribute-label text-caption leading-[var(--line-height-body)] font-medium text-muted-foreground">客户状态</div>
-                      <div class="break-all text-body font-medium text-muted-foreground">{{ customerStatusLabel(approvalCustomerInfo.status) }}</div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+              <DetailSheetSectionCard
+                v-else
+                title="关联客户"
+                class="mobile-detail-card"
+              >
+                <DetailSheetFieldGrid>
+                  <DetailSheetField label="客户名称" :icon="Building2">
+                    <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline" @click="openDrilldown('customer', approvalCustomerInfo.id)">
+                      {{ approvalCustomerInfo.account_name }}
+                    </button>
+                  </DetailSheetField>
+                  <DetailSheetField label="客户详情" :icon="Link2">
+                    <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline" @click="openDrilldown('customer', approvalCustomerInfo.id)">
+                      查看客户详情
+                    </button>
+                  </DetailSheetField>
+                  <DetailSheetField label="所在城市" :icon="MapPin" :value="approvalCustomerInfo.city || '-'" />
+                  <DetailSheetField label="所属行业" :icon="Tag" :value="approvalCustomerInfo.industry || '-'" />
+                  <DetailSheetField label="客户来源" :icon="Tag" :value="getAcquisitionSourceDisplayName(approvalCustomerInfo)" />
+                  <DetailSheetField label="客户状态" :icon="CheckCircle2" :value="customerStatusLabel(approvalCustomerInfo.status)" />
+                </DetailSheetFieldGrid>
+              </DetailSheetSectionCard>
             </template>
 
             <!-- 审批流程卡片；抄送详情只展示流程，不挂载任何审批操作控件。 -->
-            <Card v-if="selectedApproval && (activeTab === 'cc' || selectedApprovalEntityId !== null)" :class="cn('mobile-detail-card rounded-lg', activeTab === 'cc' && 'order-first')">
-              <CardContent class="p-0">
-                <div class="mobile-detail-card__head p-4 border-b border-border">
-                  <h3 class="text-sm font-semibold text-foreground">审批流程</h3>
-                </div>
-                <div class="p-4">
-                  <div v-if="activeTab === 'cc' && ccDetailLoading" class="py-6 text-center text-sm text-muted-foreground" role="status">正在加载审批详情…</div>
-                  <ApprovalProcessStepper
-                    v-else-if="activeTab === 'cc' && activeApprovalDetail"
-                    :records="ccDetail?.records ?? []"
-                    :cc-deliveries="ccDetail?.cc_deliveries ?? []"
-                    :is-pending="activeApprovalDetail.status === 'PENDING'"
-                    :current-node-name="activeApprovalDetail.current_node_name ?? ''"
-                  />
-                  <ApprovalProcessGeneric
-                    v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
-                    :entity-type="selectedApproval.business_type"
-                    :entity-id="selectedApprovalEntityId"
-                    :can-approve="activeTab === 'pending'"
-                    :is-submitter="activeTab === 'submitted'"
-                    :mobile-footer-target="isMobile && !showBusinessActionFooter ? approvalMobileFooterRef : null"
-                    @approved="onApprovalActionDone"
-                    @rejected="onApprovalActionDone"
-                    @withdrawn="onApprovalActionDone"
-                    @submitted="onApprovalActionDone"
-                    @resubmit="onResubmit"
-                  />
-                </div>
-              </CardContent>
-            </Card>
+            <DetailSheetSectionCard
+              v-if="selectedApproval && (activeTab === 'cc' || selectedApprovalEntityId !== null)"
+              title="审批流程"
+              :class="cn('mobile-detail-card', activeTab === 'cc' && 'order-first')"
+            >
+              <DetailSheetSkeleton v-if="activeTab === 'cc' && ccDetailLoading" :cards="1" />
+              <div v-else-if="activeTab === 'cc' && ccDetailError" class="flex items-center justify-center py-space-6">
+                <ErrorState
+                  :variant="ccDetailError.variant ?? 'error'"
+                  :title="ccDetailError.title"
+                  :description="ccDetailError.description"
+                >
+                  <template #action>
+                    <Button variant="outline" type="button" @click="fetchCcDetail(selectedApproval.id)">
+                      <RefreshCw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <ApprovalProcessStepper
+                v-else-if="activeTab === 'cc' && activeApprovalDetail"
+                :records="ccDetail?.records ?? []"
+                :cc-deliveries="ccDetail?.cc_deliveries ?? []"
+                :is-pending="activeApprovalDetail.status === 'PENDING'"
+                :current-node-name="activeApprovalDetail.current_node_name ?? ''"
+              />
+              <ApprovalProcessGeneric
+                v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
+                :entity-type="selectedApproval.business_type"
+                :entity-id="selectedApprovalEntityId"
+                :can-approve="activeTab === 'pending'"
+                :is-submitter="activeTab === 'submitted'"
+                :mobile-footer-target="isMobile && !showBusinessActionFooter ? approvalMobileFooterRef : null"
+                @approved="onApprovalActionDone"
+                @rejected="onApprovalActionDone"
+                @withdrawn="onApprovalActionDone"
+                @submitted="onApprovalActionDone"
+                @resubmit="onResubmit"
+              />
+            </DetailSheetSectionCard>
           </div>
         </ScrollArea>
 
         <!-- Footer -->
         <DetailSheetFooter
-          v-if="showBusinessActionFooter"
-          class="mobile-detail-sheet-footer p-4 border-t border-border flex flex-row justify-end gap-2"
+          v-if="!isMobile || showBusinessActionFooter"
+          class="mobile-detail-sheet-footer flex flex-row items-center justify-end gap-space-2 border-t border-border px-space-6 py-space-4"
         >
           <Button
+            v-if="showBusinessActionFooter"
             :data-testid="businessActionTestId"
             :aria-label="uploadFooterAriaLabel"
             @click="openUploadFooterDialog"
           >
+            <component :is="businessActionIcon" class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
             {{ uploadFooterLabel }}
+          </Button>
+          <Button
+            v-if="!isMobile"
+            type="button"
+            variant="outline"
+            @click="sheetVisible = false"
+          >
+            <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+            关闭
           </Button>
         </DetailSheetFooter>
         <div
@@ -762,28 +805,51 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  CheckCircle2,
   CircleDot,
   Clock,
   Copy,
+  CreditCard,
   ExternalLink,
+  FilePlus2,
   FileText,
+  GitBranch,
   Hash,
+  Landmark,
+  Layers,
+  Link2,
   MapPin,
-  Package,
+  MessageSquare,
+  Phone,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
   Tag,
   User,
   Users,
   Wallet,
+  X,
 } from 'lucide-vue-next'
 import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { Button } from '@/components/ui/button'
-import { DetailSheetContent, DetailSheet, DetailSheetHeader, DetailSheetTitle, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
-import { Card, CardContent } from '@/components/ui/card'
+import {
+  DetailSheet,
+  DetailSheetContent,
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetSectionCard,
+  DetailSheetSkeleton,
+  DetailSheetTitle,
+  MobileDetailBar,
+} from '@/components/ui/detail-sheet'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -912,6 +978,7 @@ const selectedApproval = ref<ApprovalListItem | null>(null)
 const ccDetail = ref<ApprovalCcDetail | null>(null)
 let ccDetailRequestId = 0
 const ccDetailLoading = ref<boolean>(false)
+const ccDetailError = ref<FeedbackError | null>(null)
 const markIssuedDialogVisible = ref<boolean>(false)
 const reissueCompleteDialogVisible = ref<boolean>(false)
 const licenseIssueDialogVisible = ref<boolean>(false)
@@ -1049,6 +1116,15 @@ const businessActionTestId = computed<string>(() =>
       ? 'issue-license-btn'
       : 'mark-issued-btn'
 )
+
+const businessActionIcon = computed<Component>(() =>
+  showLicenseIssueFooter.value ? ShieldCheck : FilePlus2
+)
+
+const approvalHeaderInitial = computed<string>(() => {
+  const type = selectedApproval.value?.business_type
+  return (type ? businessTypeLabel(type) : '审').charAt(0) || '审'
+})
 
 const openUploadFooterDialog = (): void => {
   if (showReissueCompleteFooter.value) {
@@ -1367,26 +1443,53 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
 
 const approvalSubjectIconMap: Record<string, Component> = {
   contract: FileText,
+  contract_number: Hash,
   old_amount: Wallet,
   new_amount: Wallet,
-  reason: FileText,
+  reason: MessageSquare,
+  fulfillment: FileText,
   number: Hash,
   name: FileText,
   customer_name: Building2,
   amount: Wallet,
-  status: CircleDot,
+  status: CheckCircle2,
   payer: User,
   payment_date: Calendar,
-  opportunity: Briefcase,
-  confirm_status: CircleDot,
+  opportunity: FileText,
+  confirm_status: CheckCircle2,
   original_number: Hash,
-  type: Package,
+  type: Layers,
   deployment: FileText,
   users: Users,
   expiry: Calendar,
-  product: Package,
-  stage: CircleDot,
+  product: Layers,
+  stage: GitBranch,
 }
+
+const isApprovalSubjectMono = (field: ApprovalSubjectField): boolean =>
+  field.type === 'copy' || field.type === 'mono' || field.key === 'original_number'
+
+const isApprovalSubjectTabular = (field: ApprovalSubjectField): boolean =>
+  field.type === 'amount' || field.key === 'payment_date' || field.key === 'expiry' || field.key === 'users'
+
+const invoiceBillingIconMap: Record<string, Component> = {
+  invoice_type: Layers,
+  invoice_title_type: Layers,
+  invoice_title_text: Building2,
+  invoice_taxpayer_id: Hash,
+  invoice_address: MapPin,
+  invoice_phone: Phone,
+  invoice_bank_name: Landmark,
+  invoice_bank_account: CreditCard,
+  invoice_amount: Wallet,
+  remark: MessageSquare,
+}
+
+const isInvoiceBillingMono = (key: string): boolean =>
+  key === 'invoice_taxpayer_id' || key === 'invoice_bank_account'
+
+const isInvoiceBillingTabular = (key: string): boolean =>
+  key === 'invoice_phone' || key === 'invoice_amount'
 
 const needsApprovalSubjectSlot = (field: ApprovalSubjectField): boolean =>
   (field.type === 'copy' && hasFieldValue(field.value)) ||
@@ -1733,6 +1836,7 @@ watch([sheetVisible, (): number | undefined => selectedApproval.value?.id], (): 
 const fetchCcDetail = async (approvalId: number, fromLink = false): Promise<void> => {
   const requestId = ++ccDetailRequestId
   ccDetail.value = null
+  ccDetailError.value = null
   ccDetailLoading.value = true
   try {
     const detail = await approvalGenericApi.getApprovalCcDetail(approvalId)
@@ -1746,6 +1850,7 @@ const fetchCcDetail = async (approvalId: number, fromLink = false): Promise<void
     }
   } catch (error) {
     if (requestId !== ccDetailRequestId) return
+    ccDetailError.value = toFeedbackError(error, '获取抄送审批详情')
     handleApiError(error, '获取抄送审批详情')
   } finally {
     if (requestId === ccDetailRequestId) ccDetailLoading.value = false
@@ -2247,6 +2352,7 @@ const teardownKeyboard = (): void => {
 const resetCcDetail = (): void => {
   ++ccDetailRequestId
   ccDetail.value = null
+  ccDetailError.value = null
   ccDetailLoading.value = false
 }
 

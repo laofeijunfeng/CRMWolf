@@ -7,13 +7,42 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { AlertCircle, Box, Building2, Calendar, CalendarCheck, CalendarClock, KeyRound, Layers, Pencil, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Box,
+  Building2,
+  Calendar,
+  CalendarCheck,
+  CalendarClock,
+  Clock,
+  FileText,
+  KeyRound,
+  Layers,
+  Pencil,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Trophy,
+  User,
+  Users,
+  Wallet,
+  X,
+  XCircle
+} from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { AmountText } from '@/components/crmwolf'
-import { MobileDetailBar } from '@/components/ui/detail-sheet'
+import {
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetKpiBox,
+  DetailSheetSectionCard,
+  DetailSheetSkeleton,
+  MobileDetailBar
+} from '@/components/ui/detail-sheet'
 import { Card, CardContent } from '@/components/ui/card'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -146,6 +175,11 @@ const canSubmitApproval = computed(() => {
 const canShowFooterEdit = computed(() =>
   canEditOpportunity.value && !isApprovalPending.value && !isApprovalRejected.value
 )
+const hasOpportunityFooterActions = computed<boolean>(() => {
+  const canShowWin = isActive.value && canWin.value && isApprovalApproved.value
+  const canShowLose = (opportunity.value?.status === 0 || opportunity.value?.status === 1) && canLose.value && isApprovalApproved.value
+  return canShowWin || canShowLose || canShowFooterEdit.value
+})
 const canViewDealJourney = computed(() => {
   const journeyId = opportunity.value?.deal_journey_id
   return typeof journeyId === 'string' && journeyId.length > 0
@@ -475,7 +509,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @back="embedded ? emit('back') : emit('close')"
     />
 
-    <div class="opportunity-detail-header p-6 pb-4 border-b border-border">
+    <div class="opportunity-detail-header p-space-6 pb-space-4 border-b border-border">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -498,24 +532,24 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <div class="flex items-center gap-4">
-        <Avatar v-if="opportunity" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+      <div class="flex items-start justify-between gap-space-4">
+        <Avatar v-if="opportunity" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
           <AvatarFallback>{{ opportunity.opportunity_name?.charAt(0) || '商' }}</AvatarFallback>
         </Avatar>
         <div class="flex-1 min-w-0">
-          <h2 class="text-lg font-semibold truncate text-foreground">
+          <h2 class="text-title font-semibold text-foreground break-words">
             {{ opportunity?.opportunity_name || '商机详情' }}
           </h2>
-          <div class="flex flex-wrap items-center gap-2 mt-1">
+          <div class="flex flex-wrap items-center gap-space-2 mt-space-1">
             <StatusBadge v-if="opportunity" type="opportunity" :status="mapOpportunityStatus(opportunity.status)" />
             <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
             <StatusBadge v-if="opportunity" type="procurementType" :status="opportunity.purchase_type" />
-            <span v-if="embedded" class="text-sm text-muted-foreground">
+            <span v-if="embedded" class="text-body text-muted-foreground">
               客户：{{ displayCustomerName }}
             </span>
           </div>
         </div>
-        <div v-if="opportunity" class="opportunity-detail-header-aside flex items-center gap-3">
+        <div v-if="opportunity" class="opportunity-detail-header-aside flex shrink-0 items-center gap-space-3">
           <Button
             v-if="canViewDealJourney && !readonly"
             type="button"
@@ -524,50 +558,54 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
             data-testid="view-deal-journey"
             @click="handleViewJourney"
           >
+            <ArrowUpRight class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
             查看业务旅程
           </Button>
-          <div class="text-right">
-            <div class="text-xs text-muted-foreground">预计金额</div>
-            <AmountText :value="opportunity.total_amount" size="lg" tone="primary" />
-          </div>
+          <DetailSheetKpiBox label="预计金额" :icon="Wallet" tone="brand">
+            <AmountText :value="opportunity.total_amount" size="lg" tone="primary" class="tabular-nums" />
+          </DetailSheetKpiBox>
         </div>
       </div>
     </div>
 
     <ScrollArea class="flex-1">
-      <div class="opportunity-detail-body p-6 flex flex-col gap-6">
-        <div
-          v-if="loading"
-          role="status"
-          aria-live="polite"
-          class="py-8 text-center text-muted-foreground"
-        >
-          加载中...
+      <div class="opportunity-detail-body p-space-6 flex flex-col gap-space-6">
+        <div v-if="loading" role="status" aria-live="polite" aria-busy="true">
+          <span class="sr-only">正在加载商机详情，加载中...</span>
+          <DetailSheetSkeleton :cards="2" />
         </div>
 
-        <div v-else-if="loadError && loadFeedbackError">
-          <ErrorState
-            :variant="loadFeedbackError.variant ?? 'error'"
-            :title="loadFeedbackError.title"
-            :description="loadFeedbackError.description"
-          />
-        </div>
+        <Card v-else-if="loadError && loadFeedbackError" class="state-card">
+          <CardContent class="state-card-content">
+            <ErrorState
+              :variant="loadFeedbackError.variant ?? 'error'"
+              :title="loadFeedbackError.title"
+              :description="loadFeedbackError.description"
+            />
+          </CardContent>
+        </Card>
 
-        <div
-          v-else-if="loadError"
-          role="alert"
-          class="py-8 text-center"
-        >
-          <p class="text-sm text-danger mb-4">商机详情加载失败，请稍后重试</p>
-          <Button
-            type="button"
-            variant="outline"
-            data-testid="retry-opportunity-detail"
-            @click="retryFetchOpportunityDetail"
-          >
-            重试
-          </Button>
-        </div>
+        <Card v-else-if="loadError" class="state-card" role="alert">
+          <CardContent class="state-card-content">
+            <ErrorState
+              variant="error"
+              title="商机详情加载失败，请稍后重试"
+              description="请检查网络连接后重试。"
+            >
+              <template #action>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="retry-opportunity-detail"
+                  @click="retryFetchOpportunityDetail"
+                >
+                  <RefreshCw class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                  重试
+                </Button>
+              </template>
+            </ErrorState>
+          </CardContent>
+        </Card>
 
         <template v-else-if="opportunity">
           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
@@ -656,124 +694,124 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <template v-else>未填写</template>
             </template>
           </MobileAttributeCard>
-          <Card v-else class="info-card">
-            <CardContent class="p-0">
-              <div class="p-4 border-b border-border">
-                <h3 class="text-sm font-semibold text-foreground">基本信息</h3>
-              </div>
-              <div class="p-4">
-                <div class="attributes-grid">
-                  <div class="attribute-item">
-                    <div class="attribute-label">客户名称</div>
-                    <RouterLink
-                      v-if="opportunity.customer_info && !embedded && !readonly"
-                      :to="customerDetailRoute(opportunity.customer_id)"
-                      class="attribute-value link-text"
-                      @click="emit('close')"
-                    >
-                      {{ opportunity.customer_info?.account_name || '-' }}
-                    </RouterLink>
-                    <span v-else class="attribute-value">{{ displayCustomerName }}</span>
-                  </div>
+          <DetailSheetSectionCard v-else title="基本信息" class="info-card">
+            <DetailSheetFieldGrid>
+              <DetailSheetField label="客户名称" :icon="Building2">
+                <RouterLink
+                  v-if="opportunity.customer_info && !embedded && !readonly"
+                  :to="customerDetailRoute(opportunity.customer_id)"
+                  class="link-text"
+                  @click="emit('close')"
+                >
+                  {{ opportunity.customer_info?.account_name || '-' }}
+                </RouterLink>
+                <template v-else>{{ displayCustomerName }}</template>
+              </DetailSheetField>
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">产品</div>
-                    <span class="attribute-value" :class="{ 'not-filled': formatOpportunityProductSummary(opportunity) === '-' }">
-                      {{ formatOpportunityProductSummary(opportunity) }}
-                    </span>
-                  </div>
+              <DetailSheetField
+                label="产品"
+                :icon="Box"
+                :value="formatOpportunityProductSummary(opportunity)"
+                :muted="formatOpportunityProductSummary(opportunity) === '-'"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">产品模块</div>
-                    <span class="attribute-value" :class="{ 'not-filled': !opportunity.product_modules?.length }">
-                      {{ opportunity.product_modules?.length ? opportunity.product_modules.map(module => module.name).join('、') : '-' }}
-                    </span>
-                  </div>
+              <DetailSheetField
+                label="产品模块"
+                :icon="Layers"
+                :value="opportunity.product_modules?.length ? opportunity.product_modules.map(module => module.name).join('、') : '-'"
+                :muted="!opportunity.product_modules?.length"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">审批状态</div>
-                    <span class="attribute-value">
-                      <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
-                    </span>
-                  </div>
+              <DetailSheetField label="审批状态" :icon="ShieldCheck">
+                <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
+              </DetailSheetField>
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">负责人</div>
-                    <span class="attribute-value" :class="{ 'not-filled': !opportunity.owner_info?.name }">
-                      {{ opportunity.owner_info?.name || '待分配' }}
-                    </span>
-                  </div>
+              <DetailSheetField
+                label="负责人"
+                :icon="User"
+                :value="opportunity.owner_info?.name || '待分配'"
+                :muted="!opportunity.owner_info?.name"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">采购用户数</div>
-                    <span class="attribute-value">{{ opportunity.user_count || '-' }} 人</span>
-                  </div>
+              <DetailSheetField
+                label="采购用户数"
+                :icon="Users"
+                :value="`${opportunity.user_count || '-'} 人`"
+                tabular
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">标准单价</div>
-                    <span class="attribute-value">
-                      <AmountText :value="opportunity.unit_price" tone="primary" />
-                    </span>
-                  </div>
+              <DetailSheetField label="标准单价" :icon="Wallet" tabular>
+                <AmountText :value="opportunity.unit_price" tone="primary" class="tabular-nums" />
+              </DetailSheetField>
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">采购方式</div>
-                    <span class="attribute-value">
-                      <Badge
-                        v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
-                        variant="status"
-                        class="status-badge"
-                        data-tone="info"
-                      >
-                        {{ opportunity.current_stage_snapshot.procurement_method.name }}
-                      </Badge>
-                      <span v-else>-</span>
-                    </span>
-                  </div>
+              <DetailSheetField label="采购方式" :icon="ShoppingBag">
+                <Badge
+                  v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
+                  variant="status"
+                  class="status-badge"
+                  data-tone="info"
+                >
+                  {{ opportunity.current_stage_snapshot.procurement_method.name }}
+                </Badge>
+                <span v-else class="font-normal text-muted-foreground">-</span>
+              </DetailSheetField>
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">预计成交日期</div>
-                    <span class="attribute-value">{{ formatDate(opportunity.expected_closing_date) }}</span>
-                  </div>
+              <DetailSheetField
+                label="预计成交日期"
+                :icon="Calendar"
+                :value="formatDate(opportunity.expected_closing_date)"
+                tabular
+                :muted="!opportunity.expected_closing_date"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">授权模式</div>
-                    <span class="attribute-value">{{ getLicenseTypeText(opportunity.license_type) }}</span>
-                  </div>
+              <DetailSheetField
+                label="授权模式"
+                :icon="KeyRound"
+                :value="getLicenseTypeText(opportunity.license_type)"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">订阅年限</div>
-                    <span class="attribute-value" :class="{ 'not-filled': !opportunity.subscription_years }">
-                      {{ opportunity.subscription_years ? `${opportunity.subscription_years} 年` : '-' }}
-                    </span>
-                  </div>
+              <DetailSheetField
+                label="订阅年限"
+                :icon="CalendarClock"
+                :value="opportunity.subscription_years ? `${opportunity.subscription_years} 年` : '-'"
+                tabular
+                :muted="!opportunity.subscription_years"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">实际成交日期</div>
-                    <span class="attribute-value" :class="{ 'not-filled': !opportunity.actual_closing_date }">
-                      {{ formatDate(opportunity.actual_closing_date) }}
-                    </span>
-                  </div>
+              <DetailSheetField
+                label="实际成交日期"
+                :icon="CalendarCheck"
+                :value="formatDate(opportunity.actual_closing_date)"
+                tabular
+                :muted="!opportunity.actual_closing_date"
+              />
 
-                  <div class="attribute-item">
-                    <div class="attribute-label">创建时间</div>
-                    <span class="attribute-value">{{ formatDateTime(opportunity.created_time) }}</span>
-                  </div>
+              <DetailSheetField
+                label="创建时间"
+                :icon="Clock"
+                :value="formatDateTime(opportunity.created_time)"
+                tabular
+              />
 
-                  <div v-if="opportunity.status === 2" class="attribute-item">
-                    <div class="attribute-label">输单原因</div>
-                    <span class="attribute-value" :class="{ 'not-filled': !opportunity.loss_reason }">
-                      {{ opportunity.loss_reason || '-' }}
-                    </span>
-                  </div>
-                  <div v-if="opportunity.revoked_contract_number" class="attribute-item" data-testid="opportunity-revoked-contract">
-                    <div class="attribute-label">关联合同</div>
-                    <span class="attribute-value">{{ opportunity.revoked_contract_number }}（已撤销）</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              <DetailSheetField
+                v-if="opportunity.status === 2"
+                label="输单原因"
+                :icon="AlertCircle"
+                :value="opportunity.loss_reason || '-'"
+                :muted="!opportunity.loss_reason"
+                wide
+              />
+
+              <DetailSheetField
+                v-if="opportunity.revoked_contract_number"
+                label="关联合同"
+                :icon="FileText"
+                :value="`${opportunity.revoked_contract_number}（已撤销）`"
+                mono
+                data-testid="opportunity-revoked-contract"
+              />
+            </DetailSheetFieldGrid>
+          </DetailSheetSectionCard>
 
           <Accordion
             v-if="!readonly"
@@ -784,13 +822,13 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
             @update:model-value="handleApprovalAccordionUpdate"
           >
             <AccordionItem value="approval">
-              <AccordionTrigger class="px-4 py-3 hover:no-underline">
-                <div class="flex items-center gap-2 w-full">
-                  <span class="text-sm font-semibold text-foreground">审批进度</span>
+              <AccordionTrigger class="px-space-4 py-space-3 hover:no-underline border-b border-border data-[state=closed]:border-b-0">
+                <div class="flex items-center gap-space-2 w-full">
+                  <span class="text-body font-semibold text-foreground">审批进度</span>
                   <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
                 </div>
               </AccordionTrigger>
-              <AccordionContent class="px-4 pb-4">
+              <AccordionContent class="p-space-4">
                 <ApprovalProcessGeneric
                   :key="`${opportunity.id}-${approvalProcessReloadKey}`"
                   entity-type="OPPORTUNITY"
@@ -815,15 +853,15 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
             @update:model-value="handleStageAccordionUpdate"
           >
             <AccordionItem value="stage">
-              <AccordionTrigger class="px-4 py-3 hover:no-underline">
-                <div class="flex items-center gap-2 w-full">
-                  <span class="text-sm font-semibold text-foreground">商机进度</span>
-                  <Badge variant="status" class="status-badge" :data-tone="isStageComplete ? 'success' : 'info'">
+              <AccordionTrigger class="px-space-4 py-space-3 hover:no-underline border-b border-border data-[state=closed]:border-b-0">
+                <div class="flex items-center gap-space-2 w-full">
+                  <span class="text-body font-semibold text-foreground">商机进度</span>
+                  <Badge variant="status" class="status-badge tabular-nums" :data-tone="isStageComplete ? 'success' : 'info'">
                     {{ stageProgressText }}
                   </Badge>
                 </div>
               </AccordionTrigger>
-              <AccordionContent class="px-4 pb-4">
+              <AccordionContent class="p-space-4">
                 <OpportunityStageStepper
                   :opportunity-id="opportunity.id"
                   embedded
@@ -838,19 +876,15 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </div>
     </ScrollArea>
 
-    <div v-if="!readonly" class="opportunity-detail-footer p-4 border-t border-border flex flex-row justify-end gap-2">
-      <Button
-        v-if="isActive && canWin && isApprovalApproved"
-        variant="default"
-        @click="winDialogOpen = true"
-      >
-        <Trophy class="w-4 h-4 mr-2" />
-        赢单
-      </Button>
+    <div
+      v-if="!readonly"
+      class="opportunity-detail-footer p-space-4 border-t border-border flex flex-row items-center justify-end gap-space-2 mobile-detail-sheet-footer"
+      :class="{ 'mobile-detail-sheet-footer--empty': !hasOpportunityFooterActions }"
+    >
       <Tooltip v-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved && lossUnavailableReason">
         <TooltipTrigger as-child>
           <span
-            class="inline-flex items-center"
+            class="inline-flex items-center md:mr-auto"
             tabindex="0"
             role="group"
             :aria-label="`输单不可用：${lossUnavailableReason}`"
@@ -860,7 +894,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
               disabled
               :aria-label="`输单（${lossUnavailableReason}）`"
             >
-              <XCircle class="w-4 h-4 mr-2" />
+              <XCircle class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
               输单
             </Button>
           </span>
@@ -870,10 +904,11 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       <Button
         v-else-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved"
         variant="outline"
+        class="md:mr-auto"
         aria-label="输单"
         @click="loseDialogOpen = true"
       >
-        <XCircle class="w-4 h-4 mr-2" />
+        <XCircle class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
         输单
       </Button>
       <Button
@@ -881,8 +916,26 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
         variant="outline"
         @click="handleEdit"
       >
-        <Pencil class="w-4 h-4 mr-2" />
+        <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
         编辑
+      </Button>
+      <Button
+        v-if="isActive && canWin && isApprovalApproved"
+        variant="default"
+        @click="winDialogOpen = true"
+      >
+        <Trophy class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+        赢单
+      </Button>
+      <Button
+        v-if="!embedded"
+        type="button"
+        variant="outline"
+        class="mobile-detail-sheet-footer__close"
+        @click="emit('close')"
+      >
+        <X class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+        关闭
       </Button>
     </div>
 
@@ -951,44 +1004,23 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
 }
 
 .approval-accordion,
-.stage-accordion {
+.stage-accordion,
+.state-card {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-lg);
   background: hsl(var(--card));
+  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
-.attributes-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: $space-3 $space-4;
-
-  @media (max-width: $bp-md - 1) {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.attribute-item {
+.state-card-content {
+  min-height: 280px;
   display: flex;
   flex-direction: column;
-  gap: $space-1;
-}
-
-.attribute-label {
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
-}
-
-.attribute-value {
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
-  word-break: break-all;
-
-  &.not-filled {
-    color: hsl(var(--muted-foreground));
-  }
+  align-items: center;
+  justify-content: center;
+  gap: $space-3;
+  padding: $space-6;
 }
 
 .link-text {

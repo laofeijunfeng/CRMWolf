@@ -5,7 +5,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Check, Copy, Info, X } from 'lucide-vue-next'
+import { Check, Copy, Info, RotateCcw, X } from 'lucide-vue-next'
 import { DataViewStatePanel, InputField, SegmentedChoiceControl, StatusBadge } from '@/components/crmwolf'
 import {
   DetailSheetDescription,
@@ -14,6 +14,7 @@ import {
   DetailSheetSurface,
   DetailSheetTitle,
 } from '@/components/ui/detail-sheet'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -240,29 +241,35 @@ const handleSync = async (): Promise<void> => {
 
 <template>
   <DetailSheetSurface :open="open" @update:open="handleOpenChange">
-    <DetailSheetHeader class="shrink-0 border-b px-6 pt-4 pb-0">
-      <div class="flex items-start justify-between gap-4">
-        <div class="grid min-w-0 gap-1">
-          <DetailSheetTitle class="truncate text-title font-semibold">
-            {{ role?.name ?? '角色权限' }}
-          </DetailSheetTitle>
-          <DetailSheetDescription class="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-            <template v-if="role">
-              <Badge v-if="role.template_key" variant="secondary">系统模板</Badge>
-              <Badge v-else variant="secondary" class="bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
-              <span class="tabular-nums">{{ memberCount }} 名成员</span>
-            </template>
-            <span v-else>正在加载角色</span>
-          </DetailSheetDescription>
+    <DetailSheetHeader class="shrink-0 border-b border-border px-space-6 pt-space-4 pb-0">
+      <div class="flex items-start justify-between gap-space-4">
+        <div class="flex min-w-0 flex-1 items-start gap-space-3">
+          <Avatar class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ role?.name.charAt(0) || '角' }}</AvatarFallback>
+          </Avatar>
+          <div class="grid min-w-0 flex-1 gap-space-1">
+            <DetailSheetTitle class="text-title font-semibold break-words">
+              {{ role?.name ?? '角色权限' }}
+            </DetailSheetTitle>
+            <DetailSheetDescription class="flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground">
+              <template v-if="role">
+                <Badge v-if="role.template_key" variant="secondary">系统模板</Badge>
+                <Badge v-else variant="secondary" class="bg-brand/10 text-brand hover:bg-brand/10">自定义</Badge>
+                <span class="tabular-nums">{{ memberCount }} 名成员</span>
+              </template>
+              <span v-else>正在加载角色</span>
+            </DetailSheetDescription>
+          </div>
         </div>
         <Button
           v-if="canManageRoles && role"
           type="button"
           variant="outline"
           size="sm"
+          class="shrink-0"
           @click="handleCopy"
         >
-          <Copy data-icon="inline-start" aria-hidden="true" />
+          <Copy class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           复制为新角色
         </Button>
       </div>
@@ -289,7 +296,7 @@ const handleSync = async (): Promise<void> => {
       data-testid="role-sheet-body"
       class="flex-1 min-h-0 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
     >
-      <div class="px-6 py-4 md:flex md:flex-1 md:min-h-0 md:flex-col">
+      <div class="px-space-6 py-space-6 md:flex md:flex-1 md:min-h-0 md:flex-col">
         <DataViewStatePanel
           v-if="activeTab === 'permissions'"
           :state="permissionState"
@@ -468,7 +475,7 @@ const handleSync = async (): Promise<void> => {
     </div>
 
     <ScrollArea v-else class="flex-1 min-h-0">
-      <div class="px-6 py-4">
+      <div class="px-space-6 py-space-6">
         <DataViewStatePanel
           :state="permissionState"
           error-title="角色权限加载失败"
@@ -543,17 +550,32 @@ const handleSync = async (): Promise<void> => {
       </div>
     </ScrollArea>
 
-    <DetailSheetFooter
-      v-if="canEditPermissions && permissionState === 'ready'"
-      class="shrink-0 flex-row items-center justify-end gap-2 border-t px-6 py-3"
-    >
-      <span class="mr-auto text-caption text-muted-foreground">已修改 {{ changeCount }} 项</span>
-      <Button type="button" variant="outline" :disabled="changeCount === 0 || saving" @click="draft = new Set(saved)">
-        放弃修改
-      </Button>
-      <Button type="button" :disabled="changeCount === 0" :loading="saving" @click="handleSave">
-        保存
-      </Button>
+    <DetailSheetFooter class="shrink-0 flex-row items-center justify-between gap-space-2 border-t border-border px-space-6 py-space-3">
+      <div class="flex items-center gap-space-2">
+        <template v-if="canEditPermissions && permissionState === 'ready'">
+          <span class="text-caption tabular-nums text-muted-foreground">已修改 {{ changeCount }} 项</span>
+          <Button type="button" variant="outline" :disabled="changeCount === 0 || saving" @click="draft = new Set(saved)">
+            <RotateCcw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+            放弃修改
+          </Button>
+        </template>
+      </div>
+      <div class="flex items-center gap-space-2">
+        <Button
+          v-if="canEditPermissions && permissionState === 'ready'"
+          type="button"
+          :disabled="changeCount === 0"
+          :loading="saving"
+          @click="handleSave"
+        >
+          <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+          保存
+        </Button>
+        <Button type="button" variant="outline" :disabled="saving" @click="handleOpenChange(false)">
+          <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+          关闭
+        </Button>
+      </div>
     </DetailSheetFooter>
   </DetailSheetSurface>
 </template>

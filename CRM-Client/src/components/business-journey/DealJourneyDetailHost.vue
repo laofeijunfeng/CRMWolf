@@ -519,7 +519,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :customer-context="{ customerId, customerName }"
         :can-edit-customer-billing="canEditCustomerBilling ?? null"
         @back="emit('close')"
-        @close="emit('close')"
+        @close="handleContextClose"
         @refresh="emit('refresh')"
         @create-contract="handleCreateContract"
         @edit-contract="handleEditContract"

@@ -8,10 +8,17 @@
  * 导航：使用 ContextTabs（Segmented Control 模式）放在 Header
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
-import { DetailSheetHeader, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
+import {
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetSectionCard,
+  DetailSheetSkeleton,
+  MobileDetailBar,
+} from '@/components/ui/detail-sheet'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -40,7 +47,26 @@ import InvoiceTitleFormDialog from '@/components/dialogs/InvoiceTitleFormDialog.
 import DeploymentInfoFormDialog from '@/components/dialogs/DeploymentInfoFormDialog.vue'
 import CustomerRelationDialog from '@/components/dialogs/CustomerRelationDialog.vue'
 
-import { AlertTriangle, Box, Building2, Calendar, Compass, MapPin, Pencil, Plus, ShieldCheck, ShoppingBag, User, Users } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  Box,
+  Building2,
+  Calendar,
+  Clock,
+  Compass,
+  CreditCard,
+  Layers,
+  MapPin,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Tag,
+  User,
+  Users,
+  X,
+} from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
@@ -1153,36 +1179,73 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
         />
 
         <!-- 桌面端 Header（审批来源模式只保留客户信息，不显示导航） -->
-        <DetailSheetHeader v-if="!isSourceMode" class="customer-detail-sheet__header p-6 border-b border-border">
+        <DetailSheetHeader v-if="!isSourceMode" class="customer-detail-sheet__header">
+          <div class="customer-detail-sheet__hero">
+            <Avatar class="h-12 w-12 shrink-0 bg-wash-hover text-title font-semibold text-brand" aria-hidden="true">
+              <AvatarFallback>{{ customer?.account_name?.charAt(0) || '客' }}</AvatarFallback>
+            </Avatar>
+            <div class="min-w-0 flex-1">
+              <h2 class="m-0 text-title font-semibold text-foreground break-words">
+                {{ customer?.account_name || '客户详情' }}
+              </h2>
+              <div class="mt-space-1 flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground">
+                <StatusBadge
+                  v-if="customer"
+                  type="licenseStatus"
+                  :status="licenseDisplayStatus(customer)"
+                />
+                <span v-if="customer?.industry_info?.name" class="customer-detail-sheet__meta-badge">
+                  {{ customer.industry_info.name }}
+                </span>
+                <span v-if="customer?.company_scale" class="customer-detail-sheet__meta-badge">
+                  {{ customer.company_scale }}
+                </span>
+                <span v-if="customer?.owner_info?.name" class="inline-flex items-center gap-space-1">
+                  <User class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>{{ customer.owner_info.name }}</span>
+                </span>
+                <span v-if="!customer">{{ loading ? '正在加载客户详情' : '查看客户基础信息、活动与业务旅程' }}</span>
+              </div>
+            </div>
+          </div>
           <!-- ContextTabs 导航 -->
-          <ContextTabs
-            :tabs="navTabs"
-            :active-tab="activePanel"
-            @update:activeTab="setActivePanel"
-            class="w-full"
-          />
+          <div class="customer-detail-sheet__tabs">
+            <ContextTabs
+              :tabs="navTabs"
+              :active-tab="activePanel"
+              @update:activeTab="setActivePanel"
+              class="w-full"
+            />
+          </div>
         </DetailSheetHeader>
 
         <!-- Content -->
         <ScrollArea ref="detailScrollAreaRef" class="flex-1" :class="isSourceMode ? 'min-h-0' : undefined">
-          <div v-if="loading && customer === null" class="customer-detail-loading" aria-busy="true" aria-live="polite">
-            <div class="loading-spinner" />
-            <span>正在加载客户详情…</span>
+          <div v-if="loading && customer === null" class="p-space-6" aria-busy="true" aria-live="polite">
+            <DetailSheetSkeleton :cards="2" />
           </div>
-          <div v-else-if="detailError" class="customer-detail-state">
-            <ErrorState
-              :variant="detailError.variant ?? 'error'"
-              :title="detailError.title"
-              :description="detailError.description"
-            >
-              <template #action>
-                <Button v-if="detailError.retryable !== false" type="button" @click="customerId !== null && loadAllData(customerId)">
-                  重新加载
-                </Button>
-              </template>
-            </ErrorState>
+          <div v-else-if="detailError" class="p-space-6">
+            <div class="flex min-h-[320px] items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1">
+              <ErrorState
+                :variant="detailError.variant ?? 'error'"
+                :title="detailError.title"
+                :description="detailError.description"
+              >
+                <template #action>
+                  <Button
+                    v-if="detailError.retryable !== false"
+                    variant="outline"
+                    type="button"
+                    @click="customerId !== null && loadAllData(customerId)"
+                  >
+                    <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                    重新加载
+                  </Button>
+                </template>
+              </ErrorState>
+            </div>
           </div>
-          <div v-else class="customer-detail-sheet__body p-6 flex flex-col gap-6">
+          <div v-else class="customer-detail-sheet__body p-space-6 flex flex-col gap-space-6">
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -1259,7 +1322,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   class="customer-entity-change-banner__row"
                 >
                   <div class="customer-entity-change-banner__content">
-                    <AlertTriangle class="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <AlertTriangle class="h-3.5 w-3.5 shrink-0 text-tone-warning" aria-hidden="true" />
                     <span>
                       已变更签约主体 → 新主体：{{ relation.related_customer.account_name }}（{{ formatRelatedCustomerLicenseText(relation.related_customer) }}）
                     </span>
@@ -1288,90 +1351,104 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   />
                 </template>
               </MobileAttributeCard>
-              <Card v-else class="info-card">
-                <CardContent class="p-0">
-                  <div class="info-card__desktop-title p-4 border-b border-border">
-                    <h3 class="text-sm font-semibold text-foreground truncate">
-                      {{ customer?.account_name || '基本信息' }}
-                    </h3>
-                  </div>
-                  <div class="p-4">
-                    <div class="attributes-grid">
-                      <div class="attribute-item">
-                        <div class="attribute-label">客户来源</div>
-                        <div class="attribute-value">{{ getAcquisitionSourceDisplayName(customer) }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">产品</div>
-                        <div class="attribute-value">{{ formatProductIntentName(customer ?? {}) }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">所在城市</div>
-                        <div class="attribute-value">{{ customer?.city || '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">公司地址</div>
-                        <div class="attribute-value">{{ customer?.address || '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">负责销售</div>
-                        <div class="attribute-value">{{ customer?.owner_info?.name || '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">采购方式</div>
-                        <div class="attribute-value">{{ customer?.default_procurement_method_info?.name || '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">授权状态</div>
-                        <div class="attribute-value">
-                          <StatusBadge
-                            type="licenseStatus"
-                            :status="licenseDisplayStatus(customer ?? {})"
-                          />
-                        </div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">授权人数</div>
-                        <div class="attribute-value">{{ customer?.license_authorized_users ?? '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">授权到期</div>
-                        <div class="attribute-value">{{ isPermanentLicense(customer ?? {}) ? LICENSE_PERMANENT_TEXT : formatDate(customer?.license_expiry_date) }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">创建人</div>
-                        <div class="attribute-value">{{ customer?.creator_info?.name || '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">创建时间</div>
-                        <div class="attribute-value">{{ customer?.created_time ? formatDate(customer.created_time) : '-' }}</div>
-                      </div>
-                      <div class="attribute-item">
-                        <div class="attribute-label">最后修改</div>
-                        <div class="attribute-value">{{ customer?.last_modified_time ? formatDate(customer.last_modified_time) : '-' }}</div>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <ErrorState
-                v-if="panelErrors.customerRelations"
-                :variant="panelErrors.customerRelations.variant ?? 'error'"
-                :title="panelErrors.customerRelations.title"
-                :description="panelErrors.customerRelations.description"
+              <DetailSheetSectionCard
+                v-else
+                :title="isSourceMode ? (customer?.account_name || '基本信息') : '基本信息'"
+                class="info-card"
               >
-                <template #action>
-                  <Button
-                    v-if="panelErrors.customerRelations.retryable !== false"
-                    type="button"
-                    size="sm"
-                    @click="retryPanel('customerRelations')"
-                  >
-                    重新加载
-                  </Button>
-                </template>
-              </ErrorState>
+                <DetailSheetFieldGrid>
+                  <DetailSheetField
+                    label="客户来源"
+                    :icon="Tag"
+                    :value="getAcquisitionSourceDisplayName(customer)"
+                  />
+                  <DetailSheetField
+                    label="产品"
+                    :icon="Layers"
+                    :value="formatProductIntentName(customer ?? {})"
+                  />
+                  <DetailSheetField
+                    label="所在城市"
+                    :icon="MapPin"
+                    :value="customer?.city"
+                  />
+                  <DetailSheetField
+                    label="负责销售"
+                    :icon="User"
+                    :value="customer?.owner_info?.name"
+                  />
+                  <DetailSheetField
+                    label="采购方式"
+                    :icon="CreditCard"
+                    :value="customer?.default_procurement_method_info?.name"
+                  />
+                  <DetailSheetField label="授权状态" :icon="ShieldCheck">
+                    <StatusBadge
+                      type="licenseStatus"
+                      :status="licenseDisplayStatus(customer ?? {})"
+                    />
+                  </DetailSheetField>
+                  <DetailSheetField
+                    label="授权人数"
+                    :icon="Users"
+                    :value="customer?.license_authorized_users"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="授权到期"
+                    :icon="Calendar"
+                    :value="isPermanentLicense(customer ?? {}) ? LICENSE_PERMANENT_TEXT : formatDate(customer?.license_expiry_date)"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="创建人"
+                    :icon="User"
+                    :value="customer?.creator_info?.name"
+                  />
+                  <DetailSheetField
+                    label="创建时间"
+                    :icon="Calendar"
+                    :value="customer?.created_time ? formatDate(customer.created_time) : '-'"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="最后修改"
+                    :icon="Clock"
+                    :value="customer?.last_modified_time ? formatDate(customer.last_modified_time) : '-'"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="公司地址"
+                    :icon="Building2"
+                    :value="customer?.address"
+                    wide
+                  />
+                </DetailSheetFieldGrid>
+              </DetailSheetSectionCard>
+
+              <div
+                v-if="panelErrors.customerRelations"
+                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+              >
+                <ErrorState
+                  :variant="panelErrors.customerRelations.variant ?? 'error'"
+                  :title="panelErrors.customerRelations.title"
+                  :description="panelErrors.customerRelations.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerRelations.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerRelations')"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
               <CustomerRelationsPanel
                 v-else
                 :relations="customerRelations"
@@ -1400,22 +1477,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               />
 
               <template v-if="canViewInvoices">
-                <div v-if="panelLoading.invoiceTitles" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-                  <div class="loading-spinner loading-spinner--small" />
-                  <span>正在加载发票抬头…</span>
+                <div v-if="panelLoading.invoiceTitles" aria-busy="true" aria-live="polite">
+                  <DetailSheetSkeleton :cards="1" />
                 </div>
-                <ErrorState
+                <div
                   v-else-if="panelErrors.invoiceTitles"
-                  :variant="panelErrors.invoiceTitles.variant ?? 'error'"
-                  :title="panelErrors.invoiceTitles.title"
-                  :description="panelErrors.invoiceTitles.description"
+                  class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
                 >
-                  <template #action>
-                    <Button v-if="panelErrors.invoiceTitles.retryable !== false" type="button" :loading="panelLoading.invoiceTitles" @click="retryPanel('invoiceTitles')">
-                      重试加载发票抬头
-                    </Button>
-                  </template>
-                </ErrorState>
+                  <ErrorState
+                    :variant="panelErrors.invoiceTitles.variant ?? 'error'"
+                    :title="panelErrors.invoiceTitles.title"
+                    :description="panelErrors.invoiceTitles.description"
+                  >
+                    <template #action>
+                      <Button
+                        v-if="panelErrors.invoiceTitles.retryable !== false"
+                        variant="outline"
+                        type="button"
+                        :loading="panelLoading.invoiceTitles"
+                        @click="retryPanel('invoiceTitles')"
+                      >
+                        <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                        重试加载发票抬头
+                      </Button>
+                    </template>
+                  </ErrorState>
+                </div>
                 <InvoicesPanel
                   v-else
                   :customer-id="customerId ?? ''"
@@ -1434,22 +1521,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 />
               </template>
 
-              <div v-if="panelLoading.deployments" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-                <div class="loading-spinner loading-spinner--small" />
-                <span>正在加载部署信息…</span>
+              <div v-if="panelLoading.deployments" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
               </div>
-              <ErrorState
+              <div
                 v-else-if="panelErrors.deployments"
-                :variant="panelErrors.deployments.variant ?? 'error'"
-                :title="panelErrors.deployments.title"
-                :description="panelErrors.deployments.description"
+                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
               >
-                <template #action>
-                  <Button v-if="panelErrors.deployments.retryable !== false" type="button" :loading="panelLoading.deployments" @click="retryPanel('deployments')">
-                    重试加载部署信息
-                  </Button>
-                </template>
-              </ErrorState>
+                <ErrorState
+                  :variant="panelErrors.deployments.variant ?? 'error'"
+                  :title="panelErrors.deployments.title"
+                  :description="panelErrors.deployments.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.deployments.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.deployments"
+                      @click="retryPanel('deployments')"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载部署信息
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
               <LicensePanel
                 v-else
                 :customer-id="customerId ?? ''"
@@ -1463,22 +1560,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 @delete-deployment="handleDeleteDeployment"
               />
 
-              <div v-if="panelLoading.customerMembers" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-                <div class="loading-spinner loading-spinner--small" />
-                <span>正在加载客户团队…</span>
+              <div v-if="panelLoading.customerMembers" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
               </div>
-              <ErrorState
+              <div
                 v-else-if="panelErrors.customerMembers"
-                :variant="panelErrors.customerMembers.variant ?? 'error'"
-                :title="panelErrors.customerMembers.title"
-                :description="panelErrors.customerMembers.description"
+                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
               >
-                <template #action>
-                  <Button v-if="panelErrors.customerMembers.retryable !== false" type="button" :loading="panelLoading.customerMembers" @click="retryPanel('customerMembers')">
-                    重试加载客户团队
-                  </Button>
-                </template>
-              </ErrorState>
+                <ErrorState
+                  :variant="panelErrors.customerMembers.variant ?? 'error'"
+                  :title="panelErrors.customerMembers.title"
+                  :description="panelErrors.customerMembers.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerMembers.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.customerMembers"
+                      @click="retryPanel('customerMembers')"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载客户团队
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
               <CustomerMembersPanel
                 v-else
                 :customer-id="customerId ?? ''"
@@ -1490,22 +1597,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </template>
 
             <!-- 根据 activePanel 显示对应面板 -->
-            <div v-if="activePanel === 'followup' && panelLoading.followUps" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-              <div class="loading-spinner loading-spinner--small" />
-              <span>正在加载客户活动…</span>
+            <div v-if="activePanel === 'followup' && panelLoading.followUps" aria-busy="true" aria-live="polite">
+              <DetailSheetSkeleton :cards="1" />
             </div>
-            <ErrorState
+            <div
               v-else-if="activePanel === 'followup' && panelErrors.followUps"
-              :variant="panelErrors.followUps.variant ?? 'error'"
-              :title="panelErrors.followUps.title"
-              :description="panelErrors.followUps.description"
+              class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
             >
-              <template #action>
-                <Button v-if="panelErrors.followUps.retryable !== false" type="button" :loading="panelLoading.followUps" @click="retryPanel('followUps')">
-                  重试加载客户活动
-                </Button>
-              </template>
-            </ErrorState>
+              <ErrorState
+                :variant="panelErrors.followUps.variant ?? 'error'"
+                :title="panelErrors.followUps.title"
+                :description="panelErrors.followUps.description"
+              >
+                <template #action>
+                  <Button
+                    v-if="panelErrors.followUps.retryable !== false"
+                    variant="outline"
+                    type="button"
+                    :loading="panelLoading.followUps"
+                    @click="retryPanel('followUps')"
+                  >
+                    <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                    重试加载客户活动
+                  </Button>
+                </template>
+              </ErrorState>
+            </div>
             <FollowUpPanel
               v-if="activePanel === 'followup' && !panelErrors.followUps"
               :follow-ups="followUps"
@@ -1519,22 +1636,32 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               @delete="handleFollowUpDelete"
             />
 
-            <div v-if="activePanel === 'journeys' && panelLoading.journeys" class="customer-detail-panel-loading" aria-busy="true" aria-live="polite">
-              <div class="loading-spinner loading-spinner--small" />
-              <span>正在加载业务旅程…</span>
+            <div v-if="activePanel === 'journeys' && panelLoading.journeys" aria-busy="true" aria-live="polite">
+              <DetailSheetSkeleton :cards="1" />
             </div>
-            <ErrorState
+            <div
               v-else-if="activePanel === 'journeys' && panelErrors.journeys"
-              :variant="panelErrors.journeys.variant ?? 'error'"
-              :title="panelErrors.journeys.title"
-              :description="panelErrors.journeys.description"
+              class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
             >
-              <template #action>
-                <Button v-if="panelErrors.journeys.retryable !== false" type="button" :loading="panelLoading.journeys" @click="retryPanel('journeys')">
-                  重试加载业务旅程
-                </Button>
-              </template>
-            </ErrorState>
+              <ErrorState
+                :variant="panelErrors.journeys.variant ?? 'error'"
+                :title="panelErrors.journeys.title"
+                :description="panelErrors.journeys.description"
+              >
+                <template #action>
+                  <Button
+                    v-if="panelErrors.journeys.retryable !== false"
+                    variant="outline"
+                    type="button"
+                    :loading="panelLoading.journeys"
+                    @click="retryPanel('journeys')"
+                  >
+                    <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                    重试加载业务旅程
+                  </Button>
+                </template>
+              </ErrorState>
+            </div>
             <DealJourneysPanel
               v-if="activePanel === 'journeys' && !panelErrors.journeys"
               :customer-id="customerId ?? ''"
@@ -1551,65 +1678,80 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
         <!-- Footer -->
         <DetailSheetFooter
           v-if="!isSourceMode"
-          class="customer-detail-sheet__footer mobile-detail-sheet-footer p-4 border-t border-border"
+          class="customer-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-border"
           :class="{ 'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction }"
         >
           <template v-if="activePanel === 'customer-info'">
             <Button
               v-if="canCreateContact"
               variant="default"
+              type="button"
               class="customer-detail-sheet__footer-panel-action"
               @click="handleCreateContact"
             >
-              <Plus class="w-4 h-4 mr-2" />
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               新建联系人
             </Button>
             <Button
               v-if="canCreateInvoiceTitle"
               variant="outline"
+              type="button"
               class="customer-detail-sheet__footer-panel-action"
               @click="handleCreateInvoiceTitle"
             >
-              <Plus class="w-4 h-4 mr-2" />
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               新建抬头
             </Button>
             <Button
               v-if="canCreateDeployment"
               variant="outline"
+              type="button"
               class="customer-detail-sheet__footer-panel-action"
               @click="handleCreateDeployment"
             >
-              <Plus class="w-4 h-4 mr-2" />
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               新建部署
             </Button>
-            <Button v-if="canEditCurrentCustomer" variant="outline" @click="handleEdit">
-              <Pencil class="w-4 h-4 mr-2" />
+            <Button v-if="canEditCurrentCustomer" variant="outline" type="button" @click="handleEdit">
+              <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
               编辑
             </Button>
             <Button
               v-if="canCreateActivity"
               variant="default"
+              type="button"
               class="customer-detail-sheet__footer-mobile-only"
               @click="handleCreateFollowUp"
             >
-              <Plus class="w-4 h-4 mr-2" />
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               添加活动
             </Button>
           </template>
 
           <template v-else-if="activePanel === 'followup' && canCreateActivity">
-            <Button variant="default" @click="handleCreateFollowUp">
-              <Plus class="w-4 h-4 mr-2" />
+            <Button variant="default" type="button" @click="handleCreateFollowUp">
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               添加活动
             </Button>
           </template>
 
           <template v-else-if="activePanel === 'journeys' && canCreateOpportunityForCustomer">
-            <Button variant="default" @click="handleCreateOpportunity">
-              <Plus class="w-4 h-4 mr-2" />
+            <Button variant="default" type="button" @click="handleCreateOpportunity">
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               新建商机
             </Button>
           </template>
+
+          <Button
+            v-if="!embedded"
+            variant="outline"
+            type="button"
+            class="mobile-detail-sheet-footer__close"
+            @click="emit('update:visible', false)"
+          >
+            <X class="h-3.5 w-3.5" aria-hidden="true" />
+            关闭
+          </Button>
         </DetailSheetFooter>
       </template>
       <ApprovalSourceFooter v-if="isSourceMode" @back="emit('back')" />
@@ -1713,13 +1855,14 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
 .customer-entity-change-banner {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid #f5d08a;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 13px;
+  gap: $space-2;
+  padding: $space-4;
+  border-radius: var(--radius-lg);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-1);
+  color: hsl(var(--foreground));
+  font-size: var(--font-size-body);
   line-height: 1.5;
 }
 
@@ -1727,14 +1870,14 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: $space-3;
   flex-wrap: wrap;
 }
 
 .customer-entity-change-banner__content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: $space-2;
   min-width: 0;
 }
 
@@ -1743,8 +1886,8 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: hsl(var(--primary));
-  font-size: 13px;
+  color: hsl(var(--brand));
+  font-size: var(--font-size-body);
   font-weight: 500;
   cursor: pointer;
 
@@ -1754,88 +1897,41 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
 }
 
 .customer-detail-sheet__header {
-  padding-right: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: $space-4;
+  padding: $space-6 $space-6 $space-4;
+  border-bottom: 1px solid hsl(var(--border));
+  text-align: left;
+}
+
+.customer-detail-sheet__hero {
+  display: flex;
+  align-items: center;
+  gap: $space-3;
+  min-width: 0;
+  padding-right: 48px;
+}
+
+.customer-detail-sheet__meta-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 $space-2;
+  border-radius: var(--radius-sm);
+  background: var(--wash-hover);
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .customer-detail-sheet__footer {
   display: flex;
   flex-direction: row;
+  align-items: center;
   justify-content: flex-end;
   gap: $space-2;
-}
-
-.customer-detail-loading,
-.customer-detail-state {
-  min-height: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: $space-2;
-  padding: var(--page-padding);
-}
-
-.customer-detail-loading {
-  color: hsl(var(--muted-foreground));
-}
-
-.customer-detail-panel-loading {
-  min-height: 160px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: $space-2;
-  color: hsl(var(--muted-foreground));
-}
-
-.loading-spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid hsl(var(--border));
-  border-top-color: hsl(var(--brand));
-  border-radius: 50%;
-  animation: customer-detail-spin 1s linear infinite;
-}
-
-.loading-spinner--small {
-  width: 24px;
-  height: 24px;
-  border-width: 2px;
-}
-
-@keyframes customer-detail-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.attributes-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: $space-3 $space-4;
-
-  @media (max-width: $bp-md - 1) {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.attribute-item {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-}
-
-.attribute-label {
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
-}
-
-.attribute-value {
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
 }
 
 .customer-mobile-hero,

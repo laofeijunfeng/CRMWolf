@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner'
 import {
   Building2,
   Calendar,
+  Clock,
   CreditCard,
   FileText,
   Hash,
@@ -11,7 +12,10 @@ import {
   Layers,
   Loader2,
   MapPin,
+  MessageSquare,
+  Pencil,
   Phone,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Stamp,
@@ -22,8 +26,15 @@ import {
   Wallet,
   X,
 } from 'lucide-vue-next'
-import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
-import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
+import {
+  DetailSheetDescription,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetSkeleton,
+  DetailSheetSurface,
+  DetailSheetTitle,
+  MobileDetailBar,
+} from '@/components/ui/detail-sheet'
 import {
   Card,
   CardContent,
@@ -44,8 +55,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Textarea } from '@/components/ui/textarea'
 import { AmountText, DataViewStatePanel, FileAttachment } from '@/components/crmwolf'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
@@ -1333,20 +1342,20 @@ onBeforeUnmount((): void => {
       <ScrollArea class="flex-1" :class="{ 'min-h-0': isSourceMode }">
         <div class="sheet-body">
           <template v-if="loading">
-            <div class="loading-stack" aria-live="polite" aria-busy="true">
-              <Skeleton class="h-28 w-full" />
-              <Skeleton class="h-56 w-full" />
-              <Skeleton class="h-72 w-full" />
-            </div>
+            <DetailSheetSkeleton :cards="2" />
           </template>
 
           <template v-else-if="loadError">
-            <ErrorState
-              data-testid="invoice-source-load-error"
-              :variant="loadError.variant ?? 'error'"
-              :title="loadError.title"
-              :description="loadError.description"
-            />
+            <Card class="state-card">
+              <CardContent class="state-card-content">
+                <ErrorState
+                  data-testid="invoice-source-load-error"
+                  :variant="loadError.variant ?? 'error'"
+                  :title="loadError.title"
+                  :description="loadError.description"
+                />
+              </CardContent>
+            </Card>
           </template>
 
           <template v-else-if="errorMessage">
@@ -1359,7 +1368,7 @@ onBeforeUnmount((): void => {
                 >
                   <template #action>
                     <Button variant="outline" type="button" @click="handleRetry">
-                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                      <RefreshCw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
                       重新加载
                     </Button>
                   </template>
@@ -1567,38 +1576,62 @@ onBeforeUnmount((): void => {
               <CardContent class="section-content">
                 <div class="attributes-grid">
                   <div class="attribute-item">
-                    <span class="attribute-label">重开原因</span>
+                    <span class="attribute-label">
+                      <MessageSquare aria-hidden="true" />
+                      重开原因
+                    </span>
                     <span class="attribute-value">{{ card.reissue.reason }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">新开票抬头</span>
+                    <span class="attribute-label">
+                      <FileText aria-hidden="true" />
+                      新开票抬头
+                    </span>
                     <span class="attribute-value">{{ card.reissue.invoice_title_text }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">新税号</span>
+                    <span class="attribute-label">
+                      <Receipt aria-hidden="true" />
+                      新税号
+                    </span>
                     <span class="attribute-value mono-value">{{ card.reissue.invoice_taxpayer_id }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">新开票金额</span>
-                    <AmountText class="attribute-amount" :value="card.reissue.invoice_amount" size="sm" tone="warning" />
+                    <span class="attribute-label">
+                      <Wallet aria-hidden="true" />
+                      新开票金额
+                    </span>
+                    <AmountText class="attribute-amount tabular-nums" :value="card.reissue.invoice_amount" size="sm" tone="warning" />
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">新发票类型</span>
+                    <span class="attribute-label">
+                      <Layers aria-hidden="true" />
+                      新发票类型
+                    </span>
                     <span class="attribute-value">{{ getInvoiceTypeText(card.reissue.invoice_type) }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">红字发票号码</span>
+                    <span class="attribute-label">
+                      <Hash aria-hidden="true" />
+                      红字发票号码
+                    </span>
                     <span class="attribute-value mono-value">{{ formatText(card.reissue.red_invoice_number) }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">新发票号码</span>
+                    <span class="attribute-label">
+                      <Hash aria-hidden="true" />
+                      新发票号码
+                    </span>
                     <span
                       class="attribute-value mono-value"
                       :class="{ 'reissue-number--current': card.isCurrent }"
                     >{{ formatText(card.reissue.new_invoice_number) }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">完成时间</span>
+                    <span class="attribute-label">
+                      <Clock aria-hidden="true" />
+                      完成时间
+                    </span>
                     <span class="attribute-value mono-value">{{ formatDateTime(card.reissue.completed_time) }}</span>
                   </div>
                 </div>
@@ -1664,15 +1697,24 @@ onBeforeUnmount((): void => {
               <CardContent class="section-content">
                 <div class="attributes-grid">
                   <div class="attribute-item">
-                    <span class="attribute-label">冲红原因</span>
+                    <span class="attribute-label">
+                      <MessageSquare aria-hidden="true" />
+                      冲红原因
+                    </span>
                     <span class="attribute-value">{{ formatText(redOffset.reason) }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">红字发票号码</span>
+                    <span class="attribute-label">
+                      <Hash aria-hidden="true" />
+                      红字发票号码
+                    </span>
                     <span class="attribute-value mono-value">{{ formatText(redOffset.red_invoice_number) }}</span>
                   </div>
                   <div class="attribute-item">
-                    <span class="attribute-label">操作人</span>
+                    <span class="attribute-label">
+                      <User aria-hidden="true" />
+                      操作人
+                    </span>
                     <span class="attribute-value">{{ formatText(redOffset.created_by_name) }}</span>
                   </div>
                 </div>
@@ -1842,11 +1884,12 @@ onBeforeUnmount((): void => {
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!isSourceMode"
+        v-if="!isSourceMode && (!embedded || canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canDelete && !canMarkIssued && !canRedOffset && !canCreateReissue }"
       >
         <Button v-if="canEdit" variant="outline" type="button" @click="handleEdit">
+          <Pencil class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           编辑
         </Button>
         <Button
@@ -1856,8 +1899,8 @@ onBeforeUnmount((): void => {
           :disabled="deleting"
           @click="handleDelete"
         >
-          <Loader2 v-if="deleting" data-icon="inline-start" aria-hidden="true" class="animate-spin" />
-          <Trash2 v-else data-icon="inline-start" aria-hidden="true" />
+          <Loader2 v-if="deleting" class="h-3.5 w-3.5 animate-spin" data-icon="inline-start" aria-hidden="true" />
+          <Trash2 v-else class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           {{ deleting ? '删除中...' : '删除' }}
         </Button>
         <Button
@@ -1865,7 +1908,7 @@ onBeforeUnmount((): void => {
           type="button"
           @click="handleMarkIssued"
         >
-          <Stamp data-icon="inline-start" aria-hidden="true" />
+          <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           开票
         </Button>
         <Button
@@ -1875,7 +1918,7 @@ onBeforeUnmount((): void => {
           :disabled="redOffsetting"
           @click="handleOpenRedOffset"
         >
-          <Stamp data-icon="inline-start" aria-hidden="true" />
+          <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           冲红
         </Button>
         <Button
@@ -1883,11 +1926,11 @@ onBeforeUnmount((): void => {
           type="button"
           @click="handleCreateReissue"
         >
-          <RotateCcw data-icon="inline-start" aria-hidden="true" />
+          <RotateCcw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           申请重开
         </Button>
-        <Button variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X data-icon="inline-start" aria-hidden="true" />
+        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
+          <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           关闭
         </Button>
       </DetailSheetFooter>
@@ -2221,9 +2264,9 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .invoice-sheet-title {
   color: hsl(var(--foreground));
-  font-size: var(--font-size-body-strong);
+  font-size: var(--font-size-title);
   font-weight: 600;
-  line-height: 24px;
+  line-height: var(--line-height-title);
   word-break: break-word;
 }
 
@@ -2261,12 +2304,6 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-6;
   min-height: $invoice-sheet-min-height;
-}
-
-.loading-stack {
-  display: flex;
-  flex-direction: column;
-  gap: $space-3;
 }
 
 .state-card-content {
@@ -2343,7 +2380,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 }
 
 .attribute-value {
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--foreground));
   font-size: var(--font-size-body);
   font-weight: 500;
   line-height: 20px;

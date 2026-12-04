@@ -69,6 +69,8 @@ async function mountEditor(catalogResponse: Promise<ReminderObjectCatalog[]> = P
   vi.mocked(reminderRuleApi.catalog).mockImplementation(() => catalogResponse)
   const wrapper = shallowMount(SettingsReminderRulesPage, { global: { components: { Select, SelectItem }, stubs: {
     SettingsContent: slot, Sheet: slot, DetailSheetContent: slot, SheetHeader: slot, SheetFooter: slot, SheetTitle: slot, SheetDescription: slot,
+    DetailSheetSectionCard: slot, DetailSheetFieldGrid: slot, Avatar: slot, AvatarFallback: slot,
+    DetailSheetField: defineComponent({ props: { label: { type: String, default: '' }, value: { type: [String, Number], default: undefined } }, template: '<div><span>{{ label }}</span><div><slot>{{ value !== undefined && value !== null && value !== "" ? value : "-" }}</slot></div></div>' }),
     Tabs: slot, TabsList: slot, TabsContent: slot, TabsTrigger: slot, Select, SelectItem, SelectField, InputField, MultiSelectField, TextareaField,
     MultiSelect, Input: defineComponent({ props: { modelValue: { type: [String, Number], default: undefined }, value: { type: String, default: undefined }, type: { type: String, default: undefined }, min: { type: String, default: undefined } }, emits: ['update:modelValue'], template: '<input :value="modelValue ?? value" :type="type" :min="min" @input="$emit(\'update:modelValue\', $event.target.value)" />' }),
     Button: defineComponent({ props: { disabled: { type: Boolean, default: false } }, template: '<button :disabled="disabled"><slot /></button>' }),

@@ -15,12 +15,23 @@ import {
   RefreshCw,
   Send,
   Undo2,
+  User,
   UserCheck,
   Wallet,
   WalletCards,
   X
 } from 'lucide-vue-next'
-import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
+import {
+  DetailSheetDescription,
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetKpiBox,
+  DetailSheetSkeleton,
+  DetailSheetTitle,
+  MobileDetailBar
+} from '@/components/ui/detail-sheet'
 import {
   Card,
   CardContent,
@@ -32,7 +43,6 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Skeleton } from '@/components/ui/skeleton'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
@@ -62,7 +72,7 @@ import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
-import { formatLocalDate } from '@/utils/format'
+import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { AmountText, DataViewStatePanel } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeItem,
@@ -650,48 +660,59 @@ watch(
           </div>
 
           <div v-if="paymentPlan" class="amount-summary" aria-label="回款金额概览">
-            <div class="amount-summary-item">
-              <span class="amount-summary-label">计划</span>
-              <AmountText :value="paymentPlan.planned_amount" size="lg" tone="warning" />
-            </div>
-            <div class="amount-summary-item paid">
-              <span class="amount-summary-label">已回款</span>
-              <AmountText :value="paymentPlan.paid_amount ?? 0" size="lg" />
-            </div>
-            <div class="amount-summary-item remaining">
-              <span class="amount-summary-label">待回款</span>
-              <AmountText :value="paymentPlan.remaining_amount ?? 0" size="lg" tone="primary" />
-            </div>
+            <DetailSheetKpiBox
+              label="计划"
+              :icon="Wallet"
+              :value="formatCurrency(paymentPlan.planned_amount)"
+              tone="warning"
+            />
+            <DetailSheetKpiBox
+              label="已回款"
+              :icon="Wallet"
+              :value="formatCurrency(paymentPlan.paid_amount ?? 0)"
+              tone="success"
+            />
+            <DetailSheetKpiBox
+              label="待回款"
+              :icon="Wallet"
+              :value="formatCurrency(paymentPlan.remaining_amount ?? 0)"
+              tone="brand"
+            />
           </div>
         </div>
       </DetailSheetHeader>
 
       <ScrollArea class="payment-sheet-scroll">
         <div class="sheet-body">
+          <Card v-if="!loading && errorMessage && !paymentPlan" class="state-card">
+            <CardContent class="state-card-content">
+              <DataViewStatePanel
+                state="error"
+                :error-title="errorMessage || '回款计划加载失败'"
+                error-description="请检查网络连接后重试。"
+                @retry="handleRetry"
+              >
+                <template #error-action>
+                  <Button variant="outline" type="button" @click="handleRetry">
+                    <RefreshCw data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
+                    重新加载
+                  </Button>
+                </template>
+              </DataViewStatePanel>
+            </CardContent>
+          </Card>
+
           <DataViewStatePanel
+            v-else
             class="payment-plan-sections"
-            :state="loading && !paymentPlan ? 'loading' : errorMessage ? 'error' : paymentPlan ? 'ready' : 'empty'"
-            :error-title="errorMessage || '回款计划加载失败'"
-            error-description="请检查网络连接后重试。"
+            :state="loading && !paymentPlan ? 'loading' : paymentPlan ? 'ready' : 'empty'"
             empty-title="暂无回款计划信息"
             empty-description="请选择一个回款计划查看详情。"
             @retry="handleRetry"
           >
             <template #loading>
-              <div class="loading-stack">
-                <Skeleton class="h-28 w-full" />
-                <Skeleton class="h-48 w-full" />
-                <Skeleton class="h-64 w-full" />
-              </div>
+              <DetailSheetSkeleton :cards="3" />
             </template>
-
-            <template #error-action>
-              <Button variant="outline" type="button" @click="handleRetry">
-                <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                重新加载
-              </Button>
-            </template>
-
             <template #default>
               <div
                 v-if="loading && paymentPlan"
@@ -708,6 +729,7 @@ watch(
                 <AlertDescription class="flex flex-wrap items-center gap-2">
                   <span>{{ refreshErrorMessage }}</span>
                   <Button variant="outline" size="sm" type="button" @click="handleRetry">
+                    <RefreshCw data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
                     重新加载
                   </Button>
                 </AlertDescription>
@@ -795,9 +817,8 @@ watch(
                     <CardDescription>客户、合同、计划日期与发票汇总。</CardDescription>
                   </CardHeader>
                   <CardContent class="section-content">
-                    <div class="attributes-grid">
-                      <div class="attribute-item">
-                        <span class="attribute-label">客户名称</span>
+                    <DetailSheetFieldGrid>
+                      <DetailSheetField label="客户名称" :icon="Building2">
                         <Button
                           v-if="paymentPlan.customer_id !== null && paymentPlan.customer_id !== undefined && paymentPlan.customer_id !== ''"
                           variant="link"
@@ -808,10 +829,9 @@ watch(
                         >
                           {{ formatText(paymentPlan.customer_name) }}
                         </Button>
-                        <span v-else class="attribute-value">{{ formatText(paymentPlan.customer_name) }}</span>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">合同名称</span>
+                        <span v-else>{{ formatText(paymentPlan.customer_name) }}</span>
+                      </DetailSheetField>
+                      <DetailSheetField label="合同名称" :icon="FileText">
                         <Button
                           variant="link"
                           type="button"
@@ -821,38 +841,40 @@ watch(
                         >
                           {{ formatText(paymentPlan.contract_name) }}
                         </Button>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">计划日期</span>
-                        <span class="attribute-value">{{ formatDate(paymentPlan.due_date) }}</span>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">计划编号</span>
-                        <span class="attribute-value mono-value">{{ formatText(paymentPlan.plan_number) }}</span>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">待回款金额</span>
-                        <span class="attribute-value">
-                          <AmountText :value="paymentPlan.remaining_amount ?? 0" tone="primary" />
-                        </span>
-                      </div>
+                      </DetailSheetField>
+                      <DetailSheetField
+                        label="计划日期"
+                        :icon="Calendar"
+                        :value="formatDate(paymentPlan.due_date)"
+                        tabular
+                      />
+                      <DetailSheetField
+                        label="计划编号"
+                        :icon="Hash"
+                        :value="formatText(paymentPlan.plan_number)"
+                        mono
+                      />
+                      <DetailSheetField label="待回款金额" :icon="Wallet" tabular>
+                        <AmountText :value="paymentPlan.remaining_amount ?? 0" tone="primary" />
+                      </DetailSheetField>
                       <template v-if="canViewInvoices">
-                        <div class="attribute-item">
-                          <span class="attribute-label">已开票金额</span>
-                          <span class="attribute-value">
-                            <AmountText :value="paymentPlan.invoiced_amount ?? 0" tone="warning" />
-                          </span>
-                        </div>
-                        <div class="attribute-item">
-                          <span class="attribute-label">发票数量</span>
-                          <span class="attribute-value mono-value">{{ formatInvoiceCount(paymentPlan.invoice_count) }}</span>
-                        </div>
+                        <DetailSheetField label="已开票金额" :icon="Receipt" tabular>
+                          <AmountText :value="paymentPlan.invoiced_amount ?? 0" tone="warning" />
+                        </DetailSheetField>
+                        <DetailSheetField
+                          label="发票数量"
+                          :icon="Hash"
+                          :value="formatInvoiceCount(paymentPlan.invoice_count)"
+                          tabular
+                        />
                       </template>
-                      <div class="attribute-item">
-                        <span class="attribute-label">完成度</span>
-                        <span class="attribute-value mono-value">{{ paymentProgress }}%</span>
-                      </div>
-                    </div>
+                      <DetailSheetField
+                        label="完成度"
+                        :icon="Percent"
+                        :value="`${paymentProgress}%`"
+                        tabular
+                      />
+                    </DetailSheetFieldGrid>
                   </CardContent>
                 </Card>
 
@@ -888,16 +910,19 @@ watch(
                       :hide-progress="true"
                       :disable-collapse="true"
                     />
-                    <div v-else class="approval-summary-grid">
-                      <div class="attribute-item">
-                        <span class="attribute-label">审批人</span>
-                        <span class="attribute-value">{{ currentApproverName }}</span>
-                      </div>
-                      <div class="attribute-item">
-                        <span class="attribute-label">提交时间</span>
-                        <span class="attribute-value mono-value">{{ formatDateTime(latestApproval.created_time) }}</span>
-                      </div>
-                    </div>
+                    <DetailSheetFieldGrid v-else>
+                      <DetailSheetField
+                        label="审批人"
+                        :icon="User"
+                        :value="currentApproverName"
+                      />
+                      <DetailSheetField
+                        label="提交时间"
+                        :icon="Clock"
+                        :value="formatDateTime(latestApproval.created_time)"
+                        tabular
+                      />
+                    </DetailSheetFieldGrid>
 
                     <ApprovalProcessStepper
                       :records="approvalStepperRecords"
@@ -922,8 +947,8 @@ watch(
           :disabled="editSubmitting"
           @click="handleResubmitApproval"
         >
-          <Loader2 v-if="editSubmitting" data-icon="inline-start" aria-hidden="true" class="animate-spin" />
-          <Undo2 v-else data-icon="inline-start" aria-hidden="true" />
+          <Loader2 v-if="editSubmitting" data-icon="inline-start" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <Undo2 v-else data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           {{ editSubmitting ? '提交中...' : '重新提交审批' }}
         </Button>
         <Button
@@ -932,8 +957,8 @@ watch(
           :disabled="approvalSubmitting"
           @click="handleSubmitApproval"
         >
-          <Loader2 v-if="approvalSubmitting" data-icon="inline-start" aria-hidden="true" class="animate-spin" />
-          <Send v-else data-icon="inline-start" aria-hidden="true" />
+          <Loader2 v-if="approvalSubmitting" data-icon="inline-start" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <Send v-else data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           {{ approvalSubmitting ? '提交中...' : '提交审批' }}
         </Button>
         <Button
@@ -942,7 +967,7 @@ watch(
           type="button"
           disabled
         >
-          <Loader2 data-icon="inline-start" aria-hidden="true" />
+          <Loader2 data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           审批中...
         </Button>
         <Button
@@ -951,7 +976,7 @@ watch(
           type="button"
           disabled
         >
-          <WalletCards data-icon="inline-start" aria-hidden="true" />
+          <WalletCards data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           已通过
         </Button>
         <Button
@@ -961,11 +986,11 @@ watch(
           :disabled="registerSubmitting"
           @click="handleRegisterPayment"
         >
-          <ReceiptText data-icon="inline-start" aria-hidden="true" />
+          <ReceiptText data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           登记回款
         </Button>
         <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X data-icon="inline-start" aria-hidden="true" />
+          <X data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           关闭
         </Button>
       </DetailSheetFooter>
@@ -1040,9 +1065,9 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .payment-sheet-title {
   color: hsl(var(--foreground));
-  font-size: var(--font-size-body-strong);
+  font-size: var(--font-size-title);
   font-weight: 600;
-  line-height: 24px;
+  line-height: var(--line-height-title);
 }
 
 .payment-sheet-description {
@@ -1066,36 +1091,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-.amount-summary-item {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  padding: $space-2 $space-3;
-  border: $payment-border-width solid hsl(var(--border));
-  border-radius: var(--radius-md);
-  background: hsl(var(--muted));
-
-  strong {
-    color: hsl(var(--foreground));
-    font-family: var(--font-mono);
-    font-size: var(--font-size-body);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  &.paid strong {
-    color: hsl(var(--status-success));
-  }
-
-  &.remaining strong {
-    color: hsl(var(--status-warning));
-  }
-}
-
-.amount-summary-label {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
 
 .sheet-body {
   padding: $space-6;
@@ -1111,12 +1106,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   gap: $space-6;
 }
 
-
-.loading-stack {
-  display: flex;
-  flex-direction: column;
-  gap: $space-3;
-}
 
 .info-card,
 .approval-card,
@@ -1146,52 +1135,18 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   padding: $space-4;
 }
 
-.attributes-grid,
-.approval-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: $space-3 $space-4;
-
-  @media (max-width: $bp-md - 1) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.approval-summary-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.attribute-item {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  min-width: 0;
-}
-
-.attribute-label {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
-.attribute-value,
-.attribute-link {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 20px;
-  word-break: break-word;
-}
-
 .attribute-link {
   width: 100%;
   min-width: 0;
   max-width: 100%;
   height: auto;
-  min-height: var(--touch-target);
+  min-height: 20px;
   justify-content: flex-start;
   padding: 0;
   color: hsl(var(--brand));
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 20px;
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1200,11 +1155,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     outline: 2px solid hsl(var(--ring) / 0.5);
     outline-offset: 2px;
   }
-}
-
-.mono-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .approval-heading {

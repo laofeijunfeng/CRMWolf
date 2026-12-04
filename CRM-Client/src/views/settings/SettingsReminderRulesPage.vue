@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { Plus, Trash2 } from 'lucide-vue-next'
+import { Bell, Calendar, Check, CheckCircle2, Clock, FileText, GitBranch, Hash, Layers, MessageSquare, Plus, Trash2, Users, X } from 'lucide-vue-next'
 import reminderRuleApi, { type ReminderRuleWrite } from '@/api/reminderRule'
 import type { ReminderCondition, ReminderObjectCatalog, ReminderRecipient, ReminderRule, ReminderRuleRun } from '@/schemas/reminderRule'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import InputField from '@/components/crmwolf/InputField.vue'
@@ -12,7 +13,17 @@ import MultiSelectField from '@/components/crmwolf/MultiSelectField.vue'
 import SelectField from '@/components/crmwolf/SelectField.vue'
 import TextareaField from '@/components/crmwolf/TextareaField.vue'
 import { Input } from '@/components/ui/input'
-import { DetailSheet, DetailSheetContent, DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle } from '@/components/ui/detail-sheet'
+import {
+  DetailSheet,
+  DetailSheetContent,
+  DetailSheetDescription,
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetSectionCard,
+  DetailSheetTitle,
+} from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataViewStatePanel } from '@/components/crmwolf'
@@ -435,31 +446,88 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
 
   <DetailSheet :open="sheetOpen" @update:open="(open: boolean): void => { if (!open) closeSheet() }">
     <DetailSheetContent @interact-outside="(event: Event): void => { if (saving) event.preventDefault() }" @escape-key-down="(event: Event): void => { if (saving) event.preventDefault() }">
-      <DetailSheetHeader class="px-4 pt-4 sm:px-6 sm:pt-6">
-        <DetailSheetTitle>{{ selectedRule ? selectedRule.version === 2 && canEdit ? '编辑提醒' : '提醒详情' : '新建提醒' }}</DetailSheetTitle>
-        <DetailSheetDescription>{{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '查看已保存的规则内容。' : '设置触发时间和字段条件，再配置飞书消息。' }}</DetailSheetDescription>
+      <DetailSheetHeader class="shrink-0 border-b border-border px-space-4 py-space-4 sm:px-space-6">
+        <div class="flex items-start gap-space-3">
+          <Avatar class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+            <AvatarFallback>{{ selectedRule?.name.charAt(0) || '提' }}</AvatarFallback>
+          </Avatar>
+          <div class="grid min-w-0 flex-1 gap-space-1">
+            <DetailSheetTitle class="text-title font-semibold break-words">
+              {{ selectedRule ? selectedRule.version === 2 && canEdit ? '编辑提醒' : '提醒详情' : '新建提醒' }}
+            </DetailSheetTitle>
+            <DetailSheetDescription class="flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground">
+              <template v-if="selectedRule">
+                <Badge
+                  variant="secondary"
+                  :class="selectedRule.enabled ? 'bg-tone-success/10 text-tone-success hover:bg-tone-success/10' : ''"
+                >
+                  {{ selectedRule.enabled ? '已启用' : '已停用' }}
+                </Badge>
+                <Badge variant="secondary">{{ selectedObject?.label ?? selectedRule.object_type }}</Badge>
+                <Badge v-if="selectedRule.version !== 2" variant="outline">旧版规则</Badge>
+              </template>
+              <span>{{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '查看已保存的规则内容。' : '设置触发时间和字段条件，再配置飞书消息。' }}</span>
+            </DetailSheetDescription>
+          </div>
+        </div>
       </DetailSheetHeader>
-      <ErrorState v-if="saveError" variant="error" :title="saveError.title" :description="saveError.description" class="mx-4 mt-4 sm:mx-6" />
-      <div v-if="selectedRule && (selectedRule.version !== 2 || !canEdit)" class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-        <p v-if="selectedRule.version !== 2" class="text-sm text-muted-foreground">旧版规则仅供查看，不能使用新版编辑器修改。</p>
-        <dl class="space-y-3 text-sm">
-          <div><dt class="font-medium">名称</dt><dd>{{ selectedRule.name }}</dd></div>
-          <div><dt class="font-medium">业务对象</dt><dd>{{ selectedObject?.label ?? selectedRule.object_type }}</dd></div>
-          <div><dt class="font-medium">触发方式</dt><dd>{{ selectedRule.sentence }}</dd></div>
-          <div v-if="selectedRule.status"><dt class="font-medium">状态</dt><dd>{{ selectedObject?.fields.find(field => field.value === 'status')?.options?.find(option => option.value === selectedRule?.status)?.label ?? selectedRule.status }}</dd></div>
-          <div v-if="selectedRule.inactive_days !== null && selectedRule.inactive_days !== undefined"><dt class="font-medium">静默天数</dt><dd>{{ selectedRule.inactive_days }} 天</dd></div>
-          <div v-if="selectedRule.date_field"><dt class="font-medium">日期字段</dt><dd>{{ selectedRule.date_field }}</dd></div>
-          <div v-if="selectedRule.trigger_time"><dt class="font-medium">提醒时间</dt><dd>{{ selectedRule.trigger_time }}</dd></div>
-          <div v-if="selectedRule.offset_days !== null && selectedRule.offset_days !== undefined"><dt class="font-medium">提前量</dt><dd>{{ selectedRule.offset_days < 0 ? `提前 ${-selectedRule.offset_days} 天` : selectedRule.offset_days > 0 ? `延后 ${selectedRule.offset_days} 天` : '当天' }}</dd></div>
-          <div v-if="selectedRule.require_no_new_activity"><dt class="font-medium">附加条件</dt><dd>期间没有新的客户活动</dd></div>
-          <div v-if="selectedRule.conditions.length"><dt class="font-medium">条件</dt><dd v-for="(condition, index) in selectedRule.conditions" :key="index">{{ savedConditionLabel(condition) }}</dd></div>
-          <div><dt class="font-medium">接收人</dt><dd>{{ selectedRule.recipients.map(savedRecipientLabel).join('、') }}</dd></div>
-          <div v-if="selectedRule.message_title"><dt class="font-medium">消息标题</dt><dd>{{ selectedRule.message_title }}</dd></div>
-          <div><dt class="font-medium">通知渠道</dt><dd>{{ selectedRule.channels.map(channel => channel === 'in_app' ? '站内通知' : channel === 'feishu' ? '飞书通知' : channel).join('、') }}</dd></div>
-          <div><dt class="font-medium">消息内容</dt><dd class="whitespace-pre-wrap">{{ selectedRule.message_template }}</dd></div>
-        </dl>
+      <ErrorState v-if="saveError" variant="error" :title="saveError.title" :description="saveError.description" class="mx-space-4 mt-space-4 sm:mx-space-6" />
+      <div v-if="selectedRule && (selectedRule.version !== 2 || !canEdit)" class="flex min-h-0 flex-1 flex-col gap-space-6 overflow-y-auto p-space-4 sm:p-space-6">
+        <DetailSheetSectionCard title="触发与条件">
+          <p
+            v-if="selectedRule.version !== 2"
+            class="rounded-md border border-tone-warning/30 bg-tone-warning/10 px-space-3 py-space-2 text-caption text-foreground"
+          >
+            旧版规则仅供查看，不能使用新版编辑器修改。
+          </p>
+          <DetailSheetFieldGrid>
+            <DetailSheetField label="名称" :icon="Bell" :value="selectedRule.name" />
+            <DetailSheetField label="业务对象" :icon="Layers" :value="selectedObject?.label ?? selectedRule.object_type" />
+            <DetailSheetField
+              v-if="selectedRule.status"
+              label="状态"
+              :icon="CheckCircle2"
+              :value="selectedObject?.fields.find(field => field.value === 'status')?.options?.find(option => option.value === selectedRule?.status)?.label ?? selectedRule.status"
+            />
+            <DetailSheetField v-if="selectedRule.trigger_time" label="提醒时间" :icon="Clock" tabular :value="selectedRule.trigger_time" />
+            <DetailSheetField
+              v-if="selectedRule.inactive_days !== null && selectedRule.inactive_days !== undefined"
+              label="静默天数"
+              :icon="Clock"
+              tabular
+              :value="`${selectedRule.inactive_days} 天`"
+            />
+            <DetailSheetField v-if="selectedRule.date_field" label="日期字段" :icon="Calendar" mono :value="selectedRule.date_field" />
+            <DetailSheetField
+              v-if="selectedRule.offset_days !== null && selectedRule.offset_days !== undefined"
+              label="提前量"
+              :icon="Clock"
+              tabular
+              :value="selectedRule.offset_days < 0 ? `提前 ${-selectedRule.offset_days} 天` : selectedRule.offset_days > 0 ? `延后 ${selectedRule.offset_days} 天` : '当天'"
+            />
+            <DetailSheetField v-if="selectedRule.require_no_new_activity" label="附加条件" :icon="CheckCircle2" value="期间没有新的客户活动" />
+            <DetailSheetField label="触发方式" :icon="GitBranch" wide :value="selectedRule.sentence" />
+            <DetailSheetField v-if="selectedRule.conditions.length" label="条件" :icon="Hash" wide>
+              <ul class="grid gap-space-1">
+                <li v-for="(condition, index) in selectedRule.conditions" :key="index">{{ savedConditionLabel(condition) }}</li>
+              </ul>
+            </DetailSheetField>
+          </DetailSheetFieldGrid>
+        </DetailSheetSectionCard>
+        <DetailSheetSectionCard title="通知与消息">
+          <DetailSheetFieldGrid>
+            <DetailSheetField label="接收人" :icon="Users" wide :value="selectedRule.recipients.map(savedRecipientLabel).join('、')" />
+            <DetailSheetField
+              label="通知渠道"
+              :icon="GitBranch"
+              :value="selectedRule.channels.map(channel => channel === 'in_app' ? '站内通知' : channel === 'feishu' ? '飞书通知' : channel).join('、')"
+            />
+            <DetailSheetField v-if="selectedRule.message_title" label="消息标题" :icon="FileText" :value="selectedRule.message_title" />
+            <DetailSheetField label="消息内容" :icon="MessageSquare" wide value-class="whitespace-pre-wrap" :value="selectedRule.message_template" />
+          </DetailSheetFieldGrid>
+        </DetailSheetSectionCard>
       </div>
-      <div v-else class="grid min-h-0 flex-1 gap-4 overflow-y-auto bg-muted/40 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+      <div v-else class="grid min-h-0 flex-1 gap-space-4 overflow-y-auto bg-muted/40 p-space-4 sm:p-space-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <section class="space-y-3">
           <h3 class="text-sm font-semibold">当以下情况发生时</h3>
           <div class="space-y-4 rounded-xl border bg-background p-4">
@@ -505,7 +573,16 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           </div>
         </section>
       </div>
-      <DetailSheetFooter class="mobile-detail-sheet-footer border-t px-4 py-4 sm:px-6"><Button variant="outline" :disabled="saving" @click="closeSheet">{{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '关闭' : '取消' }}</Button><Button v-if="!selectedRule || (selectedRule.version === 2 && canEdit)" :disabled="saving || !canSaveDraft" @click="saveRule">{{ selectedRule ? '保存修改' : '保存并启用' }}</Button></DetailSheetFooter>
+      <DetailSheetFooter class="mobile-detail-sheet-footer shrink-0 flex-row items-center justify-end gap-space-2 border-t border-border px-space-4 py-space-4 sm:px-space-6">
+        <Button v-if="!selectedRule || (selectedRule.version === 2 && canEdit)" type="button" :disabled="saving || !canSaveDraft" @click="saveRule">
+          <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+          {{ selectedRule ? '保存修改' : '保存并启用' }}
+        </Button>
+        <Button type="button" variant="outline" :disabled="saving" @click="closeSheet">
+          <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+          {{ selectedRule && (selectedRule.version !== 2 || !canEdit) ? '关闭' : '取消' }}
+        </Button>
+      </DetailSheetFooter>
     </DetailSheetContent>
   </DetailSheet>
 </template>

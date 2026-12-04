@@ -16,6 +16,7 @@ import { computed, ref, watch } from 'vue'
 import {
   Calendar,
   CheckCircle2,
+  Clock,
   Eye,
   FileText,
   Hash,
@@ -29,7 +30,17 @@ import {
   Wallet,
   X
 } from 'lucide-vue-next'
-import { DetailSheetDescription, DetailSheetFooter, DetailSheetHeader, DetailSheetTitle, MobileDetailBar } from '@/components/ui/detail-sheet'
+import {
+  DetailSheetDescription,
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetKpiBox,
+  DetailSheetSkeleton,
+  DetailSheetTitle,
+  MobileDetailBar
+} from '@/components/ui/detail-sheet'
 import {
   Card,
   CardContent,
@@ -40,7 +51,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -62,7 +72,7 @@ import paymentApi, {
 } from '@/api/payment'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
-import { formatLocalDate } from '@/utils/format'
+import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 
 /**
@@ -525,10 +535,12 @@ watch(
           </div>
 
           <div v-if="hasRecord" class="amount-summary" aria-label="回款金额">
-            <div class="amount-summary-item">
-              <span class="amount-summary-label">回款金额</span>
-              <AmountText :value="detailRecord?.actual_amount ?? 0" size="lg" />
-            </div>
+            <DetailSheetKpiBox
+              label="回款金额"
+              :icon="Wallet"
+              :value="formatCurrency(detailRecord?.actual_amount ?? 0)"
+              tone="success"
+            />
           </div>
         </div>
       </DetailSheetHeader>
@@ -536,19 +548,18 @@ watch(
       <ScrollArea class="record-sheet-scroll">
         <div class="sheet-body">
           <template v-if="loading">
-            <div class="loading-stack" aria-live="polite" aria-busy="true">
-              <Skeleton class="h-28 w-full" />
-              <Skeleton class="h-48 w-full" />
-            </div>
+            <DetailSheetSkeleton :cards="2" aria-live="polite" aria-busy="true" />
           </template>
 
-          <div v-else-if="readonlyLoadError" class="readonly-error-state">
-            <ErrorState
-              :variant="readonlyLoadError.variant ?? 'error'"
-              :title="readonlyLoadError.title"
-              :description="readonlyLoadError.description"
-            />
-          </div>
+          <Card v-else-if="readonlyLoadError" class="state-card readonly-error-state">
+            <CardContent class="state-card-content">
+              <ErrorState
+                :variant="readonlyLoadError.variant ?? 'error'"
+                :title="readonlyLoadError.title"
+                :description="readonlyLoadError.description"
+              />
+            </CardContent>
+          </Card>
 
           <template v-else-if="errorMessage && !hasRecord">
             <Card class="state-card">
@@ -560,7 +571,7 @@ watch(
                 >
                   <template #action>
                     <Button variant="outline" type="button" @click="loadDetail">
-                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                      <RefreshCw data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
                       重新加载
                     </Button>
                   </template>
@@ -577,7 +588,7 @@ watch(
                   <p class="text-xs text-muted-foreground">当前显示的是最近一次已知状态，可重新加载确认最终结果。</p>
                 </div>
                 <Button variant="outline" type="button" @click="loadDetail">
-                  <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                  <RefreshCw data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
                   重新加载
                 </Button>
               </CardContent>
@@ -672,44 +683,42 @@ watch(
                 <CardDescription>回款阶段、日期、凭证与登记人信息。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
-                <div class="attributes-grid">
-                  <div v-if="detailRecord?.stage_name ?? props.stageName" class="attribute-item">
-                    <span class="attribute-label">
-                      <Wallet aria-hidden="true" class="attribute-icon" />
-                      回款阶段
-                    </span>
-                    <span class="attribute-value">{{ formatText(detailRecord?.stage_name ?? props.stageName) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">
-                      <Calendar aria-hidden="true" class="attribute-icon" />
-                      回款日期
-                    </span>
-                    <span class="attribute-value mono-value">{{ formatDate(detailRecord?.payment_date) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">
-                      <User aria-hidden="true" class="attribute-icon" />
-                      实际付款方
-                    </span>
-                    <span class="attribute-value">{{ formatText(detailRecord?.actual_payer_name) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">
-                      <User aria-hidden="true" class="attribute-icon" />
-                      登记人
-                    </span>
-                    <span class="attribute-value">{{ formatCreator(detailRecord) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">登记时间</span>
-                    <span class="attribute-value mono-value">{{ formatDateTime(detailRecord?.created_time) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">最后更新时间</span>
-                    <span class="attribute-value mono-value">{{ formatDateTime(detailRecord?.updated_time) }}</span>
-                  </div>
-                </div>
+                <DetailSheetFieldGrid>
+                  <DetailSheetField
+                    v-if="detailRecord?.stage_name ?? props.stageName"
+                    label="回款阶段"
+                    :icon="Layers"
+                    :value="formatText(detailRecord?.stage_name ?? props.stageName)"
+                  />
+                  <DetailSheetField
+                    label="回款日期"
+                    :icon="Calendar"
+                    :value="formatDate(detailRecord?.payment_date)"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="实际付款方"
+                    :icon="User"
+                    :value="formatText(detailRecord?.actual_payer_name)"
+                  />
+                  <DetailSheetField
+                    label="登记人"
+                    :icon="User"
+                    :value="formatCreator(detailRecord)"
+                  />
+                  <DetailSheetField
+                    label="登记时间"
+                    :icon="Clock"
+                    :value="formatDateTime(detailRecord?.created_time)"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="最后更新时间"
+                    :icon="Clock"
+                    :value="formatDateTime(detailRecord?.updated_time)"
+                    tabular
+                  />
+                </DetailSheetFieldGrid>
 
                 <!-- Voucher/Proof Attachment -->
                 <div v-if="hasProofAttachment" class="voucher-section">
@@ -743,7 +752,7 @@ watch(
                     aria-label="预览凭证附件"
                     @click="openProofPreview"
                   >
-                    <Eye aria-hidden="true" />
+                    <Eye data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
                     预览凭证
                   </Button>
                   <p v-if="!isImageAttachment" class="voucher-hint">支持在线预览图片、PDF 和 DOCX，其他格式可在新标签页打开</p>
@@ -770,24 +779,26 @@ watch(
                 <CardDescription>续购和增购的人数与金额。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
-                <div class="attributes-grid">
-                  <div class="attribute-item">
-                    <span class="attribute-label">续购人数</span>
-                    <span class="attribute-value mono-value">{{ detailRecord.composition.renewal.headcount }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">续购金额</span>
+                <DetailSheetFieldGrid>
+                  <DetailSheetField
+                    label="续购人数"
+                    :icon="Users"
+                    :value="detailRecord.composition.renewal.headcount"
+                    tabular
+                  />
+                  <DetailSheetField label="续购金额" :icon="Wallet" tabular>
                     <AmountText :value="detailRecord.composition.renewal.amount" />
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">增购人数</span>
-                    <span class="attribute-value mono-value">{{ detailRecord.composition.expansion.headcount }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">增购金额</span>
+                  </DetailSheetField>
+                  <DetailSheetField
+                    label="增购人数"
+                    :icon="UserPlus"
+                    :value="detailRecord.composition.expansion.headcount"
+                    tabular
+                  />
+                  <DetailSheetField label="增购金额" :icon="Wallet" tabular>
                     <AmountText :value="detailRecord.composition.expansion.amount" />
-                  </div>
-                </div>
+                  </DetailSheetField>
+                </DetailSheetFieldGrid>
               </CardContent>
             </Card>
             </template>
@@ -815,32 +826,34 @@ watch(
                 <CardDescription>计划金额与当前累计回款状态。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
-                <div class="attributes-grid">
-                  <div class="attribute-item">
-                    <span class="attribute-label">计划编号</span>
-                    <span class="attribute-value mono-value">{{ formatText(detailRecord.payment_plan.plan_number) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">计划金额</span>
+                <DetailSheetFieldGrid>
+                  <DetailSheetField
+                    label="计划编号"
+                    :icon="Hash"
+                    :value="formatText(detailRecord.payment_plan.plan_number)"
+                    mono
+                  />
+                  <DetailSheetField label="计划金额" :icon="Wallet" tabular>
                     <AmountText :value="detailRecord.payment_plan.planned_amount" />
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">已回款</span>
+                  </DetailSheetField>
+                  <DetailSheetField label="已回款" :icon="Wallet" tabular>
                     <AmountText :value="detailRecord.payment_plan.paid_amount" />
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">剩余金额</span>
+                  </DetailSheetField>
+                  <DetailSheetField label="剩余金额" :icon="Wallet" tabular>
                     <AmountText :value="detailRecord.payment_plan.remaining_amount" />
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">计划到期日</span>
-                    <span class="attribute-value mono-value">{{ formatDate(detailRecord.payment_plan.due_date) }}</span>
-                  </div>
-                  <div class="attribute-item">
-                    <span class="attribute-label">计划状态</span>
-                    <span class="attribute-value">{{ formatText(detailRecord.payment_plan.status) }}</span>
-                  </div>
-                </div>
+                  </DetailSheetField>
+                  <DetailSheetField
+                    label="计划到期日"
+                    :icon="Calendar"
+                    :value="formatDate(detailRecord.payment_plan.due_date)"
+                    tabular
+                  />
+                  <DetailSheetField
+                    label="计划状态"
+                    :icon="CheckCircle2"
+                    :value="formatText(detailRecord.payment_plan.status)"
+                  />
+                </DetailSheetFieldGrid>
               </CardContent>
             </Card>
             </template>
@@ -911,11 +924,11 @@ watch(
           type="button"
           @click="handleEditRecord"
         >
-          <Pencil data-icon="inline-start" aria-hidden="true" />
+          <Pencil data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           编辑回款记录
         </Button>
         <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X data-icon="inline-start" aria-hidden="true" />
+          <X data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           关闭
         </Button>
       </DetailSheetFooter>
@@ -981,9 +994,9 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .record-sheet-title {
   color: hsl(var(--foreground));
-  font-size: var(--font-size-body-strong);
+  font-size: var(--font-size-title);
   font-weight: 600;
-  line-height: 24px;
+  line-height: var(--line-height-title);
 }
 
 .record-sheet-description {
@@ -1011,29 +1024,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-.amount-summary-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: $space-1;
-  padding: $space-2 $space-3;
-  border: $record-border-width solid hsl(var(--border));
-  border-radius: var(--radius-md);
-  background: hsl(var(--muted));
-
-  strong {
-    color: hsl(var(--status-success));
-    font-family: var(--font-mono);
-    font-size: var(--font-size-body);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.amount-summary-label {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
 
 .sheet-body {
   padding: $space-6;
@@ -1043,11 +1033,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   min-height: $record-sheet-min-height;
 }
 
-.loading-stack {
-  display: flex;
-  flex-direction: column;
-  gap: $space-3;
-}
 
 .info-card,
 .notes-card,
@@ -1079,27 +1064,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   padding: $space-4;
 }
 
-.attributes-grid,
-.approval-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: $space-3 $space-4;
-
-  @media (max-width: $bp-md - 1) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.approval-summary-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.attribute-item {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  min-width: 0;
-}
 
 .attribute-label {
   display: flex;
@@ -1116,22 +1080,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-shrink: 0;
 }
 
-.attribute-value {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 20px;
-  word-break: break-word;
-}
-
-.attribute-item > :deep(.amount-text) {
-  align-self: flex-start;
-}
-
-.mono-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
 
 .voucher-section {
   margin-top: $space-4;
@@ -1189,7 +1137,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .notes-text {
   margin: 0;
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--foreground));
   font-size: var(--font-size-body);
   line-height: 20px;
   white-space: pre-wrap;

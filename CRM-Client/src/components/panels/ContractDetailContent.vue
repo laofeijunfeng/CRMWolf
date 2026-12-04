@@ -9,22 +9,38 @@ import { toast } from 'vue-sonner'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
+  Ban,
   Briefcase,
   Building2,
   Calendar,
   CalendarCheck,
   CalendarClock,
+  Clock,
   Download,
   FileText,
+  Hash,
   KeyRound,
+  Layers,
   Pencil,
   ReceiptText,
   RefreshCw,
   User,
   Users,
+  Wallet,
   X
 } from 'lucide-vue-next'
-import { DetailSheetHeader, DetailSheetTitle, DetailSheetDescription, DetailSheetFooter, MobileDetailBar } from '@/components/ui/detail-sheet'
+import {
+  DetailSheetDescription,
+  DetailSheetField,
+  DetailSheetFieldGrid,
+  DetailSheetFooter,
+  DetailSheetHeader,
+  DetailSheetKpiBox,
+  DetailSheetSectionCard,
+  DetailSheetSkeleton,
+  DetailSheetTitle,
+  MobileDetailBar
+} from '@/components/ui/detail-sheet'
 import {
   Dialog,
   DialogContent,
@@ -53,7 +69,6 @@ import {
   EmptyTitle,
   EmptyDescription
 } from '@/components/ui/empty'
-import { Skeleton } from '@/components/ui/skeleton'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractPaymentPlans from '@/components/ContractPaymentPlans.vue'
@@ -753,7 +768,7 @@ onBeforeUnmount((): void => {
       @back="embedded ? emit('back') : closeSheet()"
     />
     <!-- Header -->
-    <DetailSheetHeader class="p-6 pb-4 border-b border-border contract-sheet-header">
+    <DetailSheetHeader class="p-space-6 pb-space-4 border-b border-border contract-sheet-header">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -777,12 +792,12 @@ onBeforeUnmount((): void => {
       </Breadcrumb>
 
       <div class="contract-header-summary">
-        <Avatar v-if="contractInfo" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
+        <Avatar v-if="contractInfo" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
           <AvatarFallback>{{ contractInfo.contract_name?.charAt(0) || '合' }}</AvatarFallback>
         </Avatar>
 
         <div class="header-title-block">
-          <DetailSheetTitle class="text-lg font-semibold truncate">
+          <DetailSheetTitle class="text-title font-semibold text-foreground break-words">
             {{ contractInfo?.contract_name || '合同详情' }}
           </DetailSheetTitle>
           <DetailSheetDescription class="flex flex-wrap items-center gap-2 mt-1 min-h-6">
@@ -796,7 +811,7 @@ onBeforeUnmount((): void => {
             </span>
             <span
               v-if="contractInfo && isRevoked && contractInfo.revoked_at"
-              class="text-xs text-muted-foreground"
+              class="text-caption text-muted-foreground tabular-nums"
               data-testid="contract-revoked-at"
             >
               已于 {{ formatDateTime(contractInfo.revoked_at) }} 审批撤销
@@ -807,14 +822,20 @@ onBeforeUnmount((): void => {
           </DetailSheetDescription>
         </div>
 
-        <div v-if="contractInfo" class="amount-summary">
-          <div class="amount-label">合同总金额</div>
-          <AmountText
-            :value="contractInfo.total_amount"
-            size="lg"
-            :class="{ 'line-through text-muted-foreground': isRevoked }"
-          />
-          <div v-if="pendingContractChange !== null" class="mt-2 max-w-sm rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
+        <div v-if="contractInfo" class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
+          <DetailSheetKpiBox
+            label="合同总金额"
+            :icon="Wallet"
+            :tone="isRevoked ? 'default' : 'brand'"
+          >
+            <AmountText
+              :value="contractInfo.total_amount"
+              size="lg"
+              class="tabular-nums"
+              :class="{ 'line-through text-muted-foreground': isRevoked }"
+            />
+          </DetailSheetKpiBox>
+          <div v-if="pendingContractChange !== null" class="max-w-sm rounded-md border border-warning/30 bg-warning/10 px-space-3 py-space-2 text-caption text-warning tabular-nums">
             合同变更审批中：金额拟改为 {{ formatCurrencyValue(pendingNewAmount) }}
           </div>
         </div>
@@ -825,19 +846,19 @@ onBeforeUnmount((): void => {
       <ScrollArea class="flex-1">
         <div class="sheet-body">
           <template v-if="loading">
-            <div class="loading-stack" aria-live="polite" aria-busy="true">
-              <Skeleton class="h-32 w-full" />
-              <Skeleton class="h-48 w-full" />
-              <Skeleton class="h-32 w-full" />
-            </div>
+            <DetailSheetSkeleton :cards="3" />
           </template>
 
           <div v-else-if="loadError" data-testid="contract-detail-load-error">
-            <ErrorState
-              :variant="loadError.variant ?? 'error'"
-              :title="loadError.title"
-              :description="loadError.description"
-            />
+            <Card class="state-card">
+              <CardContent class="state-card-content">
+                <ErrorState
+                  :variant="loadError.variant ?? 'error'"
+                  :title="loadError.title"
+                  :description="loadError.description"
+                />
+              </CardContent>
+            </Card>
           </div>
 
           <template v-else-if="errorMessage">
@@ -850,7 +871,7 @@ onBeforeUnmount((): void => {
                 >
                   <template #action>
                     <Button variant="outline" @click="handleRetry">
-                      <RefreshCw class="w-4 h-4 mr-2" />
+                      <RefreshCw class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
                       重新加载
                     </Button>
                   </template>
@@ -917,209 +938,177 @@ onBeforeUnmount((): void => {
               :items="contractMobileItems"
               :audit="contractMobileAudit"
             />
-            <Card v-else class="info-card">
-              <CardContent class="p-0">
-                <div class="section-heading">
-                  <h3 class="section-title">基本信息</h3>
-                </div>
-                <div class="section-content">
-                  <div class="attributes-grid">
-                    <div class="attribute-item">
-                      <div class="attribute-label">合同编号</div>
-                      <div class="attribute-value">{{ formatText(contractInfo.contract_number) }}</div>
-                    </div>
+            <DetailSheetSectionCard v-else title="基本信息" class="info-card">
+              <DetailSheetFieldGrid>
+                <DetailSheetField
+                  label="合同编号"
+                  :icon="Hash"
+                  :value="formatText(contractInfo.contract_number)"
+                  mono
+                />
+                <DetailSheetField
+                  label="客户名称"
+                  :icon="Building2"
+                  :value="formatText(contractInfo.customer_info?.account_name)"
+                />
+                <DetailSheetField
+                  label="商机名称"
+                  :icon="Briefcase"
+                  :value="formatText(contractInfo.opportunity_info?.opportunity_name)"
+                />
+                <DetailSheetField
+                  label="签约人"
+                  :icon="User"
+                  :value="formatText(contractInfo.contact_info?.name)"
+                  :muted="!contractInfo.contact_info?.name"
+                />
+                <DetailSheetField
+                  label="采购用户数"
+                  :icon="Users"
+                  :value="formatUserCount(contractInfo.user_count)"
+                  tabular
+                />
+                <DetailSheetField
+                  label="授权类型"
+                  :icon="Layers"
+                  :value="getLicenseTypeText(contractInfo.license_type)"
+                />
+                <DetailSheetField
+                  label="签署日期"
+                  :icon="Calendar"
+                  :value="formatDate(contractInfo.signing_date)"
+                  tabular
+                  :muted="!contractInfo.signing_date"
+                />
+                <DetailSheetField
+                  label="生效日期"
+                  :icon="CalendarCheck"
+                  :value="formatDate(contractInfo.effective_date)"
+                  tabular
+                  :muted="!contractInfo.effective_date"
+                />
+                <DetailSheetField
+                  label="到期日期"
+                  :icon="CalendarClock"
+                  :value="formatDate(contractInfo.expiry_date)"
+                  tabular
+                  :muted="!contractInfo.expiry_date"
+                />
+                <DetailSheetField
+                  label="创建人"
+                  :icon="User"
+                  :value="formatText(contractInfo.creator_info?.name)"
+                  :muted="!contractInfo.creator_info?.name"
+                />
+                <DetailSheetField
+                  label="创建时间"
+                  :icon="Clock"
+                  :value="formatDateTime(contractInfo.created_time)"
+                  tabular
+                />
+              </DetailSheetFieldGrid>
+            </DetailSheetSectionCard>
 
-                    <div class="attribute-item">
-                      <div class="attribute-label">客户名称</div>
-                      <div class="attribute-value">{{ formatText(contractInfo.customer_info?.account_name) }}</div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">商机名称</div>
-                      <div class="attribute-value">{{ formatText(contractInfo.opportunity_info?.opportunity_name) }}</div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">签约人</div>
-                      <div class="attribute-value" :class="{ 'not-filled': !contractInfo.contact_info?.name }">
-                        {{ formatText(contractInfo.contact_info?.name) }}
-                      </div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">采购用户数</div>
-                      <div class="attribute-value">{{ formatUserCount(contractInfo.user_count) }}</div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">授权类型</div>
-                      <div class="attribute-value">{{ getLicenseTypeText(contractInfo.license_type) }}</div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">签署日期</div>
-                      <div class="attribute-value" :class="{ 'not-filled': !contractInfo.signing_date }">
-                        {{ formatDate(contractInfo.signing_date) }}
-                      </div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">生效日期</div>
-                      <div class="attribute-value" :class="{ 'not-filled': !contractInfo.effective_date }">
-                        {{ formatDate(contractInfo.effective_date) }}
-                      </div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">到期日期</div>
-                      <div class="attribute-value" :class="{ 'not-filled': !contractInfo.expiry_date }">
-                        {{ formatDate(contractInfo.expiry_date) }}
-                      </div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">创建人</div>
-                      <div class="attribute-value" :class="{ 'not-filled': !contractInfo.creator_info?.name }">
-                        {{ formatText(contractInfo.creator_info?.name) }}
-                      </div>
-                    </div>
-
-                    <div class="attribute-item">
-                      <div class="attribute-label">创建时间</div>
-                      <div class="attribute-value">{{ formatDateTime(contractInfo.created_time) }}</div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card v-if="hasContractFile" class="info-card">
-              <CardContent class="p-0">
-                <div class="section-heading">
-                  <h3 class="section-title">合同附件</h3>
-                </div>
-                <div class="section-content">
-                  <FileAttachment
-                    :show-header="false"
-                    mode="readonly"
-                    :files="contractFiles"
-                    empty-text="暂无合同附件"
-                    @download="handleDownloadContractFile"
-                  />
-                </div>
-              </CardContent>
-            </Card>
+            <DetailSheetSectionCard v-if="hasContractFile" title="合同附件" class="info-card">
+              <FileAttachment
+                :show-header="false"
+                mode="readonly"
+                :files="contractFiles"
+                empty-text="暂无合同附件"
+                @download="handleDownloadContractFile"
+              />
+            </DetailSheetSectionCard>
 
             <!-- 审批进度卡片：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
-            <ApprovalProcessGeneric
-              v-if="!readonly"
-              :entity-type="contractEntityType"
-              :entity-id="contractInfo.id"
-              :can-approve="canApproveGeneric"
-              :is-submitter="isSubmitterGeneric"
-              @submitted="handleApprovalActionDone"
-              @approved="handleApprovalApproved"
-              @rejected="handleApprovalRejected"
-              @withdrawn="handleApprovalActionDone"
-              @resubmit="handleApprovalResubmit"
-            />
-            <Card v-if="!readonly && pendingContractChange !== null" class="info-card">
-              <CardContent class="p-0">
-                <div class="px-4 pt-4"><h3 class="section-title">合同变更审批</h3></div>
-                <div class="p-4 space-y-3">
-                  <div class="grid gap-3">
-                    <p class="text-sm text-muted-foreground">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
-                    <ApprovalProcessGeneric
-                      :entity-type="contractChangeEntityType"
-                      :entity-id="pendingContractChange.id"
-                      title="合同变更审批"
-                      :is-submitter="pendingContractChange.creator_id === currentUserId"
-                      :can-approve="props.canApprove"
-                      :allow-resubmit="false"
-                      @approved="handleApprovalActionDone"
-                      @rejected="handleApprovalActionDone"
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+            <DetailSheetSectionCard v-if="!readonly" title="审批进度" class="info-card">
+              <ApprovalProcessGeneric
+                :entity-type="contractEntityType"
+                :entity-id="contractInfo.id"
+                :can-approve="canApproveGeneric"
+                :is-submitter="isSubmitterGeneric"
+                @submitted="handleApprovalActionDone"
+                @approved="handleApprovalApproved"
+                @rejected="handleApprovalRejected"
+                @withdrawn="handleApprovalActionDone"
+                @resubmit="handleApprovalResubmit"
+              />
+            </DetailSheetSectionCard>
 
-            <Card v-if="changeHistory.length > 0" class="info-card contract-change-card">
-              <CardContent class="p-0">
-                <div class="px-4 pt-4"><h3 class="section-title">合同变更记录</h3></div>
-                <div class="p-4 divide-y divide-border">
-                  <article v-for="item in changeHistory" :key="item.id" data-testid="contract-change-history-row" class="flex flex-wrap justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div class="min-w-0 grid gap-1 text-sm">
-                      <strong>{{ formatDateTime(item.created_time) }}</strong>
-                      <span>合同金额：{{ formatCurrencyValue(item.change_items[0]?.old_value) }} → {{ formatCurrencyValue(item.change_items[0]?.new_value) }}</span>
-                      <span>{{ item.reason }}</span>
-                    </div>
-                    <div class="flex items-start gap-2">
-                      <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                      <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
-                        <Download class="w-4 h-4 mr-1" aria-hidden="true" />附件
-                      </Button>
-                    </div>
-                  </article>
-                </div>
-              </CardContent>
-            </Card>
+            <DetailSheetSectionCard v-if="!readonly && pendingContractChange !== null" title="合同变更审批" class="info-card" content-class="gap-space-3">
+              <p class="text-body text-muted-foreground tabular-nums">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
+              <ApprovalProcessGeneric
+                :entity-type="contractChangeEntityType"
+                :entity-id="pendingContractChange.id"
+                title="合同变更审批"
+                :is-submitter="pendingContractChange.creator_id === currentUserId"
+                :can-approve="props.canApprove"
+                :allow-resubmit="false"
+                @approved="handleApprovalActionDone"
+                @rejected="handleApprovalActionDone"
+              />
+            </DetailSheetSectionCard>
 
-            <Card v-if="!readonly && pendingContractRevoke !== null" class="info-card" data-testid="contract-revoke-approval-card">
-              <CardContent class="p-0">
-                <div class="px-4 pt-4"><h3 class="section-title">合同撤销审批</h3></div>
-                <div class="p-4 space-y-3">
-                  <div class="rounded-md bg-muted/40 p-3 text-sm space-y-1.5">
-                    <div><span class="text-muted-foreground">撤销原因：</span><span>{{ pendingContractRevoke.reason }}</span></div>
-                    <div v-if="pendingContractRevoke.attachment_name !== null" class="flex items-center gap-2">
-                      <span class="text-muted-foreground">凭证附件：</span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`下载${pendingContractRevoke.attachment_name}`"
-                        @click="downloadContractRevokeAttachment(pendingContractRevoke)"
-                      >
-                        <Download class="w-4 h-4 mr-1" aria-hidden="true" />
-                        {{ pendingContractRevoke.attachment_name }}
-                      </Button>
-                    </div>
-                  </div>
-                  <ApprovalProcessGeneric
-                    :entity-type="contractRevokeEntityType"
-                    :entity-id="pendingContractRevoke.id"
-                    title="合同撤销审批"
-                    :is-submitter="pendingContractRevoke.creator_id === currentUserId"
-                    :can-approve="props.canApprove"
-                    :allow-resubmit="false"
-                    @approved="handleApprovalActionDone"
-                    @rejected="handleApprovalActionDone"
-                    @withdrawn="handleApprovalActionDone"
-                  />
+            <DetailSheetSectionCard v-if="changeHistory.length > 0" title="合同变更记录" class="info-card contract-change-card" content-class="gap-0 divide-y divide-border">
+              <article v-for="item in changeHistory" :key="item.id" data-testid="contract-change-history-row" class="flex flex-wrap justify-between gap-space-3 py-space-3 first:pt-0 last:pb-0">
+                <div class="min-w-0 grid gap-space-1 text-body">
+                  <strong class="tabular-nums">{{ formatDateTime(item.created_time) }}</strong>
+                  <span class="tabular-nums">合同金额：{{ formatCurrencyValue(item.change_items[0]?.old_value) }} → {{ formatCurrencyValue(item.change_items[0]?.new_value) }}</span>
+                  <span>{{ item.reason }}</span>
                 </div>
-              </CardContent>
-            </Card>
+                <div class="flex items-start gap-space-2">
+                  <StatusBadge type="approvalPhase" :status="item.approval_phase" />
+                  <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
+                    <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />附件
+                  </Button>
+                </div>
+              </article>
+            </DetailSheetSectionCard>
 
-            <Card v-if="revokeHistory.length > 0" class="info-card contract-revoke-history-card" data-testid="contract-revoke-history-card">
-              <CardContent class="p-0">
-                <div class="px-4 pt-4"><h3 class="section-title">合同撤销记录</h3></div>
-                <div class="p-4 divide-y divide-border">
-                  <article v-for="item in revokeHistory" :key="item.id" data-testid="contract-revoke-history-row" class="flex flex-wrap justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div class="min-w-0 grid gap-1 text-sm">
-                      <strong>{{ formatDateTime(item.created_time) }}</strong>
-                      <span>撤销原因：{{ item.reason }}</span>
-                      <span v-if="item.applied_at" class="text-xs text-muted-foreground">生效时间：{{ formatDateTime(item.applied_at) }}</span>
-                    </div>
-                    <div class="flex items-start gap-2">
-                      <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                      <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
-                        <Download class="w-4 h-4 mr-1" aria-hidden="true" />附件
-                      </Button>
-                    </div>
-                  </article>
+            <DetailSheetSectionCard v-if="!readonly && pendingContractRevoke !== null" title="合同撤销审批" class="info-card" content-class="gap-space-3" data-testid="contract-revoke-approval-card">
+              <div class="rounded-md bg-muted/40 p-space-3 text-body space-y-1.5">
+                <div><span class="text-muted-foreground">撤销原因：</span><span>{{ pendingContractRevoke.reason }}</span></div>
+                <div v-if="pendingContractRevoke.attachment_name !== null" class="flex items-center gap-space-2">
+                  <span class="text-muted-foreground">凭证附件：</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    :aria-label="`下载${pendingContractRevoke.attachment_name}`"
+                    @click="downloadContractRevokeAttachment(pendingContractRevoke)"
+                  >
+                    <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                    {{ pendingContractRevoke.attachment_name }}
+                  </Button>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+              <ApprovalProcessGeneric
+                :entity-type="contractRevokeEntityType"
+                :entity-id="pendingContractRevoke.id"
+                title="合同撤销审批"
+                :is-submitter="pendingContractRevoke.creator_id === currentUserId"
+                :can-approve="props.canApprove"
+                :allow-resubmit="false"
+                @approved="handleApprovalActionDone"
+                @rejected="handleApprovalActionDone"
+                @withdrawn="handleApprovalActionDone"
+              />
+            </DetailSheetSectionCard>
+
+            <DetailSheetSectionCard v-if="revokeHistory.length > 0" title="合同撤销记录" class="info-card contract-revoke-history-card" content-class="gap-0 divide-y divide-border" data-testid="contract-revoke-history-card">
+              <article v-for="item in revokeHistory" :key="item.id" data-testid="contract-revoke-history-row" class="flex flex-wrap justify-between gap-space-3 py-space-3 first:pt-0 last:pb-0">
+                <div class="min-w-0 grid gap-space-1 text-body">
+                  <strong class="tabular-nums">{{ formatDateTime(item.created_time) }}</strong>
+                  <span>撤销原因：{{ item.reason }}</span>
+                  <span v-if="item.applied_at" class="text-caption text-muted-foreground tabular-nums">生效时间：{{ formatDateTime(item.applied_at) }}</span>
+                </div>
+                <div class="flex items-start gap-space-2">
+                  <StatusBadge type="approvalPhase" :status="item.approval_phase" />
+                  <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
+                    <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />附件
+                  </Button>
+                </div>
+              </article>
+            </DetailSheetSectionCard>
 
             <!-- 回款计划卡片 -->
             <ContractPaymentPlans
@@ -1176,17 +1165,18 @@ onBeforeUnmount((): void => {
       <!-- Footer -->
       <DetailSheetFooter
         v-if="!readonly"
-        class="p-4 border-t border-border footer-actions mobile-detail-sheet-footer"
+        class="p-space-4 border-t border-border footer-actions mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !showContractRevokeEntry && !canEditContract }"
       >
         <div v-if="showContractChangeEntry || showContractRevokeEntry" class="mr-auto flex flex-col items-start gap-1.5">
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-space-2">
             <Button
               v-if="showContractChangeEntry"
               type="button"
               :disabled="!canRequestContractChange"
               @click="openContractChangeDialog"
             >
+              <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
               申请变更合同
             </Button>
             <Button
@@ -1198,13 +1188,14 @@ onBeforeUnmount((): void => {
               :disabled="!canRequestContractRevoke"
               @click="openContractRevokeDialog"
             >
+              <Ban class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
               申请撤销合同
             </Button>
           </div>
-          <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-xs text-muted-foreground">
+          <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-caption text-muted-foreground">
             {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : pendingContractRevoke !== null ? '合同撤销审批中，暂不可发起变更' : contractInfo?.change_disabled_reason }}
           </p>
-          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-xs text-muted-foreground" data-testid="contract-revoke-disabled-reason">
+          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-caption text-muted-foreground" data-testid="contract-revoke-disabled-reason">
             {{ revokeDisabledMessage }}
           </p>
         </div>
@@ -1213,11 +1204,11 @@ onBeforeUnmount((): void => {
           variant="outline"
           @click="handleEditContract"
         >
-          <Pencil class="w-4 h-4 mr-2" aria-hidden="true" />
+          <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
           编辑合同
         </Button>
         <Button v-if="!embedded" variant="outline" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X class="w-4 h-4 mr-2" aria-hidden="true" />
+          <X class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
           关闭
         </Button>
       </DetailSheetFooter>
@@ -1376,8 +1367,9 @@ onBeforeUnmount((): void => {
 
 .contract-header-summary {
   display: flex;
-  align-items: center;
-  gap: $space-3;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $space-4;
   min-width: 0;
 
   @media (max-width: $bp-sm - 1) {
@@ -1390,24 +1382,6 @@ onBeforeUnmount((): void => {
   flex: 1;
   min-width: 0;
 }
-
-.amount-summary {
-  text-align: right;
-  flex-shrink: 0;
-
-  @media (max-width: $bp-sm - 1) {
-    width: 100%;
-    text-align: left;
-    padding-left: 64px;
-  }
-}
-
-.amount-label {
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
-  margin-bottom: $space-1;
-}
-
 .sheet-body {
   padding: $space-6;
   display: flex;
@@ -1416,11 +1390,6 @@ onBeforeUnmount((): void => {
   min-height: 600px;
 }
 
-.loading-stack {
-  display: flex;
-  flex-direction: column;
-  gap: $space-3;
-}
 
 .info-card,
 .state-card {
@@ -1446,40 +1415,6 @@ onBeforeUnmount((): void => {
   padding: $space-3;
 }
 
-.attributes-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: $space-3 $space-4;
-
-  @media (max-width: $bp-md - 1) {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.attribute-item {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  min-width: 0;
-}
-
-.attribute-label {
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
-}
-
-.attribute-value {
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-  font-weight: 500;
-  line-height: 20px;
-  word-break: break-word;
-
-  &.not-filled {
-    color: hsl(var(--muted-foreground));
-  }
-}
 
 .state-card-content,
 .payment-placeholder-content {
