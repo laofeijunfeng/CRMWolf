@@ -37,6 +37,7 @@ import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -85,6 +86,15 @@ const displayedFlows = computed(() => {
     return name.includes(query) || code.includes(query)
   })
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedFlows,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedFlows, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'flow_name', label: '流程', column: { fixed: 'left' } }),
@@ -220,7 +230,6 @@ const getRowActions = (row: ApprovalFlowListItem): TableRowActionSet => {
       handler: asFlowHandler(handleEdit),
     }],
     secondaryActions: [
-      { label: '查看', kind: 'standard', visible: true, handler: asFlowHandler((flow) => { void handleView(flow) }) },
       { label: isActive ? '停用' : '启用', visible: canEdit.value, handler: asFlowHandler((flow) => { void handleToggleStatus(flow) }) },
     ],
   }
@@ -304,17 +313,18 @@ watch([hasAccess, teamId], (): void => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
-      :data="displayedFlows"
+      :data="paginatedFlows"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedFlows.length, 1)"
-      :total="displayedFlows.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
+      row-interactive
       empty-title="暂无审批流程"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
       :get-row-actions="getRowActions"
@@ -322,9 +332,13 @@ watch([hasAccess, teamId], (): void => {
       :search="submittedSearch"
       search-placeholder="搜索流程名称、编码"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadApprovalFlows"
+      @row-click="(row: ApprovalFlowListItem) => { void handleView(row) }"
     >
       <template v-if="canCreate" #tableTools>
         <TableToolbarButton
@@ -370,7 +384,7 @@ watch([hasAccess, teamId], (): void => {
         <span v-else>不限金额</span>
       </template>
       <template #cell-node_count="{ row }">
-        {{ row.nodes?.length || 0 }}
+        <span class="tabular-nums">{{ row.nodes?.length || 0 }}</span>
       </template>
       <template #cell-is_active="{ row }">
         <StatusBadge

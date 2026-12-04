@@ -25,7 +25,11 @@ import {
   DetailSheetTitle,
 } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
-import { DataViewStatePanel, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
+import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -90,6 +94,48 @@ const handleTabChange = (key: string): void => {
     activeTab.value = key
   }
 }
+const submittedSearch = ref('')
+const displayedRules = computed(() => {
+  const query = submittedSearch.value.trim().toLowerCase()
+  if (query.length === 0) return rules.value
+  return rules.value.filter(rule =>
+    rule.name.toLowerCase().includes(query)
+    || rule.sentence.toLowerCase().includes(query),
+  )
+})
+const handleSearchApply = (value: string): void => {
+  submittedSearch.value = value
+}
+const handleSearchClear = (): void => {
+  submittedSearch.value = ''
+}
+const {
+  page: rulesPage,
+  pageSize: rulesPageSize,
+  total: rulesTotal,
+  paginatedItems: paginatedRules,
+  handlePageChange: handleRulesPageChange,
+  handlePageSizeChange: handleRulesPageSizeChange,
+} = useSettingsPagination(displayedRules, { resetOn: [submittedSearch, activeTab] })
+const {
+  page: runsPage,
+  pageSize: runsPageSize,
+  total: runsTotal,
+  paginatedItems: paginatedRuns,
+  handlePageChange: handleRunsPageChange,
+  handlePageSizeChange: handleRunsPageSizeChange,
+} = useSettingsPagination(runs, { resetOn: activeTab })
+const ruleFields: ListFieldDefinition[] = defineListFields([
+  settingsListColumn({ key: 'name', label: '规则', column: { fixed: 'left' } }),
+  settingsListColumn({ key: 'object_type', label: '对象', column: { width: '140px' } }),
+  settingsListColumn({ key: 'enabled', label: '启用', column: { width: '88px' } }),
+])
+const runFields: ListFieldDefinition[] = defineListFields([
+  settingsListColumn({ key: 'message', label: '提醒内容', column: { fixed: 'left' } }),
+  settingsListColumn({ key: 'sent_count', label: '送达', column: { width: '96px' } }),
+  settingsListColumn({ key: 'skipped_count', label: '跳过', column: { width: '96px' } }),
+  settingsListColumn({ key: 'created_time', label: '时间', column: { width: '168px' } }),
+])
 let loadGeneration = 0
 let editorSession = 0
 
@@ -414,58 +460,134 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
     <ErrorState v-if="permissionsUnavailable" variant="error" title="权限信息暂不可用" description="暂时无法确认你的团队设置权限。" />
     <ErrorState v-else-if="permissionsPending" variant="error" title="正在同步权限" description="正在确认你的访问权限，请稍候。" />
     <ErrorState v-else-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问提醒规则的权限。" />
-    <div v-else class="flex flex-col gap-4">
-      <div class="flex items-center justify-between gap-4">
-        <TopBarTabs
-          :tabs="reminderTabs"
-          :active-tab="activeTab"
-          :show-custom-menu="false"
-          @change="handleTabChange"
-        />
-        <TableToolbarButton
-          v-if="canCreate"
-          class="hidden md:inline-flex"
-          icon-only
-          tooltip="新建规则"
-          aria-label="新建规则"
-          @click="openCreate"
-        >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
-      </div>
-      <div v-if="activeTab === 'rules'">
+    <template v-else>
+      <div v-if="activeTab === 'rules' && (catalogError || recipientsError || publishError)" class="mb-4 flex flex-col gap-3">
         <ErrorState v-if="catalogError" variant="error" :title="catalogError.title" :description="catalogError.description" />
         <ErrorState v-if="recipientsError" variant="error" :title="recipientsError.title" :description="recipientsError.description" />
         <ErrorState v-if="publishError" variant="error" :title="publishError.title" :description="publishError.description" />
-        <ErrorState v-if="loadError" variant="error" :title="loadError.title" :description="loadError.description" />
-        <DataViewStatePanel
-          v-if="!loadError && rules.length === 0"
-          :state="loading ? 'loading' : 'empty'"
-          empty-reason="not-created"
-          empty-title="还没有提醒规则"
-          empty-description="新建一条按字段条件每天检查的提醒。"
-        />
-        <div v-else-if="rules.length" class="divide-y">
-          <article v-for="rule in rules" :key="rule.id" class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-4">
-            <Switch :model-value="rule.enabled" :disabled="!canPublish || saving" :aria-label="`${rule.enabled ? '停用' : '启用'}${rule.name}`" @update:model-value="toggleEnabled(rule, $event)" />
-            <button type="button" class="min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-60" :disabled="saving" :aria-label="`查看${rule.name}详情`" @click="openRule(rule)"><span class="font-medium">{{ rule.name }}</span><span class="mt-1 block text-sm text-muted-foreground">{{ rule.version === 1 && rule.trigger === 'change' ? '旧版状态变化规则不执行，请停用后新建每日检查规则。' : rule.sentence }}</span></button>
-            <Badge variant="secondary">{{ catalog.find(item => item.object_type === rule.object_type)?.label ?? rule.object_type }}</Badge>
-          </article>
-        </div>
       </div>
-      <div v-else>
-        <ErrorState v-if="runsError" variant="error" :title="runsError.title" :description="runsError.description" />
-        <DataViewStatePanel
-          v-if="!runsError && runs.length === 0"
-          state="empty"
-          empty-title="还没有发出的提醒"
-        />
-        <article v-for="run in runs" :key="run.id" class="border-b py-4">
-          <div class="font-medium">{{ run.message }}</div>
-          <p class="mt-1 text-sm text-muted-foreground">送达 {{ run.sent_count }} 人，跳过 {{ run.skipped_count }} 人</p>
-        </article>
-      </div>
-    </div>
+      <DataTable
+        v-if="activeTab === 'rules'"
+        density="compact"
+        :fields="ruleFields"
+        :data="paginatedRules"
+        :loading="loading"
+        :load-error="loadError"
+        :page="rulesPage"
+        :page-size="rulesPageSize"
+        :total="rulesTotal"
+        height="calc(100vh - 65px)"
+        height-strategy="fill"
+        scroll-mode="contained"
+        compact-pagination
+        row-interactive
+        empty-title="还没有提醒规则"
+        empty-description="新建一条按字段条件每天检查的提醒。"
+        :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
+        search-enabled
+        :search="submittedSearch"
+        search-placeholder="搜索规则名称或说明"
+        :search-loading="loading"
+        @update:page="handleRulesPageChange"
+        @update:page-size="handleRulesPageSizeChange"
+        @search-apply="handleSearchApply"
+        @search-clear="handleSearchClear"
+        @filter-reset="handleSearchClear"
+        @retry="loadRules"
+        @row-click="(row: ReminderRule) => openRule(row)"
+      >
+        <template #toolbarLeft>
+          <TopBarTabs
+            :tabs="reminderTabs"
+            :active-tab="activeTab"
+            :show-custom-menu="false"
+            @change="handleTabChange"
+          />
+        </template>
+        <template v-if="canCreate" #tableTools>
+          <TableToolbarButton
+            icon-only
+            tooltip="新建规则"
+            aria-label="新建规则"
+            @click="openCreate"
+          >
+            <Plus class="size-4" aria-hidden="true" />
+          </TableToolbarButton>
+        </template>
+        <template #cell-name="{ row }">
+          <div class="min-w-0">
+            <div class="font-medium text-foreground">{{ row.name }}</div>
+            <div class="mt-1 text-xs text-muted-foreground">
+              {{ row.version === 1 && row.trigger === 'change' ? '旧版状态变化规则不执行，请停用后新建每日检查规则。' : row.sentence }}
+            </div>
+          </div>
+        </template>
+        <template #cell-object_type="{ row }">
+          <Badge variant="secondary">{{ catalog.find(item => item.object_type === row.object_type)?.label ?? row.object_type }}</Badge>
+        </template>
+        <template #cell-enabled="{ row }">
+          <div class="inline-flex items-center" @click.stop>
+            <Switch
+              :model-value="row.enabled"
+              :disabled="!canPublish || saving"
+              :aria-label="`${row.enabled ? '停用' : '启用'}${row.name}`"
+              @update:model-value="toggleEnabled(row, $event)"
+            />
+          </div>
+        </template>
+      </DataTable>
+      <DataTable
+        v-else
+        density="compact"
+        :fields="runFields"
+        :data="paginatedRuns"
+        :loading="loading"
+        :load-error="runsError"
+        :page="runsPage"
+        :page-size="runsPageSize"
+        :total="runsTotal"
+        height="calc(100vh - 65px)"
+        height-strategy="fill"
+        scroll-mode="contained"
+        compact-pagination
+        empty-title="还没有发出的提醒"
+        empty-reason="not-created"
+        @update:page="handleRunsPageChange"
+        @update:page-size="handleRunsPageSizeChange"
+        @retry="loadRules"
+      >
+        <template #toolbarLeft>
+          <TopBarTabs
+            :tabs="reminderTabs"
+            :active-tab="activeTab"
+            :show-custom-menu="false"
+            @change="handleTabChange"
+          />
+        </template>
+        <template v-if="canCreate" #tableTools>
+          <TableToolbarButton
+            icon-only
+            tooltip="新建规则"
+            aria-label="新建规则"
+            @click="openCreate"
+          >
+            <Plus class="size-4" aria-hidden="true" />
+          </TableToolbarButton>
+        </template>
+        <template #cell-message="{ row }">
+          <span class="font-medium text-foreground">{{ row.message }}</span>
+        </template>
+        <template #cell-sent_count="{ row }">
+          <span class="tabular-nums">{{ row.sent_count }}</span>
+        </template>
+        <template #cell-skipped_count="{ row }">
+          <span class="tabular-nums">{{ row.skipped_count }}</span>
+        </template>
+        <template #cell-created_time="{ row }">
+          <span class="tabular-nums text-muted-foreground">{{ row.created_time }}</span>
+        </template>
+      </DataTable>
+    </template>
   </SettingsContent>
 
   <DetailSheet :open="sheetOpen" @update:open="(open: boolean): void => { if (!open) closeSheet() }">

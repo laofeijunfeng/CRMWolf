@@ -37,6 +37,7 @@ import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -113,6 +114,15 @@ const displayedMethods = computed(() => {
     method.name.toLowerCase().includes(query) || method.code.toLowerCase().includes(query),
   )
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedMethods,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedMethods, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'name', label: '采购方式', column: { fixed: 'left' } }),
@@ -376,16 +386,16 @@ watch([hasAccess, teamId], (): void => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
-      :data="displayedMethods"
+      :data="paginatedMethods"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedMethods.length, 1)"
-      :total="displayedMethods.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无采购方式"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
@@ -394,8 +404,11 @@ watch([hasAccess, teamId], (): void => {
       :search="submittedSearch"
       search-placeholder="搜索方式名称、编码"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadMethods"
     >
       <template v-if="canManage" #tableTools>
@@ -413,7 +426,7 @@ watch([hasAccess, teamId], (): void => {
         <div class="mt-1 text-xs text-muted-foreground">{{ row.code }}</div>
       </template>
       <template #cell-stage_count="{ row }">
-        {{ Array.isArray(row.stage_templates) ? row.stage_templates.length : 0 }}
+        <span class="tabular-nums">{{ Array.isArray(row.stage_templates) ? row.stage_templates.length : 0 }}</span>
       </template>
       <template #cell-is_active="{ row }">
         <StatusBadge

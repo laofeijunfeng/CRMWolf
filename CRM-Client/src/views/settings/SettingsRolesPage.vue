@@ -37,6 +37,7 @@ import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -123,6 +124,15 @@ const displayedRoles = computed(() => {
   if (query.length === 0) return roles.value
   return roles.value.filter((role) => role.name.toLowerCase().includes(query))
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedRoles,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedRoles, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'name', label: '角色名称', column: { fixed: 'left' } }),
@@ -319,14 +329,15 @@ watch(() => route.query['action'], (action) => {
       v-else
       density="compact"
       :fields="fields"
-      :data="displayedRoles"
+      :data="paginatedRoles"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedRoles.length, 1)"
-      :total="displayedRoles.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无角色数据"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
@@ -336,8 +347,11 @@ watch(() => route.query['action'], (action) => {
       :search="submittedSearch"
       search-placeholder="搜索角色名称"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadRoles"
       @row-click="(row: RoleResponse) => openRoleSheet(row.id)"
     >

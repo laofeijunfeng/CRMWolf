@@ -42,6 +42,7 @@ import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -106,6 +107,15 @@ const displayedProducts = computed(() => {
   if (query.length === 0) return products.value
   return products.value.filter((item) => item.name.toLowerCase().includes(query))
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedProducts,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedProducts, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'name', label: '产品', column: { fixed: 'left' } }),
@@ -398,16 +408,16 @@ watch([hasAccess, teamId], (): void => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
-      :data="displayedProducts"
+      :data="paginatedProducts"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedProducts.length, 1)"
-      :total="displayedProducts.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无产品"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
@@ -417,8 +427,11 @@ watch([hasAccess, teamId], (): void => {
       :search="submittedSearch"
       search-placeholder="搜索产品名称"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadProducts"
     >
       <template v-if="canCreate" #tableTools>

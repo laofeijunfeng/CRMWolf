@@ -122,7 +122,7 @@ function setDisplayMode(value: string): void {
     :page-size="pageSize"
     :loading="loading ?? false"
     :load-error="loadError ?? null"
-    height="calc(100vh - 121px)"
+    height="calc(100vh - 65px)"
     height-strategy="fill"
     scroll-mode="contained"
     row-interactive

@@ -38,6 +38,7 @@ import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -100,6 +101,15 @@ const displayedSources = computed(() => {
   if (query.length === 0) return sorted
   return sorted.filter((source) => source.name.toLowerCase().includes(query))
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedSources,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedSources, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'name', label: '来源', column: { fixed: 'left' } }),
@@ -300,16 +310,16 @@ watch([hasAccess, teamId], (): void => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
-      :data="displayedSources"
+      :data="paginatedSources"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedSources.length, 1)"
-      :total="displayedSources.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无获客来源"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
@@ -318,8 +328,11 @@ watch([hasAccess, teamId], (): void => {
       :search="submittedSearch"
       search-placeholder="搜索来源名称"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadSources"
     >
       <template v-if="canCreate" #tableTools>
@@ -339,7 +352,7 @@ watch([hasAccess, teamId], (): void => {
         </div>
       </template>
       <template #cell-reference_count="{ row }">
-        {{ row.lead_count + row.customer_count }}
+        <span class="tabular-nums">{{ row.lead_count + row.customer_count }}</span>
       </template>
       <template #cell-is_active="{ row }">
         <StatusBadge
@@ -349,7 +362,7 @@ watch([hasAccess, teamId], (): void => {
         />
       </template>
       <template #cell-sort_order="{ row }">
-        {{ row.sort_order }}
+        <span class="tabular-nums">{{ row.sort_order }}</span>
       </template>
     </DataTable>
   </SettingsContent>

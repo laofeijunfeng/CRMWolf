@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, shallowMount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, reactive, type PropType } from 'vue'
 import SettingsReminderRulesPage from '@/views/settings/SettingsReminderRulesPage.vue'
 import reminderRuleApi from '@/api/reminderRule'
@@ -65,6 +65,36 @@ const InputField = defineComponent({ props: { modelValue: { type: [String, Numbe
 const TextareaField = defineComponent({ props: { modelValue: { type: String, default: '' }, label: { type: String, default: '' } }, emits: ['update:modelValue'], template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' })
 // 业务对象、检查时间与条件行均为 SelectField。
 const allSelects = (wrapper: VueWrapper): { vm: { $emit: (event: string, value: string) => void }, findAll: VueWrapper['findAll'] }[] => wrapper.findAllComponents(SelectField)
+const DataTableStub = defineComponent({
+  props: {
+    data: { type: Array as PropType<Record<string, unknown>[]>, default: () => [] },
+    fields: { type: Array as PropType<{ key: string }[]>, default: () => [] },
+    loadError: { type: Object as PropType<{ title: string, description?: string } | null>, default: null },
+    emptyReason: { type: String, default: undefined },
+    search: { type: String, default: '' },
+  },
+  emits: ['row-click', 'search-apply', 'search-clear', 'filter-reset', 'update:page', 'update:page-size', 'retry'],
+  template: `<div data-testid="reminder-table">
+    <slot name="toolbarLeft" />
+    <slot name="tableTools" />
+    <div v-if="loadError" role="alert">{{ loadError.title }} {{ loadError.description }}</div>
+    <button v-if="data.length === 0 && emptyReason === 'filtered'" type="button" data-testid="clear-filter" @click="$emit('filter-reset')">清除筛选</button>
+    <div v-for="(row, index) in data" :key="String(row.id ?? index)" data-testid="reminder-row" @click="$emit('row-click', row)">
+      <template v-for="field in fields" :key="field.key">
+        <slot :name="'cell-' + field.key" :row="row" :index="index" />
+      </template>
+    </div>
+  </div>`,
+})
+const TopBarTabsStub = defineComponent({
+  props: {
+    tabs: { type: Array as PropType<{ key: string, label: string }[]>, default: () => [] },
+    activeTab: { type: String, default: '' },
+  },
+  emits: ['change'],
+  template: '<div role="tablist"><button v-for="tab in tabs" :key="tab.key" type="button" role="tab" :aria-selected="String(tab.key === activeTab)" @click="$emit(\'change\', tab.key)">{{ tab.label }}</button></div>',
+})
+const findRuleRow = (wrapper: VueWrapper, text: string): DOMWrapper<Element> => required(wrapper.findAll('[data-testid="reminder-row"]').find(row => row.text().includes(text)))
 async function mountEditor(catalogResponse: Promise<ReminderObjectCatalog[]> = Promise.resolve(catalog)): Promise<VueWrapper> {
   vi.mocked(reminderRuleApi.catalog).mockImplementation(() => catalogResponse)
   const wrapper = shallowMount(SettingsReminderRulesPage, { global: { components: { Select, SelectItem }, stubs: {
@@ -75,6 +105,7 @@ async function mountEditor(catalogResponse: Promise<ReminderObjectCatalog[]> = P
     MultiSelect, Input: defineComponent({ props: { modelValue: { type: [String, Number], default: undefined }, value: { type: String, default: undefined }, type: { type: String, default: undefined }, min: { type: String, default: undefined } }, emits: ['update:modelValue'], template: '<input :value="modelValue ?? value" :type="type" :min="min" @input="$emit(\'update:modelValue\', $event.target.value)" />' }),
     Button: defineComponent({ props: { disabled: { type: Boolean, default: false } }, template: '<button :disabled="disabled"><slot /></button>' }),
     Badge: slot, ErrorState: defineComponent({ props: { title: { type: String, required: true }, description: { type: String, default: '' } }, template: '<div role="alert">{{ title }} {{ description }}</div>' }), Switch,
+    DataTable: DataTableStub, TopBarTabs: TopBarTabsStub,
   } } })
   await flushPromises()
   if (topBar.visible()) topBar.open()
@@ -279,7 +310,7 @@ describe('saved reminder rules', () => {
     vi.mocked(reminderRuleApi.setEnabled).mockImplementationOnce(() => new Promise(resolve => { finishToggle = resolve }))
     const wrapper = await mountEditor()
     await wrapper.find('[role="switch"]').trigger('click')
-    await required(wrapper.findAll('button').find(button => button.text().includes(savedRule.name))).trigger('click')
+    await findRuleRow(wrapper, savedRule.name).trigger('click')
     await required(wrapper.findAll('button').find(button => button.text() === '保存修改')).trigger('click')
     await flushPromises()
     finishToggle({ ...savedRule, enabled: false, revision: 2 })
@@ -295,10 +326,10 @@ describe('saved reminder rules', () => {
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([savedRule, second])
     vi.mocked(reminderRuleApi.update).mockImplementationOnce(() => pending)
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes(savedRule.name))).trigger('click')
+    await findRuleRow(wrapper, savedRule.name).trigger('click')
     await wrapper.find('#reminder-rule-name').setValue('第一条草稿')
     const save = required(wrapper.findAll('button').find(button => button.text() === '保存修改')).trigger('click')
-    await required(wrapper.findAll('button').find(button => button.text().includes('另一条规则'))).trigger('click')
+    await findRuleRow(wrapper, '另一条规则').trigger('click')
     expect((wrapper.find('#reminder-rule-name').element as HTMLInputElement).value).toBe('第一条草稿')
     finishSave(savedRule)
     await save
@@ -312,7 +343,7 @@ describe('saved reminder rules', () => {
     vi.mocked(reminderRuleApi.recipients).mockResolvedValueOnce([{ id: '9', name: '在职成员' }])
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([{ ...savedRule, recipients: ['user:8', 'user:9'] }])
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes(savedRule.name))).trigger('click')
+    await findRuleRow(wrapper, savedRule.name).trigger('click')
     await required(wrapper.findAll('button').find(button => button.text().includes('已离开团队的成员 8'))).trigger('click')
     expect(required(wrapper.findAll('button').find(button => button.text() === '保存修改')).attributes('disabled')).toBeUndefined()
     wrapper.unmount()
@@ -323,7 +354,7 @@ describe('saved reminder rules', () => {
     vi.mocked(reminderRuleApi.listRuns).mockRejectedValueOnce(new Error('运行记录暂不可用'))
     vi.mocked(reminderRuleApi.recipients).mockRejectedValueOnce(new Error('成员暂不可用'))
     const wrapper = await mountEditor()
-    expect(wrapper.find('[aria-label="查看业务旅程定时提醒详情"]').exists()).toBe(true)
+    expect(findRuleRow(wrapper, '业务旅程定时提醒').exists()).toBe(true)
     expect(wrapper.find('[role="switch"]').attributes('aria-checked')).toBe('true')
     wrapper.unmount()
   })
@@ -331,7 +362,7 @@ describe('saved reminder rules', () => {
   it('keeps fetched rules visible when the editor catalog is unavailable', async () => {
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([savedRule])
     const wrapper = await mountEditor(Promise.reject(new Error('catalog unavailable')))
-    expect(wrapper.find('[aria-label="查看业务旅程定时提醒详情"]').exists()).toBe(true)
+    expect(findRuleRow(wrapper, '业务旅程定时提醒').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -358,7 +389,7 @@ describe('existing reminder details', () => {
     permissionState.publish = false
     const wrapper = await mountEditor()
     expect(topBar.visible()).toBe(false)
-    await required(wrapper.findAll('button').find(button => button.text().includes('原始规则'))).trigger('click')
+    await findRuleRow(wrapper, '原始规则').trigger('click')
     expect(wrapper.text()).toContain('编辑提醒')
     expect(wrapper.find('textarea').element.value).toBe('原始内容')
     expect(wrapper.text()).toContain('16:30')
@@ -378,7 +409,7 @@ describe('existing reminder details', () => {
   it('shows legacy details without exposing an incompatible v2 save', async () => {
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([{ ...savedRule, version: 1, trigger: 'change' }])
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes(savedRule.name))).trigger('click')
+    await findRuleRow(wrapper, savedRule.name).trigger('click')
     expect(wrapper.text()).toContain('旧版规则')
     expect(wrapper.findAll('button').some(button => button.text().includes('保存修改'))).toBe(false)
     wrapper.unmount()
@@ -389,7 +420,7 @@ describe('existing reminder details', () => {
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([savedRule])
     vi.mocked(reminderRuleApi.update).mockRejectedValueOnce({ response: { status: 409, data: { detail: '提醒规则已被他人修改，请刷新后重试' } } })
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes(savedRule.name))).trigger('click')
+    await findRuleRow(wrapper, savedRule.name).trigger('click')
     await wrapper.find('#reminder-rule-name').setValue('本地未保存草稿')
     await required(wrapper.findAll('button').find(button => button.text() === '保存修改')).trigger('click')
     await flushPromises()
@@ -403,7 +434,7 @@ describe('existing reminder details', () => {
     const legacy = { ...savedRule, version: 1, name: '旧版完整详情', trigger: 'schedule' as const, status: 'ACTIVE', inactive_days: 7, date_field: null, offset_days: -2, trigger_time: '16:30', message_title: '回访标题', channels: ['in_app', 'feishu'], conditions: [{ field: 'status', operator: 'in', value: ['ACTIVE'] }] }
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([legacy])
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes('旧版完整详情'))).trigger('click')
+    await findRuleRow(wrapper, '旧版完整详情').trigger('click')
     for (const detail of ['7 天', '16:30', '提前 2 天', '回访标题', '站内通知', '飞书通知', '进行中']) expect(wrapper.text()).toContain(detail)
     expect(wrapper.findAll('button').some(button => button.text().includes('保存修改'))).toBe(false)
     wrapper.unmount()
@@ -413,10 +444,53 @@ describe('existing reminder details', () => {
     const legacy = { ...savedRule, version: 1, object_type: 'follow_up_task' as const, name: '旧版日期提醒', trigger: 'date' as const, status: 'OPEN', date_field: 'due_at', offset_days: -3, trigger_time: null, inactive_days: null, conditions: [] }
     vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([legacy])
     const wrapper = await mountEditor()
-    await required(wrapper.findAll('button').find(button => button.text().includes('旧版日期提醒'))).trigger('click')
+    await findRuleRow(wrapper, '旧版日期提醒').trigger('click')
     expect(wrapper.text()).toContain('due_at')
     expect(wrapper.text()).toContain('提前 3 天')
     expect(wrapper.findAll('button').some(button => button.text().includes('保存修改'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('toggles switch without opening the detail drawer, switches to runs tab, and clears search filter', async () => {
+    vi.mocked(reminderRuleApi.list).mockResolvedValueOnce([savedRule])
+    vi.mocked(reminderRuleApi.listRuns).mockResolvedValueOnce([{
+      id: 9,
+      rule_id: savedRule.id,
+      object_type: 'business_journey',
+      object_id: 1,
+      message: '已提醒业务旅程跟进',
+      sent_count: 3,
+      skipped_count: 1,
+      created_time: '2026-09-23T09:05:00',
+    }])
+    vi.mocked(reminderRuleApi.setEnabled).mockResolvedValueOnce({ ...savedRule, enabled: false, revision: 2 })
+    const wrapper = await mountEditor()
+    // close initial create drawer opened by mountEditor
+    await required(wrapper.findAll('button').find(button => button.text() === '取消')).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('编辑提醒')
+
+    // Clicking switch toggles enabled and does NOT bubble to row-click
+    await wrapper.find('[role="switch"]').trigger('click')
+    await flushPromises()
+    expect(reminderRuleApi.setEnabled).toHaveBeenCalledWith(42, false, savedRule.revision)
+    expect(wrapper.text()).not.toContain('编辑提醒')
+
+    // Search with no matches and click clear-filter
+    const table = wrapper.findComponent(DataTableStub)
+    table.vm.$emit('search-apply', '不存在的规则')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="reminder-row"]')).toHaveLength(0)
+    await wrapper.find('[data-testid="clear-filter"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="reminder-row"]')).toHaveLength(1)
+
+    // Switch to runs tab
+    await required(wrapper.findAll('[role="tab"]').find(tab => tab.text() === '运行记录')).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已提醒业务旅程跟进')
+    expect(wrapper.text()).toContain('3')
+    expect(wrapper.text()).toContain('1')
     wrapper.unmount()
   })
 })

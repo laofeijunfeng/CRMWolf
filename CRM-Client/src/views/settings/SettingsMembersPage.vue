@@ -43,6 +43,7 @@ import type { ActionConfig, DataViewState, TableRowActionSet } from '@/component
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -146,6 +147,15 @@ const displayedMembers = computed(() => {
     return name.includes(query) || email.includes(query)
   })
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedMembers,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedMembers, { resetOn: submittedSearch })
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'member', label: '成员', column: { fixed: 'left' } }),
@@ -451,16 +461,16 @@ watch([hasAccess, teamId], (): void => {
     <DataTable
       v-else
       density="compact"
-
       :fields="fields"
-      :data="displayedMembers"
+      :data="paginatedMembers"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedMembers.length, 10)"
-      :total="displayedMembers.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无团队成员"
       :empty-reason="submittedSearch.trim() !== '' ? 'filtered' : 'not-created'"
@@ -469,8 +479,11 @@ watch([hasAccess, teamId], (): void => {
       :search="submittedSearch"
       search-placeholder="搜索姓名、邮箱"
       :search-loading="loading"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @filter-reset="handleSearchClear"
       @retry="loadMembers"
     >
       <template v-if="canInviteMembers" #tableTools>
@@ -502,7 +515,7 @@ watch([hasAccess, teamId], (): void => {
         <Badge v-if="row.roles.length === 0" variant="secondary">暂无角色</Badge>
       </template>
       <template #cell-joined_at="{ row }">
-        {{ formatDate(row.joined_at) }}
+        <span class="tabular-nums">{{ formatDate(row.joined_at) }}</span>
       </template>
     </DataTable>
   </SettingsContent>

@@ -21,10 +21,12 @@ import { confirmDelete } from '@/utils/confirmDialog'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useHeaderStore } from '@/stores/header'
+import { useTeamStore } from '@/stores/team'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
+import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
 import { toFeedbackError } from '@/types/feedback'
 import type { FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -33,8 +35,13 @@ const route = useRoute()
 const router = useRouter()
 const headerStore = useHeaderStore()
 headerStore.setBack(true, '/settings/procurement-methods')
+const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess } = useSettingsAccess()
+const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
+const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
+const retryPermissions = async (): Promise<void> => {
+  await teamStore.retryPermissionSync()
+}
 const procurementSettings = getSettingsNavigationItem('procurement')
 const methodId = computed(() => {
   const raw = route.params['methodId']
@@ -70,6 +77,15 @@ const displayedStages = computed(() => {
   if (method.value === null) return []
   return method.value.stage_templates.slice().sort((left, right) => left.sort_order - right.sort_order)
 })
+
+const {
+  page,
+  pageSize,
+  total,
+  paginatedItems: paginatedStages,
+  handlePageChange,
+  handlePageSizeChange,
+} = useSettingsPagination(displayedStages)
 
 const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'stage_name', label: '阶段', column: { fixed: 'left' } }),
@@ -197,59 +213,81 @@ useTopBarRegistration({
 
 <template>
   <SettingsContent ariaLabel="采购阶段模板">
-    <div class="hidden md:flex items-center justify-between gap-4">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="h-8 gap-1.5 rounded-md bg-card border-border shadow-1 text-foreground"
-        @click="router.push('/settings/procurement-methods')"
-      >
-        <ArrowLeft class="size-4" aria-hidden="true" />
-        返回
-      </Button>
-      <TableToolbarButton
-        v-if="hasAccess && canCreate && method !== null"
-        icon-only
-        tooltip="新增阶段"
-        aria-label="新增阶段"
-        @click="showCreate"
-      >
-        <Plus class="size-4" aria-hidden="true" />
-      </TableToolbarButton>
-    </div>
-    <ErrorState v-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问采购阶段模板的权限。" />
+    <ErrorState
+      v-if="permissionsUnavailable"
+      variant="error"
+      title="权限信息暂不可用"
+      description="暂时无法确认你的团队设置权限。请重试权限同步，避免在权限不明确时继续操作。"
+    >
+      <template #action>
+        <Button :loading="retryingPermissions" @click="retryPermissions">
+          重试权限同步
+        </Button>
+      </template>
+    </ErrorState>
+    <ErrorState
+      v-else-if="permissionsPending"
+      variant="error"
+      title="正在同步权限"
+      description="正在确认你的访问权限，请稍候。"
+    />
+    <ErrorState v-else-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问采购阶段模板的权限。" />
     <ErrorState v-else-if="methodId === null" variant="error" title="采购方式不存在" description="请从采购方式管理页面选择有效的采购方式。" />
     <DataTable
       v-else
       density="compact"
       :fields="fields"
-      :data="displayedStages"
+      :data="paginatedStages"
       :loading="loading"
       :load-error="loadError"
-      :page="1"
-      :page-size="Math.max(displayedStages.length, 1)"
-      :total="displayedStages.length"
-      height-strategy="page"
-      scroll-mode="page"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
       compact-pagination
       empty-title="暂无阶段模板"
       empty-reason="not-created"
       :get-row-actions="getRowActions"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
       @retry="loadMethod"
     >
+      <template #toolbarLeft>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="hidden md:inline-flex h-8 gap-1.5 rounded-md bg-card border-border shadow-1 text-foreground"
+          @click="router.push('/settings/procurement-methods')"
+        >
+          <ArrowLeft class="size-4" aria-hidden="true" />
+          返回
+        </Button>
+      </template>
+      <template v-if="canCreate && method !== null" #tableTools>
+        <TableToolbarButton
+          icon-only
+          tooltip="新增阶段"
+          aria-label="新增阶段"
+          @click="showCreate"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+        </TableToolbarButton>
+      </template>
       <template #cell-stage_name="{ row }">
         <div class="font-medium text-foreground">{{ row.stage_name }}</div>
-        <div v-if="row.description" class="mt-1 text-sm text-muted-foreground">{{ row.description }}</div>
+        <div v-if="row.description" class="mt-1 text-xs text-muted-foreground">{{ row.description }}</div>
       </template>
       <template #cell-template_code="{ row }">
         <Badge variant="outline">{{ row.template_code }}</Badge>
       </template>
       <template #cell-win_probability="{ row }">
-        {{ row.win_probability }}%
+        <span class="tabular-nums">{{ row.win_probability }}%</span>
       </template>
       <template #cell-sort_order="{ row }">
-        {{ row.sort_order }}
+        <span class="tabular-nums">{{ row.sort_order }}</span>
       </template>
       <template #cell-is_default_start="{ row }">
         <Badge v-if="row.is_default_start === 1" variant="outline">默认起点</Badge>
