@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import {
+  Bookmark,
   Check,
   ChevronDown,
   Copy,
@@ -388,7 +389,11 @@ onBeforeUnmount(() => {
         class="tabs-measure-item"
       >
         <span class="tab-trigger-content">
-          <span v-if="isCustomView(tab)" class="tab-custom-dot" />
+          <Bookmark
+            v-if="isCustomView(tab)"
+            class="tab-custom-icon"
+            aria-hidden="true"
+          />
           {{ tab.label }}
           <span v-if="hasBadge(tab.badge)" class="tab-badge ml-1">{{ tab.badge }}</span>
         </span>
@@ -421,9 +426,9 @@ onBeforeUnmount(() => {
                   class="tabs-trigger-underline"
                 >
                   <span class="tab-trigger-content">
-                    <span
+                    <Bookmark
                       v-if="isCustomView(tab)"
-                      class="tab-custom-dot"
+                      class="tab-custom-icon"
                       aria-hidden="true"
                     />
                     {{ tab.label }}
@@ -545,11 +550,6 @@ onBeforeUnmount(() => {
               class="tabs-trigger-underline"
             >
               <span class="tab-trigger-content">
-                <span
-                  v-if="isCustomView(tab)"
-                  class="tab-custom-dot"
-                  aria-hidden="true"
-                />
                 {{ tab.label }}
                 <Badge
                   v-if="hasBadge(tab.badge)"
@@ -577,7 +577,6 @@ onBeforeUnmount(() => {
           :class="{ 'tabs-overflow-trigger--active': hasActiveOverflowTab }"
           :aria-label="`展开更多视图（还有 ${overflowTabs.length} 个）`"
         >
-          <span v-if="hasActiveOverflowTab" class="tab-custom-dot" aria-hidden="true" />
           <span>+{{ overflowTabs.length }}</span>
           <ChevronDown class="size-3.5" aria-hidden="true" />
         </button>
@@ -608,9 +607,9 @@ onBeforeUnmount(() => {
               :title="tab.label"
               @click="handleOverflowSelect(tab)"
             >
-              <span
+              <Bookmark
                 v-if="isCustomView(tab)"
-                class="tab-custom-dot"
+                class="tabs-overflow-item-icon tabs-overflow-item-icon--custom"
                 aria-hidden="true"
               />
               <Layers
@@ -890,6 +889,17 @@ onBeforeUnmount(() => {
   color: hsl(var(--muted-foreground));
 }
 
+:global(.tabs-overflow-item-icon--custom) {
+  width: 13px;
+  height: 13px;
+  margin-inline: 0.5px;
+  stroke-width: 1.75;
+}
+
+:global(.tabs-overflow-item--active .tabs-overflow-item-icon) {
+  color: hsl(var(--foreground));
+}
+
 :global(.tabs-overflow-item-label) {
   flex: 1 1 auto;
   min-width: 0;
@@ -982,8 +992,10 @@ onBeforeUnmount(() => {
   .top-bar-tabs-shell {
     height: 40px;
   }
+}
 
-  .tab-custom-dot {
+@media (max-width: $bp-md - 1) {
+  .tab-custom-icon {
     display: none;
   }
 }
@@ -1123,12 +1135,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.tab-custom-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: hsl(var(--brand));
+.tab-custom-icon {
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
+  color: currentColor;
+  stroke-width: 1.75;
+  transition: color var(--duration-base) var(--ease-standard);
 }
 
 // ==================== TabsTrigger Item 样式（Underline 模式）====================

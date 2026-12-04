@@ -77,6 +77,9 @@ describe('TopBarTabs', () => {
     expect(tabItems).toHaveLength(3)
     const customTab = tabItems[2]
     expect(customTab).toBeDefined()
+    expect(tabItems[0]?.find('.tab-custom-icon').exists()).toBe(false)
+    expect(customTab?.find('.tab-custom-icon').exists()).toBe(true)
+    expect(wrapper.find('.tab-custom-dot').exists()).toBe(false)
     await customTab?.trigger('mouseenter')
     vi.advanceTimersByTime(180)
     await wrapper.vm.$nextTick()
@@ -102,6 +105,8 @@ describe('TopBarTabs', () => {
     const tabItems = wrapper.findAll('.tabs-item')
     const customTab = tabItems[2]
     expect(customTab).toBeDefined()
+    expect(customTab?.find('.tab-custom-icon').exists()).toBe(false)
+    expect(wrapper.find('.tab-custom-dot').exists()).toBe(false)
     await customTab?.trigger('mouseenter')
     vi.advanceTimersByTime(200)
     await wrapper.vm.$nextTick()
@@ -167,6 +172,8 @@ describe('TopBarTabs', () => {
     expect(trigger.exists()).toBe(true)
     expect(trigger.text()).toContain('+2')
     expect(trigger.classes()).toContain('tabs-overflow-trigger--active')
+    expect(trigger.find('.tab-custom-dot').exists()).toBe(false)
+    expect(trigger.find('.tab-custom-icon').exists()).toBe(false)
     await trigger.trigger('click')
     await wrapper.vm.$nextTick()
 
@@ -175,6 +182,8 @@ describe('TopBarTabs', () => {
     expect(popover?.textContent).toContain('2 个更多视图')
     expect(popover?.textContent).toContain('重点客户')
     expect(popover?.textContent).toContain('本周新增')
+    expect(popover?.querySelectorAll('.tabs-overflow-item-icon--custom')).toHaveLength(2)
+    expect(popover?.querySelector('.tab-custom-dot')).toBeNull()
 
     const overflowButtons = popover?.querySelectorAll<HTMLButtonElement>('.tabs-overflow-item-main')
     overflowButtons?.[0]?.click()
