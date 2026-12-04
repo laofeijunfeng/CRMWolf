@@ -81,6 +81,7 @@ const activeTab = ref('permissions')
 const query = ref('')
 const activeModuleKey = ref('')
 const bannerExpanded = ref(false)
+const permissionListRef = ref<HTMLElement | null>(null)
 
 const role = ref<RoleWithPermissions | null>(null)
 const modules = ref<PermissionModule[]>([])
@@ -165,6 +166,12 @@ watch(() => [props.open, props.roleId] as const, ([open, roleId]) => {
   void loadMembers(roleId, requestId)
 }, { immediate: true })
 
+watch([(): string | undefined => activeModule.value?.key, query], () => {
+  if (permissionListRef.value !== null) {
+    permissionListRef.value.scrollTop = 0
+  }
+})
+
 /** 有未保存修改时先确认放弃；返回是否可以继续。 */
 const confirmLeaveDraft = async (): Promise<boolean> => changeCount.value === 0 || await confirmDiscardChanges('close')
 
@@ -233,7 +240,7 @@ const handleSync = async (): Promise<void> => {
 
 <template>
   <DetailSheetSurface :open="open" @update:open="handleOpenChange">
-    <DetailSheetHeader class="border-b px-6 pt-4 pb-0">
+    <DetailSheetHeader class="shrink-0 border-b px-6 pt-4 pb-0">
       <div class="flex items-start justify-between gap-4">
         <div class="grid min-w-0 gap-1">
           <DetailSheetTitle class="truncate text-title font-semibold">
@@ -277,19 +284,24 @@ const handleSync = async (): Promise<void> => {
       </Tabs>
     </DetailSheetHeader>
 
-    <ScrollArea class="flex-1">
-      <div class="px-6 py-4">
+    <div
+      v-if="activeTab !== 'preview'"
+      data-testid="role-sheet-body"
+      class="flex-1 min-h-0 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
+    >
+      <div class="px-6 py-4 md:flex md:flex-1 md:min-h-0 md:flex-col">
         <DataViewStatePanel
-          v-if="activeTab !== 'members'"
+          v-if="activeTab === 'permissions'"
           :state="permissionState"
+          class="md:flex md:flex-1 md:min-h-0 md:flex-col"
           error-title="角色权限加载失败"
           error-description="请检查网络连接后重新加载。"
           @retry="roleId !== null && loadPermissions(roleId, loadId)"
         >
-          <div v-if="activeTab === 'permissions'" class="grid gap-4">
+          <div class="grid gap-4 md:flex md:flex-1 md:min-h-0 md:flex-col">
             <div
               v-if="canEditPermissions && pending.length > 0"
-              class="rounded-lg border border-warning/30 bg-warning/10 p-3"
+              class="shrink-0 rounded-lg border border-warning/30 bg-warning/10 p-3"
             >
               <div class="flex flex-wrap items-center justify-between gap-2 text-body">
                 <span class="flex items-center gap-2 text-foreground">
@@ -308,7 +320,7 @@ const handleSync = async (): Promise<void> => {
                 </Button>
               </div>
               <div v-if="bannerExpanded" class="mt-3 grid gap-3">
-                <ul class="grid gap-1 text-caption text-muted-foreground">
+                <ul class="grid max-h-36 gap-1 overflow-y-auto text-caption text-muted-foreground">
                   <li v-for="permission in pending" :key="permission.id">{{ permission.name }}</li>
                 </ul>
                 <p class="text-caption text-muted-foreground">同步只新增以上权限，已有配置不变。</p>
@@ -320,43 +332,50 @@ const handleSync = async (): Promise<void> => {
               </div>
             </div>
 
-            <div class="grid gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
-              <nav class="grid content-start gap-2" aria-label="权限模块">
+            <div class="grid gap-4 md:flex-1 md:min-h-0 md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+              <nav class="grid content-start gap-2 md:flex md:min-h-0 md:flex-col" aria-label="权限模块">
                 <InputField
                   id="role-permission-search"
+                  class="shrink-0"
                   :model-value="query"
                   placeholder="搜索权限名称或说明"
                   @update:model-value="query = String($event)"
                 />
-                <Button
-                  v-for="module in visibleModules"
-                  :key="module.key"
-                  type="button"
-                  variant="ghost"
-                  class="h-auto justify-between gap-2 px-3 py-2"
-                  :class="module.key === activeModule?.key ? 'bg-brand/10 text-brand hover:bg-brand/10 hover:text-brand' : ''"
-                  :aria-current="module.key === activeModule?.key ? 'true' : undefined"
-                  @click="activeModuleKey = module.key"
-                >
-                  <span class="font-medium">{{ module.name }}</span>
-                  <span
-                    class="text-caption tabular-nums"
-                    :class="module.key === activeModule?.key ? 'text-brand' : 'text-muted-foreground'"
+                <div class="grid content-start gap-2 md:min-h-0 md:flex-1 md:overflow-y-auto">
+                  <Button
+                    v-for="module in visibleModules"
+                    :key="module.key"
+                    type="button"
+                    variant="ghost"
+                    class="h-auto justify-between gap-2 px-3 py-2"
+                    :class="module.key === activeModule?.key ? 'bg-brand/10 text-brand hover:bg-brand/10 hover:text-brand' : ''"
+                    :aria-current="module.key === activeModule?.key ? 'true' : undefined"
+                    @click="activeModuleKey = module.key"
                   >
-                    {{ moduleSummary(module, draft) }}
-                  </span>
-                </Button>
-                <p v-if="visibleModules.length === 0" class="px-3 text-caption text-muted-foreground">
-                  没有匹配的权限
-                </p>
+                    <span class="font-medium">{{ module.name }}</span>
+                    <span
+                      class="text-caption tabular-nums"
+                      :class="module.key === activeModule?.key ? 'text-brand' : 'text-muted-foreground'"
+                    >
+                      {{ moduleSummary(module, draft) }}
+                    </span>
+                  </Button>
+                  <p v-if="visibleModules.length === 0" class="px-3 text-caption text-muted-foreground">
+                    没有匹配的权限
+                  </p>
+                </div>
               </nav>
 
-              <section v-if="activeModule" class="grid content-start gap-4" :aria-label="`${activeModule.name}权限`">
+              <section
+                v-if="activeModule"
+                class="grid content-start gap-4 md:flex md:min-h-0 md:flex-col"
+                :aria-label="`${activeModule.name}权限`"
+              >
                 <template v-if="query.trim() === ''">
                   <div
                     v-for="control in activeModule.scopes"
                     :key="control.key"
-                    class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
+                    class="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
                   >
                     <span :id="`role-scope-${control.key}`" class="inline-flex h-5 items-center text-body font-medium text-foreground">
                       {{ control.label }}
@@ -374,7 +393,11 @@ const handleSync = async (): Promise<void> => {
                     </div>
                   </div>
                 </template>
-                <div class="divide-y rounded-lg border">
+                <div
+                  ref="permissionListRef"
+                  data-testid="role-permission-list-card"
+                  class="divide-y rounded-lg border bg-card md:flex-1 md:min-h-0 md:overflow-y-auto"
+                >
                   <div
                     v-for="item in activeSwitches"
                     :key="item.code"
@@ -404,8 +427,55 @@ const handleSync = async (): Promise<void> => {
               </section>
             </div>
           </div>
+        </DataViewStatePanel>
 
-          <div v-else class="grid gap-6">
+        <div v-else class="grid gap-3 md:flex md:flex-1 md:min-h-0 md:flex-col">
+          <div class="flex shrink-0 justify-end">
+            <Button type="button" variant="link" size="sm" class="h-auto p-0" @click="handleGoMembers">
+              去成员管理
+            </Button>
+          </div>
+          <DataViewStatePanel
+            :state="membersState"
+            class="md:flex md:flex-1 md:min-h-0 md:flex-col"
+            loading-type="list"
+            error-title="成员加载失败"
+            error-description="请检查网络连接后重新加载。"
+            empty-title="暂无成员"
+            empty-description="在成员管理中为成员分配该角色。"
+            @retry="roleId !== null && loadMembers(roleId, loadId)"
+          >
+            <ul
+              data-testid="role-member-list-card"
+              class="divide-y rounded-lg border bg-card md:flex-1 md:min-h-0 md:overflow-y-auto"
+            >
+              <li v-for="member in members" :key="member.id" class="flex items-center justify-between gap-4 px-4 py-3">
+                <div class="grid min-w-0 gap-1">
+                  <span class="truncate text-body font-medium text-foreground">{{ member.name }}</span>
+                  <span class="truncate text-caption text-muted-foreground">{{ member.email }}</span>
+                </div>
+                <StatusBadge
+                  type="generic"
+                  :status="resolveMemberStatus(member.status).status"
+                  :label="resolveMemberStatus(member.status).label"
+                  size="small"
+                />
+              </li>
+            </ul>
+          </DataViewStatePanel>
+        </div>
+      </div>
+    </div>
+
+    <ScrollArea v-else class="flex-1 min-h-0">
+      <div class="px-6 py-4">
+        <DataViewStatePanel
+          :state="permissionState"
+          error-title="角色权限加载失败"
+          error-description="请检查网络连接后重新加载。"
+          @retry="roleId !== null && loadPermissions(roleId, loadId)"
+        >
+          <div class="grid gap-6">
             <p v-if="changeCount > 0" class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
               预览包含 <span class="tabular-nums font-medium">{{ changeCount }}</span> 项未保存的修改。
             </p>
@@ -470,44 +540,12 @@ const handleSync = async (): Promise<void> => {
             </section>
           </div>
         </DataViewStatePanel>
-
-        <div v-else class="grid gap-3">
-          <div class="flex justify-end">
-            <Button type="button" variant="link" size="sm" class="h-auto p-0" @click="handleGoMembers">
-              去成员管理
-            </Button>
-          </div>
-          <DataViewStatePanel
-            :state="membersState"
-            loading-type="list"
-            error-title="成员加载失败"
-            error-description="请检查网络连接后重新加载。"
-            empty-title="暂无成员"
-            empty-description="在成员管理中为成员分配该角色。"
-            @retry="roleId !== null && loadMembers(roleId, loadId)"
-          >
-            <ul class="divide-y rounded-lg border">
-              <li v-for="member in members" :key="member.id" class="flex items-center justify-between gap-4 px-4 py-3">
-                <div class="grid min-w-0 gap-1">
-                  <span class="truncate text-body font-medium text-foreground">{{ member.name }}</span>
-                  <span class="truncate text-caption text-muted-foreground">{{ member.email }}</span>
-                </div>
-                <StatusBadge
-                  type="generic"
-                  :status="resolveMemberStatus(member.status).status"
-                  :label="resolveMemberStatus(member.status).label"
-                  size="small"
-                />
-              </li>
-            </ul>
-          </DataViewStatePanel>
-        </div>
       </div>
     </ScrollArea>
 
     <DetailSheetFooter
       v-if="canEditPermissions && permissionState === 'ready'"
-      class="flex-row items-center justify-end gap-2 border-t px-6 py-3"
+      class="shrink-0 flex-row items-center justify-end gap-2 border-t px-6 py-3"
     >
       <span class="mr-auto text-caption text-muted-foreground">已修改 {{ changeCount }} 项</span>
       <Button type="button" variant="outline" :disabled="changeCount === 0 || saving" @click="draft = new Set(saved)">
