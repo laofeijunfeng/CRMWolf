@@ -21,7 +21,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import ListCard from '@/components/crmwolf/ListCard.vue'
-import { DataViewStatePanel } from '@/components/crmwolf'
 import customerApi, {
   type CustomerMemberAccessLevel,
   type CustomerMemberCandidate,
@@ -176,10 +175,6 @@ watch(
           <Plus class="w-4 h-4 mr-1" />
           添加成员
         </Button>
-      </template>
-
-      <template #empty>
-        <DataViewStatePanel state="empty" class="w-full" empty-title="暂无协作成员" />
       </template>
 
       <template #itemMain="{ item }">

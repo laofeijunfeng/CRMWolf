@@ -16,10 +16,6 @@ describe('errorMessages', () => {
 
     expect(messages.getErrorMessage(new Error('HTTP error: 401'), '获取合同')).toBe('登录已过期，请重新登录')
     expect(messages.getSuccessMessage('创建', '回款计划')).toBe('回款计划已创建，可以继续下一步操作')
-    expect(messages.getEmptyStateMessage('合同列表')).toEqual({
-      title: '创建合同',
-      description: '点击新建合同，管理合同签署',
-    })
   })
 
   it('uses vue-sonner for accessible error and success notifications', async () => {

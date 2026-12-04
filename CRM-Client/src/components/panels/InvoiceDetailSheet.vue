@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
-  AlertCircle,
   Building2,
   Calendar,
   CreditCard,
@@ -39,13 +38,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -1360,19 +1352,18 @@ onBeforeUnmount((): void => {
           <template v-else-if="errorMessage">
             <Card class="state-card">
               <CardContent class="state-card-content">
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <AlertCircle aria-hidden="true" />
-                    </EmptyMedia>
-                    <EmptyTitle>{{ errorMessage }}</EmptyTitle>
-                    <EmptyDescription>请检查网络连接后重试。</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-                <Button variant="outline" type="button" @click="handleRetry">
-                  <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                  重新加载
-                </Button>
+                <ErrorState
+                  variant="error"
+                  :title="errorMessage"
+                  description="请检查网络连接后重试。"
+                >
+                  <template #action>
+                    <Button variant="outline" type="button" @click="handleRetry">
+                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
               </CardContent>
             </Card>
           </template>

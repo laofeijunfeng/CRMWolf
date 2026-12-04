@@ -15,7 +15,7 @@
 
 表头、数据行和单元格的高度与内边距使用[间距与布局](../foundations/spacing-layout.md)的表格令牌。表头以辅助信息层级区分于数据；行之间以轻量分隔组织，不使用竖向分隔线制造网格。
 
-桌面顶级列表采用模板 3「脱壳独立条目卡」：页面与工具栏、列引导条直落 `--background` 画布，取消整表外框；每条记录为独立 `--card` 白卡（`--border` 描边 + `rounded-lg`），行间留白分隔；悬停仅强化边框与 `--shadow-1` 抬升（禁止位移），多选态使用 `--brand` 轻色叠白与 `--brand` 描边；分页区为独立 `--card` 底条。只读嵌入（`embedded`）保持平铺 `--card` 白框、无阴影的经典表格样式。
+桌面顶级列表采用模板 3「脱壳独立条目卡」：页面与工具栏、列引导条直落 `--background` 画布，取消整表外框；每条记录为独立 `--card` 白卡（`--border` 描边 + `rounded-lg`），行间留白分隔；悬停仅强化边框与 `--shadow-1` 抬升（禁止位移），多选态使用 `--brand` 轻色叠白与 `--brand` 描边；无数据或筛选无匹配时，空态呈现于独立 `--card` 白卡内（`.data-table-empty-cell`）；分页区为独立 `--card` 底条。只读嵌入（`embedded`）保持平铺 `--card` 白框、无阴影的经典表格样式。
 
 文本按阅读方向对齐；数值、金额、百分比与日期在同列保持一致对齐方式，并使比较重点容易扫读。行悬停仅用于可指向环境的可交互反馈，使用中性表格悬停背景；不应让悬停成为发现操作的唯一方式。
 
@@ -34,7 +34,7 @@
 页面表格只用 crmwolf `DataTable`；`ui/table` 已删除，见[删除清单](registry.md#删除清单)。
 
 - **字段：**`fields`（列、筛选、排序、字段配置的唯一来源）、`data`、`rowKey`、`total`、`page`、`pageSize`。不再接收 `columns`、`filterFields`、`sortFields`。
-- **读取状态：**优先 `viewState`（loading / error / empty / ready）配合 `loadError`、`emptyReason`；`loading` 布尔值仅为兼容。空、错、加载由内置的 [DataViewStatePanel](data-view-state-panel.md) 呈现，页面不另写状态块。
+- **读取状态：**优先 `viewState`（loading / error / empty / ready）配合 `loadError`、`emptyReason`；`loading` 布尔值仅为兼容。空、错、加载由内置的 [DataViewStatePanel](data-view-state-panel.md) 呈现，页面不另写状态块；`emptyReason="filtered"` 时默认展示「未找到匹配结果」+「请调整筛选条件或清除筛选后重试」+「清除筛选」操作，不与无数据 `emptyTitle` 混搭。
 - **行操作：**`getRowActions` 返回当前行动作集，同时驱动行尾操作区与右键 / 键盘菜单；`rowInteractive` + `row-click` 承担查看详情。
 - **筛选、排序、搜索、视图：**`filters`·`sorts`·`search` 受控，配合 `update:filters`、`filter-apply`、`update:sorts`、`sort-apply`、`update:search`、`search-apply` 等事件；字段配置走 `viewKey`、`columnConfigEnabled`。
 - **高度与滚动：**新页面用 `heightStrategy` 与 `scrollMode`，不写固定 `height`。

@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from "vue"
+import type { EmptyVariants } from "."
 import { cn } from "@/lib/utils"
+import { emptyVariants } from "."
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   class?: HTMLAttributes["class"]
-}>()
+  density?: EmptyVariants["density"]
+  variant?: EmptyVariants["variant"]
+}>(), {
+  density: "default",
+  variant: "plain",
+})
 </script>
 
 <template>
   <div
     data-slot="empty"
-    :class="cn(
-      'flex min-w-0 flex-1 flex-col items-center justify-center gap-6 text-balance rounded-lg border-dashed p-6 text-center md:p-12',
-      props.class,
-    )"
+    :data-density="props.density"
+    :data-variant="props.variant"
+    :class="cn(emptyVariants({ density: props.density, variant: props.variant }), props.class)"
   >
     <slot />
   </div>

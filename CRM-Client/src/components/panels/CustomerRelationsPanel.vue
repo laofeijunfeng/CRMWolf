@@ -2,6 +2,7 @@
 import { ArrowUpRight, Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { CustomerRelationResponse, RelatedCustomerSummary } from '@/api/customer'
 import {
@@ -86,12 +87,14 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
         <div v-for="i in 2" :key="i" class="customer-relations-card__skeleton" />
       </div>
 
-      <div v-else-if="relations.length === 0" class="customer-relations-empty" role="status">
-        <p class="customer-relations-empty__title">暂无关联客户</p>
-        <p class="customer-relations-empty__desc">
-          可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联
-        </p>
-      </div>
+      <Empty v-else-if="relations.length === 0" density="compact" role="status">
+        <EmptyHeader>
+          <EmptyTitle>暂无关联客户</EmptyTitle>
+          <EmptyDescription>
+            可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
 
       <div v-else class="customer-relations-list" role="list">
         <div
@@ -241,28 +244,6 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   height: 56px;
   border-radius: var(--radius-sm);
   background: hsl(var(--muted));
-}
-
-.customer-relations-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: $space-6 $space-4;
-  text-align: center;
-}
-
-.customer-relations-empty__title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: hsl(var(--foreground));
-}
-
-.customer-relations-empty__desc {
-  margin: 0;
-  font-size: 12px;
-  color: hsl(var(--muted-foreground));
 }
 
 .customer-relations-list {

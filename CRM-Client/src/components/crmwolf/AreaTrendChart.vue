@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 
 export interface AreaTrendSeries {
   key: string
@@ -177,9 +178,17 @@ const handleChartMouseMove = (event: MouseEvent): void => {
       <div v-if="loading" class="area-trend-card__skeleton" :style="{ height: `${height}px` }">
         <span></span>
       </div>
-      <div v-else-if="!hasData" class="area-trend-card__empty" :style="{ height: `${height}px` }">
-        {{ emptyText }}
-      </div>
+      <Empty
+        v-else-if="!hasData"
+        density="compact"
+        class="area-trend-card__empty"
+        role="status"
+        :style="{ minHeight: `${height}px` }"
+      >
+        <EmptyHeader>
+          <EmptyTitle>{{ emptyText }}</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
       <div
         v-else
         ref="chartWrapRef"
@@ -374,12 +383,14 @@ const handleChartMouseMove = (event: MouseEvent): void => {
   pointer-events: none;
 }
 
-.area-trend-card__empty,
+.area-trend-card__empty {
+  border-radius: var(--radius-md);
+}
+
 .area-trend-card__skeleton {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed color-mix(in srgb, hsl(var(--border)) 80%, transparent);
   border-radius: var(--radius-md);
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);

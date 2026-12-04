@@ -11,7 +11,7 @@ const props = defineProps<{
   <div
     data-slot="empty-header"
     :class="cn(
-      'flex max-w-sm flex-col items-center gap-2 text-center',
+      'flex max-w-sm flex-col items-center gap-1.5 text-center group-data-[density=compact]/empty:max-w-none group-data-[density=compact]/empty:flex-row group-data-[density=compact]/empty:flex-wrap group-data-[density=compact]/empty:justify-center group-data-[density=compact]/empty:gap-2',
       props.class,
     )"
   >

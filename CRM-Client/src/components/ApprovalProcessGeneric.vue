@@ -15,8 +15,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { PropType } from 'vue'
 import { toast } from 'vue-sonner'
 import {
-  Loader2,
-  AlertTriangle
+  AlertTriangle,
+  FileText,
+  Lock
 } from 'lucide-vue-next'
 import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
@@ -391,11 +392,11 @@ watch(
 
     <Empty
       v-else-if="detail === null && forbidden"
-      class="min-h-[112px] border-0 py-3"
+      role="status"
     >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <AlertTriangle class="h-5 w-5" aria-hidden="true" />
+          <Lock aria-hidden="true" />
         </EmptyMedia>
         <EmptyTitle>没有权限查看该审批</EmptyTitle>
         <EmptyDescription>你可以查看客户树上的单据，但不能查看无权访问的审批详情</EmptyDescription>
@@ -405,11 +406,11 @@ watch(
     <!-- 草稿空态（detail===null 且 404）：提交 CTA -->
     <Empty
       v-else-if="detail === null && notFound"
-      class="min-h-[112px] border-0 py-3"
+      role="status"
     >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <Loader2 class="h-5 w-5" aria-hidden="true" />
+          <FileText aria-hidden="true" />
         </EmptyMedia>
         <EmptyTitle>尚未提交审批</EmptyTitle>
         <EmptyDescription>提交后审批人将收到待办通知</EmptyDescription>

@@ -3,14 +3,7 @@ import { Eye, FilePenLine, ReceiptText, Trash2 } from 'lucide-vue-next'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { DataViewStatePanel } from '@/components/crmwolf'
 import type { PaymentRecordInfo } from '@/api/payment'
 import { formatLocalDate } from '@/utils/format'
 
@@ -86,31 +79,7 @@ const handleViewApproval = (record: PaymentRecordInfo): void => {
 </script>
 
 <template>
-  <Card v-if="records.length === 0" class="record-empty-card">
-    <CardHeader class="record-card-header">
-      <CardTitle class="record-card-title">回款记录</CardTitle>
-      <Button
-        v-if="canRegister"
-        size="sm"
-        type="button"
-        aria-label="登记回款"
-        @click="handleRegister"
-      >
-        <ReceiptText data-icon="inline-start" aria-hidden="true" />
-        登记回款
-      </Button>
-    </CardHeader>
-    <CardContent>
-      <DataViewStatePanel
-        state="empty"
-        empty-title="暂无回款记录"
-        empty-description="登记实际到账金额后，可在这里跟踪审批与开票关联。"
-      />
-    </CardContent>
-  </Card>
-
   <ListCard
-    v-else
     title="回款记录"
     :items="records"
     row-interactive
@@ -183,29 +152,6 @@ const handleViewApproval = (record: PaymentRecordInfo): void => {
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
-
-.record-empty-card {
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-lg);
-}
-
-.record-card-header {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: $space-3;
-  padding: $space-3 $space-4;
-  border-bottom: 1px solid hsl(var(--border));
-}
-
-.record-card-title {
-  margin: 0;
-  color: hsl(var(--foreground));
-  font-size: var(--font-size-body);
-  font-weight: 600;
-}
 
 .record-main {
   display: flex;

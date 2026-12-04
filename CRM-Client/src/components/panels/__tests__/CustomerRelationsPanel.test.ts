@@ -25,12 +25,14 @@ const sampleRelation: CustomerRelationResponse = {
 }
 
 describe('CustomerRelationsPanel', () => {
-  it('renders two-line empty state when there are no relations', () => {
+  it('renders compact empty state when there are no relations', () => {
     const wrapper = mount(CustomerRelationsPanel, {
       props: { relations: [] },
     })
-    expect(wrapper.text()).toContain('暂无关联客户')
-    expect(wrapper.text()).toContain('可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联')
+    const empty = wrapper.get('[data-slot="empty"]')
+    expect(empty.attributes('data-density')).toBe('compact')
+    expect(empty.attributes('role')).toBe('status')
+    expect(empty.text()).toContain('暂无关联客户')
   })
 
   it('renders relation row details, accessible action buttons, and emits events', async () => {

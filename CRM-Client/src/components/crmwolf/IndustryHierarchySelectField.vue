@@ -213,9 +213,10 @@ function handleOpenChange(value: boolean): void {
           </ComboboxGroup>
           <div
             v-if="filteredOptions.length === 0 && filteredRetainedCurrentOption === undefined"
-            class="px-2 py-2 text-sm text-muted-foreground"
+            role="status"
+            class="py-6 text-center text-sm text-muted-foreground"
           >
-            暂无行业
+            {{ searchTerm.trim() ? '未找到匹配行业' : '暂无行业' }}
           </div>
         </template>
         <ComboboxGroup

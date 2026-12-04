@@ -39,7 +39,7 @@
 
 `rowInteractive` 可传函数按行决定是否可点击；不可点击的行不呈现为按钮。可点击的列表项必须可通过键盘到达并显示焦点。行内操作按钮（编辑、删除）遵循[无障碍](../foundations/accessibility.md)的触摸目标与焦点规则。
 
-无数据、加载、失败状态必须呈现明确状态及后续动作（引导创建、重试）。状态过渡和减少动效遵循[动效与性能](../foundations/motion-performance.md)。
+无数据、加载、失败状态必须呈现明确状态及后续动作（引导创建、重试）。默认空态内置 `ui/empty`（`density="compact"`，最小高度 `76px`、`14px` 柔和正文），保证同一抽屉内相邻子卡片等高、同字号、同色阶；业务面板不得通过 `#empty` 覆写为全尺寸 `DataViewStatePanel`，且卡片标题栏已有「+ 添加 / 管理成员」等入口时空态内不重复放置 CTA。错误态必须使用 `ErrorState` 或反馈条，不得与空态混用。状态过渡和减少动效遵循[动效与性能](../foundations/motion-performance.md)。
 
 窄视口按[响应式与移动端](../foundations/responsive-mobile.md)收紧内边距，保持触摸目标合规。行内操作按钮在窄视口可折叠或垂直排列。
 

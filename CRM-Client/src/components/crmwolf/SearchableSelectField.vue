@@ -213,7 +213,7 @@ function handleOpenChange(value: boolean): void {
           <Loader2 class="size-4 animate-spin" aria-hidden="true" />
           {{ selectLoadingText }}
         </div>
-        <div v-else-if="normalizedOptions.length === 0" class="px-2 py-2 text-sm text-muted-foreground">
+        <div v-else-if="normalizedOptions.length === 0" role="status" class="py-6 text-center text-sm text-muted-foreground">
           {{ selectEmptyText }}
         </div>
         <ComboboxGroup v-else>
