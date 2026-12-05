@@ -128,6 +128,8 @@ const handleSelect = (item: DetailSheetAddMenuItem): void => {
 </script>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
 .detail-add-menu__trigger-icon {
   width: 18px;
   height: 18px;
@@ -275,6 +277,8 @@ const handleSelect = (item: DetailSheetAddMenuItem): void => {
 </style>
 
 <style lang="scss">
+@use '@/styles/tokens.scss' as *;
+
 /* PopoverContent 传送至 body，scoped 样式无法命中其根节点 */
 .detail-add-menu {
   width: 248px;

@@ -255,19 +255,6 @@ const handleChartPointerMove = (event: PointerEvent): void => {
         @pointerleave="hideTooltip"
         @pointerup="handleChartPointerUp"
       >
-        <div
-          v-if="selectedSummary !== null"
-          class="area-trend-selection"
-          role="status"
-          aria-live="polite"
-        >
-          <span class="area-trend-selection__title">{{ selectedSummary.title }}</span>
-          <span v-for="row in selectedSummary.rows" :key="row.key" class="area-trend-selection__row">
-            <i :style="{ backgroundColor: row.color }" aria-hidden="true"></i>
-            {{ row.label }}
-            <strong>{{ row.value }}</strong>
-          </span>
-        </div>
         <VisXYContainer
           class="area-trend-chart"
           :data="data"
@@ -302,6 +289,19 @@ const handleChartPointerMove = (event: PointerEvent): void => {
           :style="tooltipStyle"
           v-html="tooltipContent"
         ></div>
+      </div>
+      <div
+        v-if="selectedSummary !== null"
+        class="area-trend-selection"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="area-trend-selection__title">{{ selectedSummary.title }}</span>
+        <span v-for="row in selectedSummary.rows" :key="row.key" class="area-trend-selection__row">
+          <i :style="{ backgroundColor: row.color }" aria-hidden="true"></i>
+          {{ row.label }}
+          <strong>{{ row.value }}</strong>
+        </span>
       </div>
       <div v-if="normalizedSummaries.length > 0" class="area-trend-card__summaries" aria-label="趋势汇总">
         <div v-for="item in normalizedSummaries" :key="item.key" class="area-trend-card__summary">
@@ -440,7 +440,7 @@ const handleChartPointerMove = (event: PointerEvent): void => {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  margin: 0 8px 6px;
+  margin: 6px 8px 0;
   padding: 8px 10px;
   border-radius: var(--radius-md);
   background: hsl(var(--muted) / 0.6);
