@@ -672,7 +672,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-invoice',
-      label: '发票',
+      label: '新建发票',
       icon: Plus,
       type: 'primary',
       handler: handleCreate,

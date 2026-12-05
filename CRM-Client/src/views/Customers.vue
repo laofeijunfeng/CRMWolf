@@ -1491,7 +1491,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-customer',
-      label: '客户',
+      label: '创建客户',
       icon: Plus,
       type: 'default',
       handler: handleOpenCreateCustomer,

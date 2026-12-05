@@ -1006,7 +1006,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-opportunity',
-      label: '商机',
+      label: '新建商机',
       icon: Plus,
       type: 'primary',
       handler: (): void => { opportunityDialogOpen.value = true },

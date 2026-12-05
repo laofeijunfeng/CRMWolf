@@ -647,7 +647,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-plan',
-      label: '回款计划',
+      label: '新建回款计划',
       icon: Plus,
       type: 'primary',
       handler: handleCreatePlan,

@@ -688,7 +688,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-lead',
-      label: '线索',
+      label: '创建线索',
       icon: Plus,
       type: 'default',
       handler: (): void => { showLeadCreateDialog.value = true },
