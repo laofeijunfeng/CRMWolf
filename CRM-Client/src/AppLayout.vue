@@ -254,8 +254,7 @@ const mobileOverflowHeaderActions = computed<HeaderAction[]>(() => {
 })
 const isMobile = useMobileViewport()
 const isFixedWorkspaceRoute = computed(() => (
-  route.name === 'SalesDashboard' ||
-  (route.name === 'BusinessJourneys' && !isMobile.value)
+  (route.name === 'SalesDashboard' || route.name === 'BusinessJourneys') && !isMobile.value
 ))
 const appLayoutClass = computed(() => ({
   'app-layout--fixed': isFixedWorkspaceRoute.value,

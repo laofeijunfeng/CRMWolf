@@ -647,7 +647,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-plan',
-      label: '新建回款计划',
+      label: '回款计划',
       icon: Plus,
       type: 'primary',
       handler: handleCreatePlan,
@@ -765,7 +765,7 @@ defineExpose({
           @change="headerStore.setActiveTab"
         />
       </template>
-      <template v-if="canCreatePlan" #tableTools>
+      <template v-if="canCreatePlan && !isMobile" #tableTools>
         <TableToolbarButton
           icon-only
           tooltip="新建回款计划"

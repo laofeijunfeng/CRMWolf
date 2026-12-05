@@ -1,26 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
-import MobileDesktopOnlyGuard from '@/components/crmwolf/MobileDesktopOnlyGuard.vue'
-import { useMobileViewport } from '@/composables/useMobileViewport'
-
 interface Props {
   ariaLabel: string
 }
 
 defineProps<Props>()
-
-const route = useRoute()
-const isMobile = useMobileViewport()
-const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['settingsKey']))
 </script>
 
 <template>
-  <main class="settings-content" :class="{ 'settings-content--gated': isDesktopOnlyGated }" :aria-label="ariaLabel">
-    <MobileDesktopOnlyGuard v-if="isDesktopOnlyGated" :title="ariaLabel" />
-    <template v-else>
-      <slot />
-    </template>
+  <main class="settings-content" :aria-label="ariaLabel">
+    <slot />
   </main>
 </template>
 
@@ -95,10 +83,8 @@ const isDesktopOnlyGated = computed(() => isMobile.value && Boolean(route.meta['
     background: transparent;
   }
 
-  .settings-content--gated {
-    justify-content: center;
-    align-items: center;
-    min-height: calc(100dvh - var(--header-height) - var(--mobile-dock-clearance, 96px));
+  :deep(.settings-form-grid) {
+    grid-template-columns: 1fr;
   }
 
   :deep(.settings-dl) {

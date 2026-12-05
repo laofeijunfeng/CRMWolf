@@ -1491,7 +1491,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-customer',
-      label: '创建客户',
+      label: '客户',
       icon: Plus,
       type: 'default',
       handler: handleOpenCreateCustomer,
@@ -1695,7 +1695,7 @@ defineExpose({
           v-if="activeTab !== 'public'"
           :row="row"
           v-bind="getRowActions(row)"
-          size="sm"
+          size="lg"
         />
       </template>
 

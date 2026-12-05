@@ -830,7 +830,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-contract',
-      label: '新建合同',
+      label: '合同',
       icon: Plus,
       type: 'primary',
       handler: handleCreate,

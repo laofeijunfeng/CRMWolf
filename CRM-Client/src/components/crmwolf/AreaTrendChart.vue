@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { CurveType } from '@unovis/ts'
 import { VisArea, VisAxis, VisXYContainer } from '@unovis/vue'
 import {
@@ -113,19 +113,80 @@ const hideTooltip = (): void => {
   tooltipVisible.value = false
 }
 
-const handleChartMouseMove = (event: MouseEvent): void => {
-  if (!hasData.value || chartWrapRef.value === null) return
+interface NearestDatum {
+  index: number
+  guideX: number
+  rect: DOMRect
+}
 
+const findNearestDatum = (clientX: number): NearestDatum | null => {
+  if (!hasData.value || chartWrapRef.value === null) return null
   const rect = chartWrapRef.value.getBoundingClientRect()
   const plotLeft = chartMargin.left
   const plotRight = rect.width - chartMargin.right
   const plotWidth = Math.max(plotRight - plotLeft, 1)
-  const pointerX = Math.min(Math.max(event.clientX - rect.left, plotLeft), plotRight)
-  const ratio = props.data.length <= 1 ? 0 : (pointerX - plotLeft) / plotWidth
-  const datumIndex = Math.min(Math.max(Math.round(ratio * (props.data.length - 1)), 0), props.data.length - 1)
+  const pointerX = Math.min(Math.max(clientX - rect.left, plotLeft), plotRight)
+  const lastIndex = props.data.length - 1
+  const ratio = lastIndex <= 0 ? 0 : (pointerX - plotLeft) / plotWidth
+  const index = Math.min(Math.max(Math.round(ratio * lastIndex), 0), lastIndex)
+  const datumRatio = lastIndex <= 0 ? 0 : index / lastIndex
+  return { index, guideX: plotLeft + datumRatio * plotWidth, rect }
+}
+
+const setGuide = (guideX: number): void => {
+  tooltipGuideStyle.value = {
+    left: `${guideX}px`,
+    top: `${chartMargin.top}px`,
+    bottom: `${chartMargin.bottom}px`
+  }
+}
+
+/** 触屏点选的数据点；摘要条固定在图表上方，避免手指遮挡与越界。 */
+const selectedIndex = ref<number | null>(null)
+
+interface SelectedSummary {
+  title: string
+  rows: { key: string; label: string; color: string; value: string }[]
+}
+
+const selectedSummary = computed<SelectedSummary | null>(() => {
+  if (selectedIndex.value === null) return null
+  const datum = props.data[selectedIndex.value]
+  if (datum === undefined) return null
+  const label = datum[props.xKey]
+  return {
+    title: typeof label === 'string' || typeof label === 'number' ? String(label) : '',
+    rows: props.series.map(item => ({
+      key: item.key,
+      label: item.label,
+      color: item.color,
+      value: getSeriesValue(datum, item.key).toLocaleString('zh-CN')
+    }))
+  }
+})
+
+watch(() => props.data, () => {
+  selectedIndex.value = null
+})
+
+const handleChartPointerUp = (event: PointerEvent): void => {
+  if (event.pointerType === 'mouse') return
+  const nearest = findNearestDatum(event.clientX)
+  if (nearest === null || nearest.index === selectedIndex.value) {
+    selectedIndex.value = null
+    return
+  }
+  hideTooltip()
+  selectedIndex.value = nearest.index
+  setGuide(nearest.guideX)
+}
+
+const handleChartPointerMove = (event: PointerEvent): void => {
+  if (event.pointerType !== 'mouse') return
+  const nearest = findNearestDatum(event.clientX)
+  if (nearest === null) return
+  const { index: datumIndex, guideX, rect } = nearest
   const content = getTooltipContent(props.data[datumIndex], datumIndex, props.data, datumIndex)
-  const datumRatio = props.data.length <= 1 ? 0 : datumIndex / (props.data.length - 1)
-  const guideX = plotLeft + datumRatio * plotWidth
 
   if (content === '') {
     hideTooltip()
@@ -145,11 +206,8 @@ const handleChartMouseMove = (event: MouseEvent): void => {
     right: shouldFlipX ? `${Math.max(rect.width - guideX + tooltipGap, 8)}px` : 'auto',
     top: `${Math.min(topOffset, Math.max(rect.height - 32, 0))}px`
   }
-  tooltipGuideStyle.value = {
-    left: `${guideX}px`,
-    top: `${chartMargin.top}px`,
-    bottom: `${chartMargin.bottom}px`
-  }
+  setGuide(guideX)
+  selectedIndex.value = null
   tooltipVisible.value = true
 }
 </script>
@@ -193,9 +251,23 @@ const handleChartMouseMove = (event: MouseEvent): void => {
         v-else
         ref="chartWrapRef"
         class="area-trend-chart-wrap"
-        @mousemove="handleChartMouseMove"
-        @mouseleave="hideTooltip"
+        @pointermove="handleChartPointerMove"
+        @pointerleave="hideTooltip"
+        @pointerup="handleChartPointerUp"
       >
+        <div
+          v-if="selectedSummary !== null"
+          class="area-trend-selection"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="area-trend-selection__title">{{ selectedSummary.title }}</span>
+          <span v-for="row in selectedSummary.rows" :key="row.key" class="area-trend-selection__row">
+            <i :style="{ backgroundColor: row.color }" aria-hidden="true"></i>
+            {{ row.label }}
+            <strong>{{ row.value }}</strong>
+          </span>
+        </div>
         <VisXYContainer
           class="area-trend-chart"
           :data="data"
@@ -219,7 +291,7 @@ const handleChartMouseMove = (event: MouseEvent): void => {
           <VisAxis type="y" :tick-format="formatYAxisTick" />
         </VisXYContainer>
         <div
-          v-if="tooltipVisible"
+          v-if="tooltipVisible || selectedSummary !== null"
           class="area-trend-tooltip-guide"
           :style="tooltipGuideStyle"
           aria-hidden="true"
@@ -361,6 +433,46 @@ const handleChartMouseMove = (event: MouseEvent): void => {
 .area-trend-chart-wrap {
   position: relative;
   min-width: 0;
+}
+
+.area-trend-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: hsl(var(--muted) / 0.6);
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+.area-trend-selection__title {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+
+.area-trend-selection__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.area-trend-selection__row i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 9999px;
+}
+
+.area-trend-selection__row strong {
+  color: hsl(var(--foreground));
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .area-trend-chart {

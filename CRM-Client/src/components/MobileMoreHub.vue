@@ -52,10 +52,6 @@
             <span class="more-row-label">{{ item.label }}</span>
             <span v-if="item.subtitle" class="more-row-sub">{{ item.subtitle }}</span>
           </span>
-          <span v-if="item.desktopOnly" class="more-desktop-badge">
-            <Monitor class="more-desktop-icon" aria-hidden="true" />
-            桌面端
-          </span>
           <ChevronRight class="more-chevron" aria-hidden="true" />
         </Button>
       </div>
@@ -94,12 +90,10 @@ import {
   Flag,
   GitBranch,
   LogOut,
-  Monitor,
   Receipt,
   Settings,
   Stamp,
   TrendingUp,
-  UserCog,
   Wallet,
 } from 'lucide-vue-next'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -107,7 +101,7 @@ import { Button } from '@/components/ui/button'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
-import { canAccessBusinessPath } from '@/businessNavigation'
+import { canShowBusinessNavItem } from '@/businessNavigation'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitleStore } from '@/stores/pageTitle'
 
@@ -117,8 +111,6 @@ interface MoreItem {
   to: string
   icon: Component
   tone: 'info' | 'success' | 'warning' | 'danger' | 'neutral'
-  desktopOnly?: boolean
-  visible?: boolean
 }
 
 interface MoreGroup {
@@ -158,29 +150,6 @@ const currentTeamName = computed<string>(() => {
   return teamName !== undefined && teamName !== null && teamName !== '' ? teamName : '个人空间'
 })
 
-const canViewSalesDashboard = computed<boolean>(() => {
-  return (
-    permissionStore.loadState === 'ready' &&
-    permissionStore.hasAnyPermission([
-      'sales_dashboard:view:own',
-      'sales_dashboard:view:team',
-      'sales_dashboard:view:all',
-    ])
-  )
-})
-
-const canViewBusinessJourneys = computed<boolean>(() => {
-  return (
-    permissionStore.loadState !== 'ready' ||
-    permissionStore.hasAnyPermission([
-      'opportunity:view:own',
-      'opportunity:view:all',
-      'contract:view:own',
-      'contract:view:all',
-    ])
-  )
-})
-
 const allGroups = computed<MoreGroup[]>(() => [
   {
     title: '销售管线',
@@ -205,7 +174,6 @@ const allGroups = computed<MoreGroup[]>(() => [
         to: '/business-journeys',
         icon: GitBranch,
         tone: 'success',
-        visible: canViewBusinessJourneys.value,
       },
     ],
   },
@@ -227,7 +195,7 @@ const allGroups = computed<MoreGroup[]>(() => [
         tone: 'warning',
       },
       {
-        label: '回款记录',
+        label: '回款管理',
         subtitle: '实收流水与到账核销',
         to: '/payments/records',
         icon: Receipt,
@@ -251,14 +219,6 @@ const allGroups = computed<MoreGroup[]>(() => [
         to: '/sales-dashboard',
         icon: BarChart3,
         tone: 'info',
-        visible: canViewSalesDashboard.value,
-      },
-      {
-        label: '个人账户',
-        subtitle: '资料信息、安全与密码',
-        to: '/settings/account',
-        icon: UserCog,
-        tone: 'neutral',
       },
       {
         label: '系统与团队设置',
@@ -266,7 +226,6 @@ const allGroups = computed<MoreGroup[]>(() => [
         to: '/settings/team',
         icon: Settings,
         tone: 'neutral',
-        desktopOnly: true,
       },
     ],
   },
@@ -276,10 +235,9 @@ const visibleGroups = computed<MoreGroup[]>(() => {
   return allGroups.value
     .map(group => ({
       ...group,
-      items: group.items.filter(item => (
-        item.visible !== false
-        && canAccessBusinessPath(item.to, codes => permissionStore.hasAnyPermission(codes))
-      )),
+      items: group.items.filter(item =>
+        canShowBusinessNavItem(item.to, codes => permissionStore.hasAnyPermission(codes)),
+      ),
     }))
     .filter(group => group.items.length > 0)
 })
@@ -466,24 +424,6 @@ onMounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.more-desktop-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1;
-  padding: 2px $space-2;
-  border-radius: 9999px;
-  background: hsl(var(--muted));
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-
-.more-desktop-icon {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
 }
 
 .more-chevron {

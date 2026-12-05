@@ -974,7 +974,7 @@ defineExpose({
       </template>
       <template #tableTools>
         <TableToolbarButton
-          v-if="canCreateRecord"
+          v-if="canCreateRecord && !isMobile"
           icon-only
           tooltip="登记回款"
           aria-label="登记回款"

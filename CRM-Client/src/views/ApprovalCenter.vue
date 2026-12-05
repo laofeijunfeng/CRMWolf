@@ -164,7 +164,7 @@
           </div>
         </template>
 
-        <template #mobile-actions="{ row, index }">
+        <template #mobile-actions="{ row }">
           <div class="flex w-full flex-wrap gap-space-2" v-if="activeTab === 'pending'">
             <Button
               v-if="hasAttachment(row)"
@@ -201,17 +201,6 @@
               @click.stop="handleQuickApprove(row)"
             >
               同意
-            </Button>
-            <Button
-              v-if="!hasAttachment(row)"
-              variant="outline"
-              size="lg"
-              class="min-h-touch-target min-w-0 flex-[1_1_30%]"
-              data-testid="mobile-detail-btn"
-              data-action-id="detail"
-              @click.stop="openDetail(row, index)"
-            >
-              查看详情
             </Button>
           </div>
           <div class="flex w-full flex-wrap gap-space-2" v-else-if="activeTab === 'submitted' && row.status === 'REJECTED' && row.business_type !== 'CONTRACT_CHANGE' && row.business_type !== 'CONTRACT_REVOKE'">
@@ -252,20 +241,9 @@
             >
               预览
             </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              class="min-h-touch-target min-w-0 flex-[1_1_30%]"
-              data-testid="mobile-detail-btn"
-              data-action-id="detail"
-              @click.stop="openDetail(row, index)"
-            >
-              查看详情
-            </Button>
           </div>
-          <div class="flex w-full flex-wrap gap-space-2" v-else>
+          <div class="flex w-full flex-wrap gap-space-2" v-else-if="hasAttachment(row)">
             <Button
-              v-if="hasAttachment(row)"
               variant="outline"
               size="lg"
               class="min-h-touch-target min-w-0 flex-[1_1_30%]"
@@ -275,16 +253,6 @@
               @click.stop="handlePreviewAttachment(row)"
             >
               预览
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              class="min-h-touch-target min-w-0 flex-[1_1_30%]"
-              data-testid="mobile-detail-btn"
-              data-action-id="detail"
-              @click.stop="openDetail(row, index)"
-            >
-              查看详情
             </Button>
           </div>
         </template>

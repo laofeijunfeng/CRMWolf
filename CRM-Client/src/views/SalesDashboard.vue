@@ -275,7 +275,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
+  <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:h-auto max-sm:overflow-visible max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
     <div class="mb-space-3 flex min-h-8 items-center justify-start gap-1.5 max-md:min-h-control md:justify-end" aria-label="销售漏斗工具栏">
       <ListFilterPopover
         :model-value="activeFilters"
@@ -311,7 +311,7 @@ onMounted(() => {
       </TableToolbarButton>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-y-auto pb-space-2">
+    <div class="min-h-0 flex-1 overflow-y-auto pb-space-2 max-sm:overflow-visible">
       <section class="flex flex-col gap-space-4" aria-label="销售漏斗概览">
         <div
           v-if="errorMessage"

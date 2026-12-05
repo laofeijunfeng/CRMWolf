@@ -672,7 +672,7 @@ useTopBarRegistration({
   actions: () => [
     {
       id: 'create-invoice',
-      label: '新建发票',
+      label: '发票',
       icon: Plus,
       type: 'primary',
       handler: handleCreate,
@@ -775,7 +775,7 @@ watchEffect(() => {
           @change="headerStore.setActiveTab"
         />
       </template>
-      <template v-if="canCreateInvoice" #tableTools>
+      <template v-if="canCreateInvoice && !isMobile" #tableTools>
         <TableToolbarButton
           icon-only
           tooltip="新建发票"

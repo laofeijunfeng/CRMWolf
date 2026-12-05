@@ -44,6 +44,7 @@ import { Button } from '@/components/ui/button'
 import { useApprovalStore } from '@/stores/approval'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
+import { canShowBusinessNavItem } from '@/businessNavigation'
 
 interface MobileNavItem {
   key: string
@@ -78,7 +79,7 @@ const isMoreActive = computed<boolean>(() => {
   return !PRIMARY_TAB_PREFIXES.some(prefix => isPrimaryRoute(path, prefix))
 })
 
-const navItems = computed<MobileNavItem[]>(() => [
+const allNavItems = computed<MobileNavItem[]>(() => [
   {
     key: 'assistant',
     label: '助手',
@@ -120,6 +121,15 @@ const navItems = computed<MobileNavItem[]>(() => [
     active: isMoreActive.value,
   },
 ])
+
+/** 权限就绪前仅保留「更多」，避免无权 Tab 闪现。 */
+const navItems = computed<MobileNavItem[]>(() => {
+  const ready = permissionStore.loadState === 'ready'
+  const hasAnyPermission = (codes: string[]): boolean => permissionStore.hasAnyPermission(codes)
+  return allNavItems.value.filter(item =>
+    item.key === 'more' || (ready && canShowBusinessNavItem(item.to, hasAnyPermission)),
+  )
+})
 
 const handleNavigate = (to: string): void => {
   if (route.path === to) return
@@ -169,7 +179,8 @@ onUnmounted(() => {
   .mobile-bottom-nav__dock {
     pointer-events: auto;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     align-items: center;
     height: var(--mobile-dock-height);
     padding: $space-1 $space-1;
