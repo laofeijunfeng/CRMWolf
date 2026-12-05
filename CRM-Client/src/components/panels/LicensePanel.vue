@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { StatusBadge } from '@/components/crmwolf'
 import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseType } from '@/api/licenseApplication'
 import type { DeploymentInfoResponse } from '@/api/deployment'
@@ -115,6 +116,37 @@ const handleDownload = async (item: LicenseApplicationResponse): Promise<void> =
   }
 }
 
+const deploymentRowActions = (deployment: DeploymentInfoResponse): ActionConfig[] => [
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    visible: props.canDeleteDeployment,
+    handler: () => handleDeleteDeployment(deployment.id)
+  }
+]
+
+const licenseApplicationRowActions = (application: LicenseApplicationResponse): ActionConfig[] => [
+  {
+    id: 'download',
+    label: '下载 License',
+    icon: Download,
+    visible: application.status === 'ISSUED',
+    disabled: downloadingApplicationId.value !== null,
+    handler: (): void => { void handleDownload(application) }
+  },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: application.status === 'ISSUED',
+    visible: props.canDeleteApplication && application.status === 'DRAFT',
+    handler: () => handleDeleteApplication(application.id)
+  }
+]
+
 // 永久 License 没有到期日期，不会过期。
 const isExpired = (expiryDate: string | null): boolean => expiryDate !== null && expiryDate < getTodayLocalDate()
 
@@ -154,6 +186,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       title="部署信息"
       :items="deployments"
       empty-text="暂无部署信息"
+      :row-actions="deploymentRowActions"
     >
       <template #headerActions>
         <Button v-if="showAddDeployment" size="sm" variant="outline" @click="handleAddDeployment">
@@ -202,6 +235,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       title="许可证申请"
       :items="licenseApplications"
       empty-text="暂无许可证申请"
+      :row-actions="licenseApplicationRowActions"
     >
       <template v-if="loadError" #empty>
         <div class="license-applications-error" role="alert">

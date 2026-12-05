@@ -103,7 +103,7 @@ const handleProcess = (followUp: FollowUp): void => {
           </div>
         </HoverInfo>
       </div>
-      <Button v-if="showAdd" size="sm" @click="handleAdd">
+      <Button v-if="showAdd" size="sm" class="max-sm:hidden" @click="handleAdd">
         <Plus class="w-4 h-4 mr-1" />
         添加活动
       </Button>

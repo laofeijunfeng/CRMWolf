@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -446,6 +447,27 @@ watch(
   },
   { immediate: true }
 )
+
+function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
+  const mutable = !isMutationDisabled.value && plan.status !== 'COMPLETED' && plan.status !== 'INVALIDATED'
+  const hasRecords = plan.payment_records.length > 0
+  return [
+    { label: '回款记录', icon: ClipboardList, handler: () => showRecords(plan) },
+    { id: 'confirm-payment', label: '登记回款', icon: CreditCard, visible: mutable, handler: () => showPaymentDialog(plan) },
+    { id: 'edit', label: '编辑', icon: Pencil, visible: mutable, handler: () => handleEditPlan(plan) },
+    {
+      id: 'delete',
+      label: '删除',
+      icon: Trash2,
+      destructive: true,
+      separator: true,
+      visible: mutable,
+      disabled: hasRecords,
+      disabledReason: hasRecords ? '已有回款记录，不可删除' : undefined,
+      handler: (): void => { void requestDeletePlan(plan) }
+    }
+  ]
+}
 </script>
 
 <template>
@@ -455,6 +477,7 @@ watch(
     :loading="loading"
     empty-text="暂无回款计划"
     row-interactive
+    :row-actions="planRowActions"
     @row-click="(plan) => emit('view-plan', plan)"
   >
     <template v-if="!isMutationDisabled" #headerActions>

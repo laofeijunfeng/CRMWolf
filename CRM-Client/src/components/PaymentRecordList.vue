@@ -2,6 +2,7 @@
 import { Eye, FilePenLine, ReceiptText, Trash2 } from 'lucide-vue-next'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { Button } from '@/components/ui/button'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentRecordInfo } from '@/api/payment'
@@ -76,6 +77,20 @@ const handleDeleteRecord = (record: PaymentRecordInfo): void => {
 const handleViewApproval = (record: PaymentRecordInfo): void => {
   emit('view-approval', record)
 }
+
+const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
+  { label: '查看审批', icon: Eye, visible: hasApprovalState(record), handler: () => handleViewApproval(record) },
+  { id: 'edit', label: '编辑', icon: FilePenLine, visible: canEditPaymentRecord(record), handler: () => handleEditRecord(record) },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: true,
+    visible: canDeleteRecord(record),
+    handler: () => handleDeleteRecord(record)
+  }
+]
 </script>
 
 <template>
@@ -84,6 +99,7 @@ const handleViewApproval = (record: PaymentRecordInfo): void => {
     :items="records"
     row-interactive
     empty-text="暂无回款记录"
+    :row-actions="recordRowActions"
     @row-click="handleRecordClick"
   >
     <template #headerActions>

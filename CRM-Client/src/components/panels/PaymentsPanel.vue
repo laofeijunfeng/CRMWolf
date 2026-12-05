@@ -14,6 +14,7 @@ import { Progress } from '@/components/ui/progress'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentPlanResponse } from '@/api/payment'
 
@@ -110,6 +111,26 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
   shouldShowAction(props.canRecord, plan)
   || shouldShowAction(props.canEdit, plan)
   || shouldShowAction(props.canDelete, plan)
+
+const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
+  {
+    id: 'confirm-payment',
+    label: '登记回款',
+    icon: CreditCard,
+    visible: shouldShowAction(props.canRecord, plan),
+    handler: () => handleRecord(plan)
+  },
+  { id: 'edit', label: '编辑', icon: Pencil, visible: shouldShowAction(props.canEdit, plan), handler: () => handleEdit(plan) },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: true,
+    visible: shouldShowAction(props.canDelete, plan),
+    handler: () => handleDelete(plan)
+  }
+]
 </script>
 
 <template>
@@ -119,6 +140,7 @@ const hasActions = (plan: PaymentPlanResponse): boolean =>
     empty-text="暂无回款计划"
     :loading="loading === true"
     row-interactive
+    :row-actions="paymentPlanRowActions"
     @row-click="handleView"
   >
     <template #headerActions>

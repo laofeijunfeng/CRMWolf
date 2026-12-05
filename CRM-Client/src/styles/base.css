@@ -152,6 +152,7 @@
 
     /* ---------- 移动端 v2 现代精致版表面与圆角 ---------- */
     --mobile-card-radius: 20px;
+    --mobile-panel-radius: 14px; /* 详情抽屉内子面板卡片 */
     --mobile-hero-radius: 22px;
     --mobile-dock-radius: 26px;
     --mobile-sheet-radius: 26px;

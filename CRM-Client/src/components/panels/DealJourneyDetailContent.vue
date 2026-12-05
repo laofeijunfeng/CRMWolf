@@ -57,6 +57,7 @@ import PaymentsPanel from '@/components/panels/PaymentsPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
@@ -261,6 +262,21 @@ const canShowOpportunityLose = computed(() =>
 const hasPrimaryOpportunity = computed(() => journeyDetail.value?.primary_opportunity !== null && journeyDetail.value?.primary_opportunity !== undefined)
 const emptyPrimaryOpportunityText = '该旅程暂无主商机'
 const opportunityRowItems = computed<Opportunity[]>(() => opportunity.value === null ? [] : [opportunity.value])
+const opportunityRowActions = (): ActionConfig[] => [
+  { id: 'edit', label: '编辑', icon: Pencil, visible: canShowOpportunityEdit.value, handler: (): void => { handleEdit() } },
+  { id: 'win', label: '赢单', icon: Trophy, visible: canShowOpportunityWin.value, handler: (): void => { winDialogOpen.value = true } },
+  {
+    id: 'lose',
+    label: '输单',
+    icon: XCircle,
+    destructive: true,
+    separator: true,
+    visible: canShowOpportunityLose.value,
+    disabled: lossUnavailableReason.value !== undefined,
+    disabledReason: lossUnavailableReason.value,
+    handler: (): void => { loseDialogOpen.value = true }
+  }
+]
 
 const relatedContracts = computed<ContractListResponse[]>(() =>
   relatedContract.value === null ? [] : [relatedContract.value]
@@ -1527,6 +1543,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               title="商机"
               :items="opportunityRowItems"
               empty-text="该旅程暂无主商机"
+              :row-actions="opportunityRowActions"
             >
               <template #itemMain="{ item }">
                 <span class="font-medium text-foreground truncate">

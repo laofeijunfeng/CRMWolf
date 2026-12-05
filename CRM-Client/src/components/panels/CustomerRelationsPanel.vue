@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { ArrowUpRight, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { Card } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -74,6 +81,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
           {{ relations.length }}
         </span>
       </div>
+      <!-- 移动端创建入口由详情抽屉顶栏「+」承担 -->
       <div v-if="showAdd" class="customer-relations-card__actions">
         <Button size="sm" @click="emit('add')">
           <Plus class="w-4 h-4 mr-1" />
@@ -169,6 +177,32 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
             >
               <Trash2 class="w-3.5 h-3.5" />
             </Button>
+          </div>
+          <div v-if="canEdit || canDelete" class="customer-relation-item__menu">
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  class="customer-relation-item__menu-trigger"
+                  :aria-label="`与 ${item.related_customer.account_name} 的关联更多操作`"
+                >
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem v-if="canEdit" class="min-h-touch-target" @select="emit('edit', item)">
+                  <Pencil aria-hidden="true" />
+                  编辑备注
+                </DropdownMenuItem>
+                <DropdownMenuSeparator v-if="canEdit && canDelete" />
+                <DropdownMenuItem v-if="canDelete" class="min-h-touch-target text-danger" @select="emit('delete', item)">
+                  <Trash2 aria-hidden="true" />
+                  解除关联
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
@@ -369,5 +403,66 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.customer-relation-item__menu {
+  display: none;
+}
+
+// ==================== 移动端 v5 子面板皮肤（与 ListCard 统一） ====================
+@media (max-width: $bp-sm - 1) {
+  .customer-relations-card {
+    overflow: hidden;
+    border-color: hsl(var(--border) / 0.55);
+    border-radius: var(--mobile-panel-radius);
+  }
+
+  .customer-relations-card__header {
+    padding: 11px $space-4 6px;
+    border-bottom: none;
+  }
+
+  .customer-relations-card__count {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-size: var(--font-size-caption);
+    font-weight: 600;
+  }
+
+  .customer-relations-card__actions,
+  .customer-relation-item__actions {
+    display: none;
+  }
+
+  .customer-relation-item {
+    position: relative;
+    align-items: center;
+    gap: 10px;
+    padding: 10px $space-3 10px $space-4;
+    border-bottom: none;
+
+    & + &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: $space-4;
+      right: $space-4;
+      height: 1px;
+      background: hsl(var(--border) / 0.7);
+    }
+  }
+
+  .customer-relation-item__menu {
+    display: flex;
+    flex-shrink: 0;
+  }
+
+  .customer-relation-item__menu .customer-relation-item__menu-trigger {
+    width: var(--touch-target);
+    height: var(--touch-target);
+    margin: -8px -8px -8px 0;
+    color: hsl(var(--muted-foreground));
+  }
 }
 </style>

@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import customerApi, {
   type CustomerMemberAccessLevel,
   type CustomerMemberCandidate,
@@ -163,6 +164,24 @@ watch(
     }
   }
 )
+
+const memberAvatarText = (member: CustomerMemberResponse): string | undefined => member.user_info?.name
+
+const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
+  const manageable = !props.readonly && member.can_manage
+  return [
+    { id: 'edit', label: '编辑', icon: Pencil, visible: manageable, handler: (): void => { void openEditDialog(member) } },
+    {
+      id: 'delete',
+      label: '移除',
+      icon: Trash2,
+      destructive: true,
+      separator: true,
+      visible: manageable,
+      handler: (): void => { void handleRemove(member) }
+    }
+  ]
+}
 </script>
 
 <template>
@@ -171,9 +190,11 @@ watch(
       title="客户团队成员"
       :items="members"
       empty-text="暂无协作成员"
+      :avatar-text="memberAvatarText"
+      :row-actions="memberRowActions"
     >
       <template #headerActions>
-        <Button v-if="canManage" size="sm" variant="outline" class="max-sm:hidden" @click="openCreateDialog">
+        <Button v-if="canManage" size="sm" variant="outline" @click="openCreateDialog">
           <Plus class="w-4 h-4 mr-1" />
           添加成员
         </Button>

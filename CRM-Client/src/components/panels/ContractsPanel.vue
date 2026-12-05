@@ -14,6 +14,7 @@ import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import type { ContractListResponse, ContractStatus } from '@/api/contract'
 
 type ContractActionPredicate = (contract: ContractListResponse) => boolean
@@ -82,6 +83,33 @@ const handleDelete = (contract: ContractListResponse): void => {
   emit('delete', contract)
 }
 
+const contractRowActions = (contract: ContractListResponse): ActionConfig[] => [
+  { id: 'edit', label: '编辑', icon: Pencil, visible: shouldShowAction(props.canEdit, contract), handler: () => handleEdit(contract) },
+  {
+    id: 'submit-approval',
+    label: '提交审批',
+    icon: Send,
+    visible: shouldShowAction(props.canSubmitApproval, contract),
+    handler: () => handleSubmitApproval(contract)
+  },
+  {
+    id: 'withdraw',
+    label: '撤回审批',
+    icon: RotateCcw,
+    visible: shouldShowAction(props.canWithdrawApproval, contract),
+    handler: () => handleWithdrawApproval(contract)
+  },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: true,
+    visible: shouldShowAction(props.canDelete, contract),
+    handler: () => handleDelete(contract)
+  }
+]
+
 const mapStatus = (status: ContractStatus): string => {
   const statusMap: Record<ContractStatus, string> = {
     'DRAFT': 'draft',
@@ -111,6 +139,7 @@ const formatDate = (dateStr: string | null): string => {
     empty-text="暂无合同"
     :loading="loading === true"
     row-interactive
+    :row-actions="contractRowActions"
     @row-click="handleView"
   >
     <template #headerActions>

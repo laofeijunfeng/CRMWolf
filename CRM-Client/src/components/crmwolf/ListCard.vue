@@ -8,8 +8,21 @@
  * 技术栈：shadcn-vue + base.css 设计令牌
  * 无障碍：WCAG AA 级别（焦点、对比度、aria-label）
  */
+import { computed } from 'vue'
+import { MoreHorizontal } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import MobileMonogram from './MobileMonogram.vue'
+import type { ActionConfig } from './tableRowActionTypes'
+import { getTableRowActionKey, getTableRowActionLabel, isDestructiveTableRowAction } from './tableRowActionGroups'
 
 interface Props {
   /** 标题 */
@@ -26,6 +39,10 @@ interface Props {
   highlightedItemId?: string | number | null | undefined
   /** compact：受限内容区的紧凑态，行高按列表单行，不渲染标题栏 */
   density?: 'default' | 'compact'
+  /** 移动端（<768px）行首单字头像的来源文本；不传则不渲染头像 */
+  avatarText?: ((item: T) => string | null | undefined) | undefined
+  /** 移动端（<768px）行操作收口为单个「···」菜单；传入后移动端隐藏 itemActions 插槽 */
+  rowActions?: ((item: T) => ActionConfig[]) | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -33,7 +50,9 @@ const props = withDefaults(defineProps<Props>(), {
   loading: false,
   rowInteractive: false,
   highlightedItemId: null,
-  density: 'default'
+  density: 'default',
+  avatarText: undefined,
+  rowActions: undefined
 })
 
 const emit = defineEmits<{
@@ -45,6 +64,34 @@ const handleRowClick = (event: MouseEvent, item: T): void => {
   if (isRowInteractive(item)) {
     emit('row-click', item)
   }
+}
+
+const mobileRowActions = computed<Map<T['id'], ActionConfig[]> | null>(() => {
+  const resolve = props.rowActions
+  if (resolve === undefined) return null
+  return new Map(props.items.map((item) => [
+    item.id,
+    resolve(item).filter((action) => action.visible !== false)
+  ]))
+})
+
+const cardClass = computed<string>(() => {
+  const classes = ['list-card']
+  if (props.density === 'compact') classes.push('list-card--compact')
+  if (props.avatarText !== undefined) classes.push('list-card--with-avatar')
+  if (props.rowActions !== undefined) classes.push('list-card--row-menu')
+  return classes.join(' ')
+})
+
+const hasDisabledReason = (action: ActionConfig): boolean =>
+  action.disabled === true && Boolean(action.disabledReason?.trim())
+
+const runRowAction = (event: Event, action: ActionConfig, item: T): void => {
+  if (action.disabled === true) {
+    event.preventDefault()
+    return
+  }
+  action.handler(item as unknown as Record<string, unknown>)
 }
 
 const isRowInteractive = (item: T): boolean => (
@@ -69,13 +116,16 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 
 <template>
   <Card
-    :class="`list-card${density === 'compact' ? ' list-card--compact' : ''}`"
+    :class="cardClass"
     :aria-busy="loading"
     :aria-label="density === 'compact' ? title : undefined"
   >
     <!-- Header -->
     <div v-if="density !== 'compact'" class="list-card-header">
-      <h3 class="list-card-title">{{ title }}</h3>
+      <div class="list-card-title-group">
+        <h3 class="list-card-title">{{ title }}</h3>
+        <span v-if="!loading && items.length > 0" class="list-card-count" aria-hidden="true">{{ items.length }}</span>
+      </div>
       <div v-if="$slots['headerActions']" class="list-card-actions">
         <slot name="headerActions" />
       </div>
@@ -117,6 +167,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
           @click="handleRowClick($event, item)"
           @keydown="handleRowKeydown($event, item)"
         >
+          <MobileMonogram v-if="avatarText" class="list-card-item-avatar" :name="avatarText(item)" />
           <div class="list-card-item-main">
             <slot name="itemMain" :item="item" />
           </div>
@@ -128,6 +179,45 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
           </div>
           <div v-if="$slots['itemActions']" class="list-card-item-actions">
             <slot name="itemActions" :item="item" />
+          </div>
+          <div v-if="mobileRowActions" class="list-card-item-menu">
+            <DropdownMenu v-if="(mobileRowActions.get(item.id) ?? []).length > 0">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  class="list-card-item-menu-trigger"
+                  aria-label="更多操作"
+                  @click.stop
+                >
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="max-w-[260px]">
+                <template
+                  v-for="(action, actionIndex) in mobileRowActions.get(item.id)"
+                  :key="getTableRowActionKey(action, actionIndex)"
+                >
+                  <DropdownMenuSeparator v-if="action.separator" />
+                  <DropdownMenuItem
+                    class="min-h-touch-target"
+                    :class="{ 'text-danger': isDestructiveTableRowAction(action) }"
+                    :disabled="action.disabled === true"
+                    :aria-label="getTableRowActionLabel(action)"
+                    @select="runRowAction($event, action, item)"
+                  >
+                    <component :is="action.icon" v-if="action.icon" aria-hidden="true" />
+                    <span class="flex min-w-0 flex-col">
+                      <span>{{ action.label }}</span>
+                      <span v-if="hasDisabledReason(action)" class="text-caption text-muted-foreground">
+                        {{ action.disabledReason }}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                </template>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
@@ -155,6 +245,19 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   align-items: center;
   padding: $space-3 $space-4;
   border-bottom: 1px solid hsl(var(--border));
+}
+
+.list-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.list-card-count,
+.list-card-item-avatar,
+.list-card-item-menu {
+  display: none;
 }
 
 .list-card-title {
@@ -411,6 +514,129 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
     flex-wrap: nowrap;
     justify-content: flex-end;
     gap: 4px;
+  }
+}
+
+// ==================== 移动端 v5 子面板皮肤（不影响 compact） ====================
+@media (max-width: $bp-sm - 1) {
+  .list-card:not(.list-card--compact) {
+    overflow: hidden;
+    border-color: hsl(var(--border) / 0.55);
+    border-radius: var(--mobile-panel-radius);
+
+    .list-card-header {
+      min-height: 0;
+      padding: 11px $space-4 6px;
+      border-bottom: none;
+    }
+
+    // 创建入口统一由详情抽屉顶栏「+」承担
+    .list-card-actions {
+      display: none;
+    }
+
+    .list-card-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 9999px;
+      background: hsl(var(--muted));
+      color: hsl(var(--muted-foreground));
+      font-size: var(--font-size-caption);
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    .list-card-item {
+      --list-card-divider-inset: #{$space-4};
+
+      position: relative;
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 0;
+      column-gap: 10px;
+      padding: 10px $space-3 10px $space-4;
+      border-bottom: none;
+    }
+
+    .list-card-item + .list-card-item::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: var(--list-card-divider-inset);
+      right: $space-4;
+      height: 1px;
+      background: hsl(var(--border) / 0.7);
+    }
+
+    .list-card-item-main,
+    .list-card-item-meta,
+    .list-card-item-badges {
+      grid-column: 1;
+    }
+
+    .list-card-item-meta,
+    .list-card-item-badges {
+      margin-top: 4px;
+    }
+
+    .list-card-item-actions,
+    .list-card-item-menu {
+      grid-column: 2;
+      grid-row: 1 / span 3;
+      align-self: center;
+    }
+  }
+
+  .list-card--with-avatar:not(.list-card--compact) {
+    .list-card-item {
+      // 16px 行内边距 + 32px 头像 + 8px 间距
+      --list-card-divider-inset: 56px;
+
+      grid-template-columns: 32px minmax(0, 1fr) auto;
+      column-gap: $space-2;
+    }
+
+    .list-card-item .list-card-item-avatar {
+      --mobile-avatar-size: 32px;
+
+      display: inline-flex;
+      grid-column: 1;
+      grid-row: 1 / span 3;
+      align-self: center;
+      border-radius: 10px;
+      font-size: var(--font-size-caption);
+    }
+
+    .list-card-item-main,
+    .list-card-item-meta,
+    .list-card-item-badges {
+      grid-column: 2;
+    }
+
+    .list-card-item-actions,
+    .list-card-item-menu {
+      grid-column: 3;
+    }
+  }
+
+  .list-card--row-menu:not(.list-card--compact) {
+    .list-card-item-actions {
+      display: none;
+    }
+
+    .list-card-item-menu {
+      display: flex;
+    }
+
+    .list-card-item-menu .list-card-item-menu-trigger {
+      width: var(--touch-target);
+      height: var(--touch-target);
+      margin: -8px -8px -8px 0;
+      color: hsl(var(--muted-foreground));
+    }
   }
 }
 

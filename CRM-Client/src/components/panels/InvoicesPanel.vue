@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { StatusBadge } from '@/components/crmwolf'
 import type { InvoiceApplicationResponse, InvoiceTitleResponse, InvoiceType, TitleType } from '@/api/invoice'
 import { hasDownloadableInvoiceFile } from '@/utils/invoiceDownload'
@@ -32,7 +33,7 @@ interface Props {
   canSetDefaultTitle?: boolean
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   downloadingApplicationId: null,
   showInvoiceTitles: true,
   showInvoiceApplications: true,
@@ -82,6 +83,43 @@ const handleApply = (invoiceTitle: InvoiceTitleResponse): void => {
 const handleDownloadApplication = (application: InvoiceApplicationResponse): void => {
   emit('download-application', application)
 }
+
+const invoiceTitleRowActions = (invoiceTitle: InvoiceTitleResponse): ActionConfig[] => [
+  {
+    id: 'create-invoice',
+    label: '申请发票',
+    icon: ReceiptText,
+    visible: props.showTitleApplyAction,
+    handler: () => handleApply(invoiceTitle)
+  },
+  {
+    label: '设为默认',
+    icon: Star,
+    visible: props.canSetDefaultTitle && !invoiceTitle.is_default,
+    handler: () => handleSetDefault(invoiceTitle.id)
+  },
+  { id: 'edit', label: '编辑', icon: Pencil, visible: props.canEditTitle, handler: () => handleEdit(invoiceTitle) },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: true,
+    visible: props.canDeleteTitle,
+    handler: () => handleDelete(invoiceTitle.id)
+  }
+]
+
+const invoiceApplicationRowActions = (application: InvoiceApplicationResponse): ActionConfig[] => [
+  {
+    id: 'download',
+    label: '下载发票',
+    icon: Download,
+    visible: canDownloadApplication(application),
+    disabled: props.downloadingApplicationId !== null,
+    handler: () => handleDownloadApplication(application)
+  }
+]
 
 // Get title type label and icon
 const getTitleTypeInfo = (type: TitleType): { label: string; tone: StatusTone } => {
@@ -148,6 +186,7 @@ const formatDate = (value: string | null): string => {
       title="发票抬头"
       :items="invoiceTitles"
       empty-text="暂无发票抬头"
+      :row-actions="invoiceTitleRowActions"
     >
       <template #headerActions>
         <Button v-if="showAddTitle" size="sm" @click="handleAdd">
@@ -231,6 +270,7 @@ const formatDate = (value: string | null): string => {
       title="发票申请"
       :items="invoiceApplications"
       empty-text="暂无发票申请"
+      :row-actions="invoiceApplicationRowActions"
     >
       <template #headerActions>
         <Button v-if="showAddApplication" size="sm" @click="handleAddApplication">

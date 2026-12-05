@@ -10,6 +10,7 @@ import { Plus, Pencil, Trash2, Star } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import type { ContactResponse } from '@/api/customer'
 
 interface Props {
@@ -21,7 +22,7 @@ interface Props {
   canSetPrimary?: boolean
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   showAdd: true,
   canEdit: true,
   canDelete: true,
@@ -50,6 +51,27 @@ const handleDelete = (contactId: number): void => {
 const handleSetPrimary = (contactId: number): void => {
   emit('set-primary', contactId)
 }
+
+const contactAvatarText = (contact: ContactResponse): string => contact.name
+
+const contactRowActions = (contact: ContactResponse): ActionConfig[] => [
+  { id: 'edit', label: '编辑', icon: Pencil, visible: props.canEdit, handler: () => handleEdit(contact) },
+  {
+    label: '设为主要联系人',
+    icon: Star,
+    visible: props.canSetPrimary && !contact.is_primary,
+    handler: () => handleSetPrimary(contact.id)
+  },
+  {
+    id: 'delete',
+    label: '删除',
+    icon: Trash2,
+    destructive: true,
+    separator: true,
+    visible: props.canDelete,
+    handler: () => handleDelete(contact.id)
+  }
+]
 </script>
 
 <template>
@@ -57,6 +79,8 @@ const handleSetPrimary = (contactId: number): void => {
     title="联系人"
     :items="contacts"
     empty-text="暂无联系人"
+    :avatar-text="contactAvatarText"
+    :row-actions="contactRowActions"
   >
     <template #headerActions>
       <Button v-if="showAdd" size="sm" @click="handleAdd">

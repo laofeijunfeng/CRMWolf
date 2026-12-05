@@ -61,6 +61,7 @@ import {
   ReceiptText,
   Server,
   UserPlus,
+  ChevronRight,
   Clock,
   Compass,
   CreditCard,
@@ -1140,6 +1141,42 @@ onBeforeUnmount(() => {
 })
 const isMobile = useMobileViewport()
 
+// 移动端 v5：「客户信息」中 0 条的子面板收口为一张「暂无」分组卡；桌面端不变
+type MobileEmptyPanelId = 'relation' | 'contact' | 'invoice-title' | 'deployment' | 'member'
+interface MobileEmptyPanelRow {
+  id: MobileEmptyPanelId
+  label: string
+  creatable: boolean
+}
+
+const mobileEmptyPanelIds = computed<ReadonlySet<MobileEmptyPanelId>>(() => {
+  const ids = new Set<MobileEmptyPanelId>()
+  if (!isMobile.value) return ids
+  const loads = panelLoading.value
+  const errors = panelErrors.value
+  if (!loads.customerRelations && !errors.customerRelations && customerRelations.value.length === 0) ids.add('relation')
+  if (customer.value !== null && (customer.value.contacts ?? []).length === 0) ids.add('contact')
+  if (canViewInvoices.value && !loads.invoiceTitles && !errors.invoiceTitles && invoiceTitles.value.length === 0) ids.add('invoice-title')
+  if (!loads.deployments && !errors.deployments && deployments.value.length === 0) ids.add('deployment')
+  if (!loads.customerMembers && !errors.customerMembers && customerMembers.value.length === 0) ids.add('member')
+  return ids
+})
+
+// 顺序与「+」菜单一致；可创建条件与 mobileAddItems 同源
+const mobileEmptyPanelRows = computed<MobileEmptyPanelRow[]>(() => {
+  const writable = !isSourceMode.value
+  const rows: MobileEmptyPanelRow[] = [
+    { id: 'contact', label: '联系人', creatable: writable && canCreateContact.value },
+    { id: 'relation', label: '关联客户', creatable: writable && canEditCurrentCustomer.value },
+    { id: 'invoice-title', label: '发票抬头', creatable: writable && canCreateInvoiceTitle.value },
+    { id: 'deployment', label: '部署信息', creatable: writable && canCreateDeployment.value },
+    { id: 'member', label: '团队成员', creatable: canAddCustomerMember.value },
+  ]
+  return rows.filter((row) => mobileEmptyPanelIds.value.has(row.id))
+})
+
+const isMobileEmptyPanel = (id: MobileEmptyPanelId): boolean => mobileEmptyPanelIds.value.has(id)
+
 const customerMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!customer.value) return []
   return [
@@ -1496,6 +1533,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </div>
               <CustomerRelationsPanel
                 v-else
+                v-show="!isMobileEmptyPanel('relation')"
                 :relations="customerRelations"
                 :loading="panelLoading.customerRelations"
                 :show-add="!isSourceMode && canEditCurrentCustomer"
@@ -1509,6 +1547,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               />
 
               <ContactsPanel
+                v-show="!isMobileEmptyPanel('contact')"
                 :customer-id="customerId ?? ''"
                 :contacts="customer?.contacts ?? []"
                 :show-add="!isSourceMode && canCreateContact"
@@ -1550,6 +1589,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 </div>
                 <InvoicesPanel
                   v-else
+                  v-show="!isMobileEmptyPanel('invoice-title')"
                   :customer-id="customerId ?? ''"
                   :invoice-titles="invoiceTitles"
                   :invoice-applications="[]"
@@ -1594,6 +1634,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </div>
               <LicensePanel
                 v-else
+                v-show="!isMobileEmptyPanel('deployment')"
                 :customer-id="customerId ?? ''"
                 :customer-name="customer?.account_name ?? null"
                 :license-applications="[]"
@@ -1633,6 +1674,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </div>
               <CustomerMembersPanel
                 v-else
+                v-show="!isMobileEmptyPanel('member')"
                 :customer-id="customerId ?? ''"
                 :members="customerMembers"
                 ref="customerMembersPanelRef"
@@ -1640,6 +1682,34 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 :readonly="isSourceMode"
                 @refresh="refreshCustomerMembers"
               />
+
+              <div
+                v-if="mobileEmptyPanelRows.length > 0"
+                class="mobile-empty-group"
+                role="list"
+                aria-label="暂无内容的模块"
+              >
+                <template v-for="row in mobileEmptyPanelRows" :key="row.id">
+                  <button
+                    v-if="row.creatable"
+                    type="button"
+                    role="listitem"
+                    class="mobile-empty-group__row mobile-empty-group__row--action"
+                    :aria-label="`${row.label}：暂无，点击新建`"
+                    @click="handleMobileAddSelect(row.id)"
+                  >
+                    <span class="mobile-empty-group__title">{{ row.label }}</span>
+                    <span class="mobile-empty-group__hint">
+                      暂无
+                      <ChevronRight aria-hidden="true" />
+                    </span>
+                  </button>
+                  <div v-else role="listitem" class="mobile-empty-group__row">
+                    <span class="mobile-empty-group__title">{{ row.label }}</span>
+                    <span class="mobile-empty-group__hint">暂无</span>
+                  </div>
+                </template>
+              </div>
             </template>
 
             <!-- 根据 activePanel 显示对应面板 -->
@@ -1874,6 +1944,70 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
 </template>
 
 <style scoped lang="scss">
+.mobile-empty-group {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border) / 0.55);
+  border-radius: var(--mobile-panel-radius);
+  background: hsl(var(--card));
+  box-shadow: var(--mobile-card-shadow);
+}
+
+.mobile-empty-group__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+
+  & + &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 14px;
+    right: 14px;
+    height: 1px;
+    background: hsl(var(--border) / 0.7);
+  }
+}
+
+.mobile-empty-group__row--action {
+  cursor: pointer;
+
+  &:active {
+    background: hsl(var(--muted) / 0.5);
+  }
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+}
+
+.mobile-empty-group__title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+.mobile-empty-group__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground) / 0.75);
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
 @use '@/styles/tokens.scss' as *;
 
 .drilldown-fade-enter-active,
