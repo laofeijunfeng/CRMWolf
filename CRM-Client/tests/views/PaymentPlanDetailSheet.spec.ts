@@ -70,6 +70,16 @@ vi.mock('@/components/ui/detail-sheet', async () => {
       name: 'DetailSheetContent',
       setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
     }),
+    DetailSheetSurface: defineComponent({
+      name: 'DetailSheetSurface',
+      props: { open: Boolean },
+      emits: ['update:open'],
+      setup: (props, { slots }) => () => (props.open ? h('section', { 'data-testid': 'sheet-root' }, slots.default?.()) : null),
+    }),
+    DetailSheetSkeleton: defineComponent({
+      name: 'DetailSheetSkeleton',
+      setup: () => () => h('div', { class: 'detail-sheet-skeleton' }),
+    }),
     MobileDetailBar: defineComponent({
       name: 'MobileDetailBar',
       props: { title: String, backLabel: String },

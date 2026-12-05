@@ -102,7 +102,7 @@ describe('AppLayout user menu', () => {
     }))
   }
 
-  it('disables fixed workspace overflow lock on BusinessJourneys mobile while preserving desktop and SalesDashboard', () => {
+  it('disables fixed workspace overflow lock on mobile BusinessJourneys and SalesDashboard while preserving desktop', () => {
     route.path = '/business-journeys'
     route.name = 'BusinessJourneys'
     stubViewport(true)
@@ -143,6 +143,21 @@ describe('AppLayout user menu', () => {
     route.path = '/sales-dashboard'
     route.name = 'SalesDashboard'
     stubViewport(true)
+    wrapper = mount(AppLayout, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          ApprovalIcon: true,
+          TopBarTabs: true,
+          'router-view': true,
+        },
+      },
+    })
+
+    expect(wrapper.find('.main-view--fixed').exists()).toBe(false)
+    wrapper.unmount()
+
+    stubViewport(false)
     wrapper = mount(AppLayout, {
       global: {
         plugins: [createPinia()],
