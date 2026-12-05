@@ -1944,6 +1944,8 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
 .mobile-empty-group {
   overflow: hidden;
   border: 1px solid hsl(var(--border) / 0.55);
@@ -2007,8 +2009,6 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
     height: 14px;
   }
 }
-
-@use '@/styles/tokens.scss' as *;
 
 .drilldown-fade-enter-active,
 .drilldown-fade-leave-active {

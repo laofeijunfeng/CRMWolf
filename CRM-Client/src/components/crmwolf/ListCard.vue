@@ -180,8 +180,8 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
           <div v-if="$slots['itemActions']" class="list-card-item-actions">
             <slot name="itemActions" :item="item" />
           </div>
-          <div v-if="mobileRowActions" class="list-card-item-menu">
-            <DropdownMenu v-if="(mobileRowActions.get(item.id) ?? []).length > 0">
+          <div v-if="(mobileRowActions?.get(item.id) ?? []).length > 0" class="list-card-item-menu">
+            <DropdownMenu>
               <DropdownMenuTrigger as-child>
                 <Button
                   variant="ghost"
@@ -196,7 +196,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" class="max-w-[260px]">
                 <template
-                  v-for="(action, actionIndex) in mobileRowActions.get(item.id)"
+                  v-for="(action, actionIndex) in mobileRowActions?.get(item.id) ?? []"
                   :key="getTableRowActionKey(action, actionIndex)"
                 >
                   <DropdownMenuSeparator v-if="action.separator" />
