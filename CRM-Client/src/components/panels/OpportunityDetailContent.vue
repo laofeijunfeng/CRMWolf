@@ -904,7 +904,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       <Button
         v-else-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved"
         variant="outline"
-        class="md:mr-auto"
+        class="md:mr-auto max-sm:border-destructive/50 max-sm:text-destructive"
         aria-label="输单"
         @click="loseDialogOpen = true"
       >

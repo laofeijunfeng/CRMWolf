@@ -96,6 +96,8 @@ const openCreateDialog = async (): Promise<void> => {
   await loadCandidates()
 }
 
+defineExpose({ openCreate: openCreateDialog })
+
 const openEditDialog = async (member: CustomerMemberResponse): Promise<void> => {
   editingMember.value = member
   form.userId = member.user_id
@@ -171,7 +173,7 @@ watch(
       empty-text="暂无协作成员"
     >
       <template #headerActions>
-        <Button v-if="canManage" size="sm" variant="outline" @click="openCreateDialog">
+        <Button v-if="canManage" size="sm" variant="outline" class="max-sm:hidden" @click="openCreateDialog">
           <Plus class="w-4 h-4 mr-1" />
           添加成员
         </Button>

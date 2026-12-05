@@ -8,6 +8,8 @@
 export { default as DetailSheetContent } from './DetailSheetContent.vue'
 export { default as DetailSheetSurface } from './DetailSheetSurface.vue'
 export { default as MobileDetailBar } from './MobileDetailBar.vue'
+export { default as DetailSheetAddMenu } from './DetailSheetAddMenu.vue'
+export type { DetailSheetAddMenuItem } from './DetailSheetAddMenu.vue'
 export { default as DetailSheetField } from './DetailSheetField.vue'
 export { default as DetailSheetFieldGrid } from './DetailSheetFieldGrid.vue'
 export { default as DetailSheetKpiBox } from './DetailSheetKpiBox.vue'

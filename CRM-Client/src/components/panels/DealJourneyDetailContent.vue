@@ -6,7 +6,7 @@
  * 顶栏展示旅程阶段与采购类型；正文复用商机履约面板。页脚无编辑 / 赢单 / 输单；这些动作在商机 ListCard 行内 icon 上。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, X, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, X, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
@@ -15,12 +15,14 @@ import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { AmountText } from '@/components/crmwolf'
 import {
+  DetailSheetAddMenu,
   DetailSheetField,
   DetailSheetFieldGrid,
   DetailSheetKpiBox,
   DetailSheetSectionCard,
   DetailSheetSkeleton,
   MobileDetailBar,
+  type DetailSheetAddMenuItem,
 } from '@/components/ui/detail-sheet'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -314,6 +316,25 @@ const canCreatePaymentPlan = computed(() =>
     && canCreatePaymentPlanPermission.value
     && !isPaymentPlanAmountComplete.value
 )
+// 移动端顶栏唯一 `+`：与下方子面板的阶段/权限门控保持一致
+const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
+  const stageReady = isStageComplete.value
+  const contractApproved = stageReady && isRelatedContractApproved.value
+  return [
+    { id: 'contract', label: '合同', icon: FileText, featured: true, tone: 'info', visible: stageReady && canViewContracts.value && canCreateRelatedContract.value },
+    { id: 'payment-plan', label: '回款计划', icon: Wallet, featured: true, tone: 'success', visible: contractApproved && canViewPayments.value && canCreatePaymentPlan.value },
+    { id: 'invoice', label: '发票申请', icon: ReceiptText, tone: 'warning', visible: contractApproved && canViewInvoices.value && canCreateInvoice.value },
+    { id: 'license', label: '许可证申请', icon: KeyRound, tone: 'neutral', visible: canCreateLicenseApplication.value && hasPrimaryOpportunity.value },
+  ]
+})
+
+function handleMobileAddSelect(id: string): void {
+  if (id === 'contract') handleCreateContract()
+  else if (id === 'payment-plan') handleCreatePaymentPlan()
+  else if (id === 'invoice') handleCreateInvoiceApplication()
+  else if (id === 'license') handleApplyLicense()
+}
+
 const fixedContractForPaymentPlan = computed(() => {
   const contract = relatedContract.value
   if (contract === null) return null
@@ -1134,7 +1155,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       v-if="!embedded"
       title="业务旅程"
       @back="emit('close')"
-    />
+    >
+      <template v-if="opportunity" #right>
+        <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
+      </template>
+    </MobileDetailBar>
     <div
       class="deal-journey-detail-header border-b border-border bg-card p-space-6 pb-space-4"
       data-testid="deal-journey-header"

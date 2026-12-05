@@ -117,8 +117,7 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
       global: {
         plugins: [createPinia()],
         stubs: {
-          DetailSheet: passthroughStub('DetailSheet'),
-          DetailSheetContent: passthroughStub('DetailSheetContent'),
+          DetailSheetSurface: passthroughStub('DetailSheetSurface'),
           DetailSheetHeader: passthroughStub('DetailSheetHeader'),
           DetailSheetTitle: passthroughStub('DetailSheetTitle'),
           DetailSheetDescription: passthroughStub('DetailSheetDescription'),

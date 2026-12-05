@@ -10,6 +10,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Ban,
+  MoreHorizontal,
   Briefcase,
   Building2,
   Calendar,
@@ -30,6 +31,7 @@ import {
   X
 } from 'lucide-vue-next'
 import {
+  DetailSheetAddMenu,
   DetailSheetDescription,
   DetailSheetField,
   DetailSheetFieldGrid,
@@ -39,7 +41,8 @@ import {
   DetailSheetSectionCard,
   DetailSheetSkeleton,
   DetailSheetTitle,
-  MobileDetailBar
+  MobileDetailBar,
+  type DetailSheetAddMenuItem
 } from '@/components/ui/detail-sheet'
 import {
   Dialog,
@@ -53,6 +56,12 @@ import { Card, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -242,6 +251,18 @@ const canRequestContractRevoke = computed<boolean>(() => {
     pendingContractRevoke.value === null &&
     contractInfo.value?.can_request_revoke === true
 })
+// 移动端顶栏 `+`：仅已签署且无撤销（含撤销审批中）时可新建回款计划
+const paymentPlansRef = ref<{ openCreate: () => void } | null>(null)
+const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [{
+  id: 'payment-plan',
+  label: '回款计划',
+  icon: Wallet,
+  visible: contractInfo.value?.status === 'SIGNED' && pendingContractRevoke.value === null && paymentContractInfo.value !== undefined,
+}])
+const handleMobileAddSelect = (): void => {
+  paymentPlansRef.value?.openCreate()
+}
+
 const revokeDisabledMessage = computed<string>(() => {
   if (pendingContractRevoke.value !== null) {
     return '已有一条撤销申请在审批中，审批结束前不能再次发起'
@@ -766,7 +787,31 @@ onBeforeUnmount((): void => {
       v-if="!readonly && !embedded"
       title="合同详情"
       @back="embedded ? emit('back') : closeSheet()"
-    />
+    >
+      <template v-if="contractInfo" #right>
+        <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
+        <DropdownMenu v-if="showContractRevokeEntry">
+          <DropdownMenuTrigger as-child>
+            <Button type="button" variant="ghost" size="icon" class="mobile-detail-bar-action" aria-label="更多操作">
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="max-w-[260px]">
+            <DropdownMenuItem
+              class="min-h-touch-target flex-wrap text-danger"
+              :disabled="!canRequestContractRevoke"
+              @select="openContractRevokeDialog"
+            >
+              <Ban aria-hidden="true" />
+              申请撤销合同
+              <span v-if="!canRequestContractRevoke && revokeDisabledMessage" class="basis-full text-caption font-normal text-muted-foreground">
+                {{ revokeDisabledMessage }}
+              </span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </template>
+    </MobileDetailBar>
     <!-- Header -->
     <DetailSheetHeader class="p-space-6 pb-space-4 border-b border-border contract-sheet-header">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
@@ -1113,6 +1158,7 @@ onBeforeUnmount((): void => {
             <!-- 回款计划卡片 -->
             <ContractPaymentPlans
               v-if="!readonly && canShowPaymentPlans && paymentContractInfo !== undefined"
+              ref="paymentPlansRef"
               :contract-id="contractInfo.id"
               :contract-status="contractInfo.status"
               :contract-info="paymentContractInfo"
@@ -1166,7 +1212,7 @@ onBeforeUnmount((): void => {
       <DetailSheetFooter
         v-if="!readonly"
         class="p-space-4 border-t border-border footer-actions mobile-detail-sheet-footer"
-        :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !showContractRevokeEntry && !canEditContract }"
+        :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !canEditContract }"
       >
         <div v-if="showContractChangeEntry || showContractRevokeEntry" class="mr-auto flex flex-col items-start gap-1.5">
           <div class="flex flex-wrap items-center gap-space-2">
@@ -1183,7 +1229,7 @@ onBeforeUnmount((): void => {
               v-if="showContractRevokeEntry"
               type="button"
               variant="outline"
-              class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive max-sm:hidden"
               data-testid="request-contract-revoke-btn"
               :disabled="!canRequestContractRevoke"
               @click="openContractRevokeDialog"
@@ -1195,7 +1241,7 @@ onBeforeUnmount((): void => {
           <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-caption text-muted-foreground">
             {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : pendingContractRevoke !== null ? '合同撤销审批中，暂不可发起变更' : contractInfo?.change_disabled_reason }}
           </p>
-          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-caption text-muted-foreground" data-testid="contract-revoke-disabled-reason">
+          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-caption text-muted-foreground max-sm:hidden" data-testid="contract-revoke-disabled-reason">
             {{ revokeDisabledMessage }}
           </p>
         </div>

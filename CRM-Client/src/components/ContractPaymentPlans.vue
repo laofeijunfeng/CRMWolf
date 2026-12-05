@@ -435,6 +435,7 @@ async function refresh(): Promise<boolean> {
 
 defineExpose({
   refresh,
+  openCreate: handleCreatePlan,
 })
 
 watch(
@@ -457,7 +458,7 @@ watch(
     @row-click="(plan) => emit('view-plan', plan)"
   >
     <template v-if="!isMutationDisabled" #headerActions>
-      <Button size="sm" type="button" @click="handleCreatePlan">
+      <Button size="sm" type="button" class="max-sm:hidden" @click="handleCreatePlan">
         <Plus data-icon="inline-start" aria-hidden="true" />
         新建计划
       </Button>

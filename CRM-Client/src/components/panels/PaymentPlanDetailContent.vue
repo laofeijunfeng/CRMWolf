@@ -938,7 +938,7 @@ watch(
 
       <DetailSheetFooter
         class="payment-sheet-footer mobile-detail-sheet-footer"
-        :class="{ 'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !hasPendingApproval && !hasApprovedApproval && !canRegisterPayment }"
+        :class="{ 'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !canRegisterPayment }"
       >
         <Button
           v-if="canResubmitApproval"
@@ -964,6 +964,7 @@ watch(
         <Button
           v-if="hasPendingApproval"
           variant="secondary"
+          class="max-sm:hidden"
           type="button"
           disabled
         >
@@ -973,6 +974,7 @@ watch(
         <Button
           v-if="hasApprovedApproval"
           variant="secondary"
+          class="max-sm:hidden"
           type="button"
           disabled
         >

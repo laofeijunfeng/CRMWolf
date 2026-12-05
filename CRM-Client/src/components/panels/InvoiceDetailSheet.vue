@@ -12,6 +12,7 @@ import {
   Layers,
   Loader2,
   MapPin,
+  MoreHorizontal,
   MessageSquare,
   Pencil,
   Phone,
@@ -52,6 +53,12 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -1304,7 +1311,37 @@ onBeforeUnmount((): void => {
         v-if="!isSourceMode"
         title="发票详情"
         @back="handleOpenChange(false)"
-      />
+      >
+        <template v-if="canRedOffset || canDelete" #right>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button type="button" variant="ghost" size="icon" class="mobile-detail-bar-action" aria-label="更多操作">
+                <MoreHorizontal aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                v-if="canRedOffset"
+                class="min-h-touch-target text-danger"
+                :disabled="redOffsetting"
+                @select="handleOpenRedOffset"
+              >
+                <Stamp aria-hidden="true" />
+                冲红
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canDelete"
+                class="min-h-touch-target text-danger"
+                :disabled="deleting"
+                @select="handleDelete"
+              >
+                <Trash2 aria-hidden="true" />
+                删除
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </template>
+      </MobileDetailBar>
       <DetailSheetHeader class="invoice-sheet-header">
         <div class="invoice-header-summary">
           <Avatar v-if="invoiceInfo" class="h-12 w-12 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
@@ -1886,7 +1923,7 @@ onBeforeUnmount((): void => {
       <DetailSheetFooter
         v-if="!isSourceMode && (!embedded || canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
         class="invoice-sheet-footer mobile-detail-sheet-footer"
-        :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canDelete && !canMarkIssued && !canRedOffset && !canCreateReissue }"
+        :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canMarkIssued && !canCreateReissue }"
       >
         <div v-if="canDelete || canRedOffset" class="invoice-sheet-footer__secondary">
           <Button
@@ -2660,8 +2697,9 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     }
   }
 
+  // 冲红 / 删除 收口至顶栏 `···`
   .invoice-sheet-footer__secondary {
-    display: contents;
+    display: none;
   }
 
   .red-offset-context__grid {

@@ -38,8 +38,7 @@ import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import {
-  DetailSheet,
-  DetailSheetContent,
+  DetailSheetAddMenu,
   DetailSheetDescription,
   DetailSheetField,
   DetailSheetFieldGrid,
@@ -48,8 +47,10 @@ import {
   DetailSheetKpiBox,
   DetailSheetSectionCard,
   DetailSheetSkeleton,
+  DetailSheetSurface,
   DetailSheetTitle,
   MobileDetailBar,
+  type DetailSheetAddMenuItem,
 } from '@/components/ui/detail-sheet'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -94,6 +95,7 @@ const emit = defineEmits<{
 
 const userStore = useUserStore()
 const isMobile = useMobileViewport()
+const mobileAddItems: DetailSheetAddMenuItem[] = [{ id: 'follow-up', label: '跟进', icon: MessageSquare }]
 
 const leadMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!leadData.value) return []
@@ -323,13 +325,16 @@ watch(
 
 <template>
   <!-- 线索详情抽屉 -->
-  <DetailSheet :open="visible" @update:open="$emit('update:visible', $event)">
-    <DetailSheetContent>
+  <DetailSheetSurface :open="visible" @update:open="$emit('update:visible', $event)">
       <!-- 移动端统一详情顶栏（仅 < 768px 展示） -->
       <MobileDetailBar
         title="线索详情"
         @back="$emit('update:visible', false)"
-      />
+      >
+        <template v-if="leadData" #right>
+          <DetailSheetAddMenu :items="mobileAddItems" @select="showFollowUpDialog" />
+        </template>
+      </MobileDetailBar>
 
       <!-- Header -->
       <DetailSheetHeader class="lead-detail-sheet__header p-space-6 pb-space-4 border-b border-border">
@@ -458,7 +463,7 @@ watch(
             <!-- 跟进记录卡片 -->
             <DetailSheetSectionCard title="跟进记录" class="follow-up-card" content-class="p-0">
               <template #action>
-                <Button size="sm" @click="showFollowUpDialog">
+                <Button size="sm" class="max-sm:hidden" @click="showFollowUpDialog">
                   <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   添加跟进
                 </Button>
@@ -497,6 +502,7 @@ watch(
         <Button
           v-if="leadData?.status === 0 || leadData?.status === 1"
           variant="default"
+          class="max-sm:order-last"
           @click="handleConvert"
         >
           <CheckCircle2 class="h-3.5 w-3.5" aria-hidden="true" />
@@ -511,8 +517,7 @@ watch(
           关闭
         </Button>
       </DetailSheetFooter>
-    </DetailSheetContent>
-  </DetailSheet>
+  </DetailSheetSurface>
 
   <!-- 添加跟进记录弹窗 -->
   <Dialog v-model:open="followUpDialogOpen">

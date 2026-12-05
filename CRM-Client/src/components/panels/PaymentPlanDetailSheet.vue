@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DetailSheetContent, DetailSheet } from '@/components/ui/detail-sheet'
+import { DetailSheetSurface } from '@/components/ui/detail-sheet'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import type { PaymentPlanResponse, PaymentRecordInfo } from '@/api/payment'
 
@@ -45,8 +45,7 @@ const handleViewContract = (
 </script>
 
 <template>
-  <DetailSheet v-model:open="visibleModel">
-    <DetailSheetContent>
+  <DetailSheetSurface v-model:open="visibleModel">
       <PaymentPlanDetailContent
         :plan-id="planId"
         :visible="visible"
@@ -58,8 +57,7 @@ const handleViewContract = (
         @view-contract="handleViewContract"
         @close="closeSheet"
       />
-    </DetailSheetContent>
-  </DetailSheet>
+  </DetailSheetSurface>
 </template>
 
 <style scoped lang="scss">

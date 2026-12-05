@@ -9,6 +9,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import {
+  DetailSheetAddMenu,
   DetailSheetField,
   DetailSheetFieldGrid,
   DetailSheetFooter,
@@ -16,6 +17,7 @@ import {
   DetailSheetSectionCard,
   DetailSheetSkeleton,
   MobileDetailBar,
+  type DetailSheetAddMenuItem,
 } from '@/components/ui/detail-sheet'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import { Button } from '@/components/ui/button'
@@ -52,6 +54,13 @@ import {
   Box,
   Building2,
   Calendar,
+  Briefcase,
+  Contact,
+  Link2,
+  MessageSquare,
+  ReceiptText,
+  Server,
+  UserPlus,
   Clock,
   Compass,
   CreditCard,
@@ -454,6 +463,38 @@ const canCreateOpportunityForCustomer = computed(() => {
   if (isSourceMode.value || !customer.value) return false
   return permissionStore.hasPermission('opportunity:create')
 })
+const canAddCustomerMember = computed(() =>
+  !isSourceMode.value && (canManageCustomerMembers.value || customerMembers.value.some(member => member.can_manage))
+)
+
+// 移动端顶栏唯一 `+`：高频 2 格 + 5 行权限门控
+const customerMembersPanelRef = ref<{ openCreate: () => Promise<void> } | null>(null)
+const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
+  { id: 'follow-up', label: '跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
+  { id: 'opportunity', label: '商机', icon: Briefcase, featured: true, tone: 'success', visible: canCreateOpportunityForCustomer.value },
+  { id: 'contact', label: '联系人', icon: Contact, tone: 'info', visible: canCreateContact.value },
+  { id: 'relation', label: '关联客户', icon: Link2, tone: 'neutral', visible: canEditCurrentCustomer.value },
+  { id: 'invoice-title', label: '发票抬头', icon: ReceiptText, tone: 'warning', visible: canViewInvoices.value && canCreateInvoiceTitle.value },
+  { id: 'deployment', label: '部署信息', icon: Server, tone: 'success', visible: canCreateDeployment.value },
+  { id: 'member', label: '团队成员', icon: UserPlus, tone: 'neutral', visible: canAddCustomerMember.value },
+])
+
+const handleMobileAddSelect = async (id: string): Promise<void> => {
+  switch (id) {
+    case 'follow-up': handleCreateFollowUp(); break
+    case 'opportunity': handleCreateOpportunity(); break
+    case 'contact': handleCreateContact(); break
+    case 'relation': handleCreateRelation(); break
+    case 'invoice-title': handleCreateInvoiceTitle(); break
+    case 'deployment': handleCreateDeployment(); break
+    case 'member':
+      // 成员弹窗归属面板内部；面板仅在「客户信息」Tab 渲染
+      activePanel.value = 'customer-info'
+      await nextTick()
+      await customerMembersPanelRef.value?.openCreate()
+      break
+  }
+}
 
 // ==================== Data Loading ====================
 const setPanelError = (panel: CustomerDetailPanelKey, error: FeedbackError | null): void => {
@@ -1176,7 +1217,11 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
           v-if="!isSourceMode"
           title="客户详情"
           @back="emit('update:visible', false)"
-        />
+        >
+          <template v-if="customer" #right>
+            <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
+          </template>
+        </MobileDetailBar>
 
         <!-- 桌面端 Header（审批来源模式只保留客户信息，不显示导航） -->
         <DetailSheetHeader v-if="!isSourceMode" class="customer-detail-sheet__header">
@@ -1590,6 +1635,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 v-else
                 :customer-id="customerId ?? ''"
                 :members="customerMembers"
+                ref="customerMembersPanelRef"
                 :can-manage-members="canManageCustomerMembers"
                 :readonly="isSourceMode"
                 @refresh="refreshCustomerMembers"
@@ -1724,14 +1770,14 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               @click="handleCreateFollowUp"
             >
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              添加活动
+              记跟进
             </Button>
           </template>
 
           <template v-else-if="activePanel === 'followup' && canCreateActivity">
             <Button variant="default" type="button" @click="handleCreateFollowUp">
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              添加活动
+              {{ isMobile ? '记跟进' : '添加活动' }}
             </Button>
           </template>
 

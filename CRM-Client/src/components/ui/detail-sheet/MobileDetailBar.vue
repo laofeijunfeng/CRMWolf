@@ -117,6 +117,7 @@ const emit = defineEmits<{
   .detail-sheet-mobile-bar__right {
     display: inline-flex;
     align-items: center;
+    gap: 8px;
     justify-content: flex-end;
     min-width: 38px;
     flex-shrink: 0;
