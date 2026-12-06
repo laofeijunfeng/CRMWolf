@@ -954,7 +954,7 @@ watchEffect(() => {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>标记无效</DialogTitle>
-          <DialogDescription>请输入线索无效的原因说明</DialogDescription>
+          <DialogDescription class="sm:sr-only">请输入线索无效的原因说明</DialogDescription>
         </DialogHeader>
         <div class="space-y-4 py-4">
           <TextareaField

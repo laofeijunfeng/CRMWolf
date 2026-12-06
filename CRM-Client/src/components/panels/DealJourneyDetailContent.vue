@@ -6,7 +6,7 @@
  * 顶栏展示旅程阶段与采购类型；正文复用商机履约面板。页脚无编辑 / 赢单 / 输单；这些动作在商机 ListCard 行内 icon 上。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, X, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
@@ -1706,22 +1706,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </div>
     </ScrollArea>
 
-    <footer
-      v-if="!embedded"
-      class="deal-journey-detail-footer flex shrink-0 items-center justify-end gap-space-2 border-t border-border bg-card px-space-6 py-space-4"
-      data-testid="deal-journey-detail-footer"
-    >
-      <Button
-        type="button"
-        variant="outline"
-        data-testid="close-deal-journey-detail"
-        @click="emit('close')"
-      >
-        <X class="h-3.5 w-3.5" aria-hidden="true" />
-        关闭
-      </Button>
-    </footer>
-
     <!-- 赢单弹窗 -->
     <OpportunityWinDialog v-bind="elevated ? { elevated: true } : {}"
       :opportunity-id="opportunity?.id ?? null"
@@ -1862,8 +1846,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     overflow-x: hidden;
   }
 
-  .deal-journey-detail-header,
-  .deal-journey-detail-footer {
+  .deal-journey-detail-header {
     display: none;
   }
 

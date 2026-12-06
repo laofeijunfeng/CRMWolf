@@ -146,7 +146,7 @@ test('restored history settles at the latest conversation', async ({ page }, tes
   await page.screenshot({ path: testInfo.outputPath('crm90-latest-user.png'), fullPage: true })
   state.messages = []
   await page.reload()
-  await expect(page.getByText('发送一句话开始，例如', { exact: false })).toBeVisible()
+  await expect(page.getByText('把一次客户沟通交给我整理', { exact: true })).toBeVisible()
   await expect(page.getByRole('textbox', { name: '客户沟通内容' })).toBeEnabled()
 })
 

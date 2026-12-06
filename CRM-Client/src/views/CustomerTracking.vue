@@ -18,7 +18,6 @@ import {
   Plus,
   RefreshCw,
   User,
-  X,
   XCircle,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -1468,8 +1467,8 @@ watchEffect(() => {
         </ScrollArea>
 
         <DetailSheetFooter
+          v-if="selectedTask && (selectedPendingConfirmation || selectedTask.status === 'OPEN')"
           class="mobile-detail-sheet-footer flex flex-row flex-wrap items-center justify-between gap-space-2 border-t border-border px-space-6 py-space-4 sm:gap-x-space-2"
-          :class="{ 'mobile-detail-sheet-footer--empty': !(selectedTask && (selectedPendingConfirmation || selectedTask.status === 'OPEN')) }"
         >
           <div class="flex flex-wrap items-center gap-space-2">
             <template v-if="selectedTask && selectedPendingConfirmation">
@@ -1536,10 +1535,6 @@ watchEffect(() => {
                 完成
               </Button>
             </template>
-            <Button variant="outline" class="mobile-detail-sheet-footer__close" @click="selectedTaskId = null">
-              <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-              关闭
-            </Button>
           </div>
         </DetailSheetFooter>
       </DetailSheetContent>

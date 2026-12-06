@@ -619,7 +619,7 @@ describe('PaymentRecordDetailSheet', () => {
   })
 
   describe('Close behavior', () => {
-    it('renders close button', () => {
+    it('does not render a text close button in the footer', () => {
       const record = paymentRecordFixture()
       const wrapper = mount(PaymentRecordDetailSheet, {
         props: {
@@ -629,28 +629,8 @@ describe('PaymentRecordDetailSheet', () => {
         },
       })
 
-      const closeButtons = wrapper.findAll('button').filter((b) => b.text().includes('关闭'))
-      expect(closeButtons.length).toBeGreaterThan(0)
-    })
-
-    it('has correct button structure for close action', () => {
-      const record = paymentRecordFixture()
-      const wrapper = mount(PaymentRecordDetailSheet, {
-        props: {
-          visible: true,
-          recordId: record.id,
-          record,
-        },
-      })
-
-      // Find close button by text
-      const closeButtons = wrapper.findAll('button').filter((b) => b.text().includes('关闭'))
-      expect(closeButtons.length).toBeGreaterThan(0)
-
-      // Verify the button has the expected attributes
-      const closeButton = closeButtons[0]
-      expect(closeButton.attributes('type')).toBe('button')
+      const closeButtons = wrapper.findAll('button').filter((b) => b.text().replace(/\s+/g, '') === '关闭')
+      expect(closeButtons).toHaveLength(0)
     })
   })
-
 })

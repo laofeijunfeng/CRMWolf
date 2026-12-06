@@ -442,7 +442,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent class="z-[1000]">
       <DialogHeader>
         <DialogTitle>{{ isEditMode ? '编辑采购方式' : '新增采购方式' }}</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           {{ isEditMode ? '修改采购方式信息' : '创建新的采购方式' }}
         </DialogDescription>
       </DialogHeader>

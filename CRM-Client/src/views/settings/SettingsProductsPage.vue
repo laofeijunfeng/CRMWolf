@@ -479,7 +479,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent class="z-[1000]">
       <DialogHeader>
         <DialogTitle>{{ isEditMode ? '编辑产品' : '新建产品' }}</DialogTitle>
-        <DialogDescription>维护产品名称和描述。</DialogDescription>
+        <DialogDescription class="sm:sr-only">维护产品名称和描述。</DialogDescription>
       </DialogHeader>
       <Form
         v-if="dialogOpen"

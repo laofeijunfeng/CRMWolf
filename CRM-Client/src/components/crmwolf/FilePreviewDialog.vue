@@ -17,6 +17,7 @@ import {
   ZoomOut
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Dialog,
   DialogClose,
@@ -302,115 +303,163 @@ const contentClass = computed(() => cn(
           <DialogDescription class="file-preview__meta">{{ fileMeta || '文件' }}</DialogDescription>
         </div>
         <div class="file-preview__header-actions">
-          <Button
-            v-if="canDownload"
-            type="button"
-            variant="outline"
-            size="sm"
-            class="file-preview__button"
-            aria-label="下载文件"
-            @click="handleDownload"
-          >
-            <Download aria-hidden="true" />
-            <span class="file-preview__button-text">下载</span>
-          </Button>
-          <Button
-            v-if="canOpenInNewTab"
-            as="a"
-            :href="fileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            variant="outline"
-            size="sm"
-            class="file-preview__button"
-            aria-label="在新标签页打开"
-          >
-            <ExternalLink aria-hidden="true" />
-            <span class="file-preview__button-text">新标签打开</span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="file-preview__icon-button file-preview__maximize"
-            :aria-label="maximized ? '还原窗口' : '最大化'"
-            :aria-pressed="maximized"
-            @click="maximized = !maximized"
-          >
-            <Minimize2 v-if="maximized" aria-hidden="true" />
-            <Maximize2 v-else aria-hidden="true" />
-          </Button>
-          <DialogClose as-child>
-            <Button type="button" variant="ghost" size="icon" class="file-preview__icon-button" aria-label="关闭">
-              <X aria-hidden="true" />
-            </Button>
-          </DialogClose>
+          <Tooltip v-if="canDownload">
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="下载文件"
+                @click="handleDownload"
+              >
+                <Download aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>下载</TooltipContent>
+          </Tooltip>
+          <Tooltip v-if="canOpenInNewTab">
+            <TooltipTrigger as-child>
+              <Button
+                as="a"
+                :href="fileUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="outline"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="在新标签页打开"
+              >
+                <ExternalLink aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>在新标签页打开</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-preview__icon-button file-preview__maximize"
+                :aria-label="maximized ? '还原窗口' : '最大化'"
+                :aria-pressed="maximized"
+                @click="maximized = !maximized"
+              >
+                <Minimize2 v-if="maximized" aria-hidden="true" />
+                <Maximize2 v-else aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{{ maximized ? '还原窗口' : '最大化' }}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <DialogClose as-child>
+                <Button type="button" variant="ghost" size="icon" class="file-preview__icon-button" aria-label="关闭">
+                  <X aria-hidden="true" />
+                </Button>
+              </DialogClose>
+            </TooltipTrigger>
+            <TooltipContent>关闭</TooltipContent>
+          </Tooltip>
         </div>
       </header>
 
       <div class="file-preview__toolbar" role="toolbar" aria-label="阅读工具">
-        <Button
-          type="button"
-          :variant="fitMode === 'width' ? 'secondary' : 'ghost'"
-          size="sm"
-          class="file-preview__button"
-          aria-label="适应宽度"
-          :aria-pressed="fitMode === 'width'"
-          :disabled="!zoomEnabled"
-          @click="setFitMode('width')"
-        >
-          <MoveHorizontal aria-hidden="true" />
-          <span class="file-preview__button-text">适应宽度</span>
-        </Button>
-        <Button
-          type="button"
-          :variant="fitMode === 'page' ? 'secondary' : 'ghost'"
-          size="sm"
-          class="file-preview__button"
-          aria-label="适应页面"
-          :aria-pressed="fitMode === 'page'"
-          :disabled="!zoomEnabled"
-          @click="setFitMode('page')"
-        >
-          <Scan aria-hidden="true" />
-          <span class="file-preview__button-text">适应页面</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex" :tabindex="!zoomEnabled ? 0 : undefined">
+              <Button
+                type="button"
+                :variant="fitMode === 'width' ? 'secondary' : 'ghost'"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="适应宽度"
+                :aria-pressed="fitMode === 'width'"
+                :disabled="!zoomEnabled"
+                @click="setFitMode('width')"
+              >
+                <MoveHorizontal aria-hidden="true" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>适应宽度</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex" :tabindex="!zoomEnabled ? 0 : undefined">
+              <Button
+                type="button"
+                :variant="fitMode === 'page' ? 'secondary' : 'ghost'"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="适应页面"
+                :aria-pressed="fitMode === 'page'"
+                :disabled="!zoomEnabled"
+                @click="setFitMode('page')"
+              >
+                <Scan aria-hidden="true" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>适应页面</TooltipContent>
+        </Tooltip>
         <span class="file-preview__divider" aria-hidden="true" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="file-preview__icon-button"
-          aria-label="缩小"
-          :disabled="!canZoomOut"
-          @click="zoomOut"
-        >
-          <ZoomOut aria-hidden="true" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex" :tabindex="!canZoomOut ? 0 : undefined">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="缩小"
+                :disabled="!canZoomOut"
+                @click="zoomOut"
+              >
+                <ZoomOut aria-hidden="true" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>缩小</TooltipContent>
+        </Tooltip>
         <span class="file-preview__scale" data-testid="file-preview-scale">{{ scaleLabel }}</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="file-preview__icon-button"
-          aria-label="放大"
-          :disabled="!canZoomIn"
-          @click="zoomIn"
-        >
-          <ZoomIn aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          class="file-preview__button"
-          aria-label="恢复默认比例"
-          :disabled="!zoomEnabled"
-          @click="resetZoom"
-        >
-          <RotateCcw aria-hidden="true" />
-          <span class="file-preview__button-text">恢复默认</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex" :tabindex="!canZoomIn ? 0 : undefined">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="放大"
+                :disabled="!canZoomIn"
+                @click="zoomIn"
+              >
+                <ZoomIn aria-hidden="true" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>放大</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex" :tabindex="!zoomEnabled ? 0 : undefined">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-preview__icon-button"
+                aria-label="恢复默认比例"
+                :disabled="!zoomEnabled"
+                @click="resetZoom"
+              >
+                <RotateCcw aria-hidden="true" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>恢复默认比例</TooltipContent>
+        </Tooltip>
       </div>
 
       <div
@@ -684,7 +733,6 @@ const contentClass = computed(() => cn(
 }
 
 @media (max-width: 899px) {
-  .file-preview__button-text,
   .file-preview__scale {
     display: none;
   }
@@ -700,7 +748,6 @@ const contentClass = computed(() => cn(
     padding: $space-1 $space-2;
   }
 
-  .file-preview__button,
   .file-preview__icon-button {
     min-width: var(--touch-target);
     min-height: var(--touch-target);

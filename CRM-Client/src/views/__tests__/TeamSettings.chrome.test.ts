@@ -102,7 +102,7 @@ describe('TeamSettings chrome', () => {
     await vi.waitFor(() => expect(wrapper.find('.settings-form-grid').exists()).toBe(true))
     expect(wrapper.text()).toContain('邀请')
     expect(wrapper.find('.settings-form-actions').text()).toContain('保存团队信息')
-    expect(wrapper.text()).toContain('复制邀请链接')
+    expect(wrapper.find('button[aria-label="复制邀请链接"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('重置邀请码')
     expect(wrapper.find('.lg\\:grid-cols-2').exists()).toBe(false)
     wrapper.unmount()

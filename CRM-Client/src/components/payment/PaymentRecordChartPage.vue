@@ -8,6 +8,7 @@ import ChartBucketActionList, { type ChartBucketAction } from '@/components/crmw
 import ChartBucketDialog from '@/components/crmwolf/chart/ChartBucketDialog.vue'
 import ChartCardFrame from '@/components/crmwolf/chart/ChartCardFrame.vue'
 import ChartPageShell from '@/components/crmwolf/chart/ChartPageShell.vue'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import {
   ChartContainer,
   ChartCrosshair,
@@ -409,7 +410,7 @@ function retryBucket(): void {
     <template #summary>
         <header class="payment-record-chart__heading">
           <h2 data-testid="payment-record-chart-title">{{ population.toLocaleString('zh-CN') }} 笔 · {{ formatSummaryAmount(totalAmount) }}</h2>
-          <p>当前筛选范围内的回款。一页同时看，没有审批和确认状态。金额按回款金额汇总。</p>
+          <FieldHelpTip label="回款统计口径">金额按回款金额汇总，不区分审批和确认状态</FieldHelpTip>
         </header>
     </template>
     <template #inline-error>
@@ -422,7 +423,6 @@ function retryBucket(): void {
             :key="card.key"
             :card-key="card.key"
             :title="card.title"
-            :description="card.description"
             test-id-prefix="payment-chart-card"
             header-class="items-start pb-0"
             content-class="flex flex-col"
@@ -477,7 +477,6 @@ function retryBucket(): void {
             v-if="amountCard"
             card-key="amount_band"
             :title="amountCard.title"
-            :description="amountCard.description"
             wide
             test-id-prefix="payment-chart-card"
           >
@@ -503,7 +502,7 @@ function retryBucket(): void {
           v-if="monthCard"
           card-key="payment_month"
           :title="monthCard.title"
-          :description="monthCard.description"
+          help="最近 12 个月，每个月回了多少；更早的不在这张图上"
           test-id-prefix="payment-chart-card"
         >
           <template #content>
@@ -531,7 +530,7 @@ function retryBucket(): void {
           v-if="arrCard"
           card-key="arr_ratio"
           :title="arrCard.title"
-          :description="arrCard.description"
+          help="年化订阅占总回款比例；未定义表示该月没有可比较的有效 ARR 金额，不代表 0% 或系统报错"
           test-id-prefix="payment-chart-card"
         >
           <template #content>
@@ -552,7 +551,6 @@ function retryBucket(): void {
               <div v-if="arrHover" class="payment-record-chart__arr-tooltip" :style="arrHoverStyle" data-testid="payment-chart-arr-tooltip"><strong>{{ arrHover.label }}</strong><span><em>年化订阅</em><b>{{ arrHover.annualizedText || '未定义' }}</b></span><span><em>买断</em><b>{{ arrHover.buyoutText || '未定义' }}</b></span><span><em>占比</em><b>{{ arrHover.ratioText || '未定义' }}</b></span></div>
               <span v-for="point in arrData.filter((item) => item.ratio !== null)" :key="point.key" class="payment-record-chart__arr-label" :data-testid="`payment-chart-arr-label-${point.key}`" :style="{ left: arrLabelLeft(point.index, arrData.length), top: arrLabelTop(point.ratio ?? 0) }">{{ point.ratio }}%</span>
             </div>
-            <p class="payment-record-chart__arr-explanation">未定义：该月份没有可比较的有效 ARR 金额，不代表 0% 或系统报错。</p>
           </template>
         </ChartCardFrame>
       </template>
@@ -592,13 +590,6 @@ function retryBucket(): void {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-.payment-record-chart__arr-explanation {
-  margin-top: 12px;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-body);
-}
-
-
 .payment-record-chart__state {
   display: flex;
   align-items: center;
@@ -606,16 +597,17 @@ function retryBucket(): void {
   color: hsl(var(--muted-foreground));
 }
 
+.payment-record-chart__heading {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+}
+
 .payment-record-chart__heading h2 {
   margin: 0;
   color: hsl(var(--foreground));
   font-size: var(--font-size-body-strong);
   line-height: 1.25;
-}
-
-.payment-record-chart__heading p {
-  margin: $space-1 0 0;
-  color: hsl(var(--muted-foreground));
 }
 
 .payment-record-chart__grid {

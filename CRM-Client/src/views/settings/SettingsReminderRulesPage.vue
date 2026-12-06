@@ -7,6 +7,7 @@ import type { ReminderCondition, ReminderObjectCatalog, ReminderRecipient, Remin
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import InputField from '@/components/crmwolf/InputField.vue'
 import MultiSelect from '@/components/crmwolf/MultiSelect.vue'
 import MultiSelectField from '@/components/crmwolf/MultiSelectField.vue'
@@ -701,7 +702,12 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
               <MultiSelect v-if="condition.operator === 'in'" :model-value="conditionValues(condition)" :options="conditionOptions(condition)" placeholder="选择状态" @update:model-value="condition.value = $event" />
               <Input v-else-if="condition.operator === 'not_empty'" value="是" disabled aria-label="不为空" />
               <div v-else class="flex items-center gap-2"><Input :model-value="String(condition.value ?? '')" type="number" min="0" max="36500" step="1" aria-label="天数" @update:model-value="updateConditionDays(condition, $event)" /><span class="text-sm">天</span></div>
-              <Button type="button" size="icon" variant="ghost" aria-label="删除条件" @click="removeCondition(index)"><Trash2 class="h-4 w-4" /></Button>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <Button type="button" size="icon" variant="ghost" aria-label="删除条件" @click="removeCondition(index)"><Trash2 class="h-4 w-4" aria-hidden="true" /></Button>
+                </TooltipTrigger>
+                <TooltipContent>删除该条件</TooltipContent>
+              </Tooltip>
             </div>
             <Button type="button" variant="outline" size="sm" :disabled="draft.conditions?.length === fields.length" @click="addCondition"><Plus class="mr-1 h-4 w-4" />并且</Button>
           </div>
@@ -719,7 +725,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           </div>
         </section>
       </div>
-      <DetailSheetFooter class="mobile-detail-sheet-footer shrink-0 flex-row items-center justify-end gap-space-2 border-t border-border px-space-4 py-space-4 sm:px-space-6">
+      <DetailSheetFooter :class="{ 'sm:hidden': selectedRule && (selectedRule.version !== 2 || !canEdit) }" class="mobile-detail-sheet-footer shrink-0 flex-row items-center justify-end gap-space-2 border-t border-border px-space-4 py-space-4 sm:px-space-6">
         <Button v-if="!selectedRule || (selectedRule.version === 2 && canEdit)" type="button" :disabled="saving || !canSaveDraft" @click="saveRule">
           <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           {{ selectedRule ? '保存修改' : '保存并启用' }}

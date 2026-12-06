@@ -525,7 +525,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent class="z-[1000]">
       <DialogHeader>
         <DialogTitle>邀请成员</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           通过邮箱搜索用户并邀请加入团队
         </DialogDescription>
       </DialogHeader>
@@ -587,7 +587,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent class="z-[1000]">
       <DialogHeader>
         <DialogTitle>分配角色</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           为成员分配团队角色
         </DialogDescription>
       </DialogHeader>
@@ -639,7 +639,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent size="sm" class="z-[1000]">
       <DialogHeader>
         <DialogTitle>修改用户名 - {{ updateNameTargetUser?.name }}</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           修改该成员在系统中的显示名称
         </DialogDescription>
       </DialogHeader>
@@ -670,7 +670,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent size="sm" class="z-[1000]">
       <DialogHeader>
         <DialogTitle>重置密码 - {{ resetPasswordTargetUser?.name }}</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           为成员设置新密码
         </DialogDescription>
       </DialogHeader>

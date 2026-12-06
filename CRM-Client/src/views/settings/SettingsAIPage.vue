@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { AlertCircle, Check } from 'lucide-vue-next'
-import { InputField, SelectField } from '@/components/crmwolf'
+import { FieldHelpTip, InputField, SelectField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card'
@@ -24,10 +24,13 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { useHeaderStore } from '@/stores/header'
 
 import { usePageTitle } from '@/composables/usePageTitle'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
+const STRUCTURED_OUTPUT_HELP = '能力验证优先检查严格协议，仅在服务明确不支持时检查 JSON 对象协议。'
 
 
 const userStore = useUserStore()
@@ -328,7 +331,7 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>服务配置</CardTitle>
-            <CardDescription>配置 AI 供应商的接口地址和密钥</CardDescription>
+            <CardDescription class="sm:hidden">配置 AI 供应商的接口地址和密钥</CardDescription>
           </CardHeader>
           <CardContent>
             <div class="settings-form-grid">
@@ -348,7 +351,7 @@ watch(hasAccess, (ok) => {
                   required
                   :model-value="value as string"
                   placeholder="如 deepseek-chat"
-                  helper-text="模型名称，如 deepseek-chat、gpt-4o、glm-4 等"
+                  :helper-text="isMobile ? '模型名称，如 deepseek-chat、gpt-4o、glm-4 等' : ''"
                   :error="errorMessage ?? ''"
                   @update:model-value="handleChange"
                   @blur="handleBlur"
@@ -363,7 +366,7 @@ watch(hasAccess, (ok) => {
                   required
                   :model-value="value as string"
                   placeholder="如 https://api.deepseek.com/v1"
-                  helper-text="兼容 OpenAI 格式的 API 基础地址"
+                  :helper-text="isMobile ? '兼容 OpenAI 格式的 API 基础地址' : ''"
                   :error="errorMessage ?? ''"
                   @update:model-value="handleChange"
                   @blur="handleBlur"
@@ -394,10 +397,14 @@ watch(hasAccess, (ok) => {
                   :model-value="value as string"
                   :options="structuredOutputModeOptions"
                   trigger-class="min-h-11"
-                  helper-text="能力验证优先检查严格协议，仅在服务明确不支持时检查 JSON 对象协议。"
+                  :helper-text="isMobile ? STRUCTURED_OUTPUT_HELP : ''"
                   :error="errorMessage ?? ''"
                   @update:model-value="handleChange"
-                />
+                >
+                  <template v-if="!isMobile" #label-action>
+                    <FieldHelpTip label="结构化输出协议说明">{{ STRUCTURED_OUTPUT_HELP }}</FieldHelpTip>
+                  </template>
+                </SelectField>
               </Field>
             </div>
           </CardContent>
@@ -405,8 +412,11 @@ watch(hasAccess, (ok) => {
 
         <Card>
           <CardHeader>
-            <CardTitle>销售助手能力验证</CardTitle>
-            <CardDescription>使用固定无害样例验证根决策、完整会议流式输出与质量评估；不会写入 CRM。</CardDescription>
+            <div class="flex items-center gap-1">
+              <CardTitle>销售助手能力验证</CardTitle>
+              <FieldHelpTip v-if="!isMobile" label="销售助手能力验证说明">使用固定无害样例验证，不会写入 CRM</FieldHelpTip>
+            </div>
+            <CardDescription class="sm:hidden">使用固定无害样例验证根决策、完整会议流式输出与质量评估；不会写入 CRM。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="text-sm" aria-live="polite">
@@ -436,8 +446,11 @@ watch(hasAccess, (ok) => {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>连接测试</CardTitle>
-            <CardDescription>普通连接成功只代表服务可连接，不代表销售助手已就绪。</CardDescription>
+            <div class="flex items-center gap-1">
+              <CardTitle>连接测试</CardTitle>
+              <FieldHelpTip v-if="!isMobile" label="连接测试说明">仅测连通性，不代表销售助手已就绪</FieldHelpTip>
+            </div>
+            <CardDescription class="sm:hidden">普通连接成功只代表服务可连接，不代表销售助手已就绪。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <InputField

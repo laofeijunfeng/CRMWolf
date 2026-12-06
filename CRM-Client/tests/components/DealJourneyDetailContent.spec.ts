@@ -381,7 +381,6 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(header.text()).not.toContain('跟进中')
     expect(header.text()).not.toContain('赢单')
     expect(header.text()).not.toContain('输单')
-    expect(wrapper.find('[data-testid="deal-journey-detail-footer"]').exists()).toBe(false)
     expect(namedFooterButtons(wrapper)).toHaveLength(0)
     expect(root.text()).toContain('审批进度')
     expect(root.text()).toContain('商机进度')

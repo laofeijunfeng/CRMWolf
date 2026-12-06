@@ -27,8 +27,7 @@ import {
   RefreshCw,
   User,
   Users,
-  Wallet,
-  X
+  Wallet
 } from 'lucide-vue-next'
 import {
   DetailSheetAddMenu,
@@ -71,6 +70,7 @@ import {
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Empty,
   EmptyHeader,
@@ -269,6 +269,14 @@ const revokeDisabledMessage = computed<string>(() => {
   }
   return contractInfo.value?.revoke_disabled_reason ?? ''
 })
+
+const changeDisabledMessage = computed<string>(() => {
+  if (pendingContractChange.value !== null) return '已有一条变更在审批中，审批结束前不能再次发起'
+  if (pendingContractRevoke.value !== null) return '合同撤销审批中，暂不可发起变更'
+  return contractInfo.value?.change_disabled_reason ?? ''
+})
+
+const hasContractFooterActions = computed<boolean>(() => showContractChangeEntry.value || showContractRevokeEntry.value || canEditContract.value)
 
 const changeRequestId = ref<number>(0)
 
@@ -1102,9 +1110,14 @@ onBeforeUnmount((): void => {
                 </div>
                 <div class="flex items-start gap-space-2">
                   <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                  <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
-                    <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />附件
-                  </Button>
+                  <Tooltip v-if="item.attachment_name !== null">
+                    <TooltipTrigger as-child>
+                      <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
+                        <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
+                  </Tooltip>
                 </div>
               </article>
             </DetailSheetSectionCard>
@@ -1148,9 +1161,14 @@ onBeforeUnmount((): void => {
                 </div>
                 <div class="flex items-start gap-space-2">
                   <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                  <Button v-if="item.attachment_name !== null" type="button" variant="ghost" size="sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
-                    <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />附件
-                  </Button>
+                  <Tooltip v-if="item.attachment_name !== null">
+                    <TooltipTrigger as-child>
+                      <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
+                        <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
+                  </Tooltip>
                 </div>
               </article>
             </DetailSheetSectionCard>
@@ -1210,39 +1228,48 @@ onBeforeUnmount((): void => {
 
       <!-- Footer -->
       <DetailSheetFooter
-        v-if="!readonly"
+        v-if="!readonly && hasContractFooterActions"
         class="p-space-4 border-t border-border footer-actions mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !canEditContract }"
       >
         <div v-if="showContractChangeEntry || showContractRevokeEntry" class="mr-auto flex flex-col items-start gap-1.5">
           <div class="flex flex-wrap items-center gap-space-2">
-            <Button
-              v-if="showContractChangeEntry"
-              type="button"
-              :disabled="!canRequestContractChange"
-              @click="openContractChangeDialog"
-            >
-              <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
-              申请变更合同
-            </Button>
-            <Button
-              v-if="showContractRevokeEntry"
-              type="button"
-              variant="outline"
-              class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive max-sm:hidden"
-              data-testid="request-contract-revoke-btn"
-              :disabled="!canRequestContractRevoke"
-              @click="openContractRevokeDialog"
-            >
-              <Ban class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
-              申请撤销合同
-            </Button>
+            <Tooltip v-if="showContractChangeEntry" :disabled="canRequestContractChange || !changeDisabledMessage">
+              <TooltipTrigger as-child>
+                <span class="inline-flex" :tabindex="canRequestContractChange ? undefined : 0">
+                  <Button
+                    type="button"
+                    :disabled="!canRequestContractChange"
+                    @click="openContractChangeDialog"
+                  >
+                    <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                    申请变更
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{{ changeDisabledMessage }}</TooltipContent>
+            </Tooltip>
+            <Tooltip v-if="showContractRevokeEntry" :disabled="canRequestContractRevoke || !revokeDisabledMessage">
+              <TooltipTrigger as-child>
+                <span class="inline-flex max-sm:hidden" :tabindex="canRequestContractRevoke ? undefined : 0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    data-testid="request-contract-revoke-btn"
+                    :disabled="!canRequestContractRevoke"
+                    @click="openContractRevokeDialog"
+                  >
+                    <Ban class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                    申请撤销
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{{ revokeDisabledMessage }}</TooltipContent>
+            </Tooltip>
           </div>
-          <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-caption text-muted-foreground">
-            {{ pendingContractChange !== null ? '已有一条变更在审批中，审批结束前不能再次发起' : pendingContractRevoke !== null ? '合同撤销审批中，暂不可发起变更' : contractInfo?.change_disabled_reason }}
-          </p>
-          <p v-if="showContractRevokeEntry && !canRequestContractRevoke && revokeDisabledMessage" class="text-caption text-muted-foreground max-sm:hidden" data-testid="contract-revoke-disabled-reason">
-            {{ revokeDisabledMessage }}
+          <p v-if="showContractChangeEntry && !canRequestContractChange" class="text-caption text-muted-foreground sm:hidden">
+            {{ changeDisabledMessage }}
           </p>
         </div>
         <Button
@@ -1251,11 +1278,7 @@ onBeforeUnmount((): void => {
           @click="handleEditContract"
         >
           <Pencil class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
-          编辑合同
-        </Button>
-        <Button v-if="!embedded" variant="outline" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
-          关闭
+          编辑
         </Button>
       </DetailSheetFooter>
   </div>

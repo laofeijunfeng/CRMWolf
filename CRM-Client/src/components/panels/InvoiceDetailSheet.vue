@@ -25,7 +25,6 @@ import {
   User,
   UserCheck,
   Wallet,
-  X,
 } from 'lucide-vue-next'
 import {
   DetailSheetDescription,
@@ -1921,7 +1920,7 @@ onBeforeUnmount((): void => {
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!isSourceMode && (!embedded || canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
+        v-if="!isSourceMode && (canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canMarkIssued && !canCreateReissue }"
       >
@@ -1967,10 +1966,6 @@ onBeforeUnmount((): void => {
         >
           <RotateCcw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           申请重开
-        </Button>
-        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-          关闭
         </Button>
       </DetailSheetFooter>
       <ApprovalSourceFooter v-if="isSourceMode" @back="emit('back')" />

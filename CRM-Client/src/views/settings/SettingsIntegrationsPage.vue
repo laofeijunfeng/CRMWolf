@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
-import { InputField } from '@/components/crmwolf'
+import { FieldHelpTip, InputField } from '@/components/crmwolf'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { oauthApi } from '@/api/oauth'
 import type { OAuthProviderConfigResponse, OAuthProviderConfigUpdate } from '@/api/oauth'
@@ -26,10 +27,12 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { useHeaderStore } from '@/stores/header'
 
 import { usePageTitle } from '@/composables/usePageTitle'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
 
 
 const teamStore = useTeamStore()
@@ -185,8 +188,11 @@ watch(hasAccess, (ok) => {
       <form v-else class="flex flex-col gap-4" @submit.prevent="onSubmit">
         <Card>
           <CardHeader>
-            <CardTitle>飞书应用</CardTitle>
-            <CardDescription>当前配置只对本团队生效，用于飞书登录。</CardDescription>
+            <div class="flex items-center gap-1">
+              <CardTitle>飞书应用</CardTitle>
+              <FieldHelpTip v-if="!isMobile" label="飞书应用说明">当前配置只对本团队生效，用于飞书登录。</FieldHelpTip>
+            </div>
+            <CardDescription class="sm:hidden">当前配置只对本团队生效，用于飞书登录。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <Field v-slot="{ value }" name="enabled">
@@ -230,7 +236,7 @@ watch(hasAccess, (ok) => {
                   :disabled="loading || saving"
                   type="password"
                   autocomplete="new-password"
-                  helper-text="已配置时留空保存表示保持原密钥。"
+                  :helper-text="isMobile ? '已配置时留空保存表示保持原密钥。' : ''"
                   :error="errorMessage ?? ''"
                   @update:model-value="handleChange"
                   @blur="handleBlur"
@@ -251,9 +257,14 @@ watch(hasAccess, (ok) => {
                       @update:model-value="handleChange"
                       @blur="handleBlur"
                     />
-                    <Button type="button" variant="outline" size="icon" aria-label="复制重定向 URL" @click="copyCallbackUrl">
-                      <Copy class="h-4 w-4" />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <Button type="button" variant="outline" size="icon" aria-label="复制重定向 URL" @click="copyCallbackUrl">
+                          <Copy class="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>复制重定向 URL</TooltipContent>
+                    </Tooltip>
                   </div>
                   <p v-if="errorMessage" id="feishu-redirect-uri-error" class="text-caption text-destructive" role="alert">
                     {{ errorMessage }}

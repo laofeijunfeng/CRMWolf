@@ -366,8 +366,8 @@ test('s1 layout & idle state', async ({ page }) => {
   await expect(page.getByRole('button', { name: '新任务', exact: true })).toHaveCount(0)
   await expect(page.getByText('最近任务', { exact: true })).toHaveCount(0)
   await expect(page.getByText('销售助手').first()).toBeVisible()
-  // Enter hint present in composer footer.
-  await expect(page.getByText(/Enter 发送/).first()).toBeVisible()
+  // Desktop send is icon-only; the Enter hint lives in its tooltip.
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible()
 })
 
 /**

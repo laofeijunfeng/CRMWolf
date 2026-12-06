@@ -18,8 +18,7 @@ import {
   User,
   UserCheck,
   Wallet,
-  WalletCards,
-  X
+  WalletCards
 } from 'lucide-vue-next'
 import {
   DetailSheetDescription,
@@ -269,11 +268,6 @@ const resetState = (): void => {
   paymentPlan.value = null
 }
 
-
-const closeSheet = (): void => {
-  emit('update:visible', false)
-  emit('close')
-}
 
 const handleRetry = (): void => {
   if (props.planId !== null) {
@@ -814,7 +808,7 @@ watch(
                 <Card v-else class="info-card">
                   <CardHeader class="section-heading">
                     <CardTitle class="section-title">基本信息</CardTitle>
-                    <CardDescription>客户、合同、计划日期与发票汇总。</CardDescription>
+                    <CardDescription class="sm:hidden">客户、合同、计划日期与发票汇总。</CardDescription>
                   </CardHeader>
                   <CardContent class="section-content">
                     <DetailSheetFieldGrid>
@@ -892,7 +886,7 @@ watch(
                   <CardHeader class="section-heading approval-heading">
                     <div>
                       <CardTitle class="section-title">审批进度</CardTitle>
-                      <CardDescription>最新回款记录的审批状态。</CardDescription>
+                      <CardDescription class="sm:hidden">最新回款记录的审批状态。</CardDescription>
                     </div>
                     <ApprovalStatusBadge :status="latestApproval.status" />
                   </CardHeader>
@@ -937,6 +931,7 @@ watch(
       </ScrollArea>
 
       <DetailSheetFooter
+        v-if="canResubmitApproval || canSubmitApproval || hasPendingApproval || hasApprovedApproval || canRegisterPayment"
         class="payment-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !canRegisterPayment }"
       >
@@ -990,10 +985,6 @@ watch(
         >
           <ReceiptText data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           登记回款
-        </Button>
-        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
-          关闭
         </Button>
       </DetailSheetFooter>
   </div>

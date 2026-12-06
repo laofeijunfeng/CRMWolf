@@ -27,8 +27,7 @@ import {
   User,
   UserPlus,
   Users,
-  Wallet,
-  X
+  Wallet
 } from 'lucide-vue-next'
 import {
   DetailSheetDescription,
@@ -381,11 +380,6 @@ const paymentPlanMobileItems = computed<MobileAttributeItem[]>(() => {
   ]
 })
 
-function closeSheet(): void {
-  emit('update:visible', false)
-  emit('close')
-}
-
 function openProofPreview(): void {
   if (proofFile.value !== null) proofPreviewOpen.value = true
 }
@@ -680,7 +674,7 @@ watch(
             <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">基本信息</CardTitle>
-                <CardDescription>回款阶段、日期、凭证与登记人信息。</CardDescription>
+                <CardDescription class="sm:hidden">回款阶段、日期、凭证与登记人信息。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
                 <DetailSheetFieldGrid>
@@ -776,7 +770,7 @@ watch(
               <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">构成</CardTitle>
-                <CardDescription>续购和增购的人数与金额。</CardDescription>
+                <CardDescription class="sm:hidden">续购和增购的人数与金额。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
                 <DetailSheetFieldGrid>
@@ -823,7 +817,7 @@ watch(
               <Card v-else class="info-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">所属回款计划</CardTitle>
-                <CardDescription>计划金额与当前累计回款状态。</CardDescription>
+                <CardDescription class="sm:hidden">计划金额与当前累计回款状态。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
                 <DetailSheetFieldGrid>
@@ -871,7 +865,7 @@ watch(
             <Card v-if="approvalStatus === 'REJECTED' && rejectionReason" class="rejection-card" role="alert">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">审批被驳回</CardTitle>
-                <CardDescription>请根据驳回理由修改后重新提交。</CardDescription>
+                <CardDescription class="sm:hidden">请根据驳回理由修改后重新提交。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
                 <p class="rejection-reason">{{ rejectionReason }}</p>
@@ -882,7 +876,7 @@ watch(
             <Card v-if="!readonly && recordEntityId !== null" class="approval-card">
               <CardHeader class="section-heading">
                 <CardTitle class="section-title">审批流程</CardTitle>
-                <CardDescription>回款记录的审批历史与当前处理状态。</CardDescription>
+                <CardDescription class="sm:hidden">回款记录的审批历史与当前处理状态。</CardDescription>
               </CardHeader>
               <CardContent class="section-content">
                 <ApprovalProcessGeneric
@@ -914,22 +908,16 @@ watch(
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!readonly"
+        v-if="!readonly && canEditRecord"
         class="record-sheet-footer mobile-detail-sheet-footer"
-        :class="{ 'mobile-detail-sheet-footer--empty': !canEditRecord }"
       >
         <Button
-          v-if="canEditRecord"
           variant="outline"
           type="button"
           @click="handleEditRecord"
         >
           <Pencil data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           编辑回款记录
-        </Button>
-        <Button v-if="!embedded" variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
-          关闭
         </Button>
       </DetailSheetFooter>
 
