@@ -22,7 +22,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useHeaderStore } from '@/stores/header'
 import { handleApiError } from '@/utils/errorHandler'
 import { rememberOAuthReturnPath } from '@/utils/authRecovery'
-import { Link2, Loader2, LogOut, Unlink } from 'lucide-vue-next'
+import { Eye, EyeOff, Link2, Loader2, LogOut, Unlink } from 'lucide-vue-next'
 import { confirmLogout } from '@/utils/confirmDialog'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
@@ -221,7 +221,7 @@ onMounted(() => {
               <AvatarImage v-if="avatarUrl.length > 0 && !avatarFailed" :src="avatarUrl" :alt="`${displayValue(userInfo.name)}的头像`" @error="avatarFailed = true" />
               <AvatarFallback>{{ initials() }}</AvatarFallback>
             </Avatar>
-            <div>
+            <div class="sm:hidden">
               <div class="font-medium">{{ displayValue(userInfo.name) }}</div>
               <p class="text-sm text-muted-foreground">{{ displayValue(userInfo.email) }}</p>
             </div>
@@ -256,7 +256,7 @@ onMounted(() => {
           <div class="settings-setting-row">
             <div>
               <div class="font-medium">登录密码</div>
-              <p class="text-sm text-muted-foreground">定期更新密码有助于保护账户安全。</p>
+              <p class="text-sm text-muted-foreground sm:hidden">定期更新密码有助于保护账户安全。</p>
             </div>
             <Button data-testid="change-password-trigger" variant="outline" @click="passwordDialogOpen = true">修改密码</Button>
           </div>
@@ -320,7 +320,7 @@ onMounted(() => {
               <Label for="account-old-password">当前密码</Label>
               <div class="account-settings__password-input">
                 <Input id="account-old-password" :model-value="value" name="oldPassword" :type="passwordVisible.oldPassword ? 'text' : 'password'" autocomplete="current-password" :aria-invalid="Boolean(errorMessage)" :aria-describedby="errorMessage ? 'account-old-password-error' : undefined" @update:model-value="handleChange" @blur="handleBlur" />
-                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.oldPassword ? '隐藏当前密码' : '显示当前密码'" @click="passwordVisible.oldPassword = !passwordVisible.oldPassword">{{ passwordVisible.oldPassword ? '隐藏' : '显示' }}</Button></TooltipTrigger><TooltipContent>{{ passwordVisible.oldPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.oldPassword ? '隐藏当前密码' : '显示当前密码'" @click="passwordVisible.oldPassword = !passwordVisible.oldPassword"><template v-if="isMobile">{{ passwordVisible.oldPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.oldPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.oldPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
               <p v-if="errorMessage" id="account-old-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
             </div>
@@ -331,7 +331,7 @@ onMounted(() => {
               <Label for="account-new-password">新密码</Label>
               <div class="account-settings__password-input">
                 <Input id="account-new-password" :model-value="value" name="newPassword" :type="passwordVisible.newPassword ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errorMessage)" :aria-describedby="errorMessage ? 'account-new-password-description account-new-password-error' : 'account-new-password-description'" @update:model-value="handleChange" @blur="handleBlur" />
-                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.newPassword ? '隐藏新密码' : '显示新密码'" @click="passwordVisible.newPassword = !passwordVisible.newPassword">{{ passwordVisible.newPassword ? '隐藏' : '显示' }}</Button></TooltipTrigger><TooltipContent>{{ passwordVisible.newPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.newPassword ? '隐藏新密码' : '显示新密码'" @click="passwordVisible.newPassword = !passwordVisible.newPassword"><template v-if="isMobile">{{ passwordVisible.newPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.newPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.newPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
               <p id="account-new-password-description" class="text-caption text-muted-foreground">密码长度为 6–50 个字符。</p>
               <p v-if="errorMessage" id="account-new-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
@@ -343,7 +343,7 @@ onMounted(() => {
               <Label for="account-confirm-password">确认新密码</Label>
               <div class="account-settings__password-input">
                 <Input id="account-confirm-password" :model-value="value" name="confirmPassword" :type="passwordVisible.confirmPassword ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errorMessage)" :aria-describedby="errorMessage ? 'account-confirm-password-error' : undefined" @update:model-value="handleChange" @blur="handleBlur" />
-                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.confirmPassword ? '隐藏确认密码' : '显示确认密码'" @click="passwordVisible.confirmPassword = !passwordVisible.confirmPassword">{{ passwordVisible.confirmPassword ? '隐藏' : '显示' }}</Button></TooltipTrigger><TooltipContent>{{ passwordVisible.confirmPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.confirmPassword ? '隐藏确认密码' : '显示确认密码'" @click="passwordVisible.confirmPassword = !passwordVisible.confirmPassword"><template v-if="isMobile">{{ passwordVisible.confirmPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.confirmPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.confirmPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
               <p v-if="errorMessage" id="account-confirm-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
             </div>

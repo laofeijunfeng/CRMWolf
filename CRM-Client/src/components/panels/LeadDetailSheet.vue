@@ -32,7 +32,6 @@ import {
   RefreshCw,
   Tag,
   User,
-  X,
 } from 'lucide-vue-next'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
@@ -511,10 +510,6 @@ watch(
         <Button variant="outline" :disabled="leadData === null || loading" @click="showEditDialog = true">
           <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
           编辑
-        </Button>
-        <Button variant="outline" type="button" class="mobile-detail-sheet-footer__close" @click="closeSheet">
-          <X class="h-3.5 w-3.5" aria-hidden="true" />
-          关闭
         </Button>
       </DetailSheetFooter>
   </DetailSheetSurface>

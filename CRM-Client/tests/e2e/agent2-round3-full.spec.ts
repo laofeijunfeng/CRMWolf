@@ -305,16 +305,16 @@ test('s1 idle', async ({ page }) => {
     guide: await page.locator('textarea').first().isEnabled().catch(() => false),
     empty: (await page.getByText('最近任务', { exact: true }).count()) === 0,
     fresh: (await page.getByRole('button', { name: '新任务', exact: true }).count()) === 0,
-    enter: await page.getByText('Enter 发送').first().isVisible().catch(() => false),
+    send: await page.getByRole('button', { name: '发送', exact: true }).isVisible().catch(() => false),
     title: await page.getByText('销售助手').first().isVisible().catch(() => false),
     recentCustomerKind: await page.getByText(/· (跟进|线上会议|线下会议)/).first().isVisible().catch(() => false)
   }
   record({
     id: 's1',
     scene: '主布局与空闲态',
-    expected: '单列连续对话、原记录保留、自由输入和 Enter 提示；无任务栏、最近任务或新任务按钮。',
-    actual: `引导=${checks.guide} 无最近任务=${checks.empty} 无新任务=${checks.fresh} Enter=${checks.enter} 标题=${checks.title} 最近「客户·类型」=${checks.recentCustomerKind}`,
-    verdict: checks.guide && checks.empty && checks.fresh && checks.enter && checks.title ? 'pass' : 'gap',
+    expected: '单列连续对话、原记录保留、自由输入和发送按钮（悬停提示 Enter 发送）；无任务栏、最近任务或新任务按钮。',
+    actual: `引导=${checks.guide} 无最近任务=${checks.empty} 无新任务=${checks.fresh} 发送=${checks.send} 标题=${checks.title} 最近「客户·类型」=${checks.recentCustomerKind}`,
+    verdict: checks.guide && checks.empty && checks.fresh && checks.send && checks.title ? 'pass' : 'gap',
     expectedShot: 'screenshots/expected-s1.png',
     actualShot: actual
   })

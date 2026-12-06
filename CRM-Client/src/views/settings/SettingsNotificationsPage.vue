@@ -25,10 +25,12 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { useHeaderStore } from '@/stores/header'
 
 import { usePageTitle } from '@/composables/usePageTitle'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
 
 
 const teamStore = useTeamStore()
@@ -256,20 +258,20 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>飞书群通知</CardTitle>
-            <CardDescription>配置审批流程提交时的飞书群通知</CardDescription>
+            <CardDescription class="sm:hidden">配置审批流程提交时的飞书群通知</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <Field v-slot="{ value }" name="feishu_webhook_enabled">
               <div class="flex items-center justify-between gap-4">
                 <div class="space-y-0.5">
                   <Label for="feishu-webhook-enabled">启用通知</Label>
-                  <p id="feishu-webhook-enabled-description" class="text-caption text-muted-foreground">
+                  <p v-if="isMobile" id="feishu-webhook-enabled-description" class="text-caption text-muted-foreground">
                     开启后，审批流程提交时会自动发送通知到飞书群
                   </p>
                 </div>
                 <Switch
                   id="feishu-webhook-enabled"
-                  aria-describedby="feishu-webhook-enabled-description"
+                  :aria-describedby="isMobile ? 'feishu-webhook-enabled-description' : undefined"
                   :model-value="(value as boolean) ?? false"
                   @update:model-value="(checked: boolean) => setFieldValue('feishu_webhook_enabled', checked)"
                 />
@@ -284,7 +286,7 @@ watch(hasAccess, (ok) => {
                   :model-value="(value as string) ?? ''"
                   :disabled="!values.feishu_webhook_enabled"
                   placeholder="如：审批通知群"
-                  helper-text="用于标识通知目标群（可选）"
+                  :helper-text="isMobile ? '用于标识通知目标群（可选）' : ''"
                   :error="errorMessage ?? ''"
                   @update:model-value="handleChange"
                   @blur="handleBlur"

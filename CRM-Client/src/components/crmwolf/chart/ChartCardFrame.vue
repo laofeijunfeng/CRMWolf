@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import type { VNode } from 'vue'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 
 withDefaults(defineProps<{
   cardKey: string
   title?: string
-  description?: string
+  /** 口径说明：收进标题旁的问号，悬停/聚焦时显示 */
+  help?: string
   wide?: boolean
   testIdPrefix?: string
   headerClass?: string
   contentClass?: string
 }>(), {
   title: '',
-  description: '',
+  help: '',
   wide: false,
   testIdPrefix: 'chart-card',
   headerClass: '',
@@ -34,10 +36,12 @@ defineSlots<{
     :class="wide ? 'chart-card-frame--wide' : ''"
     :data-testid="`${testIdPrefix}-${cardKey}`"
   >
-    <CardHeader v-if="$slots['header'] || title || description" :class="headerClass ?? ''">
+    <CardHeader v-if="$slots['header'] || title || help" :class="headerClass ?? ''">
       <slot name="header">
-        <CardTitle v-if="title">{{ title }}</CardTitle>
-        <CardDescription v-if="description">{{ description }}</CardDescription>
+        <div class="flex items-center gap-space-1">
+          <CardTitle v-if="title">{{ title }}</CardTitle>
+          <FieldHelpTip v-if="help" :label="`${title}口径`">{{ help }}</FieldHelpTip>
+        </div>
       </slot>
     </CardHeader>
     <CardContent v-if="$slots['content']" :class="contentClass ?? ''">

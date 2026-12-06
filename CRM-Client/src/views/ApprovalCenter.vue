@@ -278,7 +278,6 @@
             </DetailSheetTitle>
             <div class="flex flex-wrap items-center gap-space-2 text-body text-muted-foreground">
               <ApprovalStatusBadge v-if="selectedApproval" :status="selectedApproval.status" />
-              <Badge v-if="selectedApproval" variant="secondary">{{ businessTypeLabel(selectedApproval.business_type) }}</Badge>
               <span class="inline-flex items-center font-mono text-caption tabular-nums text-foreground">
                 <CopyableText
                   v-if="selectedApproval?.application_number"
@@ -415,18 +414,6 @@
                 :title="activeTab === 'cc' ? '单据信息' : approvalSubjectTitle"
                 class="mobile-detail-card"
               >
-                <template v-if="invoiceBillingType" #action>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    :disabled="invoiceBillingFields.length === 0"
-                    @click="copyAllInvoiceBilling"
-                  >
-                    <Copy class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                    复制全部开票信息
-                  </Button>
-                </template>
                 <DetailSheetFieldGrid>
                   <DetailSheetField
                     v-for="field in approvalSubjectFields"
@@ -468,7 +455,23 @@
                 <section v-if="invoiceBillingType" class="mt-space-1 min-w-0 border-t border-dashed border-border pt-space-4" aria-label="开票信息">
                   <div class="mb-space-4 flex flex-wrap items-center gap-x-space-3 gap-y-space-1">
                     <h4 class="text-body font-semibold text-foreground">{{ invoiceBillingType === 'INVOICE_REISSUE' ? '新开票信息' : '开票信息' }}</h4>
-                    <span class="text-caption text-muted-foreground">点击内容即可复制</span>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <span class="inline-flex" :tabindex="invoiceBillingFields.length === 0 ? 0 : undefined">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="复制全部开票信息"
+                            :disabled="invoiceBillingFields.length === 0"
+                            @click="copyAllInvoiceBilling"
+                          >
+                            <Copy class="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>复制全部开票信息</TooltipContent>
+                    </Tooltip>
                   </div>
                   <DetailSheetFieldGrid>
                     <template v-for="field in invoiceBillingDisplayFields" :key="field.key">
@@ -567,11 +570,6 @@
                       {{ approvalCustomerInfo.account_name }}
                     </button>
                   </DetailSheetField>
-                  <DetailSheetField label="客户详情" :icon="Link2">
-                    <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline" @click="openDrilldown('customer', approvalCustomerInfo.id)">
-                      查看客户详情
-                    </button>
-                  </DetailSheetField>
                   <DetailSheetField label="所在城市" :icon="MapPin" :value="approvalCustomerInfo.city || '-'" />
                   <DetailSheetField label="所属行业" :icon="Tag" :value="approvalCustomerInfo.industry || '-'" />
                   <DetailSheetField label="客户来源" :icon="Tag" :value="getAcquisitionSourceDisplayName(approvalCustomerInfo)" />
@@ -627,26 +625,16 @@
 
         <!-- Footer -->
         <DetailSheetFooter
-          v-if="!isMobile || showBusinessActionFooter"
+          v-if="showBusinessActionFooter"
           class="mobile-detail-sheet-footer flex flex-row items-center justify-end gap-space-2 border-t border-border px-space-6 py-space-4"
         >
           <Button
-            v-if="showBusinessActionFooter"
             :data-testid="businessActionTestId"
             :aria-label="uploadFooterAriaLabel"
             @click="openUploadFooterDialog"
           >
             <component :is="businessActionIcon" class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
             {{ uploadFooterLabel }}
-          </Button>
-          <Button
-            v-if="!isMobile"
-            type="button"
-            variant="outline"
-            @click="sheetVisible = false"
-          >
-            <X class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-            关闭
           </Button>
         </DetailSheetFooter>
         <div
@@ -792,7 +780,6 @@ import {
   Hash,
   Landmark,
   Layers,
-  Link2,
   MapPin,
   MessageSquare,
   Phone,
@@ -803,7 +790,6 @@ import {
   User,
   Users,
   Wallet,
-  X,
 } from 'lucide-vue-next'
 import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
@@ -813,6 +799,7 @@ import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   DetailSheet,
   DetailSheetContent,

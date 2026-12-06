@@ -63,8 +63,7 @@ describe('BusinessJourneyChartView', () => {
     expect(wrapper.text()).toContain('产品')
     expect(wrapper.text()).toContain('最近动态')
     expect(wrapper.text()).toContain('预计成交')
-    expect(wrapper.text()).toContain('未排期')
-    expect(wrapper.text()).toContain('不提示该联系谁')
+    expect(wrapper.find('button[aria-label="预计成交口径"]').exists()).toBe(true)
     const stage = chart.cards[0]
     expect(stage?.segments.reduce((sum, item) => sum + item.count, 0)).toBe(86)
   })

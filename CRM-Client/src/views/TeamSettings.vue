@@ -2,7 +2,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { toast } from 'vue-sonner'
+import { Copy } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import InputField from '@/components/crmwolf/InputField.vue'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -169,7 +171,7 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>团队信息</CardTitle>
-            <CardDescription>名称会显示在工作区和成员入口中。</CardDescription>
+            <CardDescription class="sm:hidden">名称会显示在工作区和成员入口中。</CardDescription>
           </CardHeader>
           <CardContent>
             <div class="settings-form-grid">
@@ -181,15 +183,27 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>邀请</CardTitle>
-            <CardDescription>把链接发给同事即可加入当前团队。成员页不再重复放邀请码。</CardDescription>
+            <CardDescription class="sm:hidden">把链接发给同事即可加入当前团队。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="settings-form-grid">
               <InputField id="team-code" label="当前邀请码" :model-value="team.code" readonly />
-              <InputField id="team-invite-link" label="邀请链接" :model-value="inviteLink" readonly />
+              <InputField id="team-invite-link" label="邀请链接" :model-value="inviteLink" readonly>
+                <template #label-action>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <span class="inline-flex" :tabindex="inviteLink.length === 0 ? 0 : undefined">
+                        <Button variant="ghost" size="icon-sm" aria-label="复制邀请链接" :disabled="inviteLink.length === 0" @click="copyInviteLink">
+                          <Copy aria-hidden="true" />
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>复制邀请链接</TooltipContent>
+                  </Tooltip>
+                </template>
+              </InputField>
             </div>
             <div class="flex flex-wrap gap-2">
-              <Button variant="outline" :disabled="inviteLink.length === 0" @click="copyInviteLink">复制邀请链接</Button>
               <Button variant="outline" :disabled="!canManageInvite || regenerating" @click="regenerateInviteCode">重置邀请码</Button>
             </div>
           </CardContent>
@@ -197,7 +211,7 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>所有者</CardTitle>
-            <CardDescription>所有权转移需要二次确认，本期只读展示。</CardDescription>
+            <CardDescription class="sm:hidden">所有权转移需要二次确认。</CardDescription>
           </CardHeader>
           <CardContent>
             <p class="text-sm">{{ isOwner ? '当前用户（团队所有者）' : team.owner_id }}</p>

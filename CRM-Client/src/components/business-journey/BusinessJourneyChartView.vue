@@ -3,12 +3,12 @@ import { computed, ref } from 'vue'
 import { Donut, GroupedBar } from '@unovis/ts'
 import { VisAxis, VisDonut, VisGroupedBar, VisSingleContainer, VisXYContainer } from '@unovis/vue'
 import { AlertCircle, RefreshCw } from 'lucide-vue-next'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AmountText, TableToolbarButton } from '@/components/crmwolf'
+import { AmountText, FieldHelpTip, TableToolbarButton } from '@/components/crmwolf'
 import type {
   BusinessJourneyChartCard,
   BusinessJourneyChartPreview,
@@ -87,6 +87,11 @@ const displayCards = computed(() => {
   })
   return [...ordered, ...cards.value.filter(card => !displayCardOrder.includes(card.key))]
 })
+
+const cardHelp: Partial<Record<BusinessJourneyChartCard['key'], string>> = {
+  product: '数量最多的 8 个，其余并进其他。',
+  expected_closing: '本月起 6 个月。没填预计成交日的单独是未排期，不并进本月。',
+}
 
 function isWideCard(card: BusinessJourneyChartCard): boolean {
   return !pairedCardKeys.has(card.key)
@@ -203,7 +208,6 @@ function openJourney(item: BusinessJourneyChartPreview): void {
       </div>
       <header class="journey-chart-summary">
         <h2>{{ summary.total_count }} 条 · {{ formatWan(summary.total_amount) }}</h2>
-        <p>当前筛选范围内的业务旅程。</p>
       </header>
       <div class="journey-chart-grid">
         <Card
@@ -213,8 +217,10 @@ function openJourney(item: BusinessJourneyChartPreview): void {
           :data-graphic="card.graphic"
         >
           <CardHeader v-bind="card.graphic === 'pie' ? { class: 'items-start pb-0' } : {}">
-            <CardTitle>{{ card.title }}</CardTitle>
-            <CardDescription>{{ card.description }}</CardDescription>
+            <div class="flex items-center gap-space-1">
+              <CardTitle>{{ card.title }}</CardTitle>
+              <FieldHelpTip v-if="cardHelp[card.key]" :label="`${card.title}口径`">{{ cardHelp[card.key] }}</FieldHelpTip>
+            </div>
           </CardHeader>
           <CardContent>
             <div v-if="card.graphic === 'pie'" class="grid grid-cols-[220px_minmax(0,1fr)] items-center gap-space-6">
@@ -407,7 +413,6 @@ function openJourney(item: BusinessJourneyChartPreview): void {
   line-height: 1.25;
 }
 
-.journey-chart-summary p,
 .journey-chart-note {
   margin: $space-1 0 0;
   color: hsl(var(--muted-foreground));

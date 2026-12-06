@@ -369,7 +369,7 @@ watch(
     <DialogContent size="lg" class="lead-convert-dialog">
       <DialogHeader>
         <DialogTitle>转化为客户</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           将线索转化为客户
         </DialogDescription>
       </DialogHeader>

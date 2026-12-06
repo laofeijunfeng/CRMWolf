@@ -3056,7 +3056,7 @@ void loadConversation()
           v-if="visibleEntries.length === 0 && !historyError"
           state="empty"
           :empty-title="EMPTY_CONVERSATION_TITLE"
-          :empty-description="EMPTY_CONVERSATION_HINT"
+          :empty-description="isMobileViewport ? EMPTY_CONVERSATION_HINT : ''"
           class="py-space-4"
         >
           <template #empty-media>
@@ -3270,7 +3270,7 @@ void loadConversation()
           data-assistant-cancel-during-stream
           @click="cancelTaskDuringStream"
         >
-          <X class="size-icon-sm" aria-hidden="true" />算了（取消任务）
+          <X class="size-icon-sm" aria-hidden="true" />{{ isMobileViewport ? '算了（取消任务）' : '取消' }}
         </Button>
       </div>
     </div>
@@ -3722,7 +3722,6 @@ void loadConversation()
             <TooltipContent>上传微信截图/图片</TooltipContent>
           </Tooltip>
           <Badge v-if="activityBadge" variant="secondary" class="hidden sm:inline-flex">{{ activityBadge }}</Badge>
-          <span class="hidden text-caption text-muted-foreground sm:inline">Enter 发送 · Shift+Enter 换行</span>
         </div>
         <div class="flex flex-wrap items-center gap-space-2">
           <p v-if="showReprocess" class="m-0 text-caption text-muted-foreground">使用同一条任务重新处理，不会重复写入。</p>
@@ -3733,9 +3732,16 @@ void loadConversation()
           <Button v-if="!canStopGeneration && ((!isTerminal && task !== null) || conversation?.pending_choice != null)" variant="ghost" class="max-[767px]:min-h-touch-target" :disabled="busy || resultPending" @click="cancelTask()">
             <X aria-hidden="true" />算了
           </Button>
-          <Button aria-label="发送" class="max-[767px]:min-h-touch-target" :loading="sendingText" :disabled="sendDisabled" @click="submitText">
-            <ArrowUp aria-hidden="true" />发送
-          </Button>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="inline-flex" :tabindex="sendDisabled ? 0 : undefined">
+                <Button aria-label="发送" :size="isMobileViewport ? 'default' : 'icon'" class="max-[767px]:min-h-touch-target" :loading="sendingText" :disabled="sendDisabled" @click="submitText">
+                  <ArrowUp aria-hidden="true" /><template v-if="isMobileViewport">发送</template>
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>发送（Enter · Shift+Enter 换行）</TooltipContent>
+          </Tooltip>
         </div>
       </div>
         </div>

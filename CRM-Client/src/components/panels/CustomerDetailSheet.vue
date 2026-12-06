@@ -75,7 +75,6 @@ import {
   Tag,
   User,
   Users,
-  X,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
@@ -443,6 +442,18 @@ const canEditInvoiceTitle = computed(() =>
 const hasMobileFooterAction = computed(() => {
   if (activePanel.value === 'customer-info') {
     return canEditCurrentCustomer.value || canCreateActivity.value
+  }
+  if (activePanel.value === 'followup') {
+    return canCreateActivity.value
+  }
+  if (activePanel.value === 'journeys') {
+    return canCreateOpportunityForCustomer.value
+  }
+  return false
+})
+const hasDesktopFooterAction = computed(() => {
+  if (activePanel.value === 'customer-info') {
+    return canCreateContact.value || canCreateInvoiceTitle.value || canCreateDeployment.value || canEditCurrentCustomer.value
   }
   if (activePanel.value === 'followup') {
     return canCreateActivity.value
@@ -1793,7 +1804,7 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
         <!-- Footer -->
         <DetailSheetFooter
-          v-if="!isSourceMode"
+          v-if="!isSourceMode && (hasDesktopFooterAction || hasMobileFooterAction)"
           class="customer-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-border"
           :class="{ 'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction }"
         >
@@ -1857,17 +1868,6 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               新建商机
             </Button>
           </template>
-
-          <Button
-            v-if="!embedded"
-            variant="outline"
-            type="button"
-            class="mobile-detail-sheet-footer__close"
-            @click="emit('update:visible', false)"
-          >
-            <X class="h-3.5 w-3.5" aria-hidden="true" />
-            关闭
-          </Button>
         </DetailSheetFooter>
       </template>
       <ApprovalSourceFooter v-if="isSourceMode" @back="emit('back')" />

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowLeft, ChevronLeft, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -57,19 +58,23 @@ const currentTitle = computed<string>(() => {
 <template>
   <header class="detail-context-header" data-testid="detail-context-header">
     <div ref="navigationRef" class="detail-context-header__navigation">
-      <Button
-        v-if="props.canGoBack"
-        type="button"
-        variant="ghost"
-        size="icon"
-        class="detail-context-header__back"
-        aria-label="返回上一级详情"
-        data-testid="detail-context-back"
-        @click="emit('back')"
-      >
-        <ArrowLeft class="h-4 w-4 detail-context-header__desktop-icon" aria-hidden="true" />
-        <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
-      </Button>
+      <Tooltip v-if="props.canGoBack">
+        <TooltipTrigger as-child>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="detail-context-header__back"
+            aria-label="返回上一级详情"
+            data-testid="detail-context-back"
+            @click="emit('back')"
+          >
+            <ArrowLeft class="h-4 w-4 detail-context-header__desktop-icon" aria-hidden="true" />
+            <ChevronLeft class="detail-context-header__mobile-icon" aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>返回上一级</TooltipContent>
+      </Tooltip>
       <Button
         v-else
         type="button"
@@ -109,17 +114,22 @@ const currentTitle = computed<string>(() => {
       </Breadcrumb>
     </div>
 
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      class="detail-context-header__close"
-      aria-label="关闭详情"
-      data-testid="detail-context-close"
-      @click="emit('close')"
-    >
-      <X class="h-4 w-4" aria-hidden="true" />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger as-child>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="detail-context-header__close"
+          aria-label="关闭详情"
+          data-testid="detail-context-close"
+          @click="emit('close')"
+        >
+          <X class="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>关闭</TooltipContent>
+    </Tooltip>
   </header>
 </template>
 

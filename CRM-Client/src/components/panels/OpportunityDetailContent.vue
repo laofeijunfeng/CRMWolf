@@ -27,7 +27,6 @@ import {
   User,
   Users,
   Wallet,
-  X,
   XCircle
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -877,9 +876,8 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
     </ScrollArea>
 
     <div
-      v-if="!readonly"
+      v-if="!readonly && hasOpportunityFooterActions"
       class="opportunity-detail-footer p-space-4 border-t border-border flex flex-row items-center justify-end gap-space-2 mobile-detail-sheet-footer"
-      :class="{ 'mobile-detail-sheet-footer--empty': !hasOpportunityFooterActions }"
     >
       <Tooltip v-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved && lossUnavailableReason">
         <TooltipTrigger as-child>
@@ -926,16 +924,6 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       >
         <Trophy class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
         赢单
-      </Button>
-      <Button
-        v-if="!embedded"
-        type="button"
-        variant="outline"
-        class="mobile-detail-sheet-footer__close"
-        @click="emit('close')"
-      >
-        <X class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
-        关闭
       </Button>
     </div>
 

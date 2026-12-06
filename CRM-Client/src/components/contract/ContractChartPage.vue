@@ -80,16 +80,16 @@ function openMonthFromDatum(datum: MonthDatum): void {
     <template #loading>正在整理合同图表…</template>
     <template #error><div class="contract-chart-page__state" role="alert"><span>{{ error }}</span><Button type="button" variant="outline" size="sm" @click="emit('retry')">重试</Button></div></template>
     <template #empty><DataViewStatePanel state="empty" empty-title="暂无合同图表" /></template>
-    <template #summary><header class="contract-chart-page__heading"><h2>{{ population }} 份 · {{ moneyText(totalAmount) }}</h2><p>当前筛选范围内的合同。金额是合同金额。</p></header></template>
+    <template #summary><header class="contract-chart-page__heading"><h2>{{ population }} 份 · {{ moneyText(totalAmount) }}</h2></header></template>
     <template #inline-error><p v-if="error" class="contract-chart-page__refresh-error" role="alert">{{ error }}</p></template>
     <div v-if="chart" class="contract-chart-page__grid">
-      <ChartCardFrame v-for="card in donutCards" :key="card.key" :card-key="card.key" :title="card.title" :description="card.description" content-class="contract-chart-page__donut-content">
+      <ChartCardFrame v-for="card in donutCards" :key="card.key" :card-key="card.key" :title="card.title" help="按合同金额占比" content-class="contract-chart-page__donut-content">
         <template #content><ChartContainer :config="pieConfig(card)" class="mx-auto aspect-square h-[220px] w-[220px]"><VisSingleContainer :data="pieData(card)" :margin="{ top: 8, bottom: 8 }"><VisDonut :value="(datum: PieDatum) => datum.amount" :color="(datum: PieDatum) => datum.fill" :arc-width="30" :central-label="String(population)" central-sub-label="份" :events="{ [Donut.selectors.segment]: { click: (datum: PieDatum) => { const bucket = card.buckets.find((item) => item.key === datum.key); if (bucket) openBucket(card, bucket) } } }" /><ChartTooltip :triggers="chartTriggers(Donut.selectors.segment, pieConfig(card))" /></VisSingleContainer></ChartContainer><ChartBucketActionList :actions="bucketActions(card).map((action, index) => ({ ...action, color: sliceColor(index, action.bucket) }))" :aria-label="card.title" :test-id-prefix="`contract-${card.key}-bucket`" @activate="activate" /></template>
       </ChartCardFrame>
-      <ChartCardFrame v-if="amountCard" :card-key="amountCard.key" :title="amountCard.title" :description="amountCard.description" wide>
+      <ChartCardFrame v-if="amountCard" :card-key="amountCard.key" :title="amountCard.title" wide>
         <template #content><ChartBucketActionList :actions="bucketActions(amountCard)" :aria-label="amountCard.title" test-id-prefix="contract-amount-bucket" @activate="activate"><template #default="{ action }"><span class="grid w-full grid-cols-[minmax(0,88px)_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm"><span class="truncate">{{ action.label }}</span><span class="h-2 overflow-hidden rounded-full bg-muted"><span class="block h-full rounded-full bg-brand" :style="{ width: barWidth(amountCard, action.bucket) }" /></span><span class="whitespace-nowrap text-muted-foreground tabular-nums">{{ countText(action.bucket) }}</span></span></template></ChartBucketActionList></template>
       </ChartCardFrame>
-      <ChartCardFrame v-if="monthCard" :card-key="monthCard.key" :title="monthCard.title" :description="monthCard.description" wide>
+      <ChartCardFrame v-if="monthCard" :card-key="monthCard.key" :title="monthCard.title" wide>
         <template #content><ChartContainer :config="monthConfig(monthCard)" class="contract-chart-page__month-chart aspect-auto h-[240px] w-full"><VisXYContainer :data="monthData(monthCard)" :height="220" :margin="{ top: 20, right: 12, bottom: 36, left: 56 }" :auto-margin="false"><VisGroupedBar :x="(datum: MonthDatum) => datum.index" :y="(datum: MonthDatum) => datum.count" :color="() => MONTH_COLOR" :group-max-width="64" :bar-min-height="1" :rounded-corners="4" :events="{ [GroupedBar.selectors.bar]: { click: (datum: MonthDatum) => openMonthFromDatum(datum) } }" /><VisAxis type="x" :tick-line="false" :domain-line="false" :grid-line="false" :tick-values="monthData(monthCard).map((datum) => datum.index)" :tick-format="(value: number) => monthLabel(value, monthCard)" /><VisAxis type="y" :num-ticks="3" :tick-line="false" :domain-line="false" /><ChartTooltip :triggers="chartTriggers(GroupedBar.selectors.bar, monthConfig(monthCard))" /></VisXYContainer></ChartContainer><ChartBucketActionList class="contract-chart-page__month-actions sr-only" :actions="monthBucketActions(monthCard)" :aria-label="monthCard.title" test-id-prefix="contract-month-bucket" @activate="activate" /></template>
       </ChartCardFrame>
     </div>
@@ -101,7 +101,7 @@ function openMonthFromDatum(datum: MonthDatum): void {
 @use '@/styles/tokens.scss' as *;
 .contract-chart-page__state,.contract-chart-page__refresh-error { display: flex; align-items: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
 .contract-chart-page__heading h2 { margin: 0; font-size: var(--font-size-body-strong); line-height: 1.25; }
-.contract-chart-page__heading p,.contract-chart-page__refresh-error { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); font-size: var(--font-size-body); }
+.contract-chart-page__refresh-error { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); font-size: var(--font-size-body); }
 .contract-chart-page__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: $space-3; }
 .contract-chart-dialog-list { display: flex; flex-direction: column; }
 .contract-chart-dialog-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; border-bottom: 1px solid hsl(var(--border)); background: transparent; padding: $space-2 0; text-align: left; }

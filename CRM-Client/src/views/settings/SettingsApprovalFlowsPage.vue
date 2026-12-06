@@ -401,7 +401,7 @@ watch([hasAccess, teamId], (): void => {
     <DialogContent size="lg" class="max-h-[90vh] overflow-y-auto z-[1000]">
       <DialogHeader>
         <DialogTitle>流程详情 - {{ currentFlow?.flow_name }}</DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="sm:sr-only">
           查看审批流程详细信息
         </DialogDescription>
       </DialogHeader>

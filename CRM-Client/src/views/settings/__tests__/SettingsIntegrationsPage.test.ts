@@ -103,7 +103,7 @@ describe('SettingsIntegrationsPage', () => {
     const wrapper = await mountConfig()
     expect(wrapper.text()).toContain('飞书应用')
     expect(wrapper.text()).toContain('当前配置只对本团队生效，用于飞书登录。')
-    expect(wrapper.text()).toContain('已配置时留空保存表示保持原密钥。')
+    expect(wrapper.text()).not.toContain('已配置时留空保存表示保持原密钥。')
     expect(wrapper.text()).not.toContain('AI Agent 机器人')
     expect(wrapper.text()).not.toContain('启用飞书机器人')
     expect(wrapper.text()).not.toContain('Verification Token')

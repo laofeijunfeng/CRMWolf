@@ -4,7 +4,7 @@ import { Area, Donut } from '@unovis/ts'
 import { VisArea, VisAxis, VisDonut, VisLine, VisSingleContainer, VisXYContainer } from '@unovis/vue'
 import { Button } from '@/components/ui/button'
 import { ChartContainer, ChartCrosshair, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
-import { DataViewStatePanel } from '@/components/crmwolf'
+import { DataViewStatePanel, FieldHelpTip } from '@/components/crmwolf'
 import ChartBucketActionList, { type ChartBucketAction } from '@/components/crmwolf/chart/ChartBucketActionList.vue'
 import ChartBucketDialog from '@/components/crmwolf/chart/ChartBucketDialog.vue'
 import ChartCardFrame from '@/components/crmwolf/chart/ChartCardFrame.vue'
@@ -41,6 +41,7 @@ const pieCards = computed(() => (props.chart?.cards ?? []).filter((card) => card
 const industryCard = computed(() => props.chart?.cards.find((card) => card.key === 'industry') ?? null)
 const cityCard = computed(() => props.chart?.cards.find((card) => card.key === 'city') ?? null)
 const monthCard = computed(() => props.chart?.cards.find((card) => card.key === 'created_month') ?? null)
+const TOP_EIGHT_HELP = '只留数量最多的 8 个，其余并进「其他」'
 const selectedCard = ref<CustomerChartCard | null>(null)
 const selectedBucket = ref<CustomerChartBucket | null>(null)
 const dialogOpen = ref(false)
@@ -145,12 +146,12 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
     <template #summary>
       <header class="customer-chart-page__heading">
         <h2>{{ population }} 家</h2>
-        <p>当前筛选范围内的客户。一页同时看，没有负责人。行业、城市只留数量最多的 8 个，其余并进其他。</p>
+        <FieldHelpTip label="客户统计口径">当前筛选范围内的全部客户，不区分负责人</FieldHelpTip>
       </header>
     </template>
     <template #inline-error><p v-if="error" class="customer-chart-page__refresh-error" role="alert">{{ error }}</p></template>
     <div v-if="chart" class="customer-chart-page__grid">
-      <ChartCardFrame v-for="card in pieCards" :key="card.key" :card-key="card.key" :title="card.title" :description="card.description" content-class="customer-chart-page__donut-content">
+      <ChartCardFrame v-for="card in pieCards" :key="card.key" :card-key="card.key" :title="card.title" content-class="customer-chart-page__donut-content">
         <template #content>
           <ChartContainer
             :config="pieConfig(card)"
@@ -179,7 +180,7 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
         </template>
       </ChartCardFrame>
 
-      <ChartCardFrame v-if="industryCard" :card-key="industryCard.key" :title="industryCard.title" :description="industryCard.description">
+      <ChartCardFrame v-if="industryCard" :card-key="industryCard.key" :title="industryCard.title" :help="TOP_EIGHT_HELP">
         <template #content>
           <ChartBucketActionList :actions="bucketActions(industryCard)" :aria-label="industryCard.title" test-id-prefix="customer-industry-bucket" @activate="activate">
             <template #default="{ action }">
@@ -193,7 +194,7 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
         </template>
       </ChartCardFrame>
 
-      <ChartCardFrame v-if="cityCard" :card-key="cityCard.key" :title="cityCard.title" :description="cityCard.description" wide>
+      <ChartCardFrame v-if="cityCard" :card-key="cityCard.key" :title="cityCard.title" :help="TOP_EIGHT_HELP" wide>
         <template #content>
           <ChartBucketActionList :actions="bucketActions(cityCard)" :aria-label="cityCard.title" test-id-prefix="customer-city-bucket" @activate="activate">
             <template #default="{ action }">
@@ -207,7 +208,7 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
         </template>
       </ChartCardFrame>
 
-      <ChartCardFrame v-if="monthCard" :card-key="monthCard.key" :title="monthCard.title" :description="monthCard.description" wide>
+      <ChartCardFrame v-if="monthCard" :card-key="monthCard.key" :title="monthCard.title" help="最近 6 个月，每个月新建了多少家" wide>
         <template #content>
           <ChartContainer :config="monthConfig" class="aspect-auto h-[240px]">
             <VisXYContainer :data="rankData(monthCard)" :height="220">
@@ -258,8 +259,8 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
 
 .customer-chart-page__state,
 .customer-chart-page__refresh-error { display: flex; align-items: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
+.customer-chart-page__heading { display: flex; align-items: center; gap: $space-1; }
 .customer-chart-page__heading h2 { margin: 0; font-size: var(--font-size-body-strong); line-height: 1.25; }
-.customer-chart-page__heading p,
 .customer-chart-page__refresh-error { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); }
 .customer-chart-page__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: $space-3; }
 .customer-chart-dialog-list { display: flex; flex-direction: column; }

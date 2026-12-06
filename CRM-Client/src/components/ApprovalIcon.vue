@@ -16,27 +16,31 @@
 -->
 <template>
   <!-- 响应式权限检查 -->
-  <Button
-    v-if="canAccessApprovalCenter"
-    variant="ghost"
-    size="icon-sm"
-    class="approval-icon"
-    :aria-label="ariaLabel"
-    data-testid="approval-button"
-    @click="handleClick"
-  >
-    <!-- 审批中心入口图标 -->
-    <ClipboardCheck class="approval-action-icon" aria-hidden="true" />
+  <Tooltip v-if="canAccessApprovalCenter">
+    <TooltipTrigger as-child>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="approval-icon"
+        :aria-label="ariaLabel"
+        data-testid="approval-button"
+        @click="handleClick"
+      >
+        <!-- 审批中心入口图标 -->
+        <ClipboardCheck class="approval-action-icon" aria-hidden="true" />
 
-    <!-- Badge（approval-center.md §2.2） -->
-    <span
-      v-if="pendingCount > 0"
-      class="approval-badge"
-      data-testid="approval-badge"
-    >
-      {{ displayCount }}
-    </span>
-  </Button>
+        <!-- Badge（approval-center.md §2.2） -->
+        <span
+          v-if="pendingCount > 0"
+          class="approval-badge"
+          data-testid="approval-badge"
+        >
+          {{ displayCount }}
+        </span>
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent>{{ tooltipText }}</TooltipContent>
+  </Tooltip>
 </template>
 
 <script setup lang="ts">
@@ -45,6 +49,7 @@ import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ClipboardCheck } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
 import { APPROVAL_ENTRY_PERMISSIONS } from '@/businessNavigation'
@@ -72,6 +77,10 @@ const ariaLabel = computed<string>(() => {
   }
   return `审批中心，待办 ${count} 条`
 })
+
+const tooltipText = computed<string>(() =>
+  pendingCount.value > 0 ? `审批中心（${pendingCount.value} 条待办）` : '审批中心'
+)
 
 /**
  * Badge 显示数量（max 99）

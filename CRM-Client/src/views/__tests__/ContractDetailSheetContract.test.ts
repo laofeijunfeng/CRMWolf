@@ -86,7 +86,7 @@ describe('approved contract amount changes', () => {
     const pending = change()
     const create = vi.spyOn(contractApi, 'createContractChange').mockResolvedValue(pending)
     vi.spyOn(contractApi, 'getContract').mockResolvedValue(contract({ can_request_change: false, pending_change: pending, change_history: [pending] }))
-    await button(wrapper, '申请变更合同')?.trigger('click')
+    await button(wrapper, '申请变更')?.trigger('click')
     expect(wrapper.get('[role="dialog"]').text()).toContain('通过前合同保持原样')
     await wrapper.get('#contract-change-new-amount').setValue('102000.00')
     await wrapper.get('#contract-change-reason').setValue('录入时多填一位折扣')
@@ -103,7 +103,7 @@ describe('approved contract amount changes', () => {
     const pending = change()
     const rejected = change({ id: 30, approval_phase: 'rejected', reason: '金额填错', created_time: '2026-11-03T01:12:00Z' })
     const wrapper = await renderDetail(contract({ can_request_change: false, pending_change: pending, change_history: [rejected, pending] }))
-    expect(button(wrapper, '申请变更合同')?.attributes('disabled')).toBeDefined()
+    expect(button(wrapper, '申请变更')?.attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain('已有一条变更在审批中，审批结束前不能再次发起')
     expect(wrapper.get('[data-entity-type="CONTRACT_CHANGE"]').attributes('data-entity-id')).toBe('31')
     expect(wrapper.text()).toContain('合同变更审批')
@@ -118,7 +118,7 @@ describe('approved contract amount changes', () => {
     const rejected = change({ approval_phase: 'rejected', attachment_name: '说明.pdf', attachment_size: 2048, attachment_mime_type: 'application/pdf' })
     const wrapper = await renderDetail(contract({ change_history: [rejected] }))
     const download = vi.spyOn(approvalGenericApi, 'downloadApprovalAttachment').mockResolvedValue()
-    expect(button(wrapper, '申请变更合同')?.attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, '申请变更')?.attributes('disabled')).toBeUndefined()
     await wrapper.get('[aria-label="下载说明.pdf"]').trigger('click')
     await flushPromises()
     expect(download).toHaveBeenCalledWith('CONTRACT_CHANGE', rejected.id, '说明.pdf')
@@ -131,14 +131,14 @@ describe('approved contract amount changes', () => {
     { readonly: false, data: contract({ status: 'DRAFT', approval_phase: 'draft', can_request_change: false }) }
   ])('does not expose change mutation controls for ineligible or readonly detail %#', async ({ readonly, data }) => {
     const wrapper = await renderDetail(data, readonly)
-    expect(button(wrapper, '申请变更合同')).toBeUndefined()
+    expect(button(wrapper, '申请变更')).toBeUndefined()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('rejects below-floor amounts and retains form values when the server rejects submission', async () => {
     const wrapper = await renderDetail()
     const create = vi.spyOn(contractApi, 'createContractChange').mockRejectedValue(new Error('审批流程不存在'))
-    await button(wrapper, '申请变更合同')?.trigger('click')
+    await button(wrapper, '申请变更')?.trigger('click')
     await wrapper.get('#contract-change-new-amount').setValue('99999.99')
     await wrapper.get('#contract-change-reason').setValue('客户调整采购')
     await wrapper.get('#contract-change-form').trigger('submit')

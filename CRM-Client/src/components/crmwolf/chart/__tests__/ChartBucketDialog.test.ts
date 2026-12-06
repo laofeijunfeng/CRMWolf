@@ -171,11 +171,12 @@ describe('Chart page frames', () => {
 
   it('preserves card identity and renders direct default, legend and footer content', () => {
     const wrapper = mount(ChartCardFrame, {
-      props: { cardKey: 'distribution', title: 'Distribution', description: 'Current scope', wide: true, testIdPrefix: 'analysis-card' },
+      props: { cardKey: 'distribution', title: 'Distribution', help: 'Current scope', wide: true, testIdPrefix: 'analysis-card' },
       slots: { default: '<article>Chart content</article>', legend: '<p>Legend</p>', footer: '<p>Footnote</p>' },
     })
     expect(wrapper.attributes('data-testid')).toBe('analysis-card-distribution')
-    expect(wrapper.text()).toBe('DistributionCurrent scopeChart contentLegendFootnote')
+    expect(wrapper.text()).toBe('DistributionChart contentLegendFootnote')
+    expect(wrapper.find('button[aria-label="Distribution口径"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

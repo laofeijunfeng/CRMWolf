@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Donut } from '@unovis/ts'
 import { VisDonut, VisSingleContainer } from '@unovis/vue'
-import { DataViewStatePanel } from '@/components/crmwolf'
+import { DataViewStatePanel, FieldHelpTip } from '@/components/crmwolf'
 import ChartBucketActionList, { type ChartBucketAction } from '@/components/crmwolf/chart/ChartBucketActionList.vue'
 import ChartBucketDialog from '@/components/crmwolf/chart/ChartBucketDialog.vue'
 import ChartCardFrame from '@/components/crmwolf/chart/ChartCardFrame.vue'
@@ -42,7 +42,7 @@ type CardPresentation = 'donut' | 'bar' | 'forecast'
 
 interface CardMeta {
   title: string
-  description: string
+  help?: string
   presentation: CardPresentation
 }
 
@@ -57,13 +57,13 @@ const cardOrder: CardKey[] = [
 ]
 
 const cardMeta: Record<CardKey, CardMeta> = {
-  status: { title: '状态', description: '跟进中、已赢单、已输单。', presentation: 'donut' },
-  purchase_type: { title: '采购类型', description: '按预计金额占比。', presentation: 'donut' },
-  license_type: { title: '授权模式', description: '订阅和买断各占多少金额。', presentation: 'donut' },
-  amount_band: { title: '金额档', description: '按预计金额分档。', presentation: 'bar' },
-  product: { title: '产品', description: '数量最多的 8 个，其余并进其他。', presentation: 'bar' },
-  win_probability: { title: '赢率', description: '按商机上的赢率分档，不是采购阶段。', presentation: 'bar' },
-  expected_closing_month: { title: '预计成交', description: '本月起 6 个月；窗口外日期不纳入本卡片，未填写日期单独列为未排期。', presentation: 'forecast' },
+  status: { title: '状态', presentation: 'donut' },
+  purchase_type: { title: '采购类型', presentation: 'donut' },
+  license_type: { title: '授权模式', presentation: 'donut' },
+  amount_band: { title: '金额档', presentation: 'bar' },
+  product: { title: '产品', help: '数量最多的 8 个，其余并进其他。', presentation: 'bar' },
+  win_probability: { title: '赢率', help: '按商机上的赢率分档，不是采购阶段。', presentation: 'bar' },
+  expected_closing_month: { title: '预计成交', help: '本月起 6 个月；窗口外日期不纳入本卡片，未填写日期单独列为未排期。', presentation: 'forecast' },
 }
 
 const chartConfig = { count: { label: '商机数' }, amount: { label: '金额' } } satisfies ChartConfig
@@ -224,7 +224,7 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
     <template #summary>
       <header class="opportunity-chart-summary">
         <h2>{{ chart?.population.toLocaleString('zh-CN') }} 条 · {{ formatSummaryAmount(chart?.total_amount ?? 0) }}</h2>
-        <p>当前筛选范围内的完整商机集合。金额按预计金额汇总。</p>
+        <FieldHelpTip label="商机统计口径">金额按预计金额汇总</FieldHelpTip>
       </header>
     </template>
     <template #refreshing>
@@ -243,7 +243,7 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
           :key="card.key"
           :card-key="card.key"
           :title="metaFor(card).title"
-          :description="metaFor(card).description"
+          :help="metaFor(card).help ?? ''"
           :wide="isWideCard(card)"
           test-id-prefix="opportunity-chart-card"
           :class="cardClass(card)"
@@ -380,8 +380,8 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
+.opportunity-chart-summary { display: flex; align-items: center; gap: $space-1; }
 .opportunity-chart-summary h2 { margin: 0; color: hsl(var(--foreground)); font-size: var(--font-size-body-strong); line-height: 1.25; }
-.opportunity-chart-summary p { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); }
 .opportunity-chart-state, .opportunity-chart-refreshing, .opportunity-chart-dialog-state { display: flex; align-items: center; justify-content: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
 .opportunity-chart-state { min-height: 320px; flex-direction: column; text-align: center; }
 .opportunity-chart-refreshing { justify-content: flex-start; min-height: var(--control-h-sm); font-size: var(--font-size-control-sm); }

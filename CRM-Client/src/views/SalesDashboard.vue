@@ -12,12 +12,14 @@ import salesDashboardApi, {
 } from '@/api/salesDashboard'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getDateBounds, getDelimitedFilterValues } from '@/utils/listFilters'
 import { logger } from '@/utils/logger'
 
 usePageTitle()
 
 const headerStore = useHeaderStore()
+const isMobile = useMobileViewport()
 const loading = ref(false)
 const errorMessage = ref('')
 const funnelError = ref('')
@@ -400,7 +402,7 @@ onMounted(() => {
         </div>
         <AreaTrendChart
           title="跟进趋势"
-          description="每日客户活动与有效跟进"
+          :description="isMobile ? '每日客户活动与有效跟进' : ''"
           :data="followUpTrendData"
           :series="followUpTrendSeries"
           :summaries="followUpTrendSummaries"

@@ -203,19 +203,23 @@ watch(() => props.scope, (scope) => {
 
               <span class="column-config-row-title">{{ column.title }}</span>
 
-              <Button
-                v-if="column.hideable"
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                class="column-config-visibility-button"
-                :aria-pressed="column.visible"
-                :aria-label="column.visible ? `隐藏${column.title}` : `显示${column.title}`"
-                @click="updateVisible(column.key, !column.visible)"
-              >
-                <Eye v-if="column.visible" class="size-icon-sm" aria-hidden="true" />
-                <EyeOff v-else class="size-icon-sm" aria-hidden="true" />
-              </Button>
+              <Tooltip v-if="column.hideable">
+                <TooltipTrigger as-child>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="column-config-visibility-button"
+                    :aria-pressed="column.visible"
+                    :aria-label="column.visible ? `隐藏${column.title}` : `显示${column.title}`"
+                    @click="updateVisible(column.key, !column.visible)"
+                  >
+                    <Eye v-if="column.visible" class="size-icon-sm" aria-hidden="true" />
+                    <EyeOff v-else class="size-icon-sm" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{{ column.visible ? '隐藏该列' : '显示该列' }}</TooltipContent>
+              </Tooltip>
               <Lock v-else class="column-config-lock-icon" aria-hidden="true" />
             </div>
           </div>
