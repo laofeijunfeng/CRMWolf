@@ -3,6 +3,7 @@ import type { ColumnConfigOption } from '../columnConfigTypes'
 import {
   buildFilterSummaryItems,
   buildSortSummaryItems,
+  countColumnConfigDiffs,
   countHiddenColumns,
   formatFilterValue,
 } from '../listViewState'
@@ -155,6 +156,42 @@ describe('list view state summaries', () => {
     ]
 
     expect(countHiddenColumns(columns)).toBe(1)
+  })
+
+  it('excludes default-hidden columns from hidden column summary count', () => {
+    const columns: ColumnConfigOption[] = [
+      { key: 'name', title: '名称', visible: true, defaultVisible: true, configurable: true, hideable: true },
+      { key: 'ltv', title: '累计签约额', visible: false, defaultVisible: false, configurable: true, hideable: true },
+      { key: 'city', title: '城市', visible: false, defaultVisible: true, configurable: true, hideable: true },
+    ]
+
+    expect(countHiddenColumns(columns)).toBe(1)
+  })
+
+  it('counts visibility and order diffs against defaults without counting unchanged default-hidden columns', () => {
+    const nameCol: ColumnConfigOption = { key: 'name', title: '名称', visible: true, defaultVisible: true, configurable: false, hideable: false }
+    const ownerCol: ColumnConfigOption = { key: 'owner', title: '负责人', visible: true, defaultVisible: true, configurable: true, hideable: true }
+    const cityCol: ColumnConfigOption = { key: 'city', title: '城市', visible: true, defaultVisible: true, configurable: true, hideable: true }
+    const ltvCol: ColumnConfigOption = { key: 'ltv', title: '累计签约额', visible: false, defaultVisible: false, configurable: true, hideable: true }
+    const defaults: ColumnConfigOption[] = [nameCol, ownerCol, cityCol, ltvCol]
+
+    expect(countColumnConfigDiffs(defaults, defaults)).toBe(0)
+
+    // Showing one default-hidden column counts as 1 diff
+    expect(countColumnConfigDiffs([
+      nameCol,
+      ownerCol,
+      cityCol,
+      { ...ltvCol, visible: true },
+    ], defaults)).toBe(1)
+
+    // Moving a column AND flipping its visibility counts each affected column key once
+    expect(countColumnConfigDiffs([
+      nameCol,
+      { ...cityCol, visible: false },
+      ownerCol,
+      ltvCol,
+    ], defaults)).toBe(2)
   })
 
   it('generates stable unique ids for duplicate field conditions', () => {

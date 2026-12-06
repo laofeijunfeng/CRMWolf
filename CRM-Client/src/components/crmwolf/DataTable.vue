@@ -46,11 +46,17 @@ import type { ListFilterCondition } from './listFilterTypes'
 import {
   buildFilterSummaryItems,
   buildSortSummaryItems,
+  countColumnConfigDiffs,
   countHiddenColumns,
   DATA_TABLE_FILTER_FIELDS_KEY,
 } from './listViewState'
 import type { ListSortCondition } from './listSortTypes'
-import { projectListFieldCatalog, type DataTableColumn, type ListFieldDefinition } from './listFieldCatalog'
+import {
+  projectListFieldCatalog,
+  type DataTableColumn,
+  type ListFieldDefinition,
+  type ListFieldGroupMeta,
+} from './listFieldCatalog'
 import { buildPaginationEntries, type PaginationEntry } from './paginationWindow'
 import {
   ContextMenu,
@@ -76,6 +82,8 @@ import {
 interface Props {
   /** 列表字段注册表：列、筛选、排序、字段配置的唯一来源，按能力投影，不再接收 columns / filterFields / sortFields */
   fields: ListFieldDefinition[]
+  /** 可选字段分组元数据（传入后列配置/筛选/排序浮层启用分组视图与草稿交互） */
+  fieldGroups?: readonly ListFieldGroupMeta[] | undefined
   /** 数据源 */
   data: T[]
   /** 行标识字段 */
@@ -164,6 +172,8 @@ interface Props {
   columnPreferenceConfig?: ViewPreferenceConfig | null
   /** 字段配置保存模式：默认偏好或外部视图 */
   columnPreferenceMode?: 'default' | 'custom'
+  /** 预设视图会话内强制可见的列 key（不写入个人/团队列偏好） */
+  forcedVisibleColumns?: readonly string[] | undefined
   /** 是否允许把当前筛选另存为视图 */
   filterViewSaveEnabled?: boolean
   /** 是否启用统一搜索；搜索与筛选、视图状态分离 */
@@ -211,6 +221,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  fieldGroups: undefined,
   rowKey: 'id',
   selectable: false,
   selectedRowKeys: () => [],
@@ -251,6 +262,7 @@ const props = withDefaults(defineProps<Props>(), {
   columnConfigEnabled: false,
   columnPreferenceConfig: null,
   columnPreferenceMode: 'default',
+  forcedVisibleColumns: undefined,
   filterViewSaveEnabled: false,
   filterViewSaveLoading: false,
   viewDisplayMode: null,
@@ -291,6 +303,7 @@ const props = withDefaults(defineProps<Props>(), {
     'column-config-save': [value: ViewPreferenceConfig]
     'column-config-reset': []
     'save-current-view': []
+    'save-filter-view': [filters: ListFilterCondition[]]
     'remove-filter': [id: string]
     'clear-filters': []
     'retry-view-apply': []
@@ -396,7 +409,7 @@ const emptyIcon = computed(() => {
 const paginationEntries = computed<PaginationEntry[]>(() =>
   buildPaginationEntries(props.page, totalPages.value)
 )
-const projectedFields = computed(() => projectListFieldCatalog(props.fields))
+const projectedFields = computed(() => projectListFieldCatalog(props.fields, props.fieldGroups))
 const tableColumns = computed<DataTableColumn[]>(() => projectedFields.value.columns)
 const normalizedFilterFields = computed(() => projectedFields.value.filterFields)
 provide(DATA_TABLE_FILTER_FIELDS_KEY, normalizedFilterFields)
@@ -486,18 +499,25 @@ function isColumnHideable(column: ProcessedColumn): boolean {
   return column.key !== 'actions' && column.fixed === undefined
 }
 
-function applyColumnPreference(columns: ProcessedColumn[], config: ViewPreferenceConfig | null): ProcessedColumn[] {
+function applyColumnPreference(
+  columns: ProcessedColumn[],
+  config: ViewPreferenceConfig | null,
+  forcedVisibleColumns?: readonly string[],
+): ProcessedColumn[] {
   const preferenceByKey = new Map((config?.columns ?? []).map((column) => [column.key, column]))
+  const forcedVisibleSet = forcedVisibleColumns && forcedVisibleColumns.length > 0
+    ? new Set(forcedVisibleColumns)
+    : null
   const decoratedColumns = columns.map((column) => {
     const preference = preferenceByKey.get(column.key)
     const defaultVisible = column.visible ?? true
+    const isForcedVisible = forcedVisibleSet?.has(column.key) === true
     return {
       ...column,
-      visible: isColumnHideable(column) ? preference?.visible ?? defaultVisible : defaultVisible,
+      visible: isForcedVisible ? true : (isColumnHideable(column) ? preference?.visible ?? defaultVisible : defaultVisible),
       preferredOrder: isColumnConfigurable(column) ? preference?.order ?? column.sourceIndex * 10 : column.sourceIndex * 10,
     }
   })
-
   const left = decoratedColumns.filter((column) => column.fixed === 'left')
   const middle = decoratedColumns
     .filter((column) => column.fixed === undefined)
@@ -534,8 +554,33 @@ const effectiveColumnPreferenceConfig = computed(() =>
   (props.columnPreferenceMode === 'custom' ? props.columnPreferenceConfig : defaultColumnPreferenceConfig.value)
 )
 
+const defaultResolvedColumns = computed<ProcessedColumn[]>(() => resolveColumns(tableColumns.value))
+const defaultVisibleByKey = computed(() => {
+  const result: Record<string, boolean> = {}
+  for (const column of defaultResolvedColumns.value) {
+    result[column.key] = column.visible !== false
+  }
+  return result
+})
+const defaultColumnConfigOptions = computed<ColumnConfigOption[]>(() =>
+  defaultResolvedColumns.value.map((column) => ({
+    key: column.key,
+    title: column.title,
+    visible: column.visible !== false,
+    defaultVisible: column.visible !== false,
+    fixed: column.fixed,
+    group: column.group,
+    configurable: isColumnConfigurable(column),
+    hideable: isColumnHideable(column)
+  }))
+)
+
 const preferredColumns = computed<ProcessedColumn[]>(() =>
-  applyColumnPreference(resolveColumns(tableColumns.value), effectiveColumnPreferenceConfig.value)
+  applyColumnPreference(
+    defaultResolvedColumns.value,
+    effectiveColumnPreferenceConfig.value,
+    draftColumnPreferenceConfig.value === null ? props.forcedVisibleColumns : undefined,
+  )
 )
 
 const processedColumns = computed<ProcessedColumn[]>(() =>
@@ -552,7 +597,9 @@ const columnConfigOptions = computed<ColumnConfigOption[]>(() =>
     key: column.key,
     title: column.title,
     visible: column.visible !== false,
+    defaultVisible: defaultVisibleByKey.value[column.key] !== false,
     fixed: column.fixed,
+    group: column.group,
     configurable: isColumnConfigurable(column),
     hideable: isColumnHideable(column)
   }))
@@ -560,10 +607,10 @@ const columnConfigOptions = computed<ColumnConfigOption[]>(() =>
 
 const columnConfigActiveCount = computed(() => {
   if (!isColumnConfigAvailable.value) return 0
-  return columnConfigOptions.value.filter((column) => !column.visible).length
+  return countColumnConfigDiffs(columnConfigOptions.value, defaultColumnConfigOptions.value)
 })
 const columnConfigActive = computed(() =>
-  isColumnConfigAvailable.value && (effectiveColumnPreferenceConfig.value?.columns.length ?? 0) > 0
+  isColumnConfigAvailable.value && columnConfigActiveCount.value > 0
 )
 
 const exportDialogFields = computed<DataTableExportDialogField[]>(() => {
@@ -1134,16 +1181,20 @@ onBeforeUnmount(() => {
             <ListFilterPopover
               v-if="normalizedFilterFields.length > 0"
               ref="filterPopoverRef"
-            :model-value="normalizedFilters"
-            :fields="normalizedFilterFields"
-            @update:model-value="handleFilterUpdate"
-            @apply="handleFilterApply"
-          />
+              :model-value="normalizedFilters"
+              :fields="normalizedFilterFields"
+              :field-groups="props.fieldGroups"
+              :save-view-enabled="filterViewSaveAvailable || props.canSaveCurrentView"
+              @update:model-value="handleFilterUpdate"
+              @apply="handleFilterApply"
+              @save-view="emit('save-filter-view', $event)"
+            />
           <ListAdvancedTools
             v-if="hasAdvancedTools"
             :sorts="normalizedSorts"
             :sort-fields="toolbarSortFields"
             :columns="columnConfigOptions"
+            :field-groups="props.fieldGroups"
             :column-config-enabled="isColumnConfigAvailable"
             :column-config-active="columnConfigActive"
             :column-config-active-count="columnConfigActiveCount"

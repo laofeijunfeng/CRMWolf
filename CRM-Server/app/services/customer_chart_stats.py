@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.core.list_query.license_status import (
@@ -16,6 +18,11 @@ from app.core.list_query.license_status import (
 from app.crud.industry import industry_crud
 from app.models.lead import CompanyScale
 from app.models.user import User
+from app.services.customer_analysis_rollup import (
+    CustomerAnalysisRollup,
+    load_customer_analysis_rollups,
+)
+from app.services.customer_analysis_rules import PaymentHealth
 from app.services.customer_derived_status import (
     CUSTOMER_DERIVED_STATUS_LABELS,
     CustomerDerivedStatus,
@@ -24,7 +31,22 @@ from app.services.customer_derived_status import (
 )
 from app.utils.time import business_now
 
-CHART_KEYS = ("status", "license", "scale", "industry", "city", "created_month")
+CHART_KEYS = (
+    "status",
+    "license",
+    "scale",
+    "industry",
+    "city",
+    "created_month",
+    "untouched_days",
+    "touchpoint_freq_30d",
+    "followup_compliance",
+    "opportunity_coverage",
+    "open_opportunity_stage",
+    "license_renewal_window",
+    "ltv_tier",
+    "payment_health",
+)
 PREVIEW_LIMIT = 5
 TOP_NAMED_LIMIT = 8
 OTHER_KEY = "other"
@@ -48,6 +70,57 @@ LICENSE_ORDER = (
 )
 SCALE_ORDER = tuple(item.value for item in CompanyScale)
 
+UNTOUCHED_DAYS_ORDER = (
+    ("within_7d", "7天内"),
+    ("8_14d", "8–14天"),  # noqa: RUF001
+    ("15_30d", "15–30天"),  # noqa: RUF001
+    ("over_30d", "30天以上"),
+    ("never", "从未触达"),
+)
+TOUCHPOINT_FREQ_ORDER = (
+    ("0", "0次"),
+    ("1_2", "1–2次"),  # noqa: RUF001
+    ("3_5", "3–5次"),  # noqa: RUF001
+    ("6_plus", "6次及以上"),
+)
+FOLLOWUP_COMPLIANCE_ORDER = (
+    ("overdue", "已逾期"),
+    ("due_7d", "7天内待办"),
+    ("scheduled", "正常排期"),
+    ("none", "未设下一步"),
+)
+OPPORTUNITY_COVERAGE_ORDER = (
+    ("open", "有在途商机"),
+    ("won_only", "仅历史赢单"),
+    ("lost_only", "仅历史输单"),
+    ("none", "无商机"),
+)
+LICENSE_RENEWAL_ORDER = (
+    ("expired", "已过期"),
+    ("within_30d", "30天内到期"),
+    ("31_90d", "31–90天到期"),  # noqa: RUF001
+    ("over_90d", "90天以上"),
+    ("permanent", "永久授权"),
+    ("none", "未授权"),
+)
+LTV_TIER_ORDER = (
+    ("none", "未签约"),
+    ("under_100k", "<10万"),
+    ("100k_500k", "10–50万"),  # noqa: RUF001
+    ("500k_1m", "50–100万"),  # noqa: RUF001
+    ("over_1m", "100万+"),
+)
+PAYMENT_HEALTH_ORDER = (
+    (PaymentHealth.OVERDUE, "有逾期回款"),
+    (PaymentHealth.PENDING, "有待回款"),
+    (PaymentHealth.COMPLETED, "已全部结清"),
+    (PaymentHealth.NONE, "无有效合同"),
+)
+UNNAMED_STAGE_KEY = "unnamed"
+UNNAMED_STAGE_LABEL = "未命名阶段"
+NO_OPEN_STAGE_KEY = "none"
+NO_OPEN_STAGE_LABEL = "无在途商机"
+
 CARD_COPY = {
     "status": ("状态", "各状态有多少家、占多少。"),
     "license": ("授权状态", "正式、试用、已过期、未授权各有多少家。"),
@@ -55,6 +128,14 @@ CARD_COPY = {
     "industry": ("行业", "数量最多的 8 个。第 9 名起并进其他。没填的单独列出。"),
     "city": ("城市", "数量最多的 8 个。第 9 名起并进其他。写法不同的城市不会合并。"),
     "created_month": ("创建月份", "最近 6 个月, 每个月新建了多少家."),
+    "untouched_days": ("未触达天数分布", "按最近一次客户活动距今天数分档。"),
+    "touchpoint_freq_30d": ("近30天触达频次", "近 30 天内客户活动次数分布。"),
+    "followup_compliance": ("跟进计划合规度", "按未关闭跟进任务与下次跟进时间判断逾期与排期。"),
+    "opportunity_coverage": ("商机覆盖分布", "有在途商机、仅历史赢单、仅历史输单与无商机占比。"),
+    "open_opportunity_stage": ("在途商机最高阶段", "按在途商机最高胜率阶段分桶, 附带在途金额合计."),
+    "license_renewal_window": ("授权到期窗口", "按授权剩余天数分档, 区分永久与未授权."),
+    "ltv_tier": ("累计签约额分层 (LTV)", "按有效合同累计签约金额分档。"),
+    "payment_health": ("回款健康状态", "按逾期回款、待回款、已结清与无有效合同分布。"),
 }
 
 
@@ -73,13 +154,21 @@ class ChartCustomer:
     license_is_permanent: bool
     created_time: date
     derived: DerivedCustomerStatus | None
+    rollup: CustomerAnalysisRollup = field(default_factory=CustomerAnalysisRollup)
 
 
 ChartPreview = dict[str, str | None]
-ChartBucket = dict[str, str | int | list[ChartPreview]]
+ChartBucket = dict[str, str | int | float | list[ChartPreview] | None]
 ChartCard = dict[str, str | list[ChartBucket]]
 ChartPayload = dict[str, int | list[ChartCard]]
 Segment = tuple[str, str, list[ChartCustomer]]
+
+
+def _resolve_reference_clock(today: date | None) -> tuple[date, datetime]:
+    now = business_now()
+    if today is None:
+        return now.date(), now
+    return today, datetime.combine(today, now.time())
 
 
 def build_customer_chart(
@@ -88,8 +177,8 @@ def build_customer_chart(
     customers: Sequence[Any],
     today: date | None = None,
 ) -> ChartPayload:
-    current_day = today or business_now().date()
-    rows = _chart_rows(db, team_id, customers)
+    current_day, current_now = _resolve_reference_clock(today)
+    rows = _chart_rows(db, team_id, customers, current_now)
     owners = _owner_names(db, {row.owner_id for row in rows if row.owner_id})
     industry_names = _industry_names(db, [row.industry_code for row in rows])
     cards = [
@@ -99,6 +188,14 @@ def build_customer_chart(
         _named_card("industry", rows, owners, lambda row: _industry_label(row, industry_names)),
         _named_card("city", rows, owners, _city_label),
         _month_card(rows, owners, current_day),
+        _fixed_card("untouched_days", rows, owners, _untouched_days_segments(rows)),
+        _fixed_card("touchpoint_freq_30d", rows, owners, _touchpoint_freq_segments(rows)),
+        _fixed_card("followup_compliance", rows, owners, _followup_compliance_segments(rows, current_now)),
+        _fixed_card("opportunity_coverage", rows, owners, _opportunity_coverage_segments(rows)),
+        _open_opportunity_stage_card(rows, owners),
+        _fixed_card("license_renewal_window", rows, owners, _license_renewal_segments(rows)),
+        _ltv_tier_card(rows, owners),
+        _fixed_card("payment_health", rows, owners, _payment_health_segments(rows)),
     ]
     return {"population": len(rows), "cards": cards}
 
@@ -120,25 +217,44 @@ def list_chart_bucket_customers(
 ) -> tuple[int, list[ChartPreview]]:
     if chart_key not in CHART_KEYS:
         raise ValueError("未知图表")
-    current_day = today or business_now().date()
-    rows = _chart_rows(db, team_id, customers)
+    current_day, current_now = _resolve_reference_clock(today)
+    rows = _chart_rows(db, team_id, customers, current_now)
     owners = _owner_names(db, {row.owner_id for row in rows if row.owner_id})
     industry_names = _industry_names(db, [row.industry_code for row in rows])
-    selected = [row for row in rows if _bucket_key(rows, row, chart_key, current_day, industry_names) == bucket_key]
+    selected = [
+        row
+        for row in rows
+        if _bucket_key(rows, row, chart_key, current_day, current_now, industry_names) == bucket_key
+    ]
     ordered = sorted(selected, key=_bucket_order)
     window = ordered[skip:skip + limit]
     return len(ordered), [_preview(row, owners) for row in window]
 
-
-def _chart_rows(db: Session, team_id: int, customers: Sequence[Any]) -> list[ChartCustomer]:
-    derived = derive_customer_statuses_for_list(db, team_id, list(customers))
+def _chart_rows(
+    db: Session,
+    team_id: int,
+    customers: Sequence[Any],
+    now: datetime,
+) -> list[ChartCustomer]:
+    team_customers = [customer for customer in customers if int(customer.team_id) == int(team_id)]
+    derived = derive_customer_statuses_for_list(db, team_id, team_customers)
+    license_info = {
+        int(customer.id): (customer.license_expiry_date, bool(customer.license_is_permanent))
+        for customer in team_customers
+    }
+    rollups = load_customer_analysis_rollups(
+        db,
+        team_id,
+        [int(customer.id) for customer in team_customers],
+        now=now,
+        license_info=license_info,
+    )
     rows: list[ChartCustomer] = []
-    for customer in customers:
-        if int(customer.team_id) != int(team_id):
-            continue
+    for customer in team_customers:
+        cid = int(customer.id)
         created = customer.created_time
         rows.append(ChartCustomer(
-            customer_id=int(customer.id),
+            customer_id=cid,
             public_id=str(customer.public_id),
             name=str(customer.account_name),
             owner_id=str(customer.owner_id) if customer.owner_id else None,
@@ -149,10 +265,10 @@ def _chart_rows(db: Session, team_id: int, customers: Sequence[Any]) -> list[Cha
             license_type=customer.license_type,
             license_is_permanent=bool(customer.license_is_permanent),
             created_time=created.date() if hasattr(created, "date") else created,
-            derived=derived.get(int(customer.id)),
+            derived=derived.get(cid),
+            rollup=rollups.get(cid) or CustomerAnalysisRollup(),
         ))
     return rows
-
 
 def _status_segments(rows: Sequence[ChartCustomer]) -> list[tuple[str, str, list[ChartCustomer]]]:
     grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
@@ -243,25 +359,195 @@ def _month_card(rows: Sequence[ChartCustomer], owners: dict[str, str], today: da
     return _card("created_month", segments, len(rows), owners)
 
 
+def _untouched_days_bucket(row: ChartCustomer) -> str:
+    days = row.rollup.days_since_last_touchpoint
+    if days is None:
+        return "never"
+    if days <= 7:
+        return "within_7d"
+    if days <= 14:
+        return "8_14d"
+    if days <= 30:
+        return "15_30d"
+    return "over_30d"
+
+
+def _untouched_days_segments(rows: Sequence[ChartCustomer]) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_untouched_days_bucket(row)].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in UNTOUCHED_DAYS_ORDER]
+
+
+def _touchpoint_freq_bucket(row: ChartCustomer) -> str:
+    cnt = row.rollup.touchpoint_count_30d
+    if cnt <= 0:
+        return "0"
+    if cnt <= 2:
+        return "1_2"
+    if cnt <= 5:
+        return "3_5"
+    return "6_plus"
+
+
+def _touchpoint_freq_segments(rows: Sequence[ChartCustomer]) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_touchpoint_freq_bucket(row)].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in TOUCHPOINT_FREQ_ORDER]
+
+
+def _followup_compliance_bucket(row: ChartCustomer, now: datetime) -> str:
+    nearest = row.rollup.nearest_followup_at
+    if nearest is None:
+        return "none"
+    if nearest < now:
+        return "overdue"
+    if nearest <= now + timedelta(days=7):
+        return "due_7d"
+    return "scheduled"
+
+
+def _followup_compliance_segments(rows: Sequence[ChartCustomer], now: datetime) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_followup_compliance_bucket(row, now)].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in FOLLOWUP_COMPLIANCE_ORDER]
+
+
+def _opportunity_coverage_bucket(row: ChartCustomer) -> str:
+    if row.rollup.open_opportunity_count > 0:
+        return "open"
+    if row.rollup.won_opportunity_count > 0:
+        return "won_only"
+    if row.rollup.lost_opportunity_count > 0:
+        return "lost_only"
+    return "none"
+
+
+def _opportunity_coverage_segments(rows: Sequence[ChartCustomer]) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_opportunity_coverage_bucket(row)].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in OPPORTUNITY_COVERAGE_ORDER]
+
+
+def _open_opportunity_stage_bucket(row: ChartCustomer) -> tuple[str, str]:
+    if row.rollup.open_opportunity_count <= 0:
+        return NO_OPEN_STAGE_KEY, NO_OPEN_STAGE_LABEL
+    stage = (row.rollup.highest_opportunity_stage or "").strip()
+    if not stage:
+        return UNNAMED_STAGE_KEY, UNNAMED_STAGE_LABEL
+    return stage, stage
+
+
+def _open_opportunity_stage_card(rows: Sequence[ChartCustomer], owners: dict[str, str]) -> ChartCard:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    labels: dict[str, str] = {}
+    no_open: list[ChartCustomer] = []
+    for row in rows:
+        key, label = _open_opportunity_stage_bucket(row)
+        if key == NO_OPEN_STAGE_KEY:
+            no_open.append(row)
+        else:
+            grouped[key].append(row)
+            labels[key] = label
+    ranked = sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0]))
+    segments: list[Segment] = [(key, labels[key], members) for key, members in ranked]
+    segments.append((NO_OPEN_STAGE_KEY, NO_OPEN_STAGE_LABEL, no_open))
+    return _card(
+        "open_opportunity_stage",
+        segments,
+        len(rows),
+        owners,
+        amount_of=lambda members: float(
+            round(sum((m.rollup.open_opportunity_amount for m in members), Decimal("0")), 2)
+        ),
+    )
+
+
+def _license_renewal_bucket(row: ChartCustomer) -> str:
+    if row.license_is_permanent:
+        return "permanent"
+    days = row.rollup.days_until_license_expiry
+    if days is None:
+        return "none"
+    if days < 0:
+        return "expired"
+    if days <= 30:
+        return "within_30d"
+    if days <= 90:
+        return "31_90d"
+    return "over_90d"
+
+
+def _license_renewal_segments(rows: Sequence[ChartCustomer]) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_license_renewal_bucket(row)].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in LICENSE_RENEWAL_ORDER]
+
+
+def _ltv_tier_bucket(row: ChartCustomer) -> str:
+    if row.rollup.contract_count <= 0:
+        return "none"
+    amt = row.rollup.total_contract_amount
+    if amt < Decimal("100000"):
+        return "under_100k"
+    if amt < Decimal("500000"):
+        return "100k_500k"
+    if amt < Decimal("1000000"):
+        return "500k_1m"
+    return "over_1m"
+
+
+def _ltv_tier_card(rows: Sequence[ChartCustomer], owners: dict[str, str]) -> ChartCard:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[_ltv_tier_bucket(row)].append(row)
+    segments = [(key, label, grouped.get(key, [])) for key, label in LTV_TIER_ORDER]
+    return _card(
+        "ltv_tier",
+        segments,
+        len(rows),
+        owners,
+        amount_of=lambda members: float(
+            round(sum((m.rollup.total_contract_amount for m in members), Decimal("0")), 2)
+        ),
+    )
+
+
+def _payment_health_segments(rows: Sequence[ChartCustomer]) -> list[Segment]:
+    grouped: dict[str, list[ChartCustomer]] = defaultdict(list)
+    for row in rows:
+        grouped[row.rollup.payment_health_status].append(row)
+    return [(key, label, grouped.get(key, [])) for key, label in PAYMENT_HEALTH_ORDER]
+
+
 def _card(
     chart_key: str,
     segments: Sequence[Segment],
     population: int,
     owners: dict[str, str],
+    *,
+    amount_of: Callable[[Sequence[ChartCustomer]], float] | None = None,
 ) -> ChartCard:
     title, description = CARD_COPY[chart_key]
     buckets: list[ChartBucket] = []
     for key, label, members in segments:
         ordered = sorted(members, key=lambda row: (row.name, row.public_id))
         count = len(ordered)
-        buckets.append({
+        bucket: ChartBucket = {
             "key": key,
             "label": label,
             "count": count,
             "ratio": _ratio(count, population),
             "preview": [_preview(row, owners) for row in ordered[:PREVIEW_LIMIT]],
             "preview_total": count,
-        })
+        }
+        if amount_of is not None:
+            bucket["amount"] = amount_of(ordered)
+        buckets.append(bucket)
     return {"key": chart_key, "title": title, "description": description, "buckets": buckets}
 
 
@@ -270,6 +556,7 @@ def _bucket_key(
     row: ChartCustomer,
     chart_key: str,
     today: date,
+    now: datetime,
     industry_names: dict[str, str],
 ) -> str:
     if chart_key == "status":
@@ -290,6 +577,22 @@ def _bucket_key(
         return _named_membership(_city_label(row), [_city_label(item) for item in rows])
     if chart_key == "created_month":
         return f"{row.created_time.year:04d}-{row.created_time.month:02d}"
+    if chart_key == "untouched_days":
+        return _untouched_days_bucket(row)
+    if chart_key == "touchpoint_freq_30d":
+        return _touchpoint_freq_bucket(row)
+    if chart_key == "followup_compliance":
+        return _followup_compliance_bucket(row, now)
+    if chart_key == "opportunity_coverage":
+        return _opportunity_coverage_bucket(row)
+    if chart_key == "open_opportunity_stage":
+        return _open_opportunity_stage_bucket(row)[0]
+    if chart_key == "license_renewal_window":
+        return _license_renewal_bucket(row)
+    if chart_key == "ltv_tier":
+        return _ltv_tier_bucket(row)
+    if chart_key == "payment_health":
+        return row.rollup.payment_health_status
     raise ValueError("未知图表")
 
 
@@ -311,7 +614,7 @@ def _industry_label(row: ChartCustomer, industry_names: dict[str, str]) -> str |
     if code == "":
         return None
     name = industry_names.get(code, "").strip()
-    if name == "" or name == BLANK_LABEL or name == OTHER_LABEL:
+    if name in ("", BLANK_LABEL, OTHER_LABEL):
         return None
     return name
 
@@ -381,6 +684,5 @@ def _month_label(key: str) -> str:
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
-    from datetime import date
 
     from sqlalchemy.orm import Session

@@ -26,6 +26,7 @@ import {
 } from '@/schemas/customer'
 import type {
   CustomerChartBucketCustomers,
+  CustomerChartKey,
   CustomerChartResponse,
   CustomerIndustryHierarchy,
   CustomerRelationDirection,
@@ -220,7 +221,38 @@ export interface CustomerIndustryInfo {
   secondary_name?: string | null  // 二级行业名称（如果是二级行业）
 }
 
-export interface CustomerResponse {
+export interface CustomerAnalysisFields {
+  // 触达热度 (7)
+  last_touchpoint_at?: string | null
+  days_since_last_touchpoint?: number | null
+  last_touchpoint_kind?: string | null
+  touchpoint_count_30d?: number | null
+  last_touchpoint_summary?: string | null
+  avg_activity_score_30d?: number | null
+  has_overdue_followup?: string | null
+  // 授权与续费 (2)
+  days_until_license_expiry?: number | null
+  deployment_count?: number | null
+  // 商机转化 (5)
+  open_opportunity_count?: number | null
+  open_opportunity_amount?: number | null
+  highest_opportunity_stage?: string | null
+  won_opportunity_count?: number | null
+  lost_opportunity_count?: number | null
+  // 合同与回款 (7)
+  total_contract_amount?: number | null
+  contract_count?: number | null
+  last_contract_signed_date?: string | null
+  total_paid_amount?: number | null
+  pending_payment_amount?: number | null
+  overdue_payment_amount?: number | null
+  payment_health_status?: string | null
+  // 关系覆盖 (2)
+  contact_count?: number | null
+  has_decision_maker?: string | null
+}
+
+export interface CustomerResponse extends CustomerAnalysisFields {
   id: string
   public_id: string
   account_name: string
@@ -286,7 +318,7 @@ export interface CustomerDefaultOpportunity {
   procurement_method_id: number | null
 }
 
-export interface CustomerDetailResponse {
+export interface CustomerDetailResponse extends CustomerAnalysisFields {
   id: string
   public_id: string
   account_name: string
@@ -391,7 +423,7 @@ export interface CustomerQueryParams {
   order_by?: string
   scope?: 'collaborated' | 'accessible' | 'public' | 'owned_or_collaborated'
 
-  chart?: 'status' | 'license' | 'scale' | 'industry' | 'city' | 'created_month'
+  chart?: CustomerChartKey
   bucket?: string
 }
 

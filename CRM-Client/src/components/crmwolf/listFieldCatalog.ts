@@ -1,8 +1,31 @@
-import type { ListFilterField, ListFilterFieldType, ListFilterOperator, ListFilterRangeConfig } from './listFilterTypes'
+import type { ListFilterField, ListFilterFieldType, ListFilterOperator, ListFilterPreset, ListFilterRangeConfig } from './listFilterTypes'
 import type { ListSortField } from './listSortTypes'
 
 export type ListFieldType = ListFilterFieldType
 export type ListFieldRole = 'keyword' | 'action' | 'decoration'
+export interface ListFieldGroupMeta {
+  key: string
+  label: string
+  accent: string
+  defaultExpanded?: boolean
+}
+
+const LIST_FIELD_GROUP_ACCENT_TOKENS: Record<string, string> = {
+  neutral: '--muted-foreground',
+  blue: '--brand',
+  green: '--status-success',
+  purple: '--status-info',
+  orange: '--status-warning',
+  teal: '--chart-5',
+}
+
+export function resolveListFieldGroupAccentToken(accent?: string): string {
+  if (accent === undefined) return '--muted-foreground'
+  const trimmed = accent.trim()
+  if (trimmed === '') return '--muted-foreground'
+  if (trimmed.startsWith('--')) return trimmed
+  return LIST_FIELD_GROUP_ACCENT_TOKENS[trimmed] ?? '--muted-foreground'
+}
 
 export interface ListFieldOption {
   value: string | number
@@ -26,6 +49,8 @@ export interface ListFieldQueryConfig {
   options?: ListFieldOption[]
   operators?: readonly ListFilterOperator[]
   range?: ListFilterRangeConfig
+  hint?: string
+  presets?: ListFilterPreset[]
 }
 
 /**
@@ -44,6 +69,7 @@ export interface ListFieldDefinition {
   /** 列展示可省略；筛选或排序开启时必填，决定控件类型。 */
   type?: ListFieldType
   options?: ListFieldOption[]
+  group?: string
   role?: ListFieldRole
   column?: true | false | ListFieldColumnConfig
   filter?: true | false | ListFieldQueryConfig
@@ -68,6 +94,7 @@ export interface DataTableExportField {
 export interface DataTableColumn {
   key: string
   title: string
+  group?: string
   role?: ListFieldRole
   width?: string
   align?: 'left' | 'center' | 'right'
@@ -165,10 +192,26 @@ function assertExportFields(fields: ListFieldDefinition[]): void {
   }
 }
 
-function assertListFieldCatalog(fields: ListFieldDefinition[]): void {
+function assertListFieldCatalog(
+  fields: ListFieldDefinition[],
+  fieldGroups?: readonly ListFieldGroupMeta[]
+): void {
   assertExportFields(fields)
+  let validGroupKeys: Set<string> | null = null
+  if (fieldGroups !== undefined) {
+    validGroupKeys = new Set<string>()
+    for (const group of fieldGroups) {
+      if (validGroupKeys.has(group.key)) {
+        throw new Error(`Duplicate list field group key: ${group.key}`)
+      }
+      validGroupKeys.add(group.key)
+    }
+  }
   const seenKeys = new Set<string>()
   for (const field of fields) {
+    if (validGroupKeys !== null && field.group !== undefined && !validGroupKeys.has(field.group)) {
+      throw new Error(`List field "${field.key}" references unknown group "${field.group}"`)
+    }
     if (seenKeys.has(field.key)) {
       throw new Error(`Duplicate list field key: ${field.key}`)
     }
@@ -216,16 +259,31 @@ function projectQueryField(
   if (config.range !== undefined) {
     projected.range = config.range
   }
+  if (field.group !== undefined) {
+    projected.group = field.group
+  }
+  if (config.hint !== undefined) {
+    projected.hint = config.hint
+  }
+  if (config.presets !== undefined) {
+    projected.presets = config.presets
+  }
   return projected
 }
 
-export function defineListFields(fields: ListFieldDefinition[]): ListFieldDefinition[] {
-  assertListFieldCatalog(fields)
+export function defineListFields(
+  fields: ListFieldDefinition[],
+  fieldGroups?: readonly ListFieldGroupMeta[]
+): ListFieldDefinition[] {
+  assertListFieldCatalog(fields, fieldGroups)
   return fields
 }
 
-export function projectListFieldCatalog(fields: ListFieldDefinition[]): ProjectedListFields {
-  assertListFieldCatalog(fields)
+export function projectListFieldCatalog(
+  fields: ListFieldDefinition[],
+  fieldGroups?: readonly ListFieldGroupMeta[]
+): ProjectedListFields {
+  assertListFieldCatalog(fields, fieldGroups)
   const columns: DataTableColumn[] = []
   const filterFields: ListFilterField[] = []
   const sortFields: ListSortField[] = []
@@ -236,7 +294,8 @@ export function projectListFieldCatalog(fields: ListFieldDefinition[]): Projecte
       const projected: DataTableColumn = {
         key: field.key,
         title: field.label,
-        ...(field.role !== undefined ? { role: field.role } : {})
+        ...(field.role !== undefined ? { role: field.role } : {}),
+        ...(field.group !== undefined ? { group: field.group } : {})
       }
       if (column.width !== undefined) projected.width = column.width
       if (column.align !== undefined) projected.align = column.align

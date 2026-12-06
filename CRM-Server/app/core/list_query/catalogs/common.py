@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Integer, ScalarSelect, String, and_, case, cast, exists, func, literal, or_, select
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import InstrumentedAttribute
+    from sqlalchemy.sql.elements import ColumnElement
 
 from app.constants.business_types import BusinessType
 from app.core.list_query.catalog import ListQueryField, SearchPredicate
@@ -59,7 +63,7 @@ def source_field(*, filter_column, sort_column) -> ListQueryField:
     )
 
 
-def user_name_expression(user_id_expression):
+def user_name_expression(user_id_expression: ColumnElement[Any] | InstrumentedAttribute[Any]) -> ScalarSelect[Any]:
     return (
         select(User.name)
         .where(User.id == cast(user_id_expression, Integer))
@@ -151,7 +155,7 @@ def customer_license_status_expression(context: ListQueryContext):
     )
 
 
-def collaborators_name_expression():
+def collaborators_name_expression() -> ScalarSelect[Any]:
     return (
         select(User.name)
         .where(

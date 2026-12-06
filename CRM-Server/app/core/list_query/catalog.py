@@ -47,6 +47,8 @@ class ListQueryField:
     # (e.g. a permanent License has no expiry date). Such rows are not empty and sort after all
     # non-null values in both directions.
     null_present_expression_builder: ExpressionBuilder | None = None
+    # Opt-in: NULL values sort after every non-null value in both directions (e.g. "never touched").
+    nulls_last: bool = False
 
     def null_present_expression(self, context: ListQueryContext | None = None) -> Any:
         if self.null_present_expression_builder is None:

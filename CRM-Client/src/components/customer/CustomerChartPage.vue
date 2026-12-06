@@ -9,8 +9,8 @@ import ChartBucketActionList, { type ChartBucketAction } from '@/components/crmw
 import ChartBucketDialog from '@/components/crmwolf/chart/ChartBucketDialog.vue'
 import ChartCardFrame from '@/components/crmwolf/chart/ChartCardFrame.vue'
 import ChartPageShell from '@/components/crmwolf/chart/ChartPageShell.vue'
-import type { CustomerChartBucket, CustomerChartBucketCustomers, CustomerChartCard, CustomerChartResponse } from '@/schemas/customer'
-
+import type { CustomerChartBucket, CustomerChartBucketCustomers, CustomerChartCard, CustomerChartKey, CustomerChartResponse } from '@/schemas/customer'
+import { formatCompactCurrency } from '@/utils/format'
 const CHART_COLOR = 'hsl(var(--chart-1))'
 const CHART_COLORS = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))', 'hsl(var(--chart-4))', 'hsl(var(--chart-5))']
 
@@ -36,11 +36,50 @@ interface PieDatum { key: string, label: string, count: number, ratio: number, f
 interface RankDatum { index: number, label: string, count: number, ratio: number }
 interface CustomerBucketAction extends ChartBucketAction { card: CustomerChartCard, bucket: CustomerChartBucket }
 
+type ChartThemeKey = 'basic' | 'touchpoint' | 'opportunity' | 'value'
+
+interface ChartThemeDef {
+  key: ChartThemeKey
+  label: string
+  cardKeys: readonly CustomerChartKey[]
+}
+
+const CHART_THEMES: readonly ChartThemeDef[] = [
+  { key: 'basic', label: '基础画像', cardKeys: ['status', 'license', 'scale', 'industry', 'city', 'created_month'] },
+  { key: 'touchpoint', label: '触达与活跃', cardKeys: ['untouched_days', 'touchpoint_freq_30d', 'followup_compliance'] },
+  { key: 'opportunity', label: '商机与转化', cardKeys: ['opportunity_coverage', 'open_opportunity_stage'] },
+  { key: 'value', label: '价值与续费', cardKeys: ['license_renewal_window', 'ltv_tier', 'payment_health'] },
+]
+
+const DONUT_CARD_KEYS = new Set<CustomerChartKey>([
+  'status',
+  'license',
+  'scale',
+  'untouched_days',
+  'followup_compliance',
+  'opportunity_coverage',
+  'license_renewal_window',
+  'payment_health',
+])
+
+const TOP_EIGHT_BAR_KEYS = new Set<CustomerChartKey>(['industry', 'city'])
+
+const activeTheme = ref<ChartThemeKey>('basic')
 const population = computed(() => props.chart?.population ?? 0)
-const pieCards = computed(() => (props.chart?.cards ?? []).filter((card) => card.key === 'status' || card.key === 'license' || card.key === 'scale'))
-const industryCard = computed(() => props.chart?.cards.find((card) => card.key === 'industry') ?? null)
-const cityCard = computed(() => props.chart?.cards.find((card) => card.key === 'city') ?? null)
-const monthCard = computed(() => props.chart?.cards.find((card) => card.key === 'created_month') ?? null)
+const cardMap = computed(() => {
+  const map = new Map<CustomerChartKey, CustomerChartCard>()
+  for (const card of props.chart?.cards ?? []) {
+    map.set(card.key, card)
+  }
+  return map
+})
+const activeThemeCards = computed<CustomerChartCard[]>(() => {
+  const theme = CHART_THEMES.find((item) => item.key === activeTheme.value) ?? CHART_THEMES[0]
+  if (!theme) return []
+  return theme.cardKeys
+    .map((key) => cardMap.value.get(key))
+    .filter((card): card is CustomerChartCard => card !== undefined)
+})
 const TOP_EIGHT_HELP = '只留数量最多的 8 个，其余并进「其他」'
 const selectedCard = ref<CustomerChartCard | null>(null)
 const selectedBucket = ref<CustomerChartBucket | null>(null)
@@ -68,7 +107,23 @@ function viewBucket(card: CustomerChartCard, bucket: CustomerChartBucket): void 
 }
 
 function countText(bucket: CustomerChartBucket): string {
+  if (bucket.amount != null) {
+    return `${bucket.count} 家 · ${formatCompactCurrency(bucket.amount)}`
+  }
   return `${bucket.count} 家 · ${bucket.ratio}%`
+}
+
+function isDonutCard(card: CustomerChartCard): boolean {
+  return DONUT_CARD_KEYS.has(card.key)
+}
+
+function isTopEightBarCard(card: CustomerChartCard): boolean {
+  return TOP_EIGHT_BAR_KEYS.has(card.key)
+}
+
+function barMaxCount(card: CustomerChartCard): number {
+  const source = isTopEightBarCard(card) ? namedBuckets(card) : card.buckets
+  return Math.max(...source.map((item) => item.count), 1)
 }
 
 function sliceColor(index: number, key: string): string {
@@ -144,85 +199,127 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
     </template>
     <template #empty><DataViewStatePanel state="empty" empty-title="暂无客户图表" /></template>
     <template #summary>
-      <header class="customer-chart-page__heading">
-        <h2>{{ population }} 家</h2>
-        <FieldHelpTip label="客户统计口径">当前筛选范围内的全部客户，不区分负责人</FieldHelpTip>
-      </header>
+      <div class="customer-chart-page__summary-bar">
+        <header class="customer-chart-page__heading">
+          <h2>{{ population }} 家</h2>
+          <FieldHelpTip label="客户统计口径">当前筛选范围内的全部客户，不区分负责人</FieldHelpTip>
+        </header>
+        <div class="customer-chart-page__themes" role="tablist" aria-label="图表主题">
+          <button
+            v-for="theme in CHART_THEMES"
+            :key="theme.key"
+            type="button"
+            role="tab"
+            :aria-selected="activeTheme === theme.key"
+            :data-testid="`customer-chart-theme-${theme.key}`"
+            class="customer-chart-page__theme-pill"
+            :class="{ 'is-active': activeTheme === theme.key }"
+            @click="activeTheme = theme.key"
+          >
+            <span>{{ theme.label }}</span>
+            <span class="customer-chart-page__theme-count tabular-nums">{{ theme.cardKeys.length }}</span>
+          </button>
+        </div>
+      </div>
     </template>
     <template #inline-error><p v-if="error" class="customer-chart-page__refresh-error" role="alert">{{ error }}</p></template>
     <div v-if="chart" class="customer-chart-page__grid">
-      <ChartCardFrame v-for="card in pieCards" :key="card.key" :card-key="card.key" :title="card.title" content-class="customer-chart-page__donut-content">
-        <template #content>
-          <ChartContainer
-            :config="pieConfig(card)"
-            class="aspect-square h-[220px] w-[220px]"
-            :style="{
-              '--vis-donut-central-label-font-size': '22px',
-              '--vis-donut-central-label-font-weight': '600',
-              '--vis-donut-central-label-text-color': 'hsl(var(--foreground))',
-              '--vis-donut-central-sub-label-text-color': 'hsl(var(--muted-foreground))',
-            }"
-          >
-            <VisSingleContainer :data="pieData(card)" :margin="{ top: 8, bottom: 8 }">
-              <VisDonut
-                :value="(datum: PieDatum) => datum.count"
-                :color="(datum: PieDatum) => datum.fill"
-                :arc-width="30"
-                :central-label-offset-y="10"
-                :central-label="String(population)"
-                central-sub-label="客户"
-                :events="{ [Donut.selectors.segment]: { click: (datum: PieDatum) => { const bucket = card.buckets.find((item) => item.key === datum.key); if (bucket) viewBucket(card, bucket) } } }"
-              />
-              <ChartTooltip :triggers="chartTriggers(Donut.selectors.segment, pieConfig(card))" />
-            </VisSingleContainer>
-          </ChartContainer>
-          <ChartBucketActionList :actions="bucketActions(card, true).map((action, index) => ({ ...action, color: sliceColor(index, action.bucket.key) }))" :aria-label="card.title" :test-id-prefix="`customer-${card.key}-bucket`" @activate="activate" />
-        </template>
-      </ChartCardFrame>
+      <template v-for="card in activeThemeCards" :key="card.key">
+        <ChartCardFrame
+          v-if="isDonutCard(card)"
+          :card-key="card.key"
+          :title="card.title"
+          :help="card.description ?? ''"
+          content-class="customer-chart-page__donut-content"
+        >
+          <template #content>
+            <ChartContainer
+              :config="pieConfig(card)"
+              class="aspect-square h-[220px] w-[220px]"
+              :style="{
+                '--vis-donut-central-label-font-size': '22px',
+                '--vis-donut-central-label-font-weight': '600',
+                '--vis-donut-central-label-text-color': 'hsl(var(--foreground))',
+                '--vis-donut-central-sub-label-text-color': 'hsl(var(--muted-foreground))',
+              }"
+            >
+              <VisSingleContainer :data="pieData(card)" :margin="{ top: 8, bottom: 8 }">
+                <VisDonut
+                  :value="(datum: PieDatum) => datum.count"
+                  :color="(datum: PieDatum) => datum.fill"
+                  :arc-width="30"
+                  :central-label-offset-y="10"
+                  :central-label="String(population)"
+                  central-sub-label="客户"
+                  :events="{ [Donut.selectors.segment]: { click: (datum: PieDatum) => { const bucket = card.buckets.find((item) => item.key === datum.key); if (bucket) viewBucket(card, bucket) } } }"
+                />
+                <ChartTooltip :triggers="chartTriggers(Donut.selectors.segment, pieConfig(card))" />
+              </VisSingleContainer>
+            </ChartContainer>
+            <ChartBucketActionList
+              :actions="bucketActions(card, true).map((action, index) => ({ ...action, color: sliceColor(index, action.bucket.key) }))"
+              :aria-label="card.title"
+              :test-id-prefix="`customer-${card.key}-bucket`"
+              @activate="activate"
+            />
+          </template>
+        </ChartCardFrame>
 
-      <ChartCardFrame v-if="industryCard" :card-key="industryCard.key" :title="industryCard.title" :help="TOP_EIGHT_HELP">
-        <template #content>
-          <ChartBucketActionList :actions="bucketActions(industryCard)" :aria-label="industryCard.title" test-id-prefix="customer-industry-bucket" @activate="activate">
-            <template #default="{ action }">
-              <span class="grid w-full grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm">
-                <span class="truncate">{{ action.label }}</span>
-                <span class="h-2 overflow-hidden rounded-full bg-muted"><span class="block h-full rounded-full bg-brand" :style="{ width: `${Math.round((action.bucket.count / Math.max(...namedBuckets(industryCard).map((item) => item.count), 1)) * 100)}%` }" /></span>
-                <span class="text-muted-foreground tabular-nums">{{ countText(action.bucket) }}</span>
-              </span>
-            </template>
-          </ChartBucketActionList>
-        </template>
-      </ChartCardFrame>
+        <ChartCardFrame
+          v-else-if="card.key === 'created_month'"
+          :card-key="card.key"
+          :title="card.title"
+          help="最近 6 个月，每个月新建了多少家"
+          wide
+        >
+          <template #content>
+            <ChartContainer :config="monthConfig" class="aspect-auto h-[240px]">
+              <VisXYContainer :data="rankData(card)" :height="220">
+                <VisArea :x="(datum: RankDatum) => datum.index" :y="(datum: RankDatum) => datum.count" :color="monthConfig.count.color" :opacity="0.4" :events="{ [Area.selectors.area]: { click: (datum: RankDatum) => openRank(card, datum) } }" />
+                <VisLine :x="(datum: RankDatum) => datum.index" :y="(datum: RankDatum) => datum.count" :color="monthConfig.count.color" :line-width="1" />
+                <VisAxis type="x" :tick-line="false" :domain-line="false" :grid-line="false" :num-ticks="card.buckets.length" :tick-values="rankData(card).map((datum) => datum.index)" :tick-format="(value: number) => card.buckets[Math.round(value)]?.label ?? ''" />
+                <VisAxis type="y" :num-ticks="3" :tick-line="false" :domain-line="false" />
+                <ChartTooltip />
+                <ChartCrosshair :template="componentToString(monthConfig, ChartTooltipContent, { labelKey: 'label' })" :color="monthConfig.count.color" />
+              </VisXYContainer>
+            </ChartContainer>
+            <ChartBucketActionList class="customer-chart-page__month-actions sr-only" :actions="bucketActions(card, true)" :aria-label="card.title" test-id-prefix="customer-month-bucket" @activate="activate" />
+          </template>
+        </ChartCardFrame>
 
-      <ChartCardFrame v-if="cityCard" :card-key="cityCard.key" :title="cityCard.title" :help="TOP_EIGHT_HELP" wide>
-        <template #content>
-          <ChartBucketActionList :actions="bucketActions(cityCard)" :aria-label="cityCard.title" test-id-prefix="customer-city-bucket" @activate="activate">
-            <template #default="{ action }">
-              <span class="grid w-full grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm">
-                <span class="truncate">{{ action.label }}</span>
-                <span class="h-2 overflow-hidden rounded-full bg-muted"><span class="block h-full rounded-full bg-brand" :style="{ width: `${Math.round((action.bucket.count / Math.max(...namedBuckets(cityCard).map((item) => item.count), 1)) * 100)}%` }" /></span>
-                <span class="text-muted-foreground tabular-nums">{{ countText(action.bucket) }}</span>
-              </span>
-            </template>
-          </ChartBucketActionList>
-        </template>
-      </ChartCardFrame>
-
-      <ChartCardFrame v-if="monthCard" :card-key="monthCard.key" :title="monthCard.title" help="最近 6 个月，每个月新建了多少家" wide>
-        <template #content>
-          <ChartContainer :config="monthConfig" class="aspect-auto h-[240px]">
-            <VisXYContainer :data="rankData(monthCard)" :height="220">
-              <VisArea :x="(datum: RankDatum) => datum.index" :y="(datum: RankDatum) => datum.count" :color="monthConfig.count.color" :opacity="0.4" :events="{ [Area.selectors.area]: { click: (datum: RankDatum) => openRank(monthCard, datum) } }" />
-              <VisLine :x="(datum: RankDatum) => datum.index" :y="(datum: RankDatum) => datum.count" :color="monthConfig.count.color" :line-width="1" />
-              <VisAxis type="x" :tick-line="false" :domain-line="false" :grid-line="false" :num-ticks="monthCard.buckets.length" :tick-values="rankData(monthCard).map((datum) => datum.index)" :tick-format="(value: number) => monthCard?.buckets[Math.round(value)]?.label ?? ''" />
-              <VisAxis type="y" :num-ticks="3" :tick-line="false" :domain-line="false" />
-              <ChartTooltip />
-              <ChartCrosshair :template="componentToString(monthConfig, ChartTooltipContent, { labelKey: 'label' })" :color="monthConfig.count.color" />
-            </VisXYContainer>
-          </ChartContainer>
-          <ChartBucketActionList class="customer-chart-page__month-actions sr-only" :actions="bucketActions(monthCard, true)" :aria-label="monthCard.title" test-id-prefix="customer-month-bucket" @activate="activate" />
-        </template>
-      </ChartCardFrame>
+        <ChartCardFrame
+          v-else
+          :card-key="card.key"
+          :title="card.title"
+          :help="isTopEightBarCard(card) ? TOP_EIGHT_HELP : (card.description ?? '')"
+          :wide="card.key === 'city' || card.key === 'open_opportunity_stage'"
+        >
+          <template #content>
+            <ChartBucketActionList
+              :actions="bucketActions(card, !isTopEightBarCard(card))"
+              :aria-label="card.title"
+              :test-id-prefix="`customer-${card.key}-bucket`"
+              @activate="activate"
+            >
+              <template #default="{ action }">
+                <span class="grid w-full grid-cols-[104px_minmax(0,1fr)_auto] items-center gap-3 text-left text-sm">
+                  <span class="truncate">{{ action.label }}</span>
+                  <span class="h-2 overflow-hidden rounded-full bg-muted">
+                    <span
+                      class="block h-full rounded-full"
+                      :style="{
+                        width: `${Math.round((action.bucket.count / barMaxCount(card)) * 100)}%`,
+                        backgroundColor: CHART_COLOR,
+                      }"
+                    />
+                  </span>
+                  <span class="text-muted-foreground tabular-nums">{{ countText(action.bucket) }}</span>
+                </span>
+              </template>
+            </ChartBucketActionList>
+          </template>
+        </ChartCardFrame>
+      </template>
     </div>
     <template #overlays>
       <ChartBucketDialog
@@ -261,6 +358,30 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
 .customer-chart-page__refresh-error { display: flex; align-items: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
 .customer-chart-page__heading { display: flex; align-items: center; gap: $space-1; }
 .customer-chart-page__heading h2 { margin: 0; font-size: var(--font-size-body-strong); line-height: 1.25; }
+.customer-chart-page__summary-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: $space-3; }
+.customer-chart-page__themes { display: inline-flex; flex-wrap: wrap; align-items: center; gap: $space-2; }
+.customer-chart-page__theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-1;
+  height: var(--control-h-sm);
+  padding: 0 $space-3;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-md);
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-control-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+.customer-chart-page__theme-pill:hover { color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / 0.2); }
+.customer-chart-page__theme-pill.is-active {
+  background: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+.customer-chart-page__theme-count { opacity: 0.75; font-size: var(--font-size-caption); }
 .customer-chart-page__refresh-error { margin: $space-1 0 0; color: hsl(var(--muted-foreground)); }
 .customer-chart-page__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: $space-3; }
 .customer-chart-dialog-list { display: flex; flex-direction: column; }

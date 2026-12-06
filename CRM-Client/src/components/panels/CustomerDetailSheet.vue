@@ -81,6 +81,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
 import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberResponse, type CustomerRelationResponse } from '@/api/customer'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
+import { formatCompactCurrency } from '@/utils/format'
 import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
 import { confirmDialog } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
@@ -1248,6 +1249,118 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 })
 
+interface AnalysisSummaryCell {
+  key: string
+  label: string
+  primary: string
+  primaryTone?: 'danger' | 'warning' | undefined
+  secondary: string
+  secondaryTone?: 'danger' | 'warning' | undefined
+}
+
+interface CustomerAnalysisSummary {
+  riskCount: number
+  riskSummary: string
+  cells: AnalysisSummaryCell[]
+}
+
+const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
+  const c = customer.value
+  if (!c) return null
+
+  const hasOverdueFollowup = c.has_overdue_followup === 'YES'
+  const daysSince = c.days_since_last_touchpoint
+  const isTouchpointSleeping = daysSince == null || daysSince >= 30
+  const overduePayment = c.overdue_payment_amount ?? 0
+  const hasOverduePayment = overduePayment > 0
+  const permanent = isPermanentLicense(c)
+  const daysUntilLicense = c.days_until_license_expiry
+  const isLicenseExpiring = !permanent && daysUntilLicense != null && daysUntilLicense <= 30
+  const contactCount = c.contact_count ?? c.contacts?.length ?? 0
+  const hasDecisionMaker = c.has_decision_maker === 'YES'
+  const isMissingDecisionMaker = contactCount > 0 && !hasDecisionMaker
+
+  const risks: string[] = []
+  if (hasOverdueFollowup) risks.push('有逾期跟进')
+  if (isTouchpointSleeping) risks.push(daysSince == null ? '从未触达' : `已 ${daysSince} 天未触达`)
+  if (hasOverduePayment) risks.push(`逾期回款 ${formatCompactCurrency(overduePayment)}`)
+  if (isLicenseExpiring) {
+    risks.push(daysUntilLicense < 0 ? `授权已过期 ${Math.abs(daysUntilLicense)} 天` : `授权剩 ${daysUntilLicense} 天到期`)
+  }
+  if (isMissingDecisionMaker) risks.push('有联系人但未标决策人')
+
+  const touchpointPrimary = daysSince == null ? '从未触达' : `${daysSince} 天未触达`
+  const scorePart = c.avg_activity_score_30d != null
+    ? ` · 均分 ${Number(Number(c.avg_activity_score_30d).toFixed(1))}`
+    : ''
+  const overdueFollowupPart = hasOverdueFollowup ? ' · 有逾期跟进' : ''
+  const touchpointSecondary = `近30天 ${c.touchpoint_count_30d ?? 0} 次${scorePart}${overdueFollowupPart}`
+
+  const openOppCount = c.open_opportunity_count ?? 0
+  const oppPrimary = openOppCount > 0
+    ? `${openOppCount} 笔 · ${formatCompactCurrency(c.open_opportunity_amount ?? 0)}`
+    : '无在途商机'
+  const oppSecondary = `${c.highest_opportunity_stage != null && c.highest_opportunity_stage !== '' ? `${c.highest_opportunity_stage} · ` : ''}历史赢单 ${c.won_opportunity_count ?? 0}`
+
+  const contractCount = c.contract_count ?? 0
+  const contractPrimary = contractCount === 0
+    ? `${formatCompactCurrency(0)}（新客）`
+    : formatCompactCurrency(c.total_contract_amount ?? 0)
+  const pendingPayment = c.pending_payment_amount ?? 0
+  const contractSecondary = pendingPayment <= 0 && overduePayment <= 0
+    ? '无待回款 / 无逾期'
+    : `待回款 ${formatCompactCurrency(Math.max(pendingPayment, 0))} / 逾期 ${formatCompactCurrency(overduePayment)}`
+
+  let licensePrimary = '未授权'
+  if (permanent) {
+    licensePrimary = '永久授权'
+  } else if (daysUntilLicense != null) {
+    const prefix = c.license_type === 'TRIAL' ? '试用 · ' : c.license_type === 'OFFICIAL' ? '正式 · ' : ''
+    licensePrimary = daysUntilLicense < 0
+      ? `${prefix}已过期 ${Math.abs(daysUntilLicense)} 天`
+      : `${prefix}剩 ${daysUntilLicense} 天`
+  }
+  const relationSecondary = contactCount > 0
+    ? `联系人 ${contactCount} · ${hasDecisionMaker ? '已标决策人' : '未标决策人'}`
+    : '联系人 0'
+
+  return {
+    riskCount: risks.length,
+    riskSummary: risks.join('；'),
+    cells: [
+      {
+        key: 'touchpoint',
+        label: '触达热度',
+        primary: touchpointPrimary,
+        primaryTone: isTouchpointSleeping ? 'danger' : undefined,
+        secondary: touchpointSecondary,
+        secondaryTone: hasOverdueFollowup ? 'danger' : undefined,
+      },
+      {
+        key: 'opportunity',
+        label: '商机转化',
+        primary: oppPrimary,
+        secondary: oppSecondary,
+      },
+      {
+        key: 'contract_payment',
+        label: '合同与回款',
+        primary: contractPrimary,
+        secondary: contractSecondary,
+        secondaryTone: hasOverduePayment ? 'danger' : undefined,
+      },
+      {
+        key: 'license_relationship',
+        label: '授权 & 关系',
+        primary: licensePrimary,
+        primaryTone: isLicenseExpiring ? (daysUntilLicense < 0 ? 'danger' : 'warning') : undefined,
+        secondary: relationSecondary,
+        secondaryTone: isMissingDecisionMaker ? 'warning' : undefined,
+      },
+    ],
+  }
+})
+
 </script>
 
 <template>
@@ -1451,6 +1564,46 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   </button>
                 </div>
               </div>
+              <section
+                v-if="customer && !isSourceMode && customerAnalysisSummary"
+                class="customer-analysis-summary"
+                aria-label="客户分析摘要"
+                data-testid="customer-analysis-summary"
+              >
+                <header class="customer-analysis-summary__header">
+                  <h3 class="customer-analysis-summary__title">客户分析摘要（4 维实时聚合）</h3>
+                  <StatusBadge
+                    v-if="customerAnalysisSummary.riskCount > 0"
+                    type="generic"
+                    status="danger"
+                    :label="`${customerAnalysisSummary.riskCount} 项风险`"
+                    :title="customerAnalysisSummary.riskSummary"
+                    data-testid="customer-analysis-risk-badge"
+                  />
+                </header>
+                <div class="customer-analysis-summary__grid">
+                  <div
+                    v-for="cell in customerAnalysisSummary.cells"
+                    :key="cell.key"
+                    class="customer-analysis-summary__cell"
+                    :data-testid="`customer-analysis-cell-${cell.key}`"
+                  >
+                    <span class="customer-analysis-summary__label">{{ cell.label }}</span>
+                    <span
+                      class="customer-analysis-summary__primary tabular-nums"
+                      :data-tone="cell.primaryTone"
+                    >
+                      {{ cell.primary }}
+                    </span>
+                    <span
+                      class="customer-analysis-summary__secondary tabular-nums"
+                      :data-tone="cell.secondaryTone"
+                    >
+                      {{ cell.secondary }}
+                    </span>
+                  </div>
+                </div>
+              </section>
               <MobileAttributeCard
                 v-if="isMobile"
                 :title="isSourceMode ? (customer?.account_name || '基本信息') : '基本信息'"
@@ -2144,6 +2297,87 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
   display: none;
 }
 
+.customer-analysis-summary {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  padding: $space-4;
+  border-radius: var(--radius-lg);
+  background: hsl(var(--muted));
+}
+
+.customer-analysis-summary__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+}
+
+.customer-analysis-summary__title {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  line-height: 16px;
+}
+
+.customer-analysis-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: $space-3;
+}
+
+.customer-analysis-summary__cell {
+  display: flex;
+  flex-direction: column;
+  gap: $space-1;
+  min-width: 0;
+  padding: $space-3;
+  border-radius: var(--radius-md);
+  background: hsl(var(--card));
+}
+
+.customer-analysis-summary__label {
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+  line-height: 16px;
+}
+
+.customer-analysis-summary__primary {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &[data-tone='danger'] {
+    color: hsl(var(--status-danger-fg));
+  }
+
+  &[data-tone='warning'] {
+    color: hsl(var(--status-warning-fg));
+  }
+}
+
+.customer-analysis-summary__secondary {
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &[data-tone='danger'] {
+    color: hsl(var(--status-danger-fg));
+  }
+
+  &[data-tone='warning'] {
+    color: hsl(var(--status-warning-fg));
+  }
+}
+
 @media (max-width: $bp-sm - 1) {
   .customer-detail-sheet__header {
     display: none;
@@ -2163,6 +2397,9 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
     gap: var(--mobile-section-gap);
     padding: var(--mobile-body-top) var(--mobile-page-x) calc(var(--mobile-body-bottom) + var(--safe-bottom));
     overflow-x: hidden;
+  }
+  .customer-analysis-summary__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .info-card__desktop-title {

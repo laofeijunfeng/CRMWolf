@@ -122,6 +122,13 @@ export interface ListFilterRangeConfig {
   ticks?: readonly number[]
 }
 
+/** 字段级快捷条件 chip：点击后把 op/value 写入该字段的筛选草稿。 */
+export interface ListFilterPreset {
+  label: string
+  op: ListFilterOperator
+  value?: ListFilterCondition['value']
+}
+
 export interface ListFilterField {
   key: string
   label: string
@@ -129,6 +136,11 @@ export interface ListFilterField {
   options?: ListFilterOption[]
   operators?: readonly ListFilterOperator[]
   range?: ListFilterRangeConfig
+  /** 所属字段分组 key（ListFieldGroupMeta.key）；仅在弹层收到 fieldGroups 时生效。 */
+  group?: string
+  /** 值输入下方 / 排序项下方的说明文字。 */
+  hint?: string
+  presets?: readonly ListFilterPreset[]
 }
 
 export interface ListFilterCondition {

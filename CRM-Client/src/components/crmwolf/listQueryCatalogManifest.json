@@ -608,6 +608,22 @@
         "not_contains"
       ]
     },
+    "avg_activity_score_30d": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
     "city": {
       "type": "text",
       "filterable": true,
@@ -650,6 +666,38 @@
         "not_in"
       ]
     },
+    "contact_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "contract_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
     "created_time": {
       "type": "date",
       "filterable": true,
@@ -683,7 +731,98 @@
         "not_contains"
       ]
     },
+    "days_since_last_touchpoint": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "days_until_license_expiry": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
     "default_procurement_method": {
+      "type": "text",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains"
+      ]
+    },
+    "deployment_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "has_decision_maker": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
+    "has_overdue_followup": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
+    "highest_opportunity_stage": {
       "type": "text",
       "filterable": true,
       "sortable": true,
@@ -711,6 +850,26 @@
         "not_in"
       ]
     },
+    "last_contract_signed_date": {
+      "type": "date",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "after",
+        "before",
+        "between",
+        "current_quarter",
+        "current_year",
+        "eq",
+        "is_empty",
+        "is_not_empty",
+        "past_1_month",
+        "past_1_week",
+        "past_3_days",
+        "previous_quarter",
+        "previous_year"
+      ]
+    },
     "last_modified_time": {
       "type": "date",
       "filterable": true,
@@ -729,6 +888,41 @@
         "past_3_days",
         "previous_quarter",
         "previous_year"
+      ]
+    },
+    "last_touchpoint_at": {
+      "type": "date",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "after",
+        "before",
+        "between",
+        "current_quarter",
+        "current_year",
+        "eq",
+        "is_empty",
+        "is_not_empty",
+        "past_1_month",
+        "past_1_week",
+        "past_3_days",
+        "previous_quarter",
+        "previous_year"
+      ]
+    },
+    "last_touchpoint_kind": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
       ]
     },
     "license_authorized_users": {
@@ -781,6 +975,70 @@
         "not_in"
       ]
     },
+    "lost_opportunity_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "open_opportunity_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "open_opportunity_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "overdue_payment_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
     "owner_id": {
       "type": "enum",
       "filterable": true,
@@ -794,6 +1052,37 @@
         "neq",
         "not_contains",
         "not_in"
+      ]
+    },
+    "payment_health_status": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
+    "pending_payment_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
       ]
     },
     "primary_contact_mobile": {
@@ -879,6 +1168,70 @@
         "in",
         "neq",
         "not_in"
+      ]
+    },
+    "total_contract_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "total_paid_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "touchpoint_count_30d": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "won_opportunity_count": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
       ]
     }
   },

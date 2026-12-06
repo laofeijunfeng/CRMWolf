@@ -545,7 +545,7 @@ describe('useCustomFilterViews', () => {
       activeSorts,
       activeColumns,
       activeDisplayMode: displayMode,
-      getBuiltInFilters: () => [],
+      getBuiltInPreset: () => ({ filters: [] }),
       refresh: vi.fn().mockResolvedValue(true),
     })
 
@@ -571,9 +571,9 @@ describe('useCustomFilterViews', () => {
       activeSorts: ref<ListSortCondition[]>([]),
       activeColumns: ref([]),
       activeDisplayMode: ref<ViewDisplayMode>('table'),
-      getBuiltInFilters: tab => tab === 'active'
-        ? [{ field: 'status', op: 'in', value: ['ACTIVE', 'WON'] }]
-        : [],
+      getBuiltInPreset: tab => tab === 'active'
+        ? { filters: [{ field: 'status', op: 'in', value: ['ACTIVE', 'WON'] }] }
+        : { filters: [] },
       refresh: vi.fn().mockResolvedValue(true),
     })
 
@@ -839,5 +839,75 @@ describe('useCustomFilterViews', () => {
     expect(activeTab.value).toBe('custom-view:4')
     expect(activeFilters.value).toEqual([{ field: 'status', op: 'eq', value: ['active'] }])
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes built-in preset filterConditions on tabs and materializes preset filters, sorts, and visibleColumns on save', async () => {
+    const activeTab = ref('vip_sleeping')
+    const activeFilters = ref<ListFilterCondition[]>([
+      { field: 'days_since_last_touchpoint', op: 'gte', value: 60 },
+    ])
+    const activeSorts = ref<ListSortCondition[]>([])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([
+      { key: 'account_name', order: 0, visible: true },
+      { key: 'days_since_last_touchpoint', order: 1, visible: false },
+      { key: 'total_contract_amount', order: 2, visible: false },
+    ])
+    const refresh = vi.fn().mockResolvedValue(true)
+
+    const views = useCustomFilterViews({
+      viewKey: 'customers.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      refresh,
+      getBuiltInPreset: (tabKey) => {
+        if (tabKey === 'vip_sleeping') {
+          return {
+            filters: [
+              { field: 'total_contract_amount', op: 'gte', value: 100000 },
+              { field: 'days_since_last_touchpoint', op: 'gte', value: 30 },
+            ],
+            sorts: [{ field: 'days_since_last_touchpoint', direction: 'desc' }],
+            visibleColumns: ['days_since_last_touchpoint', 'total_contract_amount'],
+          }
+        }
+        return { filters: [], sorts: [] }
+      },
+    })
+
+    // Built-in tabs expose preset filterConditions
+    const tabs = views.mergeTabs([
+      { key: 'all', label: '全部客户' },
+      { key: 'vip_sleeping', label: '大客沉睡' },
+    ])
+    expect(tabs.find((tab) => tab.key === 'vip_sleeping')?.filterConditions).toEqual([
+      { field: 'total_contract_amount', op: 'gte', value: 100000 },
+      { field: 'days_since_last_touchpoint', op: 'gte', value: 30 },
+    ])
+    expect(tabs.find((tab) => tab.key === 'all')?.filterConditions).toEqual([])
+
+    // Saving from a built-in preset tab merges preset filters (explicit user filter wins on same field),
+    // falls back to preset sorts, and forces preset visibleColumns visible in the saved snapshot.
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValue({
+      ...customView,
+      id: 12,
+      preference_key: 'custom:12',
+      name: '大客沉睡',
+    })
+    await views.saveAsCustomView([{ field: 'days_since_last_touchpoint', op: 'gte', value: 60 }])
+
+    const createCalls = vi.mocked(viewPreferenceApi.createCustomView).mock.calls
+    const createCall = createCalls[createCalls.length - 1]
+    expect(createCall?.[0]).toBe('customers.list')
+    expect(createCall?.[1].config.filters).toEqual([
+      { field: 'total_contract_amount', op: 'gte', value: 100000 },
+      { field: 'days_since_last_touchpoint', op: 'gte', value: 60 },
+    ])
+    expect(createCall?.[1].config.sorts).toEqual([
+      { field: 'days_since_last_touchpoint', direction: 'desc' },
+    ])
+    expect(createCall?.[1].config.columns.find((col) => col.key === 'days_since_last_touchpoint')?.visible).toBe(true)
+    expect(createCall?.[1].config.columns.find((col) => col.key === 'total_contract_amount')?.visible).toBe(true)
   })
 })

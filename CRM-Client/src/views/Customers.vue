@@ -24,13 +24,14 @@ import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
 import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { defineListFields, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
-import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
+import type { ListFilterCondition, ListFilterOperator } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
+import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import {
@@ -70,7 +71,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { hasCustomerRight } from '@/utils/customerRights'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
-import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { isCustomFilterViewTab, useCustomFilterViews, type BuiltInViewPreset } from '@/composables/useCustomFilterViews'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { companyScaleOptions } from '@/schemas/customer-form'
@@ -251,8 +252,37 @@ const loseForm = reactive<CustomerLoseRequest>({
 // ==================== ContextTabs 配置 ====================
 const tabs = [
   { key: 'all', label: '所有客户' },
-  { key: 'public', label: '公海客户' }
+  { key: 'public', label: '公海客户' },
+  { key: 'vip_sleeping', label: '大客户沉睡预警' },
+  { key: 'stalled_opportunities', label: '在途商机停滞' },
+  { key: 'overdue_payments', label: '有逾期回款' },
 ]
+
+const builtInPresets: Record<string, BuiltInViewPreset> = {
+  vip_sleeping: {
+    filters: [
+      { field: 'total_contract_amount', op: 'gte', value: 500000 },
+      { field: 'days_since_last_touchpoint', op: 'gte', value: 30 },
+    ],
+    sorts: [{ field: 'days_since_last_touchpoint', direction: 'desc' }],
+    visibleColumns: ['total_contract_amount', 'days_since_last_touchpoint', 'last_touchpoint_at'],
+  },
+  stalled_opportunities: {
+    filters: [
+      { field: 'open_opportunity_count', op: 'gte', value: 1 },
+      { field: 'days_since_last_touchpoint', op: 'gte', value: 14 },
+    ],
+    sorts: [{ field: 'open_opportunity_amount', direction: 'desc' }],
+    visibleColumns: ['open_opportunity_count', 'open_opportunity_amount', 'days_since_last_touchpoint'],
+  },
+  overdue_payments: {
+    filters: [
+      { field: 'payment_health_status', op: 'in', value: ['OVERDUE'] },
+    ],
+    sorts: [{ field: 'overdue_payment_amount', direction: 'desc' }],
+    visibleColumns: ['payment_health_status', 'overdue_payment_amount', 'pending_payment_amount'],
+  },
+}
 const customerPageScope = 'owned_or_collaborated' as const
 
 const activeTab = ref('all')
@@ -280,6 +310,29 @@ const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
 
+const activeBuiltInPreset = computed<BuiltInViewPreset | undefined>(() =>
+  isCustomFilterViewTab(activeTab.value) ? undefined : builtInPresets[activeTab.value]
+)
+
+const effectiveFilters = computed<ListFilterCondition[]>(() => {
+  const presetFilters = activeBuiltInPreset.value?.filters ?? []
+  if (presetFilters.length === 0) return activeFilters.value
+  const explicitFields = new Set(activeFilters.value.map((f) => f.field))
+  return [
+    ...presetFilters.filter((f) => !explicitFields.has(f.field)),
+    ...activeFilters.value,
+  ]
+})
+
+const effectiveSorts = computed<ListSortCondition[]>(() => {
+  if (activeSorts.value.length > 0) return activeSorts.value
+  return activeBuiltInPreset.value?.sorts ?? []
+})
+
+const forcedVisibleColumns = computed<readonly string[] | undefined>(() =>
+  activeBuiltInPreset.value?.visibleColumns
+)
+
 // ==================== DataTable 配置 ====================
 const customerStatusFilterOptions = [
   { value: 'not_started', label: '未启动' },
@@ -297,17 +350,59 @@ const ownerFieldOptions = computed(() =>
   }))
 )
 
-const fields = computed<ListFieldDefinition[]>(() => [
+const fieldGroups: readonly ListFieldGroupMeta[] = [
+  { key: 'basic', label: '基础信息', accent: 'neutral', defaultExpanded: true },
+  { key: 'touchpoint', label: '触达热度', accent: 'blue', defaultExpanded: true },
+  { key: 'license', label: '授权与续费', accent: 'green', defaultExpanded: false },
+  { key: 'opportunity', label: '商机转化', accent: 'purple', defaultExpanded: false },
+  { key: 'contract_payment', label: '合同与回款', accent: 'orange', defaultExpanded: false },
+  { key: 'relationship', label: '关系覆盖', accent: 'teal', defaultExpanded: false },
+]
+
+const NUMBER_FILTER_OPS: readonly ListFilterOperator[] = [
+  'gte', 'lte', 'between', 'gt', 'lt', 'eq', 'neq', 'is_empty', 'is_not_empty',
+]
+
+const touchpointKindOptions = [
+  { value: 'PHONE_FOLLOW_UP', label: '电话' },
+  { value: 'WECHAT_FOLLOW_UP', label: '微信' },
+  { value: 'VISIT_FOLLOW_UP', label: '拜访' },
+  { value: 'EMAIL_FOLLOW_UP', label: '邮件' },
+  { value: 'ONLINE_MEETING', label: '线上会议' },
+  { value: 'OFFLINE_MEETING', label: '线下会议' },
+  { value: 'OTHER_FOLLOW_UP', label: '其他' },
+]
+
+const touchpointKindLabelMap: Record<string, string> = Object.fromEntries(
+  touchpointKindOptions.map((item) => [item.value, item.label])
+)
+
+const yesNoOptions = [
+  { value: 'YES', label: '是' },
+  { value: 'NO', label: '否' },
+]
+
+const paymentHealthOptions = [
+  { value: 'OVERDUE', label: '有逾期回款' },
+  { value: 'PENDING', label: '有待回款' },
+  { value: 'COMPLETED', label: '已全部结清' },
+  { value: 'NONE', label: '无有效合同' },
+]
+
+const fields = computed<ListFieldDefinition[]>(() => defineListFields([
+  // 基础信息
   {
     key: 'public_id',
     label: '业务 ID',
     type: 'text',
+    group: 'basic',
     export: true,
   },
   {
     key: 'account_name',
     label: '客户名称',
     type: 'text',
+    group: 'basic',
     column: { width: '256px' },
     filter: true,
     sort: true
@@ -316,6 +411,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'status',
     label: '状态',
     type: 'enum',
+    group: 'basic',
     options: customerStatusFilterOptions,
     column: { width: '164px' },
     filter: { operators: ['eq', 'neq', 'in', 'not_in'] },
@@ -325,6 +421,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'primary_contact',
     label: '主要联系人',
     role: 'decoration',
+    group: 'basic',
     column: { width: '136px' },
     filter: false,
     sort: false,
@@ -334,6 +431,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'primary_contact_name',
     label: '联系人',
     type: 'text',
+    group: 'basic',
     column: false,
     filter: true,
     sort: true,
@@ -343,6 +441,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'primary_contact_mobile',
     label: '联系电话',
     type: 'text',
+    group: 'basic',
     column: false,
     filter: true,
     sort: true,
@@ -352,6 +451,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'owner',
     label: '负责人',
     type: 'enum',
+    group: 'basic',
     options: ownerFieldOptions.value,
     column: { width: '120px' },
     filter: { apiKey: 'owner_id' },
@@ -361,6 +461,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'collaborators',
     label: '协作者',
     type: 'text',
+    group: 'basic',
     column: false,
     filter: true,
     sort: true,
@@ -370,6 +471,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'city',
     label: '城市',
     type: 'text',
+    group: 'basic',
     column: { width: '80px' },
     filter: true,
     sort: true
@@ -378,6 +480,7 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'company_scale',
     label: '规模',
     type: 'enum',
+    group: 'basic',
     options: [...companyScaleOptions],
     column: false,
     filter: true,
@@ -385,38 +488,17 @@ const fields = computed<ListFieldDefinition[]>(() => [
     export: true
   },
   {
-    key: 'license_status',
-    label: '授权状态',
-    type: 'enum',
-    options: Object.entries(LICENSE_STATUS_LABELS).map(([value, label]) => ({ value, label })),
-    column: false,
-    filter: true,
-    sort: true,
-    export: true
+    key: 'default_procurement_method',
+    label: '默认采购方式',
+    type: 'text',
+    group: 'basic',
+    column: { width: '140px', visible: false },
   },
-  {
-    key: 'license_authorized_users',
-    label: '授权人数',
-    type: 'number',
-    column: false,
-    filter: true,
-    sort: true,
-    export: true
-  },
-  {
-    key: 'license_expiry_date',
-    label: '授权',
-    type: 'date',
-    column: { width: '144px' },
-    filter: true,
-    sort: true,
-    export: true
-  },
-  { key: 'default_procurement_method', label: '默认采购方式', type: 'text', column: { width: '140px', visible: false } },
   {
     key: 'industry',
     label: '行业',
     type: 'enum',
+    group: 'basic',
     options: industryFilterOptions.value,
     column: false,
     filter: true,
@@ -427,23 +509,361 @@ const fields = computed<ListFieldDefinition[]>(() => [
     key: 'source',
     label: '来源',
     type: 'enum',
+    group: 'basic',
     options: sourceFilterSelectOptions.value,
     column: false,
     filter: true,
     sort: true,
     export: true
   },
-  { key: 'product_name', label: '产品', type: 'text', column: { width: '120px', visible: false }, filter: true, sort: true },
-  { key: 'creator', label: '创建人', type: 'text', column: { width: '100px', visible: false } },
+  {
+    key: 'product_name',
+    label: '产品',
+    type: 'text',
+    group: 'basic',
+    column: { width: '120px', visible: false },
+    filter: true,
+    sort: true,
+  },
+  {
+    key: 'creator',
+    label: '创建人',
+    type: 'text',
+    group: 'basic',
+    column: { width: '100px', visible: false },
+  },
   {
     key: 'created_time',
     label: '创建时间',
     type: 'date',
-    column: { width: '160px', visible: false },
+    group: 'basic',
+    column: { width: '160px', align: 'right', visible: false },
     filter: true,
-    sort: true
+    sort: true,
   },
-])
+  // 触达热度 (7)
+  {
+    key: 'last_touchpoint_at',
+    label: '最近触达时间',
+    type: 'date',
+    group: 'touchpoint',
+    column: { width: '160px', align: 'right', visible: false },
+    filter: { hint: '从未触达的客户该值为空，可用「为空」单独筛出' },
+    sort: { hint: '从未触达排在最后' },
+    export: true,
+  },
+  {
+    key: 'days_since_last_touchpoint',
+    label: '未触达天数',
+    type: 'number',
+    group: 'touchpoint',
+    column: { width: '116px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      hint: '从未触达的客户该值为空，可用「为空」单独筛出',
+      presets: [
+        { label: '≥7天', op: 'gte', value: 7 },
+        { label: '≥14天', op: 'gte', value: 14 },
+        { label: '≥30天', op: 'gte', value: 30 },
+        { label: '从未触达', op: 'is_empty' },
+      ],
+    },
+    sort: { hint: '从未触达排在最后' },
+    export: true,
+  },
+  {
+    key: 'last_touchpoint_kind',
+    label: '最近触达方式',
+    type: 'enum',
+    group: 'touchpoint',
+    options: touchpointKindOptions,
+    column: { width: '120px', visible: false },
+    filter: true,
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'touchpoint_count_30d',
+    label: '近30天触达次数',
+    type: 'number',
+    group: 'touchpoint',
+    column: { width: '128px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '0次', op: 'eq', value: 0 },
+        { label: '≥3次', op: 'gte', value: 3 },
+        { label: '≥6次', op: 'gte', value: 6 },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'last_touchpoint_summary',
+    label: '最近触达摘要',
+    type: 'text',
+    group: 'touchpoint',
+    column: { width: '220px', visible: false },
+    filter: false,
+    filterDisabledReason: '长文本摘要仅支持展示与导出，不支持筛选',
+    sort: false,
+    sortDisabledReason: '长文本摘要不支持排序',
+    export: true,
+  },
+  {
+    key: 'avg_activity_score_30d',
+    label: '近30天活动均分',
+    type: 'number',
+    group: 'touchpoint',
+    column: { width: '128px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'has_overdue_followup',
+    label: '有逾期跟进',
+    type: 'enum',
+    group: 'touchpoint',
+    options: yesNoOptions,
+    column: { width: '112px', visible: false },
+    filter: true,
+    sort: true,
+    export: true,
+  },
+  // 授权与续费 (5)
+  {
+    key: 'license_status',
+    label: '授权状态',
+    type: 'enum',
+    group: 'license',
+    options: Object.entries(LICENSE_STATUS_LABELS).map(([value, label]) => ({ value, label })),
+    column: false,
+    filter: true,
+    sort: true,
+    export: true
+  },
+  {
+    key: 'license_authorized_users',
+    label: '授权人数',
+    type: 'number',
+    group: 'license',
+    column: false,
+    filter: true,
+    sort: true,
+    export: true
+  },
+  {
+    key: 'license_expiry_date',
+    label: '授权',
+    type: 'date',
+    group: 'license',
+    column: { width: '144px' },
+    filter: true,
+    sort: true,
+    export: true
+  },
+  {
+    key: 'days_until_license_expiry',
+    label: '授权剩余天数',
+    type: 'number',
+    group: 'license',
+    column: { width: '120px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '已过期', op: 'lt', value: 0 },
+        { label: '30天内', op: 'between', value: [0, 30] },
+        { label: '90天内', op: 'between', value: [0, 90] },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'deployment_count',
+    label: '部署数',
+    type: 'number',
+    group: 'license',
+    column: { width: '96px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  // 商机转化 (5)
+  {
+    key: 'open_opportunity_count',
+    label: '在途商机数',
+    type: 'number',
+    group: 'opportunity',
+    column: { width: '112px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '有在途', op: 'gte', value: 1 },
+        { label: '无在途', op: 'eq', value: 0 },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'open_opportunity_amount',
+    label: '在途商机总额',
+    type: 'number',
+    group: 'opportunity',
+    column: { width: '148px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '≥10万', op: 'gte', value: 100000 },
+        { label: '≥50万', op: 'gte', value: 500000 },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'highest_opportunity_stage',
+    label: '最高在途阶段',
+    type: 'text',
+    group: 'opportunity',
+    column: { width: '132px', visible: false },
+    filter: true,
+    sort: false,
+    sortDisabledReason: '团队自定义阶段名称无统一大小序，不支持排序',
+    export: true,
+  },
+  {
+    key: 'won_opportunity_count',
+    label: '历史赢单数',
+    type: 'number',
+    group: 'opportunity',
+    column: { width: '112px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'lost_opportunity_count',
+    label: '历史输单数',
+    type: 'number',
+    group: 'opportunity',
+    column: { width: '112px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  // 合同与回款 (7)
+  {
+    key: 'total_contract_amount',
+    label: '累计签约额 (LTV)',
+    type: 'number',
+    group: 'contract_payment',
+    column: { width: '156px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '≥10万', op: 'gte', value: 100000 },
+        { label: '≥50万', op: 'gte', value: 500000 },
+        { label: '≥100万', op: 'gte', value: 1000000 },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'contract_count',
+    label: '累计有效合同数',
+    type: 'number',
+    group: 'contract_payment',
+    column: { width: '128px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'last_contract_signed_date',
+    label: '最近签约日期',
+    type: 'date',
+    group: 'contract_payment',
+    column: { width: '132px', align: 'right', visible: false },
+    filter: true,
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'total_paid_amount',
+    label: '累计已回款',
+    type: 'number',
+    group: 'contract_payment',
+    column: { width: '148px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'pending_payment_amount',
+    label: '待回款金额',
+    type: 'number',
+    group: 'contract_payment',
+    column: { width: '148px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'overdue_payment_amount',
+    label: '逾期回款金额',
+    type: 'number',
+    group: 'contract_payment',
+    column: { width: '148px', align: 'right', visible: false },
+    filter: {
+      operators: NUMBER_FILTER_OPS,
+      presets: [
+        { label: '有逾期 (>0)', op: 'gt', value: 0 },
+      ],
+    },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'payment_health_status',
+    label: '回款健康状态',
+    type: 'enum',
+    group: 'contract_payment',
+    options: paymentHealthOptions,
+    column: { width: '128px', visible: false },
+    filter: true,
+    sort: false,
+    sortDisabledReason: '回款健康状态为派生分类，请按逾期或待回款金额排序',
+    export: true,
+  },
+  // 关系覆盖 (2)
+  {
+    key: 'contact_count',
+    label: '联系人数量',
+    type: 'number',
+    group: 'relationship',
+    column: { width: '112px', align: 'right', visible: false },
+    filter: { operators: NUMBER_FILTER_OPS },
+    sort: true,
+    export: true,
+  },
+  {
+    key: 'has_decision_maker',
+    label: '是否已录入决策人',
+    type: 'enum',
+    group: 'relationship',
+    options: yesNoOptions,
+    column: { width: '132px', visible: false },
+    filter: true,
+    sort: false,
+    sortDisabledReason: '布尔状态无需排序，可直接筛选',
+    export: true,
+  },
+], fieldGroups))
 
 const collaboratorNames = (row: CustomerTableRow): string => {
   const names = row.collaborator_infos
@@ -491,8 +911,8 @@ interface CustomerListExportContext {
 const currentCustomerListContext = (): CustomerListExportContext => ({
   tab: activeTab.value === 'public' ? 'public' : 'all',
   search: search.value.trim() || undefined,
-  filters: [...activeFilters.value],
-  sorts: [...activeSorts.value],
+  filters: [...effectiveFilters.value],
+  sorts: [...effectiveSorts.value],
 })
 
 const { exportFields: exportCustomerFields } = useDataTableExport({
@@ -504,11 +924,12 @@ const { exportFields: exportCustomerFields } = useDataTableExport({
     }
     return customerApi.exportCustomers(payload)
   },
-  fileName: () => buildDataTableExportFileName(
-    '客户列表',
-    activeTab.value === 'public' ? '公海客户' : '全部客户',
-    new Date(),
-  ),
+  fileName: () => {
+    const tabLabel = activeTab.value === 'public'
+      ? '公海客户'
+      : (tabs.find((t) => t.key === activeTab.value && t.key !== 'all')?.label ?? '全部客户')
+    return buildDataTableExportFileName('客户列表', tabLabel, new Date())
+  },
 })
 
 const canViewAllCustomer = computed(() => permissionStore.hasPermission('customer:view:all'))
@@ -788,7 +1209,7 @@ const CHART_PAGE_SIZE = 10
 
 const chartQuery = (): CustomerQueryParams => {
   const params: CustomerQueryParams = {
-    ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value }),
+    ...serializeListQuery({ filters: effectiveFilters.value, sorts: effectiveSorts.value }),
   }
   const keyword = search.value.trim()
   if (keyword !== '') params.search = keyword
@@ -896,7 +1317,7 @@ const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolea
       skip: (pagination.current - 1) * pagination.pageSize,
       limit: pagination.pageSize,
       ...(search.value.trim() !== '' ? { search: search.value.trim() } : {}),
-      ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value })
+      ...serializeListQuery({ filters: effectiveFilters.value, sorts: effectiveSorts.value })
     }
 
     const response = activeTab.value === 'public'
@@ -952,6 +1373,7 @@ const customFilterViews = useCustomFilterViews({
   activeColumns,
   activeDisplayMode: displayMode,
   normalizeDisplayMode: normalizeListChartDisplayMode,
+  getBuiltInPreset: (tabKey) => builtInPresets[tabKey],
   refresh: refreshVisibleCustomers,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -1548,6 +1970,8 @@ defineExpose({
       export-title="客户列表"
       :export-handler="exportCustomerFields"
       :fields="fields"
+      :field-groups="fieldGroups"
+      :forced-visible-columns="forcedVisibleColumns"
       :data="tableData"
       :loading="loading"
       :load-error="loadError"
@@ -1559,7 +1983,7 @@ defineExpose({
       scroll-mode="contained"
       compact-pagination
       empty-title="暂无客户"
-      :empty-reason="search.trim() !== '' || activeFilters.length > 0 ? 'filtered' : activeTab === 'all' ? 'not-created' : 'no-data'"
+      :empty-reason="search.trim() !== '' || effectiveFilters.length > 0 ? 'filtered' : activeTab === 'all' ? 'not-created' : 'no-data'"
       row-interactive
       detail-column-key="account_name"
       :get-row-label="(row) => `客户 ${row.account_name || row.id}`"
@@ -1571,6 +1995,7 @@ defineExpose({
       :mobile-loading-more="loadingMore"
       @load-more="handleLoadMore"
       v-model:filters="activeFilters"
+      :effective-filters="effectiveFilters"
       v-model:sorts="activeSorts"
       view-key="customers.list"
       :view-display-mode="effectiveDisplayMode"
@@ -1793,6 +2218,96 @@ defineExpose({
       <!-- 创建时间 -->
       <template #cell-created_time="{ row }">
         {{ formatDateTime(row.created_time) }}
+      </template>
+
+      <!-- 触达热度 -->
+      <template #cell-last_touchpoint_at="{ row }">
+        {{ formatDateTime(row.last_touchpoint_at ?? undefined) }}
+      </template>
+      <template #cell-days_since_last_touchpoint="{ row }">
+        <span v-if="row.days_since_last_touchpoint == null" class="text-muted-foreground">从未触达</span>
+        <span v-else-if="row.days_since_last_touchpoint >= 30" class="font-medium text-danger">{{ row.days_since_last_touchpoint }} 天</span>
+        <span v-else>{{ row.days_since_last_touchpoint }} 天</span>
+      </template>
+      <template #cell-last_touchpoint_kind="{ row }">
+        {{ row.last_touchpoint_kind ? (touchpointKindLabelMap[row.last_touchpoint_kind] ?? row.last_touchpoint_kind) : '-' }}
+      </template>
+      <template #cell-touchpoint_count_30d="{ row }">
+        {{ row.touchpoint_count_30d ?? 0 }}
+      </template>
+      <template #cell-last_touchpoint_summary="{ row }">
+        <span class="block max-w-full truncate text-muted-foreground" :title="row.last_touchpoint_summary ?? ''">{{ row.last_touchpoint_summary || '-' }}</span>
+      </template>
+      <template #cell-avg_activity_score_30d="{ row }">
+        {{ row.avg_activity_score_30d != null ? Number(row.avg_activity_score_30d).toFixed(1) : '-' }}
+      </template>
+      <template #cell-has_overdue_followup="{ row }">
+        <StatusBadge v-if="row.has_overdue_followup === 'YES'" status="danger" type="generic" label="有逾期" />
+        <span v-else class="text-muted-foreground">无</span>
+      </template>
+
+      <!-- 授权与续费 -->
+      <template #cell-days_until_license_expiry="{ row }">
+        <span v-if="row.license_is_permanent" class="text-muted-foreground">永久</span>
+        <span v-else-if="row.days_until_license_expiry == null" class="text-muted-foreground">-</span>
+        <span v-else-if="row.days_until_license_expiry < 0" class="font-medium text-danger">已过期 {{ Math.abs(row.days_until_license_expiry) }} 天</span>
+        <span v-else-if="row.days_until_license_expiry <= 30" class="font-medium text-warning">剩 {{ row.days_until_license_expiry }} 天</span>
+        <span v-else>剩 {{ row.days_until_license_expiry }} 天</span>
+      </template>
+      <template #cell-deployment_count="{ row }">
+        {{ row.deployment_count ?? 0 }}
+      </template>
+
+      <!-- 商机转化 -->
+      <template #cell-open_opportunity_count="{ row }">
+        {{ row.open_opportunity_count ?? 0 }}
+      </template>
+      <template #cell-open_opportunity_amount="{ row }">
+        {{ formatCurrency(row.open_opportunity_amount ?? 0) }}
+      </template>
+      <template #cell-highest_opportunity_stage="{ row }">
+        {{ row.highest_opportunity_stage || '-' }}
+      </template>
+      <template #cell-won_opportunity_count="{ row }">
+        {{ row.won_opportunity_count ?? 0 }}
+      </template>
+      <template #cell-lost_opportunity_count="{ row }">
+        {{ row.lost_opportunity_count ?? 0 }}
+      </template>
+
+      <!-- 合同与回款 -->
+      <template #cell-total_contract_amount="{ row }">
+        {{ formatCurrency(row.total_contract_amount ?? 0) }}
+      </template>
+      <template #cell-contract_count="{ row }">
+        {{ row.contract_count ?? 0 }}
+      </template>
+      <template #cell-last_contract_signed_date="{ row }">
+        {{ row.last_contract_signed_date || '-' }}
+      </template>
+      <template #cell-total_paid_amount="{ row }">
+        {{ formatCurrency(row.total_paid_amount ?? 0) }}
+      </template>
+      <template #cell-pending_payment_amount="{ row }">
+        {{ formatCurrency(row.pending_payment_amount ?? 0) }}
+      </template>
+      <template #cell-overdue_payment_amount="{ row }">
+        <span :class="(row.overdue_payment_amount ?? 0) > 0 ? 'font-medium text-danger' : ''">{{ formatCurrency(row.overdue_payment_amount ?? 0) }}</span>
+      </template>
+      <template #cell-payment_health_status="{ row }">
+        <StatusBadge v-if="row.payment_health_status === 'OVERDUE'" status="danger" type="generic" label="有逾期回款" />
+        <StatusBadge v-else-if="row.payment_health_status === 'PENDING'" status="warning" type="generic" label="有待回款" />
+        <StatusBadge v-else-if="row.payment_health_status === 'COMPLETED'" status="success" type="generic" label="已全部结清" />
+        <span v-else class="text-muted-foreground">无有效合同</span>
+      </template>
+
+      <!-- 关系覆盖 -->
+      <template #cell-contact_count="{ row }">
+        {{ row.contact_count ?? 0 }}
+      </template>
+      <template #cell-has_decision_maker="{ row }">
+        <StatusBadge v-if="row.has_decision_maker === 'YES'" status="success" type="generic" label="已录入" />
+        <span v-else class="text-muted-foreground">未录入</span>
       </template>
 
     </DataTable>

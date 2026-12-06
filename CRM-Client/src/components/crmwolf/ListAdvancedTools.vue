@@ -6,11 +6,13 @@ import DataTableExportDialog, { type DataTableExportDialogField } from './DataTa
 import type { ViewPreferenceScope } from '@/api/viewPreference'
 import type { ColumnConfigOption } from './columnConfigTypes'
 import type { ListSortCondition, ListSortField } from './listSortTypes'
+import type { ListFieldGroupMeta } from './listFieldCatalog'
 
 const props = withDefaults(defineProps<{
   sorts: ListSortCondition[]
   sortFields: ListSortField[]
   columns: ColumnConfigOption[]
+  fieldGroups?: readonly ListFieldGroupMeta[] | undefined
   columnConfigEnabled: boolean
   columnConfigActive: boolean
   columnConfigActiveCount: number
@@ -28,6 +30,7 @@ const props = withDefaults(defineProps<{
   // eslint-disable-next-line vue/require-default-prop
   exportHandler?: ((fieldKeys: string[]) => Promise<void>) | undefined
 }>(), {
+  fieldGroups: undefined,
   viewConfigTriggerLabel: '字段配置',
   viewConfigPanelTitle: '字段配置',
   exportFields: () => [],
@@ -54,6 +57,7 @@ const normalizedViewConfigPanelTitle = computed(() => props.viewConfigPanelTitle
     v-if="sortFields.length > 0"
     :model-value="sorts"
     :fields="sortFields"
+    :field-groups="fieldGroups"
     @update:model-value="emit('update:sorts', $event)"
     @apply="emit('sort-apply', $event)"
     @reset="emit('sort-reset')"
@@ -61,6 +65,7 @@ const normalizedViewConfigPanelTitle = computed(() => props.viewConfigPanelTitle
   <ColumnConfigPopover
     v-if="columnConfigEnabled"
     :columns="columns"
+    :field-groups="fieldGroups"
     :active="columnConfigActive"
     :active-count="columnConfigActiveCount"
     :scope="columnConfigScope"

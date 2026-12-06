@@ -172,6 +172,59 @@ describe('ListSortPopover', () => {
     expect(chevron).not.toBeNull()
     expect(priority !== null && chevron !== null && Boolean(priority.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
+
+  it('keeps flat mode DOM free of grouped search and section chrome when fieldGroups is omitted', async () => {
+    const wrapper = mount(ListSortPopover, {
+      props: { fields, modelValue: [] },
+      attachTo: document.body,
+    })
+    attached.push(wrapper)
+
+    await openSortPopover(wrapper)
+    expect(document.body.querySelector('.sort-search')).toBeNull()
+    expect(document.body.querySelector('.sort-group')).toBeNull()
+  })
+
+  it('renders grouped sections with CSS token accents, supports search, and shows sort.hint', async () => {
+    const groupedFields = [
+      { key: 'account_name', label: '客户名称', type: 'text' as const, group: 'basic' },
+      {
+        key: 'days_since_last_touchpoint',
+        label: '未触达天数',
+        type: 'number' as const,
+        group: 'touchpoint',
+        hint: '从未触达的客户排在末尾',
+      },
+    ]
+    const fieldGroups = [
+      { key: 'basic', label: '基础信息', accent: 'neutral' },
+      { key: 'touchpoint', label: '触达热度', accent: 'blue' },
+    ]
+
+    const wrapper = mount(ListSortPopover, {
+      props: { fields: groupedFields, fieldGroups, modelValue: [] },
+      attachTo: document.body,
+    })
+    attached.push(wrapper)
+
+    await openSortPopover(wrapper)
+    const bars = Array.from(document.body.querySelectorAll<HTMLElement>('.sort-group-bar'))
+    expect(bars).toHaveLength(2)
+    expect(bars[0]?.getAttribute('style')).toContain('hsl(var(--muted-foreground))')
+    expect(bars[1]?.getAttribute('style')).toContain('hsl(var(--brand))')
+
+    const searchInput = document.body.querySelector<HTMLInputElement>('[data-testid="list-sort-search"]')
+    if (searchInput === null) throw new Error('Sort search input not found')
+    searchInput.value = '触达'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+
+    expect(Array.from(document.body.querySelectorAll('.sort-group')).map((el) => el.getAttribute('data-group-key')))
+      .toEqual(['touchpoint'])
+
+    await hoverField('未触达天数')
+    expect(document.body.querySelector('.sort-field-hint')?.textContent?.trim()).toBe('从未触达的客户排在末尾')
+  })
   afterEach(() => {
     while (attached.length > 0) attached.pop()?.unmount()
     vi.useRealTimers()

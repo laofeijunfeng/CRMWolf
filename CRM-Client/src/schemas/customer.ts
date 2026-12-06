@@ -34,6 +34,37 @@ export const ProcurementMethodInfoSchema = z.object({
 
 export type ProcurementMethodInfo = z.infer<typeof ProcurementMethodInfoSchema>
 
+export const CustomerAnalysisFieldsSchema = z.object({
+  // 触达热度 (7)
+  last_touchpoint_at: z.string().nullable().optional(),
+  days_since_last_touchpoint: z.number().int().nullable().optional(),
+  last_touchpoint_kind: z.string().nullable().optional(),
+  touchpoint_count_30d: z.number().int().nullable().optional(),
+  last_touchpoint_summary: z.string().nullable().optional(),
+  avg_activity_score_30d: z.number().nullable().optional(),
+  has_overdue_followup: z.string().nullable().optional(),
+  // 授权与续费 (2)
+  days_until_license_expiry: z.number().int().nullable().optional(),
+  deployment_count: z.number().int().nullable().optional(),
+  // 商机转化 (5)
+  open_opportunity_count: z.number().int().nullable().optional(),
+  open_opportunity_amount: z.number().nullable().optional(),
+  highest_opportunity_stage: z.string().nullable().optional(),
+  won_opportunity_count: z.number().int().nullable().optional(),
+  lost_opportunity_count: z.number().int().nullable().optional(),
+  // 合同与回款 (7)
+  total_contract_amount: z.number().nullable().optional(),
+  contract_count: z.number().int().nullable().optional(),
+  last_contract_signed_date: z.string().nullable().optional(),
+  total_paid_amount: z.number().nullable().optional(),
+  pending_payment_amount: z.number().nullable().optional(),
+  overdue_payment_amount: z.number().nullable().optional(),
+  payment_health_status: z.string().nullable().optional(),
+  // 关系覆盖 (2)
+  contact_count: z.number().int().nullable().optional(),
+  has_decision_maker: z.string().nullable().optional(),
+})
+
 // ===== 客户基础类型 =====
 export const CustomerResponseSchema = z.object({
   id: z.string().min(1),
@@ -61,8 +92,8 @@ export const CustomerResponseSchema = z.object({
   license_expiry_date: z.string().nullable().optional(),
   license_is_permanent: z.boolean().default(false),
   license_authorized_users: z.number().int().nullable().optional(),
-  license_type: z.string().nullable().optional()
-})
+  license_type: z.string().nullable().optional(),
+}).merge(CustomerAnalysisFieldsSchema)
 
 export type CustomerResponse = z.infer<typeof CustomerResponseSchema>
 
@@ -293,17 +324,36 @@ export const CustomerChartPreviewSchema = z.object({
   owner_name: z.string().nullable()
 })
 
+export const CustomerChartKeySchema = z.enum([
+  'status',
+  'license',
+  'scale',
+  'industry',
+  'city',
+  'created_month',
+  'untouched_days',
+  'touchpoint_freq_30d',
+  'followup_compliance',
+  'opportunity_coverage',
+  'open_opportunity_stage',
+  'license_renewal_window',
+  'ltv_tier',
+  'payment_health',
+])
+export type CustomerChartKey = z.infer<typeof CustomerChartKeySchema>
+
 export const CustomerChartBucketSchema = z.object({
   key: z.string().min(1),
   label: z.string().min(1),
   count: z.number().int().nonnegative(),
   ratio: z.number().int().min(0).max(100),
   preview: z.array(CustomerChartPreviewSchema),
-  preview_total: z.number().int().nonnegative()
+  preview_total: z.number().int().nonnegative(),
+  amount: z.number().nullable().optional(),
 })
 
 export const CustomerChartCardSchema = z.object({
-  key: z.enum(['status', 'license', 'scale', 'industry', 'city', 'created_month']),
+  key: CustomerChartKeySchema,
   title: z.string().min(1),
   description: z.string().min(1),
   buckets: z.array(CustomerChartBucketSchema)
@@ -311,11 +361,11 @@ export const CustomerChartCardSchema = z.object({
 
 export const CustomerChartResponseSchema = z.object({
   population: z.number().int().nonnegative(),
-  cards: z.array(CustomerChartCardSchema).length(6)
+  cards: z.array(CustomerChartCardSchema).length(14)
 })
 
 export const CustomerChartBucketCustomersSchema = z.object({
-  chart: z.enum(['status', 'license', 'scale', 'industry', 'city', 'created_month']),
+  chart: CustomerChartKeySchema,
   bucket: z.string().min(1),
   total: z.number().int().nonnegative(),
   customers: z.array(CustomerChartPreviewSchema)

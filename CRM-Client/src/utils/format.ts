@@ -2,6 +2,7 @@
  * 通用格式化工具（C-DSG-7 条10）
  *
  * - formatCurrency: 金额统一走 Intl.NumberFormat('zh-CN', CNY)，不手拼 ¥ 字符串
+ * - formatCompactCurrency: 摘要 / 图表用的紧凑金额（¥48万 / ¥12.5万 / ¥8,600）
  * - formatDateRelative: <24h 相对（"2 小时前"），否则绝对 YYYY-MM-DD HH:mm
  *
  * 纯函数、无副作用、可单测；非数值/非法日期优雅回退原始入参。
@@ -22,6 +23,26 @@ export const formatCurrency = (value: number | string | null | undefined): strin
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   }).format(num)
+}
+
+const WAN = 10000
+
+/**
+ * 紧凑金额：|值| ≥ 1万 用「万」，最多 1 位小数并去尾零（¥48万、¥12.5万）；
+ * 不足 1万 取整元并带千分位（¥8,600）。非有限数值回退 '¥0'。
+ */
+export const formatCompactCurrency = (value: number | string | null | undefined): string => {
+  const num = typeof value === 'string' ? parseFloat(value) : value
+  if (num == null || !Number.isFinite(num)) {
+    return '¥0'
+  }
+  const sign = num < 0 ? '-' : ''
+  const abs = Math.abs(num)
+  if (abs >= WAN) {
+    const wan = Math.round(abs / WAN * 10) / 10
+    return `${sign}¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(wan)}万`
+  }
+  return `${sign}¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(Math.round(abs))}`
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')

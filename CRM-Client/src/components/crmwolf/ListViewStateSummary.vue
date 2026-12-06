@@ -30,9 +30,10 @@ const props = withDefaults(defineProps<{
 })
 
 const hasFilters = computed(() => props.filters.length > 0)
+const hasHiddenColumnsNotice = computed(() => props.showHiddenColumns && props.hiddenColumnCount > 0)
 const showSave = computed(() => props.saveViewEnabled && hasFilters.value)
 const hasActiveContent = computed(() =>
-  hasFilters.value || props.applying || props.applyError !== null
+  hasFilters.value || hasHiddenColumnsNotice.value || props.applying || props.applyError !== null
 )
 
 const emit = defineEmits<{
@@ -118,6 +119,9 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
         </Button>
       </div>
     </div>
+    <div v-if="hasHiddenColumnsNotice" class="list-view-state-summary-hidden-caption">
+      已隐藏 {{ hiddenColumnCount }} 列
+    </div>
 
     <div v-if="applying || applyError" class="list-view-state-summary-feedback">
       <span v-if="applying" class="list-view-state-summary-applying" aria-live="polite">
@@ -188,6 +192,12 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
 .list-view-state-summary-actions {
   flex-shrink: 0;
   margin-left: auto;
+}
+.list-view-state-summary-hidden-caption {
+  padding: 0 4px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  line-height: 16px;
 }
 
 .list-view-state-summary-filter {

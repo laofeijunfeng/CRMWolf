@@ -11,6 +11,12 @@ import type { FeedbackError } from '@/types/feedback'
 
 const CUSTOM_VIEW_TAB_PREFIX = 'custom-view:'
 
+export interface BuiltInViewPreset {
+  filters: ListFilterCondition[]
+  sorts?: ListSortCondition[]
+  visibleColumns?: readonly string[]
+}
+
 interface UseCustomFilterViewsOptions {
   viewKey: string
   activeTab: Ref<string>
@@ -22,7 +28,7 @@ interface UseCustomFilterViewsOptions {
   persistDisplayMode?: boolean
   builtInDisplayMode?: ViewDisplayMode
   normalizeDisplayMode?: (mode: ViewDisplayMode | null | undefined) => ViewDisplayMode
-  getBuiltInFilters?: (tabKey: string) => ListFilterCondition[]
+  getBuiltInPreset?: (tabKey: string) => BuiltInViewPreset | undefined
   refresh: () => boolean | undefined | Promise<unknown>
   onViewApplySuccess?: (tabKey: string) => void
 }
@@ -254,12 +260,38 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
   function materializeSnapshotFilters(filters: ListFilterCondition[]): ListFilterCondition[] {
     const builtInFilters = isCustomFilterViewTab(options.activeTab.value)
       ? []
-      : options.getBuiltInFilters?.(options.activeTab.value) ?? []
+      : options.getBuiltInPreset?.(options.activeTab.value)?.filters ?? []
     const explicitFields = new Set(filters.map((filter) => filter.field))
     return cloneFilters([
       ...builtInFilters.filter((filter) => !explicitFields.has(filter.field)),
       ...filters,
     ])
+  }
+
+  function materializeSnapshotSorts(sorts: ListSortCondition[]): ListSortCondition[] {
+    if (sorts.length > 0 || isCustomFilterViewTab(options.activeTab.value)) {
+      return sorts.map((sort) => ({ ...sort }))
+    }
+    return (options.getBuiltInPreset?.(options.activeTab.value)?.sorts ?? []).map((sort) => ({ ...sort }))
+  }
+
+  function materializeSnapshotColumns(columns: ViewPreferenceConfig['columns']): ViewPreferenceConfig['columns'] {
+    const base = columns.map((col) => ({ ...col }))
+    if (isCustomFilterViewTab(options.activeTab.value)) return base
+    const forcedKeys = options.getBuiltInPreset?.(options.activeTab.value)?.visibleColumns ?? []
+    if (forcedKeys.length === 0) return base
+    const existingByKey = new Map(base.map((col) => [col.key, col]))
+    let maxOrder = base.reduce((acc, col) => Math.max(acc, col.order ?? 0), -10)
+    for (const key of forcedKeys) {
+      const existing = existingByKey.get(key)
+      if (existing) {
+        existing.visible = true
+      } else {
+        maxOrder += 10
+        base.push({ key, order: maxOrder, visible: true })
+      }
+    }
+    return base
   }
 
   async function createCustomView(filters: ListFilterCondition[], name: string): Promise<void> {
@@ -272,8 +304,8 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
         name: trimmedName,
         config: buildViewConfig(
           materializeSnapshotFilters(filters),
-          options.activeSorts.value,
-          options.activeColumns.value,
+          materializeSnapshotSorts(options.activeSorts.value),
+          materializeSnapshotColumns(options.activeColumns.value),
           writableDisplayMode(),
         )
       })
@@ -438,11 +470,10 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
       ...tab,
       viewKind: 'built-in' as const,
       isCustomView: false,
-      ...(options.getBuiltInFilters === undefined
+      ...(options.getBuiltInPreset === undefined
         ? {}
-        : { filterConditions: cloneFilters(options.getBuiltInFilters(tab.key)) }),
+        : { filterConditions: cloneFilters(options.getBuiltInPreset(tab.key)?.filters ?? []) }),
     }))
-
     return [...pinnedTabs, ...normalizedBuiltInTabs, ...normalTabs]
   }
 

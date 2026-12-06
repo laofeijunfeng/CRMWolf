@@ -17,10 +17,16 @@ from app.api.customers import router as customers_router
 from app.api.leads import router as leads_router
 from app.core import deps
 from app.core.database import Base
+from app.models.contract import Contract
+from app.models.customer_activity import CustomerActivity
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct, CustomerStatus
 from app.models.deal_journey import CustomerDealJourney
+from app.models.deployment import DeploymentInfo
 from app.models.lead import Lead, LeadProduct, LeadSource, LeadStatus
+from app.models.opportunity import Opportunity
+from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
+from app.models.sales_commitment import FollowUpTask
 from app.models.user import User, UserStatus
 
 
@@ -46,6 +52,13 @@ def db_session():
         Lead.__table__,
         Contact.__table__,
         LeadProduct.__table__,
+        CustomerActivity.__table__,
+        DeploymentInfo.__table__,
+        FollowUpTask.__table__,
+        Opportunity.__table__,
+        Contract.__table__,
+        PaymentPlan.__table__,
+        PaymentRecord.__table__,
     ]
     renamed_indexes = []
     for table in tables:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { CalendarDate, getLocalTimeZone, today, type DateValue } from '@internationalized/date'
-import { CalendarDays, ChevronRight, Circle, Filter, Hash, MapPin, Type, UserRound } from 'lucide-vue-next'
+import { CalendarDays, ChevronRight, Circle, Filter, Hash, MapPin, Search, Type, UserRound, X } from 'lucide-vue-next'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
@@ -35,31 +35,42 @@ import type {
   ListFilterCondition,
   ListFilterField,
   ListFilterOperator,
+  ListFilterOperatorOption,
+  ListFilterPreset,
   ListFilterRangeConfig
 } from './listFilterTypes'
+import { resolveListFieldGroupAccentToken, type ListFieldGroupMeta } from './listFieldCatalog'
 
 const NARROW_QUERY = '(max-width: 767px)'
+const NUMBER_BETWEEN_OPTION: ListFilterOperatorOption = { value: 'between', label: '介于' }
 
 const props = withDefaults(defineProps<{
   fields: ListFilterField[]
+  fieldGroups?: readonly ListFieldGroupMeta[] | undefined
   modelValue?: ListFilterCondition[]
+  saveViewEnabled?: boolean
 }>(), {
+  fieldGroups: undefined,
   modelValue: () => [],
+  saveViewEnabled: false,
 })
 
 const emit = defineEmits<{
   'update:modelValue': [value: ListFilterCondition[]]
   apply: [value: ListFilterCondition[]]
+  'save-view': [value: ListFilterCondition[]]
 }>()
-
 const open = ref(false)
 const activeFieldKey = ref('')
 const panelTop = ref(0)
 const fieldListRef = ref<HTMLElement | null>(null)
 const narrow = ref(false)
 const optionQuery = ref('')
+const fieldSearchQuery = ref('')
 const textDraft = ref('')
 const numberDraft = ref('')
+const numberBetweenMinDraft = ref('')
+const numberBetweenMaxDraft = ref('')
 const rangeMinDraft = ref('')
 const rangeMaxDraft = ref('')
 const rangeSliderValue = ref<[number, number]>([0, 100])
@@ -67,15 +78,92 @@ const rangeDirty = ref(false)
 const draftOperator = ref<ListFilterOperator | ''>('')
 const pendingRangeStart = ref('')
 const calendarPlaceholder = shallowRef<DateValue>(today(getLocalTimeZone()))
+const draftConditions = ref<ListFilterCondition[]>([])
 let hoverTimer: ReturnType<typeof setTimeout> | undefined
 let mediaQuery: MediaQueryList | undefined
 
-const activeConditions = computed(() => normalizeConditions(props.modelValue))
-const activeFilterCount = computed(() => activeConditions.value.length)
+const isGroupedMode = computed(() => (props.fieldGroups?.length ?? 0) > 0)
+const committedConditions = computed(() => normalizeConditions(props.modelValue))
+const activeConditions = computed(() => (
+  isGroupedMode.value ? draftConditions.value : committedConditions.value
+))
+const activeFilterCount = computed(() => committedConditions.value.length)
+const draftFilterCount = computed(() => draftConditions.value.length)
 const RootShell = computed(() => (narrow.value ? Dialog : Popover))
 const ContentShell = computed(() => (narrow.value ? DialogContent : PopoverContent))
 
+interface FilterFieldGroupSection {
+  key: string
+  label: string
+  accent: string
+  fields: ListFilterField[]
+  enabledCount: number
+}
+
+const groupedFieldSections = computed<FilterFieldGroupSection[]>(() => {
+  if (!isGroupedMode.value) return []
+  const query = fieldSearchQuery.value.trim().toLowerCase()
+  const groups = props.fieldGroups ?? []
+  const groupKeySet = new Set(groups.map((group) => group.key))
+  const byGroup: Record<string, ListFilterField[]> = {}
+  const ungrouped: ListFilterField[] = []
+
+  for (const field of props.fields) {
+    if (field.group !== undefined && groupKeySet.has(field.group)) {
+      const bucket = byGroup[field.group] ?? []
+      bucket.push(field)
+      byGroup[field.group] = bucket
+    } else {
+      ungrouped.push(field)
+    }
+  }
+
+  const sections: FilterFieldGroupSection[] = []
+  for (const group of groups) {
+    const groupFields = byGroup[group.key] ?? []
+    if (groupFields.length === 0) continue
+    const labelMatches = query !== '' && group.label.toLowerCase().includes(query)
+    const matched = query === '' || labelMatches
+      ? groupFields
+      : groupFields.filter((field) => field.label.toLowerCase().includes(query))
+    if (matched.length === 0) continue
+    const enabledCount = groupFields.filter((field) => conditionFor(field.key) !== undefined).length
+    sections.push({
+      key: group.key,
+      label: group.label,
+      accent: resolveListFieldGroupAccentToken(group.accent),
+      fields: matched,
+      enabledCount,
+    })
+  }
+
+  if (ungrouped.length > 0) {
+    const matchedUngrouped = query === ''
+      ? ungrouped
+      : ungrouped.filter((field) => field.label.toLowerCase().includes(query))
+    if (matchedUngrouped.length > 0) {
+      const enabledCount = ungrouped.filter((field) => conditionFor(field.key) !== undefined).length
+      sections.push({
+        key: '__ungrouped__',
+        label: '其他字段',
+        accent: '--muted-foreground',
+        fields: matchedUngrouped,
+        enabledCount,
+      })
+    }
+  }
+
+  return sections
+})
+
 function clearAllFilters(): void {
+  if (isGroupedMode.value) {
+    draftConditions.value = []
+    if (activeField.value !== undefined) {
+      syncDrafts(activeField.value)
+    }
+    return
+  }
   emit('update:modelValue', [])
   emit('apply', [])
 }
@@ -83,11 +171,25 @@ const filterTooltip = computed(() =>
   activeFilterCount.value > 0 ? `筛选（${activeFilterCount.value} 项）` : '筛选'
 )
 const activeField = computed(() => props.fields.find((field) => field.key === activeFieldKey.value))
-const activeOperatorOptions = computed(() => {
+const activeOperatorOptions = computed<readonly ListFilterOperatorOption[]>(() => {
   if (activeField.value === undefined) return []
-  const operators = listFilterOperatorsByType[activeField.value.type]
+  const base = listFilterOperatorsByType[activeField.value.type]
   const allowed = activeField.value.operators
-  return allowed === undefined ? operators : operators.filter((operator) => allowed.includes(operator.value))
+  if (allowed === undefined) return base
+  const filtered = base.filter((operator) => allowed.includes(operator.value))
+  if (
+    activeField.value.type === 'number'
+    && allowed.includes('between')
+    && !filtered.some((operator) => operator.value === 'between')
+  ) {
+    const emptyIdx = filtered.findIndex((operator) => operator.value === 'is_empty')
+    if (emptyIdx >= 0) {
+      filtered.splice(emptyIdx, 0, NUMBER_BETWEEN_OPTION)
+    } else {
+      filtered.push(NUMBER_BETWEEN_OPTION)
+    }
+  }
+  return filtered
 })
 const filteredOptions = computed(() => {
   const options = activeField.value?.options ?? []
@@ -122,6 +224,16 @@ function orderedNumberRange(
   return clampedFirst <= clampedSecond
     ? [clampedFirst, clampedSecond]
     : [clampedSecond, clampedFirst]
+}
+
+function orderedUnboundedNumberRange(
+  value: ListFilterCondition['value']
+): [number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined
+  const first = Number(value[0])
+  const second = Number(value[1])
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return undefined
+  return first <= second ? [first, second] : [second, first]
 }
 
 function activeOperator(field: ListFilterField): ListFilterOperator {
@@ -192,7 +304,9 @@ function normalizeConditions(conditions: ListFilterCondition[]): ListFilterCondi
     if (op === 'between') {
       const ordered = isRangeNumberField(field)
         ? orderedNumberRange(condition.value, field.range)
-        : orderedDateRange(condition.value)
+        : field.type === 'number'
+          ? orderedUnboundedNumberRange(condition.value)
+          : orderedDateRange(condition.value)
       if (ordered === undefined) continue
       result.push({ field: field.key, op, value: ordered })
       continue
@@ -227,9 +341,18 @@ function syncDrafts(field: ListFilterField, keepOperator = false): void {
     rangeMaxDraft.value = String(maxVal)
     rangeDirty.value = false
   } else if (field.type === 'number') {
-    numberDraft.value = current !== undefined && operatorNeedsValue(operator) && !Array.isArray(current.value)
-      ? String(current.value ?? '')
-      : ''
+    if (operator === 'between') {
+      const ordered = current?.op === 'between' ? orderedUnboundedNumberRange(current.value) : undefined
+      numberBetweenMinDraft.value = ordered === undefined ? '' : String(ordered[0])
+      numberBetweenMaxDraft.value = ordered === undefined ? '' : String(ordered[1])
+      numberDraft.value = ''
+    } else {
+      numberDraft.value = current !== undefined && operatorNeedsValue(operator) && !Array.isArray(current.value)
+        ? String(current.value ?? '')
+        : ''
+      numberBetweenMinDraft.value = ''
+      numberBetweenMaxDraft.value = ''
+    }
   }
   if (field.type === 'date') {
     const current = conditionFor(field.key)
@@ -267,6 +390,10 @@ function replaceField(fieldKey: string, next: ListFilterCondition | null): void 
   const rest = current.filter((condition) => condition.field !== fieldKey)
   const conditions = next === null ? rest : [...rest, next]
   if (conditionsEqual(current, conditions)) return
+  if (isGroupedMode.value) {
+    draftConditions.value = conditions
+    return
+  }
   emit('update:modelValue', conditions)
   emit('apply', conditions)
 }
@@ -371,6 +498,23 @@ function commitNumber(field: ListFilterField): void {
     replaceField(field.key, { field: field.key, op, value: null })
     return
   }
+  if (op === 'between') {
+    const minRaw = numberBetweenMinDraft.value.trim()
+    const maxRaw = numberBetweenMaxDraft.value.trim()
+    if (minRaw === '' && maxRaw === '') {
+      replaceField(field.key, null)
+      return
+    }
+    if (minRaw === '' || maxRaw === '') return
+    const first = Number(minRaw)
+    const second = Number(maxRaw)
+    if (!Number.isFinite(first) || !Number.isFinite(second)) return
+    const ordered: [number, number] = first <= second ? [first, second] : [second, first]
+    numberBetweenMinDraft.value = String(ordered[0])
+    numberBetweenMaxDraft.value = String(ordered[1])
+    replaceField(field.key, { field: field.key, op: 'between', value: ordered })
+    return
+  }
   if (numberDraft.value.trim() === '') {
     replaceField(field.key, null)
     return
@@ -378,6 +522,47 @@ function commitNumber(field: ListFilterField): void {
   const parsed = Number(numberDraft.value)
   if (!Number.isFinite(parsed)) return
   replaceField(field.key, { field: field.key, op, value: parsed })
+}
+
+function applyPreset(field: ListFilterField, preset: ListFilterPreset): void {
+  draftOperator.value = preset.op
+  const value = operatorNeedsValue(preset.op) ? (preset.value ?? null) : null
+  replaceField(field.key, { field: field.key, op: preset.op, value })
+  syncDrafts(field, true)
+}
+
+function isPresetActive(field: ListFilterField, preset: ListFilterPreset): boolean {
+  const current = conditionFor(field.key)
+  if (current === undefined || current.op !== preset.op) return false
+  if (!operatorNeedsValue(preset.op)) return true
+  return filterValuesEqual(current.value, preset.value)
+}
+
+function flushActiveFieldDraft(): void {
+  const field = activeField.value
+  if (field === undefined) return
+  if (field.type === 'text') {
+    commitText(field)
+  } else if (isRangeNumberField(field)) {
+    if (rangeDirty.value) commitRangeNumber(field)
+  } else if (field.type === 'number') {
+    commitNumber(field)
+  }
+}
+
+function applyDraftFilters(): void {
+  flushActiveFieldDraft()
+  const committed = normalizeConditions(draftConditions.value)
+  emit('update:modelValue', committed)
+  emit('apply', committed)
+  open.value = false
+}
+
+function handleSaveDraftView(): void {
+  flushActiveFieldDraft()
+  const committed = normalizeConditions(draftConditions.value)
+  emit('save-view', committed)
+  open.value = false
 }
 
 function handleRangeSliderInput(
@@ -555,19 +740,28 @@ watch([activeFieldKey, draftOperator, calendarPlaceholder], () => {
 })
 
 watch(open, (isOpen) => {
-  if (!isOpen) {
-    if (isRangeNumberField(activeField.value) && rangeDirty.value) {
-      commitRangeNumber(activeField.value)
+  if (isOpen) {
+    if (isGroupedMode.value) {
+      draftConditions.value = normalizeConditions(props.modelValue)
+      fieldSearchQuery.value = ''
     }
-    activeFieldKey.value = ''
-    pendingRangeStart.value = ''
-    draftOperator.value = ''
-    rangeDirty.value = false
+    return
   }
+  if (!isGroupedMode.value && isRangeNumberField(activeField.value) && rangeDirty.value) {
+    commitRangeNumber(activeField.value)
+  }
+  if (isGroupedMode.value) {
+    draftConditions.value = normalizeConditions(props.modelValue)
+    fieldSearchQuery.value = ''
+  }
+  activeFieldKey.value = ''
+  pendingRangeStart.value = ''
+  draftOperator.value = ''
+  rangeDirty.value = false
 })
 
 watch(() => props.modelValue, () => {
-  if (open.value && isRangeNumberField(activeField.value)) {
+  if (!isGroupedMode.value && open.value && isRangeNumberField(activeField.value)) {
     syncDrafts(activeField.value)
   }
 })
@@ -621,14 +815,14 @@ defineExpose({ openPopover })
     <component
       :is="ContentShell"
       :align="narrow ? undefined : 'end'"
-      class="list-filter-popover"
+      :class="['list-filter-popover', { 'list-filter-popover--grouped': isGroupedMode }]"
     >
       <div v-if="narrow" class="filter-mobile-header">
         <span class="filter-mobile-title">筛选条件</span>
         <span v-if="activeFilterCount > 0" class="filter-mobile-count">已选 {{ activeFilterCount }} 项</span>
       </div>
       <div class="filter-menu">
-        <ul ref="fieldListRef" class="filter-field-list">
+        <ul v-if="!isGroupedMode" ref="fieldListRef" class="filter-field-list">
           <li
             v-for="field in fields"
             :key="field.key"
@@ -652,6 +846,76 @@ defineExpose({ openPopover })
             </button>
           </li>
         </ul>
+
+        <div v-else class="filter-field-grouped-pane">
+          <div class="filter-field-search">
+            <Search class="filter-field-search-icon" aria-hidden="true" />
+            <Input
+              v-model="fieldSearchQuery"
+              type="text"
+              placeholder="搜索筛选字段"
+              aria-label="搜索筛选字段"
+              class="filter-field-search-input"
+              data-testid="list-filter-search"
+            />
+            <button
+              v-if="fieldSearchQuery.trim() !== ''"
+              type="button"
+              class="filter-field-search-clear"
+              aria-label="清除搜索"
+              @click="fieldSearchQuery = ''"
+            >
+              <X class="size-icon-sm" aria-hidden="true" />
+            </button>
+          </div>
+          <div ref="fieldListRef" class="filter-field-list filter-field-list--grouped">
+            <div v-if="groupedFieldSections.length === 0" class="filter-field-empty">无匹配字段</div>
+            <div
+              v-for="section in groupedFieldSections"
+              :key="section.key"
+              class="filter-group"
+              :data-group-key="section.key"
+            >
+              <div class="filter-group-header">
+                <span
+                  class="filter-group-bar"
+                  :style="{ backgroundColor: `hsl(var(${section.accent}))` }"
+                  aria-hidden="true"
+                />
+                <span class="filter-group-label">{{ section.label }}</span>
+                <span v-if="section.enabledCount > 0" class="filter-group-enabled">
+                  {{ section.enabledCount }} 已启用
+                </span>
+              </div>
+              <ul class="filter-group-list">
+                <li
+                  v-for="field in section.fields"
+                  :key="field.key"
+                  class="filter-field-item"
+                  :data-field-key="field.key"
+                >
+                  <button
+                    type="button"
+                    class="filter-field-button"
+                    :class="{ 'filter-field-button-active': activeFieldKey === field.key }"
+                    :aria-expanded="activeFieldKey === field.key"
+                    @mouseenter="scheduleShow(field.key)"
+                    @focus="handleFieldFocus(field.key)"
+                    @click.stop="showField(field.key)"
+                  >
+                    <span class="filter-field-label">
+                      <component :is="fieldIcon(field.type, field.label)" class="filter-field-icon" aria-hidden="true" />
+                      <span>{{ field.label }}</span>
+                    </span>
+                    <span v-if="selectedCount(field) > 0" class="filter-field-count">{{ selectedCount(field) }}</span>
+                    <ChevronRight class="filter-field-chevron" aria-hidden="true" />
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
         <div class="filter-panel-anchor">
         <section
           v-if="activeField"
@@ -782,6 +1046,34 @@ defineExpose({ openPopover })
           </div>
 
           <form
+            v-else-if="activeField.type === 'number' && activeOperator(activeField) === 'between'"
+            class="filter-between-form"
+            @submit.prevent="commitNumber(activeField)"
+          >
+            <div class="filter-range-inputs">
+              <Input
+                :model-value="numberBetweenMinDraft"
+                type="number"
+                placeholder="最小值"
+                :aria-label="`${activeField.label}最小值`"
+                @update:model-value="numberBetweenMinDraft = String($event)"
+                @keydown.enter.prevent="commitNumber(activeField)"
+                @blur="commitNumber(activeField)"
+              />
+              <span class="filter-range-separator" aria-hidden="true">至</span>
+              <Input
+                :model-value="numberBetweenMaxDraft"
+                type="number"
+                placeholder="最大值"
+                :aria-label="`${activeField.label}最大值`"
+                @update:model-value="numberBetweenMaxDraft = String($event)"
+                @keydown.enter.prevent="commitNumber(activeField)"
+                @blur="commitNumber(activeField)"
+              />
+            </div>
+          </form>
+
+          <form
             v-else-if="activeField.type === 'number' && operatorNeedsValue(activeOperator(activeField))"
             @submit.prevent="commitNumber(activeField)"
           >
@@ -807,10 +1099,60 @@ defineExpose({ openPopover })
             @update:model-value="handleDateSelect(activeField, $event)"
             @update:placeholder="handlePlaceholderChange"
           />
+
+          <div
+            v-if="activeField.presets && activeField.presets.length > 0"
+            class="filter-preset-list"
+            role="group"
+            :aria-label="`${activeField.label}快捷选项`"
+          >
+            <button
+              v-for="preset in activeField.presets"
+              :key="preset.label"
+              type="button"
+              class="filter-preset-chip"
+              :class="{ 'is-active': isPresetActive(activeField, preset) }"
+              @click="applyPreset(activeField, preset)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+
+          <p v-if="activeField.hint" class="filter-field-hint">{{ activeField.hint }}</p>
         </section>
         </div>
       </div>
-      <div v-if="narrow" class="filter-mobile-footer">
+      <div v-if="isGroupedMode" class="filter-grouped-footer" data-testid="list-filter-footer">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          :disabled="draftFilterCount === 0"
+          @click="clearAllFilters"
+        >
+          清空全部
+        </Button>
+        <div class="filter-grouped-footer-right">
+          <Button
+            v-if="saveViewEnabled"
+            type="button"
+            variant="outline"
+            size="sm"
+            @click="handleSaveDraftView"
+          >
+            存为自定义视图
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            data-testid="list-filter-apply"
+            @click="applyDraftFilters"
+          >
+            应用筛选 ({{ draftFilterCount }})
+          </Button>
+        </div>
+      </div>
+      <div v-else-if="narrow" class="filter-mobile-footer">
         <Button
           type="button"
           variant="outline"
@@ -1160,5 +1502,156 @@ defineExpose({ openPopover })
     min-height: var(--touch-target);
     border-radius: var(--radius-lg);
   }
+}
+.filter-field-grouped-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 248px;
+  background: hsl(var(--card));
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  overflow: hidden;
+}
+
+.filter-field-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: $space-2;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.filter-field-search-icon {
+  position: absolute;
+  left: calc(#{$space-2} + #{$space-2});
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: hsl(var(--muted-foreground));
+  pointer-events: none;
+}
+
+.filter-field-search-input {
+  padding-left: 28px;
+  padding-right: 28px;
+}
+
+.filter-field-search-clear {
+  position: absolute;
+  right: calc(#{$space-2} + 4px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-xs);
+  height: var(--control-h-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+}
+
+.filter-field-list--grouped {
+  width: 100%;
+  border-radius: 0;
+}
+
+.filter-group + .filter-group {
+  margin-top: $space-2;
+}
+
+.filter-group-header {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+  padding: $space-1 $space-2;
+}
+
+.filter-group-bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.filter-group-label {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+
+.filter-group-enabled {
+  margin-left: auto;
+  font-size: var(--font-size-caption);
+  color: hsl(var(--brand));
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-group-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-field-empty {
+  padding: $space-4;
+  text-align: center;
+  font-size: var(--font-size-caption);
+  color: hsl(var(--muted-foreground));
+}
+
+.filter-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-1;
+  margin-top: $space-2;
+}
+
+.filter-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-h-xs);
+  padding: 0 $space-2;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-md);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  transition: background var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
+
+  &:hover {
+    background: var(--wash-hover);
+  }
+
+  &.is-active {
+    border-color: hsl(var(--brand));
+    background: var(--wash-active);
+    color: hsl(var(--brand));
+  }
+}
+
+.filter-field-hint {
+  margin: $space-2 0 0;
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+  color: hsl(var(--muted-foreground));
+}
+
+.filter-grouped-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+  padding: $space-2;
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+}
+
+.filter-grouped-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-2;
 }
 </style>

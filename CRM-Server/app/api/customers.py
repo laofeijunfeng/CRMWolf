@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date
-from typing import Any, Literal, TypedDict, TypeVar, cast
+from typing import Any, TypedDict, TypeVar, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -120,6 +120,12 @@ from app.services.command_execution_service import (
     command_execution_service,
     request_fingerprint,
 )
+from app.services.customer_activity_kinds import ACTIVITY_KIND_META
+from app.services.customer_analysis_rollup import (
+    CustomerAnalysisRollup,
+    load_customer_analysis_rollups,
+)
+from app.services.customer_analysis_rules import NO, YES, PaymentHealth
 from app.services.customer_derived_status import (
     CUSTOMER_DERIVED_STATUS_LABELS,
     CustomerLike,
@@ -1715,6 +1721,13 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
         primary_contacts = {contact.customer_id: contact for contact in primary_rows}
 
     derived_statuses = derive_customer_statuses_for_list(db, team_id, cast("list[CustomerLike]", customers))
+    license_info = {
+        int(c.id): (c.license_expiry_date, bool(c.license_is_permanent))
+        for c in customers
+    }
+    analysis_rollups = load_customer_analysis_rollups(
+        db, team_id, customer_ids, license_info=license_info
+    )
 
     for customer in customers:
         derived = derived_statuses.get(int(customer.id))
@@ -1755,6 +1768,7 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
             'derived_status': derived.status.value if derived else None,
             'derived_status_label': CUSTOMER_DERIVED_STATUS_LABELS[derived.status] if derived else None,
             'derived_stage_hint': derived.stage_hint if derived else None,
+            **(analysis_rollups.get(int(customer.id)) or CustomerAnalysisRollup()).to_response_dict(),
         }
         result.append(CustomerListResponse(**customer_dict))
 
@@ -1774,6 +1788,25 @@ LICENSE_STATUS_LABELS = {
     "trial": "试用",
     "official": "正式",
 }
+
+PAYMENT_HEALTH_LABELS = {
+    PaymentHealth.OVERDUE: "有逾期回款",
+    PaymentHealth.PENDING: "有待回款",
+    PaymentHealth.COMPLETED: "已全部结清",
+    PaymentHealth.NONE: "无有效合同",
+}
+
+YES_NO_LABELS = {
+    YES: "是",
+    NO: "否",
+}
+
+
+def _touchpoint_kind_label(kind: str | None) -> str | None:
+    if not kind:
+        return None
+    meta = ACTIVITY_KIND_META.get(kind)
+    return meta["label"] if meta is not None else kind
 
 
 def customer_license_status_label(item: CustomerListResponse) -> str:
@@ -1809,6 +1842,31 @@ def _customer_export_row(item: CustomerListResponse) -> dict[str, object]:
         "product_name": item.product_name,
         "creator": item.creator_info.name if item.creator_info else None,
         "created_time": item.created_time,
+        "last_touchpoint_at": item.last_touchpoint_at,
+        "days_since_last_touchpoint": item.days_since_last_touchpoint,
+        "last_touchpoint_kind": _touchpoint_kind_label(item.last_touchpoint_kind),
+        "touchpoint_count_30d": item.touchpoint_count_30d,
+        "last_touchpoint_summary": item.last_touchpoint_summary,
+        "avg_activity_score_30d": item.avg_activity_score_30d,
+        "has_overdue_followup": YES_NO_LABELS.get(item.has_overdue_followup or "", item.has_overdue_followup),
+        "days_until_license_expiry": item.days_until_license_expiry,
+        "deployment_count": item.deployment_count,
+        "open_opportunity_count": item.open_opportunity_count,
+        "open_opportunity_amount": item.open_opportunity_amount,
+        "highest_opportunity_stage": item.highest_opportunity_stage,
+        "won_opportunity_count": item.won_opportunity_count,
+        "lost_opportunity_count": item.lost_opportunity_count,
+        "total_contract_amount": item.total_contract_amount,
+        "contract_count": item.contract_count,
+        "last_contract_signed_date": item.last_contract_signed_date,
+        "total_paid_amount": item.total_paid_amount,
+        "pending_payment_amount": item.pending_payment_amount,
+        "overdue_payment_amount": item.overdue_payment_amount,
+        "payment_health_status": PAYMENT_HEALTH_LABELS.get(
+            item.payment_health_status or "", item.payment_health_status
+        ),
+        "contact_count": item.contact_count,
+        "has_decision_maker": YES_NO_LABELS.get(item.has_decision_maker or "", item.has_decision_maker),
     }
 
 
@@ -2350,6 +2408,12 @@ def get_customer(
                 'secondary_name': industry.name if industry.level == 2 else None
             }
     
+    detail_rollup = load_customer_analysis_rollups(
+        db,
+        team_id,
+        [int(customer.id)],
+        license_info={int(customer.id): (customer.license_expiry_date, bool(customer.license_is_permanent))},
+    ).get(int(customer.id)) or CustomerAnalysisRollup()
     customer_payload = {
         **customer.__dict__,
         "id": customer.public_id,
@@ -2362,6 +2426,7 @@ def get_customer(
         ),
         **product_intent_payload(customer.product_links),
         **_derived_status_payload(db, customer),
+        **detail_rollup.to_response_dict(),
     }
 
     return CustomerDetailResponse.model_validate(dict(

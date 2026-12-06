@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defineListFields, projectListFieldCatalog } from '../listFieldCatalog'
+import { defineListFields, projectListFieldCatalog, resolveListFieldGroupAccentToken } from '../listFieldCatalog'
 
 describe('projectListFieldCatalog', () => {
   it('projects one catalog into columns, filters, and sorts without duplicating labels', () => {
@@ -175,5 +175,30 @@ describe('projectListFieldCatalog', () => {
     expect(projected.columns.map((column) => column.key)).toEqual(['actions'])
     expect(projected.filterFields.map((field) => field.key)).toEqual(['keyword'])
     expect(projected.sortFields).toEqual([])
+  })
+
+  it('maps semantic group accent names to CSS design tokens and rejects invalid group definitions', () => {
+    expect(resolveListFieldGroupAccentToken('neutral')).toBe('--muted-foreground')
+    expect(resolveListFieldGroupAccentToken('blue')).toBe('--brand')
+    expect(resolveListFieldGroupAccentToken('green')).toBe('--status-success')
+    expect(resolveListFieldGroupAccentToken('purple')).toBe('--status-info')
+    expect(resolveListFieldGroupAccentToken('orange')).toBe('--status-warning')
+    expect(resolveListFieldGroupAccentToken('teal')).toBe('--chart-5')
+    expect(resolveListFieldGroupAccentToken('--custom-token')).toBe('--custom-token')
+    expect(resolveListFieldGroupAccentToken('unknown')).toBe('--muted-foreground')
+    expect(resolveListFieldGroupAccentToken(undefined)).toBe('--muted-foreground')
+
+    expect(() => defineListFields(
+      [{ key: 'name', label: '名称', type: 'text', group: 'basic', column: true }],
+      [
+        { key: 'basic', label: '基础', accent: 'neutral' },
+        { key: 'basic', label: '重复分组', accent: 'blue' },
+      ],
+    )).toThrow('Duplicate list field group key: basic')
+
+    expect(() => defineListFields(
+      [{ key: 'name', label: '名称', type: 'text', group: 'missing', column: true }],
+      [{ key: 'basic', label: '基础', accent: 'neutral' }],
+    )).toThrow('List field "name" references unknown group "missing"')
   })
 })

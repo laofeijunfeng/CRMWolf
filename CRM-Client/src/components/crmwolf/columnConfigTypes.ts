@@ -5,4 +5,6 @@ export interface ColumnConfigOption {
   fixed?: 'left' | 'right' | undefined
   configurable: boolean
   hideable: boolean
+  group?: string | undefined
+  defaultVisible?: boolean | undefined
 }

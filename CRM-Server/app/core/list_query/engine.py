@@ -105,6 +105,8 @@ def apply_sorts(
         if null_present is not None:
             # Direction-independent: NULL-but-present rows always follow every non-null value.
             query = query.order_by(case((null_present, 1), else_=0).asc())
+        if field.nulls_last:
+            query = query.order_by(case((expression.is_(None), 1), else_=0).asc())
         query = query.order_by(expression.desc() if sort.direction == "desc" else expression.asc())
     return query
 

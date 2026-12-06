@@ -298,7 +298,7 @@ const customFilterViews = useCustomFilterViews({
   activeDisplayMode: displayMode,
   persistDisplayMode: false,
   builtInDisplayMode: 'table',
-  getBuiltInFilters: tabKey => builtInFilters[tabKey] ?? [],
+  getBuiltInPreset: tabKey => ({ filters: builtInFilters[tabKey] ?? [] }),
   refresh: refreshActiveProjection,
   onViewApplySuccess: tabKey => headerStore.setActiveTab(tabKey)
 })

@@ -514,7 +514,40 @@ class CustomerMemberCandidate(BaseModel):
     already_member: bool = Field(False, description="是否已是该客户成员")
 
 
-class CustomerListResponse(CustomerResponse):
+class CustomerAnalysisFieldsMixin(BaseModel):
+    """客户多维分析 23 个聚合字段（列表与详情共用）."""
+
+    # 触达热度 (7)
+    last_touchpoint_at: datetime | None = Field(None, description="最近触达时间")
+    days_since_last_touchpoint: int | None = Field(None, description="未触达天数（从未触达为空）")
+    last_touchpoint_kind: str | None = Field(None, description="最近触达方式")
+    touchpoint_count_30d: int | None = Field(None, description="近30天触达次数")
+    last_touchpoint_summary: str | None = Field(None, description="最近触达摘要")
+    avg_activity_score_30d: float | None = Field(None, description="近30天平均跟进质量分")
+    has_overdue_followup: str | None = Field(None, description="是否有逾期跟进(YES/NO)")
+    # 授权与续费 (2)
+    days_until_license_expiry: int | None = Field(None, description="授权剩余天数（永久/未授权为空）")
+    deployment_count: int | None = Field(None, description="部署环境数")
+    # 商机转化 (5)
+    open_opportunity_count: int | None = Field(None, description="在途商机数")
+    open_opportunity_amount: float | None = Field(None, description="在途商机金额（元）")
+    highest_opportunity_stage: str | None = Field(None, description="最高在途商机阶段")
+    won_opportunity_count: int | None = Field(None, description="历史赢单数")
+    lost_opportunity_count: int | None = Field(None, description="历史输单数")
+    # 合同与回款 (7)
+    total_contract_amount: float | None = Field(None, description="累计签约金额（元）")
+    contract_count: int | None = Field(None, description="有效合同数")
+    last_contract_signed_date: date | None = Field(None, description="最近签约日期")
+    total_paid_amount: float | None = Field(None, description="累计回款金额（元）")
+    pending_payment_amount: float | None = Field(None, description="待回款金额（元）")
+    overdue_payment_amount: float | None = Field(None, description="逾期回款金额（元）")
+    payment_health_status: str | None = Field(None, description="回款健康度(OVERDUE/PENDING/COMPLETED/NONE)")
+    # 关系覆盖 (2)
+    contact_count: int | None = Field(None, description="联系人数量")
+    has_decision_maker: str | None = Field(None, description="是否有决策人(YES/NO)")
+
+
+class CustomerListResponse(CustomerResponse, CustomerAnalysisFieldsMixin):
     industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息")
     owner_info: OwnerInfo | None = Field(None, description="负责人信息")
     collaborator_infos: list[OwnerInfo] = Field(default_factory=list, description="协作者信息")
@@ -558,7 +591,7 @@ class CustomerIdentityResolutionResponse(BaseModel):
     metadata: JsonObject = Field(default_factory=dict)
 
 
-class CustomerDetailResponse(BaseModel):
+class CustomerDetailResponse(CustomerAnalysisFieldsMixin):
     id: str = Field(..., validation_alias="public_id")
     public_id: str
     account_name: str
@@ -919,17 +952,36 @@ class CustomerChartPreview(BaseModel):
     owner_name: str | None = None
 
 
+CustomerChartKey = Literal[
+    "status",
+    "license",
+    "scale",
+    "industry",
+    "city",
+    "created_month",
+    "untouched_days",
+    "touchpoint_freq_30d",
+    "followup_compliance",
+    "opportunity_coverage",
+    "open_opportunity_stage",
+    "license_renewal_window",
+    "ltv_tier",
+    "payment_health",
+]
+
+
 class CustomerChartBucket(BaseModel):
     key: str
     label: str
     count: int = Field(..., ge=0)
     ratio: int = Field(..., ge=0, le=100)
+    amount: float | None = Field(None, description="关联金额（元），仅金额维度卡片返回")
     preview: list[CustomerChartPreview]
     preview_total: int = Field(..., ge=0)
 
 
 class CustomerChartCard(BaseModel):
-    key: Literal["status", "license", "scale", "industry", "city", "created_month"]
+    key: CustomerChartKey
     title: str
     description: str
     buckets: list[CustomerChartBucket]
@@ -941,7 +993,7 @@ class CustomerChartResponse(BaseModel):
 
 
 class CustomerChartBucketCustomersResponse(BaseModel):
-    chart: Literal["status", "license", "scale", "industry", "city", "created_month"]
+    chart: CustomerChartKey
     bucket: str
     total: int = Field(..., ge=0)
     customers: list[CustomerChartPreview]

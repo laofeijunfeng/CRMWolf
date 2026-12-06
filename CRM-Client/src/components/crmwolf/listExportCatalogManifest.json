@@ -163,6 +163,98 @@
     "created_time": {
       "label": "创建时间",
       "type": "datetime"
+    },
+    "last_touchpoint_at": {
+      "label": "最近触达时间",
+      "type": "datetime"
+    },
+    "days_since_last_touchpoint": {
+      "label": "未触达天数",
+      "type": "number"
+    },
+    "last_touchpoint_kind": {
+      "label": "最近触达方式",
+      "type": "text"
+    },
+    "touchpoint_count_30d": {
+      "label": "近30天触达次数",
+      "type": "number"
+    },
+    "last_touchpoint_summary": {
+      "label": "最近触达摘要",
+      "type": "text"
+    },
+    "avg_activity_score_30d": {
+      "label": "近30天活动均分",
+      "type": "number"
+    },
+    "has_overdue_followup": {
+      "label": "有逾期跟进",
+      "type": "text"
+    },
+    "days_until_license_expiry": {
+      "label": "授权剩余天数",
+      "type": "number"
+    },
+    "deployment_count": {
+      "label": "部署数",
+      "type": "number"
+    },
+    "open_opportunity_count": {
+      "label": "在途商机数",
+      "type": "number"
+    },
+    "open_opportunity_amount": {
+      "label": "在途商机总额",
+      "type": "currency"
+    },
+    "highest_opportunity_stage": {
+      "label": "最高在途阶段",
+      "type": "text"
+    },
+    "won_opportunity_count": {
+      "label": "历史赢单数",
+      "type": "number"
+    },
+    "lost_opportunity_count": {
+      "label": "历史输单数",
+      "type": "number"
+    },
+    "total_contract_amount": {
+      "label": "累计签约额 (LTV)",
+      "type": "currency"
+    },
+    "contract_count": {
+      "label": "累计有效合同数",
+      "type": "number"
+    },
+    "last_contract_signed_date": {
+      "label": "最近签约日期",
+      "type": "date"
+    },
+    "total_paid_amount": {
+      "label": "累计已回款",
+      "type": "currency"
+    },
+    "pending_payment_amount": {
+      "label": "待回款金额",
+      "type": "currency"
+    },
+    "overdue_payment_amount": {
+      "label": "逾期回款金额",
+      "type": "currency"
+    },
+    "payment_health_status": {
+      "label": "回款健康状态",
+      "type": "text"
+    },
+    "contact_count": {
+      "label": "联系人数量",
+      "type": "number"
+    },
+    "has_decision_maker": {
+      "label": "是否已录入决策人",
+      "type": "text"
     }
   },
   "follow_up_tasks": {

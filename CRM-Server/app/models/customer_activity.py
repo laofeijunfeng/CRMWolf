@@ -118,5 +118,6 @@ class CustomerActivity(Base):
         Index("idx_customer_activity_created_time", "created_time"),
         Index("idx_customer_activity_team", "team_id"),
         Index("idx_customer_activity_team_owner_occurred", "team_id", "owner_id", "occurred_at"),
+        Index("idx_customer_activity_team_customer_occurred", "team_id", "customer_id", "occurred_at"),
         {"comment": "客户活动表"},
     )

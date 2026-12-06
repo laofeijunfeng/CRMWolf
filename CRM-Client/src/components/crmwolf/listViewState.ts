@@ -137,23 +137,25 @@ export function buildFilterSummaryItems(
     const field = fieldByKey.get(condition.field)
     if (!field) return []
 
-    const isNumberRangeBetween = field.type === 'number' && condition.op === 'between' && field.range !== undefined
-    const normalizedOperator = isNumberRangeBetween
+    const isNumberBetween = field.type === 'number' && condition.op === 'between'
+    const isNumberRangeBetween = isNumberBetween && field.range !== undefined
+    const normalizedOperator = isNumberBetween
       ? 'between'
-      : normalizeListFilterOperator(field.type, condition.op)
+      : normalizeListFilterOperator(field.type, condition.op, field.operators)
     if (normalizedOperator === undefined) return []
     const operatorLabel = isNumberRangeBetween
       ? ''
-      : operatorLabelByType.get(`${field.type}:${normalizedOperator}`)
+      : isNumberBetween
+        ? '介于'
+        : operatorLabelByType.get(`${field.type}:${normalizedOperator}`)
     if (operatorLabel === undefined) return []
 
     if (normalizedOperator === 'between') {
-      const validBetween = isNumberRangeBetween
+      const validBetween = isNumberBetween
         ? formatNumberRange(condition.value, field.range) !== undefined
         : formatDateRange(condition.value) !== undefined
       if (!validBetween) return []
     }
-
     if (!isValuelessOperator(condition.op) && !isMeaningfulValue(condition.value)) return []
 
     const valueLabel = isValuelessOperator(condition.op)
@@ -206,6 +208,33 @@ export function buildSortSummaryItems(
 
 export function countHiddenColumns(columns: ColumnConfigOption[]): number {
   return columns.filter((column) =>
-    column.hideable && column.configurable && !column.visible,
+    column.hideable
+    && column.configurable
+    && column.defaultVisible !== false
+    && !column.visible,
   ).length
+}
+
+/**
+ * 统计当前列配置与注册表默认配置的差异数（可见性差异 ∪ 顺序变动）。
+ * 默认隐藏列未改动时不计入差异。
+ */
+export function countColumnConfigDiffs(
+  current: readonly ColumnConfigOption[],
+  defaults: readonly ColumnConfigOption[],
+): number {
+  const currentConfigurable = current.filter((column) => column.configurable)
+  const defaultConfigurable = defaults.filter((column) => column.configurable)
+  const defaultByKey = new Map(defaultConfigurable.map((column, index) => [column.key, { column, index }]))
+  const diffKeys = new Set<string>()
+
+  currentConfigurable.forEach((column, index) => {
+    const baseline = defaultByKey.get(column.key)
+    if (!baseline) return
+    if (column.visible !== baseline.column.visible || index !== baseline.index) {
+      diffKeys.add(column.key)
+    }
+  })
+
+  return diffKeys.size
 }

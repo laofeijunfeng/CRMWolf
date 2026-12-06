@@ -13,9 +13,15 @@ from app.core.database import Base
 from app.core.list_export.catalogs import LIST_EXPORT_CATALOGS
 from app.core.list_query.catalogs.customers import CUSTOMERS_LIST_QUERY_CATALOG
 from app.core.list_query.engine import apply_filters, apply_sorts
+from app.models.contract import Contract
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct, CustomerStatus
+from app.models.customer_activity import CustomerActivity
 from app.models.deal_journey import CustomerDealJourney
+from app.models.deployment import DeploymentInfo
+from app.models.opportunity import Opportunity
+from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
+from app.models.sales_commitment import FollowUpTask
 from app.models.user import User
 from app.schemas.customer import CustomerListResponse
 
@@ -33,7 +39,22 @@ def db(tmp_path: Path):
     def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    tables = [User.__table__, Product.__table__, Customer.__table__, CustomerProduct.__table__, CustomerMember.__table__, Contact.__table__, CustomerDealJourney.__table__]
+    tables = [
+        User.__table__,
+        Product.__table__,
+        Customer.__table__,
+        CustomerProduct.__table__,
+        CustomerMember.__table__,
+        Contact.__table__,
+        CustomerDealJourney.__table__,
+        CustomerActivity.__table__,
+        DeploymentInfo.__table__,
+        FollowUpTask.__table__,
+        Opportunity.__table__,
+        Contract.__table__,
+        PaymentPlan.__table__,
+        PaymentRecord.__table__,
+    ]
     renamed_indexes = []
     for table in tables:
         for index in table.indexes:
