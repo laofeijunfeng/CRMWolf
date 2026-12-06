@@ -4,6 +4,7 @@ import { Field, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
+import { AlertTriangle, Copy } from 'lucide-vue-next'
 import type { FormSuccessPayload } from '@/types/actionOutcome'
 import {
   Dialog,
@@ -62,6 +63,7 @@ interface Props {
   customerName?: string | undefined
   customerLocked?: boolean
   opportunity?: Opportunity | null
+  copySource?: Opportunity | null
   open: boolean
   dialogTitle?: string | undefined
   submitText?: string | undefined
@@ -78,6 +80,7 @@ const props = withDefaults(defineProps<Props>(), {
   customerName: undefined,
   customerLocked: false,
   opportunity: null,
+  copySource: null,
   open: false,
   dialogTitle: undefined,
   submitText: undefined,
@@ -119,6 +122,8 @@ const loadingCustomers = ref(false)
 const customerSearchKeyword = ref('')
 const products = ref<ProductResponse[]>([])
 const loadingProducts = ref(false)
+const hasDisabledCatalogReset = ref(false)
+const copyResetDate = ref('')
 
 // Computed property for dialog visibility
 const visible = computed({
@@ -134,8 +139,20 @@ const closeGuard = useDialogCloseGuard({
 
 // Computed property for edit mode
 const isEdit = computed(() => !!props.opportunity)
-const resolvedDialogTitle = computed(() => props.dialogTitle ?? (isEdit.value ? '编辑商机' : '新建商机'))
-const resolvedSubmitText = computed(() => props.submitText ?? '确定')
+const isCopy = computed(() => !isEdit.value && props.copySource !== null)
+const resolvedDialogTitle = computed(() => props.dialogTitle ?? (isEdit.value ? '编辑商机' : isCopy.value ? '复制商机' : '新建商机'))
+const resolvedSubmitText = computed(() => props.submitText ?? (isCopy.value ? '创建商机' : '确定'))
+const copySourceLabel = computed<string>(() => {
+  const source = props.copySource
+  if (source === null) return ''
+  const displayName = source.opportunity_name?.trim()
+    || [source.customer_info?.account_name ?? source.customer_name, source.product_name].filter(Boolean).join(' · ')
+    || `商机 ${source.id}`
+  return `${displayName}（${source.id}）`
+})
+const isExpectedClosingDateReset = computed<boolean>(() =>
+  isCopy.value && copyResetDate.value !== '' && String(values.expected_closing_date ?? '') === copyResetDate.value,
+)
 const resolvedSuccessMessage = computed(() => {
   if (props.successMessage !== undefined) return props.successMessage
   return isEdit.value ? '商机更新成功' : '商机创建成功'
@@ -338,6 +355,8 @@ watch(values, () => {
 
 const initializeForm = async (): Promise<void> => {
   customerSearchKeyword.value = ''
+  hasDisabledCatalogReset.value = false
+  copyResetDate.value = ''
   const productsPromise = fetchProducts()
   let loadedCustomerDetail: CustomerDetailResponse | null = null
 
@@ -369,6 +388,40 @@ const initializeForm = async (): Promise<void> => {
         customers.value = [toCustomerOption(customerDetail)]
       } catch (error) {
         handleApiError(error, '获取客户详情')
+      }
+    }
+  } else if (isCopy.value && props.copySource !== null) {
+    const source = props.copySource
+    const resetDate = getDefaultDate()
+    copyResetDate.value = resetDate
+    const resolvedCustomerId = props.customerLocked && props.customerId !== undefined
+      ? String(props.customerId)
+      : String(source.customer_id)
+
+    resetForm({
+      values: {
+        customer_id: resolvedCustomerId,
+        product_public_id: '',
+        product_module_public_ids: [],
+        total_amount: source.total_amount,
+        user_count: source.user_count,
+        license_type: source.license_type,
+        subscription_years: source.license_type === LicenseType.SUBSCRIPTION ? (source.subscription_years ?? 1) : null,
+        purchase_type: source.purchase_type,
+        expected_closing_date: resetDate,
+        procurement_method_id: source.procurement_method_id ?? null
+      }
+    })
+
+    if (props.customerLocked && props.customerId !== undefined) {
+      setLockedCustomerOption()
+      setFieldValue('customer_id', String(props.customerId))
+    } else {
+      const sourceCustomerOption = getOpportunityCustomerOption(source)
+      customers.value = [sourceCustomerOption]
+      await fetchCustomers()
+      if (!customers.value.some((customer) => customer.id === sourceCustomerOption.id)) {
+        customers.value = [sourceCustomerOption, ...customers.value]
       }
     }
   } else {
@@ -439,6 +492,36 @@ const initializeForm = async (): Promise<void> => {
   await productsPromise
   if (isEdit.value) {
     applyDefaultProductSelection()
+  } else if (isCopy.value && props.copySource !== null) {
+    const sourceProductId = props.copySource.product_public_id ?? ''
+    const sourceModuleIds = props.copySource.product_module_public_ids ?? []
+    if (sourceProductId === '') {
+      const fallbackProduct = firstActiveProduct()
+      setFieldValue('product_public_id', fallbackProduct?.public_id ?? '')
+      setFieldValue(
+        'product_module_public_ids',
+        fallbackProduct === undefined ? [] : defaultModulePublicIds(fallbackProduct),
+      )
+    } else {
+      const matchedProduct = products.value.find(product => product.public_id === sourceProductId)
+      if (matchedProduct === undefined || !matchedProduct.is_active) {
+        setFieldValue('product_public_id', '')
+        setFieldValue('product_module_public_ids', [])
+        hasDisabledCatalogReset.value = true
+      } else {
+        setFieldValue('product_public_id', matchedProduct.public_id)
+        const activeModuleIds = new Set(
+          (matchedProduct.modules ?? [])
+            .filter(module => module.is_active)
+            .map(module => module.public_id),
+        )
+        const validModuleIds = sourceModuleIds.filter(moduleId => activeModuleIds.has(moduleId))
+        if (validModuleIds.length < sourceModuleIds.length) {
+          hasDisabledCatalogReset.value = true
+        }
+        setFieldValue('product_module_public_ids', validModuleIds)
+      }
+    }
   } else {
     const customerDetail = loadedCustomerDetail
     const customerProduct = customerDetail === null
@@ -537,10 +620,32 @@ function handleCancel(): void {
     <DialogContent size="lg" v-bind="elevated ? { elevated: true } : {}" class="opportunity-form-dialog">
       <DialogHeader>
         <DialogTitle>{{ resolvedDialogTitle }}</DialogTitle>
-        <DialogDescription class="sr-only">填写商机金额、授权和预计成交信息</DialogDescription>
+        <DialogDescription :class="isCopy ? 'text-caption text-muted-foreground' : 'sr-only'">
+          {{ isCopy ? '复用原商机配置 · 提交后自动生成新业务旅程' : '填写商机金额、授权和预计成交信息' }}
+        </DialogDescription>
       </DialogHeader>
 
       <div class="opportunity-form-dialog__body">
+      <div
+        v-if="isCopy && props.copySource"
+        data-testid="opportunity-copy-source-banner"
+        class="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-caption text-muted-foreground"
+      >
+        <Copy class="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
+        <span>
+          复制自 <span class="font-medium text-foreground">{{ copySourceLabel }}</span>，历史进度/审批/合同/回款不带入
+        </span>
+      </div>
+
+      <div
+        v-if="isCopy && hasDisabledCatalogReset"
+        role="alert"
+        data-testid="opportunity-copy-disabled-catalog-alert"
+        class="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-caption text-foreground"
+      >
+        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+        <span>原商机的产品或模块已停用，请重新选择</span>
+      </div>
 
       <form id="opportunity-form" class="space-y-4" @submit="onSubmit">
         <!-- Customer (required) -->
@@ -708,9 +813,19 @@ function handleCancel(): void {
             label="预计成交日期"
             required
             placeholder="请选择预计成交日期"
+            :control-class="isExpectedClosingDateReset ? 'border-brand/50 bg-brand/5' : undefined"
             :error="errorMessage ?? ''"
             @update:model-value="(date: Date | null) => handleChange(date ? formatLocalDate(date) : '')"
-          />
+          >
+            <template v-if="isCopy" #label-action>
+              <span
+                data-testid="copy-expected-closing-date-hint"
+                class="inline-flex items-center rounded-md bg-brand/10 px-2 py-0.5 text-caption font-medium text-brand"
+              >
+                已重置为 30 天后
+              </span>
+            </template>
+          </DateField>
         </Field>
 
         <!-- Procurement Method (optional) -->
@@ -733,6 +848,9 @@ function handleCancel(): void {
 
 
         <DialogFooter class="opportunity-form-dialog__footer">
+          <span v-if="isCopy" class="mr-auto text-caption text-muted-foreground">
+            提交后进入初始阶段并走商机审批
+          </span>
           <Button variant="outline" type="button" :disabled="submitting" @click="handleCancel">
             取消
           </Button>

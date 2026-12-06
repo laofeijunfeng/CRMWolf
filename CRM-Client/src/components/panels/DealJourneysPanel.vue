@@ -6,7 +6,7 @@
  * 技术栈：shadcn-vue + base.css 设计令牌
  */
 import { nextTick, watch } from 'vue'
-import { Plus } from 'lucide-vue-next'
+import { Copy, Plus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
@@ -22,12 +22,14 @@ interface Props {
   customerId: string
   journeys: DealJourney[]
   showAdd?: boolean
+  canCopy?: boolean
   highlightedJourneyId?: string | null
   restoreFocusJourneyId?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   showAdd: false,
+  canCopy: false,
   highlightedJourneyId: null,
   restoreFocusJourneyId: null
 })
@@ -35,6 +37,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   add: []
   view: [journeyPublicId: string]
+  copy: [journey: DealJourney]
 }>()
 
 const handleAdd = (): void => {
@@ -43,6 +46,10 @@ const handleAdd = (): void => {
 
 const handleView = (journey: DealJourney): void => {
   emit('view', journey.public_id)
+}
+
+const handleCopy = (journey: DealJourney): void => {
+  emit('copy', journey)
 }
 
 const purchaseTypeLabel = (purchaseType: string | null): string | null => {
@@ -92,6 +99,21 @@ watch(
         <span v-if="purchaseTypeLabel(item.purchase_type) !== null">
           · {{ purchaseTypeLabel(item.purchase_type) }}
         </span>
+      </template>
+
+      <template #itemActions="{ item }">
+        <Button
+          v-if="canCopy && item.primary_opportunity !== null"
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="h-7 px-2 text-muted-foreground hover:text-foreground"
+          data-testid="copy-customer-journey-opportunity"
+          @click.stop="handleCopy(item)"
+        >
+          <Copy class="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+          复制
+        </Button>
       </template>
     </ListCard>
   </div>

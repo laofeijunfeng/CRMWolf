@@ -3,12 +3,14 @@ import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from
 import { RefreshCw } from 'lucide-vue-next'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
+import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import BusinessJourneyBoardView from '@/components/business-journey/BusinessJourneyBoardView.vue'
 import BusinessJourneyChartView from '@/components/business-journey/BusinessJourneyChartView.vue'
 import { TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import BusinessJourneyTableView from '@/components/business-journey/BusinessJourneyTableView.vue'
 import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
+import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import { createBusinessJourneyListFields } from '@/components/business-journey/businessJourneyListFields'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -25,13 +27,19 @@ import type {
   BusinessJourneyListItem
 } from '@/schemas/dealJourney'
 import { useHeaderStore } from '@/stores/header'
+import { usePermissionStore } from '@/stores/permissions'
 import type { FeedbackError } from '@/types/feedback'
 import { serializeListQuery } from '@/utils/listQuery'
+import { handleApiError } from '@/utils/errorHandler'
 import { logger } from '@/utils/logger'
 
 usePageTitle()
 
 const headerStore = useHeaderStore()
+const permissionStore = usePermissionStore()
+const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
+const copyDialogOpen = ref(false)
+const copySourceOpportunity = ref<Opportunity | null>(null)
 const activeTab = ref<string>('all')
 const displayMode = ref<ViewDisplayMode>('table')
 const isMobile = useMobileViewport()
@@ -485,6 +493,29 @@ function refreshJourneyProjection(): void {
   void refreshActiveProjection()
 }
 
+async function handleCopyJourney(row: BusinessJourneyListItem): Promise<void> {
+  if (!canCreateOpportunity.value || row.primary_opportunity === null) return
+  try {
+    copySourceOpportunity.value = await opportunityApi.getOpportunity(row.primary_opportunity.public_id)
+    copyDialogOpen.value = true
+  } catch (error) {
+    handleApiError(error, '获取商机详情')
+  }
+}
+
+function handleCopyDialogOpenChange(open: boolean): void {
+  copyDialogOpen.value = open
+  if (!open) {
+    copySourceOpportunity.value = null
+  }
+}
+
+function handleCopySuccess(): void {
+  copyDialogOpen.value = false
+  copySourceOpportunity.value = null
+  refreshJourneyProjection()
+}
+
 watchEffect(() => {
   const nextTab = headerStore.activeTab
   if (nextTab === '' || nextTab === activeTab.value) return
@@ -526,10 +557,12 @@ onMounted(() => {
       :view-apply-error="customFilterViews.applyError.value"
       :filter-view-save-loading="customFilterViews.saving.value"
       :view-save-loading="customFilterViews.saving.value"
+      :can-copy-opportunity="canCreateOpportunity"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       @retry="loadTable"
       @row-click="handleRowClick"
+      @copy-row="handleCopyJourney"
       @load-more="handleLoadMore"
       @update:filters="activeFilters = $event"
       @filter-apply="handleFilterApply"
@@ -622,6 +655,13 @@ onMounted(() => {
     @update:visible="handleCustomerDetailVisibleChange"
     @refresh="refreshJourneyProjection"
     @view-customer="handleViewCustomer"
+  />
+
+  <OpportunityFormDialog
+    :open="copyDialogOpen"
+    :copy-source="copySourceOpportunity"
+    @update:open="handleCopyDialogOpenChange"
+    @success="handleCopySuccess"
   />
 </template>
 

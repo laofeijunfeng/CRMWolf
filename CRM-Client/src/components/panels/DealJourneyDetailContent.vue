@@ -6,7 +6,7 @@
  * 顶栏展示旅程阶段与采购类型；正文复用商机履约面板。页脚无编辑 / 赢单 / 输单；这些动作在商机 ListCard 行内 icon 上。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, Copy, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
@@ -180,6 +180,7 @@ const deletingLicenseApplicationId = ref<number | null>(null)
 
 // 编辑弹窗状态
 const editDialogOpen = ref(false)
+const copyDialogOpen = ref(false)
 const editMode = ref<'normal' | 'resubmit'>('normal')
 const pendingResubmitAfterEdit = ref(false)
 const approvalProcessReloadKey = ref(0)
@@ -199,6 +200,7 @@ const resolvedCanEditCustomerBilling = computed(() => {
     memberLevel: currentCustomerPermissionMember.value?.access_level
   })
 })
+const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
 const canEditOpportunity = computed(() => {
   if (opportunity.value === null) return false
   if (permissionStore.hasPermission('opportunity:edit:all')) return true
@@ -260,6 +262,9 @@ const canShowOpportunityLose = computed(() =>
     && isApprovalApproved.value
 )
 const hasPrimaryOpportunity = computed(() => journeyDetail.value?.primary_opportunity !== null && journeyDetail.value?.primary_opportunity !== undefined)
+const canCopyOpportunity = computed(() =>
+  canCreateOpportunity.value && hasPrimaryOpportunity.value && opportunity.value !== null,
+)
 const emptyPrimaryOpportunityText = '该旅程暂无主商机'
 const opportunityRowItems = computed<Opportunity[]>(() => opportunity.value === null ? [] : [opportunity.value])
 const opportunityRowActions = (): ActionConfig[] => [
@@ -1706,6 +1711,22 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </div>
     </ScrollArea>
 
+    <footer
+      v-if="!embedded && canCopyOpportunity"
+      class="deal-journey-detail-footer flex shrink-0 items-center justify-end gap-space-2 border-t border-border bg-card px-space-6 py-space-4"
+      data-testid="deal-journey-detail-footer"
+    >
+      <Button
+        type="button"
+        variant="outline"
+        data-testid="copy-deal-journey-opportunity"
+        @click="copyDialogOpen = true"
+      >
+        <Copy class="h-3.5 w-3.5" aria-hidden="true" />
+        复制
+      </Button>
+    </footer>
+
     <!-- 赢单弹窗 -->
     <OpportunityWinDialog v-bind="elevated ? { elevated: true } : {}"
       :opportunity-id="opportunity?.id ?? null"
@@ -1733,6 +1754,15 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       customer-locked
       @update:open="handleEditDialogOpenChange"
       @success="handleEditSuccess"
+    />
+
+    <!-- 复制商机弹窗 -->
+    <OpportunityFormDialog v-bind="elevated ? { elevated: true } : {}"
+      v-if="opportunity"
+      :open="copyDialogOpen"
+      :copy-source="opportunity"
+      @update:open="copyDialogOpen = $event"
+      @success="copyDialogOpen = false; emit('refresh')"
     />
 
     <PaymentPlanFormDialog v-bind="elevated ? { elevated: true } : {}"

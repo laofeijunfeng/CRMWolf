@@ -86,6 +86,7 @@ import { confirmDialog } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
 import customerActivityApi, { type CustomerActivityResponse } from '@/api/customerActivity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
+import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 
@@ -150,6 +151,7 @@ const followUpDialogOpen = ref(false)
 const customerEditDialogOpen = ref(false)
 const contactDialogOpen = ref(false)
 const opportunityDialogOpen = ref(false)
+const copySourceOpportunity = ref<Opportunity | null>(null)
 const invoiceTitleDialogOpen = ref(false)
 const deploymentDialogOpen = ref(false)
 const relationDialogOpen = ref(false)
@@ -307,7 +309,25 @@ const handleCreateOpportunity = (): void => {
     toast.error('你没有在该客户下新建商机的权限')
     return
   }
+  copySourceOpportunity.value = null
   opportunityDialogOpen.value = true
+}
+
+const handleCopyJourney = async (journey: DealJourney): Promise<void> => {
+  if (!canCreateOpportunityForCustomer.value || journey.primary_opportunity === null) return
+  try {
+    copySourceOpportunity.value = await opportunityApi.getOpportunity(journey.primary_opportunity.public_id)
+    opportunityDialogOpen.value = true
+  } catch (error) {
+    handleApiError(error, '获取商机详情')
+  }
+}
+
+const handleOpportunityDialogOpenChange = (open: boolean): void => {
+  opportunityDialogOpen.value = open
+  if (!open) {
+    copySourceOpportunity.value = null
+  }
 }
 
 const handleCreateContact = (): void => {
@@ -899,6 +919,7 @@ const handleSetPrimaryContact = async (contactId: number): Promise<void> => {
 // Opportunity handlers
 const handleOpportunitySuccess = async (): Promise<void> => {
   opportunityDialogOpen.value = false
+  copySourceOpportunity.value = null
   if (props.customerId !== null) {
     const refreshed = await loadAllData(props.customerId)
     warnIfCustomerDetailRefreshFailed(refreshed, '商机更新')
@@ -1796,8 +1817,10 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
               :highlighted-journey-id="highlightedJourneyId"
               :restore-focus-journey-id="restoreFocusJourneyId"
               :show-add="canCreateOpportunityForCustomer"
+              :can-copy="canCreateOpportunityForCustomer"
               @add="handleCreateOpportunity"
               @view="handleViewJourney"
+              @copy="handleCopyJourney"
             />
           </div>
         </ScrollArea>
@@ -1908,8 +1931,9 @@ const customerMobileAudit = computed<MobileAttributeAudit | null>(() => {
     :customer-id="customerId"
     :customer-name="customer?.account_name"
     :customer-locked="true"
+    :copy-source="copySourceOpportunity"
     :open="opportunityDialogOpen"
-    @update:open="opportunityDialogOpen = $event"
+    @update:open="handleOpportunityDialogOpenChange"
     @success="handleOpportunitySuccess"
   />
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useSlots } from 'vue'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, StatusBadge } from '@/components/crmwolf'
+import { Copy, Eye } from 'lucide-vue-next'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
@@ -34,6 +35,7 @@ interface Props {
   viewSaveLoading?: boolean
   mobileInfiniteScroll?: boolean
   mobileLoadingMore?: boolean
+  canCopyOpportunity?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -45,6 +47,7 @@ const props = withDefaults(defineProps<Props>(), {
   viewSaveLoading: false,
   mobileInfiniteScroll: false,
   mobileLoadingMore: false,
+  canCopyOpportunity: false,
 })
 
 const emit = defineEmits<{
@@ -68,6 +71,7 @@ const emit = defineEmits<{
   'search-apply': [value: string]
   'search-clear': []
   'load-more': []
+  'copy-row': [row: BusinessJourneyListItem]
 }>()
 
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
@@ -86,6 +90,26 @@ const formatDate = (value: string | null | undefined): string => value?.slice(0,
 const handleRowClick = (row: BusinessJourneyListItem): void => {
   emit('row-click', { customerId: row.customer_id, journeyPublicId: row.public_id })
 }
+const getRowActions = (row: BusinessJourneyListItem): TableRowActionSet => ({
+  primaryActions: [
+    {
+      id: 'detail',
+      label: '查看详情',
+      kind: 'detail',
+      icon: Eye,
+      handler: () => handleRowClick(row),
+    },
+    {
+      id: 'copy',
+      label: '复制商机',
+      desktopPrimary: true,
+      icon: Copy,
+      handler: () => emit('copy-row', row),
+      visible: props.canCopyOpportunity && row.primary_opportunity !== null,
+    },
+  ],
+  secondaryActions: [],
+})
 const getJourneyProgressPercent = (row: BusinessJourneyListItem): number =>
   row.cumulative_progress_percent
 
@@ -128,6 +152,7 @@ function setDisplayMode(value: string): void {
     row-interactive
     detail-column-key="name"
     :get-row-label="(row: BusinessJourneyListItem) => row.name"
+    :get-row-actions="getRowActions"
     view-key="business-journeys.list"
     :column-config-enabled="columnConfigEnabled"
     :sort-controls-enabled="sortControlsEnabled"
@@ -248,6 +273,9 @@ function setDisplayMode(value: string): void {
           </div>
         </div>
       </div>
+    </template>
+    <template #mobile-actions="{ row }">
+      <TableRowActions :row="row" v-bind="getRowActions(row)" size="lg" />
     </template>
     <template #cell-name="{ row }">
       <div class="data-table-stacked-cell">

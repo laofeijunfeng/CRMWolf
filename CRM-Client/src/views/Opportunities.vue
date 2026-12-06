@@ -19,7 +19,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
-import { Plus, Eye, Pencil, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
+import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
@@ -109,6 +109,10 @@ const opportunityDialogOpen = ref(false)
 // 编辑商机弹窗状态
 const editDialogOpen = ref(false)
 const editingOpportunity = ref<Opportunity | null>(null)
+
+// 复制商机弹窗状态
+const copyDialogOpen = ref(false)
+const copySourceOpportunity = ref<Opportunity | null>(null)
 
 // 赢单弹窗
 const winDialogOpen = ref(false)
@@ -713,6 +717,31 @@ const openEditDialog = async (row: OpportunityListResponse): Promise<void> => {
   }
 }
 
+// 打开复制商机弹窗
+const openCopyDialog = async (row: OpportunityListResponse): Promise<void> => {
+  if (!canCreateOpportunity.value) return
+  try {
+    copySourceOpportunity.value = await opportunityApi.getOpportunity(row.id)
+    copyDialogOpen.value = true
+  } catch (error) {
+    handleApiError(error, '获取商机详情')
+  }
+}
+
+const handleCopyDialogOpenChange = (open: boolean): void => {
+  copyDialogOpen.value = open
+  if (!open) {
+    copySourceOpportunity.value = null
+  }
+}
+
+const handleCopySuccess = async (_payload?: FormSuccessPayload): Promise<void> => {
+  copyDialogOpen.value = false
+  copySourceOpportunity.value = null
+  const refreshed = await refreshActiveOpportunityView()
+  warnIfRefreshFailed('商机已创建', refreshed, true)
+}
+
 const isOpportunityDeleting = (opportunityId: string): boolean => deletingOpportunityIds.value.has(opportunityId)
 
 const handleDelete = async (record: OpportunityListResponse): Promise<void> => {
@@ -892,6 +921,13 @@ const getRowActions = (row: OpportunityListResponse): TableRowActionSet => ({
     }
   ],
   secondaryActions: [
+    {
+      id: 'copy',
+      label: '复制商机',
+      icon: Copy,
+      handler: (): void => { void openCopyDialog(row) },
+      visible: canCreateOpportunity.value
+    },
     {
       id: 'win',
       label: '赢单',
@@ -1326,6 +1362,14 @@ defineExpose({
       :success-message="null"
       @update:open="editDialogOpen = $event"
       @success="handleEditSuccess"
+    />
+
+    <!-- 复制商机弹窗 -->
+    <OpportunityFormDialog
+      :open="copyDialogOpen"
+      :copy-source="copySourceOpportunity"
+      @update:open="handleCopyDialogOpenChange"
+      @success="handleCopySuccess"
     />
 
     <!-- 赢单弹窗 -->

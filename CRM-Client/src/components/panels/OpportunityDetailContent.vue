@@ -16,6 +16,7 @@ import {
   CalendarCheck,
   CalendarClock,
   Clock,
+  Copy,
   FileText,
   KeyRound,
   Layers,
@@ -130,6 +131,7 @@ const winDialogOpen = ref(false)
 const loseDialogOpen = ref(false)
 
 const editDialogOpen = ref(false)
+const copyDialogOpen = ref(false)
 const editMode = ref<'normal' | 'resubmit'>('normal')
 const pendingResubmitAfterEdit = ref(false)
 const approvalProcessReloadKey = ref(0)
@@ -138,6 +140,7 @@ const currentUserId = computed(() => String(userStore.userInfo?.id ?? ''))
 const isOwner = computed(() =>
   opportunity.value !== null && opportunity.value.owner_id === currentUserId.value
 )
+const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
 const canEditOpportunity = computed(() => {
   if (opportunity.value === null) return false
   if (permissionStore.hasPermission('opportunity:edit:all')) return true
@@ -174,10 +177,13 @@ const canSubmitApproval = computed(() => {
 const canShowFooterEdit = computed(() =>
   canEditOpportunity.value && !isApprovalPending.value && !isApprovalRejected.value
 )
+const canShowFooterCopy = computed(() =>
+  !props.readonly && opportunity.value !== null && canCreateOpportunity.value,
+)
 const hasOpportunityFooterActions = computed<boolean>(() => {
   const canShowWin = isActive.value && canWin.value && isApprovalApproved.value
   const canShowLose = (opportunity.value?.status === 0 || opportunity.value?.status === 1) && canLose.value && isApprovalApproved.value
-  return canShowWin || canShowLose || canShowFooterEdit.value
+  return canShowWin || canShowLose || canShowFooterEdit.value || canShowFooterCopy.value
 })
 const canViewDealJourney = computed(() => {
   const journeyId = opportunity.value?.deal_journey_id
@@ -317,6 +323,11 @@ async function handleLoseSuccess(): Promise<void> {
   if (!refreshed) {
     toast.warning('商机已标记为输单，但详情刷新失败，请稍后重试。')
   }
+  emit('refresh')
+}
+
+function handleCopySuccess(): void {
+  copyDialogOpen.value = false
   emit('refresh')
 }
 
@@ -910,6 +921,16 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
         输单
       </Button>
       <Button
+        v-if="canShowFooterCopy"
+        type="button"
+        variant="outline"
+        data-testid="copy-opportunity-button"
+        @click="copyDialogOpen = true"
+      >
+        <Copy class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+        复制
+      </Button>
+      <Button
         v-if="canShowFooterEdit"
         variant="outline"
         @click="handleEdit"
@@ -953,6 +974,14 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       customer-locked
       @update:open="handleEditDialogOpenChange"
       @success="handleEditSuccess"
+    />
+
+    <OpportunityFormDialog v-bind="elevated ? { elevated: true } : {}"
+      v-if="opportunity && !readonly"
+      :open="copyDialogOpen"
+      :copy-source="opportunity"
+      @update:open="copyDialogOpen = $event"
+      @success="handleCopySuccess"
     />
   </div>
 </template>
