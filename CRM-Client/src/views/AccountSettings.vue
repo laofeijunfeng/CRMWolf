@@ -383,8 +383,4 @@ onMounted(() => {
   }
 
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .account-settings :deep(button) { transition-property: none; }
-}
 </style>

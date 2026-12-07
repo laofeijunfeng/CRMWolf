@@ -8,7 +8,7 @@ import { computed } from 'vue'
 import { cn } from '@/lib/utils'
 
 const alertVariants = cva(
-  'relative w-full rounded-md border-border px-4 py-3 text-body [&>svg]:absolute [&>svg]:left-3 [&>svg]:top-3 [&>svg]:h-6 [&>svg]:w-6 [&>svg~*]:pl-6',
+  'tone-surface relative w-full rounded-md border-border px-4 py-3 text-body [&>svg]:absolute [&>svg]:left-3 [&>svg]:top-3 [&>svg]:h-6 [&>svg]:w-6 [&>svg~*]:pl-6',
   {
     variants: {
       variant: {
@@ -36,8 +36,8 @@ const props = withDefaults(defineProps<Props>(), {
   variant: 'default',
 })
 
-// 语气浅底与文字统一由 [data-tone] 派生，与 AgentUIBanner、StatusBadge 同一条规则。
-// 该规则不在 @layer 内，调用方传入 bg-*、text-* 会被它覆盖；需要不同底色时改 variant。
+// 语气文字由 [data-tone] 派生，浅底由 .tone-surface[data-tone] 派生，与 AgentUIBanner、StatusBadge 同一条规则。
+// 规则位于 @layer components 内，调用方可通过 bg-* / text-* 覆盖；常规换色仍应改 variant。
 const tone = computed(() => props.variant === 'destructive' ? 'danger' : props.variant === 'default' ? undefined : props.variant)
 </script>
 

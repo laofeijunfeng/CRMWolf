@@ -45,7 +45,7 @@
           class="more-row press-feedback"
           @click="go(item.to)"
         >
-          <span class="more-row-icon" :data-tone="item.tone">
+          <span class="more-row-icon tone-surface" :data-tone="item.tone">
             <component :is="item.icon" class="more-icon-svg" aria-hidden="true" />
           </span>
           <span class="more-row-body">
@@ -66,7 +66,7 @@
           class="more-row more-row--danger press-feedback"
           @click="handleLogout"
         >
-          <span class="more-row-icon" data-tone="danger">
+          <span class="more-row-icon tone-surface" data-tone="danger">
             <LogOut class="more-icon-svg" aria-hidden="true" />
           </span>
           <span class="more-row-body">

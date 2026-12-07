@@ -15,7 +15,7 @@ export const badgeVariants = cva(
         destructive:
           "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/80",
         outline: "text-foreground",
-        status: "whitespace-nowrap border-transparent",
+        status: "tone-surface whitespace-nowrap border-transparent",
       },
     },
     defaultVariants: {

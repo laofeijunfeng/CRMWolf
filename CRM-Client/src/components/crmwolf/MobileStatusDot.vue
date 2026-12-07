@@ -29,7 +29,6 @@ withDefaults(
   min-width: 0;
   max-width: 100%;
   padding: 0;
-  background-color: transparent;
   font-size: var(--font-size-control-sm);
   font-weight: 500;
   line-height: var(--line-height-caption);

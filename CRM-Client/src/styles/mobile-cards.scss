@@ -85,7 +85,6 @@
   .crm-mobile-card__kpi-item--num {
     font-variant-numeric: tabular-nums;
     font-weight: 500;
-    background-color: transparent;
     color: color-mix(in srgb, hsl(var(--tone, var(--foreground))) 82%, hsl(var(--foreground)));
   }
 
@@ -119,7 +118,6 @@
     font-variant-numeric: tabular-nums;
     line-height: var(--line-height-caption);
     white-space: nowrap;
-    background-color: transparent;
     color: hsl(var(--foreground));
 
     &[data-tone='neutral'] {

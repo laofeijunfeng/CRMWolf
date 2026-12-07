@@ -183,16 +183,22 @@
   }
 }
 
-/* ---------- 状态语气：缺省中性，success/warning/danger/info 四种 ---------- */
-[data-tone] {
-  --tone: var(--status-neutral);
-  color: color-mix(in srgb, hsl(var(--tone)) var(--status-fg-mix), hsl(var(--foreground)));
-  background-color: color-mix(in srgb, hsl(var(--tone)) var(--status-bg-mix), transparent);
+@layer components {
+  /* ---------- 状态语气：缺省中性，success/warning/danger/info 四种 ---------- */
+  /* [data-tone] 仅派生 --tone 与前景文字色；需要浅底表面时显式加 .tone-surface */
+  [data-tone] {
+    --tone: var(--status-neutral);
+    color: color-mix(in srgb, hsl(var(--tone)) var(--status-fg-mix), hsl(var(--foreground)));
+  }
+  [data-tone='success'] { --tone: var(--status-success); }
+  [data-tone='warning'] { --tone: var(--status-warning); }
+  [data-tone='danger'] { --tone: var(--status-danger); }
+  [data-tone='info'] { --tone: var(--status-info); }
+
+  :where(.tone-surface[data-tone]) {
+    background-color: color-mix(in srgb, hsl(var(--tone)) var(--status-bg-mix), transparent);
+  }
 }
-[data-tone='success'] { --tone: var(--status-success); }
-[data-tone='warning'] { --tone: var(--status-warning); }
-[data-tone='danger'] { --tone: var(--status-danger); }
-[data-tone='info'] { --tone: var(--status-info); }
 
 @layer base {
   * {

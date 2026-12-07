@@ -2467,20 +2467,12 @@ defineExpose({
   line-height: 18px;
 }
 
-.license-summary__primary.is-soon,
-.license-summary__primary.is-urgent {
-  padding-inline: 4px;
-  border-radius: 4px;
-}
-
 .license-summary__primary.is-soon {
   color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
-  background-color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
 }
 
 .license-summary__primary.is-urgent {
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  background-color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
 }
 
 </style>

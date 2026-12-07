@@ -714,7 +714,7 @@ const submit = async (): Promise<void> => {
     data-tone="warning"
     role="status"
     data-agent-ui-unknown-commit
-    class="agent-ui-interaction grid min-w-0 gap-space-3 rounded-lg border border-border px-space-4 py-space-4 text-foreground"
+    class="agent-ui-interaction tone-surface grid min-w-0 gap-space-3 rounded-lg border border-border px-space-4 py-space-4 text-foreground"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="reconciling === true"
   >

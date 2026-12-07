@@ -2324,6 +2324,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   min-width: 0;
   padding: $space-3;
   border-radius: var(--radius-md);
+  border: 1px solid hsl(var(--border));
   background: hsl(var(--card));
 }
 
@@ -2341,15 +2342,10 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   max-width: 100%;
   font-size: var(--font-size-body);
   font-weight: 600;
-  color: hsl(var(--foreground));
   line-height: 20px;
 
-  &[data-tone='danger'] {
-    color: hsl(var(--status-danger-fg));
-  }
-
-  &[data-tone='warning'] {
-    color: hsl(var(--status-warning-fg));
+  &:not([data-tone]) {
+    color: hsl(var(--foreground));
   }
 }
 
@@ -2360,15 +2356,10 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   min-width: 0;
   max-width: 100%;
   font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
   line-height: 16px;
 
-  &[data-tone='danger'] {
-    color: hsl(var(--status-danger-fg));
-  }
-
-  &[data-tone='warning'] {
-    color: hsl(var(--status-warning-fg));
+  &:not([data-tone]) {
+    color: hsl(var(--muted-foreground));
   }
 }
 

@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<Props>(), {
   <div
     :data-tone="tone"
     :role="role"
-    :class="cn('flex min-w-0 items-start gap-space-2 rounded-md px-space-3 py-space-2', props.class)"
+    :class="cn('tone-surface flex min-w-0 items-start gap-space-2 rounded-md px-space-3 py-space-2', props.class)"
   >
     <span v-if="icon" class="flex h-[var(--line-height-body)] shrink-0 items-center" aria-hidden="true">
       <component :is="icon" class="size-icon-sm" />
