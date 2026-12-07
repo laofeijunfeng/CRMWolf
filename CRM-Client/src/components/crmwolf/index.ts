@@ -15,6 +15,7 @@ export { default as ProductIntentPicker } from './ProductIntentPicker.vue'
 export { default as SelectionSummary } from './SelectionSummary.vue'
 export { default as SearchableSelectField } from './SearchableSelectField.vue'
 export { default as IndustryHierarchySelectField } from './IndustryHierarchySelectField.vue'
+export { default as FormCollapsibleSection } from './FormCollapsibleSection.vue'
 
 // Navigation components (§9 HIGH Priority)
 export { default as ContextTabs } from './ContextTabs.vue'

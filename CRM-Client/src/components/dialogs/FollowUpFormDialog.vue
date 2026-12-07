@@ -224,8 +224,8 @@ function handleOpenChange(open: boolean): void {
         <FormErrorSummary :items="validationErrorItems" />
 
         <!-- Follow-up Method (RadioGroup) -->
-        <div class="space-y-2">
-          <p id="follow-up-method-label" class="text-caption font-medium text-foreground">
+        <div class="grid gap-1">
+          <p id="follow-up-method-label" class="flex h-5 items-center text-caption font-medium text-foreground">
             活动类型 <span class="text-danger" aria-hidden="true">*</span>
           </p>
           <SegmentedChoiceControl
@@ -237,7 +237,7 @@ function handleOpenChange(open: boolean): void {
             described-by="follow-up-method-error"
             style="--segmented-choice-columns: 4;"
           />
-          <p v-if="methodError" id="follow-up-method-error" class="text-sm text-destructive" role="alert">{{ methodError }}</p>
+          <p v-if="methodError" id="follow-up-method-error" class="m-0 text-caption font-medium text-danger" role="alert">{{ methodError }}</p>
         </div>
 
         <!-- Follow-up Content (Textarea, required) -->
@@ -311,35 +311,6 @@ function handleOpenChange(open: boolean): void {
     </DialogContent>
   </Dialog>
 </template>
-
-<style lang="scss">
-@use '@/styles/tokens.scss' as *;
-
-/* 非 scoped：DialogContent 经 Portal 渲染，scoped data 属性不随 class 传递 */
-.follow-up-form-dialog {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  max-height: min(90vh, 90dvh);
-  overflow: hidden;
-}
-
-.follow-up-form-dialog__body {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: $space-4;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-inline: calc(2px + 2px);
-  scroll-padding-bottom: calc($space-6 + var(--safe-bottom));
-}
-
-.follow-up-form-dialog__footer {
-  gap: $space-2;
-  padding-top: $space-4;
-  border-top: 1px solid hsl(var(--border));
-}
-</style>
 
 <style lang="scss">
 @use '@/styles/tokens.scss' as *;

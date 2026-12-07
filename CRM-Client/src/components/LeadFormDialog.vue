@@ -15,10 +15,8 @@ import {
   InputField,
   ProductIntentPicker,
   SelectField,
-  TextareaField,
 } from '@/components/crmwolf'
 import { leadApi, type LeadCreate, type LeadDetail, type LeadUpdate } from '@/api/lead'
-import { entityParseApi, type LeadParsedInfo } from '@/api/entityParse'
 import { leadSchema, type LeadForm } from '@/schemas/lead-form'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
 import { productPublicIdFromIntent } from '@/utils/productIntent'
@@ -51,14 +49,8 @@ interface LeadFormInstance {
 const formRef = ref<LeadFormInstance | null>(null)
 let loadRequestId = 0
 
-// 智能解析状态（仅创建模式展示）
-const rawText = ref('')
-const parsing = ref(false)
-const parseStatus = ref('')
-
 // 计算属性
-// Pasted raw text is user input too, even before it has been parsed into the form.
-const isDirty = computed(() => formRef.value?.meta.dirty === true || rawText.value.trim() !== '')
+const isDirty = computed(() => formRef.value?.meta.dirty === true)
 const closeGuard = useDialogCloseGuard({
   isDirty,
   submitting,
@@ -92,43 +84,6 @@ function applyLeadDetail(lead: LeadDetail): void {
   }
 }
 
-// 把解析结果覆盖进表单：后端已把来源/产品对成 public_id，直接可用
-function applyParsedLead(info: LeadParsedInfo, formApi: { setFieldValue: (field: string, value: unknown) => void }): void {
-  formApi.setFieldValue('lead_name', info.lead_name ?? '')
-  formApi.setFieldValue('city', info.city ?? '')
-  formApi.setFieldValue('contact_name', info.contact_name ?? '')
-  formApi.setFieldValue('contact_phone', info.contact_phone ?? '')
-  formApi.setFieldValue('company_scale', info.company_scale ?? undefined)
-  formApi.setFieldValue('source_public_id', info.source_public_id ?? '')
-  formApi.setFieldValue('product_public_id', info.product_public_id ?? '')
-}
-
-async function handleParse(formApi: { setFieldValue: (field: string, value: unknown) => void }): Promise<void> {
-  const content = rawText.value.trim()
-  if (content === '') {
-    parseStatus.value = '先粘贴一段线索原文'
-    return
-  }
-  parsing.value = true
-  parseStatus.value = '正在解析…'
-  try {
-    await entityParseApi.parseLead(content, (event): void => {
-      if (event.event === 'parsed' && event.lead_info !== undefined) {
-        applyParsedLead(event.lead_info, formApi)
-        parseStatus.value = '已填入，可直接修改后保存'
-      } else if (event.event === 'error') {
-        parseStatus.value = event.message ?? 'AI 解析失败'
-        toast.error(event.message ?? 'AI 解析失败')
-      }
-    })
-  } catch {
-    parseStatus.value = 'AI 解析失败，请稍后重试'
-    toast.error('AI 解析失败，请稍后重试')
-  } finally {
-    parsing.value = false
-  }
-}
-
 // 编辑模式：优先消费父层预加载的详情，避免弹窗打开后再经历空表单/加载态切换。
 watch([
   (): boolean => props.open,
@@ -149,8 +104,6 @@ watch([
 
   if (mode === 'create') {
     loading.value = false
-    rawText.value = ''
-    parseStatus.value = ''
     void loadFormOptions()
     return
   }
@@ -236,47 +189,24 @@ const handleCancel = (): void => {
 
 <template>
   <Dialog :open="props.open" @update:open="closeGuard.handleOpenChange">
-    <DialogContent size="lg" class="px-[28px] max-h-[min(90vh,90dvh)] overflow-y-auto overscroll-contain [scroll-padding-bottom:calc(5rem+env(safe-area-inset-bottom,0px))]">
+    <DialogContent size="lg" class="lead-form-dialog">
       <DialogHeader>
         <DialogTitle>{{ mode === 'create' ? '新建线索' : '编辑线索' }}</DialogTitle>
       </DialogHeader>
 
-      <DataViewStatePanel v-if="loading" state="loading" loading-type="list" />
+      <div class="lead-form-dialog__body">
+        <DataViewStatePanel v-if="loading" state="loading" loading-type="list" />
 
-      <Form
-        ref="formRef"
-        v-else
-        v-slot="{ setFieldValue }"
-        :schema="leadSchema"
-        :initial-values="initialValues"
-        @submit="handleSubmit"
-      >
-        <!-- 智能解析（仅创建模式，原文与表单同屏展示） -->
-        <div v-if="mode === 'create'" class="space-y-2">
-          <TextareaField
-            id="lead-raw-text"
-            v-model="rawText"
-            :rows="3"
-            label="线索原文"
-            placeholder="粘贴客户、联系人、电话、城市等信息"
-            control-class="resize-none"
-          />
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-xs text-muted-foreground min-h-4">{{ parseStatus }}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="parsing"
-              @click="handleParse({ setFieldValue })"
-            >
-              {{ parsing ? '解析中…' : '智能解析' }}
-            </Button>
-          </div>
-        </div>
-
-        <!-- 基本信息 Section -->
-        <div class="space-y-4 mt-4">
+        <Form
+          v-else
+          id="lead-form"
+          ref="formRef"
+          :schema="leadSchema"
+          :initial-values="initialValues"
+          @submit="handleSubmit"
+        >
+          <!-- 基本信息 Section -->
+          <div class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <!-- 线索名称 -->
             <Field v-slot="{ value, handleChange, errorMessage }" name="lead_name">
@@ -308,14 +238,14 @@ const handleCancel = (): void => {
 
             <!-- 意向产品：分段选择需要整行宽度，避免挤在半列里溢出 -->
             <Field v-slot="{ value, handleChange, errorMessage }" name="product_public_id">
-              <div class="grid gap-space-1 sm:col-span-2">
+              <div class="grid gap-1 sm:col-span-2">
                 <ProductIntentPicker
                   :model-value="String(value ?? '')"
                   id-prefix="lead-product"
                   :invalid="Boolean(errorMessage)"
                   @update:model-value="handleChange"
                 />
-                <p v-if="errorMessage" id="lead-product-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+                <p v-if="errorMessage" id="lead-product-error" class="m-0 text-caption font-medium text-danger" role="alert">{{ errorMessage }}</p>
               </div>
             </Field>
 
@@ -376,17 +306,46 @@ const handleCancel = (): void => {
             </Field>
           </div>
         </div>
+        </Form>
+      </div>
 
-        <!-- DialogFooter 在 Form 内部 -->
-        <DialogFooter class="mt-6 pt-4 border-t">
-          <Button variant="outline" type="button" @click="handleCancel">
-            取消
-          </Button>
-          <Button type="submit" :loading="submitting">
-            {{ mode === 'create' ? '创建' : '保存' }}
-          </Button>
-        </DialogFooter>
-      </Form>
+      <DialogFooter class="lead-form-dialog__footer">
+        <Button variant="outline" type="button" @click="handleCancel">
+          取消
+        </Button>
+        <Button type="submit" form="lead-form" :loading="submitting" :disabled="loading">
+          {{ mode === 'create' ? '创建' : '保存' }}
+        </Button>
+      </DialogFooter>
     </DialogContent>
   </Dialog>
 </template>
+
+<style lang="scss">
+@use '@/styles/tokens.scss' as *;
+
+/* 非 scoped：DialogContent 经 Portal 渲染，scoped data 属性不随 class 传递 */
+.lead-form-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(90vh, 90dvh);
+  overflow: hidden;
+}
+
+.lead-form-dialog__body {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: $space-4;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: calc(2px + 2px);
+  scroll-padding-bottom: calc($space-6 + var(--safe-bottom));
+}
+
+.lead-form-dialog__footer {
+  gap: $space-2;
+  padding-top: $space-4;
+  border-top: 1px solid hsl(var(--border));
+}
+</style>

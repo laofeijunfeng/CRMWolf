@@ -258,7 +258,7 @@
                     </div>
 
                     <div class="form-item">
-                      <Label :for="`ai-node-assignees-${node.key}`">{{ node.node_type === 'CC' ? '抄送对象' : '审批人员' }}</Label>
+                      <Label :for="`ai-node-assignees-${node.key}`" class="flex h-5 items-center text-caption font-medium text-foreground">{{ node.node_type === 'CC' ? '抄送对象' : '审批人员' }}</Label>
                       <ApprovalNodeApproverPicker
                         :id="`ai-node-assignees-${node.key}`"
                         v-model="node.assignees"

@@ -681,8 +681,8 @@ function handleCancel(): void {
           />
         </Field>
 
-        <div class="space-y-2">
-          <p id="opportunity-product-label" class="text-caption font-medium text-foreground">
+        <div class="grid gap-1">
+          <p id="opportunity-product-label" class="flex h-5 items-center text-caption font-medium text-foreground">
             产品 <span class="text-danger" aria-hidden="true">*</span>
           </p>
           <p v-if="loadingProducts" class="text-sm text-muted-foreground">加载产品中...</p>
@@ -698,12 +698,12 @@ function handleCancel(): void {
             :style="{ '--segmented-choice-columns': String(Math.min(Math.max(productOptions.length, 1), 4)) }"
             @update:model-value="handleProductChange"
           />
-          <p v-if="productError" id="opportunity-product-error" class="text-sm text-destructive" role="alert">{{ productError }}</p>
+          <p v-if="productError" id="opportunity-product-error" class="m-0 text-caption font-medium text-danger" role="alert">{{ productError }}</p>
         </div>
 
         <Field v-slot="{ value, handleChange, errorMessage }" name="product_module_public_ids">
           <div class="grid gap-1">
-            <p id="opportunity-modules-label" class="text-caption font-medium text-foreground">
+            <p id="opportunity-modules-label" class="flex h-5 items-center text-caption font-medium text-foreground">
               产品模块 <span class="text-danger" aria-hidden="true">*</span>
             </p>
             <MultiSelect
@@ -713,7 +713,7 @@ function handleCancel(): void {
               :disabled="!values.product_public_id || moduleOptions.length === 0"
               @update:model-value="handleChange"
             />
-            <p v-if="errorMessage" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-if="errorMessage" class="m-0 text-caption font-medium text-danger" role="alert">{{ errorMessage }}</p>
           </div>
         </Field>
 
@@ -751,7 +751,7 @@ function handleCancel(): void {
 
         <Field v-slot="{ value, handleChange, errorMessage }" name="license_type">
           <div class="grid gap-1">
-            <p id="opportunity-license-type-label" class="text-caption font-medium text-foreground">
+            <p id="opportunity-license-type-label" class="flex h-5 items-center text-caption font-medium text-foreground">
               授权类型 <span class="text-danger" aria-hidden="true">*</span>
             </p>
             <SegmentedChoiceControl
@@ -765,7 +765,7 @@ function handleCancel(): void {
               style="--segmented-choice-columns: 2"
               @update:model-value="handleChange"
             />
-            <p v-if="errorMessage" id="opportunity-license-type-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-if="errorMessage" id="opportunity-license-type-error" class="m-0 text-caption font-medium text-danger" role="alert">{{ errorMessage }}</p>
           </div>
         </Field>
 
@@ -787,7 +787,7 @@ function handleCancel(): void {
 
         <Field v-slot="{ value, handleChange, errorMessage }" name="purchase_type">
           <div class="grid gap-1">
-            <p id="opportunity-purchase-type-label" class="text-caption font-medium text-foreground">
+            <p id="opportunity-purchase-type-label" class="flex h-5 items-center text-caption font-medium text-foreground">
               采购类型 <span class="text-danger" aria-hidden="true">*</span>
             </p>
             <SegmentedChoiceControl
@@ -801,7 +801,7 @@ function handleCancel(): void {
               style="--segmented-choice-columns: 3"
               @update:model-value="handleChange"
             />
-            <p v-if="errorMessage" id="opportunity-purchase-type-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-if="errorMessage" id="opportunity-purchase-type-error" class="m-0 text-caption font-medium text-danger" role="alert">{{ errorMessage }}</p>
           </div>
         </Field>
 

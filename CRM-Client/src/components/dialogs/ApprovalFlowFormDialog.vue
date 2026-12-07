@@ -343,7 +343,7 @@ watch(
 
 <template>
   <Dialog v-model:open="visible">
-    <DialogContent size="xl" class="approval-flow-form-dialog z-[1000]">
+    <DialogContent size="xl" class="approval-flow-form-dialog">
       <DialogHeader>
         <DialogTitle>{{ title }}</DialogTitle>
         <DialogDescription>{{ description }}</DialogDescription>
@@ -628,6 +628,17 @@ watch(
   display: flex;
   flex-direction: column;
   gap: $space-1;
+
+  :deep(label) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 20px;
+    font-size: var(--font-size-caption);
+    font-weight: 500;
+    line-height: 20px;
+    color: hsl(var(--foreground));
+  }
 }
 
 .required,
@@ -637,6 +648,7 @@ watch(
 
 .field-error {
   font-size: var(--font-size-caption);
+  font-weight: 500;
   line-height: 20px;
   margin: 0;
 }

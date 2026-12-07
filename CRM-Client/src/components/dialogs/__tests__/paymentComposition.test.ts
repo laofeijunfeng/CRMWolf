@@ -37,7 +37,7 @@ describe('validatePaymentComposition', () => {
       expansionAmount: '50000.00',
     }, '150000.00')
     expect(result.valid).toBe(true)
-    expect(result.message).toBe('两段合计 ¥150,000.00，等于这笔回款。')
+    expect(result.message).toBe('已核对：合计 150 人 / ¥150,000.00（与回款金额一致）')
     expect(result.composition).toEqual({
       renewal: { headcount: 100, amount: 100000 },
       expansion: { headcount: 50, amount: 50000 },

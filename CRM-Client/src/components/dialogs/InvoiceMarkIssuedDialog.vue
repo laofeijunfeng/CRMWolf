@@ -229,7 +229,7 @@ onUnmounted(() => {
           @remove="removeFile"
           @error="handleFileError"
         />
-        <p v-if="fileError" class="text-sm text-destructive" role="alert">{{ fileError }}</p>
+        <p v-if="fileError" class="m-0 text-caption font-medium text-danger" role="alert">{{ fileError }}</p>
 
         <!-- 发票号码 -->
         <Field v-slot="{ value, handleChange, errorMessage }" name="invoice_number">

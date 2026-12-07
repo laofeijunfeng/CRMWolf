@@ -281,9 +281,9 @@ function handleCancel(): void {
         </Field>
 
         <!-- Gender -->
-        <div class="space-y-2">
-          <div id="contact-gender-label" class="text-sm font-medium">
-            性别 <span class="text-destructive">*</span>
+        <div class="grid gap-1">
+          <div id="contact-gender-label" class="flex h-5 items-center text-caption font-medium text-foreground">
+            性别 <span class="text-danger" aria-hidden="true">*</span>
           </div>
           <SegmentedChoiceControl
             v-model="genderRadioValue"
@@ -291,7 +291,7 @@ function handleCancel(): void {
             labelled-by="contact-gender-label"
             id-prefix="contact-gender"
           />
-          <p v-if="genderError" class="text-sm font-medium text-destructive">
+          <p v-if="genderError" class="m-0 text-caption font-medium text-danger" role="alert">
             {{ genderError }}
           </p>
         </div>

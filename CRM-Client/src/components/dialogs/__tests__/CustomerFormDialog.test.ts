@@ -6,7 +6,6 @@ import FormErrorSummary from '@/components/crmwolf/FormErrorSummary.vue'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
 import procurementApi from '@/api/procurement'
 import { acquisitionSourceApi } from '@/api/acquisition-source'
-import { entityParseApi } from '@/api/entityParse'
 import { customerCreateSchema, customerEditSchema, customerFormSchema } from '@/schemas/customer-form'
 import type * as ConfirmDialogModule from '@/utils/confirmDialog'
 
@@ -272,7 +271,7 @@ describe('CustomerFormDialog edit initialization', () => {
     vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
     const customer = { ...customerDetail, industry: 'legacy.industry', industry_info: { code: 'legacy.industry', name: '传统 / 已停用' } }
     const wrapper = shallowMount(CustomerFormDialog, {
-      global: { stubs: { Dialog: DialogSlotStub, DialogContent: DialogSlotStub, Collapsible: MoreInfoCollapsibleStub, CollapsibleTrigger: defineComponent({ template: '<slot />' }), CollapsibleContent: defineComponent({ template: '<div><slot /></div>' }), IndustryHierarchySelectField: IndustryHierarchySelectFieldStub } },
+      global: { stubs: { Dialog: DialogSlotStub, DialogContent: DialogSlotStub, FormCollapsibleSection: false, Collapsible: MoreInfoCollapsibleStub, CollapsibleTrigger: defineComponent({ template: '<slot />' }), CollapsibleContent: defineComponent({ template: '<div><slot /></div>' }), IndustryHierarchySelectField: IndustryHierarchySelectFieldStub } },
       props: { open: true, mode: 'edit', customerId: customer.id, customer },
     })
     await flushPromises()
@@ -526,6 +525,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
     DialogHeader: DialogPartStub,
     DialogTitle: DialogPartStub,
     DialogDescription: DialogPartStub,
+    FormCollapsibleSection: false,
     Collapsible: MoreInfoCollapsibleStub,
     CollapsibleTrigger: defineComponent({ template: '<slot />' }),
     CollapsibleContent: defineComponent({ template: '<div><slot /></div>' }),
@@ -550,58 +550,6 @@ describe('CustomerFormDialog progressive edit sections', () => {
     global: { stubs: dialogStubs },
     props: { open: true, mode: 'create' },
     attachTo: document.body,
-  })
-  it('ignores a late create parse after switching to another customer edit session', async () => {
-    vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
-    vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
-    let emitParse: Parameters<typeof entityParseApi.parseCustomer>[1] | undefined
-    let finishParse: (() => void) | undefined
-    vi.spyOn(entityParseApi, 'parseCustomer').mockImplementation((_content, onEvent) => {
-      emitParse = onEvent
-      return new Promise<void>((resolve) => { finishParse = resolve })
-    })
-    const wrapper = mountCreate()
-    await flushPromises()
-    const vm = wrapper.vm as unknown as { rawText: string; handleParse: () => Promise<void>; values: Record<string, unknown> }
-    vm.rawText = '待解析的新客户'
-    const parsing = vm.handleParse()
-    await wrapper.setProps({ open: false })
-    await wrapper.setProps({ open: true, mode: 'edit', customerId: customerDetail.id, customer: customerDetail })
-    await flushPromises()
-    emitParse?.({ event: 'parsed', customer_info: {
-      account_name: '不相关的新客户', city: '北京', company_scale: null, source: null,
-      source_public_id: null, product: null, product_public_id: null, industry_hint: null, missing_fields: [],
-    } })
-    finishParse?.()
-    await parsing
-    await flushPromises()
-    expect(vm.values['account_name']).toBe(customerDetail.account_name)
-    expect(vm.values['city']).toBe(customerDetail.city)
-    expect(vm.values['product_public_id']).toBe(customerDetail.product_public_id)
-    wrapper.unmount()
-  })
-
-  it('asks before discarding a create form populated only through parsing', async () => {
-    vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
-    vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
-    vi.spyOn(entityParseApi, 'parseCustomer').mockImplementation(async (_content, onEvent) => {
-      onEvent({ event: 'parsed', customer_info: {
-        account_name: '解析客户', city: '北京', company_scale: null, source: null,
-        source_public_id: null, product: null, product_public_id: null, industry_hint: null, missing_fields: [],
-      } })
-    })
-    const wrapper = mountCreate()
-    await flushPromises()
-    const vm = wrapper.vm as unknown as { rawText: string; handleParse: () => Promise<void>; handleCancel: () => void }
-    vm.rawText = '解析客户在北京'
-    await vm.handleParse()
-    await flushPromises()
-    confirmDiscardChanges.mockClear().mockResolvedValue(false)
-    vm.handleCancel()
-    await flushPromises()
-    expect(confirmDiscardChanges).toHaveBeenCalledTimes(1)
-    expect(wrapper.emitted('update:open')).toBeUndefined()
-    wrapper.unmount()
   })
 
   it('renders the more-information trigger collapsed in create and edit modes', async () => {
@@ -865,7 +813,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
     vm.licenseExpiryDateValue = '2027-09-01'
     vm.licenseAuthorizedUsersValue = '50'
     await nextTick()
-    expect(wrapper.text()).toContain('已填写 4 项')
+    expect(wrapper.text()).toContain('已填 4 项')
     expect(wrapper.text()).toContain('授权人数')
     wrapper.unmount()
   })
@@ -1008,6 +956,7 @@ describe('CustomerFormDialog recovery and close guards', () => {
         Dialog: DialogSlotStub,
         DialogContent: DialogSlotStub,
         DialogFooter: DialogSlotStub,
+        FormCollapsibleSection: false,
         Collapsible: MoreInfoCollapsibleStub,
         CollapsibleTrigger: defineComponent({ template: '<slot />' }),
         CollapsibleContent: defineComponent({ template: '<div><slot /></div>' }),

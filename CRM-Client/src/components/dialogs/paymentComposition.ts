@@ -119,10 +119,11 @@ export function validatePaymentComposition(
     }
   }
 
+  const totalHeadcount = Number(renewalHeadcount) + Number(expansionHeadcount)
   return {
     empty: false,
     valid: true,
-    message: `两段合计 ${formatPaymentYuan(paymentCents)}，等于这笔回款。`,
+    message: `已核对：合计 ${totalHeadcount} 人 / ${formatPaymentYuan(paymentCents)}（与回款金额一致）`,
     composition: {
       renewal: { headcount: Number(renewalHeadcount), amount: centsToAmount(renewalAmountCents ?? 0) },
       expansion: { headcount: Number(expansionHeadcount), amount: centsToAmount(expansionAmountCents ?? 0) },

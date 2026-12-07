@@ -353,7 +353,7 @@ watch(
         </div>
 
         <div class="customer-transfer-dialog__field">
-          <Label>移交范围</Label>
+          <Label class="flex h-5 items-center text-caption font-medium text-foreground">移交范围</Label>
           <RadioGroup v-model="form.scope" class="customer-transfer-dialog__scope" :disabled="submitting">
             <Label
               v-for="option in scopeOptions"
@@ -489,7 +489,7 @@ watch(
 .customer-transfer-dialog__field {
   display: flex;
   flex-direction: column;
-  gap: $space-2;
+  gap: $space-1;
 }
 
 .customer-transfer-dialog__hint {

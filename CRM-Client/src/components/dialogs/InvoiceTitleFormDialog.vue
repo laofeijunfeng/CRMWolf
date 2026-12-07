@@ -222,9 +222,9 @@ function handleOpenChange(open: boolean): void {
 
       <form id="invoice-title-form" class="space-y-4" @submit="onSubmit">
         <!-- Title Type -->
-        <div class="space-y-2">
-          <Label id="invoice-title-type-label" class="text-sm font-medium">
-            类型 <span class="text-destructive">*</span>
+        <div class="grid gap-1">
+          <Label id="invoice-title-type-label" class="flex h-5 items-center text-caption font-medium text-foreground">
+            类型 <span class="text-danger" aria-hidden="true">*</span>
           </Label>
           <SegmentedChoiceControl
             v-model="titleTypeValue"

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
 import type { PaymentRecordInfo, PaymentRecordResponse, PaymentRecordUpdate } from '@/api/payment'
 import PaymentCompositionFields from '@/components/dialogs/PaymentCompositionFields.vue'
 import {
@@ -18,15 +17,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
 import { confirmDiscardChanges } from '@/utils/confirmDialog'
 import FormErrorSummary, { type FormErrorSummaryItem } from '@/components/crmwolf/FormErrorSummary.vue'
 import {
   DateField,
+  FormCollapsibleSection,
   InputField,
   TextareaField,
 } from '@/components/crmwolf'
@@ -122,6 +117,18 @@ const validationErrorItems = computed((): FormErrorSummaryItem[] => {
   }
 
   return items
+})
+
+const supplementFilledCount = computed((): number => {
+  const hasComposition = [
+    form.renewalHeadcount,
+    form.renewalAmount,
+    form.expansionHeadcount,
+    form.expansionAmount,
+  ].some((value) => value.trim().length > 0)
+  return (hasComposition ? 1 : 0)
+    + (form.proofAttachment.trim().length > 0 ? 1 : 0)
+    + (form.notes.trim().length > 0 ? 1 : 0)
 })
 
 function clearErrors(): void {
@@ -341,6 +348,7 @@ watch(
               v-model="form.actualAmount"
               class="edit-record-dialog__field"
               label="回款金额"
+              suffix="元"
               required
               name="actual_amount"
               type="number"
@@ -382,19 +390,12 @@ watch(
             />
           </div>
 
-          <Collapsible v-model:open="supplementOpen" class="edit-record-dialog__supplement">
-            <CollapsibleTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                class="edit-record-dialog__supplement-trigger"
-              >
-                补充信息
-                <ChevronDown class="edit-record-dialog__supplement-icon" aria-hidden="true" />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
+          <FormCollapsibleSection
+            v-model:open="supplementOpen"
+            title="补充信息"
+            :filled-count="supplementFilledCount"
+            content-class="flex flex-col gap-4 pt-3"
+          >
               <PaymentCompositionFields
                 id-prefix="edit-record"
                 :form="form"
@@ -428,8 +429,7 @@ watch(
                   :error="errors.notes"
                 />
               </div>
-            </CollapsibleContent>
-          </Collapsible>
+          </FormCollapsibleSection>
         </form>
       </div>
 
@@ -494,31 +494,7 @@ watch(
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: $space-2;
-}
-
-.edit-record-dialog__supplement {
-  display: flex;
-  flex-direction: column;
   gap: $space-1;
-}
-
-.edit-record-dialog__supplement-trigger {
-  align-self: flex-start;
-  min-height: 36px;
-  padding: 0 $space-1;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
-
-.edit-record-dialog__supplement-icon {
-  width: 14px;
-  height: 14px;
-  transition: transform 150ms ease;
-}
-
-.edit-record-dialog__supplement-trigger[aria-expanded='true'] .edit-record-dialog__supplement-icon {
-  transform: rotate(180deg);
 }
 
 .edit-record-dialog__button {

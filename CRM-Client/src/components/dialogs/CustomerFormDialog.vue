@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import { useForm, useField, Field } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { toast } from 'vue-sonner'
@@ -11,11 +11,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { entityParseApi, type CustomerParsedInfo, type CustomerParsedContact } from '@/api/entityParse'
 import {
   DataViewStatePanel,
   DateField,
@@ -24,7 +22,7 @@ import {
   ProductIntentPicker,
   SegmentedChoiceControl,
   SelectField,
-  TextareaField,
+  FormCollapsibleSection,
 } from '@/components/crmwolf'
 import FormErrorSummary from '@/components/crmwolf/FormErrorSummary.vue'
 import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
@@ -109,17 +107,6 @@ const { formSelectOptions: sourceSelectOptions, loading: sourceOptionsLoading, l
 const sourceOptionsError = ref<FeedbackError | null>(null)
 const optionsLoading = computed(() => procurementMethodsLoading.value || sourceOptionsLoading.value)
 const optionsError = computed(() => procurementMethodsError.value !== null || sourceOptionsError.value !== null)
-// 智能解析状态（仅创建模式展示，解析结果只回填表单）
-const rawText = ref('')
-const parsing = ref(false)
-const parseStatus = ref('')
-let parseGeneration = 0
-function invalidateParse(): void {
-  parseGeneration += 1
-  parsing.value = false
-  parseStatus.value = ''
-}
-onBeforeUnmount(invalidateParse)
 const moreInfoOpen = ref(false)
 const industryHierarchy = ref<import('@/schemas/customer').CustomerIndustryHierarchy>({})
 const industryHierarchyLoading = ref(false)
@@ -153,10 +140,7 @@ const closeGuard = useDialogCloseGuard({
     || trimmedAuthorizedUsers(licenseAuthorizedUsersValue.value) !== trimmedAuthorizedUsers(licenseAuthorizedUsersBaseline.value)
   )),
   submitting: writeSubmitting,
-  emitOpen: (open) => {
-    if (!open) invalidateParse()
-    emit('update:open', open)
-  },
+  emitOpen: (open) => emit('update:open', open),
 })
 const fieldLabels: Record<string, string> = {
   account_name: '客户名称',
@@ -476,7 +460,6 @@ function retryCustomerDetail(): void {
 watch(
   [(): boolean => props.open, (): string | undefined => props.customerId, (): string => props.mode],
   async ([open, customerId]): Promise<void> => {
-    invalidateParse()
     if (!open) {
       if (closeGuard.handleParentClose()) return
       return
@@ -493,8 +476,6 @@ watch(
       if (prefetched !== null && prefetched !== undefined && prefetched.id === customerId) await applyCustomerDetail(prefetched)
       else await loadCustomerDetail(customerId)
     } else if (props.mode === 'create') {
-      rawText.value = ''
-      parseStatus.value = ''
       applyingFormValues.value = true
       const prefill = props.prefill
       resetForm({
@@ -589,54 +570,6 @@ async function refreshConflict(preserveInput: boolean): Promise<void> {
     handleApiError(error, '获取客户最新版本')
   } finally {
     loading.value = false
-  }
-}
-function applyParsedCustomer(info: CustomerParsedInfo, contact: CustomerParsedContact | undefined): void {
-  applyingFormValues.value = true
-  setFieldValue('account_name', info.account_name ?? '')
-  setFieldValue('city', info.city ?? '')
-  setFieldValue('company_scale', info.company_scale ?? undefined)
-  setFieldValue('source_public_id', info.source_public_id ?? undefined)
-  setFieldValue('product_public_id', info.product_public_id ?? '')
-  setFieldValue('contact_name', contact?.contact_name ?? '')
-  setFieldValue('contact_mobile', contact?.contact_phone ?? '')
-  setFieldValue('contact_position', contact?.contact_position ?? '')
-  if (contact?.contact_gender === '1' || contact?.contact_gender === '2') {
-    setFieldValue('contact_gender', contact.contact_gender === '1' ? '男' : '女')
-  }
-  isDirty.value = true
-  submitError.value = null
-  void nextTick().then(() => { applyingFormValues.value = false })
-}
-
-async function handleParse(): Promise<void> {
-  if (!props.open || props.mode !== 'create' || parsing.value) return
-  const content = rawText.value.trim()
-  if (content === '') {
-    parseStatus.value = '先粘贴一段客户原文'
-    return
-  }
-  const generation = ++parseGeneration
-  const isCurrent = (): boolean => generation === parseGeneration && props.open && props.mode === 'create'
-  parsing.value = true
-  parseStatus.value = '正在解析…'
-  try {
-    await entityParseApi.parseCustomer(content, (event): void => {
-      if (!isCurrent()) return
-      if (event.event === 'parsed' && event.customer_info !== undefined) {
-        applyParsedCustomer(event.customer_info, event.contact_info ?? undefined)
-        parseStatus.value = '已填入，可直接修改后保存'
-      } else if (event.event === 'error') {
-        parseStatus.value = event.message ?? 'AI 解析失败'
-        toast.error(event.message ?? 'AI 解析失败')
-      }
-    })
-  } catch {
-    if (!isCurrent()) return
-    parseStatus.value = 'AI 解析失败，请稍后重试'
-    toast.error('AI 解析失败，请稍后重试')
-  } finally {
-    if (isCurrent()) parsing.value = false
   }
 }
 function applySuccessfulWriteBaselines(customer: CustomerResponse): void {
@@ -795,30 +728,6 @@ function handleCancel(): void { closeGuard.requestClose() }
           </Button>
         </div>
 
-        <!-- 智能解析（仅创建模式，原文与表单同屏展示） -->
-        <div v-if="mode === 'create'" class="space-y-2">
-          <TextareaField
-            id="customer-raw-text"
-            v-model="rawText"
-            :rows="3"
-            label="客户原文"
-            placeholder="粘贴公司、联系人、电话、城市等信息"
-            control-class="resize-none"
-          />
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-xs text-muted-foreground min-h-4">{{ parseStatus }}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="parsing"
-              @click="handleParse"
-            >
-              {{ parsing ? '解析中…' : '智能解析' }}
-            </Button>
-          </div>
-        </div>
-
         <!-- Basic Information Section -->
         <div v-if="mode === 'edit'" id="customer-basic-info-heading" class="flex items-center justify-between text-sm font-semibold text-foreground">
           <span>基础信息</span>
@@ -973,9 +882,9 @@ function handleCancel(): void { closeGuard.requestClose() }
               />
             </Field>
 
-            <div class="space-y-2">
-              <div id="customer-contact-gender-label" class="text-sm font-medium">
-                性别 <span class="text-destructive">*</span>
+            <div class="grid gap-1">
+              <div id="customer-contact-gender-label" class="flex h-5 items-center text-caption font-medium text-foreground">
+                性别 <span class="text-danger" aria-hidden="true">*</span>
               </div>
               <SegmentedChoiceControl
                 v-model="contactGenderValue"
@@ -983,33 +892,23 @@ function handleCancel(): void { closeGuard.requestClose() }
                 labelled-by="customer-contact-gender-label"
                 id-prefix="customer-contact-gender"
               />
-              <p v-if="contactGenderError" class="text-sm font-medium text-destructive">
+              <p v-if="contactGenderError" class="m-0 text-caption font-medium text-danger" role="alert">
                 {{ contactGenderError }}
               </p>
             </div>
           </div>
         </div>
 
-        <Collapsible
+        <FormCollapsibleSection
           :open="moreInfoOpen"
+          title="更多客户信息"
+          :filled-count="moreInfoCount"
+          trigger-id="customer-more-info-trigger"
+          content-id="customer-more-info-content"
           :unmount-on-hide="false"
-          class="space-y-3 border-t border-border pt-4"
           @update:open="handleMoreInfoChange"
         >
-          <CollapsibleTrigger as-child>
-            <button
-              id="customer-more-info-trigger"
-              type="button"
-              class="flex h-touch-target min-h-touch-target w-full items-center justify-between rounded-lg border border-brand/30 bg-wash-selected px-3 text-left text-sm font-semibold text-brand"
-              :aria-expanded="moreInfoOpen"
-              aria-controls="customer-more-info-content"
-            >
-              <span>{{ moreInfoOpen ? '收起更多客户信息' : '更多客户信息' }}</span>
-              <span class="text-xs font-semibold text-brand">已填写 {{ moreInfoCount }} 项</span>
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent id="customer-more-info-content">
-            <div class="grid gap-4 px-1 pt-1">
+          <div class="grid gap-4 px-1 pt-3">
             <div v-if="industryHierarchyError" class="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-sm" role="alert">
               <span>{{ industryHierarchyError.description }}</span>
               <Button type="button" variant="outline" size="sm" class="ml-2" @click="fetchIndustryHierarchy">重试</Button>
@@ -1075,9 +974,8 @@ function handleCancel(): void { closeGuard.requestClose() }
             </div>
             <p class="text-xs leading-relaxed text-muted-foreground">此处只更新客户授权汇总信息，不创建 License 申请、不发起审批，也不修改正式 License 记录。</p>
             <p class="customer-license-status text-sm"><span class="font-medium">授权状态：</span><StatusBadge type="licenseStatus" :status="licenseDisplayStatus({ license_type: licenseTypeValue, license_expiry_date: licenseExpiryDateValue, license_is_permanent: licenseIsPermanentValue })" /></p>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+          </div>
+        </FormCollapsibleSection>
       </form>
       </div>
 

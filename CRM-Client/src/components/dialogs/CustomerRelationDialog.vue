@@ -312,8 +312,8 @@ function handleOpenChange(open: boolean): void {
 
         <template v-else>
           <!-- 关系方向 -->
-          <div class="space-y-2">
-            <Label>关系类型与方向</Label>
+          <div class="grid gap-1">
+            <Label class="flex h-5 items-center text-caption font-medium text-foreground">关系类型与方向</Label>
             <div class="customer-relation-direction-grid" role="radiogroup" aria-label="关系类型与方向">
               <button
                 v-for="option in CUSTOMER_RELATION_DIRECTION_OPTIONS"
@@ -334,8 +334,8 @@ function handleOpenChange(open: boolean): void {
           </div>
 
           <!-- 选择关联客户 -->
-          <div class="space-y-2">
-            <Label for="relation-customer-search">关联客户</Label>
+          <div class="grid gap-1">
+            <Label for="relation-customer-search" class="flex h-5 items-center text-caption font-medium text-foreground">关联客户</Label>
             <div v-if="selectedCandidate" class="customer-relation-selected">
               <div class="customer-relation-selected__info">
                 <span class="font-medium text-foreground truncate">
@@ -438,10 +438,10 @@ function handleOpenChange(open: boolean): void {
         </template>
 
         <!-- 备注 -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <Label for="relation-remark">关系备注（选填）</Label>
-            <span class="text-xs text-muted-foreground">{{ remark.length }}/200</span>
+        <div class="grid gap-1">
+          <div class="flex h-5 items-center justify-between gap-2">
+            <Label for="relation-remark" class="text-caption font-medium text-foreground">关系备注（选填）</Label>
+            <span class="text-caption text-muted-foreground">{{ remark.length }}/200</span>
           </div>
           <Textarea
             id="relation-remark"
@@ -452,7 +452,7 @@ function handleOpenChange(open: boolean): void {
           />
         </div>
 
-        <p v-if="submitErrorMessage" class="text-sm text-destructive" role="alert">
+        <p v-if="submitErrorMessage" class="m-0 text-caption font-medium text-danger" role="alert">
           {{ submitErrorMessage }}
         </p>
       </div>

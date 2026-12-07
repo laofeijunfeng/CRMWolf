@@ -212,7 +212,7 @@ onUnmounted(() => {
           @remove="setFile('red', null)"
           @error="handleError('red', $event)"
         />
-        <p v-if="redFileError" class="text-sm text-destructive" role="alert">{{ redFileError }}</p>
+        <p v-if="redFileError" class="m-0 text-caption font-medium text-danger" role="alert">{{ redFileError }}</p>
 
         <InputField
           id="approval-new-invoice-number"
@@ -239,7 +239,7 @@ onUnmounted(() => {
           @remove="setFile('new', null)"
           @error="handleError('new', $event)"
         />
-        <p v-if="newFileError" class="text-sm text-destructive" role="alert">{{ newFileError }}</p>
+        <p v-if="newFileError" class="m-0 text-caption font-medium text-danger" role="alert">{{ newFileError }}</p>
       </div>
 
       <DialogFooter class="flex-col gap-2 sm:flex-row">

@@ -759,14 +759,23 @@ watch(
 }
 
 .invoice-application-dialog__label {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+  min-height: 20px;
   color: hsl(var(--foreground));
   font-size: var(--font-size-caption);
   font-weight: 500;
+  line-height: 20px;
 }
 
 .invoice-application-dialog__required,
 .invoice-application-dialog__error {
   color: hsl(var(--status-danger));
+}
+
+.invoice-application-dialog__error {
+  font-weight: 500;
 }
 
 .invoice-application-dialog__control {

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
 import type { PaymentPlanResponse, PaymentPlanStatus, PaymentRecordCreate } from '@/api/payment'
 import PaymentCompositionFields from '@/components/dialogs/PaymentCompositionFields.vue'
 import {
@@ -39,11 +38,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -54,6 +48,7 @@ import {
 } from '@/components/ui/select'
 import {
   DateField,
+  FormCollapsibleSection,
   InputField,
   TextareaField,
 } from '@/components/crmwolf'
@@ -258,6 +253,18 @@ const validationErrorItems = computed(() => [
   { field: 'notes', label: '备注', message: errors.notes, targetId: 'payment-record-notes' },
   { field: 'composition', label: '构成', message: errors.composition, targetId: 'payment-record-renewal-headcount' },
 ].filter((item): item is { field: string; label: string; message: string; targetId: string } => item.message.length > 0))
+
+const supplementFilledCount = computed((): number => {
+  const hasComposition = [
+    form.renewalHeadcount,
+    form.renewalAmount,
+    form.expansionHeadcount,
+    form.expansionAmount,
+  ].some((value) => value.trim().length > 0)
+  return (hasComposition ? 1 : 0)
+    + (form.proofAttachment.trim().length > 0 ? 1 : 0)
+    + (form.notes.trim().length > 0 ? 1 : 0)
+})
 
 function getLocalDateString(date: Date = new Date()): string {
   const year = date.getFullYear()
@@ -693,6 +700,7 @@ watch(
               v-model="form.actualAmount"
               class="payment-record-dialog__field"
               label="回款金额"
+              suffix="元"
               required
               name="actual_amount"
               type="number"
@@ -733,11 +741,13 @@ watch(
               @update:model-value="handlePaymentDateChange"
             />
 
-            <div class="payment-record-dialog__field">
-              <Label for="payment-record-commission-member" class="text-caption font-medium text-foreground">
-                团队成员
-                <span class="text-danger" aria-hidden="true">*</span>
-              </Label>
+            <div class="grid min-w-0 gap-1">
+              <div class="flex h-5 items-center justify-between gap-2">
+                <Label for="payment-record-commission-member" class="text-caption font-medium text-foreground">
+                  团队成员
+                  <span class="text-danger" aria-hidden="true">*</span>
+                </Label>
+              </div>
               <Select
                 :model-value="form.commissionMemberId"
                 :disabled="isSubmitting || loadingCommissionMembers || commissionMembersError !== null"
@@ -770,19 +780,12 @@ watch(
             </div>
           </div>
 
-          <Collapsible v-model:open="supplementOpen" class="payment-record-dialog__supplement">
-            <CollapsibleTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                class="payment-record-dialog__supplement-trigger"
-              >
-                补充信息
-                <ChevronDown class="payment-record-dialog__supplement-icon" aria-hidden="true" />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
+          <FormCollapsibleSection
+            v-model:open="supplementOpen"
+            title="补充信息"
+            :filled-count="supplementFilledCount"
+            content-class="flex flex-col gap-4 pt-3"
+          >
               <PaymentCompositionFields
                 id-prefix="payment-record"
                 :form="form"
@@ -816,8 +819,7 @@ watch(
                   :error="errors.notes"
                 />
               </div>
-            </CollapsibleContent>
-          </Collapsible>
+          </FormCollapsibleSection>
         </form>
       </div>
 
@@ -861,8 +863,10 @@ watch(
           aria-readonly="true"
         />
 
-        <div class="payment-record-dialog__field">
-          <Label id="payment-record-add-member-role-label">角色</Label>
+        <div class="grid min-w-0 gap-1">
+          <div class="flex h-5 items-center justify-between gap-2">
+            <Label id="payment-record-add-member-role-label" class="text-caption font-medium text-foreground">角色</Label>
+          </div>
           <SegmentedChoiceControl
             id="payment-record-add-member-role"
             :model-value="addMemberForm.memberRole"
@@ -875,8 +879,10 @@ watch(
           />
         </div>
 
-        <div class="payment-record-dialog__field">
-          <Label id="payment-record-add-member-access-label">权限</Label>
+        <div class="grid min-w-0 gap-1">
+          <div class="flex h-5 items-center justify-between gap-2">
+            <Label id="payment-record-add-member-access-label" class="text-caption font-medium text-foreground">权限</Label>
+          </div>
           <SegmentedChoiceControl
             id="payment-record-add-member-access"
             :model-value="addMemberForm.accessLevel"
@@ -938,7 +944,7 @@ watch(
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: $space-2;
+  gap: $space-1;
 }
 
 .payment-record-dialog__context {
@@ -947,30 +953,6 @@ watch(
 
 .payment-record-dialog__feedback {
   min-width: 0;
-}
-
-.payment-record-dialog__supplement {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-}
-
-.payment-record-dialog__supplement-trigger {
-  align-self: flex-start;
-  min-height: 36px;
-  padding: 0 $space-1;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
-
-.payment-record-dialog__supplement-icon {
-  width: 14px;
-  height: 14px;
-  transition: transform 150ms ease;
-}
-
-.payment-record-dialog__supplement-trigger[aria-expanded='true'] .payment-record-dialog__supplement-icon {
-  transform: rotate(180deg);
 }
 
 .payment-record-dialog__button {

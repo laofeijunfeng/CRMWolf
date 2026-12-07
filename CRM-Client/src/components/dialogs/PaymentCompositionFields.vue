@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { AlertCircle, CircleCheck } from 'lucide-vue-next'
 import { InputField } from '@/components/crmwolf'
-import { Label } from '@/components/ui/label'
 import {
   validatePaymentComposition,
   type PaymentCompositionForm,
@@ -35,88 +35,81 @@ function updateField(field: keyof PaymentCompositionForm, value: string | number
 </script>
 
 <template>
-  <section class="payment-composition" aria-label="构成">
+  <section class="payment-composition" aria-label="回款构成（选填）">
     <div class="payment-composition__header">
-      <h3 class="payment-composition__title">构成</h3>
-      <p class="payment-composition__hint">点开补充信息之后才填。</p>
+      <h3 class="payment-composition__title">回款构成（选填）</h3>
+      <p class="payment-composition__hint">续购与增购金额之和须等于本次回款金额</p>
     </div>
-    <div class="payment-composition__table">
-      <span />
-      <span class="payment-composition__column">人数</span>
-      <span class="payment-composition__column">金额</span>
 
-      <span class="payment-composition__row" id="payment-composition-renewal-label">续购</span>
-      <div>
-        <Label class="sr-only" :for="fieldId('renewal-headcount')">续购人数</Label>
-        <InputField
-          :id="fieldId('renewal-headcount')"
-          :model-value="form.renewalHeadcount"
-          name="renewal_headcount"
-          type="number"
-          inputmode="numeric"
-          min="0"
-          step="1"
-          :disabled="props.disabled"
-          aria-label="续购人数"
-          @update:model-value="updateField('renewalHeadcount', $event)"
-        />
-      </div>
-      <div>
-        <Label class="sr-only" :for="fieldId('renewal-amount')">续购金额</Label>
-        <InputField
-          :id="fieldId('renewal-amount')"
-          :model-value="form.renewalAmount"
-          name="renewal_amount"
-          type="number"
-          inputmode="decimal"
-          min="0"
-          step="0.01"
-          :disabled="props.disabled"
-          aria-label="续购金额"
-          @update:model-value="updateField('renewalAmount', $event)"
-        />
-      </div>
-
-      <span class="payment-composition__row" id="payment-composition-expansion-label">增购</span>
-      <div>
-        <Label class="sr-only" :for="fieldId('expansion-headcount')">增购人数</Label>
-        <InputField
-          :id="fieldId('expansion-headcount')"
-          :model-value="form.expansionHeadcount"
-          name="expansion_headcount"
-          type="number"
-          inputmode="numeric"
-          min="0"
-          step="1"
-          :disabled="props.disabled"
-          aria-label="增购人数"
-          @update:model-value="updateField('expansionHeadcount', $event)"
-        />
-      </div>
-      <div>
-        <Label class="sr-only" :for="fieldId('expansion-amount')">增购金额</Label>
-        <InputField
-          :id="fieldId('expansion-amount')"
-          :model-value="form.expansionAmount"
-          name="expansion_amount"
-          type="number"
-          inputmode="decimal"
-          min="0"
-          step="0.01"
-          :disabled="props.disabled"
-          aria-label="增购金额"
-          @update:model-value="updateField('expansionAmount', $event)"
-        />
-      </div>
+    <div class="payment-composition__grid">
+      <InputField
+        :id="fieldId('renewal-headcount')"
+        :model-value="form.renewalHeadcount"
+        label="续购人数"
+        suffix="人"
+        name="renewal_headcount"
+        type="number"
+        inputmode="numeric"
+        min="0"
+        step="1"
+        placeholder="0"
+        :disabled="props.disabled"
+        @update:model-value="updateField('renewalHeadcount', $event)"
+      />
+      <InputField
+        :id="fieldId('renewal-amount')"
+        :model-value="form.renewalAmount"
+        label="续购金额"
+        suffix="元"
+        name="renewal_amount"
+        type="number"
+        inputmode="decimal"
+        min="0"
+        step="0.01"
+        placeholder="0.00"
+        :disabled="props.disabled"
+        @update:model-value="updateField('renewalAmount', $event)"
+      />
+      <InputField
+        :id="fieldId('expansion-headcount')"
+        :model-value="form.expansionHeadcount"
+        label="增购人数"
+        suffix="人"
+        name="expansion_headcount"
+        type="number"
+        inputmode="numeric"
+        min="0"
+        step="1"
+        placeholder="0"
+        :disabled="props.disabled"
+        @update:model-value="updateField('expansionHeadcount', $event)"
+      />
+      <InputField
+        :id="fieldId('expansion-amount')"
+        :model-value="form.expansionAmount"
+        label="增购金额"
+        suffix="元"
+        name="expansion_amount"
+        type="number"
+        inputmode="decimal"
+        min="0"
+        step="0.01"
+        placeholder="0.00"
+        :disabled="props.disabled"
+        @update:model-value="updateField('expansionAmount', $event)"
+      />
     </div>
+
     <p
       v-if="showStatus"
       :id="fieldId('composition-status')"
       class="payment-composition__status"
-      :class="{ 'payment-composition__status--error': !check.valid }"
-      :role="check.valid ? undefined : 'alert'"
+      :class="check.valid ? 'payment-composition__status--valid' : 'payment-composition__status--error'"
+      :role="check.valid ? 'status' : 'alert'"
     >
-      {{ check.message }}
+      <CircleCheck v-if="check.valid" class="size-3.5 shrink-0" aria-hidden="true" />
+      <AlertCircle v-else class="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ check.message }}</span>
     </p>
   </section>
 </template>
@@ -129,8 +122,8 @@ function updateField(field: keyof PaymentCompositionForm, value: string | number
   flex-direction: column;
   gap: $space-3;
   padding: $space-4;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
+  background: hsl(var(--muted) / 0.55);
 }
 
 .payment-composition__header {
@@ -144,42 +137,53 @@ function updateField(field: keyof PaymentCompositionForm, value: string | number
   margin: 0;
   color: hsl(var(--foreground));
   font-size: var(--font-size-body);
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 20px;
 }
 
-.payment-composition__hint,
-.payment-composition__column,
-.payment-composition__status {
+.payment-composition__hint {
   margin: 0;
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
+  line-height: 20px;
 }
 
-.payment-composition__table {
+.payment-composition__grid {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
-  gap: $space-2 $space-3;
-  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: $space-3;
 }
 
-.payment-composition__column {
-  text-align: left;
-}
-
-.payment-composition__row {
-  color: hsl(var(--foreground));
-  font-size: var(--font-size-body);
+.payment-composition__status {
+  display: flex;
+  align-items: flex-start;
+  gap: $space-1;
+  margin: 0;
+  font-size: var(--font-size-caption);
   font-weight: 500;
+  line-height: 20px;
+}
+
+.payment-composition__status svg {
+  margin-top: 3px;
+}
+
+.payment-composition__status--valid {
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .payment-composition__status--error {
-  color: hsl(var(--status-danger));
-  font-weight: 500;
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 @media (max-width: $bp-sm - 1) {
   .payment-composition__header {
     flex-direction: column;
+    gap: $space-1;
+  }
+
+  .payment-composition__grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>
