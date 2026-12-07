@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { ContextTabs } from '@/components/crmwolf'
@@ -50,6 +51,7 @@ import DeploymentInfoFormDialog from '@/components/dialogs/DeploymentInfoFormDia
 import CustomerRelationDialog from '@/components/dialogs/CustomerRelationDialog.vue'
 
 import {
+  AlertCircle,
   AlertTriangle,
   Box,
   Building2,
@@ -474,13 +476,7 @@ const hasMobileFooterAction = computed(() => {
 })
 const hasDesktopFooterAction = computed(() => {
   if (activePanel.value === 'customer-info') {
-    return canCreateContact.value || canCreateInvoiceTitle.value || canCreateDeployment.value || canEditCurrentCustomer.value
-  }
-  if (activePanel.value === 'followup') {
-    return canCreateActivity.value
-  }
-  if (activePanel.value === 'journeys') {
-    return canCreateOpportunityForCustomer.value
+    return canEditCurrentCustomer.value
   }
   return false
 })
@@ -1254,13 +1250,13 @@ interface AnalysisSummaryCell {
   label: string
   primary: string
   primaryTone?: 'danger' | 'warning' | undefined
+  primaryRiskTip?: string | undefined
   secondary: string
   secondaryTone?: 'danger' | 'warning' | undefined
+  secondaryRiskTip?: string | undefined
 }
 
 interface CustomerAnalysisSummary {
-  riskCount: number
-  riskSummary: string
   cells: AnalysisSummaryCell[]
 }
 
@@ -1279,15 +1275,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   const contactCount = c.contact_count ?? c.contacts?.length ?? 0
   const hasDecisionMaker = c.has_decision_maker === 'YES'
   const isMissingDecisionMaker = contactCount > 0 && !hasDecisionMaker
-
-  const risks: string[] = []
-  if (hasOverdueFollowup) risks.push('有逾期跟进')
-  if (isTouchpointSleeping) risks.push(daysSince == null ? '从未触达' : `已 ${daysSince} 天未触达`)
-  if (hasOverduePayment) risks.push(`逾期回款 ${formatCompactCurrency(overduePayment)}`)
-  if (isLicenseExpiring) {
-    risks.push(daysUntilLicense < 0 ? `授权已过期 ${Math.abs(daysUntilLicense)} 天` : `授权剩 ${daysUntilLicense} 天到期`)
-  }
-  if (isMissingDecisionMaker) risks.push('有联系人但未标决策人')
 
   const touchpointPrimary = daysSince == null ? '从未触达' : `${daysSince} 天未触达`
   const scorePart = c.avg_activity_score_30d != null
@@ -1324,17 +1311,31 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     ? `联系人 ${contactCount} · ${hasDecisionMaker ? '已标决策人' : '未标决策人'}`
     : '联系人 0'
 
+  const touchpointPrimaryTip = isTouchpointSleeping
+    ? (daysSince == null ? '从未触达' : `已 ${daysSince} 天未触达`)
+    : undefined
+  const touchpointSecondaryTip = hasOverdueFollowup ? '有逾期跟进' : undefined
+  const contractSecondaryTip = hasOverduePayment
+    ? `逾期回款 ${formatCompactCurrency(overduePayment)}`
+    : undefined
+  const licensePrimaryTip = isLicenseExpiring
+    ? (daysUntilLicense < 0
+      ? `授权已过期 ${Math.abs(daysUntilLicense)} 天`
+      : `授权剩 ${daysUntilLicense} 天到期`)
+    : undefined
+  const licenseSecondaryTip = isMissingDecisionMaker ? '有联系人但未标决策人' : undefined
+
   return {
-    riskCount: risks.length,
-    riskSummary: risks.join('；'),
     cells: [
       {
         key: 'touchpoint',
         label: '触达热度',
         primary: touchpointPrimary,
         primaryTone: isTouchpointSleeping ? 'danger' : undefined,
+        primaryRiskTip: touchpointPrimaryTip,
         secondary: touchpointSecondary,
         secondaryTone: hasOverdueFollowup ? 'danger' : undefined,
+        secondaryRiskTip: touchpointSecondaryTip,
       },
       {
         key: 'opportunity',
@@ -1348,14 +1349,17 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
         primary: contractPrimary,
         secondary: contractSecondary,
         secondaryTone: hasOverduePayment ? 'danger' : undefined,
+        secondaryRiskTip: contractSecondaryTip,
       },
       {
         key: 'license_relationship',
         label: '授权 & 关系',
         primary: licensePrimary,
         primaryTone: isLicenseExpiring ? (daysUntilLicense < 0 ? 'danger' : 'warning') : undefined,
+        primaryRiskTip: licensePrimaryTip,
         secondary: relationSecondary,
         secondaryTone: isMissingDecisionMaker ? 'warning' : undefined,
+        secondaryRiskTip: licenseSecondaryTip,
       },
     ],
   }
@@ -1570,39 +1574,62 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 aria-label="客户分析摘要"
                 data-testid="customer-analysis-summary"
               >
-                <header class="customer-analysis-summary__header">
-                  <h3 class="customer-analysis-summary__title">客户分析摘要（4 维实时聚合）</h3>
-                  <StatusBadge
-                    v-if="customerAnalysisSummary.riskCount > 0"
-                    type="generic"
-                    status="danger"
-                    :label="`${customerAnalysisSummary.riskCount} 项风险`"
-                    :title="customerAnalysisSummary.riskSummary"
-                    data-testid="customer-analysis-risk-badge"
-                  />
-                </header>
-                <div class="customer-analysis-summary__grid">
-                  <div
-                    v-for="cell in customerAnalysisSummary.cells"
-                    :key="cell.key"
-                    class="customer-analysis-summary__cell"
-                    :data-testid="`customer-analysis-cell-${cell.key}`"
-                  >
-                    <span class="customer-analysis-summary__label">{{ cell.label }}</span>
-                    <span
-                      class="customer-analysis-summary__primary tabular-nums"
-                      :data-tone="cell.primaryTone"
+                <TooltipProvider :delay-duration="200">
+                  <div class="customer-analysis-summary__grid">
+                    <div
+                      v-for="cell in customerAnalysisSummary.cells"
+                      :key="cell.key"
+                      class="customer-analysis-summary__cell"
+                      :data-testid="`customer-analysis-cell-${cell.key}`"
                     >
-                      {{ cell.primary }}
-                    </span>
-                    <span
-                      class="customer-analysis-summary__secondary tabular-nums"
-                      :data-tone="cell.secondaryTone"
-                    >
-                      {{ cell.secondary }}
-                    </span>
+                      <span class="customer-analysis-summary__label">{{ cell.label }}</span>
+                      <span
+                        class="customer-analysis-summary__primary tabular-nums"
+                        :data-tone="cell.primaryTone"
+                      >
+                        <span class="customer-analysis-summary__value-text">{{ cell.primary }}</span>
+                        <Tooltip v-if="cell.primaryRiskTip">
+                          <TooltipTrigger as-child>
+                            <button
+                              type="button"
+                              class="customer-analysis-summary__risk-trigger"
+                              :aria-label="cell.primaryRiskTip"
+                              :data-testid="`customer-analysis-risk-tip-${cell.key}-primary`"
+                            >
+                              <AlertCircle v-if="cell.primaryTone === 'danger'" class="h-3.5 w-3.5" aria-hidden="true" />
+                              <AlertTriangle v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top" :side-offset="4">
+                            {{ cell.primaryRiskTip }}
+                          </TooltipContent>
+                        </Tooltip>
+                      </span>
+                      <span
+                        class="customer-analysis-summary__secondary tabular-nums"
+                        :data-tone="cell.secondaryTone"
+                      >
+                        <span class="customer-analysis-summary__value-text">{{ cell.secondary }}</span>
+                        <Tooltip v-if="cell.secondaryRiskTip">
+                          <TooltipTrigger as-child>
+                            <button
+                              type="button"
+                              class="customer-analysis-summary__risk-trigger"
+                              :aria-label="cell.secondaryRiskTip"
+                              :data-testid="`customer-analysis-risk-tip-${cell.key}-secondary`"
+                            >
+                              <AlertCircle v-if="cell.secondaryTone === 'danger'" class="h-3 w-3" aria-hidden="true" />
+                              <AlertTriangle v-else class="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top" :side-offset="4">
+                            {{ cell.secondaryRiskTip }}
+                          </TooltipContent>
+                        </Tooltip>
+                      </span>
+                    </div>
                   </div>
-                </div>
+                </TooltipProvider>
               </section>
               <MobileAttributeCard
                 v-if="isMobile"
@@ -1928,7 +1955,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               v-if="activePanel === 'followup' && !panelErrors.followUps"
               :follow-ups="followUps"
               :current-user-id="String(userStore.userInfo?.id)"
-              :show-header="false"
               :show-add="canCreateActivity"
               render-markdown
               :retrying-ids="retryingActivityIds"
@@ -1982,39 +2008,12 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
         <DetailSheetFooter
           v-if="!isSourceMode && (hasDesktopFooterAction || hasMobileFooterAction)"
           class="customer-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-border"
-          :class="{ 'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction }"
+          :class="{
+            'customer-detail-sheet__footer--desktop-empty': !hasDesktopFooterAction,
+            'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction,
+          }"
         >
           <template v-if="activePanel === 'customer-info'">
-            <Button
-              v-if="canCreateContact"
-              variant="default"
-              type="button"
-              class="customer-detail-sheet__footer-panel-action"
-              @click="handleCreateContact"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              新建联系人
-            </Button>
-            <Button
-              v-if="canCreateInvoiceTitle"
-              variant="outline"
-              type="button"
-              class="customer-detail-sheet__footer-panel-action"
-              @click="handleCreateInvoiceTitle"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              新建抬头
-            </Button>
-            <Button
-              v-if="canCreateDeployment"
-              variant="outline"
-              type="button"
-              class="customer-detail-sheet__footer-panel-action"
-              @click="handleCreateDeployment"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              新建部署
-            </Button>
             <Button v-if="canEditCurrentCustomer" variant="outline" type="button" @click="handleEdit">
               <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
               编辑
@@ -2032,14 +2031,14 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
           </template>
 
           <template v-else-if="activePanel === 'followup' && canCreateActivity">
-            <Button variant="default" type="button" @click="handleCreateFollowUp">
+            <Button variant="default" type="button" class="customer-detail-sheet__footer-mobile-only" @click="handleCreateFollowUp">
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              {{ isMobile ? '记跟进' : '添加活动' }}
+              记跟进
             </Button>
           </template>
 
           <template v-else-if="activePanel === 'journeys' && canCreateOpportunityForCustomer">
-            <Button variant="default" type="button" @click="handleCreateOpportunity">
+            <Button variant="default" type="button" class="customer-detail-sheet__footer-mobile-only" @click="handleCreateOpportunity">
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               新建商机
             </Button>
@@ -2291,6 +2290,12 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   gap: $space-2;
 }
 
+@media (min-width: $bp-sm) {
+  .customer-detail-sheet__footer--desktop-empty {
+    display: none;
+  }
+}
+
 .customer-mobile-hero,
 .customer-mobile-tabs,
 .customer-detail-sheet__footer-mobile-only {
@@ -2304,21 +2309,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   padding: $space-4;
   border-radius: var(--radius-lg);
   background: hsl(var(--muted));
-}
-
-.customer-analysis-summary__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: $space-2;
-}
-
-.customer-analysis-summary__title {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  color: hsl(var(--muted-foreground));
-  line-height: 16px;
 }
 
 .customer-analysis-summary__grid {
@@ -2344,13 +2334,15 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
 }
 
 .customer-analysis-summary__primary {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--font-size-body);
   font-weight: 600;
   color: hsl(var(--foreground));
   line-height: 20px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 
   &[data-tone='danger'] {
     color: hsl(var(--status-danger-fg));
@@ -2362,12 +2354,14 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
 }
 
 .customer-analysis-summary__secondary {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--font-size-caption);
   color: hsl(var(--muted-foreground));
   line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 
   &[data-tone='danger'] {
     color: hsl(var(--status-danger-fg));
@@ -2375,6 +2369,32 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
 
   &[data-tone='warning'] {
     color: hsl(var(--status-warning-fg));
+  }
+}
+
+.customer-analysis-summary__value-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customer-analysis-summary__risk-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: help;
+  border-radius: 9999px;
+  line-height: 1;
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
   }
 }
 
@@ -2437,7 +2457,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     }
   }
 
-  .customer-detail-sheet__footer-panel-action,
   .customer-detail-sheet__footer--mobile-empty {
     display: none;
   }

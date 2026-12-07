@@ -1,0 +1,284 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h, type Component, type VNode } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
+import customerApi, { type CustomerDetailResponse } from '@/api/customer'
+import customerActivityApi from '@/api/customerActivity'
+import { dealJourneyApi } from '@/api/dealJourney'
+import invoiceApi from '@/api/invoice'
+import deploymentApi from '@/api/deployment'
+import { usePermissionStore } from '@/stores/permissions'
+import { useUserStore } from '@/stores/user'
+
+const makeCustomer = (overrides: Record<string, unknown> = {}): CustomerDetailResponse => ({
+  id: 'cust-1',
+  public_id: 'cust-1',
+  account_name: '测试客户有限公司',
+  industry: null,
+  city: '上海',
+  address: null,
+  company_size: null,
+  owner_id: '1',
+  creator_id: '1',
+  created_time: '2026-09-01T00:00:00Z',
+  last_modified_time: '2026-09-01T00:00:00Z',
+  contacts: [],
+  days_since_last_touchpoint: 5,
+  has_overdue_followup: 'NO',
+  touchpoint_count_30d: 3,
+  avg_activity_score_30d: 4.5,
+  open_opportunity_count: 2,
+  open_opportunity_amount: 100000,
+  highest_opportunity_stage: '方案报价',
+  won_opportunity_count: 1,
+  contract_count: 1,
+  total_contract_amount: 500000,
+  pending_payment_amount: 0,
+  overdue_payment_amount: 0,
+  license_type: 'OFFICIAL',
+  days_until_license_expiry: 180,
+  contact_count: 2,
+  has_decision_maker: 'YES',
+  ...overrides,
+} as unknown as CustomerDetailResponse)
+
+const passthroughStub = (name: string): Component =>
+  defineComponent({
+    name,
+    inheritAttrs: true,
+    setup(_, { slots, attrs }) {
+      return (): VNode => h('div', attrs, slots['default']?.())
+    },
+  })
+
+const TooltipContentStub = defineComponent({
+  name: 'TooltipContent',
+  setup(_, { slots }) {
+    return (): VNode => h('div', { 'data-testid': 'tooltip-content', role: 'tooltip' }, slots['default']?.())
+  },
+})
+
+const ContextTabsStub = defineComponent({
+  name: 'ContextTabs',
+  props: {
+    tabs: { type: Array, required: true },
+    activeTab: { type: String, required: true },
+  },
+  emits: ['update:activeTab'],
+  setup(props, { emit }) {
+    return (): VNode =>
+      h(
+        'div',
+        { 'data-testid': 'context-tabs' },
+        (props.tabs as { key: string; label: string }[]).map((tab) =>
+          h(
+            'button',
+            {
+              key: tab.key,
+              type: 'button',
+              'data-testid': `tab-${tab.key}`,
+              onClick: () => emit('update:activeTab', tab.key),
+            },
+            tab.label,
+          ),
+        ),
+      )
+  },
+})
+
+const FollowUpPanelStub = defineComponent({
+  name: 'FollowUpPanel',
+  props: {
+    showHeader: { type: Boolean, default: true },
+    showAdd: { type: Boolean, default: false },
+  },
+  setup(props) {
+    return (): VNode =>
+      h('div', {
+        'data-testid': 'follow-up-panel',
+        'data-show-header': String(props.showHeader),
+        'data-show-add': String(props.showAdd),
+      })
+  },
+})
+
+describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer', () => {
+  beforeEach(() => {
+    vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([])
+    vi.spyOn(customerApi, 'getCustomerRelations').mockResolvedValue([])
+    vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
+    vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
+    vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
+    vi.spyOn(customerActivityApi, 'getActivities').mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const mountSheet = (permissions: string[] = [
+    'customer:profile_edit:all',
+    'customer:contact_manage:all',
+    'customer:billing_edit:all',
+    'customer:follow_up:all',
+    'invoice:title:create',
+    'opportunity:create',
+  ]): VueWrapper => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const userStore = useUserStore()
+    userStore.userInfo = { id: 1, name: '测试用户' } as never
+    const permissionStore = usePermissionStore()
+    vi.spyOn(permissionStore, 'hasPermission').mockImplementation((p: string) => permissions.includes(p))
+    vi.spyOn(permissionStore, 'hasAnyPermission').mockImplementation((ps: string[]) => ps.some((p) => permissions.includes(p)))
+
+    return mount(CustomerDetailSheet, {
+      props: { customerId: 'cust-1', visible: true },
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DetailSheetSurface: passthroughStub('DetailSheetSurface'),
+          DetailSheetHeader: passthroughStub('DetailSheetHeader'),
+          DetailSheetFooter: passthroughStub('DetailSheetFooter'),
+          ScrollArea: passthroughStub('ScrollArea'),
+          TooltipProvider: passthroughStub('TooltipProvider'),
+          Tooltip: passthroughStub('Tooltip'),
+          TooltipTrigger: passthroughStub('TooltipTrigger'),
+          TooltipContent: TooltipContentStub,
+          ContextTabs: ContextTabsStub,
+          FollowUpPanel: FollowUpPanelStub,
+          FollowUpFormDialog: true,
+          ContactsPanel: true,
+          CustomerRelationsPanel: true,
+          DealJourneysPanel: true,
+          InvoicesPanel: true,
+          LicensePanel: true,
+          CustomerMembersPanel: true,
+          DealJourneyDetailHost: true,
+          CustomerFormDialog: true,
+          ContactFormDialog: true,
+          OpportunityFormDialog: true,
+          InvoiceTitleFormDialog: true,
+          DeploymentInfoFormDialog: true,
+          CustomerRelationDialog: true,
+          ApprovalSourceHeader: true,
+          ApprovalSourceFooter: true,
+          ErrorState: true,
+          StatusBadge: true,
+        },
+      },
+    })
+  }
+
+  it('removes summary header/badge and renders inline risk tips for all 5 risk rules without native title', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(
+      makeCustomer({
+        days_since_last_touchpoint: 45,
+        has_overdue_followup: 'YES',
+        overdue_payment_amount: 120000,
+        days_until_license_expiry: -5,
+        contact_count: 3,
+        has_decision_maker: 'NO',
+      }),
+    )
+
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    const summary = wrapper.find('[data-testid="customer-analysis-summary"]')
+    expect(summary.exists()).toBe(true)
+    expect(wrapper.find('[data-testid="customer-analysis-risk-badge"]').exists()).toBe(false)
+    expect(summary.find('.customer-analysis-summary__header').exists()).toBe(false)
+    expect(summary.find('[title]').exists()).toBe(false)
+
+    // 1. touchpoint primary & secondary (danger)
+    const tpPrimary = wrapper.find('[data-testid="customer-analysis-risk-tip-touchpoint-primary"]')
+    expect(tpPrimary.exists()).toBe(true)
+    expect(tpPrimary.attributes('aria-label')).toBe('已 45 天未触达')
+
+    const tpSecondary = wrapper.find('[data-testid="customer-analysis-risk-tip-touchpoint-secondary"]')
+    expect(tpSecondary.exists()).toBe(true)
+    expect(tpSecondary.attributes('aria-label')).toBe('有逾期跟进')
+
+    // 2. opportunity has no risk tips
+    expect(wrapper.find('[data-testid="customer-analysis-cell-opportunity"] .customer-analysis-summary__risk-trigger').exists()).toBe(false)
+
+    // 3. contract_payment secondary (danger)
+    const contractSecondary = wrapper.find('[data-testid="customer-analysis-risk-tip-contract_payment-secondary"]')
+    expect(contractSecondary.exists()).toBe(true)
+    expect(contractSecondary.attributes('aria-label')).toContain('逾期回款')
+
+    // 4. license_relationship primary (expired -> danger) & secondary (missing decision maker -> warning)
+    const licensePrimary = wrapper.find('[data-testid="customer-analysis-risk-tip-license_relationship-primary"]')
+    expect(licensePrimary.exists()).toBe(true)
+    expect(licensePrimary.attributes('aria-label')).toBe('授权已过期 5 天')
+    expect(
+      wrapper.find('[data-testid="customer-analysis-cell-license_relationship"] .customer-analysis-summary__primary').attributes('data-tone'),
+    ).toBe('danger')
+
+    const licenseSecondary = wrapper.find('[data-testid="customer-analysis-risk-tip-license_relationship-secondary"]')
+    expect(licenseSecondary.exists()).toBe(true)
+    expect(licenseSecondary.attributes('aria-label')).toBe('有联系人但未标决策人')
+    expect(
+      wrapper.find('[data-testid="customer-analysis-cell-license_relationship"] .customer-analysis-summary__secondary').attributes('data-tone'),
+    ).toBe('warning')
+  })
+
+  it('uses warning tone for expiring-soon license and renders zero risk tips for healthy customer', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValueOnce(
+      makeCustomer({
+        days_since_last_touchpoint: null,
+        days_until_license_expiry: 10,
+      }),
+    )
+
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="customer-analysis-risk-tip-touchpoint-primary"]').attributes('aria-label')).toBe('从未触达')
+    const licensePrimary = wrapper.find('[data-testid="customer-analysis-risk-tip-license_relationship-primary"]')
+    expect(licensePrimary.attributes('aria-label')).toBe('授权剩 10 天到期')
+    expect(
+      wrapper.find('[data-testid="customer-analysis-cell-license_relationship"] .customer-analysis-summary__primary').attributes('data-tone'),
+    ).toBe('warning')
+
+    wrapper.unmount()
+
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValueOnce(makeCustomer())
+    const healthyWrapper = mountSheet()
+    await flushPromises()
+    expect(healthyWrapper.findAll('.customer-analysis-summary__risk-trigger')).toHaveLength(0)
+  })
+
+  it('deduplicates desktop footer across tabs while preserving mobile footer and FollowUpPanel header', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
+
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    // customer-info tab: only 编辑 + mobile-only 记跟进; no 新建联系人/新建抬头/新建部署
+    const footer = wrapper.find('.customer-detail-sheet__footer')
+    expect(footer.exists()).toBe(true)
+    expect(footer.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(footer.text()).toContain('编辑')
+    expect(footer.text()).not.toContain('新建联系人')
+    expect(footer.text()).not.toContain('新建抬头')
+    expect(footer.text()).not.toContain('新建部署')
+
+    // followup tab: FollowUpPanel keeps header shown, desktop footer hidden, mobile footer keeps 记跟进
+    await wrapper.find('[data-testid="tab-followup"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="follow-up-panel"]').attributes('data-show-header')).toBe('true')
+    const followupFooter = wrapper.find('.customer-detail-sheet__footer')
+    expect(followupFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(followupFooter.text()).toContain('记跟进')
+
+    // journeys tab: desktop footer hidden, mobile footer keeps 新建商机
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    const journeysFooter = wrapper.find('.customer-detail-sheet__footer')
+    expect(journeysFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(journeysFooter.text()).toContain('新建商机')
+  })
+})

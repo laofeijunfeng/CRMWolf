@@ -83,7 +83,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
       </div>
       <!-- 移动端创建入口由详情抽屉顶栏「+」承担 -->
       <div v-if="showAdd" class="customer-relations-card__actions">
-        <Button size="sm" @click="emit('add')">
+        <Button variant="outline" size="sm" @click="emit('add')">
           <Plus class="w-4 h-4 mr-1" />
           添加关联
         </Button>

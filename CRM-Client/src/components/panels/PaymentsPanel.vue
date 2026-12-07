@@ -144,7 +144,7 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
     @row-click="handleView"
   >
     <template #headerActions>
-      <Button v-if="showAdd" size="sm" @click="handleAdd">
+      <Button v-if="showAdd" variant="outline" size="sm" @click="handleAdd">
         <Plus class="w-4 h-4 mr-1" />
         新建计划
       </Button>

@@ -462,7 +462,7 @@ watch(
             <!-- 跟进记录卡片 -->
             <DetailSheetSectionCard title="跟进记录" class="follow-up-card" content-class="p-0">
               <template #action>
-                <Button size="sm" class="max-sm:hidden" @click="showFollowUpDialog">
+                <Button variant="outline" size="sm" class="max-sm:hidden" @click="showFollowUpDialog">
                   <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   添加跟进
                 </Button>

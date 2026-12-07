@@ -189,7 +189,7 @@ const formatDate = (value: string | null): string => {
       :row-actions="invoiceTitleRowActions"
     >
       <template #headerActions>
-        <Button v-if="showAddTitle" size="sm" @click="handleAdd">
+        <Button v-if="showAddTitle" variant="outline" size="sm" @click="handleAdd">
           <Plus class="w-4 h-4 mr-1" />
           新建抬头
         </Button>
@@ -273,7 +273,7 @@ const formatDate = (value: string | null): string => {
       :row-actions="invoiceApplicationRowActions"
     >
       <template #headerActions>
-        <Button v-if="showAddApplication" size="sm" @click="handleAddApplication">
+        <Button v-if="showAddApplication" variant="outline" size="sm" @click="handleAddApplication">
           <Plus class="w-4 h-4 mr-1" />
           申请发票
         </Button>

@@ -243,7 +243,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
         </div>
       </template>
       <template #headerActions>
-        <Button v-if="showApply" size="sm" @click="handleApply">
+        <Button v-if="showApply" variant="outline" size="sm" @click="handleApply">
           <Plus class="w-4 h-4 mr-1" />
           新建申请
         </Button>

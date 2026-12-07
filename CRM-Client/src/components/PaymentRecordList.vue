@@ -105,6 +105,7 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
     <template #headerActions>
       <Button
         v-if="canRegister"
+        variant="outline"
         size="sm"
         type="button"
         aria-label="登记回款"

@@ -148,6 +148,9 @@ const canSubmitApproval = computed<boolean>(() => {
 const canResubmitApproval = computed<boolean>(() => {
   return paymentPlan.value !== null && canRegisterPayment.value && hasRejectedApproval.value
 })
+const hasDesktopFooterAction = computed<boolean>(() => {
+  return canResubmitApproval.value || canSubmitApproval.value || hasPendingApproval.value || hasApprovedApproval.value
+})
 
 const rejectionReason = computed<string | null>(() => {
   const approval = latestApproval.value
@@ -931,9 +934,12 @@ watch(
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="canResubmitApproval || canSubmitApproval || hasPendingApproval || hasApprovedApproval || canRegisterPayment"
+        v-if="hasDesktopFooterAction || canRegisterPayment"
         class="payment-sheet-footer mobile-detail-sheet-footer"
-        :class="{ 'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !canRegisterPayment }"
+        :class="{
+          'payment-sheet-footer--desktop-empty': !hasDesktopFooterAction,
+          'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !canRegisterPayment,
+        }"
       >
         <Button
           v-if="canResubmitApproval"
@@ -980,6 +986,7 @@ watch(
           v-if="canRegisterPayment"
           variant="outline"
           type="button"
+          class="sm:hidden"
           :disabled="registerSubmitting"
           @click="handleRegisterPayment"
         >
@@ -1184,6 +1191,12 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   gap: $space-2;
   flex-wrap: wrap;
 
+}
+
+@media (min-width: $bp-sm) {
+  .payment-sheet-footer--desktop-empty {
+    display: none;
+  }
 }
 
 .payment-plan-mobile-hero {
