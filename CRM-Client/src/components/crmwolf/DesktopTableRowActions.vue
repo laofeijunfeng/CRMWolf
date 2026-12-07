@@ -16,7 +16,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ActionConfig } from './tableRowActionTypes'
 import {
   getTableRowActionKey,
@@ -83,22 +82,17 @@ function hasDisabledReason(action: ActionConfig): boolean {
     </Button>
 
     <DropdownMenu v-if="hasMenuActions">
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <DropdownMenuTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              class="desktop-table-row-more"
-              aria-label="更多操作"
-            >
-              <MoreHorizontal class="desktop-table-row-more-icon" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent>更多操作</TooltipContent>
-      </Tooltip>
+      <DropdownMenuTrigger as-child>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          class="desktop-table-row-more"
+          aria-label="更多操作"
+        >
+          <MoreHorizontal class="desktop-table-row-more-icon" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
       <DropdownMenuContent align="end" class="desktop-table-row-menu">
         <template v-for="(group, groupIndex) in desktopActions.menuGroups" :key="group.key">
           <DropdownMenuSeparator v-if="groupIndex > 0" />
