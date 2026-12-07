@@ -71,7 +71,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { hasCustomerRight } from '@/utils/customerRights'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
-import { isCustomFilterViewTab, useCustomFilterViews, type BuiltInViewPreset } from '@/composables/useCustomFilterViews'
+import { isCustomFilterViewTab, useCustomFilterViews, type CustomViewTemplate } from '@/composables/useCustomFilterViews'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { companyScaleOptions } from '@/schemas/customer-form'
@@ -253,36 +253,54 @@ const loseForm = reactive<CustomerLoseRequest>({
 const tabs = [
   { key: 'all', label: '所有客户' },
   { key: 'public', label: '公海客户' },
-  { key: 'vip_sleeping', label: '大客户沉睡预警' },
-  { key: 'stalled_opportunities', label: '在途商机停滞' },
-  { key: 'overdue_payments', label: '有逾期回款' },
 ]
 
-const builtInPresets: Record<string, BuiltInViewPreset> = {
-  vip_sleeping: {
+const customerViewTemplates: CustomViewTemplate[] = [
+  {
+    key: 'vip_sleeping',
+    name: '大客户沉睡预警',
+    description: '累计合同金额 ≥ 50万 · 30天未触达',
     filters: [
       { field: 'total_contract_amount', op: 'gte', value: 500000 },
       { field: 'days_since_last_touchpoint', op: 'gte', value: 30 },
     ],
     sorts: [{ field: 'days_since_last_touchpoint', direction: 'desc' }],
-    visibleColumns: ['total_contract_amount', 'days_since_last_touchpoint', 'last_touchpoint_at'],
+    columns: [
+      { key: 'total_contract_amount', visible: true },
+      { key: 'days_since_last_touchpoint', visible: true },
+      { key: 'last_touchpoint_at', visible: true },
+    ],
   },
-  stalled_opportunities: {
+  {
+    key: 'stalled_opportunities',
+    name: '在途商机停滞',
+    description: '在途商机 ≥ 1 · 14天未触达',
     filters: [
       { field: 'open_opportunity_count', op: 'gte', value: 1 },
       { field: 'days_since_last_touchpoint', op: 'gte', value: 14 },
     ],
     sorts: [{ field: 'open_opportunity_amount', direction: 'desc' }],
-    visibleColumns: ['open_opportunity_count', 'open_opportunity_amount', 'days_since_last_touchpoint'],
+    columns: [
+      { key: 'open_opportunity_count', visible: true },
+      { key: 'open_opportunity_amount', visible: true },
+      { key: 'days_since_last_touchpoint', visible: true },
+    ],
   },
-  overdue_payments: {
+  {
+    key: 'overdue_payments',
+    name: '有逾期回款',
+    description: '回款健康度 = 有逾期回款',
     filters: [
       { field: 'payment_health_status', op: 'in', value: ['OVERDUE'] },
     ],
     sorts: [{ field: 'overdue_payment_amount', direction: 'desc' }],
-    visibleColumns: ['payment_health_status', 'overdue_payment_amount', 'pending_payment_amount'],
+    columns: [
+      { key: 'payment_health_status', visible: true },
+      { key: 'overdue_payment_amount', visible: true },
+      { key: 'pending_payment_amount', visible: true },
+    ],
   },
-}
+]
 const customerPageScope = 'owned_or_collaborated' as const
 
 const activeTab = ref('all')
@@ -309,29 +327,6 @@ watch(activeTab, (tab) => {
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
-
-const activeBuiltInPreset = computed<BuiltInViewPreset | undefined>(() =>
-  isCustomFilterViewTab(activeTab.value) ? undefined : builtInPresets[activeTab.value]
-)
-
-const effectiveFilters = computed<ListFilterCondition[]>(() => {
-  const presetFilters = activeBuiltInPreset.value?.filters ?? []
-  if (presetFilters.length === 0) return activeFilters.value
-  const explicitFields = new Set(activeFilters.value.map((f) => f.field))
-  return [
-    ...presetFilters.filter((f) => !explicitFields.has(f.field)),
-    ...activeFilters.value,
-  ]
-})
-
-const effectiveSorts = computed<ListSortCondition[]>(() => {
-  if (activeSorts.value.length > 0) return activeSorts.value
-  return activeBuiltInPreset.value?.sorts ?? []
-})
-
-const forcedVisibleColumns = computed<readonly string[] | undefined>(() =>
-  activeBuiltInPreset.value?.visibleColumns
-)
 
 // ==================== DataTable 配置 ====================
 const customerStatusFilterOptions = [
@@ -911,8 +906,8 @@ interface CustomerListExportContext {
 const currentCustomerListContext = (): CustomerListExportContext => ({
   tab: activeTab.value === 'public' ? 'public' : 'all',
   search: search.value.trim() || undefined,
-  filters: [...effectiveFilters.value],
-  sorts: [...effectiveSorts.value],
+  filters: [...activeFilters.value],
+  sorts: [...activeSorts.value],
 })
 
 const { exportFields: exportCustomerFields } = useDataTableExport({
@@ -1209,7 +1204,7 @@ const CHART_PAGE_SIZE = 10
 
 const chartQuery = (): CustomerQueryParams => {
   const params: CustomerQueryParams = {
-    ...serializeListQuery({ filters: effectiveFilters.value, sorts: effectiveSorts.value }),
+    ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value }),
   }
   const keyword = search.value.trim()
   if (keyword !== '') params.search = keyword
@@ -1317,7 +1312,7 @@ const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolea
       skip: (pagination.current - 1) * pagination.pageSize,
       limit: pagination.pageSize,
       ...(search.value.trim() !== '' ? { search: search.value.trim() } : {}),
-      ...serializeListQuery({ filters: effectiveFilters.value, sorts: effectiveSorts.value })
+      ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value })
     }
 
     const response = activeTab.value === 'public'
@@ -1373,7 +1368,6 @@ const customFilterViews = useCustomFilterViews({
   activeColumns,
   activeDisplayMode: displayMode,
   normalizeDisplayMode: normalizeListChartDisplayMode,
-  getBuiltInPreset: (tabKey) => builtInPresets[tabKey],
   refresh: refreshVisibleCustomers,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -1394,9 +1388,10 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
   void refreshVisibleCustomers()
 }
 
-const handleReset = (): void => {
+const handleReset = async (): Promise<void> => {
   activeFilters.value = []
   pagination.current = 1
+  await customFilterViews.updateActiveCustomViewConfig()
   void refreshVisibleCustomers()
 }
 
@@ -1971,7 +1966,6 @@ defineExpose({
       :export-handler="exportCustomerFields"
       :fields="fields"
       :field-groups="fieldGroups"
-      :forced-visible-columns="forcedVisibleColumns"
       :data="tableData"
       :loading="loading"
       :load-error="loadError"
@@ -1983,7 +1977,7 @@ defineExpose({
       scroll-mode="contained"
       compact-pagination
       empty-title="暂无客户"
-      :empty-reason="search.trim() !== '' || effectiveFilters.length > 0 ? 'filtered' : activeTab === 'all' ? 'not-created' : 'no-data'"
+      :empty-reason="search.trim() !== '' || activeFilters.length > 0 ? 'filtered' : activeTab === 'all' ? 'not-created' : 'no-data'"
       row-interactive
       detail-column-key="account_name"
       :get-row-label="(row) => `客户 ${row.account_name || row.id}`"
@@ -1995,7 +1989,6 @@ defineExpose({
       :mobile-loading-more="loadingMore"
       @load-more="handleLoadMore"
       v-model:filters="activeFilters"
-      :effective-filters="effectiveFilters"
       v-model:sorts="activeSorts"
       view-key="customers.list"
       :view-display-mode="effectiveDisplayMode"
@@ -2029,7 +2022,9 @@ defineExpose({
           :tabs="allTabs"
           :active-tab="activeTab"
           can-add-view
+          :view-templates="customerViewTemplates"
           @add-view="customFilterViews.createBlankCustomView"
+          @add-view-template="customFilterViews.createCustomViewFromTemplate"
           @change="handleTabChange"
         />
       </template>

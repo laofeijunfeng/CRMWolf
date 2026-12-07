@@ -910,4 +910,68 @@ describe('useCustomFilterViews', () => {
     expect(createCall?.[1].config.columns.find((col) => col.key === 'days_since_last_touchpoint')?.visible).toBe(true)
     expect(createCall?.[1].config.columns.find((col) => col.key === 'total_contract_amount')?.visible).toBe(true)
   })
+
+  it('creates and activates a custom view from a recommended template', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([])
+    const activeSorts = ref<ListSortCondition[]>([])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const onViewApplySuccess = vi.fn()
+    const template = {
+      key: 'vip_sleeping',
+      name: '大客户沉睡预警',
+      description: '累计合同金额 ≥ 50万 · 30天未触达',
+      filters: [
+        { field: 'total_contract_amount', op: 'gte' as const, value: 500000 },
+        { field: 'days_since_last_touchpoint', op: 'gte' as const, value: 30 },
+      ],
+      sorts: [{ field: 'days_since_last_touchpoint', direction: 'desc' as const }],
+      columns: [
+        { key: 'total_contract_amount', visible: true },
+        { key: 'days_since_last_touchpoint', visible: true },
+        { key: 'last_touchpoint_at', visible: true },
+      ],
+    }
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValue({
+      ...customView,
+      id: 21,
+      preference_key: 'custom:21',
+      name: template.name,
+      config: {
+        version: 1,
+        filters: template.filters.map((filter) => ({ ...filter })) as unknown as ViewPreferenceItem['config']['filters'],
+        sorts: template.sorts.map((sort) => ({ ...sort })) as unknown as ViewPreferenceItem['config']['sorts'],
+        columns: template.columns.map((column) => ({ ...column })),
+      },
+    })
+
+    const views = useCustomFilterViews({
+      viewKey: 'customers.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      refresh,
+      onViewApplySuccess,
+    })
+
+    await views.createCustomViewFromTemplate(template)
+
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('customers.list', {
+      name: '大客户沉睡预警',
+      config: {
+        version: 1,
+        filters: template.filters,
+        sorts: template.sorts,
+        columns: template.columns,
+      },
+    })
+    expect(activeTab.value).toBe('custom-view:21')
+    expect(activeFilters.value).toEqual(template.filters)
+    expect(activeSorts.value).toEqual(template.sorts)
+    expect(activeColumns.value).toEqual(template.columns)
+    expect(onViewApplySuccess).toHaveBeenCalledWith('custom-view:21')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
 })

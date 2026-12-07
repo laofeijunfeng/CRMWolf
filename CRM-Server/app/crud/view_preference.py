@@ -1,10 +1,65 @@
 import json
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.view_preference import ViewPreference, ViewPreferenceScope
-from app.schemas.view_preference import ViewPreferenceConfig
+from app.schemas.view_preference import ViewPreferenceColumn, ViewPreferenceConfig
+
+CUSTOMERS_WARNING_SEED_KEY = "seed:customers_warning_views_v1"
+
+_SEEDED_CUSTOM_VIEWS: dict[str, tuple[tuple[str, ViewPreferenceConfig], ...]] = {
+    "customers.list": (
+        (
+            "大客户沉睡预警",
+            ViewPreferenceConfig(
+                version=1,
+                columns=[
+                    ViewPreferenceColumn(key="total_contract_amount", visible=True),
+                    ViewPreferenceColumn(key="days_since_last_touchpoint", visible=True),
+                    ViewPreferenceColumn(key="last_touchpoint_at", visible=True),
+                ],
+                sorts=[{"field": "days_since_last_touchpoint", "direction": "desc"}],
+                filters=[
+                    {"field": "total_contract_amount", "op": "gte", "value": 500000},
+                    {"field": "days_since_last_touchpoint", "op": "gte", "value": 30},
+                ],
+            ),
+        ),
+        (
+            "在途商机停滞",
+            ViewPreferenceConfig(
+                version=1,
+                columns=[
+                    ViewPreferenceColumn(key="open_opportunity_count", visible=True),
+                    ViewPreferenceColumn(key="open_opportunity_amount", visible=True),
+                    ViewPreferenceColumn(key="days_since_last_touchpoint", visible=True),
+                ],
+                sorts=[{"field": "open_opportunity_amount", "direction": "desc"}],
+                filters=[
+                    {"field": "open_opportunity_count", "op": "gte", "value": 1},
+                    {"field": "days_since_last_touchpoint", "op": "gte", "value": 14},
+                ],
+            ),
+        ),
+        (
+            "有逾期回款",
+            ViewPreferenceConfig(
+                version=1,
+                columns=[
+                    ViewPreferenceColumn(key="payment_health_status", visible=True),
+                    ViewPreferenceColumn(key="overdue_payment_amount", visible=True),
+                    ViewPreferenceColumn(key="pending_payment_amount", visible=True),
+                ],
+                sorts=[{"field": "overdue_payment_amount", "direction": "desc"}],
+                filters=[
+                    {"field": "payment_health_status", "op": "in", "value": ["OVERDUE"]},
+                ],
+            ),
+        ),
+    ),
+}
 
 
 class ViewPreferenceCRUD:
@@ -109,6 +164,70 @@ class ViewPreferenceCRUD:
         db.delete(preference)
         db.commit()
         return True
+
+    def ensure_seeded_custom_views(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        view_key: str,
+        user_id: int,
+    ) -> None:
+        templates = _SEEDED_CUSTOM_VIEWS.get(view_key)
+        if not templates:
+            return
+
+        existing_sentinel = self.get(
+            db,
+            team_id=team_id,
+            view_key=view_key,
+            scope=ViewPreferenceScope.PERSONAL.value,
+            user_id=user_id,
+            preference_key=CUSTOMERS_WARNING_SEED_KEY,
+        )
+        if existing_sentinel is not None:
+            return
+
+        sentinel = ViewPreference(
+            team_id=team_id,
+            user_id=user_id,
+            view_key=view_key,
+            scope=ViewPreferenceScope.PERSONAL.value,
+            preference_key=CUSTOMERS_WARNING_SEED_KEY,
+            name=None,
+            is_default=1,
+            config_json=ViewPreferenceConfig(version=1).model_dump_json(),
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        try:
+            db.add(sentinel)
+            db.flush()
+
+            created: list[ViewPreference] = []
+            for name, config in templates:
+                preference = ViewPreference(
+                    team_id=team_id,
+                    user_id=user_id,
+                    view_key=view_key,
+                    scope=ViewPreferenceScope.PERSONAL.value,
+                    preference_key=f"custom:pending:{uuid4().hex}",
+                    name=name,
+                    is_default=0,
+                    sort_order=None,
+                    config_json=config.model_dump_json(),
+                    created_by=user_id,
+                    updated_by=user_id,
+                )
+                db.add(preference)
+                created.append(preference)
+
+            db.flush()
+            for preference in created:
+                preference.preference_key = f"custom:{preference.id}"
+            db.commit()
+        except IntegrityError:
+            db.rollback()
 
     def list_custom_views(self, db: Session, *, team_id: int, view_key: str, user_id: int) -> list[ViewPreference]:
         return db.query(ViewPreference).filter(

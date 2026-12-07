@@ -94,6 +94,33 @@ describe('TopBarTabs', () => {
     expect(popover?.textContent).toContain('跟进中')
     expect(popover?.querySelector('[aria-label="视图操作"]')).not.toBeNull()
   })
+  it('opens the action menu when clicking 视图操作 inside the hover popover and invokes actions', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountTabs()
+
+    const customTab = wrapper.findAll('.tabs-item')[2]
+    await customTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(180)
+    await wrapper.vm.$nextTick()
+
+    const popover = document.body.querySelector('.tab-view-popover')
+    const moreBtn = popover?.querySelector<HTMLButtonElement>('[aria-label="视图操作"]')
+    expect(moreBtn).not.toBeNull()
+
+    moreBtn?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    moreBtn?.click()
+    await wrapper.vm.$nextTick()
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+
+    const menu = document.body.querySelector('.tab-menu-content')
+    expect(menu).not.toBeNull()
+    expect(menu?.textContent).toContain('重命名')
+    expect(menu?.textContent).toContain('置顶')
+    expect(menu?.textContent).toContain('复制')
+    expect(menu?.textContent).toContain('删除')
+  })
+
 
   it('hides custom view hover popover and add-view button when showCustomMenu is false', async () => {
     vi.useFakeTimers()
@@ -122,6 +149,50 @@ describe('TopBarTabs', () => {
     expect(addBtn.exists()).toBe(true)
     await addBtn.trigger('click')
     expect(onAddView).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a template dropdown on + click when viewTemplates are provided and emits add-view or add-view-template', async () => {
+    const onAddView = vi.fn()
+    const onAddViewTemplate = vi.fn()
+    const viewTemplates = [
+      {
+        key: 'vip_sleeping',
+        name: '大客户沉睡预警',
+        description: '累计合同金额 ≥ 50万 · 30天未触达',
+        filters: [{ field: 'status', op: 'eq' as const, value: ['active'] }],
+        sorts: [{ field: 'status', direction: 'desc' as const }],
+        columns: [{ key: 'status', visible: true }],
+      },
+    ]
+    const wrapper = mountTabs({
+      canAddView: true,
+      viewTemplates,
+      onAddView,
+      onAddViewTemplate,
+    })
+
+    const addBtn = wrapper.find('[aria-label="新增自定义视图"]')
+    expect(addBtn.exists()).toBe(true)
+    addBtn.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    await addBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+
+    const menu = document.body.querySelector('.tab-template-menu-content')
+    expect(menu).not.toBeNull()
+    expect(menu?.textContent).toContain('空白视图')
+    expect(menu?.textContent).toContain('从空白筛选条件开始创建')
+    expect(menu?.textContent).toContain('推荐模板')
+    expect(menu?.textContent).toContain('大客户沉睡预警')
+    expect(menu?.textContent).toContain('累计合同金额 ≥ 50万 · 30天未触达')
+
+    const items = menu?.querySelectorAll<HTMLElement>('.tab-template-menu-item')
+    expect(items?.length).toBe(2)
+    items?.[1]?.click()
+    await wrapper.vm.$nextTick()
+    expect(onAddViewTemplate).toHaveBeenCalledWith(viewTemplates[0])
+    expect(onAddView).not.toHaveBeenCalled()
   })
 
   it('collapses overflowing tabs into +N dropdown and switches view when selected', async () => {

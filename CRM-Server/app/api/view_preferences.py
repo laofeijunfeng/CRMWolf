@@ -88,6 +88,12 @@ def list_custom_views(
     current_user=Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
+    view_preference_crud.ensure_seeded_custom_views(
+        db,
+        team_id=team_id,
+        view_key=view_key,
+        user_id=current_user.id,
+    )
     items = view_preference_crud.list_custom_views(
         db,
         team_id=team_id,

@@ -334,22 +334,22 @@ def test_old_view_config_without_display_mode_still_parses(client):
 def test_custom_filter_views_keep_the_names_supplied_at_creation(client):
     for _ in range(2):
         response = client.post(
-            "/api/v1/view-preferences/customers.list/custom-views",
-            json={"name": "跟进中的我的客户", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
+            "/api/v1/view-preferences/leads.list/custom-views",
+            json={"name": "跟进中的我的线索", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
         )
         assert response.status_code == 201
 
-    response = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    response = client.get("/api/v1/view-preferences/leads.list/custom-views")
 
     assert response.status_code == 200
-    assert [item["name"] for item in response.json()["items"]] == ["跟进中的我的客户", "跟进中的我的客户"]
+    assert [item["name"] for item in response.json()["items"]] == ["跟进中的我的线索", "跟进中的我的线索"]
 
 
 def test_custom_filter_views_are_only_visible_to_creator(client, db_session):
     db_session.add(ViewPreference(
         team_id=1,
         user_id=2,
-        view_key="customers.list",
+        view_key="leads.list",
         scope="personal",
         preference_key="custom:99",
         name="视图 1",
@@ -360,7 +360,7 @@ def test_custom_filter_views_are_only_visible_to_creator(client, db_session):
     ))
     db_session.commit()
 
-    response = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    response = client.get("/api/v1/view-preferences/leads.list/custom-views")
 
     assert response.status_code == 200
     assert response.json()["items"] == []
@@ -368,24 +368,23 @@ def test_custom_filter_views_are_only_visible_to_creator(client, db_session):
 
 def test_renames_and_deletes_owned_custom_filter_view(client):
     created = client.post(
-        "/api/v1/view-preferences/customers.list/custom-views",
-        json={"name": "跟进中的我的客户", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
+        "/api/v1/view-preferences/leads.list/custom-views",
+        json={"name": "跟进中的我的线索", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
     ).json()
 
     rename_response = client.patch(
-        f"/api/v1/view-preferences/customers.list/custom-views/{created['id']}",
+        f"/api/v1/view-preferences/leads.list/custom-views/{created['id']}",
         json={"name": "本周重点"},
     )
 
     assert rename_response.status_code == 200
     assert rename_response.json()["name"] == "本周重点"
 
-    delete_response = client.delete(f"/api/v1/view-preferences/customers.list/custom-views/{created['id']}")
+    delete_response = client.delete(f"/api/v1/view-preferences/leads.list/custom-views/{created['id']}")
     assert delete_response.status_code == 204
 
-    list_response = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    list_response = client.get("/api/v1/view-preferences/leads.list/custom-views")
     assert list_response.json()["items"] == []
-
 
 def test_rejects_blank_custom_filter_view_name(client):
     created = client.post(
@@ -427,23 +426,88 @@ def test_rejects_updating_other_users_custom_filter_view(client, db_session):
 
 def test_custom_filter_view_can_move_to_front(client):
     first = client.post(
-        "/api/v1/view-preferences/customers.list/custom-views",
-        json={"name": "跟进中的我的客户", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
+        "/api/v1/view-preferences/leads.list/custom-views",
+        json={"name": "跟进中的我的线索", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
     ).json()
     second = client.post(
-        "/api/v1/view-preferences/customers.list/custom-views",
-        json={"name": "跟进中的我的客户", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
+        "/api/v1/view-preferences/leads.list/custom-views",
+        json={"name": "跟进中的我的线索", "config": {"version": 1, "columns": [], "filters": [], "sorts": []}},
     ).json()
 
     response = client.patch(
-        f"/api/v1/view-preferences/customers.list/custom-views/{second['id']}",
+        f"/api/v1/view-preferences/leads.list/custom-views/{second['id']}",
         json={"sort_order": -1},
     )
 
     assert response.status_code == 200
     assert response.json()["sort_order"] == -1
 
-    list_response = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    list_response = client.get("/api/v1/view-preferences/leads.list/custom-views")
 
     assert list_response.status_code == 200
     assert [item["id"] for item in list_response.json()["items"]] == [second["id"], first["id"]]
+
+
+def test_customers_list_auto_seeds_warning_views_once_for_new_and_existing_users(client, db_session):
+    # Existing user already has a custom view before upgrade
+    db_session.add(ViewPreference(
+        team_id=1,
+        user_id=1,
+        view_key="customers.list",
+        scope="personal",
+        preference_key="custom:500",
+        name="我的客户",
+        is_default=0,
+        sort_order=None,
+        config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+        created_by=1,
+        updated_by=1,
+    ))
+    db_session.commit()
+
+    first_resp = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    assert first_resp.status_code == 200
+    items = first_resp.json()["items"]
+    assert [item["name"] for item in items] == [
+        "我的客户",
+        "大客户沉睡预警",
+        "在途商机停滞",
+        "有逾期回款",
+    ]
+    seeded_by_name = {item["name"]: item for item in items[1:]}
+    assert seeded_by_name["大客户沉睡预警"]["sort_order"] is None
+    assert seeded_by_name["大客户沉睡预警"]["config"]["filters"] == [
+        {"field": "total_contract_amount", "op": "gte", "value": 500000},
+        {"field": "days_since_last_touchpoint", "op": "gte", "value": 30},
+    ]
+    assert seeded_by_name["大客户沉睡预警"]["config"]["sorts"] == [
+        {"field": "days_since_last_touchpoint", "direction": "desc"},
+    ]
+    assert [c["key"] for c in seeded_by_name["大客户沉睡预警"]["config"]["columns"]] == [
+        "total_contract_amount",
+        "days_since_last_touchpoint",
+        "last_touchpoint_at",
+    ]
+    assert seeded_by_name["在途商机停滞"]["config"]["filters"] == [
+        {"field": "open_opportunity_count", "op": "gte", "value": 1},
+        {"field": "days_since_last_touchpoint", "op": "gte", "value": 14},
+    ]
+    assert seeded_by_name["有逾期回款"]["config"]["filters"] == [
+        {"field": "payment_health_status", "op": "in", "value": ["OVERDUE"]},
+    ]
+
+    # Deleting all 3 seeded views and resetting personal column preference never re-seeds
+    for item in items[1:]:
+        del_resp = client.delete(f"/api/v1/view-preferences/customers.list/custom-views/{item['id']}")
+        assert del_resp.status_code == 204
+
+    client.delete("/api/v1/view-preferences/customers.list?scope=personal")
+
+    second_resp = client.get("/api/v1/view-preferences/customers.list/custom-views")
+    assert second_resp.status_code == 200
+    assert [item["name"] for item in second_resp.json()["items"]] == ["我的客户"]
+
+    # Default preference endpoint does not leak the seed sentinel
+    pref_resp = client.get("/api/v1/view-preferences/customers.list")
+    assert pref_resp.status_code == 200
+    assert pref_resp.json()["personal"] is None

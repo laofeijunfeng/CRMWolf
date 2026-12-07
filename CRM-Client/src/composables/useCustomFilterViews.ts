@@ -17,6 +17,15 @@ export interface BuiltInViewPreset {
   visibleColumns?: readonly string[]
 }
 
+export interface CustomViewTemplate {
+  key: string
+  name: string
+  description: string
+  filters: ListFilterCondition[]
+  sorts: ListSortCondition[]
+  columns: ViewPreferenceConfig['columns']
+}
+
 interface UseCustomFilterViewsOptions {
   viewKey: string
   activeTab: Ref<string>
@@ -42,6 +51,7 @@ interface UseCustomFilterViewsReturn {
   saveAsCustomView: (filters: ListFilterCondition[]) => Promise<void>
   saveCurrentAsCustomView: () => Promise<void>
   createBlankCustomView: () => Promise<void>
+  createCustomViewFromTemplate: (template: CustomViewTemplate) => Promise<void>
   mergeTabs: (builtInTabs: TabItem[]) => TabItem[]
   applyCustomViewTab: (tabKey: string) => boolean
   applying: Ref<boolean>
@@ -413,6 +423,42 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
     }
   }
 
+  async function createCustomViewFromTemplate(template: CustomViewTemplate): Promise<void> {
+    if (saving.value) return
+    const source = captureCurrentSnapshot()
+    saving.value = true
+    try {
+      const filters = cloneFilters(template.filters)
+      const sorts = template.sorts.map((sort) => ({ ...sort }))
+      const columns = template.columns.map((column) => ({ ...column }))
+      const view = await viewPreferenceApi.createCustomView(options.viewKey, {
+        name: template.name,
+        config: buildViewConfig(
+          filters,
+          sorts,
+          columns,
+          writableDisplayMode(),
+        ),
+      })
+      if (!isCustomFilterViewTab(source.activeTab)) {
+        builtInViewSnapshot.value = cloneSnapshot(source)
+      }
+      customViews.value = [...customViews.value, view]
+      options.activeFilters.value = filters
+      options.activeSorts.value = sorts
+      options.activeColumns.value = view.config.columns ?? []
+      const tabKey = buildTabKey(view.id)
+      options.activeTab.value = tabKey
+      options.onViewApplySuccess?.(tabKey)
+      await options.refresh()
+      toast.success('已新建视图')
+    } catch {
+      toast.error('新建视图失败')
+    } finally {
+      saving.value = false
+    }
+  }
+
   async function duplicateCustomView(view: ViewPreferenceItem): Promise<void> {
     if (saving.value) return
     const source = captureCurrentSnapshot()
@@ -686,6 +732,7 @@ export function useCustomFilterViews(options: UseCustomFilterViewsOptions): UseC
     saveAsCustomView,
     saveCurrentAsCustomView,
     createBlankCustomView,
+    createCustomViewFromTemplate,
     mergeTabs,
     applyCustomViewTab,
     applying,

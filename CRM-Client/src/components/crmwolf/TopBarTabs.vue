@@ -22,6 +22,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -47,14 +48,18 @@ import {
   MoreHorizontal,
   Pencil,
   Pin,
+  Plus,
   Trash2,
 } from 'lucide-vue-next'
+import type { CustomViewTemplate } from '@/composables/useCustomFilterViews'
 import type { ListFilterField } from './listFilterTypes'
 import {
   buildFilterSummaryItems,
   DATA_TABLE_FILTER_FIELDS_KEY,
   type FilterSummaryItem,
 } from './listViewState'
+
+export type { CustomViewTemplate }
 
 // ==================== Types ====================
 interface Props {
@@ -66,6 +71,8 @@ interface Props {
   showCustomMenu?: boolean
   /** 是否展示无外框新建自定义视图按钮（ListPlus） */
   canAddView?: boolean
+  /** 可选推荐模板（非空时，点击「+」展开空白视图 + 推荐模板下拉菜单） */
+  viewTemplates?: CustomViewTemplate[] | undefined
   /** 可选筛选字段定义（未传时自动从 DataTable 注入） */
   filterFields?: ListFilterField[] | undefined
   /** 额外 class */
@@ -75,6 +82,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   showCustomMenu: true,
   canAddView: false,
+  viewTemplates: undefined,
   filterFields: undefined,
   class: '',
 })
@@ -83,8 +91,8 @@ const emit = defineEmits<{
   'update:activeTab': [value: string]
   'change': [value: string]
   'add-view': []
+  'add-view-template': [template: CustomViewTemplate]
 }>()
-
 const injectedFilterFields = inject(DATA_TABLE_FILTER_FIELDS_KEY, null)
 
 // ==================== State ====================
@@ -111,6 +119,7 @@ const resolvedFilterFields = computed<ListFilterField[]>(() =>
   props.filterFields ?? injectedFilterFields?.value ?? []
 )
 const showAddViewButton = computed(() => props.showCustomMenu && props.canAddView)
+const hasViewTemplates = computed(() => (props.viewTemplates?.length ?? 0) > 0)
 const visibleTabs = computed<TabItem[]>(() => {
   if (!props.showCustomMenu || visibleTabCount.value === null || visibleTabCount.value >= props.tabs.length) {
     return props.tabs
@@ -463,23 +472,19 @@ onBeforeUnmount(() => {
                     :open="menuOpenTabKey === tab.key"
                     @update:open="(open) => handleMenuOpenChange(tab.key, open)"
                   >
-                    <Tooltip>
-                      <TooltipTrigger as-child>
-                        <DropdownMenuTrigger as-child>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            class="tab-popover-more"
-                            aria-label="视图操作"
-                            @click.stop
-                          >
-                            <MoreHorizontal class="size-4" aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent>视图操作</TooltipContent>
-                    </Tooltip>
+                    <DropdownMenuTrigger as-child>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="tab-popover-more"
+                        aria-label="视图操作"
+                        title="视图操作"
+                        @click.stop
+                      >
+                        <MoreHorizontal class="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="start"
                       side="right"
@@ -642,23 +647,19 @@ onBeforeUnmount(() => {
               :open="overflowMenuTabKey === tab.key"
               @update:open="(open) => handleOverflowMenuOpenChange(tab.key, open)"
             >
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <DropdownMenuTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      class="tabs-overflow-item-more"
-                      aria-label="视图操作"
-                      @click.stop
-                    >
-                      <MoreHorizontal class="size-3.5" aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent>视图操作</TooltipContent>
-              </Tooltip>
+              <DropdownMenuTrigger as-child>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="tabs-overflow-item-more"
+                  aria-label="视图操作"
+                  title="视图操作"
+                  @click.stop
+                >
+                  <MoreHorizontal class="size-3.5" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
                 side="right"
@@ -706,7 +707,50 @@ onBeforeUnmount(() => {
         </div>
       </PopoverContent>
     </Popover>
-    <Tooltip v-if="showAddViewButton">
+    <DropdownMenu v-if="showAddViewButton && hasViewTemplates">
+      <DropdownMenuTrigger as-child>
+        <button
+          type="button"
+          class="tabs-add-view-btn"
+          aria-label="新增自定义视图"
+          title="新增自定义视图"
+        >
+          <ListPlus class="size-4" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="bottom"
+        :side-offset="8"
+        class="tab-template-menu-content"
+      >
+        <DropdownMenuItem
+          class="tab-template-menu-item"
+          @select="emit('add-view')"
+        >
+          <Plus class="tab-template-menu-icon size-4" aria-hidden="true" />
+          <div class="tab-template-menu-text">
+            <span class="tab-template-menu-title">空白视图</span>
+            <span class="tab-template-menu-desc">从空白筛选条件开始创建</span>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel class="tab-template-menu-label">推荐模板</DropdownMenuLabel>
+        <DropdownMenuItem
+          v-for="template in viewTemplates"
+          :key="template.key"
+          class="tab-template-menu-item"
+          @select="emit('add-view-template', template)"
+        >
+          <Bookmark class="tab-template-menu-icon tab-template-menu-icon--template size-4" aria-hidden="true" />
+          <div class="tab-template-menu-text">
+            <span class="tab-template-menu-title">{{ template.name }}</span>
+            <span class="tab-template-menu-desc">{{ template.description }}</span>
+          </div>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    <Tooltip v-else-if="showAddViewButton">
       <TooltipTrigger as-child>
         <button
           type="button"
@@ -1136,6 +1180,59 @@ onBeforeUnmount(() => {
 
 :global(.tab-menu-item--danger) {
   color: hsl(var(--destructive));
+}
+
+:global(.tab-template-menu-content) {
+  min-width: 264px;
+  max-width: 320px;
+  padding: 6px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-2);
+}
+
+:global(.tab-template-menu-label) {
+  padding: 6px 8px 4px;
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+:global(.tab-template-menu-item) {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+}
+
+:global(.tab-template-menu-icon) {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: hsl(var(--muted-foreground));
+}
+
+:global(.tab-template-menu-item[data-highlighted] .tab-template-menu-icon--template) {
+  color: hsl(var(--primary));
+}
+
+:global(.tab-template-menu-text) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+:global(.tab-template-menu-title) {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 1.35;
+  color: hsl(var(--foreground));
+}
+
+:global(.tab-template-menu-desc) {
+  font-size: var(--font-size-caption);
+  line-height: 1.35;
+  color: hsl(var(--muted-foreground));
 }
 .tab-trigger-content {
   display: inline-flex;
