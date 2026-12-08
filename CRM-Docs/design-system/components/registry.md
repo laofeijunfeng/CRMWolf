@@ -24,6 +24,8 @@
 | SelectionSummary | crmwolf | candidate | 已选项摘要 | — | 待补 |
 | SearchableSelectField | crmwolf | candidate | 可搜索选择字段 | — | [输入](input.md#实现契约) |
 | IndustryHierarchySelectField | crmwolf | candidate | 行业层级选择 | — | 待补 |
+| FieldHelpTip | crmwolf | candidate | 字段内联帮助提示 | — | 待补 |
+| FormCollapsibleSection | crmwolf | candidate | 可折叠表单分组 | — | 待补 |
 ## 导航
 
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
@@ -46,6 +48,9 @@
 | ListFilterPopover | crmwolf | candidate | 列表筛选 | — | 待补 |
 | ListSortPopover | crmwolf | candidate | 列表排序 | — | 待补 |
 | ColumnConfigPopover | crmwolf | candidate | 列配置 | — | 待补 |
+| ListDisplayModeSwitcher | crmwolf | candidate | 列表/看板/图表模式切换 | — | 待补 |
+| ListViewStateSummary、ListAdvancedTools | crmwolf | candidate | 无框筛选/排序激活状态条；列表高级工具容器 | — | 待补 |
+| TableRowContextMenuContent | crmwolf | candidate | 表格行右键与 Shift+F10 菜单 | — | 待补 |
 | MultiSelect | crmwolf | candidate | 多选 | — | 待补 |
 | ListCard | crmwolf | candidate | 列表卡片 | — | [列表卡片](list-card.md) |
 | MetricCard | crmwolf | candidate | 指标卡片 | — | 待补 |
@@ -58,6 +63,8 @@
 | StatusBadge | crmwolf | candidate | 业务状态 | — | [状态徽标](status-badge.md) |
 | ApprovalStatusBadge | crmwolf | candidate | 审批状态（带图标） | — | [状态徽标](status-badge.md) |
 | DetailSheet | ui | candidate | 详情抽屉（`ui/detail-sheet`），页面可直接使用 | `ui/sheet` | [详情抽屉](detail-sheet.md) |
+| MobileMonogram、MobileStatusDot、MobileAttributeCard、MobileInfiniteSentinel | crmwolf | candidate | 仅窄视口：软渐变首字头像 / 单焦点状态圆点 / 详情属性卡片 / 无限滚动哨兵 | — | 待补 |
+| ChartPageShell、ChartCardFrame、ChartBucketActionList、ChartBucketDialog | crmwolf/chart | candidate | 分析图表页壳层 / 卡片框架 / 分桶动作列表 / 分桶明细钻取弹窗 | — | 待补 |
 ## 反馈
 
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
@@ -70,6 +77,7 @@
 | ActionOptionCard | crmwolf | candidate | 弹窗内带说明的下一步操作 | 手写整卡按钮 | [操作选项卡片](action-option-card.md) |
 | RenameDialog | crmwolf | candidate | 重命名 | — | 待补 |
 | FormErrorSummary | crmwolf | candidate | 表单错误汇总 | — | 待补 |
+| FeedbackAlert | crmwolf | candidate | 语义内联反馈提示 | — | 待补 |
 ## 业务组合
 
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
@@ -86,11 +94,7 @@
 | `ui/form` | restricted | [`*Field` 系列](input.md#实现契约) |
 ## 已知问题
 
-- `crmwolf/index.ts` 只导出 crmwolf 组件；`ui` 原件从 `@/components/ui/*` 直接引用。FeedbackAlert、ListAdvancedTools、ListViewStateSummary、TableRowContextMenuContent 存在但未导出，按需登记。
+- `crmwolf/index.ts` 导出通用 crmwolf 组件；`ui` 原件从 `@/components/ui/*` 直接引用；`crmwolf/chart/*` 为图表分析专用原语，按需直接引用。
 ## 删除清单
 
-以下组件已在阶段 3 删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。
-
-- crmwolf：TouchInput、TouchCard。
-- ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`。
-- 业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。
+以下组件已在阶段 3 删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。

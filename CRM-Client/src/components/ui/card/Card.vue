@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<Props>(), {})
 </script>
 
 <template>
-  <div :class="cn('rounded-xl border border-border bg-card text-foreground shadow-1', props.class)">
+  <div :class="cn('rounded-xl border border-hairline bg-card text-foreground shadow-1', props.class)">
     <slot />
   </div>
 </template>

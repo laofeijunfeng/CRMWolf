@@ -39,6 +39,7 @@ const config: Config = {
 				foreground: 'hsl(var(--destructive-foreground) / <alpha-value>)'
 			},
 			border: 'hsl(var(--border) / <alpha-value>)',
+			hairline: 'var(--hairline)',
 			input: 'hsl(var(--input) / <alpha-value>)',
 			ring: 'hsl(var(--ring) / <alpha-value>)',
 			'ring-input': 'hsl(var(--ring-input) / <alpha-value>)',
@@ -68,6 +69,7 @@ const config: Config = {
 			md: 'var(--radius-md)',
 			lg: 'var(--radius-lg)',
 			xl: 'var(--radius-xl)',
+			pill: 'var(--radius-pill)',
 		},
 		boxShadow: {
 			'1': 'var(--shadow-1)',
@@ -80,6 +82,7 @@ const config: Config = {
 			mono: 'var(--font-mono)'
 		},
 		fontSize: {
+			kpi: ['var(--font-size-kpi)', { lineHeight: 'var(--line-height-kpi)', fontWeight: '650', letterSpacing: '-0.04em' }],
 			display: ['var(--font-size-display)', { lineHeight: 'var(--line-height-display)', fontWeight: '600' }],
 			title: ['var(--font-size-title)', { lineHeight: 'var(--line-height-title)', fontWeight: '600' }],
 			'body-strong': ['var(--font-size-body-strong)', { lineHeight: 'var(--line-height-body-strong)', fontWeight: '500' }],

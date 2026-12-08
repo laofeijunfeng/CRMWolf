@@ -255,7 +255,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   border-radius: 9999px;
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   line-height: 1;
 }
@@ -326,7 +326,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   padding: 2px 8px;
   border-radius: 9999px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   line-height: 18px;
 }
@@ -341,7 +341,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   border: 0;
   background: transparent;
   color: hsl(var(--primary));
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   cursor: pointer;
   text-align: left;
@@ -362,7 +362,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 18px;
   color: hsl(var(--muted-foreground));
 }
@@ -376,15 +376,15 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
 
   &.is-official,
   &.is-permanent {
-    background: #10b981;
+    background: hsl(var(--status-success));
   }
 
   &.is-trial {
-    background: #3b82f6;
+    background: hsl(var(--brand));
   }
 
   &.is-expired {
-    background: #ef4444;
+    background: hsl(var(--status-danger));
   }
 }
 
@@ -392,7 +392,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   padding: 6px 10px;
   border-radius: 6px;
   background: hsl(var(--muted) / 0.55);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 18px;
   color: hsl(var(--muted-foreground));
   word-break: break-word;

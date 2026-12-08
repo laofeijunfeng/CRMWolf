@@ -95,10 +95,10 @@ export const CUSTOMER_RELATION_DIRECTION_META: Record<
 ) as Record<CustomerRelationDirection, CustomerRelationDirectionOption>
 
 const RELATION_BADGE_CLASSES: Record<CustomerRelationBadgeTone, string> = {
-  blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60',
-  green: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
-  amber: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
-  neutral: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700',
+  blue: 'bg-brand/10 text-brand border-brand/25',
+  green: 'bg-success/10 text-tone-success border-success/25',
+  amber: 'bg-warning/10 text-tone-warning border-warning/25',
+  neutral: 'bg-muted text-muted-foreground border-border',
 }
 
 export function getCustomerRelationBadgeClass(direction: CustomerRelationDirection): string {

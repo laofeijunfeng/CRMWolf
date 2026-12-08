@@ -1200,7 +1200,7 @@ defineExpose({ openPopover })
 
 .filter-field-list {
   width: 180px;
-  background: hsl(var(--card));
+  background: transparent;
   border-radius: var(--radius-xl);
   max-height: 360px;
   margin: 0;
@@ -1276,10 +1276,11 @@ defineExpose({ openPopover })
   max-height: calc(100vh - #{$space-6});
   padding: $space-2;
   overflow: auto;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  background: hsl(var(--card));
-  box-shadow: var(--shadow-2);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
+  box-shadow: var(--shadow-3);
 }
 
 .filter-field-panel :deep(.date-picker-calendar) {
@@ -1430,7 +1431,7 @@ defineExpose({ openPopover })
   }
 
   .filter-mobile-title {
-    font-size: var(--font-size-subtitle);
+    font-size: var(--font-size-body-strong);
     font-weight: 600;
     color: hsl(var(--foreground));
   }

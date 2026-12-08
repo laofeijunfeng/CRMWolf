@@ -152,7 +152,7 @@
     text-decoration: none;
     cursor: pointer;
     transition: background-color var(--duration-base) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
+      transform var(--duration-base) var(--ease-standard);
 
     &:active {
       transform: scale(0.94);

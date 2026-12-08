@@ -33,14 +33,14 @@ const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List
     >
       <TabsList
         :aria-label="ariaLabel"
-        class="display-mode-switcher__list gap-1.5 rounded-none bg-transparent p-0"
+        class="display-mode-switcher__list gap-0.5 rounded-pill bg-[var(--surface-segmented)]"
       >
         <Tooltip v-for="mode in modes" :key="mode">
           <TooltipTrigger as-child>
             <TabsTrigger
               :value="mode"
               :aria-label="modeMeta[mode].label"
-              class="display-mode-switcher__trigger p-0 rounded-md border border-border bg-card text-muted-foreground shadow-1 transition-colors hover:bg-muted/60 hover:text-foreground data-[state=active]:border-foreground/20 data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              class="display-mode-switcher__trigger p-0 rounded-pill border border-transparent bg-transparent text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
             >
               <component :is="modeMeta[mode].icon" class="size-icon-xs" aria-hidden="true" />
             </TabsTrigger>
@@ -54,10 +54,11 @@ const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List
 <style scoped>
 .display-mode-switcher__list {
   height: 32px;
+  padding: 3px;
 }
 
 .display-mode-switcher__trigger {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 26px;
 }
 </style>

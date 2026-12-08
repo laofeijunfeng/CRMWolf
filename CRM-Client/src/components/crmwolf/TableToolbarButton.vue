@@ -89,26 +89,31 @@ const props = withDefaults(defineProps<{
   position: relative;
   height: 30px;
   min-width: auto;
-  padding: 0 8px;
+  padding: 0 10px;
   gap: 5px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-body);
+  box-shadow: var(--shadow-1);
+  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
 
   &:hover {
-    background: var(--wash-hover);
+    background: hsl(var(--card));
     color: hsl(var(--foreground));
+    box-shadow: var(--shadow-2);
   }
 }
 
 .table-toolbar-button-active {
-  background: var(--wash-hover);
+  background: hsl(var(--brand) / 0.1);
+  border-color: hsl(var(--brand) / 0.2);
   color: hsl(var(--brand));
 
   &:hover {
-    background: var(--wash-selected);
+    background: hsl(var(--brand) / 0.15);
     color: hsl(var(--brand));
   }
 }
@@ -118,26 +123,28 @@ const props = withDefaults(defineProps<{
   height: 32px;
   padding: 0;
   gap: 0;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-md);
-  background: hsl(var(--card));
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
   color: hsl(var(--muted-foreground));
   box-shadow: var(--shadow-1);
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
 
   &:hover {
-    background: var(--wash-hover);
+    background: hsl(var(--card));
     color: hsl(var(--foreground));
-    border-color: hsl(var(--border));
+    box-shadow: var(--shadow-2);
   }
 
   &.table-toolbar-button-active {
-    background: hsl(var(--card));
-    color: hsl(var(--foreground));
+    background: hsl(var(--brand) / 0.1);
+    border-color: hsl(var(--brand) / 0.2);
+    color: hsl(var(--brand));
 
     &:hover {
-      background: var(--wash-hover);
-      color: hsl(var(--foreground));
+      background: hsl(var(--brand) / 0.15);
+      color: hsl(var(--brand));
     }
   }
 }

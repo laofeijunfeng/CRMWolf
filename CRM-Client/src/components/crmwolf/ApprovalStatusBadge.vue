@@ -89,12 +89,11 @@ const title = computed(() => isUnknown.value ? `approval: ${presentation.value.t
 
 <style scoped lang="scss">
 .approval-status-badge {
-  height: 22px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
   font-size: var(--font-size-caption);
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.4;
   white-space: nowrap;
   vertical-align: middle;
 
@@ -108,7 +107,6 @@ const title = computed(() => isUnknown.value ? `approval: ${presentation.value.t
 }
 
 .approval-status-badge--small {
-  height: 18px;
   padding: 2px 6px;
   font-size: var(--font-size-caption);
 }

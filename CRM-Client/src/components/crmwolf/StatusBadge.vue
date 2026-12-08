@@ -96,10 +96,10 @@ const statusTitle = computed(() => {
 .status-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 3px 10px;
   font-size: var(--font-size-caption);
   font-weight: 500;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   border: none;
 }

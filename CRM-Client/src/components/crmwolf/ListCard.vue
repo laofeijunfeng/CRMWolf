@@ -194,7 +194,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
                   <MoreHorizontal aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" class="max-w-[260px]">
+              <DropdownMenuContent align="end" class="max-w-72">
                 <template
                   v-for="(action, actionIndex) in mobileRowActions?.get(item.id) ?? []"
                   :key="getTableRowActionKey(action, actionIndex)"

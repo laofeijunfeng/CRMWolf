@@ -2168,7 +2168,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
 }
 
 .mobile-empty-group__title {
-  font-size: 13.5px;
+  font-size: var(--font-size-control-sm);
   font-weight: 500;
   color: hsl(var(--muted-foreground));
 }

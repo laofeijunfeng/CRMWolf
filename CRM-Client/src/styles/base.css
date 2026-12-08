@@ -11,28 +11,28 @@
 
 :root {
   /* ---------- 中性色 ---------- */
-  --background: 210 20% 97.3%; /* #f6f8fa 列表与主画布 */
-  --foreground: 222.2 84% 4.9%; /* #020817 */
+  --background: 240 20% 96.1%; /* #F2F2F7 列表与主画布 */
+  --foreground: 240 3.3% 11.8%; /* #1D1D1F */
   --card: 0 0% 100%; /* #fff */
   --card-foreground: var(--foreground);
   --popover: 0 0% 100%;
   --popover-foreground: var(--foreground);
-  --muted: 210 40% 96.1%; /* #f1f5f9 */
-  --muted-foreground: 215.3 19.3% 34.5%; /* #475569 */
+  --muted: 240 12% 94.5%; /* #EFEFF4 */
+  --muted-foreground: 240 2.1% 39.2%; /* #636366 */
   --secondary: var(--muted);
   --secondary-foreground: var(--foreground);
-  --border: 214.3 31.8% 91.4%; /* #e2e8f0 */
+  --border: 240 5% 90%; /* #E5E5EA */
   --input: var(--border);
 
   /* ---------- 主操作 ---------- */
-  --primary: 210 8% 9.8%; /* #17191b */
+  --primary: 240 3.3% 11.8%; /* #1D1D1F */
   --primary-foreground: 0 0% 100%;
 
   /* ---------- 品牌：链接、活动导航、选中、焦点 ---------- */
-  --brand: 205.4 96% 39%; /* #0472c3 */
+  --brand: 210 100% 44.5%; /* #0071E3 */
   --brand-foreground: 0 0% 100%;
   --ring: var(--brand);
-  --ring-input: 211.3 100% 56.1%; /* #1f8aff */
+  --ring-input: 210 100% 50%; /* #007FFF */
 
   /* ---------- 悬停 / 选中水洗 ---------- */
   --accent: 240 5.3% 96.3%; /* #f5f5f6 = 前景 4% 叠白 */
@@ -41,18 +41,20 @@
   --wash-selected: color-mix(in srgb, hsl(var(--foreground)) 8%, transparent);
 
   /* ---------- 状态语气：每种 1 个基色，浅底与文字由基色派生 ---------- */
-  --status-success: 143 71.9% 44.7%; /* #20c45f */
-  --status-warning: 44.3 100% 42.7%; /* #daa100 */
-  --status-danger: 351.1 100% 44.9%; /* #e50022 */
-  --status-info: 207.4 100% 57.5%; /* #269cff */
+  --status-success: 135 59% 34.1%; /* #248A3D */
+  --status-warning: 32 100% 39.4%; /* #C96A00 */
+  --status-danger: 3 89% 54%; /* #FF3B30 */
+  --status-info: 241 73% 63%; /* #5856D6 */
   --status-neutral: var(--muted-foreground);
   --status-bg-mix: 12%;
   --status-fg-mix: 62%; /* 语气文字在 card/background 与自身 12% 浅底上 ≥4.5:1；success 最低（页面底色上 4.59），muted 与水洗底色上更低，不放语气文字 */
+  --status-border-mix: 24%;
+  --status-hover-mix: 88%;
   --destructive: var(--status-danger);
   --destructive-foreground: 0 0% 100%;
 
-  /* ---------- 侧栏：独立暖白表面 ---------- */
-  --sidebar-background: 240 20% 99%; /* #fcfcfd 侧栏 */
+  /* ---------- 侧栏：悬浮磨砂玻璃岛 ---------- */
+  --sidebar-background: 0 0% 100%; /* #fff 配合 --surface-glass 磨砂表面 */
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--brand);
   --sidebar-primary-foreground: 0 0% 100%;
@@ -60,6 +62,8 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  --sidebar-active-bg: linear-gradient(180deg, hsl(var(--brand) / 0.13), hsl(var(--brand) / 0.08));
+  --sidebar-active-border: hsl(var(--brand) / 0.15);
 
   /* ---------- 图表：品牌蓝 + 状态色 ---------- */
   --chart-1: var(--brand);
@@ -68,17 +72,30 @@
   --chart-4: var(--status-info);
   --chart-5: var(--muted-foreground);
 
-  /* ---------- 圆角：根值 10px，其余档位派生 ---------- */
-  --radius: 10px;
-  --radius-sm: calc(var(--radius) * 0.6); /* 6 */
-  --radius-md: calc(var(--radius) * 0.8); /* 8 control */
-  --radius-lg: var(--radius); /* 10 surface */
-  --radius-xl: calc(var(--radius) * 1.4); /* 14 overlay */
+  /* ---------- v5 Apple Bento 表面与环境光 ---------- */
+  --canvas-ambient:
+    radial-gradient(680px 420px at 14% 0%, hsl(var(--brand) / 0.065), transparent 68%),
+    radial-gradient(620px 380px at 92% 4%, hsl(var(--status-info) / 0.055), transparent 70%),
+    radial-gradient(500px 360px at 56% 100%, hsl(var(--status-success) / 0.035), transparent 72%),
+    hsl(var(--background));
+  --surface-glass: rgb(255 255 255 / 0.78);
+  --surface-glass-border: rgb(255 255 255 / 0.82);
+  --surface-glass-blur: 28px;
+  --surface-segmented: rgb(0 0 0 / 0.045);
+  --hairline: rgb(0 0 0 / 0.055);
 
-  /* ---------- 阴影：3 档；内容容器用描边、不加阴影 ---------- */
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.05);
-  --shadow-2: 0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px rgb(0 0 0 / 0.04);
-  --shadow-3: 0 9px 48px rgb(0 0 0 / 0.08), 0 6px 24px rgb(0 0 0 / 0.1), 0 1px 1px rgb(0 0 0 / 0.04);
+  /* ---------- 圆角：v5 同心圆角阶梯 ---------- */
+  --radius: 16px;
+  --radius-sm: 8px; /* 8 标签、微徽章 */
+  --radius-md: 10px; /* 10 导航项、输入控件、工具栏按钮 */
+  --radius-lg: 16px; /* 16 嵌入式子卡、表格独立条目卡、图表容器 */
+  --radius-xl: 22px; /* 22 顶层 Bento 雕塑卡、悬浮侧栏、DetailSheet 外壳 */
+  --radius-pill: 980px; /* 主按钮、搜索框、分段开关、筛选胶囊 */
+
+  /* ---------- 阴影：v5 雕塑级漫射阴影 ---------- */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.03), 0 8px 24px -8px rgb(0 0 0 / 0.055), inset 0 1px 0 rgb(255 255 255 / 0.92);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.04), 0 14px 32px -10px rgb(0 0 0 / 0.085), inset 0 1px 0 rgb(255 255 255 / 0.95);
+  --shadow-3: 0 12px 48px -8px rgb(0 0 0 / 0.12), 0 4px 16px -4px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.95);
 
   /* ---------- 遮罩层：冷灰轻透（禁止纯黑高不透明） ---------- */
   --scrim-sheet: rgb(2 8 23 / 0.16);
@@ -107,6 +124,8 @@
   --dialog-w-xl: 960px;
   --dialog-w-full: 90vw;
   /* 字阶：Tailwind text-* 与 scoped SCSS 共用同一来源 */
+  --font-size-kpi: 32px;
+  --line-height-kpi: 36px;
   --font-size-display: 24px;
   --line-height-display: 32px;
   --font-size-title: 18px;
@@ -142,11 +161,20 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --assistant-column: 960px;
+
+  /* ---------- 层级阶梯（z-index） ---------- */
+  --z-sticky: 10;
+  --z-mobile-dock: 95;
+  --z-sheet: 200;
+  --z-overlay: 1000;
+  --z-tooltip: 1100;
+  --z-modal-elevated: 1200;
+  --z-alert-top: 1300;
 }
 
 @media (max-width: 767px) {
   :root {
-    --background: 216 25% 96%; /* #f3f5f8 移动端柔和画布底色 */
+    --background: 240 20% 96.1%; /* #F2F2F7 桌面/移动端统一柔和画布 */
     --page-padding: 16px;
     --assistant-column: 100%;
 

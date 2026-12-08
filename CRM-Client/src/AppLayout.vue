@@ -394,7 +394,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 .app-layout {
   display: flex;
   min-height: 100dvh;  // UI/UX Pro Max §5: Dynamic viewport height
-  background: hsl(var(--sidebar-background));
+  background: var(--canvas-ambient);
 
   @supports not (min-height: 100dvh) {
     min-height: 100vh;
@@ -422,7 +422,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: hsl(var(--background));
+  background: transparent;
 }
 
 .main-content.main-content--contained {
@@ -488,8 +488,9 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   flex-shrink: 0;
   height: var(--topbar-height);  // 56px
   padding: 0 $space-4;
-  border-bottom: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
   box-shadow: none;
   position: sticky;
   top: 0;

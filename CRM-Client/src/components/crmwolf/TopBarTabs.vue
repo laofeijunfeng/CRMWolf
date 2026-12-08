@@ -1012,26 +1012,28 @@ onBeforeUnmount(() => {
 }
 
 .top-bar-tabs {
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
   min-width: max-content;
 }
 
 .tabs-list-underline {
-  background: transparent;
-  height: 32px;
+  background: var(--surface-segmented);
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: max-content;
-  border-radius: 0;
-  padding: 0;
+  border-radius: var(--radius-pill);
+  padding: 3px;
   // 移动端 Touch Target 合规
   @media (max-width: $bp-md - 1) {
     height: 44px;  // Touch Target minimum
     gap: $space-2;  // 8px（移动端稍大）
     min-width: max-content;
+    background: transparent;
+    padding: 0;
   }
 }
 
@@ -1254,14 +1256,14 @@ onBeforeUnmount(() => {
 // ==================== TabsTrigger Item 样式（Underline 模式）====================
 // 用户需求：轻量扁平样式
 .tabs-trigger-underline {
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   padding: 0 12px;
   background: transparent;
-  font-size: var(--font-size-body);
-  font-weight: 400;
+  font-size: var(--font-size-control-sm);
+  font-weight: 500;
   color: hsl(var(--muted-foreground));
   transition: background-color var(--duration-base) var(--ease-standard),
     color var(--duration-base) var(--ease-standard),
@@ -1269,15 +1271,15 @@ onBeforeUnmount(() => {
     box-shadow var(--duration-base) var(--ease-standard);
 
   &:hover:not([data-state="active"]):not(:disabled) {
-    background: hsl(var(--muted));
+    background: transparent;
     color: hsl(var(--foreground));
   }
 
   &[data-state="active"] {
     background: hsl(var(--card));
-    border-color: hsl(var(--border));
+    border-color: var(--hairline);
     color: hsl(var(--foreground));
-    font-weight: 500;
+    font-weight: 600;
     box-shadow: var(--shadow-1);
 
     &:hover {

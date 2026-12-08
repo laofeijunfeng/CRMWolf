@@ -17,10 +17,10 @@ const props = withDefaults(defineProps<Props>(), {
 </script>
 
 <template>
-  <section :class="cn('overflow-hidden rounded-lg border border-border bg-card shadow-1', props.class)">
+  <section :class="cn('overflow-hidden rounded-lg border border-hairline bg-card shadow-1', props.class)">
     <header
       v-if="title !== undefined || Boolean($slots['header']) || Boolean($slots['action'])"
-      :class="cn('flex items-center justify-between gap-space-3 border-b border-border px-space-4 py-space-3', props.headerClass)"
+      :class="cn('flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3', props.headerClass)"
     >
       <slot name="header">
         <h3 class="m-0 text-body font-semibold text-foreground">{{ title }}</h3>

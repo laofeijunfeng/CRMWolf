@@ -1602,8 +1602,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   align-items: center;
   justify-content: center;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-1);
 }
 
 .data-table-loading {
@@ -2420,18 +2421,18 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       height: 60px;
       padding: 12px 16px;
       background: hsl(var(--card));
-      border-top: 1px solid hsl(var(--border));
-      border-bottom: 1px solid hsl(var(--border));
-      box-shadow: 0 2px 3px -2px hsl(var(--foreground) / 0.06);
-      transition: background-color 150ms ease, border-color 150ms ease;
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      box-shadow: 0 2px 6px -4px hsl(var(--foreground) / 0.06);
+      transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
       &:first-child {
-        border-left: 1px solid hsl(var(--border));
+        border-left: 1px solid var(--hairline);
         border-top-left-radius: var(--radius-lg);
         border-bottom-left-radius: var(--radius-lg);
       }
 
       &:last-child {
-        border-right: 1px solid hsl(var(--border));
+        border-right: 1px solid var(--hairline);
         border-top-right-radius: var(--radius-lg);
         border-bottom-right-radius: var(--radius-lg);
       }
@@ -2454,8 +2455,8 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         > .data-table-selection-cell,
         > .data-table-actions-cell {
           background: hsl(var(--card));
-          border-color: color-mix(in srgb, hsl(var(--foreground)) 18%, hsl(var(--border)));
-          box-shadow: 0 6px 10px -6px hsl(var(--foreground) / 0.12);
+          border-color: color-mix(in srgb, hsl(var(--brand)) 22%, var(--hairline));
+          box-shadow: 0 8px 18px -10px hsl(var(--foreground) / 0.12);
         }
 
         :deep(.desktop-table-row-action),
@@ -2499,17 +2500,19 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
     .data-table-empty-cell {
       background: hsl(var(--card));
-      border: 1px solid hsl(var(--border));
+      border: 1px solid var(--hairline);
       border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-1);
     }
 
     .data-table-footer {
       min-height: 48px;
       padding: 8px 16px;
       margin-top: 8px;
-      border: 1px solid hsl(var(--border));
+      border: 1px solid var(--surface-glass-border);
       border-radius: var(--radius-lg);
-      background: hsl(var(--card));
+      background: var(--surface-glass);
+      backdrop-filter: blur(var(--surface-glass-blur));
       box-shadow: var(--shadow-1);
     }
     &.data-table-card--compact {

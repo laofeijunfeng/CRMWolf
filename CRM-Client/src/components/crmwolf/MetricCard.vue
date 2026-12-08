@@ -77,12 +77,17 @@ withDefaults(defineProps<Props>(), {
   position: relative;
   min-width: 0;
   overflow: hidden;
-  border-color: hsl(var(--border) / 0.9);
+  border-color: var(--hairline);
   border-radius: var(--radius-xl);
   background:
-    linear-gradient(0deg, hsl(var(--brand) / 0.06) 0%, hsl(var(--brand) / 0.025) 34%, hsl(var(--background) / 0) 70%),
-    linear-gradient(135deg, hsl(var(--muted) / 0.88) 0%, hsl(var(--card)) 46%, hsl(var(--card)) 100%);
-  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.03);
+    linear-gradient(0deg, hsl(var(--brand) / 0.045) 0%, hsl(var(--brand) / 0.015) 36%, hsl(var(--background) / 0) 70%),
+    hsl(var(--card));
+  box-shadow: var(--shadow-1);
+  transition: box-shadow var(--duration-base) var(--ease-standard);
+}
+
+.metric-card:hover {
+  box-shadow: var(--shadow-2);
 }
 
 .metric-card::before {
@@ -162,12 +167,12 @@ withDefaults(defineProps<Props>(), {
 .metric-card__value {
   min-width: 0;
   color: hsl(var(--foreground));
-  font-family: var(--font-mono);
-  font-size: 30px;
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-kpi);
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
-  letter-spacing: 0;
+  line-height: var(--line-height-kpi);
+  letter-spacing: -0.04em;
   word-break: break-word;
 }
 

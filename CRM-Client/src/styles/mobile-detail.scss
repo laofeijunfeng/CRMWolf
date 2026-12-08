@@ -57,7 +57,7 @@
   }
 
   .mobile-detail-hero__avatar {
-    background: hsl(var(--brand-tint));
+    background: color-mix(in srgb, hsl(var(--brand)) var(--status-bg-mix), hsl(var(--card)));
     color: hsl(var(--brand));
     font-size: var(--font-size-body-strong);
     font-weight: 700;

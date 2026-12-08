@@ -804,7 +804,7 @@ onBeforeUnmount((): void => {
               <MoreHorizontal aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" class="max-w-[260px]">
+          <DropdownMenuContent align="end" class="max-w-72">
             <DropdownMenuItem
               class="min-h-touch-target flex-wrap text-danger"
               :disabled="!canRequestContractRevoke"

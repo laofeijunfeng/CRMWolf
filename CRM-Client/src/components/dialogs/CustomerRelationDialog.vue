@@ -495,7 +495,7 @@ function handleOpenChange(open: boolean): void {
   padding: 2px 8px;
   border-radius: 9999px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
 }
 
@@ -529,13 +529,13 @@ function handleOpenChange(open: boolean): void {
 }
 
 .customer-relation-direction-option__label {
-  font-size: 13px;
+  font-size: var(--font-size-control-sm);
   font-weight: 500;
   color: hsl(var(--foreground));
 }
 
 .customer-relation-direction-option__hint {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: hsl(var(--muted-foreground));
 }
 
@@ -569,13 +569,13 @@ function handleOpenChange(open: boolean): void {
   border-radius: 8px;
   border: 1px solid hsl(var(--border));
   background: hsl(var(--popover));
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+  box-shadow: var(--shadow-3);
   overflow: hidden;
 }
 
 .customer-relation-dropdown__empty {
   padding: 12px;
-  font-size: 13px;
+  font-size: var(--font-size-control-sm);
   color: hsl(var(--muted-foreground));
   text-align: center;
 }
@@ -620,7 +620,7 @@ function handleOpenChange(open: boolean): void {
   border-radius: 8px;
   border: 1px solid hsl(var(--border));
   background: hsl(var(--muted) / 0.35);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .customer-relation-preview__header {
