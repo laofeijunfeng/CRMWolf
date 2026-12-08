@@ -366,7 +366,7 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
   gap: $space-1;
   height: var(--control-h-sm);
   padding: 0 $space-3;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: hsl(var(--card));
   color: hsl(var(--muted-foreground));

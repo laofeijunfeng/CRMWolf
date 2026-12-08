@@ -33,6 +33,7 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
 import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import {
   Dialog,
@@ -877,8 +878,8 @@ function getInitialChar(name: string | null | undefined, fallback = '客'): stri
 
 const CUSTOMER_AVATAR_TONE_CLASSES = [
   'bg-brand/10 text-brand',
-  'bg-success/10 text-success',
-  'bg-warning/10 text-warning',
+  'bg-success/10 text-tone-success',
+  'bg-warning/10 text-tone-warning',
   'bg-info/10 text-info',
   'bg-danger/10 text-danger',
   'bg-muted text-muted-foreground',
@@ -2231,7 +2232,13 @@ defineExpose({
         {{ row.touchpoint_count_30d ?? 0 }}
       </template>
       <template #cell-last_touchpoint_summary="{ row }">
-        <span class="block max-w-full truncate text-muted-foreground" :title="row.last_touchpoint_summary ?? ''">{{ row.last_touchpoint_summary || '-' }}</span>
+        <Tooltip v-if="row.last_touchpoint_summary">
+          <TooltipTrigger as-child>
+            <span class="block max-w-full truncate text-muted-foreground">{{ row.last_touchpoint_summary }}</span>
+          </TooltipTrigger>
+          <TooltipContent class="max-w-sm whitespace-pre-wrap">{{ row.last_touchpoint_summary }}</TooltipContent>
+        </Tooltip>
+        <span v-else class="text-muted-foreground">-</span>
       </template>
       <template #cell-avg_activity_score_30d="{ row }">
         {{ row.avg_activity_score_30d != null ? Number(row.avg_activity_score_30d).toFixed(1) : '-' }}
@@ -2246,7 +2253,7 @@ defineExpose({
         <span v-if="row.license_is_permanent" class="text-muted-foreground">永久</span>
         <span v-else-if="row.days_until_license_expiry == null" class="text-muted-foreground">-</span>
         <span v-else-if="row.days_until_license_expiry < 0" class="font-medium text-danger">已过期 {{ Math.abs(row.days_until_license_expiry) }} 天</span>
-        <span v-else-if="row.days_until_license_expiry <= 30" class="font-medium text-warning">剩 {{ row.days_until_license_expiry }} 天</span>
+        <span v-else-if="row.days_until_license_expiry <= 30" class="font-medium text-tone-warning">剩 {{ row.days_until_license_expiry }} 天</span>
         <span v-else>剩 {{ row.days_until_license_expiry }} 天</span>
       </template>
       <template #cell-deployment_count="{ row }">

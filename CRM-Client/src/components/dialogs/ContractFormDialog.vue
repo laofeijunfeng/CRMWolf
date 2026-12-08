@@ -734,7 +734,7 @@ function handleCancel(): void {
               style="--segmented-choice-columns: 2"
               @update:model-value="handleChange"
             />
-            <p v-if="errorMessage" id="contract-license-type-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-if="errorMessage" id="contract-license-type-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
           </div>
         </Field>
 

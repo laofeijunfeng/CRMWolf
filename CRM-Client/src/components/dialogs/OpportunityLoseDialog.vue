@@ -196,7 +196,7 @@ const onSubmit = handleSubmit(async (formValues) => {
           :items="contextItems"
         >
           <template #value-resultStatus>
-            <span class="font-medium text-destructive">已输单</span>
+            <span class="font-medium text-tone-danger">已输单</span>
           </template>
         </SelectionSummary>
 

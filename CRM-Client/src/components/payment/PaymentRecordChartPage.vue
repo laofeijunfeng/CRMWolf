@@ -647,7 +647,7 @@ function retryBucket(): void {
   display: grid;
   gap: 4px;
   min-width: 9rem;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: 8px;
   background: hsl(var(--card));
   padding: 8px 10px;

@@ -309,7 +309,7 @@ const formatDateTime = (iso: string): string => {
 
 .approval-stepper__comment--reject {
   background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .approval-stepper__title--submit {
@@ -322,7 +322,7 @@ const formatDateTime = (iso: string): string => {
 }
 
 .approval-stepper__title--approve {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .approval-stepper__dot--approve {
@@ -331,7 +331,7 @@ const formatDateTime = (iso: string): string => {
 }
 
 .approval-stepper__title--reject {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .approval-stepper__dot--reject {
@@ -341,7 +341,7 @@ const formatDateTime = (iso: string): string => {
 
 .approval-stepper__title--rollback,
 .approval-stepper__title--pending {
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .approval-stepper__dot--rollback,

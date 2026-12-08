@@ -18,11 +18,11 @@ interface VariantConfig {
 const VARIANT_MAP: Record<'error' | 'forbidden', VariantConfig> = {
   error: {
     icon: AlertCircle,
-    mediaClass: 'bg-destructive/10 text-destructive'
+    mediaClass: 'bg-destructive/10 text-tone-danger'
   },
   forbidden: {
     icon: Lock,
-    mediaClass: 'bg-destructive/10 text-destructive'
+    mediaClass: 'bg-destructive/10 text-tone-danger'
   }
 }
 

@@ -703,7 +703,7 @@ const contentClass = computed(() => cn(
 }
 
 .file-preview__state-icon--danger {
-  color: hsl(var(--destructive));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .file-preview__spinner {

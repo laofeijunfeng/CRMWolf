@@ -771,7 +771,7 @@ watch(
 
 .invoice-application-dialog__required,
 .invoice-application-dialog__error {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .invoice-application-dialog__error {

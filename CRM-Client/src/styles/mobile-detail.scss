@@ -544,7 +544,7 @@
   .tracking-mobile-card__confirm-tag {
     flex-shrink: 0;
     font-weight: 600;
-    color: hsl(var(--status-warning));
+    color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 
   .tracking-mobile-card__confirm-text {

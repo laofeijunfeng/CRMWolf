@@ -891,13 +891,13 @@ watch(visible, (val): void => {
 .error-stage {
   .error-message {
     background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 
   .warning-icon {
     width: 20px;
     height: 20px;
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
     flex: 0 0 auto;
   }
 
@@ -925,7 +925,7 @@ watch(visible, (val): void => {
   .preview-header {
     margin-bottom: $space-3;
     background: color-mix(in srgb, hsl(var(--status-success)) var(--status-bg-mix), transparent);
-    color: hsl(var(--status-success));
+    color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 
   .preview-icon {
@@ -969,12 +969,12 @@ watch(visible, (val): void => {
   font-weight: 500;
 
   .required {
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 }
 
 .error-message {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-caption);
 }
 
@@ -1026,7 +1026,7 @@ watch(visible, (val): void => {
   grid-template-columns: 32px minmax(0, 1fr) auto;
   gap: $space-3;
   padding: $space-3;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: hsl(var(--card));
 }
@@ -1073,7 +1073,7 @@ watch(visible, (val): void => {
 }
 
 .danger-button {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .preview-actions {

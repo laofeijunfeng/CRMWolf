@@ -383,7 +383,7 @@ onMounted(() => {
   }
 
   &--danger .more-row-label {
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 }
 

@@ -643,7 +643,7 @@ function handleCancel(): void {
         data-testid="opportunity-copy-disabled-catalog-alert"
         class="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-caption text-foreground"
       >
-        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-tone-warning" aria-hidden="true" />
         <span>原商机的产品或模块已停用，请重新选择</span>
       </div>
 

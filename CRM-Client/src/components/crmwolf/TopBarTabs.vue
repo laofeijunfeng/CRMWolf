@@ -879,7 +879,7 @@ onBeforeUnmount(() => {
   width: 240px;
   padding: 6px;
   border-radius: var(--radius-xl);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   background: hsl(var(--card));
   box-shadow: var(--shadow-2);
 }
@@ -1060,7 +1060,7 @@ onBeforeUnmount(() => {
   width: 260px;
   padding: 12px;
   border-radius: var(--radius-xl);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   background: hsl(var(--card));
   box-shadow: var(--shadow-2);
 }
@@ -1181,7 +1181,7 @@ onBeforeUnmount(() => {
 }
 
 :global(.tab-menu-item--danger) {
-  color: hsl(var(--destructive));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 :global(.tab-template-menu-content) {

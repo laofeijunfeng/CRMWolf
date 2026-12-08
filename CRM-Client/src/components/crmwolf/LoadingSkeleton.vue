@@ -171,7 +171,7 @@ const containerClasses = computed((): string =>
   padding: $space-3;
   background: hsl(var(--card));
   border-radius: var(--radius-md);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
 }
 
 .skeleton-card-header {

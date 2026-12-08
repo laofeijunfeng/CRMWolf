@@ -73,9 +73,9 @@ const resolveMemberStatus = (status: string): { status: 'active' | 'inactive' | 
   MEMBER_STATUS_MAP[status] ?? { status: 'inactive', label: '未知' }
 
 const scopeValueClass = (value: string): string => {
-  if (value === '无' || value === '不可见') return 'text-destructive'
+  if (value === '无' || value === '不可见') return 'text-tone-danger'
   if (value === '自己的' || value === '仅自己' || value === '仅本人') return 'text-muted-foreground'
-  return 'font-medium text-success'
+  return 'font-medium text-tone-success'
 }
 
 const activeTab = ref('permissions')
@@ -312,7 +312,7 @@ const handleSync = async (): Promise<void> => {
             >
               <div class="flex flex-wrap items-center justify-between gap-2 text-body">
                 <span class="flex items-center gap-2 text-foreground">
-                  <Info class="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                  <Info class="h-4 w-4 shrink-0 text-tone-warning" aria-hidden="true" />
                   <span>模板新增 <span class="tabular-nums font-medium">{{ pending.length }}</span> 项权限</span>
                 </span>
                 <Button
@@ -530,7 +530,7 @@ const handleSync = async (): Promise<void> => {
                       :key="`can-${item}`"
                       class="flex items-center gap-2 text-caption text-foreground"
                     >
-                      <Check class="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+                      <Check class="h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
                       <span>{{ item }}</span>
                     </li>
                     <li
@@ -538,7 +538,7 @@ const handleSync = async (): Promise<void> => {
                       :key="`cannot-${item}`"
                       class="flex items-center gap-2 text-caption text-muted-foreground"
                     >
-                      <X class="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                      <X class="h-3.5 w-3.5 shrink-0 text-tone-danger" aria-hidden="true" />
                       <span>{{ item }}</span>
                     </li>
                   </ul>

@@ -79,7 +79,7 @@
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            class="text-destructive focus:text-destructive"
+            class="text-tone-danger focus:text-tone-danger"
             aria-label="退出登录"
             @select="requestLogout"
           >

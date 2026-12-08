@@ -51,7 +51,7 @@ withDefaults(
 }
 
 .mobile-status-dot[data-tone='danger'] .mobile-status-dot__label {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-weight: 600;
 }
 

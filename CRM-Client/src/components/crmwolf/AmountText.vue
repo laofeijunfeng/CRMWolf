@@ -66,7 +66,7 @@ const displayValue = computed(() => (isEmpty.value ? props.placeholder : formatC
 }
 
 .amount-text--default {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .amount-text--primary {
@@ -74,15 +74,15 @@ const displayValue = computed(() => (isEmpty.value ? props.placeholder : formatC
 }
 
 .amount-text--success {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .amount-text--warning {
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .amount-text--danger {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .amount-text--muted,

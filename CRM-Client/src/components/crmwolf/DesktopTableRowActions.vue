@@ -189,7 +189,7 @@ function hasDisabledReason(action: ActionConfig): boolean {
   }
 
   &.is-destructive {
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 }
 
@@ -236,7 +236,7 @@ function hasDisabledReason(action: ActionConfig): boolean {
 }
 
 .desktop-table-row-menu :deep([data-slot='dropdown-menu-item'].is-destructive) {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 @media (max-width: $bp-sm - 1) {

@@ -368,7 +368,7 @@ onMounted(() => {
                   tone="success"
                   size="sm"
                 />
-                <strong v-else-if="hasText(metric.secondary_label)" class="font-mono font-semibold tabular-nums text-success">
+                <strong v-else-if="hasText(metric.secondary_label)" class="font-mono font-semibold tabular-nums text-tone-success">
                   {{ formatCount(metric.secondary_value) }}
                 </strong>
               </template>

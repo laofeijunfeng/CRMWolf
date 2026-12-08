@@ -715,7 +715,7 @@ function handleCancel(): void { closeGuard.requestClose() }
         <FormErrorSummary :items="errorSummary" />
         <div
           v-if="optionsError"
-          class="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+          class="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-tone-danger"
           role="alert"
         >
           <p>部分选项暂时无法加载，受影响字段已禁用，请重试后再保存。</p>
@@ -785,7 +785,7 @@ function handleCancel(): void { closeGuard.requestClose() }
                   :invalid="Boolean(errorMessage)"
                   @update:model-value="handleChange"
                 />
-                <p v-if="errorMessage" id="customer-product-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+                <p v-if="errorMessage" id="customer-product-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
               </div>
             </Field>
 
@@ -806,7 +806,7 @@ function handleCancel(): void { closeGuard.requestClose() }
                   :style="{ '--segmented-choice-columns': String(companyScaleSelectOptions.length) }"
                   @update:model-value="handleChange"
                 />
-                <p v-if="errorMessage" id="customer-company-scale-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+                <p v-if="errorMessage" id="customer-company-scale-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
               </div>
             </Field>
 

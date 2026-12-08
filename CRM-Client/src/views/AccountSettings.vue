@@ -298,7 +298,7 @@ onMounted(() => {
           <Button
             type="button"
             variant="outline"
-            class="w-full min-h-touch-target text-destructive hover:text-destructive"
+            class="w-full min-h-touch-target text-tone-danger hover:text-tone-danger"
             data-testid="mobile-account-logout"
             @click="requestLogout"
           >
@@ -322,7 +322,7 @@ onMounted(() => {
                 <Input id="account-old-password" :model-value="value" name="oldPassword" :type="passwordVisible.oldPassword ? 'text' : 'password'" autocomplete="current-password" :aria-invalid="Boolean(errorMessage)" :aria-describedby="errorMessage ? 'account-old-password-error' : undefined" @update:model-value="handleChange" @blur="handleBlur" />
                 <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.oldPassword ? '隐藏当前密码' : '显示当前密码'" @click="passwordVisible.oldPassword = !passwordVisible.oldPassword"><template v-if="isMobile">{{ passwordVisible.oldPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.oldPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.oldPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
-              <p v-if="errorMessage" id="account-old-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+              <p v-if="errorMessage" id="account-old-password-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
             </div>
           </Field>
 
@@ -334,7 +334,7 @@ onMounted(() => {
                 <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.newPassword ? '隐藏新密码' : '显示新密码'" @click="passwordVisible.newPassword = !passwordVisible.newPassword"><template v-if="isMobile">{{ passwordVisible.newPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.newPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.newPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
               <p id="account-new-password-description" class="text-caption text-muted-foreground">密码长度为 6–50 个字符。</p>
-              <p v-if="errorMessage" id="account-new-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+              <p v-if="errorMessage" id="account-new-password-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
             </div>
           </Field>
 
@@ -345,7 +345,7 @@ onMounted(() => {
                 <Input id="account-confirm-password" :model-value="value" name="confirmPassword" :type="passwordVisible.confirmPassword ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errorMessage)" :aria-describedby="errorMessage ? 'account-confirm-password-error' : undefined" @update:model-value="handleChange" @blur="handleBlur" />
                 <Tooltip><TooltipTrigger as-child><Button type="button" variant="ghost" size="icon" :aria-label="passwordVisible.confirmPassword ? '隐藏确认密码' : '显示确认密码'" @click="passwordVisible.confirmPassword = !passwordVisible.confirmPassword"><template v-if="isMobile">{{ passwordVisible.confirmPassword ? '隐藏' : '显示' }}</template><EyeOff v-else-if="passwordVisible.confirmPassword" aria-hidden="true" /><Eye v-else aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{{ passwordVisible.confirmPassword ? '隐藏密码' : '显示密码' }}</TooltipContent></Tooltip>
               </div>
-              <p v-if="errorMessage" id="account-confirm-password-error" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+              <p v-if="errorMessage" id="account-confirm-password-error" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
             </div>
           </Field>
 

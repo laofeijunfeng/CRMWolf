@@ -446,7 +446,7 @@ watch(() => route.query['action'], (action) => {
         <Field v-if="formMode === 'create'" v-slot="{ value, handleChange, errorMessage }" name="base_template">
           <div class="grid gap-2">
             <span id="role-base-template-label" class="text-caption font-medium text-foreground">
-              基础模板 <span class="text-destructive" aria-hidden="true">*</span>
+              基础模板 <span class="text-tone-danger" aria-hidden="true">*</span>
             </span>
             <div
               id="role-base-template"
@@ -471,7 +471,7 @@ watch(() => route.query['action'], (action) => {
                 <span class="text-caption text-muted-foreground">{{ option.description }}</span>
               </button>
             </div>
-            <p v-if="errorMessage" class="text-caption text-destructive" role="alert">{{ errorMessage }}</p>
+            <p v-if="errorMessage" class="text-caption text-tone-danger" role="alert">{{ errorMessage }}</p>
             <p v-else class="text-caption text-muted-foreground">新角色从所选模板带入权限，创建后可继续调整。</p>
           </div>
         </Field>

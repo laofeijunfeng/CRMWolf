@@ -3578,7 +3578,7 @@ void loadConversation()
         <Info class="size-icon-sm shrink-0" aria-hidden="true" />
         <span>{{ PENDING_RESUME_FALLBACK_NOTICE }}</span>
       </p>
-      <p v-if="attachmentError !== ''" class="mb-space-2 text-caption text-destructive" role="alert" data-assistant-attachment-error>
+      <p v-if="attachmentError !== ''" class="mb-space-2 text-caption text-tone-danger" role="alert" data-assistant-attachment-error>
         {{ attachmentError }}
       </p>
       <div

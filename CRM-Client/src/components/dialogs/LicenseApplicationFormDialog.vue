@@ -697,7 +697,7 @@ watch(
 }
 
 .license-application-dialog__required {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .license-application-dialog__footer {

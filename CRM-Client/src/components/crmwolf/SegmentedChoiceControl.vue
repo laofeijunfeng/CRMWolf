@@ -290,15 +290,15 @@ function toggleOption(value: unknown): void {
 }
 
 .segmented-choice :deep(.segmented-choice__option--success:not(.segmented-choice__option--active):not(:disabled)) {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .segmented-choice :deep(.segmented-choice__option--warning:not(.segmented-choice__option--active):not(:disabled)) {
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .segmented-choice :deep(.segmented-choice__option--danger:not(.segmented-choice__option--active):not(:disabled)) {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .segmented-choice :deep(.segmented-choice__option--primary.segmented-choice__option--active) {
@@ -318,21 +318,21 @@ function toggleOption(value: unknown): void {
 .segmented-choice :deep(.segmented-choice__option--success.segmented-choice__option--active) {
   border-color: hsl(var(--status-success));
   background: color-mix(in srgb, hsl(var(--status-success)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
   box-shadow: inset 0 0 0 1px hsl(var(--status-success));
 }
 
 .segmented-choice :deep(.segmented-choice__option--warning.segmented-choice__option--active) {
   border-color: hsl(var(--status-warning));
   background: color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
   box-shadow: inset 0 0 0 1px hsl(var(--status-warning));
 }
 
 .segmented-choice :deep(.segmented-choice__option--danger.segmented-choice__option--active) {
   border-color: hsl(var(--status-danger));
   background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   box-shadow: inset 0 0 0 1px hsl(var(--status-danger));
 }
 

@@ -533,7 +533,7 @@ watch(
   gap: $space-2;
   min-height: 52px;
   padding: 10px $space-3;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: hsl(var(--card));
   cursor: pointer;
@@ -597,7 +597,7 @@ watch(
 }
 
 .customer-transfer-dialog__impact-warning {
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .customer-transfer-dialog__impact p {

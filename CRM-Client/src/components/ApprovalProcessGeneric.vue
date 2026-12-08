@@ -540,7 +540,7 @@ watch(
             <p
               v-if="rejectReasonError"
               id="reject-reason-error"
-              class="text-sm text-destructive"
+              class="text-sm text-tone-danger"
               role="alert"
             >
               {{ rejectReasonError }}
@@ -608,7 +608,7 @@ watch(
   gap: $space-2;
   padding: $space-2 $space-3;
   background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   border-radius: var(--radius-sm);
   font-size: var(--font-size-body);
 }

@@ -63,7 +63,7 @@ async function focusField(item: FormErrorSummaryItem): Promise<void> {
   border: 1px solid hsl(var(--status-danger) / 0.3);
   border-radius: 0.375rem;
   background: hsl(var(--status-danger) / 0.05);
-  color: hsl(var(--destructive));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-body);
 }
 

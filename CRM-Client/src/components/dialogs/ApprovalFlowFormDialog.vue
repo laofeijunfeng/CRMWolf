@@ -507,7 +507,7 @@ watch(
                       type="button"
                       variant="ghost"
                       size="icon"
-                      class="text-destructive"
+                      class="text-tone-danger"
                       aria-label="删除节点"
                       @click="removeNode(index)"
                     >
@@ -643,7 +643,7 @@ watch(
 
 .required,
 .field-error {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .field-error {
@@ -662,7 +662,7 @@ watch(
 
 .node-item {
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   padding: $space-4;
 }

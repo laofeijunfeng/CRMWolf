@@ -18,7 +18,7 @@ const props = withDefaults(defineProps<Props>(), {
     <div
       v-for="cardIndex in cards"
       :key="cardIndex"
-      class="overflow-hidden rounded-lg border border-border bg-card shadow-1"
+      class="overflow-hidden rounded-lg border border-hairline bg-card shadow-1"
     >
       <div class="border-b border-border px-space-4 py-space-3">
         <Skeleton class="h-4 w-28" />

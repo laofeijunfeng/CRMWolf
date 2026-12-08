@@ -219,7 +219,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   height: auto;
   background: hsl(var(--card));
   border-radius: var(--radius-lg);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
 }
 
 .customer-relations-card__header {

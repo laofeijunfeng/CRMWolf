@@ -2217,7 +2217,7 @@ onBeforeUnmount((): void => {
           @remove="setCompleteReissueFile('red', null)"
           @error="handleCompleteReissueFileError('red', $event)"
         />
-        <p v-if="completeReissueRedFileError" class="text-sm text-destructive" role="alert">
+        <p v-if="completeReissueRedFileError" class="text-sm text-tone-danger" role="alert">
           {{ completeReissueRedFileError }}
         </p>
         <div class="form-field">
@@ -2240,7 +2240,7 @@ onBeforeUnmount((): void => {
           @remove="setCompleteReissueFile('new', null)"
           @error="handleCompleteReissueFileError('new', $event)"
         />
-        <p v-if="completeReissueNewFileError" class="text-sm text-destructive" role="alert">
+        <p v-if="completeReissueNewFileError" class="text-sm text-tone-danger" role="alert">
           {{ completeReissueNewFileError }}
         </p>
       </div>
@@ -2487,7 +2487,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 }
 
 .reissue-number--current {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
   font-weight: 500;
 }
 
@@ -2567,7 +2567,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .form-error {
   margin: 0;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-caption);
   font-weight: 500;
   line-height: 20px;
@@ -2590,7 +2590,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .required-mark {
   margin-left: 2px;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .field-optional {

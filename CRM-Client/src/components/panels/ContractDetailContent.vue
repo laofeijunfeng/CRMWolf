@@ -857,7 +857,7 @@ onBeforeUnmount((): void => {
             <StatusBadge v-if="contractInfo" type="contract" :status="contractInfo.status.toLowerCase()" />
             <span
               v-if="contractInfo && pendingContractRevoke !== null"
-              class="inline-flex items-center rounded-full border border-warning/30 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning"
+              class="inline-flex items-center rounded-full border border-warning/30 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-tone-warning"
               data-testid="contract-revoke-pending-badge"
             >
               撤销审批中
@@ -888,7 +888,7 @@ onBeforeUnmount((): void => {
               :class="{ 'line-through text-muted-foreground': isRevoked }"
             />
           </DetailSheetKpiBox>
-          <div v-if="pendingContractChange !== null" class="max-w-sm rounded-md border border-warning/30 bg-warning/10 px-space-3 py-space-2 text-caption text-warning tabular-nums">
+          <div v-if="pendingContractChange !== null" class="max-w-sm rounded-md border border-warning/30 bg-warning/10 px-space-3 py-space-2 text-caption text-tone-warning tabular-nums">
             合同变更审批中：金额拟改为 {{ formatCurrencyValue(pendingNewAmount) }}
           </div>
         </div>
@@ -964,13 +964,13 @@ onBeforeUnmount((): void => {
                  </span>
                </div>
              </div>
-             <div v-if="pendingContractChange !== null" class="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+             <div v-if="pendingContractChange !== null" class="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-tone-warning">
                合同变更审批中：金额拟改为 {{ formatCurrencyValue(pendingNewAmount) }}
              </div>
            </section>
             <div
               v-if="pendingContractRevoke !== null"
-              class="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning"
+              class="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-tone-warning"
               data-testid="contract-revoke-pending-banner"
             >
               当前合同正在撤销审批中，审批期间不可发起变更、回款、开票或 License 申请；审批通过后合同将变为「已撤销」且未回款计划将自动作废。
@@ -1255,7 +1255,7 @@ onBeforeUnmount((): void => {
                   <Button
                     type="button"
                     variant="outline"
-                    class="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    class="border-destructive/50 text-tone-danger hover:bg-destructive/10 hover:text-tone-danger"
                     data-testid="request-contract-revoke-btn"
                     :disabled="!canRequestContractRevoke"
                     @click="openContractRevokeDialog"
@@ -1333,7 +1333,7 @@ onBeforeUnmount((): void => {
           @remove="changeFile = undefined"
           @error="changeFormError = $event"
         />
-        <p v-if="changeFormError" class="text-sm text-destructive" role="alert">{{ changeFormError }}</p>
+        <p v-if="changeFormError" class="text-sm text-tone-danger" role="alert">{{ changeFormError }}</p>
       </form>
       <DialogFooter>
         <Button type="button" variant="outline" :disabled="changeSubmitting" @click="changeDialogOpen = false">取消</Button>
@@ -1382,7 +1382,7 @@ onBeforeUnmount((): void => {
           @remove="revokeFile = undefined"
           @error="revokeFormError = $event"
         />
-        <p v-if="revokeFormError" class="text-sm text-destructive" role="alert">{{ revokeFormError }}</p>
+        <p v-if="revokeFormError" class="text-sm text-tone-danger" role="alert">{{ revokeFormError }}</p>
       </form>
       <DialogFooter>
         <Button type="button" variant="outline" :disabled="revokeSubmitting" @click="revokeDialogOpen = false">取消</Button>
@@ -1463,7 +1463,7 @@ onBeforeUnmount((): void => {
 .info-card,
 .state-card {
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
 }

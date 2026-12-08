@@ -678,7 +678,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 }
 
 .header-more-item--danger {
-  color: hsl(var(--destructive));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .header-more-icon {

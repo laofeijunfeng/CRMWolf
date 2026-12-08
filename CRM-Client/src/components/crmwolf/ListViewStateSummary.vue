@@ -169,7 +169,7 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
   flex-wrap: wrap;
   gap: 8px 12px;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: 10px;
   box-shadow: var(--shadow-1);
 }
@@ -333,7 +333,7 @@ function getFilterSummaryTitle(filter: FilterSummaryItem): string {
   width: 100%;
   justify-content: space-between;
   gap: $space-2;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 @keyframes list-view-state-summary-spin {

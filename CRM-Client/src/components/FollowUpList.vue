@@ -813,7 +813,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
 
 
 .processing-error {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-caption);
   line-height: 18px;
 }
@@ -851,11 +851,11 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
 }
 
 .effectiveness-indicator-visual.is-valid {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .effectiveness-indicator-visual.is-invalid {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
 }
 
@@ -956,7 +956,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
 .delete-icon {
   width: 14px;
   height: 14px;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .process-icon {

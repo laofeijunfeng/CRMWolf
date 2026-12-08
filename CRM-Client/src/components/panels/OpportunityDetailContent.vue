@@ -662,7 +662,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
           <div
             v-if="opportunity.status === 1 && !lossUnavailableReason && opportunity.revoked_contract_number"
-            class="rounded-lg border border-success/40 bg-success/10 px-4 py-3 text-sm text-success"
+            class="rounded-lg border border-success/40 bg-success/10 px-4 py-3 text-sm text-tone-success"
             data-testid="opportunity-revoked-contract-banner"
           >
             原合同（{{ opportunity.revoked_contract_number }}）已撤销，现可标记输单或重签合同。
@@ -913,7 +913,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       <Button
         v-else-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved"
         variant="outline"
-        class="md:mr-auto max-sm:border-destructive/50 max-sm:text-destructive"
+        class="md:mr-auto max-sm:border-destructive/50 max-sm:text-tone-danger"
         aria-label="输单"
         @click="loseDialogOpen = true"
       >
@@ -1023,7 +1023,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
 .approval-accordion,
 .stage-accordion,
 .state-card {
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   background: hsl(var(--card));
   box-shadow: var(--shadow-1);

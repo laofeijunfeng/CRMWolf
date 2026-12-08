@@ -260,7 +260,7 @@ const formatDate = (dateStr: string | null): string => {
 
 .contract-action-button--danger {
   &:hover {
-    color: hsl(var(--status-danger));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 }
 </style>

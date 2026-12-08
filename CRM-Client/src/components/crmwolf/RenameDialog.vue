@@ -103,6 +103,6 @@ watch(
 .rename-dialog__error {
   font-size: var(--font-size-caption);
   line-height: 18px;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 </style>

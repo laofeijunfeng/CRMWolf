@@ -266,7 +266,7 @@ watch(hasAccess, (ok) => {
                       <TooltipContent>复制重定向 URL</TooltipContent>
                     </Tooltip>
                   </div>
-                  <p v-if="errorMessage" id="feishu-redirect-uri-error" class="text-caption text-destructive" role="alert">
+                  <p v-if="errorMessage" id="feishu-redirect-uri-error" class="text-caption text-tone-danger" role="alert">
                     {{ errorMessage }}
                   </p>
                 </div>

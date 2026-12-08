@@ -94,8 +94,8 @@ onMounted(() => {
     <Card class="w-full max-w-[420px] overflow-hidden">
       <CardContent class="feishu-callback__content">
         <Loader2 v-if="loading" class="h-8 w-8 animate-spin text-brand" />
-        <XCircle v-else-if="failed" class="h-8 w-8 text-destructive" />
-        <CheckCircle2 v-else class="h-8 w-8 text-success" />
+        <XCircle v-else-if="failed" class="h-8 w-8 text-tone-danger" />
+        <CheckCircle2 v-else class="h-8 w-8 text-tone-success" />
         <h1>{{ message }}</h1>
         <Button v-if="failed" variant="outline" class="w-full" @click="router.replace('/login')">返回登录</Button>
       </CardContent>

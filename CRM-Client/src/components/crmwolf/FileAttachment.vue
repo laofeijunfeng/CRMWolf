@@ -359,7 +359,7 @@ const previewAllowsDownload = computed(() =>
 }
 
 .file-attachment__required {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .file-attachment__description {
@@ -386,7 +386,7 @@ const previewAllowsDownload = computed(() =>
 .file-attachment__list {
   display: flex;
   flex-direction: column;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: hsl(var(--card));
   overflow: hidden;
@@ -475,7 +475,7 @@ const previewAllowsDownload = computed(() =>
   align-items: center;
   gap: $space-1;
   margin: 0;
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-caption);
   line-height: 20px;
 }
@@ -487,7 +487,7 @@ const previewAllowsDownload = computed(() =>
 }
 
 .file-attachment__description--success {
-  color: hsl(var(--status-success));
+  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .file-attachment__download-disabled,
@@ -511,7 +511,7 @@ const previewAllowsDownload = computed(() =>
 }
 
 .file-attachment__action--danger {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .file-attachment__empty {
@@ -555,7 +555,7 @@ const previewAllowsDownload = computed(() =>
   }
 
   .file-attachment__name {
-    color: hsl(var(--status-success));
+    color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
     font-size: var(--font-size-caption);
     font-weight: 500;
   }
@@ -563,7 +563,7 @@ const previewAllowsDownload = computed(() =>
   .file-attachment__action {
     width: var(--touch-target);
     height: var(--touch-target);
-    color: hsl(var(--status-success));
+    color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
     background: color-mix(in srgb, hsl(var(--status-success)) var(--status-bg-mix), transparent);
 
     &:hover {

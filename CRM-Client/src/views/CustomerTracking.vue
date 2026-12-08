@@ -1213,7 +1213,7 @@ watchEffect(() => {
             class="flex min-w-0 items-start gap-space-1 text-caption leading-normal text-muted-foreground"
             role="status"
           >
-            <span class="shrink-0 font-semibold text-warning">需确认</span>
+            <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
             <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
               {{ firstPendingConfirmation(row)?.question_text }}
             </span>
@@ -1361,7 +1361,7 @@ watchEffect(() => {
         <ScrollArea class="min-w-0 flex-1 [&_[data-reka-scroll-area-viewport]>div]:!block">
           <div class="mobile-detail-sheet-body min-w-0 p-space-6">
             <DetailSheetSkeleton v-if="detailLoading" :cards="2" />
-            <Card v-else-if="detailError && !selectedTask" class="rounded-lg border border-border bg-card shadow-1">
+            <Card v-else-if="detailError && !selectedTask" class="rounded-lg border border-hairline bg-card shadow-1">
               <CardContent class="flex items-center justify-center py-space-8">
                 <ErrorState
                   :variant="detailError.variant ?? 'error'"
@@ -1602,13 +1602,13 @@ watchEffect(() => {
 .tracking-time-badge--overdue {
   border-color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
   background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .tracking-time-badge--today {
   border-color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
   background: color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
 .tracking-time-badge--soon {

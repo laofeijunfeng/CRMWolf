@@ -238,7 +238,7 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
 
 // 危险操作（红色）
 .action-destructive {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 
   &:hover:not(:disabled) {
     background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
@@ -261,7 +261,7 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
 
 // DropdownMenu 危险操作项
 .dropdown-item-destructive {
-  color: hsl(var(--status-danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 
   &:hover:not([data-disabled]) {
     background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);

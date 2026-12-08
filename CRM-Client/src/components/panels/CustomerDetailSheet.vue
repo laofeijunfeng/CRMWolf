@@ -1456,7 +1456,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             <DetailSheetSkeleton :cards="2" />
           </div>
           <div v-else-if="detailError" class="p-space-6">
-            <div class="flex min-h-[320px] items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1">
+            <div class="flex min-h-[320px] items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1">
               <ErrorState
                 :variant="detailError.variant ?? 'error'"
                 :title="detailError.title"
@@ -1722,7 +1722,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
 
               <div
                 v-if="panelErrors.customerRelations"
-                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+                class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
               >
                 <ErrorState
                   :variant="panelErrors.customerRelations.variant ?? 'error'"
@@ -1778,7 +1778,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 </div>
                 <div
                   v-else-if="panelErrors.invoiceTitles"
-                  class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+                  class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
                 >
                   <ErrorState
                     :variant="panelErrors.invoiceTitles.variant ?? 'error'"
@@ -1823,7 +1823,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               </div>
               <div
                 v-else-if="panelErrors.deployments"
-                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+                class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
               >
                 <ErrorState
                   :variant="panelErrors.deployments.variant ?? 'error'"
@@ -1863,7 +1863,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               </div>
               <div
                 v-else-if="panelErrors.customerMembers"
-                class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+                class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
               >
                 <ErrorState
                   :variant="panelErrors.customerMembers.variant ?? 'error'"
@@ -1930,7 +1930,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             </div>
             <div
               v-else-if="activePanel === 'followup' && panelErrors.followUps"
-              class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+              class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
             >
               <ErrorState
                 :variant="panelErrors.followUps.variant ?? 'error'"
@@ -1968,7 +1968,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             </div>
             <div
               v-else-if="activePanel === 'journeys' && panelErrors.journeys"
-              class="flex items-center justify-center rounded-lg border border-border bg-card p-space-6 shadow-1"
+              class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
             >
               <ErrorState
                 :variant="panelErrors.journeys.variant ?? 'error'"
@@ -2214,7 +2214,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   gap: $space-2;
   padding: $space-4;
   border-radius: var(--radius-lg);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   background: hsl(var(--card));
   box-shadow: var(--shadow-1);
   color: hsl(var(--foreground));
@@ -2324,7 +2324,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   min-width: 0;
   padding: $space-3;
   border-radius: var(--radius-md);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   background: hsl(var(--card));
 }
 

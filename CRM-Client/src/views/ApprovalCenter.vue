@@ -294,7 +294,7 @@
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
           <div class="mobile-detail-sheet-body flex min-h-[400px] flex-col gap-space-6 p-space-6">
-            <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-border bg-card p-space-4 shadow-1">
+            <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
               <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
                 <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
               </Alert>
@@ -376,7 +376,7 @@
                           <Badge
                             v-if="field.changed"
                             variant="outline"
-                            class="border-warning/30 bg-warning/10 text-warning"
+                            class="border-warning/30 bg-warning/10 text-tone-warning"
                           >
                             已改
                           </Badge>
@@ -484,7 +484,7 @@
                             <component :is="invoiceBillingIconMap[field.key] ?? Receipt" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                             <span>{{ field.label }}</span>
                           </span>
-                          <Badge variant="outline" class="border-warning/30 bg-warning/10 text-warning">已改</Badge>
+                          <Badge variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
                         </div>
                         <button
                           type="button"
@@ -2374,7 +2374,7 @@ watch(rows, async () => {
   border-radius: var(--radius-sm);
   font-size: var(--font-size-caption);
   font-weight: 500;
-  color: hsl(var(--status-warning));
+  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
   background: color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
   border: none;
 }

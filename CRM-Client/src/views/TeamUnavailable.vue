@@ -9,7 +9,7 @@
       </CardHeader>
       <CardContent class="team-unavailable__content">
         <p v-if="retrying" class="text-sm text-muted-foreground">正在重新获取团队信息…</p>
-        <p v-else-if="teamStore.loadState === 'error'" class="text-sm text-destructive" role="alert">仍然无法获取团队信息，请稍后重试。</p>
+        <p v-else-if="teamStore.loadState === 'error'" class="text-sm text-tone-danger" role="alert">仍然无法获取团队信息，请稍后重试。</p>
         <p v-else-if="teamStore.loadState === 'ready' && !teamStore.hasTeam()" class="text-sm text-muted-foreground">
           当前账号还没有加入团队，请创建或加入一个团队。
         </p>

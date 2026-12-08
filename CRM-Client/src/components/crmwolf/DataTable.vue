@@ -1682,7 +1682,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 .data-table-card {
   --data-table-actions-width: 0px;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
   box-shadow: none;
   display: flex;

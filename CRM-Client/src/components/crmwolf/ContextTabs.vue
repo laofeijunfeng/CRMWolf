@@ -76,7 +76,7 @@ function handleTabChange(value: string): void {
           'whitespace-nowrap rounded-md',
           'px-4 py-2',
           'text-body font-medium',
-          'transition-all duration',
+          'transition-[color,background-color,box-shadow]',
           // Focus ring（MASTER.md §8.2）
           'focus-visible:outline-none',
           'focus-visible:ring-2',
