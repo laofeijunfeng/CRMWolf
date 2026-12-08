@@ -156,7 +156,7 @@ describe('SalesAssistantChat mobile two-state composer', () => {
   })
 
   it('auto-collapses to processing pill and restores bottom nav when sending', async () => {
-    conversationText.mockImplementation(() => new Promise<never>(() => {}))
+    conversationText.mockImplementation(() => new Promise<never>(() => undefined))
     const mounted = await mountChat()
     const headerStore = useHeaderStore()
 

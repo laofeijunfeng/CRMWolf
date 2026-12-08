@@ -131,7 +131,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
   <Collapsible
     :open="isOpen"
     :unmount-on-hide="false"
-    class="min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
+    class="min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
     @update:open="onOpenChange"
   >
     <CollapsibleTrigger as-child>
@@ -165,7 +165,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
     </CollapsibleTrigger>
 
     <CollapsibleContent>
-      <ol class="m-0 grid list-none gap-0 border-t border-border px-space-3 py-space-1">
+      <ol class="m-0 grid list-none gap-0 border-t border-hairline px-space-3 py-space-1">
         <li
           v-for="item in block.items"
           :key="item.key"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DetailSheetContent, DetailSheet } from '@/components/ui/detail-sheet'
+import { DetailSheetContent, DetailSheet, DetailSheetTitle } from '@/components/ui/detail-sheet'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 
 interface Props {
@@ -35,6 +35,7 @@ function closeSheet(): void {
 <template>
   <DetailSheet v-if="visible" v-model:open="visibleModel">
     <DetailSheetContent v-bind="elevated ? { elevated: true } : {}">
+      <DetailSheetTitle class="sr-only">{{ journeyName || '业务旅程详情' }}</DetailSheetTitle>
       <DealJourneyDetailHost v-bind="elevated ? { elevated: true } : {}"
         v-if="customerId !== null && journeyId !== null"
         :customer-id="customerId"

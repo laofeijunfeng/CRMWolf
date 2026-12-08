@@ -821,7 +821,7 @@ onBeforeUnmount((): void => {
       </template>
     </MobileDetailBar>
     <!-- Header -->
-    <DetailSheetHeader class="p-space-6 pb-space-4 border-b border-border contract-sheet-header">
+    <DetailSheetHeader class="p-space-6 pb-space-4 border-b border-hairline contract-sheet-header">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -1229,7 +1229,7 @@ onBeforeUnmount((): void => {
       <!-- Footer -->
       <DetailSheetFooter
         v-if="!readonly && hasContractFooterActions"
-        class="p-space-4 border-t border-border footer-actions mobile-detail-sheet-footer"
+        class="p-space-4 border-t border-hairline footer-actions mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !showContractChangeEntry && !canEditContract }"
       >
         <div v-if="showContractChangeEntry || showContractRevokeEntry" class="mr-auto flex flex-col items-start gap-1.5">

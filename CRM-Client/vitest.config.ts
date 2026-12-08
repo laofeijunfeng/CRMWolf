@@ -15,11 +15,6 @@ export default defineConfig({
     unstubGlobals: true,
     exclude: [...configDefaults.exclude, 'tests/e2e/**', 'scripts/tests/**'],
     pool: 'threads',
-    poolOptions: {
-      threads: {
-        singleThread: true
-      }
-    },
     coverage: {
       provider: 'istanbul',
       reporter: ['text', 'html', 'lcov'],

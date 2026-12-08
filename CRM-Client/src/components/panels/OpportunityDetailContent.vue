@@ -519,7 +519,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @back="embedded ? emit('back') : emit('close')"
     />
 
-    <div class="opportunity-detail-header p-space-6 pb-space-4 border-b border-border">
+    <div class="opportunity-detail-header p-space-6 pb-space-4 border-b border-hairline">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -888,7 +888,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
     <div
       v-if="!readonly && hasOpportunityFooterActions"
-      class="opportunity-detail-footer p-space-4 border-t border-border flex flex-row items-center justify-end gap-space-2 mobile-detail-sheet-footer"
+      class="opportunity-detail-footer p-space-4 border-t border-hairline flex flex-row items-center justify-end gap-space-2 mobile-detail-sheet-footer"
     >
       <Tooltip v-if="(opportunity?.status === 0 || opportunity?.status === 1) && canLose && isApprovalApproved && lossUnavailableReason">
         <TooltipTrigger as-child>

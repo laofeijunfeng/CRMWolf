@@ -81,42 +81,26 @@ withDefaults(defineProps<Props>(), {
   position: relative;
   min-width: 0;
   overflow: hidden;
-  border-color: var(--hairline);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  background:
-    linear-gradient(0deg, hsl(var(--brand) / 0.045) 0%, hsl(var(--brand) / 0.015) 36%, hsl(var(--background) / 0) 70%),
-    hsl(var(--card));
+  background: hsl(var(--card));
   box-shadow: var(--shadow-1);
-  transition: box-shadow var(--duration-base) var(--ease-standard);
+  transition:
+    box-shadow var(--duration-base) var(--ease-standard),
+    transform var(--duration-base) var(--ease-standard);
 }
 
 .metric-card:hover {
+  transform: translateY(-1px);
   box-shadow: var(--shadow-2);
-}
-
-.metric-card::before {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  content: '';
-  border-radius: inherit;
-  box-shadow: inset 0 1px 0 hsl(var(--background) / 0.85);
 }
 
 .metric-card[data-trend='positive'] {
   --metric-tone: var(--status-success);
-
-  background:
-    linear-gradient(0deg, hsl(var(--brand) / 0.06) 0%, hsl(var(--brand) / 0.025) 34%, hsl(var(--background) / 0) 70%),
-    linear-gradient(135deg, hsl(var(--muted) / 0.92) 0%, hsl(var(--card)) 46%, hsl(var(--card)) 100%);
 }
 
 .metric-card[data-trend='negative'] {
   --metric-tone: var(--status-danger);
-
-  background:
-    linear-gradient(0deg, hsl(var(--brand) / 0.055) 0%, hsl(var(--brand) / 0.022) 34%, hsl(var(--background) / 0) 70%),
-    linear-gradient(135deg, hsl(var(--muted) / 0.92) 0%, hsl(var(--card)) 46%, hsl(var(--card)) 100%);
 }
 
 .metric-card__header {

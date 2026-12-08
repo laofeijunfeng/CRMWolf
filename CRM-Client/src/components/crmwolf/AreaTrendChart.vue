@@ -1,3 +1,7 @@
+<script lang="ts">
+let areaChartUidCounter = 0
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { CurveType } from '@unovis/ts'
@@ -54,6 +58,15 @@ const props = withDefaults(defineProps<Props>(), {
   xTickFormatter: undefined
 })
 
+const chartUid = `area-trend-${++areaChartUidCounter}`
+const getSeriesGradientId = (key: string): string => `${chartUid}-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+const areaSvgDefs = computed<string>(() => props.series.map((item) => (
+  `<linearGradient id="${getSeriesGradientId(item.key)}" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="${item.color}" stop-opacity="0.22" />
+    <stop offset="100%" stop-color="${item.color}" stop-opacity="0.01" />
+  </linearGradient>`
+)).join(''))
+
 const hasData = computed(() => props.data.length > 0)
 const normalizedSummaries = computed(() => props.summaries ?? [])
 const chartMargin = { top: 12, right: 18, bottom: 28, left: 42 }
@@ -62,7 +75,6 @@ const tooltipVisible = ref(false)
 const tooltipContent = ref('')
 const tooltipStyle = ref<Record<string, string>>({})
 const tooltipGuideStyle = ref<Record<string, string>>({})
-
 const xAccessor = (_datum: AreaTrendDatum, index: number): number => index
 
 const getSeriesValue = (datum: AreaTrendDatum, key: string): number => {
@@ -261,21 +273,22 @@ const handleChartPointerMove = (event: PointerEvent): void => {
           :height="height"
           :margin="chartMargin"
           :auto-margin="false"
+          :svg-defs="areaSvgDefs"
         >
           <VisArea
             v-for="item in series"
             :key="item.key"
             :x="xAccessor"
             :y="makeYAccessor(item.key)"
-            :color="item.fillColor ?? item.color"
+            :color="`url(#${getSeriesGradientId(item.key)})`"
             :line-color="item.color"
             :curve-type="CurveType.MonotoneX"
             :line="true"
             :line-width="2"
             :opacity="1"
           />
-          <VisAxis type="x" :tick-format="formatXAxisTick" :grid-line="false" />
-          <VisAxis type="y" :tick-format="formatYAxisTick" />
+          <VisAxis type="x" :tick-format="formatXAxisTick" :grid-line="false" :tick-line="false" :domain-line="false" />
+          <VisAxis type="y" :tick-format="formatYAxisTick" :tick-line="false" :domain-line="false" />
         </VisXYContainer>
         <div
           v-if="tooltipVisible || selectedSummary !== null"
@@ -319,11 +332,9 @@ const handleChartPointerMove = (event: PointerEvent): void => {
 
 .area-trend-card {
   min-width: 0;
-  border-color: color-mix(in srgb, hsl(var(--border)) 90%, transparent);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  background:
-    linear-gradient(0deg, color-mix(in srgb, hsl(var(--brand)) 4.5%, transparent) 0%, color-mix(in srgb, hsl(var(--brand)) 1.8%, transparent) 36%, transparent 72%),
-    hsl(var(--card));
+  background: hsl(var(--card));
   box-shadow: var(--shadow-1);
 }
 
@@ -478,6 +489,11 @@ const handleChartPointerMove = (event: PointerEvent): void => {
 .area-trend-chart {
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
+
+  :deep([class*='grid-line']) {
+    stroke: var(--hairline);
+    stroke-dasharray: 3 4;
+  }
 }
 
 .area-trend-tooltip-host {
@@ -525,13 +541,13 @@ const handleChartPointerMove = (event: PointerEvent): void => {
   box-sizing: border-box;
   width: 100%;
   min-width: 184px;
-  padding: 10px;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  border: 1px solid var(--surface-glass-border);
+  border-radius: var(--radius-lg);
   color: hsl(var(--muted-foreground));
-  background: hsl(var(--popover) / 0.96);
+  background: var(--surface-glass);
   box-shadow: var(--shadow-2);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--surface-glass-blur));
 }
 
 :global(.area-trend-tooltip__title) {

@@ -1372,6 +1372,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     :open="visible"
     :embedded="embedded"
     :elevated="elevated"
+    :title="customer?.account_name || '客户详情'"
     @update:open="emit('update:visible', $event)"
   >
       <ApprovalSourceHeader
@@ -2007,7 +2008,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
         <!-- Footer -->
         <DetailSheetFooter
           v-if="!isSourceMode && (hasDesktopFooterAction || hasMobileFooterAction)"
-          class="customer-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-border"
+          class="customer-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-hairline"
           :class="{
             'customer-detail-sheet__footer--desktop-empty': !hasDesktopFooterAction,
             'customer-detail-sheet__footer--mobile-empty': !hasMobileFooterAction,
@@ -2257,7 +2258,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   flex-direction: column;
   gap: $space-4;
   padding: $space-6 $space-6 $space-4;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--hairline);
   text-align: left;
 }
 
@@ -2309,6 +2310,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   padding: $space-4;
   border-radius: var(--radius-lg);
   background: hsl(var(--muted));
+  border: 1px solid var(--hairline);
 }
 
 .customer-analysis-summary__grid {
@@ -2326,6 +2328,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   border-radius: var(--radius-md);
   border: 1px solid var(--hairline);
   background: hsl(var(--card));
+  box-shadow: var(--shadow-1);
 }
 
 .customer-analysis-summary__label {

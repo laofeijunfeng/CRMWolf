@@ -20,7 +20,7 @@
     </SidebarHeader>
 
     <SidebarContent>
-      <SidebarGroup>
+      <SidebarGroup class="px-2 py-1">
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>
@@ -28,7 +28,7 @@
                 type="button"
                 :is-active="false"
                 tooltip="返回系统"
-                class="h-10"
+                class="h-8"
                 aria-label="返回系统"
                 @click="returnToSystem"
               >

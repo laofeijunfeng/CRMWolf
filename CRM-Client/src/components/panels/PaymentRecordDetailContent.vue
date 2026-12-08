@@ -960,7 +960,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .record-sheet-header {
   padding: $space-6;
   padding-bottom: $space-4;
-  border-bottom: $record-border-width solid hsl(var(--border));
+  border-bottom: $record-border-width solid var(--hairline);
 }
 
 .record-header-summary {
@@ -1028,14 +1028,14 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .approval-card,
 .state-card {
   background: hsl(var(--card));
-  border: $record-border-width solid hsl(var(--border));
+  border: $record-border-width solid var(--hairline);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
 }
 
 .section-heading {
   padding: $space-3 $space-4;
-  border-bottom: $record-border-width solid hsl(var(--border));
+  border-bottom: $record-border-width solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: $space-1;
@@ -1072,7 +1072,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .voucher-section {
   margin-top: $space-4;
   padding-top: $space-4;
-  border-top: $record-border-width solid hsl(var(--border));
+  border-top: $record-border-width solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: $space-2;
@@ -1104,7 +1104,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   max-width: 100%;
   max-height: 240px;
   border-radius: var(--radius-md);
-  border: $record-border-width solid hsl(var(--border));
+  border: $record-border-width solid var(--hairline);
   transition: transform 0.15s ease;
 
   .voucher-thumb:hover & {
@@ -1176,7 +1176,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .record-sheet-footer {
   padding: $space-4;
-  border-top: $record-border-width solid hsl(var(--border));
+  border-top: $record-border-width solid var(--hairline);
   display: flex;
   flex: 0 0 auto;
   flex-direction: row;

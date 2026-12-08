@@ -2,18 +2,29 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 
-vi.mock('@/components/ui/sheet', () => ({
-  Sheet: defineComponent({
-    name: 'Sheet',
-    props: { open: Boolean },
-    emits: ['update:open'],
-    setup: (_, { slots }) => () => h('section', slots.default?.()),
-  }),
-}))
-vi.mock('@/components/ui/detail-sheet', async () => {
-  const sheet = await import('@/components/ui/sheet')
+vi.mock('@/components/ui/sheet', () => {
+  const passthrough = (name: string) => defineComponent({ name, setup: (_, { slots }) => () => h('div', slots.default?.()) })
   return {
-    ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
+    Sheet: defineComponent({
+      name: 'Sheet',
+      props: { open: Boolean },
+      emits: ['update:open'],
+      setup: (_, { slots }) => () => h('section', slots.default?.()),
+    }),
+    SheetContent: passthrough('SheetContent'),
+    SheetHeader: passthrough('SheetHeader'),
+    SheetTitle: defineComponent({
+      name: 'SheetTitle',
+      setup: (_, { slots }) => () => h('h2', slots.default?.()),
+    }),
+    SheetDescription: passthrough('SheetDescription'),
+    SheetFooter: passthrough('SheetFooter'),
+  }
+})
+vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
     DetailSheetContent: defineComponent({
       name: 'DetailSheetContent',
       setup: (_, { slots }) => () => h('div', slots.default?.()),

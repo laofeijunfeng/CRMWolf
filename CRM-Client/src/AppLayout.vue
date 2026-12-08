@@ -584,7 +584,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: opacity all var(--duration-base) var(--ease-standard);
+  transition: opacity var(--duration-base) var(--ease-standard);
 
   &.title-empty {
     opacity: 0.6;

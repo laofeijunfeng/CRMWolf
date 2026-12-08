@@ -172,22 +172,27 @@ vi.mock('@/components/ui/dialog', () => ({
   DialogHeader: defineComponent({ name: 'DialogHeader', setup: (_, { slots }) => () => h('header', slots.default?.()) }),
   DialogTitle: defineComponent({ name: 'DialogTitle', setup: (_, { slots }) => () => h('h2', slots.default?.()) }),
 }))
-vi.mock('@/components/ui/sheet', () => ({
-  Sheet: defineComponent({
-    name: 'Sheet',
-    props: { open: { type: Boolean, default: false } },
-    setup: (props, { slots }) => () => props.open
-      ? h('aside', { 'data-testid': 'tracking-detail-sheet' }, slots.default?.())
-      : null,
-  }),
-  SheetFooter: defineComponent({ name: 'SheetFooter', setup: (_, { slots }) => () => h('footer', slots.default?.()) }),
-  SheetHeader: defineComponent({ name: 'SheetHeader', setup: (_, { slots }) => () => h('header', slots.default?.()) }),
-  SheetTitle: defineComponent({ name: 'SheetTitle', setup: (_, { slots }) => () => h('h2', slots.default?.()) }),
-}))
-vi.mock('@/components/ui/detail-sheet', async () => {
-  const sheet = await import('@/components/ui/sheet')
+vi.mock('@/components/ui/sheet', () => {
+  const passthrough = (name: string) => defineComponent({ name, setup: (_, { slots }) => () => h('div', slots.default?.()) })
   return {
-    ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
+    Sheet: defineComponent({
+      name: 'Sheet',
+      props: { open: { type: Boolean, default: false } },
+      setup: (props, { slots }) => () => props.open
+        ? h('aside', { 'data-testid': 'tracking-detail-sheet' }, slots.default?.())
+        : null,
+    }),
+    SheetContent: passthrough('SheetContent'),
+    SheetDescription: passthrough('SheetDescription'),
+    SheetFooter: defineComponent({ name: 'SheetFooter', setup: (_, { slots }) => () => h('footer', slots.default?.()) }),
+    SheetHeader: defineComponent({ name: 'SheetHeader', setup: (_, { slots }) => () => h('header', slots.default?.()) }),
+    SheetTitle: defineComponent({ name: 'SheetTitle', setup: (_, { slots }) => () => h('h2', slots.default?.()) }),
+  }
+})
+vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
     DetailSheetContent: defineComponent({ name: 'DetailSheetContent', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
     MobileDetailBar: defineComponent({ name: 'MobileDetailBar', props: { title: String, backLabel: String }, emits: ['back'], setup: (props, { slots }) => () => h('div', { class: 'detail-sheet-mobile-bar' }, [props.title, slots.right?.()]) }),
   }

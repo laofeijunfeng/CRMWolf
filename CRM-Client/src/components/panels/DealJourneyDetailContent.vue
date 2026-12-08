@@ -1182,7 +1182,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </template>
     </MobileDetailBar>
     <div
-      class="deal-journey-detail-header border-b border-border bg-card p-space-6 pb-space-4"
+      class="deal-journey-detail-header border-b border-hairline bg-card p-space-6 pb-space-4"
       data-testid="deal-journey-header"
     >
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
@@ -1713,7 +1713,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
     <footer
       v-if="!embedded && canCopyOpportunity"
-      class="deal-journey-detail-footer flex shrink-0 items-center justify-end gap-space-2 border-t border-border bg-card px-space-6 py-space-4"
+      class="deal-journey-detail-footer flex shrink-0 items-center justify-end gap-space-2 border-t border-hairline bg-card px-space-6 py-space-4"
       data-testid="deal-journey-detail-footer"
     >
       <Button

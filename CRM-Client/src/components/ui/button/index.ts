@@ -8,7 +8,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "rounded-pill bg-primary text-primary-foreground hover:bg-primary/90",
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline:
@@ -27,6 +27,13 @@ export const buttonVariants = cva(
         "icon-lg": "size-control-lg",
       },
     },
+    compoundVariants: [
+      {
+        variant: "default",
+        size: ["icon", "icon-sm", "icon-lg"],
+        class: "rounded-md",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

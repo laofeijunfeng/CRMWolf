@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, reactive, type PropType } from 'vue'
 import SettingsReminderRulesPage from '@/views/settings/SettingsReminderRulesPage.vue'
 import reminderRuleApi from '@/api/reminderRule'
 import { ReminderObjectCatalogSchema, type ReminderObjectCatalog, type ReminderRule } from '@/schemas/reminderRule'
 
+const activeWrappers: VueWrapper[] = []
+afterEach(() => {
+  while (activeWrappers.length > 0) {
+    activeWrappers.pop()?.unmount()
+  }
+})
 vi.mock('@/api/reminderRule', () => ({ default: { list: vi.fn().mockResolvedValue([]), listRuns: vi.fn().mockResolvedValue([]), catalog: vi.fn(), recipients: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}), update: vi.fn(), setEnabled: vi.fn() } }))
 const teamState = reactive({ currentTeam: { id: 1 } })
 vi.mock('@/stores/team', () => ({ useTeamStore: (): typeof teamState => teamState }))
@@ -104,9 +110,10 @@ async function mountEditor(catalogResponse: Promise<ReminderObjectCatalog[]> = P
     Tabs: slot, TabsList: slot, TabsContent: slot, TabsTrigger: slot, Select, SelectItem, SelectField, InputField, MultiSelectField, TextareaField,
     MultiSelect, Input: defineComponent({ props: { modelValue: { type: [String, Number], default: undefined }, value: { type: String, default: undefined }, type: { type: String, default: undefined }, min: { type: String, default: undefined } }, emits: ['update:modelValue'], template: '<input :value="modelValue ?? value" :type="type" :min="min" @input="$emit(\'update:modelValue\', $event.target.value)" />' }),
     Button: defineComponent({ props: { disabled: { type: Boolean, default: false } }, template: '<button :disabled="disabled"><slot /></button>' }),
-    Badge: slot, ErrorState: defineComponent({ props: { title: { type: String, required: true }, description: { type: String, default: '' } }, template: '<div role="alert">{{ title }} {{ description }}</div>' }), Switch,
+    Badge: slot, Tooltip: slot, TooltipTrigger: slot, TooltipContent: true, ErrorState: defineComponent({ props: { title: { type: String, required: true }, description: { type: String, default: '' } }, template: '<div role="alert">{{ title }} {{ description }}</div>' }), Switch,
     DataTable: DataTableStub, TopBarTabs: TopBarTabsStub,
   } } })
+  activeWrappers.push(wrapper)
   await flushPromises()
   if (topBar.visible()) topBar.open()
   await flushPromises()

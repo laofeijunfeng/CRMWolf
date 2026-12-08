@@ -11,7 +11,7 @@
 
 ## 组件
 
-- **DetailSheetSurface：**推荐入口。`open` + `update:open` 受控；`embedded` 为真时不渲染抽屉，直接在当前容器内铺满内容（用于详情页内嵌同一份内容）；`elevated` 用于叠在其他浮层之上。默认插槽承载内容。
+- **DetailSheetSurface：**推荐入口。`open` + `update:open` 受控；`embedded` 为真时不渲染抽屉，直接在当前容器内铺满内容（用于详情页内嵌同一份内容）；`elevated` 用于叠在其他浮层之上；`title` 为抽屉提供无障碍名称（渲染为隐藏的 DetailSheetTitle），内容未自带 DetailSheetTitle 时必须传入——可内嵌的内容不得直接使用 DetailSheetTitle，因其依赖 Dialog 上下文。默认插槽承载内容。
 - **DetailSheetContent：**桌面端右侧悬浮圆角抽屉，使用 `--card` 表面、视口四周留白、`--radius-xl` 圆角、`--border` 描边与 `--shadow-3` 阴影，搭配 `--scrim-sheet` 轻透遮罩；宽度为视口四分之三并设上限。窄视口全屏并使用动态视口高度、避开安全区域；内边距为 0，由内容自行排布。`elevated` 同上。
 - **Header / Title / Description / Footer：**与 Sheet 同构；标题字号见[令牌数值](../foundations/token-values.md#控件与版式)的浮层标题。
 - **DetailSheetKpiBox：**桌面端顶栏右侧指标盒（仅用于合同、商机、业务旅程、回款计划、回款记录、线索等带核心金额/概率指标的抽屉）；内置等宽数字（`tabular-nums`）与语义色档位（`default` / `brand` / `warning` / `success` / `danger`）。

@@ -2277,7 +2277,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .invoice-sheet-header {
   padding: $space-6;
   padding-bottom: $space-4;
-  border-bottom: $invoice-border-width solid hsl(var(--border));
+  border-bottom: $invoice-border-width solid var(--hairline);
 }
 
 .invoice-header-summary {
@@ -2353,14 +2353,14 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .info-card,
 .state-card {
   background: hsl(var(--card));
-  border: $invoice-border-width solid hsl(var(--border));
+  border: $invoice-border-width solid var(--hairline);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
 }
 
 .section-heading {
   padding: $space-3 $space-4;
-  border-bottom: $invoice-border-width solid hsl(var(--border));
+  border-bottom: $invoice-border-width solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: $space-1;
@@ -2436,7 +2436,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-3;
   padding-top: $space-4;
-  border-top: $invoice-border-width solid hsl(var(--border));
+  border-top: $invoice-border-width solid var(--hairline);
 
   &:first-child {
     padding-top: 0;
@@ -2493,7 +2493,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .invoice-sheet-footer {
   padding: $space-4;
-  border-top: $invoice-border-width solid hsl(var(--border));
+  border-top: $invoice-border-width solid var(--hairline);
   display: flex;
   flex-direction: row;
   justify-content: flex-end;
@@ -2520,7 +2520,7 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-2;
   padding: $space-3;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: hsl(var(--muted));
 }

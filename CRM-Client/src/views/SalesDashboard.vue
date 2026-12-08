@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
-import { AmountText, AreaTrendChart, DataViewStatePanel, ListFilterPopover, MetricCard, SelectField, TableToolbarButton } from '@/components/crmwolf'
+import { AmountText, AreaTrendChart, DataViewStatePanel, ListFilterPopover, MetricCard, TableToolbarButton } from '@/components/crmwolf'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import type { ListFilterCondition, ListFilterField } from '@/components/crmwolf/listFilterTypes'
 import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import salesDashboardApi, {
   type SalesDashboardFollowUpTrendPoint,
@@ -55,19 +56,19 @@ const filterFields = computed<ListFilterField[]>(() => [
 ])
 
 const metrics = computed<SalesDashboardMetric[]>(() => dashboard.value?.metrics ?? [])
+const periodSubtitle = computed<string>(() => {
+  if (dashboard.value === null) return '销售漏斗与客户活动实时概览'
+  const { period_label, period_start, period_end } = dashboard.value
+  const range = period_start && period_end ? `${period_start} 至 ${period_end}` : ''
+  return [period_label, range].filter(Boolean).join(' · ')
+})
 const KPI_SKELETON_COUNT = 6
-// Bento 指标网格：卡数由权限决定（4–6）。宽屏 4 张一行、6 张两行；5 张时前两张占半行，双列布局首卡独占一行避免末行单卡
+// Bento 指标网格：卡数由权限决定（4–6）。宽屏 4 张一行，5–6 张统一三列等宽 Bento
 const kpiCount = computed(() => metrics.value.length > 0 ? metrics.value.length : KPI_SKELETON_COUNT)
 const kpiGridColumnsClass = computed(() => {
   if (kpiCount.value === 4) return 'md:grid-cols-4'
-  if (kpiCount.value === 5) return 'md:grid-cols-6'
   return 'md:grid-cols-3'
 })
-const getKpiSpanClass = (index: number): string => {
-  if (kpiCount.value !== 5) return ''
-  if (index === 0) return 'col-span-2 md:col-span-3'
-  return index === 1 ? 'md:col-span-3' : 'md:col-span-2'
-}
 const followUpTrendSeries = [
   {
     key: 'total',
@@ -292,7 +293,9 @@ const handleFilterApply = (filters: ListFilterCondition[]): void => {
   void loadDashboard()
 }
 
-const handleTrendRangeChange = (): void => {
+const handleTrendRangeChange = (value: string): void => {
+  if (value === trendRange.value) return
+  trendRange.value = value
   void loadDashboard()
 }
 
@@ -305,28 +308,32 @@ onMounted(() => {
 
 <template>
   <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden p-[var(--page-padding)] max-sm:h-auto max-sm:overflow-visible max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
-    <div class="mb-space-3 flex min-h-8 items-center justify-start gap-1.5 max-md:min-h-control md:justify-end" aria-label="销售漏斗工具栏">
-      <ListFilterPopover
-        :model-value="activeFilters"
-        :fields="filterFields"
-        @update:model-value="activeFilters = $event"
-        @apply="handleFilterApply"
-      />
-      <span class="h-4 w-px mx-1 bg-border shrink-0" aria-hidden="true" />
-      <TableToolbarButton
-        icon-only
-        tooltip="刷新"
-        aria-label="刷新"
-        :disabled="loading"
-        @click="loadDashboard"
-      >
-        <RefreshCw
-          class="size-4"
-          :class="{ 'animate-spin motion-reduce:animate-none': loading }"
-          aria-hidden="true"
+    <header class="mb-space-4 flex flex-wrap items-center justify-between gap-space-3" aria-label="销售看板头部">
+      <div class="hidden min-w-0 flex-col gap-0.5 md:flex">
+        <h1 class="m-0 text-display font-semibold tracking-tight text-foreground">销售看板</h1>
+        <p class="m-0 text-caption tabular-nums text-muted-foreground">{{ periodSubtitle }}</p>
+      </div>
+      <div class="flex min-h-8 items-center justify-start gap-1.5 max-md:min-h-control max-md:w-full max-md:justify-between md:justify-end" aria-label="销售漏斗工具栏">
+        <ListFilterPopover
+          :model-value="activeFilters"
+          :fields="filterFields"
+          @update:model-value="activeFilters = $event"
+          @apply="handleFilterApply"
         />
-      </TableToolbarButton>
-    </div>
+        <TableToolbarButton
+          aria-label="刷新数据"
+          :disabled="loading"
+          @click="loadDashboard"
+        >
+          <RefreshCw
+            class="size-3.5"
+            :class="{ 'animate-spin motion-reduce:animate-none': loading }"
+            aria-hidden="true"
+          />
+          <span>刷新数据</span>
+        </TableToolbarButton>
+      </div>
+    </header>
 
     <FeedbackAlert
       :error="ownerFilterError"
@@ -352,9 +359,8 @@ onMounted(() => {
         <div class="grid grid-cols-2 gap-space-3 md:gap-space-4" :class="kpiGridColumnsClass">
           <template v-if="metrics.length > 0">
             <MetricCard
-              v-for="(metric, index) in metrics"
+              v-for="metric in metrics"
               :key="metric.key"
-              :class="getKpiSpanClass(index)"
               :title="metric.label"
               :value="formatCount(metric.count)"
               tone="positive"
@@ -425,14 +431,25 @@ onMounted(() => {
           :tooltip-formatter="formatFollowUpTooltip"
         >
           <template #actions>
-            <SelectField
-              v-model="trendRange"
-              :options="trendRangeOptions"
-              placeholder="选择范围"
-              aria-label="选择跟进趋势范围"
-              trigger-class="trend-range-select border-border/95 text-caption leading-[var(--line-height-body)] text-muted-foreground"
-              @update:model-value="handleTrendRangeChange"
-            />
+            <Tabs
+              :model-value="trendRange"
+              class="w-auto shrink-0"
+              @update:model-value="handleTrendRangeChange(String($event))"
+            >
+              <TabsList
+                aria-label="选择跟进趋势范围"
+                class="h-8 gap-0.5 rounded-pill bg-[var(--surface-segmented)] p-0.5"
+              >
+                <TabsTrigger
+                  v-for="option in trendRangeOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  class="h-7 rounded-pill border border-transparent bg-transparent px-3 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
+                >
+                  {{ option.label }}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </template>
         </AreaTrendChart>
       </section>
@@ -443,20 +460,10 @@ onMounted(() => {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-// 覆盖 SelectTrigger 移动端 touch-target 高度，保持 32px
-.trend-range-select {
-  width: 104px;
-  height: var(--control-h-md);
-}
-
 @media (max-width: $bp-sm - 1) {
   .sales-dashboard-page {
     padding: $space-3;
     padding-bottom: $space-2;
-  }
-
-  .trend-range-select {
-    width: 100%;
   }
 }
 </style>

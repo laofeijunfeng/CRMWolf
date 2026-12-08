@@ -55,6 +55,7 @@ vi.mock('@/components/ui/sheet', () => {
       emits: ['update:open'],
       setup: (props, { slots }) => () => props.open ? h('section', { 'data-testid': 'sheet-root' }, slots.default?.()) : null,
     }),
+    SheetContent: passthrough('SheetContent'),
     SheetHeader: passthrough('SheetHeader'),
     SheetTitle: passthrough('SheetTitle'),
     SheetDescription: passthrough('SheetDescription'),
@@ -62,10 +63,10 @@ vi.mock('@/components/ui/sheet', () => {
   }
 })
 
-vi.mock('@/components/ui/detail-sheet', async () => {
-  const sheet = await import('@/components/ui/sheet')
+vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
-    ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
+    ...actual,
     DetailSheetContent: defineComponent({
       name: 'DetailSheetContent',
       setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
@@ -421,7 +422,7 @@ describe('PaymentPlanDetailSheet', () => {
       expect(['0', '0px']).toContain(style.minWidth)
       expect(style.maxWidth).toBe('100%')
       expect(style.height).toBe('auto')
-      expect(style.minHeight).toBe('var(--touch-target)')
+      expect(style.minHeight).toBe('20px')
       expect(style.whiteSpace).toBe('normal')
       expect(style.overflowWrap).toBe('anywhere')
       expect(style.justifyContent).toBe('flex-start')

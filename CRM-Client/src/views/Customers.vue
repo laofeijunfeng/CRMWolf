@@ -22,7 +22,7 @@ import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
@@ -1956,7 +1956,7 @@ defineExpose({
 
 <template>
   <div
-    class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2"
+    class="flex min-h-0 flex-1 flex-col gap-space-6 p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2"
   >
     <!-- DataTable -->
     <DataTable
@@ -2030,15 +2030,16 @@ defineExpose({
         />
       </template>
       <template v-if="!isMobile && (canCreateCustomer || activeTab !== 'public')" #tableTools>
-        <TableToolbarButton
+        <Button
           v-if="canCreateCustomer"
-          icon-only
-          tooltip="新增客户"
-          aria-label="新增客户"
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleOpenCreateCustomer"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新增客户
+        </Button>
         <span
           v-if="canCreateCustomer && activeTab !== 'public'"
           class="h-4 w-px mx-1 bg-border shrink-0"

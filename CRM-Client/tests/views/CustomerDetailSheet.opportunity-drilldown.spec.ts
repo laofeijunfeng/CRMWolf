@@ -129,15 +129,18 @@ vi.mock('@/components/ui/sheet', () => {
       emits: ['update:open'],
       setup: (props, { slots }) => () => props.open ? h('section', { 'data-testid': 'sheet-root' }, slots.default?.()) : null,
     }),
+    SheetContent: passthrough('SheetContent'),
     SheetHeader: passthrough('SheetHeader'),
+    SheetTitle: passthrough('SheetTitle'),
+    SheetDescription: passthrough('SheetDescription'),
     SheetFooter: passthrough('SheetFooter'),
   }
 })
 
-vi.mock('@/components/ui/detail-sheet', async () => {
-  const sheet = await import('@/components/ui/sheet')
+vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
-    ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
+    ...actual,
     DetailSheetContent: defineComponent({ name: 'DetailSheetContent', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
     MobileDetailBar: defineComponent({ name: 'MobileDetailBar', props: { title: String, backLabel: String }, emits: ['back'], setup: (props, { slots }) => () => h('div', { class: 'detail-sheet-mobile-bar' }, [props.title, slots.right?.()]) }),
   }
@@ -186,7 +189,17 @@ vi.mock('@/components/panels/DealJourneysPanel.vue', () => ({
   }),
 }))
 vi.mock('@/components/panels/InvoicesPanel.vue', () => ({ default: defineComponent({ name: 'InvoicesPanel', setup: () => () => h('div', 'invoices') }) }))
-vi.mock('@/components/panels/LicensePanel.vue', () => ({ default: defineComponent({ name: 'LicensePanel', setup: () => () => h('div', 'license') }) }))
+vi.mock('@/components/panels/LicensePanel.vue', () => ({
+  default: defineComponent({
+    name: 'LicensePanel',
+    props: { showAddDeployment: Boolean },
+    emits: ['add-deployment', 'delete-deployment'],
+    setup: (props, { emit }) => () => h('div', [
+      'license',
+      props.showAddDeployment ? h('button', { type: 'button', onClick: () => emit('add-deployment') }, '新建部署') : null,
+    ]),
+  }),
+}))
 
 vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
   default: defineComponent({

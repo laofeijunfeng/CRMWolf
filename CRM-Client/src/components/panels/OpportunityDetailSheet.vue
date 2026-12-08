@@ -78,7 +78,7 @@ defineExpose({ refresh })
 </script>
 
 <template>
-  <DetailSheetSurface v-model:open="visibleModel" :embedded="embedded" v-bind="elevated ? { elevated: true } : {}">
+  <DetailSheetSurface v-model:open="visibleModel" :embedded="embedded" title="商机详情" v-bind="elevated ? { elevated: true } : {}">
       <ApprovalSourceHeader
         v-if="sourceApproval"
         :source="sourceApproval"

@@ -18,7 +18,7 @@ defineProps<Props>()
 .settings-content {
   min-height: 100%;
   padding: var(--page-padding);
-  background: hsl(var(--background));
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: $space-4;
@@ -39,6 +39,7 @@ defineProps<Props>()
   justify-content: flex-end;
   gap: $space-2;
   background: hsl(var(--card));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   padding: $space-4;
   box-shadow: var(--shadow-1);
@@ -69,7 +70,7 @@ defineProps<Props>()
   align-items: flex-start;
   gap: $space-4;
   padding: $space-3 0;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--hairline);
 }
 
 :deep(.settings-setting-row:first-child) {

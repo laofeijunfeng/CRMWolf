@@ -31,7 +31,8 @@ describe('DataTable feedback states', () => {
     })
 
     expect(wrapper.findComponent({ name: 'LoadingSkeleton' }).exists()).toBe(true)
-    expect(wrapper.find('.data-table-card').exists()).toBe(false)
+    expect(wrapper.find('.data-table-content').exists()).toBe(false)
+    expect(wrapper.find('table').exists()).toBe(false)
   })
 
   it('shows a blocking error and emits retry when no previous data exists', async () => {

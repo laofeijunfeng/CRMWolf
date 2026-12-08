@@ -1043,7 +1043,7 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .payment-sheet-header {
   padding: $space-6;
   padding-bottom: $space-4;
-  border-bottom: $payment-border-width solid hsl(var(--border));
+  border-bottom: $payment-border-width solid var(--hairline);
 }
 
 .payment-header-summary {
@@ -1111,14 +1111,14 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .approval-card,
 .state-card {
   background: hsl(var(--card));
-  border: $payment-border-width solid hsl(var(--border));
+  border: $payment-border-width solid var(--hairline);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
 }
 
 .section-heading {
   padding: $space-3 $space-4;
-  border-bottom: $payment-border-width solid hsl(var(--border));
+  border-bottom: $payment-border-width solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: $space-1;
@@ -1183,7 +1183,7 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 .payment-sheet-footer {
   padding: $space-4;
-  border-top: $payment-border-width solid hsl(var(--border));
+  border-top: $payment-border-width solid var(--hairline);
   display: flex;
   flex: 0 0 auto;
   flex-direction: row;

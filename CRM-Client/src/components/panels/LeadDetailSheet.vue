@@ -336,7 +336,7 @@ watch(
       </MobileDetailBar>
 
       <!-- Header -->
-      <DetailSheetHeader class="lead-detail-sheet__header p-space-6 pb-space-4 border-b border-border">
+      <DetailSheetHeader class="lead-detail-sheet__header p-space-6 pb-space-4 border-b border-hairline">
         <div class="flex items-center gap-space-4">
           <Avatar v-if="leadData" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
             <AvatarFallback>{{ leadData.lead_name?.charAt(0) || '线' }}</AvatarFallback>
@@ -497,7 +497,7 @@ watch(
       </ScrollArea>
 
       <!-- Footer -->
-      <DetailSheetFooter class="lead-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-border flex flex-row justify-end gap-space-2">
+      <DetailSheetFooter class="lead-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-hairline flex flex-row justify-end gap-space-2">
         <Button
           v-if="leadData?.status === 0 || leadData?.status === 1"
           variant="default"

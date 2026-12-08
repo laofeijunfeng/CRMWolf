@@ -60,12 +60,12 @@ const handleClick = (event: MouseEvent): void => {
     :data-selected="isCurrentPage ? 'true' : undefined"
     data-type="page"
     :class="cn(
-      'inline-flex size-9 items-center justify-center rounded-md text-sm font-medium transition-colors cursor-pointer',
+      'inline-flex size-9 items-center justify-center rounded-pill text-sm font-medium transition-colors cursor-pointer',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-      'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
+      'disabled:pointer-events-none aria-disabled:pointer-events-none',
       isCurrentPage
-        ? 'bg-primary text-primary-foreground border border-primary'
-        : 'bg-card text-muted-foreground hover:bg-accent hover:text-foreground border border-border',
+        ? 'bg-brand/10 text-brand border border-brand/20 font-semibold shadow-1 disabled:opacity-100 aria-disabled:opacity-100'
+        : 'bg-card text-muted-foreground hover:bg-wash-hover hover:text-foreground border border-hairline disabled:opacity-50 aria-disabled:opacity-50',
       props.class
     )"
     @click="handleClick"

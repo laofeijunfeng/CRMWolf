@@ -38,7 +38,7 @@ const emit = defineEmits<{
   gap: $space-3;
   padding: $space-4 $space-6;
   padding-bottom: calc(#{$space-4} + #{var(--safe-bottom)});
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--hairline);
   min-width: 0;
 }
 

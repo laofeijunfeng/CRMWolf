@@ -188,7 +188,21 @@ vi.mock('@/components/crmwolf', () => {
     },
   })
 
-  return { DateField, InputField, TextareaField }
+  const FormCollapsibleSection = defineComponent({
+    name: 'FormCollapsibleSection',
+    props: { open: Boolean, title: String, filledCount: Number, contentClass: String },
+    emits: ['update:open'],
+    setup: (props, { emit, slots }) => () => h('div', [
+      h('button', {
+        type: 'button',
+        'aria-expanded': String(props.open),
+        onClick: () => emit('update:open', !props.open),
+      }, props.title),
+      props.open ? h('div', { class: props.contentClass }, slots.default?.()) : null,
+    ]),
+  })
+
+  return { DateField, FormCollapsibleSection, InputField, TextareaField }
 })
 
 function findButton(wrapper: ReturnType<typeof mount>, label: string) {
@@ -198,7 +212,7 @@ function findButton(wrapper: ReturnType<typeof mount>, label: string) {
 }
 
 async function openSupplementArea(wrapper: ReturnType<typeof mount>) {
-  await wrapper.get('button.payment-record-dialog__supplement-trigger').trigger('click')
+  await wrapper.get('button[aria-expanded]').trigger('click')
 }
 
 
@@ -402,7 +416,7 @@ describe('PaymentRecordDialog', () => {
       },
     })
 
-    const supplementTrigger = wrapper.get('button.payment-record-dialog__supplement-trigger')
+    const supplementTrigger = wrapper.get('button[aria-expanded]')
     expect(supplementTrigger.attributes('aria-expanded')).toBe('false')
 
     await supplementTrigger.trigger('click')
@@ -472,7 +486,7 @@ describe('PaymentRecordDialog', () => {
         defaultPayerName: '星河科技',
       },
     })
-    const supplementTrigger = wrapper.get('button.payment-record-dialog__supplement-trigger')
+    const supplementTrigger = wrapper.get('button[aria-expanded]')
     expect(supplementTrigger.attributes('aria-expanded')).toBe('false')
     expect(wrapper.text()).toContain('登记实际到账信息；提交后将重算回款计划与合同状态。')
     await wrapper.get('form').trigger('submit')

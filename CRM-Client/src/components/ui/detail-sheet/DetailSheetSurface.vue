@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { Sheet } from '@/components/ui/sheet'
+import { Sheet, SheetTitle } from '@/components/ui/sheet'
 import { DetailSheetContent } from '@/components/ui/detail-sheet'
 
 withDefaults(defineProps<{
   open: boolean
   embedded?: boolean | undefined
   elevated?: boolean | undefined
+  /** 抽屉无障碍名称；内容未自带 DetailSheetTitle 时必须提供（内容可内嵌，不能依赖 Dialog 上下文） */
+  title?: string | undefined
 }>(), { embedded: false, elevated: false })
 
 const emit = defineEmits<{
@@ -19,6 +21,7 @@ const emit = defineEmits<{
   </div>
   <Sheet v-else :open="open" @update:open="emit('update:open', $event)">
     <DetailSheetContent v-bind="elevated ? { elevated: true } : {}">
+      <SheetTitle v-if="title" class="sr-only">{{ title }}</SheetTitle>
       <slot />
     </DetailSheetContent>
   </Sheet>

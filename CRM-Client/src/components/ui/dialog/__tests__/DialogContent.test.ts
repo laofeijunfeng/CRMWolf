@@ -113,7 +113,7 @@ describe('Overlay surface and scrim contracts', () => {
     const sheet = document.body.querySelector('[role="dialog"]')
     const overlay = document.body.querySelector('[data-state="open"].fixed.inset-0')
     expect(sheet?.classList.contains('bg-card')).toBe(true)
-    expect(sheet?.className).toContain('sm:rounded-[14px]')
+    expect(sheet?.className).toContain('sm:rounded-xl')
     expect(sheet?.className).toContain('sm:shadow-3')
     expect(overlay?.className).toContain('bg-[var(--scrim-sheet)]')
     expect(overlay?.className).not.toContain('bg-black/80')

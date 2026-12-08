@@ -107,7 +107,8 @@ export function getMobileTableRowActions(
   let usedButtonsWidth = 0
 
   for (let index = 0; index < candidates.length; index += 1) {
-    const candidate = candidates[index]!
+    const candidate = candidates[index]
+    if (candidate === undefined) continue
     const nextButtonsWidth = usedButtonsWidth + getMobileActionButtonWidth(candidate)
     const nextGapsWidth = index * MOBILE_ACTION_GAP
     const hasRemainingMenu = hasFixedMenuItems || index < candidates.length - 1

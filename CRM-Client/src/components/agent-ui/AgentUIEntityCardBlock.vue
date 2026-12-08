@@ -16,7 +16,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <article class="grid min-w-0 gap-space-3 rounded-lg border border-hairline bg-card p-space-4 text-foreground">
+  <article class="grid min-w-0 gap-space-3 rounded-lg border border-hairline bg-card p-space-4 text-foreground shadow-1">
     <h3 class="m-0 text-body font-semibold text-foreground">{{ block.title }}</h3>
     <section v-for="section in block.sections" :key="section.key" class="grid gap-space-2">
       <h4 v-if="section.title" class="m-0 text-caption font-medium text-muted-foreground">{{ section.title }}</h4>

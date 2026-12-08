@@ -77,7 +77,7 @@ describe('BusinessJourneyTableView layout', () => {
     const card = wrapper.get('.data-table-card')
     const content = wrapper.get('.data-table-content')
 
-    expect((card.element as HTMLElement).style.height).toBe('calc(100vh - 121px)')
+    expect((card.element as HTMLElement).style.height).toBe('calc(100vh - 65px)')
     expect(card.classes()).toContain('data-table-card--fill')
     expect(content.classes()).toContain('data-table-content--contained')
   })
@@ -352,7 +352,7 @@ describe('BusinessJourneyTableView layout', () => {
     expect(toolLabels.some(label => label.startsWith('排序'))).toBe(true)
     const summary = wrapper.get('.list-view-state-summary')
     expect(summary.text()).not.toContain('排序：')
-    expect(summary.text()).not.toContain('已隐藏')
+    expect(summary.text()).toContain('已隐藏 1 列')
 
     await summary.get('.list-view-state-summary-clear').trigger('click')
     expect(wrapper.emitted('filter-reset')).toEqual([[]])

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { config, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { config, flushPromises, mount as vtuMount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import type {
@@ -53,6 +53,7 @@ vi.mock('@/components/ui/sheet', () => {
       emits: ['update:open'],
       setup: (props, { slots }) => () => props.open ? h('section', { 'data-testid': 'sheet-root' }, slots.default?.()) : null,
     }),
+    SheetContent: passthrough('SheetContent'),
     SheetHeader: passthrough('SheetHeader'),
     SheetTitle: passthrough('SheetTitle'),
     SheetDescription: passthrough('SheetDescription'),
@@ -60,10 +61,10 @@ vi.mock('@/components/ui/sheet', () => {
   }
 })
 
-vi.mock('@/components/ui/detail-sheet', async () => {
-  const sheet = await import('@/components/ui/sheet')
+vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
-    ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
+    ...actual,
     DetailSheetContent: defineComponent({
       name: 'DetailSheetContent',
       setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
@@ -224,6 +225,12 @@ const approvalInfoLiteFixture = (overrides: Partial<ApprovalInfoLite> = {}): App
 
 
 const originalPlugins = config.global.plugins
+const activeWrappers: VueWrapper[] = []
+const mount: typeof vtuMount = ((...args: Parameters<typeof vtuMount>) => {
+  const wrapper = vtuMount(...args)
+  activeWrappers.push(wrapper)
+  return wrapper
+}) as typeof vtuMount
 
 describe('PaymentRecordDetailSheet', () => {
   beforeEach(() => {
@@ -235,6 +242,10 @@ describe('PaymentRecordDetailSheet', () => {
   })
 
   afterEach(() => {
+    while (activeWrappers.length > 0) {
+      activeWrappers.pop()?.unmount()
+    }
+    document.body.innerHTML = ''
     vi.restoreAllMocks()
     config.global.plugins = originalPlugins
   })

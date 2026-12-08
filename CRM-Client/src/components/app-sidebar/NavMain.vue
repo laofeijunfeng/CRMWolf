@@ -1,6 +1,6 @@
 <template>
-  <SidebarGroup v-for="group in groups" :key="group.label">
-    <SidebarGroupLabel>{{ group.label }}</SidebarGroupLabel>
+  <SidebarGroup v-for="group in groups" :key="group.label" class="px-2 py-1">
+    <SidebarGroupLabel class="h-7">{{ group.label }}</SidebarGroupLabel>
     <SidebarGroupContent>
       <SidebarMenu>
         <SidebarMenuItem v-for="item in group.items" :key="item.path">
@@ -8,7 +8,7 @@
             type="button"
             :is-active="item.active"
             :tooltip="item.badgeDescription !== undefined ? `${item.label}，${item.badgeDescription}` : item.label"
-            class="h-10"
+            class="h-8"
             :aria-current="item.active ? 'page' : undefined"
             :aria-label="`${item.label}${item.badgeDescription !== undefined ? `，${item.badgeDescription}` : ''}${item.active ? '（当前页面）' : ''}`"
             @click="$emit('navigate', item.path)"

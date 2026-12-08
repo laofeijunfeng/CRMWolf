@@ -38,7 +38,7 @@ const toneClass = computed<string>(() => {
   <div
     :class="
       cn(
-        'flex min-w-[120px] shrink-0 flex-col gap-0.5 rounded-md border border-border bg-muted px-space-3 py-space-2 text-left',
+        'flex min-w-[120px] shrink-0 flex-col gap-0.5 rounded-lg border border-hairline bg-muted px-space-3 py-space-2 text-left',
         props.class,
       )
     "

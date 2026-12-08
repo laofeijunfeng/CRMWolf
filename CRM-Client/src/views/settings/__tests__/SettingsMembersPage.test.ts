@@ -179,10 +179,10 @@ describe('SettingsMembersPage', () => {
 
     permissionStore.permissions = [{
       id: 1,
-      code: 'team:member:view',
-      name: 'team:member:view',
-      resource: 'team',
-      action: 'view',
+      code: 'user:manage',
+      name: 'user:manage',
+      resource: 'user',
+      action: 'manage',
     }]
     permissionStore.loadState = 'ready'
     await vi.waitFor(() => expect(getTeamMembers).toHaveBeenCalledWith(7))

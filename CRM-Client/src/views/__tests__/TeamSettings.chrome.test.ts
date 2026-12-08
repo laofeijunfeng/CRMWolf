@@ -148,10 +148,10 @@ describe('TeamSettings chrome', () => {
 
     permissionStore.permissions = [{
       id: 1,
-      code: 'team:settings:view',
-      name: 'team:settings:view',
-      resource: 'team',
-      action: 'view',
+      code: 'user:manage',
+      name: 'user:manage',
+      resource: 'user',
+      action: 'manage',
       scope: null,
       description: null,
     }]

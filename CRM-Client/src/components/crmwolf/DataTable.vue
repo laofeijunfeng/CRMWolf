@@ -2386,15 +2386,15 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     }
 
     .data-table-header {
-      background: hsl(var(--background));
+      background: transparent;
     }
 
     .data-table-header-cell {
       height: 36px;
       padding: 4px 16px 8px;
-      background: hsl(var(--background));
+      background: transparent;
       font-size: var(--font-size-caption);
-      font-weight: 500;
+      font-weight: 600;
       letter-spacing: 0.01em;
       color: hsl(var(--muted-foreground));
       border-bottom: 0;
@@ -2403,28 +2403,33 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       &.fixed-right,
       &.data-table-selection-cell,
       &.data-table-actions-header {
-        background: hsl(var(--background));
+        background: transparent;
         box-shadow: none;
       }
 
       &.fixed-left.has-shadow {
+        background: hsl(var(--background));
         box-shadow: 8px 0 12px -4px hsl(var(--foreground) / 0.04);
       }
 
       &.fixed-right.has-shadow,
       &.data-table-actions-header.has-shadow {
+        background: hsl(var(--background));
         box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.06);
       }
     }
 
     .data-table-row > .data-table-cell {
-      height: 60px;
-      padding: 12px 16px;
+      height: 56px;
+      padding: 10px 16px;
       background: hsl(var(--card));
       border-top: 1px solid var(--hairline);
       border-bottom: 1px solid var(--hairline);
-      box-shadow: 0 2px 6px -4px hsl(var(--foreground) / 0.06);
-      transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+      box-shadow: 0 2px 8px -4px hsl(var(--foreground) / 0.06), inset 0 1px 0 hsl(var(--card));
+      transition: transform var(--duration-fast) var(--ease-standard),
+        background-color var(--duration-fast) var(--ease-standard),
+        border-color var(--duration-fast) var(--ease-standard),
+        box-shadow var(--duration-fast) var(--ease-standard);
       &:first-child {
         border-left: 1px solid var(--hairline);
         border-top-left-radius: var(--radius-lg);
@@ -2456,7 +2461,8 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         > .data-table-actions-cell {
           background: hsl(var(--card));
           border-color: color-mix(in srgb, hsl(var(--brand)) 22%, var(--hairline));
-          box-shadow: 0 8px 18px -10px hsl(var(--foreground) / 0.12);
+          box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
+          transform: translateY(-1px);
         }
 
         :deep(.desktop-table-row-action),
@@ -2506,11 +2512,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     }
 
     .data-table-footer {
-      min-height: 48px;
-      padding: 8px 16px;
+      min-height: 44px;
+      padding: 6px 16px;
       margin-top: 8px;
       border: 1px solid var(--surface-glass-border);
-      border-radius: var(--radius-lg);
+      border-radius: var(--radius-pill);
       background: var(--surface-glass);
       backdrop-filter: blur(var(--surface-glass-blur));
       box-shadow: var(--shadow-1);
@@ -2535,8 +2541,10 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
 // ==================== Reduced Motion（MASTER.md §8.3）====================
 @media (prefers-reduced-motion: reduce) {
-  .data-table-row {
+  .data-table-row,
+  .data-table-row > .data-table-cell {
     transition-duration: 0.01ms;
+    transform: none;
   }
 
   .data-table-refreshing-indicator {

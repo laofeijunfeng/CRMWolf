@@ -139,6 +139,7 @@ describe('CustomerDetailSheet follow-up scroll guards', () => {
     vi.useFakeTimers()
     vi.spyOn(customerApi, 'getCustomerDetail').mockImplementation(async (id) => makeCustomer(id, `客户-${id}`))
     vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([])
+    vi.spyOn(customerApi, 'getCustomerRelations').mockResolvedValue([])
     vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
     vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
@@ -166,6 +167,7 @@ describe('CustomerDetailSheet follow-up scroll guards', () => {
           Card: passthroughStub('Card'),
           CardContent: passthroughStub('CardContent'),
           ContactsPanel: true,
+          CustomerRelationsPanel: true,
           DealJourneysPanel: true,
           InvoicesPanel: true,
           LicensePanel: true,

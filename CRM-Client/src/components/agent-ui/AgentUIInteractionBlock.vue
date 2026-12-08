@@ -714,7 +714,7 @@ const submit = async (): Promise<void> => {
     data-tone="warning"
     role="status"
     data-agent-ui-unknown-commit
-    class="agent-ui-interaction tone-surface grid min-w-0 gap-space-3 rounded-lg border border-border px-space-4 py-space-4 text-foreground"
+    class="agent-ui-interaction tone-surface grid min-w-0 gap-space-3 rounded-lg border border-border px-space-4 py-space-4 text-foreground shadow-1"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="reconciling === true"
   >
@@ -747,7 +747,7 @@ const submit = async (): Promise<void> => {
     key="compact-task"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target items-center gap-space-2 px-space-3 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card shadow-1'"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >
@@ -793,7 +793,7 @@ const submit = async (): Promise<void> => {
     v-else-if="isOpenFollowUpDisposition"
     key="follow-up-disposition"
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
+    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >
@@ -806,11 +806,11 @@ const submit = async (): Promise<void> => {
       <summary v-if="groupIndex > 0" class="min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target cursor-pointer px-space-4 py-space-3 text-body text-foreground focus-visible:outline-ring">
         其余 {{ items.length }} 项
       </summary>
-      <ol :start="groupIndex === 0 ? 1 : visibleDispositionCount + 1" class="m-0 mt-space-3 grid list-none gap-0 border-t border-border p-0">
+      <ol :start="groupIndex === 0 ? 1 : visibleDispositionCount + 1" class="m-0 mt-space-3 grid list-none gap-0 border-t border-hairline p-0">
         <li
           v-for="(item, index) in items"
           :key="item.item_id"
-          class="grid gap-space-1 border-b border-border px-space-4 py-space-2 last:border-b-0"
+          class="grid gap-space-1 border-b border-hairline px-space-4 py-space-2 last:border-b-0"
         >
           <div class="flex items-start justify-between gap-space-2">
             <Label v-if="isActive" class="flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target min-w-0 cursor-pointer items-center gap-space-2 text-body font-normal text-foreground">
@@ -880,7 +880,7 @@ const submit = async (): Promise<void> => {
     key="collapsed"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-sm:min-h-touch-target items-center justify-between gap-space-2 overflow-hidden px-space-4 py-space-2 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card shadow-1'"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
   >
@@ -910,7 +910,7 @@ const submit = async (): Promise<void> => {
     v-else
     key="active"
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
+    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
@@ -963,7 +963,7 @@ const submit = async (): Promise<void> => {
       </div>
       <dl
         v-if="activityFact('next_action') || activityFact('customer_commitment') || activityFact('next_follow_time') || activityKindFact"
-        class="m-0 grid gap-space-1 border-t border-border pt-space-3"
+        class="m-0 grid gap-space-1 border-t border-hairline pt-space-3"
         data-activity-meta
       >
         <div
@@ -1058,7 +1058,7 @@ const submit = async (): Promise<void> => {
       <Collapsible
         v-if="showActivityBasis"
         v-model:open="basisOpen"
-        class="grid gap-0 border-t border-border pt-space-1"
+        class="grid gap-0 border-t border-hairline pt-space-1"
         data-activity-basis
       >
         <CollapsibleTrigger as-child>
@@ -1111,7 +1111,7 @@ const submit = async (): Promise<void> => {
             <Collapsible
               v-if="showActivityOrganizingBasis"
               v-slot="{ open }"
-              class="grid gap-0 border-t border-border pt-space-1"
+              class="grid gap-0 border-t border-hairline pt-space-1"
               data-activity-score
             >
               <CollapsibleTrigger as-child>
@@ -1538,7 +1538,7 @@ const submit = async (): Promise<void> => {
       v-show="cancelReasonsOpen"
       :id="`${block.id}-cancel-reasons`"
       ref="cancelReasonsRef"
-      class="grid gap-space-2 border-t border-border px-space-4 py-space-3"
+      class="grid gap-space-2 border-t border-hairline px-space-4 py-space-3"
       role="group"
       :aria-labelledby="`${block.id}-cancel-reasons-label`"
     >
@@ -1564,7 +1564,7 @@ const submit = async (): Promise<void> => {
     <footer
       v-if="(isActivityConfirmation && showsChoiceOptions) || isGenericConfirmation || canCancel || canDefer || (!isActivityConfirmation && isActive && !submitsOnOptionClick)"
       class="flex flex-wrap items-center justify-end gap-space-2 px-space-4 py-space-3"
-      :class="cancelReasonsOpen ? '' : 'border-t border-border'"
+      :class="cancelReasonsOpen ? '' : 'border-t border-hairline'"
     >
       <p v-if="isActivityConfirmation && activityDisabledHint" class="m-0 min-w-0 flex-1 basis-full text-caption text-muted-foreground">
         {{ activityDisabledHint }}

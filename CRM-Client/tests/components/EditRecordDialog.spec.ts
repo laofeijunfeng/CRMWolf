@@ -104,7 +104,21 @@ vi.mock('@/components/crmwolf', () => {
     ]),
   })
 
-  return { InputField: inputField, TextareaField: textareaField, DateField: dateField }
+  const formCollapsibleSection = defineComponent({
+    name: 'FormCollapsibleSection',
+    props: { open: Boolean, title: String, filledCount: Number, contentClass: String },
+    emits: ['update:open'],
+    setup: (props, { emit, slots }) => () => h('div', [
+      h('button', {
+        type: 'button',
+        'aria-expanded': String(props.open),
+        onClick: () => emit('update:open', !props.open),
+      }, props.title),
+      props.open ? h('div', { class: props.contentClass }, slots.default?.()) : null,
+    ]),
+  })
+
+  return { InputField: inputField, TextareaField: textareaField, DateField: dateField, FormCollapsibleSection: formCollapsibleSection }
 })
 
 vi.mock('@/components/ui/input', () => ({
@@ -172,7 +186,7 @@ describe('EditRecordDialog', () => {
 
     const amountInput = wrapper.get('input[name="actual_amount"]').element as HTMLInputElement
     const dateInput = wrapper.get('#edit-record-date input').element as HTMLInputElement
-    await wrapper.get('button.edit-record-dialog__supplement-trigger').trigger('click')
+    await wrapper.get('button[aria-expanded]').trigger('click')
     const proofInput = wrapper.get('input[name="proof_attachment"]').element as HTMLInputElement
     const notesInput = wrapper.get('textarea[name="notes"]').element as HTMLTextAreaElement
 
@@ -241,7 +255,7 @@ describe('EditRecordDialog', () => {
       },
     })
 
-    const trigger = wrapper.get('button.edit-record-dialog__supplement-trigger')
+    const trigger = wrapper.get('button[aria-expanded]')
     expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('input[name="proof_attachment"]').exists()).toBe(false)
     expect(wrapper.find('textarea[name="notes"]').exists()).toBe(false)
@@ -268,7 +282,7 @@ describe('EditRecordDialog', () => {
       },
     })
 
-    await wrapper.get('button.edit-record-dialog__supplement-trigger').trigger('click')
+    await wrapper.get('button[aria-expanded]').trigger('click')
     await wrapper.get('textarea[name="notes"]').setValue('新的备注')
     await wrapper.get('.edit-record-dialog__footer button[type="button"]').trigger('click')
     expect(confirmDiscardChangesMock).toHaveBeenCalledWith('close')
