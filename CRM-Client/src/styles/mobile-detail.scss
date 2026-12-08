@@ -13,8 +13,8 @@
     min-width: 38px;
     min-height: 38px;
     padding: 0;
-    border-radius: 9999px;
-    border: 1px solid hsl(var(--border) / 0.72);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
     background: hsl(var(--card));
     color: hsl(var(--foreground));
     box-shadow: var(--shadow-1);
@@ -45,7 +45,7 @@
     padding: var(--mobile-card-pad);
     border-radius: var(--mobile-hero-radius);
     background: hsl(var(--card));
-    border: 1px solid hsl(var(--border) / 0.55);
+    border: 1px solid var(--hairline);
     box-shadow: var(--mobile-card-shadow);
   }
 
@@ -163,7 +163,8 @@
     justify-content: center;
     gap: 4px;
     cursor: pointer;
-    transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+    transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard),
+      box-shadow var(--duration-base) var(--ease-standard);
 
     &.is-active,
     &[data-state='active'] {
@@ -218,7 +219,7 @@
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
-    border-radius: 9999px;
+    border-radius: var(--radius-pill);
     background: hsl(var(--muted));
     color: hsl(var(--muted-foreground));
     font-size: 11px;
@@ -243,7 +244,7 @@
     padding: 10px 11px;
     border-radius: 12px;
     background: hsl(var(--muted) / 0.55);
-    border: 1px solid hsl(var(--border) / 0.45);
+    border: 1px solid var(--hairline);
   }
 
   .mobile-attr-tile__head {

@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
   min-height: var(--touch-target);
   padding: 0 $space-4;
   border: 1px solid hsl(var(--border));
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);

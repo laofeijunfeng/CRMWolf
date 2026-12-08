@@ -38,7 +38,7 @@ withDefaults(
 .mobile-status-dot__bullet {
   width: var(--mobile-dot-size, 8px);
   height: var(--mobile-dot-size, 8px);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background-color: hsl(var(--tone, var(--status-neutral)));
   flex-shrink: 0;
 }

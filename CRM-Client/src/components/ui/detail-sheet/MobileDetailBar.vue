@@ -54,9 +54,9 @@ const emit = defineEmits<{
     gap: 10px;
     min-height: 52px;
     padding: 6px 16px;
-    background: color-mix(in srgb, hsl(var(--background)) 92%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--surface-glass);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
     flex-shrink: 0;
   }
 
@@ -70,8 +70,8 @@ const emit = defineEmits<{
     min-width: 38px;
     min-height: 38px;
     padding: 0;
-    border-radius: 9999px;
-    border: 1px solid hsl(var(--border) / 0.72);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
     background: hsl(var(--card));
     color: hsl(var(--foreground));
     box-shadow: var(--shadow-1);

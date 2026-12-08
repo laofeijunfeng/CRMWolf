@@ -188,8 +188,8 @@ onUnmounted(() => {
     background: var(--mobile-dock-bg);
     border: 1px solid var(--mobile-dock-border);
     box-shadow: var(--mobile-dock-shadow);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
   }
 
   .mobile-bottom-nav__item {
@@ -239,7 +239,7 @@ onUnmounted(() => {
     min-width: 16px;
     height: 16px;
     padding: 0 $space-1;
-    border-radius: 9999px;
+    border-radius: var(--radius-pill);
     background: hsl(var(--status-danger));
     color: hsl(var(--destructive-foreground));
     font-size: var(--font-size-caption);

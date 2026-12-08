@@ -20,7 +20,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <main class="auth-shell relative flex min-h-dvh items-center justify-center bg-card sm:bg-background">
+  <main class="auth-shell relative flex min-h-dvh items-center justify-center bg-card sm:[background:var(--canvas-ambient)]">
     <Button
       v-if="showLogout"
       variant="ghost"
@@ -33,7 +33,7 @@ const emit = defineEmits<{
     </Button>
 
     <div
-      class="grid w-full max-w-[var(--dialog-w-sm)] gap-space-6 sm:rounded-lg sm:border sm:border-border sm:bg-card sm:p-space-8 sm:shadow-1"
+      class="grid w-full max-w-[var(--dialog-w-sm)] gap-space-6 sm:rounded-xl sm:border sm:border-hairline sm:bg-card sm:p-space-8 sm:shadow-2"
     >
       <div class="grid justify-items-center gap-space-2">
         <img src="/logo.png" alt="CRM Logo" class="size-12 object-contain" />
