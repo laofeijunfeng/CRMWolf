@@ -876,11 +876,12 @@ onBeforeUnmount(() => {
 }
 
 :global(.tabs-overflow-popover) {
-  width: 240px;
-  padding: 6px;
+  width: var(--popover-w-sm);
+  max-width: calc(100vw - 2rem);
+  padding: $space-3;
   border-radius: var(--radius-xl);
   border: 1px solid var(--hairline);
-  background: hsl(var(--card));
+  background: hsl(var(--popover));
   box-shadow: var(--shadow-2);
 }
 
@@ -1057,11 +1058,12 @@ onBeforeUnmount(() => {
 }
 
 :global(.tab-view-popover) {
-  width: 260px;
-  padding: 12px;
+  width: var(--popover-w-sm);
+  max-width: calc(100vw - 2rem);
+  padding: $space-3;
   border-radius: var(--radius-xl);
   border: 1px solid var(--hairline);
-  background: hsl(var(--card));
+  background: hsl(var(--popover));
   box-shadow: var(--shadow-2);
 }
 

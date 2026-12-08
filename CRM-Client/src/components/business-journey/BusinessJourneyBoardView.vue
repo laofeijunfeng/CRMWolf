@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RefreshCw, UserRound } from 'lucide-vue-next'
-import { AmountText, DataViewStatePanel, StatusBadge, type DataViewState } from '@/components/crmwolf'
+import { RefreshCw } from 'lucide-vue-next'
+import { AmountText, DataViewStatePanel, PersonAvatar, StatusBadge, type DataViewState } from '@/components/crmwolf'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -197,14 +197,12 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
                       >
                         赢率 {{ getWinProbability(card) }}
                       </Badge>
-                      <Badge
-                        variant="status"
-                        class="journey-info-tag"
-                        data-tone="neutral"
-                      >
-                        <UserRound class="tag-icon" aria-hidden="true" />
-                        {{ card.owner?.name ?? '-' }}
-                      </Badge>
+                      <PersonAvatar
+                        :name="card.owner?.name"
+                        :avatar-url="card.owner?.avatar_url"
+                        :seed="card.owner?.id"
+                        class="text-caption text-muted-foreground"
+                      />
                     </div>
 
                   </CardContent>
@@ -432,11 +430,6 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   line-height: 1.35;
 }
 
-.tag-icon {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-  flex-shrink: 0;
-}
 
 .column-empty {
   min-height: 96px;

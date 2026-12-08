@@ -34,7 +34,7 @@ import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
-import { AmountText } from '@/components/crmwolf'
+import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import {
   DetailSheetField,
   DetailSheetFieldGrid,
@@ -519,7 +519,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @back="embedded ? emit('back') : emit('close')"
     />
 
-    <div class="opportunity-detail-header p-space-6 pb-space-4 border-b border-hairline">
+    <div class="opportunity-detail-header bg-card p-space-6 pb-space-4 border-b border-hairline">
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
@@ -578,7 +578,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </div>
     </div>
 
-    <ScrollArea class="flex-1">
+    <ScrollArea class="flex-1 bg-background">
       <div class="opportunity-detail-body p-space-6 flex flex-col gap-space-6">
         <div v-if="loading" role="status" aria-live="polite" aria-busy="true">
           <span class="sr-only">正在加载商机详情，加载中...</span>
@@ -736,12 +736,14 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
               </DetailSheetField>
 
-              <DetailSheetField
-                label="负责人"
-                :icon="User"
-                :value="opportunity.owner_info?.name || '待分配'"
-                :muted="!opportunity.owner_info?.name"
-              />
+              <DetailSheetField label="负责人" :icon="User" :muted="!opportunity.owner_info?.name">
+                <PersonAvatar
+                  :name="opportunity.owner_info?.name"
+                  :avatar-url="opportunity.owner_info?.avatar_url"
+                  :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
+                  empty-text="待分配"
+                />
+              </DetailSheetField>
 
               <DetailSheetField
                 label="采购用户数"

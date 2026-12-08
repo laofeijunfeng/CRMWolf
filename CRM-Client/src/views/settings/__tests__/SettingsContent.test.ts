@@ -5,12 +5,12 @@ import { mount } from '@vue/test-utils'
 import SettingsContent from '../SettingsContent.vue'
 
 describe('SettingsContent', () => {
-  it('renders a full-width main landmark without a page heading, description, or max-width shell', () => {
+  it('renders a full-width section region without a page heading, description, or max-width shell', () => {
     const wrapper = mount(SettingsContent, {
       props: { ariaLabel: '账户设置' },
       slots: { default: '<div class="probe">body</div>' },
     })
-    expect(wrapper.html().trim().startsWith('<main')).toBe(true)
+    expect(wrapper.html().trim().startsWith('<section')).toBe(true)
     expect(wrapper.attributes('aria-label')).toBe('账户设置')
     expect(wrapper.classes()).toContain('settings-content')
     expect(wrapper.classes().join(' ')).not.toContain('max-w-6xl')

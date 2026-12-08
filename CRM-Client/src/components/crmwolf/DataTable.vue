@@ -2377,6 +2377,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       min-height: 0;
       padding: 0 4px 8px;
       margin: 0 -4px;
+
+      &:not(.data-table-content--page):not(.data-table-content--replacement) {
+        scrollbar-gutter: stable;
+        margin-right: -12px;
+      }
     }
 
     .data-table {
@@ -2392,7 +2397,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     .data-table-header-cell {
       height: 36px;
       padding: 4px 16px 8px;
-      background: transparent;
+      background: var(--surface-table-header);
+      backdrop-filter: blur(var(--surface-table-header-blur));
+      -webkit-backdrop-filter: blur(var(--surface-table-header-blur));
       font-size: var(--font-size-caption);
       font-weight: 600;
       letter-spacing: 0.01em;
@@ -2403,7 +2410,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       &.fixed-right,
       &.data-table-selection-cell,
       &.data-table-actions-header {
-        background: transparent;
+        background: var(--surface-table-header);
+        backdrop-filter: blur(var(--surface-table-header-blur));
+        -webkit-backdrop-filter: blur(var(--surface-table-header-blur));
         box-shadow: none;
       }
 
@@ -2426,8 +2435,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       border-top: 1px solid var(--hairline);
       border-bottom: 1px solid var(--hairline);
       box-shadow: 0 2px 8px -4px hsl(var(--foreground) / 0.06), inset 0 1px 0 hsl(var(--card));
-      transition: transform var(--duration-fast) var(--ease-standard),
-        background-color var(--duration-fast) var(--ease-standard),
+      transition: background-color var(--duration-fast) var(--ease-standard),
         border-color var(--duration-fast) var(--ease-standard),
         box-shadow var(--duration-fast) var(--ease-standard);
       &:first-child {
@@ -2462,7 +2470,6 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
           background: hsl(var(--card));
           border-color: color-mix(in srgb, hsl(var(--brand)) 22%, var(--hairline));
           box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
-          transform: translateY(-1px);
         }
 
         :deep(.desktop-table-row-action),
@@ -2512,6 +2519,8 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     }
 
     .data-table-footer {
+      position: relative;
+      z-index: 20;
       min-height: 44px;
       padding: 6px 16px;
       margin-top: 8px;
@@ -2519,7 +2528,19 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       border-radius: var(--radius-pill);
       background: var(--surface-glass);
       backdrop-filter: blur(var(--surface-glass-blur));
+      -webkit-backdrop-filter: blur(var(--surface-glass-blur));
       box-shadow: var(--shadow-1);
+    }
+
+    .data-table-content + .data-table-footer::before {
+      content: '';
+      position: absolute;
+      left: -4px;
+      right: -4px;
+      bottom: calc(100% + 1px);
+      height: $space-6;
+      background: var(--surface-table-footer-fade);
+      pointer-events: none;
     }
     &.data-table-card--compact {
       .data-table {

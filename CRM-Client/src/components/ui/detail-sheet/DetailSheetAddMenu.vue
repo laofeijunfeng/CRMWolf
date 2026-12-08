@@ -1,13 +1,32 @@
 <template>
+  <TooltipProvider v-if="singleItem !== null && singleItem.disabled === true && singleItem.reason" :delay-duration="200">
+    <Tooltip>
+      <TooltipTrigger as-child>
+        <span class="inline-flex" tabindex="0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="mobile-detail-bar-action detail-add-menu__trigger"
+            :aria-label="`${label}${singleItem.label}`"
+            disabled
+            @click="handleSelect(singleItem)"
+          >
+            <Plus class="detail-add-menu__trigger-icon" aria-hidden="true" />
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{{ singleItem.reason }}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>
   <Button
-    v-if="singleItem !== null"
+    v-else-if="singleItem !== null"
     type="button"
     variant="ghost"
     size="icon"
     class="mobile-detail-bar-action detail-add-menu__trigger"
     :aria-label="`${label}${singleItem.label}`"
     :disabled="singleItem.disabled === true"
-    :title="singleItem.disabled === true ? singleItem.reason : undefined"
     @click="handleSelect(singleItem)"
   >
     <Plus class="detail-add-menu__trigger-icon" aria-hidden="true" />
@@ -31,24 +50,46 @@
       :side-offset="8"
       class="detail-add-menu"
     >
-      <div v-if="featuredItems.length > 0" class="detail-add-menu__grid">
-        <Button
-          v-for="item in featuredItems"
-          :key="item.id"
-          type="button"
-          variant="ghost"
-          class="detail-add-menu__tile"
-          :data-tone="item.tone ?? 'info'"
-          :disabled="item.disabled === true"
-          :title="item.disabled === true ? item.reason : undefined"
-          @click="handleSelect(item)"
-        >
-          <span class="detail-add-menu__tile-icon">
-            <component :is="item.icon" class="detail-add-menu__svg" aria-hidden="true" />
-          </span>
-          <span class="detail-add-menu__tile-label">{{ item.label }}</span>
-        </Button>
-      </div>
+      <TooltipProvider v-if="featuredItems.length > 0" :delay-duration="200">
+        <div class="detail-add-menu__grid">
+          <template v-for="item in featuredItems" :key="item.id">
+            <Tooltip v-if="item.disabled === true && item.reason">
+              <TooltipTrigger as-child>
+                <span class="flex w-full" tabindex="0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    class="detail-add-menu__tile w-full"
+                    :data-tone="item.tone ?? 'info'"
+                    disabled
+                    @click="handleSelect(item)"
+                  >
+                    <span class="detail-add-menu__tile-icon">
+                      <component :is="item.icon" class="detail-add-menu__svg" aria-hidden="true" />
+                    </span>
+                    <span class="detail-add-menu__tile-label">{{ item.label }}</span>
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{{ item.reason }}</TooltipContent>
+            </Tooltip>
+            <Button
+              v-else
+              type="button"
+              variant="ghost"
+              class="detail-add-menu__tile"
+              :data-tone="item.tone ?? 'info'"
+              :disabled="item.disabled === true"
+              @click="handleSelect(item)"
+            >
+              <span class="detail-add-menu__tile-icon">
+                <component :is="item.icon" class="detail-add-menu__svg" aria-hidden="true" />
+              </span>
+              <span class="detail-add-menu__tile-label">{{ item.label }}</span>
+            </Button>
+          </template>
+        </div>
+      </TooltipProvider>
       <div
         v-if="featuredItems.length > 0 && listItems.length > 0"
         class="detail-add-menu__sep"
@@ -86,6 +127,7 @@ import type { Component } from 'vue'
 import { ChevronRight, Plus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 export interface DetailSheetAddMenuItem {
   id: string
@@ -281,13 +323,8 @@ const handleSelect = (item: DetailSheetAddMenuItem): void => {
 
 /* PopoverContent 传送至 body，scoped 样式无法命中其根节点 */
 .detail-add-menu {
-  width: 248px;
-  padding: 10px;
-  border: none;
-  border-radius: 20px;
-  background: hsl(var(--popover) / 0.96);
-  box-shadow: var(--shadow-3);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  width: var(--popover-w-sm);
+  max-width: calc(100vw - 2rem);
+  padding: $space-3;
 }
 </style>

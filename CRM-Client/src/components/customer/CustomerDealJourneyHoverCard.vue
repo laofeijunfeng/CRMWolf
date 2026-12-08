@@ -91,7 +91,7 @@ const handleViewAll = (): void => {
     :open="open"
     :open-delay="250"
     :close-delay="180"
-    content-class="customer-deal-journey-hover-card is-panel w-[460px] max-w-[calc(100vw-2rem)] p-0"
+    content-class="customer-deal-journey-hover-card is-panel w-popover-md max-w-[calc(100vw-2rem)] p-0"
     @update:open="handleOpenChange"
   >
     <template #trigger>
@@ -105,7 +105,7 @@ const handleViewAll = (): void => {
     </template>
 
     <section aria-label="客户业务旅程概览">
-      <header class="flex items-start justify-between gap-3 px-3 pt-3 pb-3">
+      <header class="flex items-start justify-between gap-space-3 p-space-3">
         <Tooltip>
           <TooltipTrigger as-child>
             <h3 class="min-w-0 truncate text-body font-semibold text-foreground">
@@ -135,7 +135,7 @@ const handleViewAll = (): void => {
         @retry="retryLoad"
       >
         <template #loading>
-          <div class="space-y-3 px-3 pb-3" aria-label="正在加载客户业务旅程">
+          <div class="space-y-3 px-space-3 pb-space-3" aria-label="正在加载客户业务旅程">
             <div v-for="index in 2" :key="index" class="space-y-2 rounded-md bg-muted p-3">
               <Skeleton class="h-4 w-2/5" />
               <Skeleton class="h-8 w-3/5" />
@@ -153,7 +153,7 @@ const handleViewAll = (): void => {
 
         <template #default>
           <ScrollArea v-if="loaded" class="max-h-[420px]">
-            <div class="space-y-3 px-3 pb-3">
+            <div class="space-y-3 px-space-3 pb-space-3">
               <Button
                 v-for="journey in journeys"
                 :key="journey.public_id"
@@ -221,7 +221,7 @@ const handleViewAll = (): void => {
 
           <template v-if="loaded">
             <Separator />
-            <div class="p-3">
+            <div class="p-space-3">
               <Button
                 variant="ghost"
                 size="sm"

@@ -66,7 +66,7 @@ const hoverContentClass = computed(() => cn(
   'crm-hover-info-content',
   isPanel.value
     ? 'overflow-hidden rounded-xl shadow-2'
-    : 'rounded-md shadow-2',
+    : 'rounded-xl shadow-2',
   props.contentClass,
 ))
 </script>
@@ -101,7 +101,7 @@ const hoverContentClass = computed(() => cn(
 <style scoped lang="scss">
 
 :global(.crm-hover-info-content) {
-  border-color: hsl(var(--border));
+  border-color: var(--hairline);
   background: hsl(var(--popover));
   color: hsl(var(--foreground));
 }

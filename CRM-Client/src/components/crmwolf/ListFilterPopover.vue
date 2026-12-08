@@ -1180,7 +1180,7 @@ defineExpose({ openPopover })
 
 :global(.list-filter-popover) {
   width: max-content;
-  max-width: calc(100vw - #{$space-6});
+  max-width: calc(100vw - 2rem);
   padding: 0;
   overflow: visible;
 }
@@ -1271,16 +1271,15 @@ defineExpose({ openPopover })
   right: calc(100% + #{$space-2});
   left: auto;
   width: max-content;
-  min-width: 240px;
-  max-width: min(360px, calc(100vw - 220px));
+  min-width: var(--popover-w-sm);
+  max-width: min(var(--popover-w-md), calc(100vw - 220px));
   max-height: calc(100vh - #{$space-6});
-  padding: $space-2;
+  padding: $space-3;
   overflow: auto;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  background: var(--surface-glass);
-  backdrop-filter: blur(var(--surface-glass-blur));
-  box-shadow: var(--shadow-3);
+  background: hsl(var(--popover));
+  box-shadow: var(--shadow-2);
 }
 
 .filter-field-panel :deep(.date-picker-calendar) {
@@ -1509,8 +1508,8 @@ defineExpose({ openPopover })
   flex: 1 1 auto;
   flex-direction: column;
   width: 100%;
-  min-width: 248px;
-  background: hsl(var(--card));
+  min-width: min(var(--popover-w-sm), 100%);
+  background: hsl(var(--popover));
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   overflow: hidden;
 }
@@ -1519,13 +1518,13 @@ defineExpose({ openPopover })
   position: relative;
   display: flex;
   align-items: center;
-  padding: $space-2;
+  padding: $space-3;
   border-bottom: 1px solid hsl(var(--border));
 }
 
 .filter-field-search-icon {
   position: absolute;
-  left: calc(#{$space-2} + #{$space-2});
+  left: calc(#{$space-3} + #{$space-2});
   width: var(--icon-sm);
   height: var(--icon-sm);
   color: hsl(var(--muted-foreground));
@@ -1539,7 +1538,7 @@ defineExpose({ openPopover })
 
 .filter-field-search-clear {
   position: absolute;
-  right: calc(#{$space-2} + 4px);
+  right: calc(#{$space-3} + 4px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1644,9 +1643,9 @@ defineExpose({ openPopover })
   align-items: center;
   justify-content: space-between;
   gap: $space-2;
-  padding: $space-2;
+  padding: $space-2 $space-3;
   border-top: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
+  background: hsl(var(--popover));
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }
 

@@ -108,7 +108,7 @@ const statusTitle = computed(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
+  background: hsl(var(--tone-indicator, var(--status-neutral)));
   flex: none;
   margin-right: 6px;
 }

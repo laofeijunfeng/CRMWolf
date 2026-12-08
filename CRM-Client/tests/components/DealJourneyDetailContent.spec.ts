@@ -84,6 +84,21 @@ vi.mock('@/components/crmwolf', () => ({
     name: 'HoverInfo',
     setup: (_, { slots }) => () => h('div', [slots.trigger?.(), slots.default?.()]),
   }),
+  PersonAvatar: defineComponent({
+    name: 'PersonAvatar',
+    props: {
+      name: { type: String, default: undefined },
+      avatarUrl: { type: String, default: undefined },
+      seed: { type: [String, Number], default: undefined },
+      size: { type: String, default: 'xs' },
+      showName: { type: Boolean, default: true },
+      emptyText: { type: String, default: '-' },
+    },
+    setup: (props, { attrs }) => () => {
+      const normalized = (props.name ?? '').trim()
+      return h('span', attrs, normalized !== '' ? (props.showName ? normalized : '') : props.emptyText)
+    },
+  }),
 }))
 vi.mock('@/components/crmwolf/ListCard.vue', () => ({
   default: defineComponent({

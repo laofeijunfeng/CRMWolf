@@ -149,6 +149,21 @@ vi.mock('@/components/crmwolf', () => ({
     props: { type: String, status: [String, Number], label: String, size: String },
     setup: (props, { attrs, slots }) => () => h('span', attrs, slots.default?.() ?? props.label ?? String(props.status ?? '')),
   }),
+  PersonAvatar: defineComponent({
+    name: 'PersonAvatar',
+    props: {
+      name: { type: String, default: undefined },
+      avatarUrl: { type: String, default: undefined },
+      seed: { type: [String, Number], default: undefined },
+      size: { type: String, default: 'xs' },
+      showName: { type: Boolean, default: true },
+      emptyText: { type: String, default: '-' },
+    },
+    setup: (props, { attrs }) => () => {
+      const normalized = (props.name ?? '').trim()
+      return h('span', attrs, normalized !== '' ? (props.showName ? normalized : '') : props.emptyText)
+    },
+  }),
 }))
 
 vi.mock('@/components/ui/button', () => ({

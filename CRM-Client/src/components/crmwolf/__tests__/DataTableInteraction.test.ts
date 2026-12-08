@@ -222,6 +222,7 @@ describe('DataTable row interaction', () => {
 
   it('keeps standard list pages aligned with the sidebar layout vertical inset', () => {
     const fixedHeightViews = [
+      'ApprovalCenter',
       'Contracts',
       'Customers',
       'CustomerTracking',
@@ -236,13 +237,6 @@ describe('DataTable row interaction', () => {
       const source = readView(viewName)
       const expectedHeight = 'height="calc(100vh - 65px)"'
       expect(source).toContain(expectedHeight)
-    }
-
-    const approvalSource = readView('ApprovalCenter')
-    expect(approvalSource).toContain('height="calc(100vh - 52px)"')
-
-    for (const viewName of [...fixedHeightViews, 'ApprovalCenter']) {
-      const source = readView(viewName)
       expect(source).not.toContain('height="calc(100vh - 104px)"')
       expect(source).not.toContain('height="calc(100vh - 120px)"')
       expect(source).not.toContain('height="calc(100vh - 136px)"')

@@ -95,6 +95,21 @@ vi.mock('@/components/crmwolf', () => ({
     props: { row: Object, primaryActions: Array, secondaryActions: Array },
     setup: () => () => h('div', { 'data-testid': 'table-row-actions' }),
   }),
+  PersonAvatar: defineComponent({
+    name: 'PersonAvatar',
+    props: {
+      name: { type: String, default: undefined },
+      avatarUrl: { type: String, default: undefined },
+      seed: { type: [String, Number], default: undefined },
+      size: { type: String, default: 'xs' },
+      showName: { type: Boolean, default: true },
+      emptyText: { type: String, default: '-' },
+    },
+    setup: (props, { attrs }) => () => {
+      const normalized = (props.name ?? '').trim()
+      return h('span', attrs, normalized !== '' ? (props.showName ? normalized : '') : props.emptyText)
+    },
+  }),
 }))
 
 vi.mock('@/components/ui/button', () => ({

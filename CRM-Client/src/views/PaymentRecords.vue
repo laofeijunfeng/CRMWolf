@@ -19,7 +19,7 @@ import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -901,7 +901,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
     <!-- DataTable -->
     <DataTable
       v-model:filters="activeFilters"
@@ -1152,7 +1152,10 @@ defineExpose({
       <!-- 负责人（含团队成员） -->
       <template #cell-owner_name="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_name || '-' }}</span>
+          <PersonAvatar
+            :name="row.owner_name"
+            :seed="row.owner_id ?? row.owner_name"
+          />
           <span
             v-if="row.commission_member_name"
             class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"

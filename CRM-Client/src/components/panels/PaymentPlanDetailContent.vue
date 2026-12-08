@@ -72,7 +72,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
-import { AmountText, DataViewStatePanel } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, PersonAvatar } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeItem,
   type MobileAttributeTile
@@ -908,11 +908,13 @@ watch(
                       :disable-collapse="true"
                     />
                     <DetailSheetFieldGrid v-else>
-                      <DetailSheetField
-                        label="审批人"
-                        :icon="User"
-                        :value="currentApproverName"
-                      />
+                      <DetailSheetField label="审批人" :icon="User">
+                        <PersonAvatar
+                          :name="currentApproverName"
+                          :seed="currentApproverName"
+                          :empty-text="currentApproverName === '待分配' ? '待分配' : '-'"
+                        />
+                      </DetailSheetField>
                       <DetailSheetField
                         label="提交时间"
                         :icon="Clock"
@@ -1038,6 +1040,7 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .payment-sheet-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  background: hsl(var(--background));
 }
 
 .payment-sheet-header {

@@ -20,14 +20,13 @@
 
 颜色遵循[颜色令牌](../foundations/color-tokens.md)。圆角、阴影和叠放遵循[圆角与层级](../foundations/radius-elevation.md)：
 
-- Menu 与 Panel 使用 `--radius-xl` 与 `--shadow-2`；Menu 最小宽度 `--menu-min-width`。
-- Tooltip 使用 `--radius-md` 与 `--shadow-2`。
+- 交互型 Menu 与 Panel 一律使用 **100% 不透明实底 `--popover` 表面（禁止半透明毛玻璃透底）**、`--radius-xl` 与 `--shadow-2`；Menu 最小宽度 `--menu-min-width`，Panel 采用标准宽度档位（紧凑型 `--popover-w-sm` / 表单筛选型 `--popover-w-md`），统一使用 `$space-3`（`p-space-3`）内边距。
+- 纯只读悬停提示：Tooltip 使用 `--radius-md` 与 `--shadow-2`；图表悬停读数 Tooltip（如 `AreaTrendChart`）不承担点击交互，允许保留轻毛玻璃（`--surface-glass`）以透出下方数据线。
 - Modal（Dialog / AlertDialog / Sheet）主体一律使用 `--card` 表面、`--radius-xl` 与 `--shadow-3`，确保在 `--background` 画布上保持纯白对比。
 - 遮罩使用语义令牌：抽屉类（Sheet / DetailSheet）用 `--scrim-sheet`，模态弹窗（Dialog / AlertDialog）用 `--scrim-modal`，禁止使用高不透明纯黑遮罩。
 - 数值见[令牌数值](../foundations/token-values.md#圆角与阴影)。
 
-Menu 容器使用紧凑内边距；Panel 容器内边距为 0 时，内部 chrome 使用模块内间距。标题使用正文半粗，菜单项使用正文中等，辅助信息使用说明字号，均见[排版](../foundations/typography.md)。图标使用 `--icon-sm`，与文字间距使用关联元素间距。
-
+Menu 容器使用紧凑内边距；Panel 容器默认使用 `$space-3` 统一内边距（若内容分 header/body/footer 三段时，各段水平内边距亦对齐 `$space-3`）。标题使用正文半粗，菜单项使用正文中等，辅助信息使用说明字号，均见[排版](../foundations/typography.md)。图标使用 `--icon-sm`，与文字间距使用关联元素间距。
 Panel 标题栏的 X 只关闭浮层，不清空内容。清空、恢复默认放在底栏次按钮。底栏主次按钮只用文字，不加装饰图标；添加条件可以保留加号。表单控件高度跟随输入。内容型 Hover 的标题和留白跟随 Panel，金额与阶段可以保留更高密度。
 
 ## 落地边界

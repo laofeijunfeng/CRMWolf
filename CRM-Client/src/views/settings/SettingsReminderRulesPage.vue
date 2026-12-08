@@ -619,7 +619,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
         </div>
       </DetailSheetHeader>
       <ErrorState v-if="saveError" variant="error" :title="saveError.title" :description="saveError.description" class="mx-space-4 mt-space-4 sm:mx-space-6" />
-      <div v-if="selectedRule && (selectedRule.version !== 2 || !canEdit)" class="flex min-h-0 flex-1 flex-col gap-space-6 overflow-y-auto p-space-4 sm:p-space-6">
+      <div v-if="selectedRule && (selectedRule.version !== 2 || !canEdit)" class="flex min-h-0 flex-1 flex-col gap-space-6 overflow-y-auto bg-background p-space-4 sm:p-space-6">
         <DetailSheetSectionCard title="触发与条件">
           <p
             v-if="selectedRule.version !== 2"
@@ -674,10 +674,10 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           </DetailSheetFieldGrid>
         </DetailSheetSectionCard>
       </div>
-      <div v-else class="grid min-h-0 flex-1 gap-space-4 overflow-y-auto bg-muted/40 p-space-4 sm:p-space-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+      <div v-else class="grid min-h-0 flex-1 gap-space-4 overflow-y-auto bg-background p-space-4 sm:p-space-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <section class="space-y-3">
           <h3 class="text-sm font-semibold">当以下情况发生时</h3>
-          <div class="space-y-4 rounded-xl border bg-background p-4">
+          <div class="space-y-4 rounded-xl border border-hairline bg-card p-4 shadow-1">
             <p class="text-xs text-muted-foreground">第 1 步</p>
             <InputField id="reminder-rule-name" label="规则名称" :model-value="draft.name" placeholder="规则名称" @update:model-value="draft.name = String($event)" />
             <SelectField id="reminder-rule-object" label="选择业务对象" :model-value="draft.object_type" :options="objectOptions" @update:model-value="selectObject" />
@@ -691,7 +691,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
               @update:model-value="draft.trigger_time = $event"
             />
           </div>
-          <div class="space-y-3 rounded-xl border bg-background p-4">
+          <div class="space-y-3 rounded-xl border border-hairline bg-card p-4 shadow-1">
             <h4 class="text-sm font-medium">同时满足以下条件</h4>
             <div class="hidden grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] gap-2 px-3 text-xs text-muted-foreground sm:grid">
               <span>字段</span><span>条件</span><span>值</span><span class="w-9" />
@@ -715,7 +715,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
         <div class="hidden items-center justify-center text-muted-foreground md:flex">→</div>
         <section class="space-y-3">
           <h3 class="text-sm font-semibold">就执行以下操作</h3>
-          <div class="space-y-4 rounded-xl border bg-background p-4">
+          <div class="space-y-4 rounded-xl border border-hairline bg-card p-4 shadow-1">
             <Button type="button" variant="secondary" class="justify-start">发送飞书消息</Button>
             <MultiSelectField label="对象成员" :model-value="draft.recipients.filter(value => !value.startsWith('user:'))" :options="recipientChoices" placeholder="选择对象成员" @update:model-value="updateObjectRecipients" />
             <MultiSelectField v-model="selectedTeamMembers" label="指定团队成员" :options="teamMemberOptions" placeholder="选择一个或多个团队成员" />

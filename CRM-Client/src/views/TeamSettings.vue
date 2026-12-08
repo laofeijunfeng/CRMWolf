@@ -15,6 +15,7 @@ import { copyToClipboard } from '@/utils/clipboard'
 import { confirmDialog } from '@/utils/confirmDialog'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
+import { useUserStore } from '@/stores/user'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { useRouteLeaveGuard } from '@/composables/useRouteLeaveGuard'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
@@ -27,6 +28,7 @@ usePageTitle()
 
 const teamStore = useTeamStore()
 const headerStore = useHeaderStore()
+const userStore = useUserStore()
 
 const permissionStore = usePermissionStore()
 const { isOwner, permissionsUnavailable, canAccess } = useSettingsAccess()
@@ -38,11 +40,21 @@ const saving = ref(false)
 const regenerating = ref(false)
 const loadError = ref(false)
 const teamName = ref('')
+const ownerName = ref<string | null>(null)
 
 const hasAccess = computed(() => teamSettings !== undefined && canAccess(teamSettings))
 const canUpdateTeam = computed(() => isOwner.value || permissionStore.hasAnyPermission(['team:settings:update', 'team:manage']))
 const canManageInvite = computed(() => isOwner.value || permissionStore.hasAnyPermission(['team:invite:manage', 'team:manage']))
 const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
+const ownerDisplayText = computed(() => {
+  if (isOwner.value) return '当前用户（团队所有者）'
+  if (ownerName.value !== null && ownerName.value.trim().length > 0) return ownerName.value.trim()
+  const currentUser = userStore.userInfo
+  if (currentUser !== null && String(currentUser.id) === String(team.value?.owner_id ?? '')) {
+    return currentUser.name.trim() || '团队所有者'
+  }
+  return '团队所有者'
+})
 
 useRouteLeaveGuard({
   isDirty: (): boolean => teamName.value.trim() !== (team.value?.name ?? ''),
@@ -70,6 +82,17 @@ const loadTeam = async (): Promise<void> => {
   try {
     team.value = await teamApi.getTeamDetail(currentTeamId)
     teamName.value = team.value.name
+    ownerName.value = null
+    if (!isOwner.value && typeof teamApi.getTeamMembers === 'function') {
+      try {
+        const members = await teamApi.getTeamMembers(currentTeamId)
+        const matchedOwner = members.find((member) => String(member.id) === String(team.value?.owner_id ?? ''))
+        const matchedOwnerName = matchedOwner?.name?.trim() ?? ''
+        ownerName.value = matchedOwnerName.length > 0 ? matchedOwnerName : null
+      } catch {
+        ownerName.value = null
+      }
+    }
   } catch (error: unknown) {
     loadError.value = true
     handleApiError(error, '获取团队信息')
@@ -214,7 +237,7 @@ watch(hasAccess, (ok) => {
             <CardDescription class="sm:hidden">所有权转移需要二次确认。</CardDescription>
           </CardHeader>
           <CardContent>
-            <p class="text-sm">{{ isOwner ? '当前用户（团队所有者）' : team.owner_id }}</p>
+            <p class="text-sm">{{ ownerDisplayText }}</p>
           </CardContent>
         </Card>
         <div class="settings-form-actions">

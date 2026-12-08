@@ -61,7 +61,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { AmountText, DataViewStatePanel, FileAttachment } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar } from '@/components/crmwolf'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
@@ -1321,7 +1321,7 @@ onBeforeUnmount((): void => {
             <DropdownMenuContent align="end">
               <DropdownMenuItem
                 v-if="canRedOffset"
-                class="min-h-touch-target text-danger"
+                class="min-h-touch-target text-tone-danger"
                 :disabled="redOffsetting"
                 @select="handleOpenRedOffset"
               >
@@ -1330,7 +1330,7 @@ onBeforeUnmount((): void => {
               </DropdownMenuItem>
               <DropdownMenuItem
                 v-if="canDelete"
-                class="min-h-touch-target text-danger"
+                class="min-h-touch-target text-tone-danger"
                 :disabled="deleting"
                 @select="handleDelete"
               >
@@ -1375,7 +1375,7 @@ onBeforeUnmount((): void => {
         </div>
       </DetailSheetHeader>
 
-      <ScrollArea class="flex-1" :class="{ 'min-h-0': isSourceMode }">
+      <ScrollArea class="flex-1 bg-background" :class="{ 'min-h-0': isSourceMode }">
         <div class="sheet-body">
           <template v-if="loading">
             <DetailSheetSkeleton :cards="2" />
@@ -1485,7 +1485,12 @@ onBeforeUnmount((): void => {
                       <User aria-hidden="true" />
                       申请人
                     </span>
-                    <span class="attribute-value">{{ formatText(invoiceInfo.applicant_name) }}</span>
+                    <span class="attribute-value">
+                      <PersonAvatar
+                        :name="invoiceInfo.applicant_name"
+                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
+                      />
+                    </span>
                   </div>
                   <div class="attribute-item">
                     <span class="attribute-label">
@@ -1499,7 +1504,12 @@ onBeforeUnmount((): void => {
                       <User aria-hidden="true" />
                       审批人
                     </span>
-                    <span class="attribute-value">{{ formatText(invoiceInfo.reviewer_name) }}</span>
+                    <span class="attribute-value">
+                      <PersonAvatar
+                        :name="invoiceInfo.reviewer_name"
+                        :seed="invoiceInfo.reviewer_id ?? invoiceInfo.reviewer_name"
+                      />
+                    </span>
                   </div>
                   <div class="attribute-item">
                     <span class="attribute-label">

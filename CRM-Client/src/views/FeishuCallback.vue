@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { CheckCircle2, Loader2, XCircle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import AuthShell from '@/layouts/AuthShell.vue'
 import { authApi } from '@/api/auth'
 import { oauthApi } from '@/api/oauth'
 import { useTeamStore } from '@/stores/team'
@@ -90,17 +90,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="feishu-callback min-h-dvh flex items-center justify-center bg-background px-4 py-4">
-    <Card class="w-full max-w-[420px] overflow-hidden">
-      <CardContent class="feishu-callback__content">
-        <Loader2 v-if="loading" class="h-8 w-8 animate-spin text-brand" />
-        <XCircle v-else-if="failed" class="h-8 w-8 text-tone-danger" />
-        <CheckCircle2 v-else class="h-8 w-8 text-tone-success" />
-        <h1>{{ message }}</h1>
-        <Button v-if="failed" variant="outline" class="w-full" @click="router.replace('/login')">返回登录</Button>
-      </CardContent>
-    </Card>
-  </main>
+  <AuthShell :title="message">
+    <div class="feishu-callback__content">
+      <Loader2 v-if="loading" class="h-8 w-8 animate-spin text-brand" />
+      <XCircle v-else-if="failed" class="h-8 w-8 text-tone-danger" />
+      <CheckCircle2 v-else class="h-8 w-8 text-tone-success" />
+      <Button v-if="failed" variant="outline" class="w-full" @click="router.replace('/login')">返回登录</Button>
+    </div>
+  </AuthShell>
 </template>
 
 <style scoped lang="scss">
@@ -108,18 +105,10 @@ onMounted(() => {
 
 .feishu-callback__content {
   display: flex;
-  min-height: 180px;
+  min-height: 96px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: $space-4;
-  padding: $space-6;
-
-  h1 {
-    margin: 0;
-    color: hsl(var(--foreground));
-    font-size: var(--font-size-title);
-    font-weight: 600;
-  }
 }
 </style>

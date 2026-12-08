@@ -19,7 +19,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -870,7 +870,10 @@ watchEffect(() => {
       <!-- 申请人（含创建时间） -->
       <template #cell-applicant_name="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.applicant_name || '-' }}</span>
+          <PersonAvatar
+            :name="row.applicant_name"
+            :seed="row.applicant_id ?? row.applicant_name"
+          />
           <span
             v-if="row.created_time"
             class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
@@ -912,7 +915,6 @@ watchEffect(() => {
 
 .invoices-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;
@@ -923,7 +925,6 @@ watchEffect(() => {
 @media (max-width: $bp-sm - 1) {
   .invoices-page {
     padding: $space-2 var(--page-padding) var(--page-padding);
-    background: hsl(var(--background));
     gap: $space-3;
   }
 }

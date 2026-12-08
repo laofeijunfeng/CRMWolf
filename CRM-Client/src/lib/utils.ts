@@ -12,6 +12,7 @@ const twMerge = extendTailwindMerge({
       h: [{ h: ['touch-target', 'control-xs', 'control-sm', 'control', 'control-lg', 'context-tabs'] }],
       'min-h': [{ 'min-h': ['touch-target', 'control-xs', 'control'] }],
       'min-w': [{ 'min-w': ['touch-target', 'menu'] }],
+      w: [{ w: ['popover-sm', 'popover-md'] }],
       size: [{ size: ['control-sm', 'control', 'control-lg', 'icon-xs', 'icon-sm', 'icon-lg'] }],
       px: [{ px: ['control-xs', 'control-sm', 'control', 'control-lg'] }],
       gap: [{ gap: ['control-sm', 'control'] }],

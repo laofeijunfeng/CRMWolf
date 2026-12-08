@@ -409,7 +409,7 @@ onBeforeUnmount(() => {
 
 :global(.list-sort-popover) {
   width: max-content;
-  max-width: calc(100vw - #{$space-6});
+  max-width: calc(100vw - 2rem);
   padding: 0;
   overflow: visible;
 }
@@ -428,7 +428,7 @@ onBeforeUnmount(() => {
 
 .sort-field-list {
   width: 180px;
-  background: hsl(var(--card));
+  background: transparent;
   border-radius: var(--radius-xl);
   max-height: 360px;
   margin: 0;
@@ -499,14 +499,14 @@ onBeforeUnmount(() => {
   right: calc(100% + #{$space-2});
   left: auto;
   width: max-content;
-  min-width: 160px;
-  max-width: min(360px, calc(100vw - 220px));
+  min-width: var(--menu-min-width);
+  max-width: min(var(--popover-w-md), calc(100vw - 220px));
   max-height: calc(100vh - #{$space-6});
-  padding: $space-2;
+  padding: $space-3;
   overflow: auto;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  background: hsl(var(--card));
+  background: hsl(var(--popover));
   box-shadow: var(--shadow-2);
 }
 
@@ -528,8 +528,9 @@ onBeforeUnmount(() => {
 .sort-field-grouped-pane {
   display: flex;
   flex-direction: column;
-  width: 240px;
-  background: hsl(var(--card));
+  width: var(--popover-w-sm);
+  max-width: calc(100vw - 2rem);
+  background: hsl(var(--popover));
   border-radius: var(--radius-xl);
   overflow: hidden;
 }
@@ -538,13 +539,13 @@ onBeforeUnmount(() => {
   position: relative;
   display: flex;
   align-items: center;
-  padding: $space-2;
+  padding: $space-3;
   border-bottom: 1px solid hsl(var(--border));
 }
 
 .sort-search-icon {
   position: absolute;
-  left: calc(#{$space-2} + #{$space-2});
+  left: calc(#{$space-3} + #{$space-2});
   width: var(--icon-sm);
   height: var(--icon-sm);
   color: hsl(var(--muted-foreground));
@@ -558,7 +559,7 @@ onBeforeUnmount(() => {
 
 .sort-search-clear {
   position: absolute;
-  right: calc(#{$space-2} + 4px);
+  right: calc(#{$space-3} + 4px);
   display: inline-flex;
   align-items: center;
   justify-content: center;

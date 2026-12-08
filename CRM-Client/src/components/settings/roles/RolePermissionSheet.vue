@@ -294,7 +294,7 @@ const handleSync = async (): Promise<void> => {
     <div
       v-if="activeTab !== 'preview'"
       data-testid="role-sheet-body"
-      class="flex-1 min-h-0 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
+      class="flex-1 min-h-0 overflow-y-auto bg-background md:flex md:flex-col md:overflow-hidden"
     >
       <div class="px-space-6 py-space-6 md:flex md:flex-1 md:min-h-0 md:flex-col">
         <DataViewStatePanel
@@ -474,7 +474,7 @@ const handleSync = async (): Promise<void> => {
       </div>
     </div>
 
-    <ScrollArea v-else class="flex-1 min-h-0">
+    <ScrollArea v-else class="flex-1 min-h-0 bg-background">
       <div class="px-space-6 py-space-6">
         <DataViewStatePanel
           :state="permissionState"

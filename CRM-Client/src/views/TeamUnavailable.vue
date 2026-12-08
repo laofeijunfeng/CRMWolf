@@ -1,41 +1,36 @@
 <template>
-  <main class="team-unavailable" role="main" aria-labelledby="team-unavailable-title">
-    <Card class="team-unavailable__card">
-      <CardHeader>
-        <CardTitle id="team-unavailable-title">暂时无法获取团队信息</CardTitle>
-        <CardDescription>
-          团队服务请求失败，不代表您没有团队。请检查网络后重试。
-        </CardDescription>
-      </CardHeader>
-      <CardContent class="team-unavailable__content">
-        <p v-if="retrying" class="text-sm text-muted-foreground">正在重新获取团队信息…</p>
-        <p v-else-if="teamStore.loadState === 'error'" class="text-sm text-tone-danger" role="alert">仍然无法获取团队信息，请稍后重试。</p>
-        <p v-else-if="teamStore.loadState === 'ready' && !teamStore.hasTeam()" class="text-sm text-muted-foreground">
-          当前账号还没有加入团队，请创建或加入一个团队。
-        </p>
-        <div class="team-unavailable__actions">
-          <Button :disabled="retrying" @click="retryTeamLoad">
-            {{ retrying ? '重试中…' : '重试' }}
-          </Button>
-          <Button
-            v-if="teamStore.loadState === 'ready' && !teamStore.hasTeam()"
-            variant="outline"
-            :disabled="retrying"
-            @click="goToOnboarding"
-          >
-            去设置团队
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  </main>
+  <AuthShell
+    title="暂时无法获取团队信息"
+    description="团队服务请求失败，不代表您没有团队。请检查网络后重试。"
+  >
+    <div class="team-unavailable__content">
+      <p v-if="retrying" class="text-sm text-muted-foreground">正在重新获取团队信息…</p>
+      <p v-else-if="teamStore.loadState === 'error'" class="text-sm text-tone-danger" role="alert">仍然无法获取团队信息，请稍后重试。</p>
+      <p v-else-if="teamStore.loadState === 'ready' && !teamStore.hasTeam()" class="text-sm text-muted-foreground">
+        当前账号还没有加入团队，请创建或加入一个团队。
+      </p>
+      <div class="team-unavailable__actions">
+        <Button :disabled="retrying" @click="retryTeamLoad">
+          {{ retrying ? '重试中…' : '重试' }}
+        </Button>
+        <Button
+          v-if="teamStore.loadState === 'ready' && !teamStore.hasTeam()"
+          variant="outline"
+          :disabled="retrying"
+          @click="goToOnboarding"
+        >
+          去设置团队
+        </Button>
+      </div>
+    </div>
+  </AuthShell>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import AuthShell from '@/layouts/AuthShell.vue'
 import { useTeamStore } from '@/stores/team'
 import { createAuthReturnQuery, getSafeAuthReturnPath } from '@/utils/authRecovery'
 
@@ -69,18 +64,6 @@ const retryTeamLoad = async (): Promise<void> => {
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
-
-.team-unavailable {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: $space-4;
-  background: hsl(var(--background));
-}
-
-.team-unavailable__card {
-  width: min(100%, 480px);
-}
 
 .team-unavailable__content {
   display: grid;

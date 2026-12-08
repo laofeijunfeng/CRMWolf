@@ -51,6 +51,11 @@ const config: Config = {
 			warning: 'hsl(var(--status-warning) / <alpha-value>)',
 			danger: 'hsl(var(--status-danger) / <alpha-value>)',
 			info: 'hsl(var(--status-info) / <alpha-value>)',
+			'brand-indicator': 'hsl(var(--brand-indicator) / <alpha-value>)',
+			'success-indicator': 'hsl(var(--status-success-indicator) / <alpha-value>)',
+			'warning-indicator': 'hsl(var(--status-warning-indicator) / <alpha-value>)',
+			'danger-indicator': 'hsl(var(--status-danger-indicator) / <alpha-value>)',
+			'info-indicator': 'hsl(var(--status-info-indicator) / <alpha-value>)',
 			'wash-hover': 'var(--wash-hover)',
 			'wash-selected': 'var(--wash-selected)',
 			sidebar: {
@@ -121,6 +126,10 @@ const config: Config = {
 			'touch-target': 'var(--touch-target)',
 			menu: 'var(--menu-min-width)'
 		},
+		width: {
+			'popover-sm': 'var(--popover-w-sm)',
+			'popover-md': 'var(--popover-w-md)'
+		},
 		// 根字号为 14px，rem 间距档（p-1、gap-2…）会按 0.875 缩放；space-N 档固定为 px，与 $space-N 一致
 		spacing: {
 			'space-1': '4px',
@@ -146,6 +155,7 @@ const config: Config = {
 		textColor: {
 			// 状态色的文字与图标：基色 --status-fg-mix + 前景，与 [data-tone] 同一条派生
 			tone: {
+				brand: 'color-mix(in srgb, hsl(var(--brand)) var(--status-fg-mix), hsl(var(--foreground)))',
 				success: 'color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)))',
 				warning: 'color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)))',
 				danger: 'color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)))',

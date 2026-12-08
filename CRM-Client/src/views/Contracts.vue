@@ -20,7 +20,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Send, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -1051,7 +1051,11 @@ defineExpose({
 
       <!-- 负责人 -->
       <template #cell-owner_id="{ row }">
-        {{ row.owner_info?.name || '-' }}
+        <PersonAvatar
+          :name="row.owner_info?.name"
+          :avatar-url="row.owner_info?.avatar_url"
+          :seed="row.owner_info?.id"
+        />
       </template>
 
       <!-- 合同金额（含客单价） -->
@@ -1129,7 +1133,6 @@ defineExpose({
 
 .contracts-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;
@@ -1140,7 +1143,6 @@ defineExpose({
 @media (max-width: $bp-sm - 1) {
   .contracts-page {
     padding: $space-2 var(--page-padding) var(--page-padding);
-    background: hsl(var(--background));
     gap: $space-3;
   }
 }

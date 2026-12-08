@@ -475,7 +475,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   min-height: 0;
 }
 
-.main-view--fixed :deep(.business-board-page) {
+.main-view--fixed :deep(.business-journeys-page) {
   flex: 1;
   min-height: 0;
 }

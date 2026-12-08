@@ -7,9 +7,9 @@ defineProps<Props>()
 </script>
 
 <template>
-  <main class="settings-content" :aria-label="ariaLabel">
+  <section class="settings-content" :aria-label="ariaLabel">
     <slot />
-  </main>
+  </section>
 </template>
 
 <style scoped lang="scss">

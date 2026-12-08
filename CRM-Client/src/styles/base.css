@@ -40,11 +40,16 @@
   --wash-hover: color-mix(in srgb, hsl(var(--foreground)) 4%, transparent);
   --wash-selected: color-mix(in srgb, hsl(var(--foreground)) 8%, transparent);
 
-  /* ---------- 状态语气：每种 1 个基色，浅底与文字由基色派生 ---------- */
+  /* ---------- 状态语气：基色守住文字 ≥4.5:1，指示色用于圆点/进度条/图表 ---------- */
+  --brand-indicator: var(--brand); /* #0071E3 */
   --status-success: 135 59% 34.1%; /* #248A3D */
+  --status-success-indicator: 135 59% 49.2%; /* #34C759 Apple Vibrant Green */
   --status-warning: 32 100% 39.4%; /* #C96A00 */
+  --status-warning-indicator: 35 100% 50%; /* #FF9500 Apple Vibrant Amber */
   --status-danger: 3 89% 54%; /* #FF3B30 */
+  --status-danger-indicator: 3 100% 59.4%; /* #FF3B30 Apple Vibrant Red */
   --status-info: 241 73% 63%; /* #5856D6 */
+  --status-info-indicator: var(--status-info); /* #5856D6 Apple Indigo */
   --status-neutral: var(--muted-foreground);
   --status-bg-mix: 12%;
   --status-fg-mix: 62%; /* 语气文字在 card/background 与自身 12% 浅底上 ≥4.5:1；success 最低（页面底色上 4.59），muted 与水洗底色上更低，不放语气文字 */
@@ -65,12 +70,13 @@
   --sidebar-active-bg: linear-gradient(180deg, hsl(var(--brand) / 0.13), hsl(var(--brand) / 0.08));
   --sidebar-active-border: hsl(var(--brand) / 0.15);
 
-  /* ---------- 图表：品牌蓝 + 状态色 ---------- */
-  --chart-1: var(--brand);
-  --chart-2: var(--status-success);
-  --chart-3: var(--status-warning);
-  --chart-4: var(--status-info);
+  /* ---------- 图表：高饱和指示色系列 ---------- */
+  --chart-1: var(--brand-indicator);
+  --chart-2: var(--status-success-indicator);
+  --chart-3: var(--status-warning-indicator);
+  --chart-4: var(--status-info-indicator);
   --chart-5: var(--muted-foreground);
+  --progress-gradient: linear-gradient(90deg, hsl(var(--brand-indicator)), hsl(var(--status-info-indicator)));
 
   /* ---------- v5 Apple Bento 表面与环境光 ---------- */
   --canvas-ambient:
@@ -81,6 +87,9 @@
   --surface-glass: rgb(255 255 255 / 0.78);
   --surface-glass-border: rgb(255 255 255 / 0.82);
   --surface-glass-blur: 28px;
+  --surface-table-header: hsl(var(--background) / 0.86);
+  --surface-table-header-blur: 16px;
+  --surface-table-footer-fade: linear-gradient(to bottom, hsl(var(--background) / 0), hsl(var(--background) / 0.92) 68%, hsl(var(--background)));
   --surface-segmented: rgb(0 0 0 / 0.045);
   --hairline: rgb(0 0 0 / 0.055);
 
@@ -117,6 +126,8 @@
   --icon-lg: 18px;
   --touch-target: 44px;
   --menu-min-width: 160px;
+  --popover-w-sm: 280px;
+  --popover-w-md: 380px;
   /* 弹窗宽度 5 档（D-5）：Dialog 默认 md，AlertDialog 固定 sm */
   --dialog-w-sm: 440px;
   --dialog-w-md: 560px;
@@ -212,16 +223,18 @@
 }
 
 @layer components {
-  /* ---------- 状态语气：缺省中性，success/warning/danger/info 四种 ---------- */
-  /* [data-tone] 仅派生 --tone 与前景文字色；需要浅底表面时显式加 .tone-surface */
+  /* ---------- 状态语气：缺省中性，brand/success/warning/danger/info 五种 ---------- */
+  /* [data-tone] 派生 --tone（文字/浅底）与 --tone-indicator（高饱和指示点）；需要浅底表面时显式加 .tone-surface */
   [data-tone] {
     --tone: var(--status-neutral);
+    --tone-indicator: var(--status-neutral);
     color: color-mix(in srgb, hsl(var(--tone)) var(--status-fg-mix), hsl(var(--foreground)));
   }
-  [data-tone='success'] { --tone: var(--status-success); }
-  [data-tone='warning'] { --tone: var(--status-warning); }
-  [data-tone='danger'] { --tone: var(--status-danger); }
-  [data-tone='info'] { --tone: var(--status-info); }
+  [data-tone='brand'] { --tone: var(--brand); --tone-indicator: var(--brand-indicator); }
+  [data-tone='success'] { --tone: var(--status-success); --tone-indicator: var(--status-success-indicator); }
+  [data-tone='warning'] { --tone: var(--status-warning); --tone-indicator: var(--status-warning-indicator); }
+  [data-tone='danger'] { --tone: var(--status-danger); --tone-indicator: var(--status-danger-indicator); }
+  [data-tone='info'] { --tone: var(--status-info); --tone-indicator: var(--status-info-indicator); }
 
   :where(.tone-surface[data-tone]) {
     background-color: color-mix(in srgb, hsl(var(--tone)) var(--status-bg-mix), transparent);

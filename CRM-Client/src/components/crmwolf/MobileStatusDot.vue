@@ -6,7 +6,7 @@
 </template>
 
 <script setup lang="ts">
-export type MobileStatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+export type MobileStatusTone = 'neutral' | 'brand' | 'info' | 'success' | 'warning' | 'danger'
 
 withDefaults(
   defineProps<{
@@ -39,7 +39,7 @@ withDefaults(
   width: var(--mobile-dot-size, 8px);
   height: var(--mobile-dot-size, 8px);
   border-radius: var(--radius-pill);
-  background-color: hsl(var(--tone, var(--status-neutral)));
+  background-color: hsl(var(--tone-indicator, var(--status-neutral)));
   flex-shrink: 0;
 }
 

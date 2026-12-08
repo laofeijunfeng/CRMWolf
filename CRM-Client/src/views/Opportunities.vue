@@ -20,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -1311,7 +1311,11 @@ defineExpose({
       <!-- 负责人（含创建时间） -->
       <template #cell-owner="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_info?.name || '-' }}</span>
+          <PersonAvatar
+            :name="row.owner_info?.name"
+            :avatar-url="row.owner_info?.avatar_url"
+            :seed="row.owner_info?.id ?? row.owner_id"
+          />
           <span
             v-if="row.created_time"
             class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
@@ -1395,7 +1399,6 @@ defineExpose({
 
 .opportunities-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;
@@ -1406,7 +1409,6 @@ defineExpose({
 @media (max-width: $bp-sm - 1) {
   .opportunities-page {
     padding: $space-2 var(--page-padding) var(--page-padding);
-    background: hsl(var(--background));
     gap: $space-3;
   }
 }

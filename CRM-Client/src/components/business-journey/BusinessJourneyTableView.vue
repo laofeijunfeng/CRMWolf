@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useSlots } from 'vue'
 import { Copy, Eye } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
@@ -331,7 +331,11 @@ function setDisplayMode(value: string): void {
       </div>
     </template>
     <template #cell-owner_id="{ row }">
-      {{ row.owner?.name || '-' }}
+      <PersonAvatar
+        :name="row.owner?.name"
+        :avatar-url="row.owner?.avatar_url"
+        :seed="row.owner?.id"
+      />
     </template>
     <template #cell-last_event_at="{ row }">
       <div class="data-table-stacked-cell">

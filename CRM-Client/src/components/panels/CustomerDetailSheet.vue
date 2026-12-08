@@ -27,7 +27,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { ContextTabs } from '@/components/crmwolf'
+import { ContextTabs, PersonAvatar } from '@/components/crmwolf'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 
@@ -1432,10 +1432,11 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 <span v-if="customer?.company_scale" class="customer-detail-sheet__meta-badge">
                   {{ customer.company_scale }}
                 </span>
-                <span v-if="customer?.owner_info?.name" class="inline-flex items-center gap-space-1">
-                  <User class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span>{{ customer.owner_info.name }}</span>
-                </span>
+                <PersonAvatar
+                  v-if="customer?.owner_info?.name"
+                  :name="customer.owner_info.name"
+                  :seed="customer.owner_info.id ?? customer.owner_id"
+                />
                 <span v-if="!customer">{{ loading ? '正在加载客户详情' : '查看客户基础信息、活动与业务旅程' }}</span>
               </div>
             </div>
@@ -1452,7 +1453,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
         </DetailSheetHeader>
 
         <!-- Content -->
-        <ScrollArea ref="detailScrollAreaRef" class="flex-1" :class="isSourceMode ? 'min-h-0' : undefined">
+        <ScrollArea ref="detailScrollAreaRef" class="flex-1 bg-background" :class="isSourceMode ? 'min-h-0' : undefined">
           <div v-if="loading && customer === null" class="p-space-6" aria-busy="true" aria-live="polite">
             <DetailSheetSkeleton :cards="2" />
           </div>
@@ -1667,11 +1668,12 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                     :icon="MapPin"
                     :value="customer?.city"
                   />
-                  <DetailSheetField
-                    label="负责销售"
-                    :icon="User"
-                    :value="customer?.owner_info?.name"
-                  />
+                  <DetailSheetField label="负责销售" :icon="User">
+                    <PersonAvatar
+                      :name="customer?.owner_info?.name"
+                      :seed="customer?.owner_info?.id ?? customer?.owner_id"
+                    />
+                  </DetailSheetField>
                   <DetailSheetField
                     label="采购方式"
                     :icon="CreditCard"
@@ -1695,11 +1697,12 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                     :value="isPermanentLicense(customer ?? {}) ? LICENSE_PERMANENT_TEXT : formatDate(customer?.license_expiry_date)"
                     tabular
                   />
-                  <DetailSheetField
-                    label="创建人"
-                    :icon="User"
-                    :value="customer?.creator_info?.name"
-                  />
+                  <DetailSheetField label="创建人" :icon="User">
+                    <PersonAvatar
+                      :name="customer?.creator_info?.name"
+                      :seed="customer?.creator_info?.id ?? customer?.creator_id"
+                    />
+                  </DetailSheetField>
                   <DetailSheetField
                     label="创建时间"
                     :icon="Calendar"
@@ -2307,10 +2310,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   display: flex;
   flex-direction: column;
   gap: $space-3;
-  padding: $space-4;
-  border-radius: var(--radius-lg);
-  background: hsl(var(--muted));
-  border: 1px solid var(--hairline);
 }
 
 .customer-analysis-summary__grid {

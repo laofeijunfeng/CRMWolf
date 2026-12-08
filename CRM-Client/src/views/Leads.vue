@@ -21,7 +21,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, SelectField, TableRowActions, TableToolbarButton, TextareaField, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TableToolbarButton, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -917,7 +917,12 @@ watchEffect(() => {
       <!-- 负责人（含创建时间） -->
       <template #cell-owner="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="block min-w-0 max-w-full truncate text-body text-foreground">{{ row.owner_info?.name || '未分配' }}</span>
+          <PersonAvatar
+            :name="row.owner_info?.name"
+            :avatar-url="row.owner_info?.avatar_url"
+            :seed="row.owner_info?.id ?? row.owner_id"
+            empty-text="未分配"
+          />
           <span v-if="row.created_time" class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground">
             {{ formatDateTime(row.created_time) }}
           </span>
@@ -1015,7 +1020,6 @@ watchEffect(() => {
 
 .leads-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;
@@ -1026,7 +1030,6 @@ watchEffect(() => {
 @media (max-width: $bp-sm - 1) {
   .leads-page {
     padding: $space-2 var(--page-padding) var(--page-padding);
-    background: hsl(var(--background));
     gap: $space-3;
   }
 }

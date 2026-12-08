@@ -22,7 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
-import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, StatusBadge, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, MobileStatusTone, TableRowActionSet } from '@/components/crmwolf'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -287,13 +287,18 @@ const allTabs = computed(() => customFilterViews.mergeTabs(tabs.value))
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({ version: 1, columns: activeColumns.value }))
 const columnPreferenceMode = computed<'default' | 'custom'>(() => isCustomFilterViewTab(activeTab.value) ? 'custom' : 'default')
 
+const formatTaskOwnerName = (task: { owner_info?: { name?: string | null } | null }): string => {
+  const name = task.owner_info?.name?.trim() ?? ''
+  return name.length > 0 ? name : '-'
+}
+
 const rows = computed<TrackingRow[]>(() => tasks.value.map((task) => {
   const fallbackDescription = stripActivityMarkdownToPlainText(task.description)
   return {
     ...task,
     customer_name: task.customer?.name ?? '-',
     product_name: task.customer?.product_name ?? '-',
-    owner_name: task.owner_info?.name ?? task.owner_id,
+    owner_name: formatTaskOwnerName(task),
     tracking_content: task.title.trim().length > 0
       ? task.title
       : fallbackDescription.length > 0
@@ -328,13 +333,13 @@ const selectedTaskInitial = computed<string>(() => {
   const label = customerName !== '' ? customerName : title !== '' ? title : '追'
   return label.charAt(0) !== '' ? label.charAt(0) : '追'
 })
-const selectedTaskAttributes = computed<{ label: string; value: string; icon: Component; status?: boolean; tabular?: boolean }[]>(() => {
+const selectedTaskAttributes = computed<{ label: string; value: string; icon: Component; status?: boolean; person?: boolean; tabular?: boolean }[]>(() => {
   const task = selectedTask.value
   if (!task) return []
   return [
     { label: '客户', value: task.customer?.name ?? '-', icon: Building2 },
     { label: '产品', value: task.customer?.product_name ?? '-', icon: Layers },
-    { label: '负责人', value: task.owner_info?.name ?? task.owner_id, icon: User },
+    { label: '负责人', value: formatTaskOwnerName(task), icon: User, person: true },
     { label: '状态', value: selectedPendingConfirmation.value ? '需确认' : statusLabel(task.status), icon: CheckCircle2, status: true },
     { label: '追踪时间', value: formatDateTime(task.due_at), icon: Calendar, tabular: true },
     { label: '完成时间', value: formatDateTime(task.completed_at), icon: CheckCircle2, tabular: true },
@@ -355,7 +360,7 @@ const selectedTaskMobileItems = computed<MobileAttributeItem[]>(() => {
   return [
     { key: 'customer', label: '客户', value: task.customer?.name ?? '-', icon: Building2 },
     { key: 'product', label: '产品', value: task.customer?.product_name ?? '-', icon: Package },
-    { key: 'owner', label: '负责人', value: task.owner_info?.name ?? task.owner_id, icon: User },
+    { key: 'owner', label: '负责人', value: formatTaskOwnerName(task), icon: User },
     {
       key: 'status',
       label: '状态',
@@ -1092,7 +1097,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
     <div v-if="routeCustomerId" class="flex items-center gap-space-3 text-body text-muted-foreground" role="status" data-testid="tracking-customer-scope">
       <span>仅显示客户「{{ routeCustomerName || '所选客户' }}」的追踪</span>
       <Button variant="ghost" size="sm" @click="clearRouteCustomer">查看全部</Button>
@@ -1284,9 +1289,13 @@ watchEffect(() => {
             <span class="tracking-time-badge tabular-nums" :class="`tracking-time-badge--${row.tracking_time_tone}`">
               {{ row.tracking_time }}
             </span>
-            <span v-if="row.owner_name && row.owner_name !== '-'" class="crm-mobile-card__meta">
-              {{ row.owner_name }}
-            </span>
+            <PersonAvatar
+              v-if="row.owner_name && row.owner_name !== '-'"
+              :name="row.owner_name"
+              :avatar-url="row.owner_info?.avatar_url"
+              :seed="row.owner_info?.id ?? row.owner_id"
+              class="crm-mobile-card__meta"
+            />
           </div>
         </div>
       </template>
@@ -1358,7 +1367,7 @@ watchEffect(() => {
           </Button>
         </DetailSheetHeader>
 
-        <ScrollArea class="min-w-0 flex-1 [&_[data-reka-scroll-area-viewport]>div]:!block">
+        <ScrollArea class="min-w-0 flex-1 bg-background [&_[data-reka-scroll-area-viewport]>div]:!block">
           <div class="mobile-detail-sheet-body min-w-0 p-space-6">
             <DetailSheetSkeleton v-if="detailLoading" :cards="2" />
             <Card v-else-if="detailError && !selectedTask" class="rounded-lg border border-hairline bg-card shadow-1">
@@ -1423,6 +1432,12 @@ watchEffect(() => {
                       type="generic"
                       :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
                       :label="attribute.value"
+                    />
+                    <PersonAvatar
+                      v-else-if="attribute.person"
+                      :name="selectedTask.owner_info?.name"
+                      :avatar-url="selectedTask.owner_info?.avatar_url"
+                      :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
                     />
                     <template v-else>{{ attribute.value }}</template>
                   </DetailSheetField>

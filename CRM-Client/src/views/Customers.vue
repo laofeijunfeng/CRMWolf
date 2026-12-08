@@ -22,7 +22,7 @@ import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
@@ -880,8 +880,8 @@ const CUSTOMER_AVATAR_TONE_CLASSES = [
   'bg-brand/10 text-brand',
   'bg-success/10 text-tone-success',
   'bg-warning/10 text-tone-warning',
-  'bg-info/10 text-info',
-  'bg-danger/10 text-danger',
+  'bg-info/10 text-tone-info',
+  'bg-danger/10 text-tone-danger',
   'bg-muted text-muted-foreground',
 ] as const
 
@@ -2193,23 +2193,21 @@ defineExpose({
 
       <template #cell-owner="{ row }">
         <div class="customer-owner-cell data-table-stacked-cell">
-          <span class="inline-flex min-w-0 items-center gap-1.5">
-            <span
-              v-if="row.owner_info?.name"
-              class="customer-owner-avatar inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-caption font-medium leading-none text-foreground"
-              aria-hidden="true"
-            >
-              {{ getInitialChar(row.owner_info.name, '负') }}
-            </span>
-            <span class="customer-owner-name min-w-0 truncate text-body text-muted-foreground">{{ row.owner_info?.name || '-' }}</span>
-          </span>
+          <PersonAvatar
+            class="customer-owner-name"
+            :name="row.owner_info?.name"
+            :seed="row.owner_info?.id ?? row.owner_id"
+          />
           <span v-if="collaboratorNames(row)" class="customer-owner-meta min-w-0 truncate text-caption text-muted-foreground">{{ collaboratorNames(row) }}</span>
         </div>
       </template>
 
       <!-- 创建人 -->
       <template #cell-creator="{ row }">
-        {{ row.creator_info?.name || '-' }}
+        <PersonAvatar
+          :name="row.creator_info?.name"
+          :seed="row.creator_info?.id ?? row.creator_id"
+        />
       </template>
 
       <!-- 创建时间 -->

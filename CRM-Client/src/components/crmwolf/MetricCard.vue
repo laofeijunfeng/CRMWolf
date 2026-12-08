@@ -97,10 +97,12 @@ withDefaults(defineProps<Props>(), {
 
 .metric-card[data-trend='positive'] {
   --metric-tone: var(--status-success);
+  --metric-tone-indicator: var(--status-success-indicator);
 }
 
 .metric-card[data-trend='negative'] {
   --metric-tone: var(--status-danger);
+  --metric-tone-indicator: var(--status-danger-indicator);
 }
 
 .metric-card__header {
@@ -148,7 +150,7 @@ withDefaults(defineProps<Props>(), {
 .metric-card:is([data-trend='positive'], [data-trend='negative']) .metric-card__badge {
   color: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-fg-mix), hsl(var(--foreground)));
   background: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-bg-mix), transparent);
-  border-color: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-border-mix), transparent);
+  border-color: color-mix(in srgb, hsl(var(--metric-tone-indicator)) var(--status-border-mix), transparent);
 }
 
 .metric-card__value {

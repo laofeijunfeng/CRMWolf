@@ -650,6 +650,8 @@ watch(open, (isOpen) => {
 @use '@/styles/tokens.scss' as *;
 
 :global(.column-config-popover) {
+  width: var(--popover-w-sm);
+  max-width: calc(100vw - 2rem);
   padding: 0;
 }
 
@@ -727,7 +729,7 @@ watch(open, (isOpen) => {
 }
 
 :global(.column-config-popover--grouped) {
-  width: 380px;
+  width: var(--popover-w-md);
 }
 
 .column-config-tabs {

@@ -54,7 +54,7 @@ import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
-import { AmountText, DataViewStatePanel, FilePreviewDialog } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FilePreviewDialog, PersonAvatar } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -695,11 +695,13 @@ watch(
                     :icon="User"
                     :value="formatText(detailRecord?.actual_payer_name)"
                   />
-                  <DetailSheetField
-                    label="登记人"
-                    :icon="User"
-                    :value="formatCreator(detailRecord)"
-                  />
+                  <DetailSheetField label="登记人" :icon="User">
+                    <PersonAvatar
+                      :name="detailRecord?.creator_name"
+                      :seed="detailRecord?.creator_id ?? detailRecord?.creator_name"
+                      empty-text="未知登记人"
+                    />
+                  </DetailSheetField>
                   <DetailSheetField
                     label="登记时间"
                     :icon="Clock"
@@ -951,6 +953,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .record-sheet-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  background: hsl(var(--background));
 }
 
 .readonly-error-state {

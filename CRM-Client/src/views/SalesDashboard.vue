@@ -382,8 +382,7 @@ onMounted(() => {
                 <div class="flex items-center gap-space-2">
                   <Progress
                     :model-value="clampPercent(metric.rate)"
-                    class="h-1.5 min-w-0 flex-1 rounded-pill bg-[var(--surface-segmented)]"
-                    indicator-class="rounded-pill bg-brand"
+                    class="min-w-0 flex-1 bg-[var(--surface-segmented)]"
                     :aria-label="getMetricRateText(metric)"
                   />
                   <span class="shrink-0 text-caption font-semibold tabular-nums text-foreground">

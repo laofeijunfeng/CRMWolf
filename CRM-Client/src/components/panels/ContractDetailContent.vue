@@ -82,7 +82,7 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractPaymentPlans from '@/components/ContractPaymentPlans.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
-import { AmountText, DataViewStatePanel, FileAttachment, InputField, TextareaField } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FileAttachment, InputField, PersonAvatar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -896,7 +896,7 @@ onBeforeUnmount((): void => {
     </DetailSheetHeader>
 
       <!-- Content -->
-      <ScrollArea class="flex-1">
+      <ScrollArea class="flex-1 bg-background">
         <div class="sheet-body">
           <template v-if="loading">
             <DetailSheetSkeleton :cards="3" />
@@ -1047,12 +1047,13 @@ onBeforeUnmount((): void => {
                   tabular
                   :muted="!contractInfo.expiry_date"
                 />
-                <DetailSheetField
-                  label="创建人"
-                  :icon="User"
-                  :value="formatText(contractInfo.creator_info?.name)"
-                  :muted="!contractInfo.creator_info?.name"
-                />
+                <DetailSheetField label="创建人" :icon="User" :muted="!contractInfo.creator_info?.name">
+                  <PersonAvatar
+                    :name="contractInfo.creator_info?.name"
+                    :avatar-url="contractInfo.creator_info?.avatar_url"
+                    :seed="contractInfo.creator_info?.id"
+                  />
+                </DetailSheetField>
                 <DetailSheetField
                   label="创建时间"
                   :icon="Clock"

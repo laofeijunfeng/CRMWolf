@@ -864,7 +864,6 @@ defineExpose({
 
 .payment-plans-page {
   padding: var(--page-padding) var(--page-padding) var(--page-padding);
-  background: hsl(var(--background));
   display: flex;
   flex-direction: column;
   gap: $space-6;
@@ -875,7 +874,6 @@ defineExpose({
 @media (max-width: $bp-sm - 1) {
   .payment-plans-page {
     padding: $space-2 var(--page-padding) var(--page-padding);
-    background: hsl(var(--background));
     gap: $space-3;
   }
 }

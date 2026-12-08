@@ -17,31 +17,31 @@
 | `--foreground` | `#1D1D1F` | 主信息与输入值（Apple 深炭，对比度 >15:1）。 |
 | `--muted-foreground` | `#636366` | 次级、辅助与占位文字（Apple Secondary Label，在 `#FFF`/`#F2F2F7` 上 ≥5.2:1）。 |
 | `--border` / `--input` | `#E5E5EA` | 描边与输入框边框（卡片表面优先使用 `--hairline`）。 |
-| `--primary` | `#1D1D1F` | 主操作按钮。 |
-| `--brand` | `#0071E3` | 链接、活动导航、选中、焦点与品牌标识。 |
+| `--primary` / `--brand` | `#1D1D1F` / `#0071E3` | 主操作按钮 / 链接、活动导航、选中、焦点与品牌标识。 |
 | `--ring` / 焦点轮廓 | `= --brand` / `2px` 实线，外偏移 `2px` | 按钮、链接等非输入元素的焦点环，50% 不透明度（`*:focus-visible`）；输入类控件聚焦不画轮廓，改为 `1px` `--brand` 边框 + `2px` `--brand` 15% 柔光、偏移 `0`，错误态改用 `--destructive`。 |
 | `--ring-input` | `#007FFF` | 输入与选择控件悬停边框。 |
 | `--accent` / `--wash-hover` / `--wash-selected` | `#f5f5f6` / 前景色 4% / 8% 半透明 | 悬停等值色 / 嵌入式行悬停与选中；叠白 = `#f5f5f6` / `#ebebec`。 |
 | `--canvas-ambient` | 3 组极轻径向光晕（`--brand` 6.5%、`--status-info` 5.5%、`--status-success` 3.5%）叠 `--background` | 桌面主工作区柔和环境光画布。 |
 | `--surface-glass` / `--surface-glass-border` / `--surface-glass-blur` | `rgb(255 255 255 / 0.78)` / `rgb(255 255 255 / 0.82)` / `28px` | 悬浮磨砂玻璃岛（侧栏、浮层控件）底色、描边与模糊半径。 |
+| `--surface-table-header` / `--surface-table-header-blur` / `--surface-table-footer-fade` | `hsl(var(--background) / 0.86)` / `16px` / 底部柔和渐隐渐变 | 桌面列表吸顶表头防透字毛玻璃表面 / 分页胶囊顶部的画布渐隐过渡。 |
 | `--surface-segmented` / `--hairline` | `rgb(0 0 0 / 0.045)` / `rgb(0 0 0 / 0.055)` | 分段胶囊轨道底色 / Bento 卡片与条目卡极轻发丝线描边。 |
 
 ## 状态语气
 
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
-| `--status-success` | `#248A3D` | 成功、已完成（Apple Accessible Green）。 |
-| `--status-warning` | `#C96A00` | 需关注（Apple Accessible Amber）。 |
-| `--status-danger` | `#FF3B30` | 失败、危险、已流失（`text-tone-danger` 混合保持 ≥4.5:1）。 |
-| `--status-info` | `#5856D6` | 提示信息与图表次系列（Apple Indigo）。 |
+| `--brand-indicator` | `= --brand`（`#0071E3`） | 品牌活跃指示点、图表主系列与进度条起始色。 |
+| `--status-success` / `--status-success-indicator` | `#248A3D` / `#34C759` | 成功文字基色（≥4.5:1） / 高饱和成功指示色（圆点、图表、进度）。 |
+| `--status-warning` / `--status-warning-indicator` | `#C96A00` / `#FF9500` | 警告文字基色（≥4.5:1） / 高饱和警告指示色（圆点、图表、进度）。 |
+| `--status-danger` / `--status-danger-indicator` | `#FF3B30` / `#FF3B30`（`3 100% 59.4%`） | 危险文字基色（`text-tone-danger` 混合 ≥4.5:1） / 高饱和危险指示色。 |
+| `--status-info` / `--status-info-indicator` | `#5856D6` / `#5856D6` | 信息文字基色与高饱和指示色（Apple Indigo，图表次系列、进度条结束色）。 |
 | `--status-neutral` | `= --muted-foreground` | 中性状态。 |
-| `text-tone-success` / `warning` / `danger` / `info` | 基色 `--status-fg-mix` + 前景 | 状态色的图标与文字（Tailwind `text-tone-*`）；不得直接用基色做图标或文字。 |
-| `--status-bg-mix` | `12%` | 语气浅底 = 基色 12%。 |
-| `--status-fg-mix` | `62%` | 语气文字 = 基色 62% + 前景 38%；在 `--card`、`--background` 与自身浅底上 ≥4.5:1，`--muted` 与悬停水洗上更低，不在其上放语气文字。 |
-| `--status-border-mix` / `--status-hover-mix` | `24%` / `88%` | 语气描边 = 基色 24% 叠 `--card` / 透明；语义色按钮悬停态 = 基色 88% 叠前景。 |
-| `--chart-1…5` | brand / success / warning / info / muted-foreground | 图表系列。 |
+| `--progress-gradient` | `linear-gradient(90deg, --brand-indicator, --status-info-indicator)` | 默认进度条品牌蓝→靛紫渐变填充。 |
+| `text-tone-brand` / `success` / `warning` / `danger` / `info` | 基色 `--status-fg-mix` + 前景 | 状态色的图标与文字（Tailwind `text-tone-*`）；不得直接用基色做图标或文字。 |
+| `--status-bg-mix` / `--status-fg-mix` / `--status-border-mix` / `--status-hover-mix` | `12%` / `62%` / `24%` / `88%` | 语气浅底 = 基色 12%；语气文字 = 基色 62% + 前景 38%（在 `--card`/`--background`/浅底上 ≥4.5:1，不放 `--muted`/悬停水洗上）；描边 = 基色 24%；语义按钮悬停 = 88% 叠前景。 |
+| `--chart-1…5` | brand-indicator / success-indicator / warning-indicator / info-indicator / muted-foreground | 图表高饱和系列色。 |
 
-状态只通过 `data-tone="success|warning|danger|info"` 或缺省中性使用，不使用 Tailwind 色阶类。
+状态只通过 `data-tone="brand|success|warning|danger|info"` 或缺省中性使用，不使用 Tailwind 色阶类。
 
 ## 圆角与阴影
 
@@ -63,7 +63,7 @@
 | `--control-gap-sm/md` | `4` / `6px` | 图标与文字间距（xs·sm / md·lg）。 |
 | `--icon-xs/sm/lg`；`--mobile-avatar/action-icon/dot-size` | `14` / `16` / `18px`；`44` / `36` / `8px` | 图标尺寸；仅 <768px 软渐变 Monogram / 一键致电按钮 / 单焦点状态圆点。 |
 | `--touch-target` / `--menu-min-width`；移动端输入字号 | `44px` / `160px`；`16px` | 移动端可点下限（含输入控件） / Menu 浮层最小宽度（右键菜单、下拉菜单）；防 iOS 缩放，`base.css` 统一设置。 |
-| `--dialog-w-sm/md/lg/xl/full` | `440` / `560` / `720` / `960px` / `90vw` | Dialog 宽度档位（`DialogContent size`，默认 md）；AlertDialog 固定 sm；窄视口统一 `calc(100vw - 2rem)`。 |
+| `--popover-w-sm/md`；`--dialog-w-sm/md/lg/xl/full` | `280` / `380px`；`440` / `560` / `720` / `960px` / `90vw` | Panel 浮层标准宽（列配置/搜索 / 筛选/排序）；Dialog 宽档（默认 md，AlertDialog 固定 sm），窄视口统一 `calc(100vw - 2rem)`。 |
 | `text-kpi` / `var(--font-size-kpi)` | `32/36px · 650 · -0.04em` | Bento Hero KPI 数值（配合 `tabular-nums`）。 |
 | `text-display` / `var(--font-size-display)`；`text-title` / `var(--font-size-title)` | `24/32px · 600`；`18/28px · 600` | 展示标题；页面主标题、浮层标题（Dialog/Sheet/AlertDialog）。 |
 | `text-body-strong` / `var(--font-size-body-strong)` | `16/24px · 500` | 区块标题、卡片标题。 |
@@ -78,8 +78,7 @@
 | 令牌 | 解析值 | 用途 |
 | --- | --- | --- |
 | `--ease-standard` | `cubic-bezier(.4, 0, .2, 1)` | 全部过渡曲线。 |
-| `--duration-base` / `--duration-overlay` | `150ms` / `200ms` | 状态、悬停、按压 / 浮层进出。 |
-| `--press-scale` / 单次动画上限 | `0.98` / `300ms` | 按压缩放 / 任何动画不得超过。 |
+| `--duration-base` / `--duration-overlay`；`--press-scale` / 动画上限 | `150ms` / `200ms`；`0.98` / `300ms` | 状态、悬停、按压 / 浮层进出；按压缩放 / 任何动画不得超过。 |
 
 ## 间距与布局
 
@@ -87,8 +86,7 @@
 | --- | --- | --- |
 | `$space-1/2/3/4/6/8`（Tailwind `*-space-N` 档，如 `p-space-1`） | `4` / `8` / `12` / `16` / `24` / `32px` | 间距尺度。根字号 14px 下 Tailwind rem 档（`p-1`、`gap-2`）会缩放为 3.5 / 7px，新代码不得使用。 |
 | `--page-padding` | `24px`（<768px 为 `16px`） | 页面内边距，含列表页顶部。 |
-| `--assistant-column` | `960px`（<768px 为 `100%`） | 助手页阅读列；对话内容与输入区同轴，卡片占满阅读列。 |
-| `--sidebar-width` | `220px` | 桌面侧栏宽度。 |
+| `--assistant-column` / `--sidebar-width` | `960px`（<768px 为 `100%`） / `220px` | 助手页阅读列（对话与输入同轴，卡片占满阅读列） / 桌面侧栏宽度。 |
 | `--topbar-height` / `--context-tabs-height`；`--mobile-dock-height` / `--mobile-sheet-max-h` | `56px` / `36px`；`62px` / `90dvh` | 顶栏 / 上下文标签栏；仅 <768px 悬浮底栏高度 / 表单底部抽屉上限（含 `36px×4px` 拖动手柄）。 |
 | 卡片内边距 / 卡片间距 / 模块间距 | `$space-4` / `$space-4` / `$space-6`（移动端由 `--mobile-*` 阶梯令牌统一控制） | 容器节奏。 |
 | `--mobile-page-x` / `--mobile-body-top` / `--mobile-body-bottom` | `16px` / `8px` / `24px` | 仅 <768px：移动端页面/详情容器左右边距、顶部留白、底部基础留白（叠加 `--safe-bottom`）。 |

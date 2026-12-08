@@ -21,7 +21,7 @@
   性能优化：列表只调 1 次 listApprovals；详情走单点 getApprovalDetail。
 -->
 <template>
-  <div class="approval-center-page flex min-h-0 flex-1 flex-col gap-space-6 bg-background p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
+  <div class="approval-center-page flex min-h-0 flex-1 flex-col gap-space-6 p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
     <!-- DataTable 负责列表读取错误、空状态和刷新状态；失败时保留已成功加载的数据 -->
     <!-- DataTable（桌面 + 移动端卡片） -->
       <DataTable
@@ -40,7 +40,7 @@
         view-key="approval-center.list"
         :effective-filters="effectiveFilters"
         column-config-enabled
-        height="calc(100vh - 52px)"
+        height="calc(100vh - 65px)"
         height-strategy="fill"
         scroll-mode="contained"
         :empty-title="activeTab === 'cc' ? '暂无抄送事项' : '暂无待审批事项'"
@@ -104,6 +104,14 @@
         <!-- 金额列：mono font + 强调 -->
         <template #cell-entity_amount="{ row }">
           <AmountText :value="row.entity_amount" tone="warning" />
+        </template>
+
+        <!-- 提交人列 -->
+        <template #cell-submitter_name="{ row }">
+          <PersonAvatar
+            :name="row.submitter_name"
+            :seed="row.submitter_name"
+          />
         </template>
 
         <!-- 时间列：relative time -->
@@ -292,7 +300,7 @@
         </DetailSheetHeader>
 
         <!-- Content -->
-        <ScrollArea class="flex-1 min-h-0 min-w-0">
+        <ScrollArea class="flex-1 min-h-0 min-w-0 bg-background">
           <div class="mobile-detail-sheet-body flex min-h-[400px] flex-col gap-space-6 p-space-6">
             <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
               <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
@@ -791,7 +799,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-vue-next'
-import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, StatusBadge, TextareaField, TopBarTabs } from '@/components/crmwolf'
+import { AmountText, CopyableText, DataTable, FileAttachment, FilePreviewDialog, MobileStatusDot, PersonAvatar, StatusBadge, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -2384,7 +2392,6 @@ watch(rows, async () => {
   .approval-center-page {
     gap: $space-3;
     padding: $space-3;
-    background: hsl(var(--background));
   }
 
   :deep(.data-table-mobile-card:has(.approval-mobile-card.is-overdue)) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ProgressRootProps } from "reka-ui"
-import type { HTMLAttributes } from "vue"
+import { computed, type HTMLAttributes } from "vue"
 import { reactiveOmit } from "@vueuse/core"
 import {
   ProgressIndicator,
@@ -19,6 +19,7 @@ const props = withDefaults(
 )
 
 const delegatedProps = reactiveOmit(props, "class", "indicatorClass")
+const hasCustomBg = computed(() => /\bbg-/.test(cn(props.indicatorClass)))
 </script>
 
 <template>
@@ -26,13 +27,13 @@ const delegatedProps = reactiveOmit(props, "class", "indicatorClass")
     v-bind="omitUndefined(delegatedProps)"
     :class="
       cn(
-        'relative h-4 w-full overflow-hidden rounded-full bg-secondary',
+        'relative h-2 w-full overflow-hidden rounded-full bg-secondary',
         props.class,
       )
     "
   >
     <ProgressIndicator
-      :class="cn('h-full w-full flex-1 bg-primary transition-transform', props.indicatorClass)"
+      :class="cn('h-full w-full flex-1 rounded-full transition-transform', !hasCustomBg && 'bg-gradient-to-r from-brand-indicator to-info-indicator', props.indicatorClass)"
       :style="`transform: translateX(-${100 - (props.modelValue ?? 0)}%);`"
     />
   </ProgressRoot>

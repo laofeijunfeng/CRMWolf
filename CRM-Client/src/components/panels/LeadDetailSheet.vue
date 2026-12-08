@@ -66,6 +66,7 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import {
   DateField,
+  PersonAvatar,
   SegmentedChoiceControl,
   TextareaField,
 } from '@/components/crmwolf'
@@ -360,7 +361,7 @@ watch(
       </DetailSheetHeader>
 
       <!-- Content -->
-      <ScrollArea class="flex-1">
+      <ScrollArea class="flex-1 bg-background">
         <div class="lead-detail-sheet__body p-space-6 flex flex-col gap-space-6 min-h-[600px] transition-opacity duration-200">
           <!-- 加载骨架屏 -->
           <template v-if="loading">
@@ -440,22 +441,26 @@ watch(
                   :icon="Building2"
                   :value="leadData.company_scale"
                 />
-                <DetailSheetField
-                  label="负责人"
-                  :icon="User"
-                  :value="leadData.owner_info?.name"
-                />
+                <DetailSheetField label="负责人" :icon="User">
+                  <PersonAvatar
+                    :name="leadData.owner_info?.name"
+                    :avatar-url="leadData.owner_info?.avatar_url"
+                    :seed="leadData.owner_info?.id ?? leadData.owner_id"
+                  />
+                </DetailSheetField>
                 <DetailSheetField
                   label="创建时间"
                   :icon="Calendar"
                   :value="formatDate(leadData.created_time)"
                   tabular
                 />
-                <DetailSheetField
-                  label="创建人"
-                  :icon="User"
-                  :value="leadData.creator_info?.name"
-                />
+                <DetailSheetField label="创建人" :icon="User">
+                  <PersonAvatar
+                    :name="leadData.creator_info?.name"
+                    :avatar-url="leadData.creator_info?.avatar_url"
+                    :seed="leadData.creator_info?.id ?? leadData.creator_id"
+                  />
+                </DetailSheetField>
               </DetailSheetFieldGrid>
             </DetailSheetSectionCard>
 

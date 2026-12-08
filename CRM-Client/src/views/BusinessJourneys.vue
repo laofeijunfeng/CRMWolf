@@ -537,7 +537,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="business-journeys-page box-border flex flex-col min-h-0 bg-background gap-3 md:gap-4 h-auto md:h-full overflow-visible md:overflow-hidden">
+  <div class="business-journeys-page box-border flex flex-col min-h-0 gap-3 md:gap-4 h-auto md:h-full overflow-visible md:overflow-hidden">
     <BusinessJourneyTableView
       :fields="fields"
       :data="tableItems"

@@ -13,7 +13,7 @@ import { formatLocalDate } from '@/utils/format'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation } from '@/utils/statusPresentation'
-import { AmountText } from '@/components/crmwolf'
+import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import {
   DetailSheetAddMenu,
   DetailSheetField,
@@ -1234,7 +1234,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       </div>
     </div>
 
-    <ScrollArea class="flex-1">
+    <ScrollArea class="flex-1 bg-background">
       <div class="deal-journey-detail-body flex flex-col gap-space-6 p-space-6">
         <DetailSheetSkeleton v-if="loading" :cards="3" />
 
@@ -1338,11 +1338,14 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <DetailSheetField label="审批状态" :icon="CheckCircle2">
                 <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
               </DetailSheetField>
-              <DetailSheetField
-                label="负责人"
-                :icon="User"
-                :value="opportunity.owner_info?.name || '待分配'"
-              />
+              <DetailSheetField label="负责人" :icon="User">
+                <PersonAvatar
+                  :name="opportunity.owner_info?.name"
+                  :avatar-url="opportunity.owner_info?.avatar_url"
+                  :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
+                  empty-text="待分配"
+                />
+              </DetailSheetField>
               <DetailSheetField
                 label="采购用户数"
                 :icon="Users"

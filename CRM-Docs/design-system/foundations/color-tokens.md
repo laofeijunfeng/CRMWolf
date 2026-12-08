@@ -21,7 +21,7 @@
 | `--foreground` / `--muted-foreground` | 主信息与输入值 / 次级、辅助与占位文字。 |
 | `--border` / `--input` | 描边与输入框边框。 |
 | `--wash-hover` / `--wash-selected` / `--accent` | 行与菜单项的悬停 / 选中中性水洗；不使用蓝色悬停。 |
-| `data-tone` + `--status-*` | 成功、警告、危险、信息与中性状态；浅底与文字色由基色派生。 |
-| `--chart-1…5` | 图表系列。 |
+| `data-tone` + `--status-*` / `--*-indicator` | 品牌、成功、警告、危险、信息与中性状态；文字与浅底由文字基色派生（守住 ≥4.5:1），圆点、进度条与图表使用高饱和 `*-indicator` 令牌。 |
+| `--chart-1…5` / `--progress-gradient` | 图表高饱和指示系列 / 默认进度条品牌蓝→靛紫渐变。 |
 
 对比度阈值与焦点颜色的可访问性要求见[无障碍](accessibility.md)。
