@@ -9,7 +9,7 @@ defineProps<{ block: MetricGroupBlock }>()
 
 <template>
   <!-- 单容器 hairline 分栏：每格自带上、左边线，容器把外侧那两条裁掉 -->
-  <dl class="m-0 grid list-none overflow-hidden rounded-lg border border-border bg-card p-0">
+  <dl class="m-0 grid list-none overflow-hidden rounded-lg border border-hairline bg-card p-0">
     <div class="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-3">
       <div
         v-for="metric in block.metrics"

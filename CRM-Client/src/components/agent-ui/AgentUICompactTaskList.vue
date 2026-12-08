@@ -25,7 +25,7 @@ const forwardSubmit = (actionId: string, values: JsonObject): void => {
 
 <template>
   <section
-    class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
+    class="divide-y divide-hairline overflow-hidden rounded-lg border border-hairline bg-card"
     aria-label="待办任务"
   >
     <AgentUIInteractionBlock

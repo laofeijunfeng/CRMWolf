@@ -131,7 +131,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
   <Collapsible
     :open="isOpen"
     :unmount-on-hide="false"
-    class="min-w-0 overflow-hidden rounded-lg border border-border bg-card text-foreground"
+    class="min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     @update:open="onOpenChange"
   >
     <CollapsibleTrigger as-child>

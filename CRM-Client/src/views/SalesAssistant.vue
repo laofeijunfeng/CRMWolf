@@ -41,13 +41,11 @@ onUnmounted(clearHeader)
   flex: 1;
   min-height: 0;
   padding: var(--page-padding) var(--page-padding) calc(var(--page-padding) + var(--safe-bottom));
-  background: hsl(var(--card));
 }
 
 @media (max-width: $bp-sm - 1) {
   .sales-assistant-page {
     padding: $space-2 $space-3 0;
-    background: hsl(var(--background));
   }
 }
 </style>

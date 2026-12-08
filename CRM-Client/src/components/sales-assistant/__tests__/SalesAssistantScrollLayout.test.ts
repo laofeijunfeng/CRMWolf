@@ -82,7 +82,7 @@ describe('SalesAssistant scroll container containment (CRM-189)', () => {
     expect(scroller.classes()).toContain('min-h-0')
     expect(scroller.classes()).toContain('flex-1')
 
-    const composer = mounted.get('textarea').element.closest('.rounded-lg')
+    const composer = mounted.get('textarea').element.closest('.assistant-composer')
     expect(composer?.classList.contains('shrink-0')).toBe(true)
   })
 

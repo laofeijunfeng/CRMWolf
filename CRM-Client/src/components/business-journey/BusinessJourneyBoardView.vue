@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AlertCircle, RefreshCw, UserRound } from 'lucide-vue-next'
-import { AmountText, DataViewStatePanel, StatusBadge, TableToolbarButton, type DataViewState } from '@/components/crmwolf'
+import { RefreshCw, UserRound } from 'lucide-vue-next'
+import { AmountText, DataViewStatePanel, StatusBadge, type DataViewState } from '@/components/crmwolf'
+import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -12,6 +13,7 @@ import type {
 } from '@/schemas/dealJourney'
 import { isBusinessJourneyEndStage } from './businessJourneyStagePresentation'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
+import type { FeedbackError } from '@/types/feedback'
 
 interface Props {
   board: BusinessJourneyBoardResponse | null
@@ -84,27 +86,19 @@ const emitRowClick = (card: BoardCard): void => {
 
 const cardKey = (card: BoardCard): string => card.public_id
 
+// 已有看板数据时保留旧数据，刷新失败只在顶部给出可重试提示；无数据时由 DataViewStatePanel 承担错误态
+const inlineError = computed<FeedbackError | null>(() =>
+  props.errorMessage && hasBoardData.value
+    ? { title: props.errorMessage, description: '', retryable: true }
+    : null
+)
+
 const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.journey_name}`
 </script>
 
 <template>
   <div class="business-board-view">
-    <div
-      v-if="errorMessage && hasBoardData"
-      class="business-board-error"
-      role="alert"
-      aria-live="polite"
-    >
-      <AlertCircle class="error-icon" aria-hidden="true" />
-      <span>{{ errorMessage }}</span>
-      <TableToolbarButton
-        class="business-board-inline-retry"
-        :disabled="loading"
-        @click="emit('retry')"
-      >
-        重试
-      </TableToolbarButton>
-    </div>
+    <FeedbackAlert :error="inlineError" density="compact" @retry="emit('retry')" />
 
     <div
       v-if="loading && hasBoardData"
@@ -243,7 +237,6 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   padding: $space-3; // 与图表视图 .journey-chart 同一内缩
 }
 
-.business-board-error,
 .business-board-refreshing {
   display: flex;
   align-items: center;
@@ -254,24 +247,12 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   font-size: var(--font-size-caption);
 }
 
-.business-board-error {
-  border: 1px solid color-mix(in srgb, hsl(var(--status-danger)) 18%, transparent);
-  color: hsl(var(--status-danger));
-  background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-}
-
 .business-board-refreshing {
   color: hsl(var(--muted-foreground));
   background: hsl(var(--muted));
 }
 
-.business-board-inline-retry {
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.refreshing-icon,
-.error-icon {
+.refreshing-icon {
   width: var(--icon-sm);
   height: var(--icon-sm);
   flex-shrink: 0;
@@ -321,8 +302,8 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   min-height: 0;
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-lg);
-  background: hsl(var(--muted));
+  border-radius: var(--radius-xl);
+  background: var(--surface-segmented);
 }
 
 .column-header {
@@ -348,34 +329,37 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: $space-2;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px;
+  padding: $space-2;
 }
 
 .journey-card {
   flex-shrink: 0;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   background: hsl(var(--card));
-  box-shadow: none;
+  box-shadow: var(--shadow-1);
   cursor: pointer;
-  transition: border-color 160ms ease, box-shadow 160ms ease;
+  transition: border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
 }
 
-.journey-card:hover,
-.journey-card:focus-within {
+.journey-card:hover {
+  box-shadow: var(--shadow-2);
+}
+
+.journey-card:focus-visible {
   border-color: hsl(var(--ring-input));
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
 }
 
 .journey-card-content {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: $space-2;
+  padding: $space-3;
 }
 
 .journey-card-topline,
@@ -386,7 +370,7 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
 
 .journey-card-topline {
   justify-content: space-between;
-  gap: 8px;
+  gap: $space-2;
 }
 
 .journey-age {
@@ -456,7 +440,7 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
 
 .column-empty {
   min-height: 96px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: hsl(var(--card) / 0.64);
 }
 

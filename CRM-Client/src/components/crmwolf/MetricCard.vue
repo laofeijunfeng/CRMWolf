@@ -55,6 +55,10 @@ withDefaults(defineProps<Props>(), {
       </div>
     </CardHeader>
 
+    <div v-if="!loading && $slots['viz']" class="metric-card__viz">
+      <slot name="viz" />
+    </div>
+
     <CardFooter class="metric-card__footer">
       <div class="metric-card__footer-inner">
         <span v-if="loading" class="metric-card__skeleton metric-card__skeleton--short"></span>
@@ -100,12 +104,16 @@ withDefaults(defineProps<Props>(), {
 }
 
 .metric-card[data-trend='positive'] {
+  --metric-tone: var(--status-success);
+
   background:
     linear-gradient(0deg, hsl(var(--brand) / 0.06) 0%, hsl(var(--brand) / 0.025) 34%, hsl(var(--background) / 0) 70%),
     linear-gradient(135deg, hsl(var(--muted) / 0.92) 0%, hsl(var(--card)) 46%, hsl(var(--card)) 100%);
 }
 
 .metric-card[data-trend='negative'] {
+  --metric-tone: var(--status-danger);
+
   background:
     linear-gradient(0deg, hsl(var(--brand) / 0.055) 0%, hsl(var(--brand) / 0.022) 34%, hsl(var(--background) / 0) 70%),
     linear-gradient(135deg, hsl(var(--muted) / 0.92) 0%, hsl(var(--card)) 46%, hsl(var(--card)) 100%);
@@ -115,7 +123,7 @@ withDefaults(defineProps<Props>(), {
   position: relative;
   gap: $space-2;
   min-height: 84px;
-  padding: 14px 16px 6px;
+  padding: $space-4 $space-4 $space-2;
 }
 
 .metric-card__topline {
@@ -152,16 +160,11 @@ withDefaults(defineProps<Props>(), {
   box-shadow: none;
 }
 
-.metric-card[data-trend='positive'] .metric-card__badge {
-  color: hsl(var(--status-success));
-  background: hsl(var(--status-success) / 0.1);
-  border-color: hsl(var(--status-success) / 0.24);
-}
-
-.metric-card[data-trend='negative'] .metric-card__badge {
-  color: hsl(var(--destructive));
-  background: hsl(var(--destructive) / 0.1);
-  border-color: hsl(var(--destructive) / 0.24);
+// 语气文字按 token-values 约定混入前景，不直接用状态基色
+.metric-card:is([data-trend='positive'], [data-trend='negative']) .metric-card__badge {
+  color: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-fg-mix), hsl(var(--foreground)));
+  background: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-bg-mix), transparent);
+  border-color: color-mix(in srgb, hsl(var(--metric-tone)) var(--status-border-mix), transparent);
 }
 
 .metric-card__value {
@@ -186,10 +189,15 @@ withDefaults(defineProps<Props>(), {
   line-height: 1.4;
 }
 
+.metric-card__viz {
+  position: relative;
+  padding: 0 $space-4 $space-3;
+}
+
 .metric-card__footer {
   position: relative;
   align-items: flex-start;
-  padding: 0 16px 12px;
+  padding: 0 $space-4 $space-4;
 }
 
 .metric-card__footer-inner {
@@ -245,6 +253,10 @@ withDefaults(defineProps<Props>(), {
 
   .metric-card__value {
     font-size: var(--font-size-title);
+  }
+
+  .metric-card__viz {
+    padding: 0 $space-3 $space-2;
   }
 
   .metric-card__footer {

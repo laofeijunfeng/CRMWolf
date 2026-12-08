@@ -3140,7 +3140,7 @@ void loadConversation()
                 @reconcile="manualReconcileCheck"
                 @paginate="handlePagination"
               />
-              <div v-else class="rounded-lg border border-border bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
+              <div v-else class="rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
               <div v-if="(entry.links?.length ?? 0) > 0" class="flex flex-wrap gap-space-2" data-assistant-links>
                 <Button
                   v-for="link in entry.links"
@@ -3175,7 +3175,7 @@ void loadConversation()
             class="grid h-space-6 w-space-6 shrink-0 place-items-center rounded-full bg-brand text-caption font-semibold leading-none text-brand-foreground select-none"
             aria-hidden="true"
           >AI</div>
-          <div class="min-w-0 flex-1 rounded-lg border border-border bg-card px-space-3 py-space-2 text-body text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <div class="min-w-0 flex-1 rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
             <span>{{ streamingText }}</span>
             <span
               class="ml-0.5 inline-block h-4 w-0.5 align-middle bg-foreground animate-pulse motion-reduce:animate-none"
@@ -3242,7 +3242,7 @@ void loadConversation()
 
     <div
       v-if="canStopGeneration"
-      class="mt-space-3 flex shrink-0 flex-wrap items-center justify-between gap-space-2 rounded-lg border border-border bg-card px-space-3 py-space-2"
+      class="mt-space-3 flex shrink-0 flex-wrap items-center justify-between gap-space-2 rounded-lg border border-hairline bg-card px-space-3 py-space-2"
       role="status"
       aria-live="polite"
       data-assistant-streaming-bar
@@ -3503,7 +3503,7 @@ void loadConversation()
     <Popover v-else :open="mentionOpen || slashOpen" @update:open="handleComposerPopoverOpenChange">
       <PopoverAnchor as-child>
         <div
-          class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
+          class="assistant-composer relative mt-space-4 shrink-0 rounded-xl border border-hairline bg-[var(--surface-glass)] p-space-3 shadow-1 backdrop-blur-[var(--surface-glass-blur)] transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
           :class="{
             'assistant-composer--mobile-sheet': isMobileComposerExpanded,
             'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
@@ -4077,7 +4077,7 @@ void loadConversation()
     padding: $space-2 $space-3 calc($space-3 + var(--safe-bottom));
     border: none;
     border-top: 1.5px solid hsl(var(--ring-input));
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     background: hsl(var(--card));
     box-shadow: var(--shadow-2);
     transition: bottom var(--duration-base) var(--ease-standard);

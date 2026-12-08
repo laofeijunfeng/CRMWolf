@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertCircle, RefreshCw } from 'lucide-vue-next'
-import { toast } from 'vue-sonner'
+import { RefreshCw } from 'lucide-vue-next'
 import { AmountText, AreaTrendChart, DataViewStatePanel, ListFilterPopover, MetricCard, SelectField, TableToolbarButton } from '@/components/crmwolf'
+import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import type { ListFilterCondition, ListFilterField } from '@/components/crmwolf/listFilterTypes'
+import { Progress } from '@/components/ui/progress'
+import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import salesDashboardApi, {
   type SalesDashboardFollowUpTrendPoint,
   type SalesDashboardFollowUpTrendResponse,
@@ -21,10 +23,11 @@ usePageTitle()
 const headerStore = useHeaderStore()
 const isMobile = useMobileViewport()
 const loading = ref(false)
-const errorMessage = ref('')
-const funnelError = ref('')
-const trendError = ref('')
-const ownerFilterError = ref('')
+// 两个接口都失败时只用 dashboardError 一条提示，分区提示置空，避免同一故障重复告警
+const dashboardError = ref<FeedbackError | null>(null)
+const funnelError = ref<FeedbackError | null>(null)
+const trendError = ref<FeedbackError | null>(null)
+const ownerFilterError = ref<FeedbackError | null>(null)
 const dashboard = ref<SalesDashboardFunnelResponse | null>(null)
 const followUpTrend = ref<SalesDashboardFollowUpTrendResponse | null>(null)
 const activeFilters = ref<ListFilterCondition[]>([])
@@ -52,6 +55,19 @@ const filterFields = computed<ListFilterField[]>(() => [
 ])
 
 const metrics = computed<SalesDashboardMetric[]>(() => dashboard.value?.metrics ?? [])
+const KPI_SKELETON_COUNT = 6
+// Bento 指标网格：卡数由权限决定（4–6）。宽屏 4 张一行、6 张两行；5 张时前两张占半行，双列布局首卡独占一行避免末行单卡
+const kpiCount = computed(() => metrics.value.length > 0 ? metrics.value.length : KPI_SKELETON_COUNT)
+const kpiGridColumnsClass = computed(() => {
+  if (kpiCount.value === 4) return 'md:grid-cols-4'
+  if (kpiCount.value === 5) return 'md:grid-cols-6'
+  return 'md:grid-cols-3'
+})
+const getKpiSpanClass = (index: number): string => {
+  if (kpiCount.value !== 5) return ''
+  if (index === 0) return 'col-span-2 md:col-span-3'
+  return index === 1 ? 'md:col-span-3' : 'md:col-span-2'
+}
 const followUpTrendSeries = [
   {
     key: 'total',
@@ -111,6 +127,17 @@ const formatCount = (value: number | null | undefined): string => {
 const formatPercent = (value: number | null | undefined): string => {
   if (value === null || value === undefined) return '-'
   return `${Number(value).toFixed(Number.isInteger(value) ? 0 : 1)}%`
+}
+
+const clampPercent = (value: number | null | undefined): number => {
+  if (value === null || value === undefined) return 0
+  return Math.min(100, Math.max(0, Number(value)))
+}
+
+// 看板是只读加载：未知错误也允许重试；权限、登录类错误保持不可重试
+const toLoadError = (error: unknown, context: string): FeedbackError => {
+  const feedback = toFeedbackError(error, context)
+  return feedback.kind === 'unknown' ? { ...feedback, retryable: true } : feedback
 }
 
 const formatTrendDate = (value: string): string => {
@@ -178,9 +205,12 @@ const getMetricDescription = (metric: SalesDashboardMetric): string => {
   return `${metric.secondary_label}：`
 }
 
-const getMetricFooter = (metric: SalesDashboardMetric): string => {
-  if (!hasText(metric.rate_label)) return ''
-  return `${metric.rate_label}：${formatPercent(metric.rate)}`
+const hasRate = (metric: SalesDashboardMetric): boolean => {
+  return hasText(metric.rate_label) && metric.rate !== null && metric.rate !== undefined
+}
+
+const getMetricRateText = (metric: SalesDashboardMetric): string => {
+  return `${metric.rate_label ?? ''} ${formatPercent(metric.rate)}`
 }
 
 const getMetricExtraFooter = (metric: SalesDashboardMetric): string => {
@@ -212,9 +242,9 @@ const getDashboardParams = (): {
 
 const loadDashboard = async (): Promise<void> => {
   loading.value = true
-  errorMessage.value = ''
-  funnelError.value = ''
-  trendError.value = ''
+  dashboardError.value = null
+  funnelError.value = null
+  trendError.value = null
   const params = getDashboardParams()
   const [funnelResult, trendResult] = await Promise.allSettled([
     salesDashboardApi.getFunnel(params.funnel),
@@ -225,29 +255,26 @@ const loadDashboard = async (): Promise<void> => {
     dashboard.value = funnelResult.value
   } else {
     logger.error('[SalesDashboard]', '加载销售漏斗失败', { error: String(funnelResult.reason) })
-    funnelError.value = '销售漏斗暂时无法加载'
+    funnelError.value = toLoadError(funnelResult.reason, '销售漏斗')
   }
 
   if (trendResult.status === 'fulfilled') {
     followUpTrend.value = trendResult.value
   } else {
     logger.error('[SalesDashboard]', '加载跟进趋势失败', { error: String(trendResult.reason) })
-    trendError.value = '跟进趋势暂时无法加载'
+    trendError.value = toLoadError(trendResult.reason, '跟进趋势')
   }
 
   if (funnelResult.status === 'rejected' && trendResult.status === 'rejected') {
-    errorMessage.value = '销售看板暂时无法加载，请重试'
-  }
-  if (funnelResult.status === 'rejected' || trendResult.status === 'rejected') {
-    toast.warning('销售看板部分数据加载失败', {
-      description: '已保留可用数据，你可以针对失败区域重试。'
-    })
+    dashboardError.value = toLoadError(funnelResult.reason, '销售看板')
+    funnelError.value = null
+    trendError.value = null
   }
   loading.value = false
 }
 
 const fetchOwnerFilterOptions = async (): Promise<void> => {
-  ownerFilterError.value = ''
+  ownerFilterError.value = null
   try {
     const response = await salesDashboardApi.getOwnerFilterOptions()
     ownerFilterOptions.value = response.data.map((owner) => ({
@@ -256,7 +283,7 @@ const fetchOwnerFilterOptions = async (): Promise<void> => {
     }))
   } catch (error) {
     logger.error('[SalesDashboard]', '获取销售成员筛选项失败', { error })
-    ownerFilterError.value = '销售成员筛选项加载失败'
+    ownerFilterError.value = toLoadError(error, '销售成员筛选项')
   }
 }
 
@@ -277,7 +304,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden bg-background p-[var(--page-padding)] max-sm:h-auto max-sm:overflow-visible max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
+  <div class="sales-dashboard-page box-border flex h-full min-h-0 flex-col overflow-hidden p-[var(--page-padding)] max-sm:h-auto max-sm:overflow-visible max-sm:pb-[calc(var(--page-padding)+var(--safe-bottom))]">
     <div class="mb-space-3 flex min-h-8 items-center justify-start gap-1.5 max-md:min-h-control md:justify-end" aria-label="销售漏斗工具栏">
       <ListFilterPopover
         :model-value="activeFilters"
@@ -301,49 +328,35 @@ onMounted(() => {
       </TableToolbarButton>
     </div>
 
-    <div
-      v-if="ownerFilterError"
-      class="dashboard-banner -mt-space-2 mb-space-3 flex shrink-0 items-center gap-space-2 rounded-md border border-destructive/[0.16] bg-destructive/[0.06] px-space-3 text-caption leading-[var(--line-height-body)] text-destructive"
-      role="status"
-    >
-      <AlertCircle class="size-icon-sm" aria-hidden="true" />
-      <span>{{ ownerFilterError }}</span>
-      <TableToolbarButton class="ml-auto" @click="fetchOwnerFilterOptions">
-        重试
-      </TableToolbarButton>
-    </div>
+    <FeedbackAlert
+      :error="ownerFilterError"
+      density="compact"
+      class="-mt-space-2 mb-space-3 shrink-0"
+      @retry="fetchOwnerFilterOptions"
+      @refresh="fetchOwnerFilterOptions"
+    />
 
     <div class="min-h-0 flex-1 overflow-y-auto pb-space-2 max-sm:overflow-visible">
       <section class="flex flex-col gap-space-4" aria-label="销售漏斗概览">
-        <div
-          v-if="errorMessage"
-          class="dashboard-banner flex items-center gap-space-2 rounded-md border border-destructive/[0.18] bg-destructive/10 px-space-3 text-caption leading-[var(--line-height-body)] text-destructive"
-          role="alert"
-        >
-          <AlertCircle class="size-icon-sm" aria-hidden="true" />
-          <span>{{ errorMessage }}</span>
-        </div>
-
-        <div
-          v-if="funnelError"
-          class="dashboard-banner mb-space-2 flex items-center gap-space-2 rounded-md border border-destructive/[0.16] bg-destructive/[0.06] px-space-3 text-caption leading-[var(--line-height-body)] text-destructive"
-          role="status"
-        >
-          <AlertCircle class="size-icon-sm" aria-hidden="true" />
-          <span>{{ funnelError }}</span>
-          <TableToolbarButton class="ml-auto" @click="loadDashboard">
-            重试
-          </TableToolbarButton>
-        </div>
-        <div class="dashboard-kpi-grid grid grid-cols-1 gap-space-3 sm:grid-cols-2 md:grid-cols-3 md:gap-space-4">
+        <FeedbackAlert
+          :error="dashboardError"
+          @retry="loadDashboard"
+          @refresh="loadDashboard"
+        />
+        <FeedbackAlert
+          :error="funnelError"
+          density="compact"
+          @retry="loadDashboard"
+          @refresh="loadDashboard"
+        />
+        <div class="grid grid-cols-2 gap-space-3 md:gap-space-4" :class="kpiGridColumnsClass">
           <template v-if="metrics.length > 0">
             <MetricCard
-              v-for="metric in metrics"
+              v-for="(metric, index) in metrics"
               :key="metric.key"
+              :class="getKpiSpanClass(index)"
               :title="metric.label"
               :value="formatCount(metric.count)"
-              :footer="getMetricFooter(metric)"
-              :badge="hasText(metric.rate_label) ? formatPercent(metric.rate) : ''"
               tone="positive"
               :aria-label="metric.label"
             >
@@ -359,18 +372,22 @@ onMounted(() => {
                   {{ formatCount(metric.secondary_value) }}
                 </strong>
               </template>
-              <template #footer>
-                <strong
-                  v-if="hasText(metric.extra_secondary_label)"
-                  class="min-w-0 font-semibold text-foreground"
-                >
+              <template v-if="hasRate(metric)" #viz>
+                <div class="flex items-center gap-space-2">
+                  <Progress
+                    :model-value="clampPercent(metric.rate)"
+                    class="h-1.5 min-w-0 flex-1 rounded-pill bg-[var(--surface-segmented)]"
+                    indicator-class="rounded-pill bg-brand"
+                    :aria-label="getMetricRateText(metric)"
+                  />
+                  <span class="shrink-0 text-caption font-semibold tabular-nums text-foreground">
+                    {{ getMetricRateText(metric) }}
+                  </span>
+                </div>
+              </template>
+              <template v-if="hasText(metric.extra_secondary_label)" #footer>
+                <strong class="min-w-0 font-semibold text-foreground">
                   {{ getMetricExtraFooter(metric) }}
-                </strong>
-                <strong
-                  v-else-if="hasText(metric.rate_label)"
-                  class="min-w-0 font-semibold text-foreground"
-                >
-                  {{ getMetricFooter(metric) }}
                 </strong>
               </template>
             </MetricCard>
@@ -378,7 +395,7 @@ onMounted(() => {
 
           <template v-else-if="loading">
             <MetricCard
-              v-for="item in 6"
+              v-for="item in KPI_SKELETON_COUNT"
               :key="item"
               title="加载中"
               loading
@@ -389,17 +406,13 @@ onMounted(() => {
       </section>
 
       <section class="mt-space-4" aria-label="客户活动趋势">
-        <div
-          v-if="trendError"
-          class="dashboard-banner mb-space-2 flex items-center gap-space-2 rounded-md border border-destructive/[0.16] bg-destructive/[0.06] px-space-3 text-caption leading-[var(--line-height-body)] text-destructive"
-          role="status"
-        >
-          <AlertCircle class="size-icon-sm" aria-hidden="true" />
-          <span>{{ trendError }}</span>
-          <TableToolbarButton class="ml-auto" @click="loadDashboard">
-            重试
-          </TableToolbarButton>
-        </div>
+        <FeedbackAlert
+          :error="trendError"
+          density="compact"
+          class="mb-space-2"
+          @retry="loadDashboard"
+          @refresh="loadDashboard"
+        />
         <AreaTrendChart
           title="跟进趋势"
           :description="isMobile ? '每日客户活动与有效跟进' : ''"
@@ -430,11 +443,6 @@ onMounted(() => {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-// 40px 横幅高度暂无令牌
-.dashboard-banner {
-  min-height: 40px;
-}
-
 // 覆盖 SelectTrigger 移动端 touch-target 高度，保持 32px
 .trend-range-select {
   width: 104px;
@@ -445,11 +453,6 @@ onMounted(() => {
   .sales-dashboard-page {
     padding: $space-3;
     padding-bottom: $space-2;
-  }
-
-  .dashboard-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: $space-3;
   }
 
   .trend-range-select {

@@ -747,7 +747,7 @@ const submit = async (): Promise<void> => {
     key="compact-task"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target items-center gap-space-2 px-space-3 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-border bg-card'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >
@@ -793,7 +793,7 @@ const submit = async (): Promise<void> => {
     v-else-if="isOpenFollowUpDisposition"
     key="follow-up-disposition"
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-border bg-card text-foreground"
+    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >
@@ -880,7 +880,7 @@ const submit = async (): Promise<void> => {
     key="collapsed"
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-sm:min-h-touch-target items-center justify-between gap-space-2 overflow-hidden px-space-4 py-space-2 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-border bg-card'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
   >
@@ -910,7 +910,7 @@ const submit = async (): Promise<void> => {
     v-else
     key="active"
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-border bg-card text-foreground"
+    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
