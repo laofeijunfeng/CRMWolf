@@ -1,0 +1,198 @@
+import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import customerTimelineApi, {
+  type CustomerTimelineItem,
+  type CustomerTimelinePage
+} from '@/api/customerTimeline'
+import type { CustomerActivityResponse } from '@/api/customerActivity'
+import type { CustomerTimelineResponsePayload, CustomerTimelineType } from '@/schemas/customerTimeline'
+import { isActivityProcessing } from '@/utils/activityPrimaryContent'
+
+export const CUSTOMER_TIMELINE_PAGE_SIZE = 50
+
+export interface CustomerTimelineFilter {
+  type: CustomerTimelineType
+  journeyId: string | null
+}
+
+/** A fetched first page tagged with the filter it was requested under. */
+export interface CustomerTimelineFetchResult {
+  filter: CustomerTimelineFilter
+  page: CustomerTimelinePage
+}
+
+export type CustomerTimelineCounts = CustomerTimelineResponsePayload['counts']
+export type CustomerTimelineJourneyOption = CustomerTimelineResponsePayload['journey_options'][number]
+
+const DEFAULT_FILTER: CustomerTimelineFilter = { type: 'all', journeyId: null }
+const EMPTY_COUNTS: CustomerTimelineCounts = { all: 0, activity: 0, journey: 0 }
+
+export interface CustomerTimelineState {
+  items: Ref<CustomerTimelineItem[]>
+  counts: Ref<CustomerTimelineCounts>
+  journeyOptions: Ref<CustomerTimelineJourneyOption[]>
+  /** Item count ignoring both filters; shown on the 「客户动态」 tab. */
+  unfilteredTotal: Ref<number>
+  /** Item count under the current filter. */
+  total: Ref<number>
+  filter: Ref<CustomerTimelineFilter>
+  loadingMore: Ref<boolean>
+  loadMoreError: Ref<boolean>
+  hasMore: ComputedRef<boolean>
+  hasPendingActivity: ComputedRef<boolean>
+  fetchFirstPage: (customerId: string) => Promise<CustomerTimelineFetchResult>
+  applyFirstPage: (result: CustomerTimelineFetchResult, mode: 'replace' | 'merge') => void
+  loadMore: (customerId: string) => Promise<void>
+  patchActivity: (updated: CustomerActivityResponse) => void
+  removeActivity: (activityId: number) => void
+  setFilter: (next: CustomerTimelineFilter) => void
+  reset: () => void
+}
+
+/**
+ * Paged state of the customer-detail 「客户动态」 timeline.
+ *
+ * - First pages are fetched and applied separately so callers can route them
+ *   through panel request bookkeeping; a result fetched under another filter is dropped.
+ * - `merge` keeps already loaded older pages (polling / post-mutation refresh);
+ *   `replace` restarts paging (filter change / retry).
+ * - `generation` invalidates in-flight 「加载更多」 requests whenever the list restarts.
+ */
+export function useCustomerTimeline(): CustomerTimelineState {
+  const items = ref<CustomerTimelineItem[]>([])
+  const counts = ref<CustomerTimelineCounts>({ ...EMPTY_COUNTS })
+  const journeyOptions = ref<CustomerTimelineJourneyOption[]>([])
+  const unfilteredTotal = ref(0)
+  const total = ref(0)
+  const filter = ref<CustomerTimelineFilter>({ ...DEFAULT_FILTER })
+  const loadingMore = ref(false)
+  const loadMoreError = ref(false)
+  let generation = 0
+
+  const hasMore = computed(() => items.value.length < total.value)
+  const hasPendingActivity = computed(() => items.value.some((item) =>
+    item.kind === 'activity' && (
+      isActivityProcessing(item.activity) ||
+      item.activity.effectiveness_status === 'PENDING' ||
+      item.activity.effectiveness_status === 'GENERATING'
+    )
+  ))
+
+  const restart = (): void => {
+    generation += 1
+    loadingMore.value = false
+    loadMoreError.value = false
+  }
+
+  const applyPageMeta = (page: CustomerTimelinePage): void => {
+    counts.value = page.counts
+    journeyOptions.value = page.journey_options
+    unfilteredTotal.value = page.unfiltered_total
+    total.value = page.total
+  }
+
+  const fetchFirstPage = async (customerId: string): Promise<CustomerTimelineFetchResult> => {
+    const snapshot = { ...filter.value }
+    const page = await customerTimelineApi.getCustomerTimeline(customerId, {
+      type: snapshot.type,
+      dealJourneyId: snapshot.journeyId,
+      skip: 0,
+      limit: CUSTOMER_TIMELINE_PAGE_SIZE
+    })
+    return { filter: snapshot, page }
+  }
+
+  const applyFirstPage = (result: CustomerTimelineFetchResult, mode: 'replace' | 'merge'): void => {
+    if (result.filter.type !== filter.value.type || result.filter.journeyId !== filter.value.journeyId) return
+    const { page } = result
+    applyPageMeta(page)
+    if (mode === 'replace') {
+      restart()
+      items.value = page.items
+      return
+    }
+    const last = page.items[page.items.length - 1]
+    if (last === undefined || page.items.length >= page.total) {
+      items.value = page.items
+      return
+    }
+    // Keep loaded older pages; anything newer than the page tail is authoritative from the page.
+    const pageIds = new Set(page.items.map((item) => item.id))
+    items.value = [
+      ...page.items,
+      ...items.value.filter((item) => !pageIds.has(item.id) && item.occurred_at <= last.occurred_at)
+    ]
+  }
+
+  const loadMore = async (customerId: string): Promise<void> => {
+    if (loadingMore.value || !hasMore.value) return
+    const requestGeneration = generation
+    loadingMore.value = true
+    loadMoreError.value = false
+    try {
+      const page = await customerTimelineApi.getCustomerTimeline(customerId, {
+        type: filter.value.type,
+        dealJourneyId: filter.value.journeyId,
+        skip: items.value.length,
+        limit: CUSTOMER_TIMELINE_PAGE_SIZE
+      })
+      if (requestGeneration !== generation) return
+      const loadedIds = new Set(items.value.map((item) => item.id))
+      items.value = [...items.value, ...page.items.filter((item) => !loadedIds.has(item.id))]
+      applyPageMeta(page)
+    } catch {
+      if (requestGeneration === generation) loadMoreError.value = true
+    } finally {
+      if (requestGeneration === generation) loadingMore.value = false
+    }
+  }
+
+  /** Swap in a fresh activity payload (e.g. retry response); keeps the server-derived one-line summary. */
+  const patchActivity = (updated: CustomerActivityResponse): void => {
+    items.value = items.value.map((item) => (
+      item.kind === 'activity' && item.activity.id === updated.id
+        ? { ...item, activity: { ...updated, display_summary: item.activity.display_summary } }
+        : item
+    ))
+  }
+
+  const removeActivity = (activityId: number): void => {
+    const next = items.value.filter((item) => !(item.kind === 'activity' && item.activity.id === activityId))
+    total.value = Math.max(0, total.value - (items.value.length - next.length))
+    items.value = next
+  }
+
+  const setFilter = (next: CustomerTimelineFilter): void => {
+    restart()
+    filter.value = { ...next }
+  }
+
+  const reset = (): void => {
+    restart()
+    items.value = []
+    counts.value = { ...EMPTY_COUNTS }
+    journeyOptions.value = []
+    unfilteredTotal.value = 0
+    total.value = 0
+    filter.value = { ...DEFAULT_FILTER }
+  }
+
+  return {
+    items,
+    counts,
+    journeyOptions,
+    unfilteredTotal,
+    total,
+    filter,
+    loadingMore,
+    loadMoreError,
+    hasMore,
+    hasPendingActivity,
+    fetchFirstPage,
+    applyFirstPage,
+    loadMore,
+    patchActivity,
+    removeActivity,
+    setFilter,
+    reset
+  }
+}

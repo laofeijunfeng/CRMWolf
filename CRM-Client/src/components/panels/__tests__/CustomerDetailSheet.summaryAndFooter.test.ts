@@ -4,7 +4,7 @@ import { defineComponent, h, type Component, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
-import customerActivityApi from '@/api/customerActivity'
+import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi } from '@/api/dealJourney'
 import invoiceApi from '@/api/invoice'
 import deploymentApi from '@/api/deployment'
@@ -66,12 +66,10 @@ const ContextTabsStub = defineComponent({
     activeTab: { type: String, required: true },
   },
   emits: ['update:activeTab'],
-  setup(props, { emit }) {
+  setup(props, { emit, slots }) {
     return (): VNode =>
-      h(
-        'div',
-        { 'data-testid': 'context-tabs' },
-        (props.tabs as { key: string; label: string }[]).map((tab) =>
+      h('div', { 'data-testid': 'context-tabs' }, [
+        ...(props.tabs as { key: string; label: string; count?: number }[]).map((tab) =>
           h(
             'button',
             {
@@ -80,25 +78,24 @@ const ContextTabsStub = defineComponent({
               'data-testid': `tab-${tab.key}`,
               onClick: () => emit('update:activeTab', tab.key),
             },
-            tab.label,
+            tab.count === undefined ? tab.label : `${tab.label} ${tab.count}`,
           ),
         ),
-      )
+        h('div', { 'data-testid': 'context-tabs-actions' }, slots['actions']?.()),
+      ])
   },
 })
 
-const FollowUpPanelStub = defineComponent({
-  name: 'FollowUpPanel',
+const CustomerTimelinePanelStub = defineComponent({
+  name: 'CustomerTimelinePanel',
   props: {
-    showHeader: { type: Boolean, default: true },
-    showAdd: { type: Boolean, default: false },
+    canCreate: { type: Boolean, default: false },
   },
   setup(props) {
     return (): VNode =>
       h('div', {
-        'data-testid': 'follow-up-panel',
-        'data-show-header': String(props.showHeader),
-        'data-show-add': String(props.showAdd),
+        'data-testid': 'customer-timeline-panel',
+        'data-can-create': String(props.canCreate),
       })
   },
 })
@@ -110,7 +107,16 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
     vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
-    vi.spyOn(customerActivityApi, 'getActivities').mockResolvedValue([])
+    vi.spyOn(customerTimelineApi, 'getCustomerTimeline').mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 50,
+      total_pages: 0,
+      counts: { all: 0, activity: 0, journey: 0 },
+      journey_options: [],
+      unfiltered_total: 7,
+    })
   })
 
   afterEach(() => {
@@ -147,7 +153,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
           TooltipTrigger: passthroughStub('TooltipTrigger'),
           TooltipContent: TooltipContentStub,
           ContextTabs: ContextTabsStub,
-          FollowUpPanel: FollowUpPanelStub,
+          CustomerTimelinePanel: CustomerTimelinePanelStub,
           FollowUpFormDialog: true,
           ContactsPanel: true,
           CustomerRelationsPanel: true,
@@ -251,13 +257,15 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(healthyWrapper.findAll('.customer-analysis-summary__risk-trigger')).toHaveLength(0)
   })
 
-  it('deduplicates desktop footer across tabs while preserving mobile footer and FollowUpPanel header', async () => {
+  it('deduplicates desktop footer across tabs, moves 添加活动 into the 客户动态 tab bar, keeps mobile 记跟进', async () => {
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
 
     const wrapper = mountSheet()
     await flushPromises()
 
-    // customer-info tab: only 编辑 + mobile-only 记跟进; no 新建联系人/新建抬头/新建部署
+    // customer-info tab: only 编辑 + mobile-only 记跟进; no 新建联系人/新建抬头/新建部署; no tab-bar add action
+    expect(wrapper.find('[data-testid="tab-followup"]').text()).toBe('客户动态 7')
+    expect(wrapper.find('[data-testid="customer-detail-add-activity"]').exists()).toBe(false)
     const footer = wrapper.find('.customer-detail-sheet__footer')
     expect(footer.exists()).toBe(true)
     expect(footer.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
@@ -266,10 +274,11 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(footer.text()).not.toContain('新建抬头')
     expect(footer.text()).not.toContain('新建部署')
 
-    // followup tab: FollowUpPanel keeps header shown, desktop footer hidden, mobile footer keeps 记跟进
+    // followup tab: tab-bar 添加活动 replaces the panel header button, desktop footer hidden, mobile footer keeps 记跟进
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="follow-up-panel"]').attributes('data-show-header')).toBe('true')
+    expect(wrapper.find('[data-testid="customer-timeline-panel"]').attributes('data-can-create')).toBe('true')
+    expect(wrapper.find('[data-testid="context-tabs-actions"] [data-testid="customer-detail-add-activity"]').text()).toContain('添加活动')
     const followupFooter = wrapper.find('.customer-detail-sheet__footer')
     expect(followupFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
     expect(followupFooter.text()).toContain('记跟进')

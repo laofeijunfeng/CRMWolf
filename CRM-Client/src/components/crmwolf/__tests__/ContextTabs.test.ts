@@ -28,4 +28,17 @@ describe('ContextTabs controlled activation', () => {
     expect(events).toEqual(['model:second', 'change:second'])
     wrapper.unmount()
   })
+
+  it('renders a zero count and the trailing actions slot', () => {
+    const wrapper = mount(ContextTabs, {
+      props: {
+        tabs: [{ key: 'timeline', label: '客户动态', count: 0 }],
+        activeTab: 'timeline',
+      },
+      slots: { actions: '<button type="button">添加</button>' },
+    })
+    expect(wrapper.get('.context-tab-count').text()).toBe('0')
+    expect(wrapper.get('.context-tabs-actions').text()).toBe('添加')
+    wrapper.unmount()
+  })
 })

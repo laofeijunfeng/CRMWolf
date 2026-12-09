@@ -7,7 +7,7 @@
  *
  * 导航：使用 ContextTabs（Segmented Control 模式）放在 Header
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   DetailSheetAddMenu,
   DetailSheetField,
@@ -32,7 +32,7 @@ import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 
 // Panels
-import FollowUpPanel from '@/components/panels/FollowUpPanel.vue'
+import CustomerTimelinePanel from '@/components/panels/CustomerTimelinePanel.vue'
 import ContactsPanel from '@/components/panels/ContactsPanel.vue'
 import CustomerRelationsPanel from '@/components/panels/CustomerRelationsPanel.vue'
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
@@ -87,7 +87,7 @@ import { formatCompactCurrency } from '@/utils/format'
 import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
 import { confirmDialog } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
-import customerActivityApi, { type CustomerActivityResponse } from '@/api/customerActivity'
+import customerActivityApi from '@/api/customerActivity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
@@ -100,6 +100,7 @@ import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { DetailContextNode } from '@/types/detailContext'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { useDetailContextStack } from '@/composables/useDetailContextStack'
+import { useCustomerTimeline, type CustomerTimelineFetchResult } from '@/composables/useCustomerTimeline'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -171,7 +172,7 @@ const restoreFocusJourneyId = ref<string | null>(null)
 
 // ==================== Data Loading State ====================
 const customer = ref<CustomerDetailResponse | null>(null)
-const followUps = ref<CustomerActivityResponse[]>([])
+const timeline = useCustomerTimeline()
 const journeys = ref<DealJourney[]>([])
 const selectedJourney = computed(() => (
   selectedJourneyId.value === null
@@ -216,21 +217,10 @@ const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   customerRelations: 0,
 }
 let latestLoadRequestId = 0
-const detailScrollAreaRef = ref<ComponentPublicInstance | HTMLElement | null>(null)
-let followUpScrollPending = false
 let followUpPollingTimer: number | null = null
 const FOLLOW_UP_POLL_INTERVAL_MS = 3000
 const FOLLOW_UP_POLL_MAX_ATTEMPTS = 20
 const retryingActivityIds = ref<number[]>([])
-
-const hasPendingFollowUpAI = (items: CustomerActivityResponse[]): boolean => {
-  return items.some((item) =>
-    item.processing_status === 'PENDING' ||
-    item.processing_status === 'PROCESSING' ||
-    item.effectiveness_status === 'PENDING' ||
-    item.effectiveness_status === 'GENERATING'
-  )
-}
 
 const scheduleFollowUpPolling = (customerId: string, attempt = 0): void => {
   clearFollowUpPollingTimer()
@@ -238,7 +228,7 @@ const scheduleFollowUpPolling = (customerId: string, attempt = 0): void => {
     !props.visible ||
     props.customerId !== customerId ||
     attempt >= FOLLOW_UP_POLL_MAX_ATTEMPTS ||
-    !hasPendingFollowUpAI(followUps.value)
+    !timeline.hasPendingActivity.value
   ) {
     return
   }
@@ -246,9 +236,9 @@ const scheduleFollowUpPolling = (customerId: string, attempt = 0): void => {
     followUpPollingTimer = null
     if (!props.visible || props.customerId !== customerId) return
     try {
-      const latest = await customerActivityApi.getActivities(customerId)
+      const result = await timeline.fetchFirstPage(customerId)
       if (!props.visible || props.customerId !== customerId) return
-      followUps.value = latest
+      timeline.applyFirstPage(result, 'merge')
     } catch {
       // Ignore transient poll errors; next tick or manual refresh will recover
     }
@@ -263,49 +253,18 @@ const clearFollowUpPollingTimer = (): void => {
   }
 }
 
-const getDetailScrollViewport = (): HTMLElement | null => {
-  const target = detailScrollAreaRef.value
-  const root = target instanceof HTMLElement
-    ? target
-    : target?.$el instanceof HTMLElement
-      ? target.$el
-      : null
-  if (root === null) return null
-  const viewport = root.querySelector<HTMLElement>('[data-reka-scroll-area-viewport]')
-  return viewport ?? root
-}
-
-const scrollFollowUpListToBottom = async (): Promise<void> => {
-  await nextTick()
-  if (!props.visible || activePanel.value !== 'followup' || selectedJourneyId.value !== null || isSourceMode.value) {
-    return
-  }
-  const viewport = getDetailScrollViewport()
-  if (viewport !== null) {
-    viewport.scrollTop = viewport.scrollHeight
-  }
-}
-
-const flushPendingFollowUpScroll = async (): Promise<void> => {
-  if (!followUpScrollPending) return
-  if (!props.visible || activePanel.value !== 'followup') return
-  if (loading.value && customer.value === null) return
-  if (panelLoading.value.followUps) return
-  followUpScrollPending = false
-  await scrollFollowUpListToBottom()
-}
-
 // ==================== Navigation Tabs ====================
 interface NavTabItem {
   key: string
   label: string
+  count?: number
 }
 
-const navTabs: NavTabItem[] = [
+const navTabs = computed<NavTabItem[]>(() => [
   { key: 'customer-info', label: '客户信息' },
-  { key: 'followup', label: '客户活动' },
-  { key: 'journeys', label: '业务旅程' }
-]
+  { key: 'followup', label: '客户动态', count: timeline.unfilteredTotal.value },
+  { key: 'journeys', label: '业务旅程', count: journeys.value.length }
+])
 
 const handleCreateOpportunity = (): void => {
   if (!canCreateOpportunityForCustomer.value) {
@@ -411,12 +370,6 @@ const setActivePanel = (panel: string): void => {
   highlightedJourneyId.value = null
   restoreFocusJourneyId.value = null
   resetDetailContext()
-  if (panel === 'followup') {
-    followUpScrollPending = true
-    void flushPendingFollowUpScroll()
-  } else {
-    followUpScrollPending = false
-  }
 }
 
 // ==================== Helper Functions ====================
@@ -549,7 +502,7 @@ const isCustomerRefreshing = computed<boolean>(() => {
       (panelLoading.value.customerMembers && customerMembers.value.length > 0)
     )
   }
-  if (activePanel.value === 'followup') return panelLoading.value.followUps && followUps.value.length > 0
+  if (activePanel.value === 'followup') return panelLoading.value.followUps && timeline.items.value.length > 0
   if (activePanel.value === 'journeys') return panelLoading.value.journeys && journeys.value.length > 0
   return false
 })
@@ -619,7 +572,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       customerRelationsResult,
     ] = await Promise.allSettled([
       customerApi.getCustomerDetail(customerId),
-      customerActivityApi.getActivities(customerId),
+      timeline.fetchFirstPage(customerId),
       dealJourneyApi.listByCustomer(customerId),
       canViewInvoices.value
         ? invoiceApi.getInvoiceTitles(customerId)
@@ -645,13 +598,13 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       customerMembers: customerMembersResult.status === 'fulfilled' && isCurrentPanelLoad('customerMembers'),
       customerRelations: customerRelationsResult.status === 'fulfilled' && isCurrentPanelLoad('customerRelations'),
     }
-    const followUpsData = readPanel(followUpsResult, 'followUps', '客户活动', followUps.value)
+    const followUpsData = readPanel<CustomerTimelineFetchResult | null>(followUpsResult, 'followUps', '客户动态', null)
     const journeysData = readPanel(journeysResult, 'journeys', '业务旅程', journeys.value)
     const invoiceTitlesData = readPanel(invoiceTitlesResult, 'invoiceTitles', '发票抬头', { invoice_titles: invoiceTitles.value })
     const deploymentsData = readPanel(deploymentsResult, 'deployments', '部署信息', deployments.value)
     const customerMembersData = readPanel(customerMembersResult, 'customerMembers', '客户团队', customerMembers.value)
     const customerRelationsData = readPanel(customerRelationsResult, 'customerRelations', '关联客户', customerRelations.value)
-    if (isCurrentPanelLoad('followUps')) followUps.value = followUpsData
+    if (isCurrentPanelLoad('followUps') && followUpsData !== null) timeline.applyFirstPage(followUpsData, 'merge')
     if (isCurrentPanelLoad('journeys')) {
       journeys.value = journeysData
       if (navigationTargetPending && journeysResult.status === 'fulfilled') applyNavigationTarget(true)
@@ -678,7 +631,6 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       CUSTOMER_DETAIL_PANELS.forEach((panel) => {
         if (isCurrentPanelLoad(panel) && panelLoading.value[panel]) setPanelLoading(panel, false)
       })
-      void flushPendingFollowUpScroll()
     }
   }
 }
@@ -702,7 +654,7 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
   const customerId = props.customerId
   switch (panel) {
     case 'followUps':
-      return runPanelRequest(panel, '客户活动', () => customerActivityApi.getActivities(customerId), (data) => { followUps.value = data })
+      return runPanelRequest(panel, '客户动态', () => timeline.fetchFirstPage(customerId), (data) => { timeline.applyFirstPage(data, 'replace') })
     case 'journeys':
       return runPanelRequest(panel, '业务旅程', () => dealJourneyApi.listByCustomer(customerId), (data) => {
         journeys.value = data
@@ -805,11 +757,8 @@ const handleFollowUpSuccess = async (): Promise<void> => {
   followUpDialogOpen.value = false
   clearFollowUpPollingTimer()
   if (props.customerId !== null) {
-    if (activePanel.value === 'followup') {
-      followUpScrollPending = true
-    }
     const refreshed = await loadAllData(props.customerId)
-    warnIfCustomerDetailRefreshFailed(refreshed, '客户活动更新')
+    warnIfCustomerDetailRefreshFailed(refreshed, '客户动态更新')
     scheduleFollowUpPolling(props.customerId, 0)
   }
   emit('refresh')
@@ -818,6 +767,7 @@ const handleFollowUpSuccess = async (): Promise<void> => {
 const handleFollowUpDelete = async (followUp: { id: number }): Promise<void> => {
   try {
     await customerActivityApi.deleteActivity(followUp.id)
+    timeline.removeActivity(followUp.id)
     toast.success('客户活动已删除')
     if (props.customerId !== null) {
       const refreshed = await loadAllData(props.customerId)
@@ -834,7 +784,7 @@ const handleFollowUpProcess = async (followUp: { id: number }): Promise<void> =>
   retryingActivityIds.value = [...retryingActivityIds.value, followUp.id]
   try {
     const updated = await customerActivityApi.retryActivityAI(followUp.id)
-    followUps.value = followUps.value.map((item) => (item.id === updated.id ? updated : item))
+    timeline.patchActivity(updated)
     toast.success('已重新提交 AI 整理')
     if (props.customerId !== null) {
       scheduleFollowUpPolling(props.customerId, 0)
@@ -844,6 +794,13 @@ const handleFollowUpProcess = async (followUp: { id: number }): Promise<void> =>
   } finally {
     retryingActivityIds.value = retryingActivityIds.value.filter((id) => id !== followUp.id)
   }
+}
+
+const handleTimelineFilterChange = async (): Promise<void> => {
+  if (props.customerId === null) return
+  const customerId = props.customerId
+  clearFollowUpPollingTimer()
+  if (await retryPanel('followUps')) scheduleFollowUpPolling(customerId, 0)
 }
 
 // Contact handlers
@@ -1127,18 +1084,16 @@ const handleDeleteDeployment = async (deploymentId: number): Promise<void> => {
 watch(() => props.visible, (visible): void => {
   if (visible && props.customerId !== null) {
     clearFollowUpPollingTimer()
-    followUpScrollPending = false
     resetLocalNavigation()
     markNavigationTargetPending()
     applyNavigationTarget()
     loadAllData(props.customerId)
   } else if (!visible) {
     clearFollowUpPollingTimer()
-    followUpScrollPending = false
     // 清理状态
     resetLocalNavigation()
     customer.value = null
-    followUps.value = []
+    timeline.reset()
     journeys.value = []
     invoiceTitles.value = []
     deployments.value = []
@@ -1159,7 +1114,7 @@ watch(() => props.customerId, (customerId, previousCustomerId): void => {
     clearFollowUpPollingTimer()
   }
   if (!props.visible || customerId === null || customerId === previousCustomerId) return
-  followUpScrollPending = false
+  timeline.reset()
   resetLocalNavigation()
   markNavigationTargetPending()
   applyNavigationTarget()
@@ -1462,12 +1417,26 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               :active-tab="activePanel"
               @update:activeTab="setActivePanel"
               class="w-full"
-            />
+            >
+              <template v-if="activePanel === 'followup' && canCreateActivity" #actions>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="max-sm:hidden"
+                  data-testid="customer-detail-add-activity"
+                  @click="handleCreateFollowUp"
+                >
+                  <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+                  添加活动
+                </Button>
+              </template>
+            </ContextTabs>
           </div>
         </DetailSheetHeader>
 
         <!-- Content -->
-        <ScrollArea ref="detailScrollAreaRef" class="flex-1 bg-background" :class="isSourceMode ? 'min-h-0' : undefined">
+        <ScrollArea class="flex-1 bg-background" :class="isSourceMode ? 'min-h-0' : undefined">
           <div v-if="loading && customer === null" class="p-space-6" aria-busy="true" aria-live="polite">
             <DetailSheetSkeleton :cards="2" />
           </div>
@@ -1944,7 +1913,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             </template>
 
             <!-- 根据 activePanel 显示对应面板 -->
-            <div v-if="activePanel === 'followup' && panelLoading.followUps && followUps.length === 0" aria-busy="true" aria-live="polite">
+            <div v-if="activePanel === 'followup' && panelLoading.followUps && timeline.items.value.length === 0" aria-busy="true" aria-live="polite">
               <DetailSheetSkeleton :cards="1" />
             </div>
             <div
@@ -1965,21 +1934,24 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                     @click="retryPanel('followUps')"
                   >
                     <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                    重试加载客户活动
+                    重试加载客户动态
                   </Button>
                 </template>
               </ErrorState>
             </div>
-            <FollowUpPanel
-              v-else-if="activePanel === 'followup'"
-              :follow-ups="followUps"
-              :current-user-id="String(userStore.userInfo?.id)"
-              :show-add="canCreateActivity"
-              render-markdown
+            <CustomerTimelinePanel
+              v-else-if="activePanel === 'followup' && customerId !== null"
+              :timeline="timeline"
+              :customer-id="customerId"
+              :current-user-id="String(userStore.userInfo?.id ?? '')"
+              :can-create="canCreateActivity"
               :retrying-ids="retryingActivityIds"
-              @process="handleFollowUpProcess"
+              v-bind="elevated ? { elevated: true } : {}"
               @add="handleCreateFollowUp"
+              @process="handleFollowUpProcess"
               @delete="handleFollowUpDelete"
+              @view-journey="handleViewJourney"
+              @filter-change="handleTimelineFilterChange"
             />
 
             <div v-if="activePanel === 'journeys' && panelLoading.journeys && journeys.length === 0" aria-busy="true" aria-live="polite">

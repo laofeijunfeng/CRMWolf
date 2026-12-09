@@ -1,0 +1,470 @@
+<script setup lang="ts">
+/**
+ * Customer-detail 「客户动态」: one newest-first timeline of customer activities and
+ * deal-journey milestones, grouped by month. Data and paging live in
+ * `useCustomerTimeline`; the host refetches page 1 on `filter-change`.
+ */
+import { computed, ref, type Component } from 'vue'
+import { CircleDot, Loader2, Plus } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { DataViewStatePanel } from '@/components/crmwolf'
+import type { CustomerTimelineActivity, CustomerTimelineActivityItem, CustomerTimelineItem } from '@/api/customerTimeline'
+import type { CustomerTimelineState } from '@/composables/useCustomerTimeline'
+import { CustomerTimelineTypeSchema } from '@/schemas/customerTimeline'
+import {
+  getActivityMethodIcon,
+  getActivityPrimaryContent,
+  getText,
+  isActivityFailed,
+  isActivityProcessing
+} from '@/utils/activityPrimaryContent'
+import {
+  JOURNEY_EVENT_ICONS,
+  JOURNEY_EVENT_TONES,
+  groupTimelineByMonth,
+  type TimelineTone
+} from '@/utils/customerTimeline'
+import { confirmDialog } from '@/utils/confirmDialog'
+import CustomerTimelineActivityCard from './CustomerTimelineActivityCard.vue'
+import CustomerTimelineJourneyNode from './CustomerTimelineJourneyNode.vue'
+import CustomerTimelineReadingDialog from './CustomerTimelineReadingDialog.vue'
+
+const props = withDefaults(defineProps<{
+  timeline: CustomerTimelineState
+  customerId: string
+  currentUserId: string
+  canCreate: boolean
+  retryingIds?: number[]
+  elevated?: boolean
+}>(), {
+  retryingIds: () => [],
+  elevated: false
+})
+
+const emit = defineEmits<{
+  add: []
+  process: [activity: CustomerTimelineActivity]
+  delete: [activity: CustomerTimelineActivity]
+  'view-journey': [journeyPublicId: string]
+  'filter-change': []
+}>()
+
+/** Select sentinel for 「全部业务旅程」; journey public ids are `djy_…`, so it cannot collide. */
+const ALL_JOURNEYS = 'all'
+
+const items = computed(() => props.timeline.items.value)
+const filter = computed(() => props.timeline.filter.value)
+const counts = computed(() => props.timeline.counts.value)
+const monthGroups = computed(() => groupTimelineByMonth(items.value))
+const isFiltered = computed(() => filter.value.type !== 'all' || filter.value.journeyId !== null)
+const showFilters = computed(() => props.timeline.unfilteredTotal.value > 0 || isFiltered.value)
+const typeOptions = computed(() => [
+  { value: 'all', label: `全部 ${counts.value.all}` },
+  { value: 'activity', label: `客户跟进 ${counts.value.activity}` },
+  { value: 'journey', label: `业务旅程 ${counts.value.journey}` }
+])
+
+const changeFilter = (next: { type?: string; journeyId?: string | null }): void => {
+  const type = CustomerTimelineTypeSchema.catch(filter.value.type).parse(next.type ?? filter.value.type)
+  const journeyId = next.journeyId !== undefined ? next.journeyId : filter.value.journeyId
+  if (type === filter.value.type && journeyId === filter.value.journeyId) return
+  props.timeline.setFilter({ type, journeyId })
+  emit('filter-change')
+}
+
+const resetFilter = (): void => {
+  props.timeline.setFilter({ type: 'all', journeyId: null })
+  emit('filter-change')
+}
+
+// Expansion is keyed by item id so it survives polling refreshes; several cards may be open.
+const expandedIds = ref(new Set<string>())
+const toggleExpanded = (id: string): void => {
+  if (!expandedIds.value.delete(id)) expandedIds.value.add(id)
+}
+
+const canDelete = (activity: CustomerTimelineActivity): boolean =>
+  props.currentUserId !== '' && String(activity.creator_id) === props.currentUserId
+const canProcess = (activity: CustomerTimelineActivity): boolean =>
+  getText(activity.customer_id) !== '' && isActivityFailed(activity)
+
+interface TimelineNodeVisual {
+  icon: Component
+  tone: TimelineTone | undefined
+  spinning: boolean
+}
+
+const getNodeVisual = (item: CustomerTimelineItem): TimelineNodeVisual => {
+  if (item.kind === 'journey_event') {
+    return {
+      icon: JOURNEY_EVENT_ICONS[item.event_type] ?? CircleDot,
+      tone: JOURNEY_EVENT_TONES[item.event_type] ?? 'info',
+      spinning: false
+    }
+  }
+  if (isActivityProcessing(item.activity)) return { icon: Loader2, tone: undefined, spinning: true }
+  return {
+    icon: getActivityMethodIcon(item.activity),
+    tone: isActivityFailed(item.activity) ? 'danger' : 'info',
+    spinning: false
+  }
+}
+
+const handleDelete = async (activity: CustomerTimelineActivity): Promise<void> => {
+  const method = getText(activity.method) || '该条活动'
+  const content = getActivityPrimaryContent(activity, { markdown: true }).trim()
+  const summary = content !== '' ? `“${content.slice(0, 40)}${content.length > 40 ? '…' : ''}”` : method
+  const confirmed = await confirmDialog(
+    `确定删除客户活动吗？${method}，${summary}。删除后无法恢复。`,
+    '删除客户活动',
+    { variant: 'destructive', confirmText: '删除' }
+  )
+  if (confirmed) emit('delete', activity)
+}
+
+const handleProcess = (activity: CustomerTimelineActivity): void => {
+  if (props.retryingIds.includes(activity.id)) return
+  emit('process', activity)
+}
+
+// Reading dialog pages over loaded activity items; at the end it pulls further pages.
+const readingId = ref<string | null>(null)
+const activityItems = computed(() =>
+  items.value.filter((item): item is CustomerTimelineActivityItem => item.kind === 'activity')
+)
+const readingIndex = computed(() => activityItems.value.findIndex((item) => item.id === readingId.value))
+const readingItem = computed(() => activityItems.value[readingIndex.value] ?? null)
+const readingHasNext = computed(() =>
+  readingIndex.value >= 0 && (readingIndex.value < activityItems.value.length - 1 || props.timeline.hasMore.value)
+)
+
+const showNextReading = async (): Promise<void> => {
+  const currentId = readingId.value
+  // Later pages may hold only journey events; keep paging until an activity or the end.
+  while (readingIndex.value === activityItems.value.length - 1 && props.timeline.hasMore.value) {
+    const loaded = items.value.length
+    await props.timeline.loadMore(props.customerId)
+    if (readingId.value !== currentId || items.value.length === loaded) return
+  }
+  const next = activityItems.value[readingIndex.value + 1]
+  if (next !== undefined) readingId.value = next.id
+}
+
+const showPrevReading = (): void => {
+  const prev = activityItems.value[readingIndex.value - 1]
+  if (prev !== undefined) readingId.value = prev.id
+}
+</script>
+
+<template>
+  <section class="customer-timeline" data-testid="customer-timeline-panel">
+    <div v-if="showFilters" class="customer-timeline__filters">
+      <Tabs
+        :model-value="filter.type"
+        class="customer-timeline__type-tabs"
+        @update:model-value="changeFilter({ type: String($event) })"
+      >
+        <TabsList aria-label="动态类型" class="customer-timeline__segmented">
+          <TabsTrigger
+            v-for="option in typeOptions"
+            :key="option.value"
+            :value="option.value"
+            class="customer-timeline__segment"
+            :data-testid="`timeline-filter-${option.value}`"
+          >
+            {{ option.label }}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <Select
+        :model-value="filter.journeyId ?? ALL_JOURNEYS"
+        @update:model-value="changeFilter({ journeyId: $event === ALL_JOURNEYS || typeof $event !== 'string' ? null : $event })"
+      >
+        <SelectTrigger class="customer-timeline__journey-select" aria-label="业务旅程筛选" data-testid="timeline-journey-filter">
+          <SelectValue placeholder="全部业务旅程" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL_JOURNEYS">全部业务旅程</SelectItem>
+          <SelectItem v-for="option in timeline.journeyOptions.value" :key="option.public_id" :value="option.public_id">
+            {{ option.name }} · {{ option.count }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+
+    <DataViewStatePanel
+      v-if="items.length === 0 && isFiltered"
+      state="empty"
+      empty-title="没有符合筛选的动态"
+      empty-description="换个筛选条件试试"
+      density="compact"
+      data-testid="timeline-filtered-empty"
+    >
+      <template #empty-action>
+        <Button variant="outline" size="sm" @click="resetFilter">重置筛选</Button>
+      </template>
+    </DataViewStatePanel>
+    <DataViewStatePanel
+      v-else-if="items.length === 0"
+      state="empty"
+      empty-title="暂无客户动态"
+      empty-description="添加跟进或推进业务旅程后，会在这里按时间展示"
+      density="compact"
+      data-testid="timeline-empty"
+    >
+      <template v-if="canCreate" #empty-action>
+        <Button variant="outline" size="sm" @click="emit('add')">
+          <Plus class="customer-timeline__button-icon" />
+          添加活动
+        </Button>
+      </template>
+    </DataViewStatePanel>
+
+    <template v-else>
+      <section
+        v-for="group in monthGroups"
+        :key="group.key"
+        class="customer-timeline__month"
+        data-testid="timeline-month"
+      >
+        <h4 class="customer-timeline__month-label">{{ group.label }}</h4>
+        <ol class="customer-timeline__list">
+          <li v-for="item in group.items" :key="item.id" class="customer-timeline__entry">
+            <span class="customer-timeline__node" aria-hidden="true">
+              <span
+                class="customer-timeline__node-surface"
+                :class="{ 'tone-surface': getNodeVisual(item).tone !== undefined }"
+                :data-tone="getNodeVisual(item).tone"
+              >
+                <component
+                  :is="getNodeVisual(item).icon"
+                  class="customer-timeline__node-icon"
+                  :class="{ 'is-spinning': getNodeVisual(item).spinning }"
+                />
+              </span>
+            </span>
+            <CustomerTimelineActivityCard
+              v-if="item.kind === 'activity'"
+              :item="item"
+              :expanded="expandedIds.has(item.id)"
+              :can-delete="canDelete(item.activity)"
+              :can-process="canProcess(item.activity)"
+              :retrying="props.retryingIds.includes(item.activity.id)"
+              @toggle="toggleExpanded(item.id)"
+              @open-reading="readingId = item.id"
+              @process="handleProcess(item.activity)"
+              @delete="handleDelete(item.activity)"
+              @view-journey="emit('view-journey', $event)"
+            />
+            <CustomerTimelineJourneyNode
+              v-else
+              :item="item"
+              @view-journey="emit('view-journey', $event)"
+            />
+          </li>
+        </ol>
+      </section>
+
+      <div v-if="timeline.hasMore.value || timeline.loadMoreError.value" class="customer-timeline__more">
+        <span v-if="timeline.loadMoreError.value" class="customer-timeline__more-error" data-tone="danger">
+          加载失败
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="timeline.loadingMore.value"
+          data-testid="timeline-load-more"
+          @click="timeline.loadMore(customerId)"
+        >
+          <Loader2 v-if="timeline.loadingMore.value" class="customer-timeline__button-icon is-spinning" />
+          {{ timeline.loadMoreError.value ? '重试' : '加载更多' }}
+        </Button>
+      </div>
+    </template>
+
+    <CustomerTimelineReadingDialog
+      :open="readingItem !== null"
+      :item="readingItem"
+      :has-prev="readingIndex > 0"
+      :has-next="readingHasNext"
+      :loading-next="timeline.loadingMore.value"
+      :can-delete="readingItem !== null && canDelete(readingItem.activity)"
+      :can-process="readingItem !== null && canProcess(readingItem.activity)"
+      :retrying="readingItem !== null && props.retryingIds.includes(readingItem.activity.id)"
+      :elevated="props.elevated"
+      @update:open="!$event && (readingId = null)"
+      @prev="showPrevReading"
+      @next="showNextReading"
+      @process="readingItem !== null && handleProcess(readingItem.activity)"
+      @delete="readingItem !== null && handleDelete(readingItem.activity)"
+      @view-journey="readingId = null; emit('view-journey', $event)"
+    />
+  </section>
+</template>
+
+<style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
+.customer-timeline {
+  display: grid;
+  gap: $space-4;
+  padding: $space-4;
+}
+
+.customer-timeline__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+}
+
+.customer-timeline__type-tabs {
+  width: auto;
+  min-width: 0;
+}
+
+.customer-timeline__segmented {
+  gap: 2px;
+  height: 32px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-segmented);
+}
+
+.customer-timeline__segment {
+  height: 26px;
+  padding: 0 $space-3;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-control-sm);
+  font-variant-numeric: tabular-nums;
+
+  &:hover {
+    color: hsl(var(--foreground));
+  }
+
+  &[data-state='active'] {
+    border-color: var(--hairline);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-1);
+  }
+}
+
+.customer-timeline__journey-select {
+  width: auto;
+  min-width: 140px;
+  max-width: 220px;
+  height: 32px;
+  font-size: var(--font-size-control-sm);
+}
+
+.customer-timeline__month {
+  display: grid;
+  gap: $space-3;
+}
+
+.customer-timeline__month-label {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-control-sm);
+  font-weight: 400;
+}
+
+.customer-timeline__list {
+  position: relative;
+  display: grid;
+  gap: $space-3;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  // Hairline rail through the node centers.
+  &::before {
+    content: '';
+    position: absolute;
+    top: $space-2;
+    bottom: $space-2;
+    left: 13px;
+    width: 1px;
+    background: hsl(var(--border));
+  }
+}
+
+.customer-timeline__entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: start;
+  gap: $space-3;
+}
+
+.customer-timeline__node {
+  position: relative;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin-top: 10px;
+  border-radius: 50%;
+  // Opaque base so the rail does not show through translucent tone surfaces.
+  background: hsl(var(--card));
+}
+
+.customer-timeline__node-surface {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+
+.customer-timeline__node-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.customer-timeline__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: $space-2;
+}
+
+.customer-timeline__more-error {
+  font-size: var(--font-size-caption);
+}
+
+.customer-timeline__button-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  margin-right: $space-1;
+}
+
+.is-spinning {
+  animation: customer-timeline-spin 1s linear infinite;
+}
+
+@keyframes customer-timeline-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 767px) {
+  .customer-timeline {
+    padding: var(--mobile-body-top) var(--mobile-page-x) var(--mobile-body-bottom);
+  }
+
+  .customer-timeline__type-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .customer-timeline__journey-select {
+    max-width: 100%;
+  }
+}
+</style>

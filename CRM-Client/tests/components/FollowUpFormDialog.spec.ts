@@ -76,7 +76,12 @@ vi.mock('@/components/crmwolf', () => {
     }),
   })
 
-  return { DateField, SegmentedChoiceControl, TextareaField }
+  const HoverInfo = defineComponent({
+    name: 'HoverInfo',
+    setup: (_, { slots }) => () => h('div', slots.trigger?.()),
+  })
+
+  return { DateField, HoverInfo, SegmentedChoiceControl, TextareaField }
 })
 
 function mountDialog(sourceTaskPublicId?: string) {

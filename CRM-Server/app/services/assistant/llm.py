@@ -21,6 +21,7 @@ from app.services.assistant.model_transport import (
     team_output_mode,
 )
 from app.services.customer_activity_ai.schemas import ActivityActionItem, ActivityContent
+from app.services.customer_activity_brief_summary import normalize_brief_summary
 from app.services.customer_activity_markdown_style import ACTIVITY_MARKDOWN_STYLE_RULES
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ STRUCTURE_ACTIVITY_PROMPT = """你是 CRM 销售助手的客户活动整理器�
   所有正文与下一步统一填写在 content_json 中，不要重复输出。
 - customer_name 只填原文明确出现的客户（公司）名称，没有则留空。
 - meeting_subject 填会议或活动主题（普通跟进无明确主题则留空）。
+- brief_summary 填一句 30-50 个汉字的纯文本摘要，只写原文事实（客户、进展或结论、下一步），不加 Markdown、不加主观评价、不编造。
 - participants 简明写出我方与客户方参与人员摘要（没有则留空），同时在 content_json.participants.internal / customer 中结构化填写。
 - content_json 必须完整填写 content（覆盖原文全部事实点：客户反馈、进展、技术排查步骤与解决方案、会议关键讨论、决策、风险、承诺；可调整语序、去重，不得删减事实；排版遵循下方「正文排版规范」）、
   participants（internal/customer）、action_items（每项含 owner、action、due_date，保留原文所有明确行动项，不可只保留首条）、
@@ -223,6 +225,7 @@ class AssistantLLM:
             next_action=response.content_json.next_action or response.next_action,
             next_follow_time_text=response.content_json.next_follow_time_text or response.next_follow_time_text,
             meeting_subject=response.meeting_subject,
+            brief_summary=normalize_brief_summary(response.brief_summary) or "",
             participants=participants_text,
             content_json=response.content_json.model_dump(mode="json"),
             temporal_mentions=bound_mentions,

@@ -35,6 +35,7 @@ export interface CustomerActivityResponse {
   source_content: string
   content_json?: Record<string, unknown> | null
   summary?: string | null
+  brief_summary?: string | null
   processing_status?: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | string
   processing_error?: string | null
   processed_at?: string | null

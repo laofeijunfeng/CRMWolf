@@ -115,6 +115,10 @@ class StructuredActivity(BaseModel):
 
     customer_name: str = Field(default="", max_length=500, description="客户名称文本，仅作查找线索")
     meeting_subject: str = Field(default="", max_length=500, description="会议或活动主题，普通跟进无明确主题可留空")
+    brief_summary: str = Field(
+        default="",
+        description="一句话摘要：30-50 个汉字的一句纯文本，只写原文事实，不加 Markdown、不加主观评价",
+    )
     content: str = Field(default="", max_length=20000, description="留空，统一填写在 content_json.content 中")
     participants: str = Field(default="", max_length=2000, description="我方与客户方参与人员摘要，无则留空")
     next_action: str = Field(default="", max_length=4000, description="留空，统一填写在 content_json.next_action 中")
@@ -136,6 +140,7 @@ class StructureDraftResult(BaseModel):
     next_action: str = ""
     next_follow_time_text: str = ""
     meeting_subject: str = ""
+    brief_summary: str = ""
     participants: str = ""
     content_json: dict[str, Any] | None = None
     temporal_mentions: list[ModelTemporalMention] = Field(default_factory=list)

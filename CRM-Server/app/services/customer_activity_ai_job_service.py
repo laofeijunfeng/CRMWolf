@@ -233,6 +233,7 @@ class CustomerActivityAIJobService:
                             final_result.effectiveness_detail,
                             ensure_ascii=False,
                         ),
+                        brief_summary=final_result.brief_summary,
                     ),
                     post_commit_trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_STRUCTURED_COMPLETED,
                     actor_id=None,

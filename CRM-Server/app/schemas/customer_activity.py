@@ -178,6 +178,7 @@ class CustomerActivityResponse(BaseModel):
     submission_id: str | None = Field(None, description="页面提交幂等ID")
     content_json: dict[str, Any] | None = Field(None, description="结构化活动内容")
     summary: str | None = Field(None, description="列表摘要")
+    brief_summary: str | None = Field(None, description="AI 一句话摘要")
     processing_status: str = Field(..., description="整理状态")
     processing_error: str | None = Field(None, description="整理失败原因")
     processed_at: datetime | None = Field(None, description="整理完成时间")

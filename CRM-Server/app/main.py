@@ -26,6 +26,7 @@ from app.api import (
     customer_enrichment,
     customer_procurement,
     customer_relations,
+    customer_timeline,
     customers,
     filter_options,
     follow_up_tasks,
@@ -119,6 +120,7 @@ api_router.include_router(approval_ai.router)
 api_router.include_router(customer_enrichment.router)
 api_router.include_router(customers.router)
 api_router.include_router(customer_deal_journeys.router)
+api_router.include_router(customer_timeline.router)
 api_router.include_router(customer_ai_router)
 api_router.include_router(customer_profiles_router)
 api_router.include_router(industry.router)

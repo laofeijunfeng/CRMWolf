@@ -20,7 +20,7 @@
               role="img"
               :aria-label="`跟进方式：${followUp.method}`"
             >
-              <component :is="getMethodIcon(followUp)" class="method-icon" aria-hidden="true" />
+              <component :is="getActivityMethodIcon(followUp)" class="method-icon" aria-hidden="true" />
             </span>
           </TooltipTrigger>
           <TooltipContent side="top" align="center">{{ followUp.method }}</TooltipContent>
@@ -166,7 +166,7 @@
           </div>
 
           <div
-            v-if="isProcessing(followUp)"
+            v-if="isActivityProcessing(followUp)"
             class="processing-status"
             data-activity-processing-status="pending"
           >
@@ -174,7 +174,7 @@
             <span>AI 正在整理与评分…</span>
           </div>
           <div
-            v-else-if="isFailed(followUp)"
+            v-else-if="isActivityFailed(followUp)"
             class="processing-error-row"
             data-activity-processing-status="failed"
           >
@@ -237,17 +237,21 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Component, ComponentPublicInstance } from 'vue'
-import { CalendarClock, ChevronDown, ChevronUp, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw, ThumbsDown, ThumbsUp, Trash2, User, Users } from 'lucide-vue-next'
+import type { ComponentPublicInstance } from 'vue'
+import { CalendarClock, ChevronDown, ChevronUp, Loader2, RefreshCw, ThumbsDown, ThumbsUp, Trash2, User } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DataViewStatePanel, HoverInfo, type DataViewState } from '@/components/crmwolf'
 import { confirmDialog } from '@/utils/confirmDialog'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
+import { stripInternalActionIds } from '@/utils/activityMarkdown'
 import {
-  buildMeetingMarkdownFromContentJson,
-  stripInternalActionIds
-} from '@/utils/activityMarkdown'
+  getActivityMethodIcon,
+  getActivityPrimaryContent,
+  getText,
+  isActivityFailed,
+  isActivityProcessing
+} from '@/utils/activityPrimaryContent'
 
 interface FollowUp {
   id: number
@@ -417,14 +421,6 @@ const canDelete = (followUp: FollowUp): boolean => {
   return props.currentUserId !== undefined && props.currentUserId !== '' && creatorIdStr === currentUserIdStr
 }
 
-const isProcessing = (followUp: FollowUp): boolean => {
-  return followUp.processing_status === 'PENDING' || followUp.processing_status === 'PROCESSING'
-}
-
-const isFailed = (followUp: FollowUp): boolean => {
-  return followUp.processing_status === 'FAILED' || followUp.effectiveness_status === 'FAILED'
-}
-
 const isRetrying = (id: number): boolean => {
   return props.retryingIds.includes(id)
 }
@@ -433,7 +429,7 @@ const canProcess = (followUp: FollowUp): boolean => {
   return props.allowProcess === true &&
     followUp.customer_id !== undefined &&
     followUp.customer_id !== null &&
-    isFailed(followUp)
+    isActivityFailed(followUp)
 }
 
 const handleDelete = async (followUp: FollowUp): Promise<void> => {
@@ -455,106 +451,7 @@ const handleProcess = (followUp: FollowUp): void => {
   emit('process', followUp)
 }
 
-const getMethodIcon = (followUp: FollowUp): Component => {
-  const iconKey = getText(followUp.activity_kind) ||
-    getText(followUp.activity_label) ||
-    getText(followUp.method)
-  const methodMap: Record<string, Component> = {
-    PHONE_FOLLOW_UP: Phone,
-    WECHAT_FOLLOW_UP: MessageCircle,
-    EMAIL_FOLLOW_UP: Mail,
-    VISIT_FOLLOW_UP: Users,
-    ONLINE_MEETING: Users,
-    OFFLINE_MEETING: Users,
-    OTHER_FOLLOW_UP: MessageSquare,
-    电话: Phone,
-    电话跟进: Phone,
-    微信: MessageCircle,
-    微信跟进: MessageCircle,
-    邮件: Mail,
-    邮件跟进: Mail,
-    拜访: Users,
-    拜访跟进: Users,
-    面谈: Users,
-    会议: Users,
-    线上会议: Users,
-    线下会议: Users
-  }
-
-  return methodMap[iconKey] ?? MessageSquare
-}
-
-const getText = (value: unknown): string => {
-  return typeof value === 'string' ? value.trim() : ''
-}
-
-const isGenericActivityTitle = (followUp: FollowUp, value: string): boolean => {
-  return value === followUp.method ||
-    value === followUp.activity_label ||
-    value === followUp.activity_kind
-}
-
-const getStructuredPrimaryContent = (followUp: FollowUp): string => {
-  const content = followUp.content_json
-  if (content === undefined || content === null) return ''
-
-  const primaryContent = getText(content['content'])
-  if (primaryContent !== '') return primaryContent
-
-  if (followUp.activity_category === 'MEETING') {
-    if (props.renderMarkdown) {
-      const fallback = buildMeetingMarkdownFromContentJson(content, followUp.source_content)
-      if (fallback !== '') return fallback
-    }
-    const subject = getText(content['meeting_subject'])
-    const minutes = asStringList(content['key_minutes'])
-    const firstMinute = minutes[0] ?? ''
-    if (subject !== '' && firstMinute !== '') return `${subject}：${firstMinute}`
-    if (firstMinute !== '') return firstMinute
-    return subject
-  }
-
-  return uniqueTextParts([
-    getText(content['customer_feedback']),
-    getText(content['current_progress']),
-    ...asStringList(content['risks'])
-  ]).join('；')
-}
-
-const getPrimaryContent = (followUp: FollowUp): string => {
-  const summary = stripInternalActionIds(getText(followUp.summary))
-  if (summary !== '') return summary
-
-  const structuredContent = stripInternalActionIds(getStructuredPrimaryContent(followUp))
-  if (structuredContent !== '') return structuredContent
-
-  const sourceContent = stripInternalActionIds(getText(followUp.source_content))
-  if (sourceContent !== '') return sourceContent
-
-  const legacyContent = stripInternalActionIds(getText(followUp.content))
-  if (legacyContent !== '' && !isGenericActivityTitle(followUp, legacyContent)) return legacyContent
-
-  const title = stripInternalActionIds(getText(followUp.title))
-  if (title !== '' && !isGenericActivityTitle(followUp, title)) return title
-
-  return legacyContent !== '' ? legacyContent : title
-}
-
-const asStringList = (value: unknown): string[] => {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((item) => (typeof item === 'string' ? stripInternalActionIds(item) : ''))
-    .filter((item) => item.trim() !== '')
-}
-
-const uniqueTextParts = (parts: string[]): string[] => {
-  const result: string[] = []
-  for (const part of parts.map((item) => item.trim()).filter(Boolean)) {
-    if (result.some((existing) => existing.includes(part) || part.includes(existing))) continue
-    result.push(part)
-  }
-  return result
-}
+const getPrimaryContent = (followUp: FollowUp): string => getActivityPrimaryContent(followUp, { markdown: props.renderMarkdown })
 
 const hasText = (value: string | null | undefined): value is string => {
   return value !== undefined && value !== null && value.trim() !== ''

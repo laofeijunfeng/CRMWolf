@@ -22,8 +22,10 @@ interface TabItem {
   label: string
   /** 是否禁用 */
   disabled?: boolean
-  /** 徽标内容（如待办数量） */
+  /** 徽标内容（如待办数量），强调色 */
   badge?: number | string
+  /** 中性计数（如记录条数），不强调 */
+  count?: number
 }
 
 interface Props {
@@ -94,6 +96,10 @@ function handleTabChange(value: string): void {
       >
         <span class="inline-flex items-center gap-2">
           {{ tab.label }}
+          <span
+            v-if="tab.count !== undefined"
+            class="context-tab-count"
+          >{{ tab.count }}</span>
           <Badge
             v-if="tab.badge"
             variant="destructive"
@@ -104,13 +110,34 @@ function handleTabChange(value: string): void {
         </span>
       </TabsTrigger>
     </TabsList>
+    <div
+      v-if="$slots['actions']"
+      class="context-tabs-actions"
+    >
+      <slot name="actions" />
+    </div>
   </Tabs>
 </template>
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
+.context-tabs-wrapper {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+}
+
+.context-tabs-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: $space-2;
+}
+
 .context-tabs-container {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   height: 40px;
   padding: 0;
@@ -157,6 +184,13 @@ function handleTabChange(value: string): void {
     padding: 8px 16px;
     font-size: var(--font-size-body-strong);
   }
+}
+
+.context-tab-count {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 </style>

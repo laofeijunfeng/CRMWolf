@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
+import { CircleHelp } from 'lucide-vue-next'
 import { Field, useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
@@ -15,6 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   DateField,
+  HoverInfo,
   SegmentedChoiceControl,
   TextareaField,
 } from '@/components/crmwolf'
@@ -214,7 +216,31 @@ function handleOpenChange(open: boolean): void {
   <Dialog :open="props.open" @update:open="handleOpenChange">
     <DialogContent v-bind="elevated ? { elevated: true } : {}" class="follow-up-form-dialog">
       <DialogHeader>
-        <DialogTitle>添加客户活动</DialogTitle>
+        <div class="follow-up-form-dialog__title">
+          <DialogTitle>添加客户跟进</DialogTitle>
+          <HoverInfo side="bottom" align="start" content-class="principle-hover-card">
+            <template #trigger>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                class="principle-trigger"
+                aria-label="有效跟进评估原则"
+              >
+                <CircleHelp class="principle-icon" />
+              </Button>
+            </template>
+            <div class="principle-tooltip">
+              <div class="principle-tooltip-title">有效跟进评估 6 大原则</div>
+              <div>事实优先：记录客观事实，避免主观感受。</div>
+              <div>动作闭环：明确时间、责任人和下一步。</div>
+              <div>决策穿透：识别决策链和关键角色。</div>
+              <div>阶段推进：体现销售阶段或关键节点变化。</div>
+              <div>异议具象：写清异议原因和影响。</div>
+              <div>信息可接力：他人可直接接手跟进。</div>
+            </div>
+          </HoverInfo>
+        </div>
         <DialogDescription class="sr-only">记录本次客户活动的详细信息</DialogDescription>
       </DialogHeader>
 
@@ -338,5 +364,42 @@ function handleOpenChange(open: boolean): void {
   gap: $space-2;
   padding-top: $space-4;
   border-top: 1px solid hsl(var(--border));
+}
+
+.follow-up-form-dialog__title {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-1;
+  min-width: 0;
+}
+
+.follow-up-form-dialog .principle-trigger {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  color: hsl(var(--muted-foreground));
+}
+
+.follow-up-form-dialog .principle-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.principle-hover-card {
+  width: 300px;
+  padding: $space-2 $space-3;
+}
+
+.principle-tooltip {
+  max-width: 300px;
+  display: grid;
+  gap: $space-1;
+  font-size: var(--font-size-caption);
+  line-height: 18px;
+}
+
+.principle-tooltip-title {
+  color: hsl(var(--foreground));
+  font-weight: 600;
 }
 </style>

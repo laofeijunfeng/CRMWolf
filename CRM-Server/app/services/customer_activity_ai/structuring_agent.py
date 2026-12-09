@@ -11,6 +11,7 @@ from app.services.agent.langchain_runtime import (
     agent_model_enable_thinking,
 )
 from app.services.customer_activity_ai.schemas import ActivityStructuringResult
+from app.services.customer_activity_brief_summary import normalize_brief_summary
 from app.services.customer_activity_markdown_style import ACTIVITY_MARKDOWN_STYLE_RULES
 from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
@@ -54,6 +55,7 @@ class ActivityStructuringAgent:
             raise ActivityStructuringError(str(exc)) from exc
         raw_summary = strip_internal_action_ids(self._normalize_markdown_text(payload.get("summary")))
         payload["summary"] = raw_summary[:4000] or None
+        payload["brief_summary"] = normalize_brief_summary(payload.get("brief_summary"))
         payload["title"] = (payload.get("title") or "").strip() or None
         payload["next_action"] = strip_internal_action_ids(payload.get("next_action") or "").strip() or None
         self._clean_activity_content(payload)
@@ -65,12 +67,13 @@ class ActivityStructuringAgent:
         del category
         return """你是 CRM 系统中的客户活动整理 Agent。
 
-任务：把用户原始客户跟进或会议记录整理成统一的结构化数据（必须同时完整填写顶层 summary 与嵌套 content_json）。
+任务：把用户原始客户跟进或会议记录整理成统一的结构化数据（必须同时完整填写顶层 summary、brief_summary 与嵌套 content_json）。
 
 要求：
 - 忠于原意，保留所有有效事实和细节，不要为了简洁删除信息或编造原文没有的内容。
 - 必须同时填写顶层 summary 与嵌套 content_json（尤其是 content_json.content，以及原文提到的 participants、action_items、risks、next_action、next_follow_time_text、next_action_absence_reason），绝不能只填 summary 而省略或留空 content_json。
 - content_json.content 与 summary 是给 CRM 列表展示的业务正文，两者保持内容一致，只写客户活动本身，不要写“活动类型、发生时间、已有下一步”等系统元信息。
+- brief_summary 是时间线折叠卡片上的一句话摘要：一句 30-50 个汉字的纯文本，只写原文事实（客户、进展或结论、下一步），不加 Markdown、不加主观评价、不编造；例如“王总反馈项目仍在立项评估，下周三再确认进展。”。
 - content_json.content 与 summary 按下方「正文排版规范」组织。
 - 简短示例：原文“今天和睿狐科技的王总沟通了下项目进展，客户反馈还在立项评估阶段，先持续跟进，下周三再找王总确认进展” ->
   summary 与 content_json.content 均为“客户反馈项目还在立项评估阶段，先持续跟进。”，next_action 为“下周三找王总确认进展”，next_follow_time_text 为“下周三”。

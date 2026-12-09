@@ -151,6 +151,7 @@ class CustomerActivityAIWorkflow:
             title=structure.get("title"),
             content_json=content_json,
             summary=structure.get("summary"),
+            brief_summary=structure.get("brief_summary"),
             next_action=next_action,
             next_action_source=next_action_source,
             next_follow_time=next_follow_time,

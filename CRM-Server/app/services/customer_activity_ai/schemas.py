@@ -45,6 +45,10 @@ class ActivityStructuringResult(BaseModel):
         ...,
         description="必填：面向 CRM 列表展示的结构化 Markdown 正文（简短 1-2 句写自然句；2-4 个要点用 - **标签**：说明 列表；较长、多议题或会议纪要用 ### 小标题分节；风险写入 > [!WARNING] 提示块；保留原文手写 Markdown；禁止输出原始 HTML 标签）。",
     )
+    brief_summary: str = Field(
+        "",
+        description="一句话摘要：30-50 个汉字的一句纯文本，只写原文事实（谁、什么进展或结论），不加 Markdown、不加主观评价、不编造。",
+    )
     next_action: str | None = Field(default=None, description="明确的下一步行动，忠于原文，无则 null。")
     content_json: ActivityContent = Field(
         ...,
@@ -102,6 +106,7 @@ class CustomerActivityAIFinalResult(BaseModel):
     title: str | None = None
     content_json: dict[str, Any] = Field(default_factory=dict)
     summary: str | None = None
+    brief_summary: str | None = None
     next_action: str | None = None
     next_action_source: str | None = None
     next_follow_time: datetime | None = None

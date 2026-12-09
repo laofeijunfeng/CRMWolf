@@ -106,6 +106,7 @@ class RealActivityWriter:
             effectiveness_score=score, effectiveness_is_valid=score >= 60,
             effectiveness_reason=str(command["score_reason"]),
             effectiveness_detail_json=json.dumps(command["score_detail"], ensure_ascii=False),
+            brief_summary=str(command.get("brief_summary") or "") or None,
         )
         try:
             result = customer_activity_write_service.create_final_from_assistant2(

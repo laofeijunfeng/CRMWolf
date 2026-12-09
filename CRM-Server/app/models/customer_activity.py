@@ -44,6 +44,7 @@ class CustomerActivity(Base):
     source_content = Column(Text().with_variant(mysql.MEDIUMTEXT, "mysql"), nullable=False, comment="原始输入内容")
     content_json = Column(Text().with_variant(mysql.MEDIUMTEXT, "mysql"), nullable=True, comment="结构化活动内容JSON")
     summary = Column(Text, nullable=True, comment="列表摘要缓存")
+    brief_summary = Column(String(100), nullable=True, comment="一句话摘要")
     submission_source = Column(
         String(30),
         nullable=False,

@@ -9,6 +9,7 @@ from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.lead import LeadFollowUp
 from app.schemas.customer_activity import CustomerActivityCreate
+from app.services.customer_activity_brief_summary import normalize_brief_summary
 from app.services.customer_activity_contracts import CustomerActivitySubmissionSource
 from app.services.customer_activity_kinds import get_activity_kind_meta
 from app.services.customer_activity_meeting_markdown import (
@@ -415,6 +416,7 @@ class CustomerActivityCRUD:
         title: str | None,
         content_json: JSONObject,
         summary: str | None,
+        brief_summary: str | None = None,
         next_action: str | None,
         next_action_source: str | None,
         next_follow_time: datetime | None,
@@ -467,6 +469,7 @@ class CustomerActivityCRUD:
         activity.title = title or self.build_title(activity.activity_kind, final_content_json)
         activity.content_json = _json_dumps(final_content_json)
         activity.summary = resolved_summary
+        activity.brief_summary = normalize_brief_summary(brief_summary)
         if next_action is not None:
             activity.next_action = next_action
             activity.next_action_source = str(structured_values["next_action_source"])

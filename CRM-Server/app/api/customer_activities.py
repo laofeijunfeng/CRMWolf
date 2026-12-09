@@ -26,7 +26,7 @@ from app.schemas.customer_activity import (
     MessageResponse,
     kind_infos,
 )
-from app.services.customer_activity_kinds import get_activity_kind_meta
+from app.services.customer_activity_presenter import present_customer_activity
 from app.services.customer_activity_write_service import (
     CustomerActivityFinalization,
     CustomerActivitySourceDeletedError,
@@ -53,16 +53,6 @@ from app.services.follow_up_task_transition_plan_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/customer-activities", tags=["客户活动"])
-
-
-def _loads(value: str | None) -> dict[str, object] | None:
-    if not value:
-        return None
-    try:
-        parsed = json.loads(value)
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
 
 
 def _load_user_info(db: Session, user_id: str | None) -> dict[str, str | None] | None:
@@ -119,46 +109,15 @@ def _build_activity_response(
         """), {"lead_id": activity.original_lead_id}).first()
         original_lead_public_id = lead_data[0] if lead_data else None
 
-    meta = get_activity_kind_meta(activity.activity_kind)
-    return CustomerActivityResponse(**{
-        "id": activity.id,
-        "customer_id": customer_info["id"] if customer_info else None,
-        "original_lead_id": original_lead_public_id,
-        "deal_journey_id": activity.deal_journey_id,
-        "activity_kind": activity.activity_kind,
-        "activity_category": meta["category"],
-        "activity_label": meta["label"],
-        "title": activity.title,
-        "source_content": activity.source_content,
-        "submission_source": activity.submission_source,
-        "submission_id": activity.submission_id,
-        "content_json": _loads(activity.content_json),
-        "summary": activity.summary,
-        "processing_status": activity.processing_status,
-        "processing_error": activity.processing_error,
-        "processed_at": activity.processed_at,
-        "next_follow_time": activity.next_follow_time,
-        "next_follow_time_source": activity.next_follow_time_source,
-        "next_action": activity.next_action,
-        "next_action_source": activity.next_action_source,
-        "occurred_at": activity.occurred_at,
-        "creator_id": activity.creator_id,
-        "owner_id": activity.owner_id,
-        "created_time": activity.created_time,
-        "updated_time": activity.updated_time,
-        "creator_info": creator_info,
-        "owner_info": owner_info,
-        "customer_info": customer_info,
-        "effectiveness_score": activity.effectiveness_score,
-        "effectiveness_is_valid": activity.effectiveness_is_valid,
-        "effectiveness_reason": activity.effectiveness_reason,
-        "effectiveness_detail_json": activity.effectiveness_detail_json,
-        "effectiveness_status": activity.effectiveness_status,
-        "effectiveness_evaluated_time": activity.effectiveness_evaluated_time,
-        "effectiveness_error_message": activity.effectiveness_error_message,
-        "post_commit": post_commit,
-        "durable_work": _durable_work_response(write_result),
-    })
+    return present_customer_activity(
+        activity,
+        creator_info=creator_info,
+        owner_info=owner_info,
+        customer_info=customer_info,
+        original_lead_public_id=original_lead_public_id,
+        post_commit=post_commit,
+        durable_work=_durable_work_response(write_result),
+    )
 
 
 def _durable_work_response(write_result: CustomerActivityWriteResult | None) -> dict[str, Any] | None:

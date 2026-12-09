@@ -268,6 +268,22 @@ async def test_structured_draft_never_overwrites_accepted_slot(db_session):
     assert draft.next_action.value == "新的下一步"
 
 
+async def test_structured_draft_keeps_prior_brief_summary_when_model_returns_none(db_session):
+    task = _make_task(
+        db_session,
+        draft_json=TaskDraft(brief_summary="王总确认预算，下周三复盘。").model_dump(mode="json"),
+    )
+
+    kept = apply_structured_draft(task, StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充"))
+    assert kept.brief_summary == "王总确认预算，下周三复盘。"
+
+    task.draft_json = kept.model_dump(mode="json")
+    replaced = apply_structured_draft(
+        task, StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充", brief_summary="预算已批，周五签约。")
+    )
+    assert replaced.brief_summary == "预算已批，周五签约。"
+
+
 async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(db_session):
     task = _make_task(db_session)
     gate = RecordingGate(_score())

@@ -217,6 +217,9 @@ def apply_structured_draft(
     _patch("meeting_subject", str(getattr(structured, "meeting_subject", "")))
     _patch("participants", str(getattr(structured, "participants", "")))
     _patch("customer", str(getattr(structured, "customer_name", "")))
+    brief_summary = str(getattr(structured, "brief_summary", "") or "").strip()
+    if brief_summary:
+        draft.brief_summary = brief_summary
     mentions = list(getattr(structured, "temporal_mentions", []) or [])
     actions = list(getattr(structured, "actions", []) or [])
     from app.services.assistant.temporal_evidence import (

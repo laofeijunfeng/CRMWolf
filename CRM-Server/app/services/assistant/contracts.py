@@ -357,6 +357,8 @@ class TaskDraft(BaseModel):
     # Server-computed quality score surfaced on the confirmation card.
     # Canonical structured content and only user-authored source segments.
     content_json: dict[str, object] = Field(default_factory=dict)
+    # One-sentence timeline summary from the latest organize pass that produced one.
+    brief_summary: str = Field(default="", max_length=100)
     source_segments: list[str] = Field(default_factory=list)
     source_records: list[SourceSegment] = Field(default_factory=list)
     score_reason: str | None = None

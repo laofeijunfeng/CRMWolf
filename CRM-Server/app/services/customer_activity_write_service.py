@@ -79,6 +79,7 @@ class CustomerActivityFinalization:
     effectiveness_is_valid: bool
     effectiveness_reason: str
     effectiveness_detail_json: str | None
+    brief_summary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -559,6 +560,7 @@ class CustomerActivityWriteService:
             title=finalization.title,
             content_json=finalization.content_json,
             summary=finalization.summary,
+            brief_summary=finalization.brief_summary,
             next_action=next_action,
             next_action_source=next_action_source,
             next_follow_time=next_follow_time,

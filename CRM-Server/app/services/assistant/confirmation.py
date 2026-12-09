@@ -180,6 +180,7 @@ def build_activity_confirmation(
     )
     next_follow_time_text = (draft.next_follow_time.value or "").strip()
     stamped_content_json = stamp_markdown_format_version(draft.content_json, activity_kind=kind or task.activity_kind)
+    edited_summary = edited_activity_summary(stamped_content_json)
     command: dict[str, object] = {
         "team_id": task.team_id,
         "user_id": task.user_id,
@@ -197,13 +198,15 @@ def build_activity_confirmation(
         if kind is not None
         else None,
         "summary": strip_internal_action_ids(
-            edited_activity_summary(stamped_content_json)
+            edited_summary
             or customer_activity_crud.build_summary(
                 kind or (task.activity_kind if task.activity_kind in MEETING_KINDS else "OTHER_FOLLOW_UP"),
                 stamped_content_json,
                 source_content,
             )
         )[:4000],
+        # A user-rewritten summary invalidates the model's one-liner; the timeline falls back to its first sentence.
+        "brief_summary": None if edited_summary else (draft.brief_summary or None),
         "channel_status": channel_status,
         "channel_status_label": draft.channel_status_label
         or ("未识别 · 需要确认" if channel_status == "required" else None),

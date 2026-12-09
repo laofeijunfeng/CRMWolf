@@ -21,7 +21,7 @@ const customerApi = vi.hoisted(() => ({
   getCustomerMembers: vi.fn(),
   getCustomerRelations: vi.fn(),
 }))
-const customerActivityApi = vi.hoisted(() => ({ getActivities: vi.fn() }))
+const customerTimelineApi = vi.hoisted(() => ({ getCustomerTimeline: vi.fn() }))
 const dealJourneyApi = vi.hoisted(() => ({
   listByCustomer: vi.fn(),
   getByCustomer: vi.fn(),
@@ -52,7 +52,8 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }))
 vi.mock('@/api/customer', () => ({ default: customerApi }))
-vi.mock('@/api/customerActivity', () => ({ default: customerActivityApi }))
+vi.mock('@/api/customerActivity', () => ({ default: {} }))
+vi.mock('@/api/customerTimeline', () => ({ default: customerTimelineApi }))
 vi.mock('@/api/dealJourney', () => ({ dealJourneyApi, default: dealJourneyApi }))
 vi.mock('@/api/invoice', () => ({ default: invoiceApi }))
 vi.mock('@/api/deployment', () => ({ default: deploymentApi }))
@@ -188,7 +189,7 @@ vi.mock('@/components/ui/accordion', () => ({
   AccordionContent: defineComponent({ name: 'AccordionContent', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
 }))
 
-vi.mock('@/components/panels/FollowUpPanel.vue', () => ({ default: defineComponent({ name: 'FollowUpPanel', setup: () => () => h('div', 'followup') }) }))
+vi.mock('@/components/panels/CustomerTimelinePanel.vue', () => ({ default: defineComponent({ name: 'CustomerTimelinePanel', setup: () => () => h('div', 'timeline') }) }))
 vi.mock('@/components/panels/ContactsPanel.vue', () => ({ default: defineComponent({ name: 'ContactsPanel', setup: () => () => h('div', 'contacts') }) }))
 vi.mock('@/components/panels/CustomerRelationsPanel.vue', () => ({ default: defineComponent({ name: 'CustomerRelationsPanel', setup: () => () => h('div', 'relations') }) }))
 vi.mock('@/components/panels/DealJourneysPanel.vue', () => ({
@@ -360,7 +361,16 @@ describe('CustomerDetailSheet journey drilldown', () => {
     routeState.path = '/customers'
     routeState.query = {}
     customerApi.getCustomerDetail.mockResolvedValue(customerFixture())
-    customerActivityApi.getActivities.mockResolvedValue([])
+    customerTimelineApi.getCustomerTimeline.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 50,
+      total_pages: 0,
+      counts: { all: 0, activity: 0, journey: 0 },
+      journey_options: [],
+      unfiltered_total: 0,
+    })
     dealJourneyApi.listByCustomer.mockResolvedValue([journeyFixture()])
     dealJourneyApi.getByCustomer.mockResolvedValue(journeyFixture())
     invoiceApi.getInvoiceTitles.mockResolvedValue({ invoice_titles: [] })
@@ -560,7 +570,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
     await flushPromises()
 
     customerApi.getCustomerDetail.mockClear()
-    customerActivityApi.getActivities.mockClear()
+    customerTimelineApi.getCustomerTimeline.mockClear()
     dealJourneyApi.listByCustomer.mockClear()
     invoiceApi.getInvoiceTitles.mockClear()
     deploymentApi.list.mockClear()
@@ -570,7 +580,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
     await flushPromises()
 
     expect(customerApi.getCustomerDetail).toHaveBeenCalledWith('cus_test_42')
-    expect(customerActivityApi.getActivities).toHaveBeenCalledWith('cus_test_42')
+    expect(customerTimelineApi.getCustomerTimeline).toHaveBeenCalledWith('cus_test_42', expect.objectContaining({ skip: 0 }))
     expect(dealJourneyApi.listByCustomer).toHaveBeenCalledWith('cus_test_42')
     expect(invoiceApi.getInvoiceTitles).toHaveBeenCalledWith('cus_test_42')
     expect(deploymentApi.list).toHaveBeenCalledWith('cus_test_42')

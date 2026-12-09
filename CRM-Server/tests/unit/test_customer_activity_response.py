@@ -21,6 +21,7 @@ def test_activity_response_exposes_submission_provenance(monkeypatch):
         submission_id="agent-command-212",
         content_json=None,
         summary="客户确认进入测试阶段",
+        brief_summary=None,
         processing_status="COMPLETED",
         processing_error=None,
         processed_at=occurred_at,

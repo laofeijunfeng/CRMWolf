@@ -1,0 +1,247 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { requestGet, confirmDialog } = vi.hoisted(() => ({
+  requestGet: vi.fn(),
+  confirmDialog: vi.fn(),
+}))
+
+vi.mock('@/utils/request', () => ({ default: { get: requestGet } }))
+vi.mock('@/utils/confirmDialog', () => ({ confirmDialog }))
+
+import CustomerTimelinePanel from '@/components/panels/CustomerTimelinePanel.vue'
+import { useCustomerTimeline, type CustomerTimelineState } from '@/composables/useCustomerTimeline'
+
+const CUSTOMER_ID = 'cus_1'
+const journey = { public_id: `djy_${'a'.repeat(32)}`, name: '华东续约旅程', status: 'ACTIVE' }
+
+const activityItem = (id: number, occurredAt: string, summary: string): Record<string, unknown> => ({
+  kind: 'activity',
+  id: `activity:${id}`,
+  occurred_at: occurredAt,
+  journey: null,
+  activity: {
+    id,
+    customer_id: CUSTOMER_ID,
+    original_lead_id: null,
+    deal_journey_id: null,
+    activity_kind: 'PHONE_CALL',
+    activity_category: 'FOLLOW_UP',
+    activity_label: '电话沟通',
+    title: null,
+    source_content: `${summary}原文`,
+    content_json: null,
+    summary: `${summary}全文`,
+    brief_summary: summary,
+    display_summary: summary,
+    processing_status: 'COMPLETED',
+    processing_error: null,
+    processed_at: occurredAt,
+    next_follow_time: null,
+    next_action: null,
+    occurred_at: occurredAt,
+    creator_id: '1',
+    created_time: occurredAt,
+    creator_info: { id: '1', name: '张三', avatar_url: null },
+    customer_info: { id: CUSTOMER_ID, public_id: CUSTOMER_ID, account_name: '测试客户' },
+    effectiveness_score: null,
+    effectiveness_is_valid: null,
+    effectiveness_reason: null,
+    effectiveness_detail_json: null,
+    effectiveness_status: null,
+    effectiveness_evaluated_time: null,
+    effectiveness_error_message: null,
+  },
+})
+
+const journeyEvent = (id: number, occurredAt: string): Record<string, unknown> => ({
+  kind: 'journey_event',
+  id: `event:${id}`,
+  occurred_at: occurredAt,
+  event_type: 'STAGE_CHANGED',
+  summary: '进入方案报价',
+  operator_name: '张三',
+  journey,
+})
+
+const rawPage = (items: Record<string, unknown>[], total = items.length): Record<string, unknown> => ({
+  items,
+  total,
+  page: 1,
+  page_size: 50,
+  total_pages: Math.ceil(total / 50),
+  counts: { all: total, activity: total, journey: 0 },
+  journey_options: [{ ...journey, count: 1 }],
+  unfiltered_total: total,
+})
+
+const loadFirstPage = async (
+  timeline: CustomerTimelineState,
+  items: Record<string, unknown>[],
+  total = items.length,
+): Promise<void> => {
+  requestGet.mockResolvedValueOnce(rawPage(items, total))
+  timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'replace')
+}
+
+const mountPanel = (timeline: CustomerTimelineState): VueWrapper =>
+  mount(CustomerTimelinePanel, {
+    props: { timeline, customerId: CUSTOMER_ID, currentUserId: '1', canCreate: true },
+    attachTo: document.body,
+  })
+
+const itemIds = (timeline: CustomerTimelineState): string[] => timeline.items.value.map((item) => item.id)
+
+beforeEach(() => {
+  requestGet.mockReset()
+  confirmDialog.mockReset()
+})
+
+afterEach(() => {
+  document.body.innerHTML = ''
+})
+
+describe('CustomerTimelinePanel', () => {
+  it('groups items by month and keeps several cards expanded independently, collapsed by default', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [
+      activityItem(3, '2026-12-08T10:00:00', '确认续约预算'),
+      journeyEvent(9, '2026-12-02T09:00:00'),
+      activityItem(2, '2026-11-20T15:00:00', '约定下周演示'),
+    ])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="timeline-month"]').map((month) => month.find('h4').text()))
+      .toEqual(['2026 年 12 月', '2026 年 11 月'])
+    const cards = wrapper.findAll('[data-testid="timeline-activity"]')
+    expect(cards.map((card) => card.find('[data-testid="timeline-activity-summary"]').text()))
+      .toEqual(['确认续约预算', '约定下周演示'])
+    expect(cards.map((card) => card.attributes('data-expanded'))).toEqual(['false', 'false'])
+
+    await cards[0]?.find('[data-testid="timeline-activity-toggle"]').trigger('click')
+    await cards[1]?.find('[data-testid="timeline-activity-toggle"]').trigger('click')
+    expect(cards.map((card) => card.attributes('data-expanded'))).toEqual(['true', 'true'])
+
+    await cards[0]?.find('[data-testid="timeline-activity-toggle"]').trigger('click')
+    expect(cards.map((card) => card.attributes('data-expanded'))).toEqual(['false', 'true'])
+  })
+
+  it('changes the type filter and asks the host to refetch', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="timeline-filter-journey"]').trigger('mousedown', { button: 0 })
+
+    expect(timeline.filter.value).toEqual({ type: 'journey', journeyId: null })
+    expect(wrapper.emitted('filter-change')).toHaveLength(1)
+  })
+
+  it('offers a filter reset when the filtered list is empty', async () => {
+    const timeline = useCustomerTimeline()
+    timeline.setFilter({ type: 'activity', journeyId: journey.public_id })
+    await loadFirstPage(timeline, [])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    const empty = wrapper.find('[data-testid="timeline-filtered-empty"]')
+    expect(wrapper.find('[data-testid="timeline-empty"]').exists()).toBe(false)
+    await empty.findAll('button').find((button) => button.text() === '重置筛选')?.trigger('click')
+
+    expect(timeline.filter.value).toEqual({ type: 'all', journeyId: null })
+    expect(wrapper.emitted('filter-change')).toHaveLength(1)
+  })
+
+  it('emits delete only after the destructive confirmation is accepted', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+    await wrapper.find('[data-testid="timeline-activity-toggle"]').trigger('click')
+
+    confirmDialog.mockResolvedValueOnce(false)
+    await wrapper.find('[data-testid="timeline-activity-delete"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('delete')).toBeUndefined()
+
+    confirmDialog.mockResolvedValueOnce(true)
+    await wrapper.find('[data-testid="timeline-activity-delete"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('delete')?.[0]?.[0]).toMatchObject({ id: 1 })
+  })
+
+  it('loads further pages without duplicating items that shifted across the page boundary', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [
+      activityItem(3, '2026-12-08T10:00:00', '第三条'),
+      activityItem(2, '2026-12-05T10:00:00', '第二条'),
+    ], 3)
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    requestGet.mockResolvedValueOnce(rawPage([
+      activityItem(2, '2026-12-05T10:00:00', '第二条'),
+      activityItem(1, '2026-11-01T10:00:00', '第一条'),
+    ], 3))
+    await wrapper.find('[data-testid="timeline-load-more"]').trigger('click')
+    await flushPromises()
+
+    expect(requestGet).toHaveBeenLastCalledWith(
+      `/v1/customers/${CUSTOMER_ID}/timeline`,
+      { params: { type: 'all', skip: 2, limit: 50 } },
+    )
+    expect(itemIds(timeline)).toEqual(['activity:3', 'activity:2', 'activity:1'])
+    expect(wrapper.find('[data-testid="timeline-load-more"]').exists()).toBe(false)
+  })
+})
+
+describe('useCustomerTimeline', () => {
+  it('merge keeps loaded older pages; replace restarts from page 1', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(3, '2026-12-08T10:00:00', '三'), activityItem(2, '2026-12-05T10:00:00', '二')], 3)
+    requestGet.mockResolvedValueOnce(rawPage([activityItem(1, '2026-11-01T10:00:00', '一')], 3))
+    await timeline.loadMore(CUSTOMER_ID)
+
+    // Polling: a new activity arrives and activity 3 (inside the page-1 range) was deleted elsewhere;
+    // activity 1 lies past the page tail, so it survives from the loaded second page.
+    const polledPage = [activityItem(4, '2026-12-09T10:00:00', '四'), activityItem(2, '2026-12-05T10:00:00', '二')]
+    requestGet.mockResolvedValueOnce(rawPage(polledPage, 3))
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'merge')
+    expect(itemIds(timeline)).toEqual(['activity:4', 'activity:2', 'activity:1'])
+
+    requestGet.mockResolvedValueOnce(rawPage(polledPage, 3))
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'replace')
+    expect(itemIds(timeline)).toEqual(['activity:4', 'activity:2'])
+    expect(timeline.hasMore.value).toBe(true)
+  })
+
+  it('drops a first page fetched under a filter that has since changed', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '一')])
+
+    requestGet.mockResolvedValueOnce(rawPage([journeyEvent(9, '2026-12-02T09:00:00')]))
+    const stale = await timeline.fetchFirstPage(CUSTOMER_ID)
+    timeline.setFilter({ type: 'activity', journeyId: null })
+    timeline.applyFirstPage(stale, 'replace')
+
+    expect(itemIds(timeline)).toEqual(['activity:1'])
+  })
+
+  it('discards a 加载更多 response that lands after the filter changed', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(2, '2026-12-08T10:00:00', '二')], 2)
+
+    // The response settles on a later microtask, so the synchronous filter change lands first.
+    requestGet.mockResolvedValueOnce(rawPage([activityItem(1, '2026-11-01T10:00:00', '一')], 2))
+    const pending = timeline.loadMore(CUSTOMER_ID)
+    expect(timeline.loadingMore.value).toBe(true)
+
+    timeline.setFilter({ type: 'journey', journeyId: null })
+    await pending
+
+    expect(itemIds(timeline)).toEqual(['activity:2'])
+    expect(timeline.loadingMore.value).toBe(false)
+  })
+})

@@ -1,0 +1,63 @@
+"""Customer detail unified timeline: activities merged with deal-journey milestones (CRM-262)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import PaginatedResponse
+from app.schemas.customer_activity import CustomerActivityResponse
+
+CustomerTimelineType = Literal["all", "activity", "journey"]
+
+
+class CustomerTimelineJourney(BaseModel):
+    public_id: str = Field(..., description="业务旅程对外ID")
+    name: str = Field(..., description="业务旅程名称")
+    status: str = Field(..., description="业务旅程状态")
+
+
+class CustomerTimelineActivity(CustomerActivityResponse):
+    display_summary: str = Field(..., description="折叠卡片一句话摘要, 无 AI 摘要时回退到正文首句")
+
+
+class CustomerTimelineActivityItem(BaseModel):
+    kind: Literal["activity"] = "activity"
+    id: str = Field(..., description="时间线条目ID")
+    occurred_at: datetime = Field(..., description="发生时间")
+    activity: CustomerTimelineActivity
+    journey: CustomerTimelineJourney | None = Field(None, description="所属业务旅程")
+
+
+class CustomerTimelineJourneyEventItem(BaseModel):
+    kind: Literal["journey_event"] = "journey_event"
+    id: str = Field(..., description="时间线条目ID")
+    occurred_at: datetime = Field(..., description="发生时间")
+    event_type: str = Field(..., description="旅程事件类型")
+    summary: str | None = Field(None, description="事件摘要")
+    operator_name: str | None = Field(None, description="操作人姓名")
+    journey: CustomerTimelineJourney
+
+
+CustomerTimelineItem = Annotated[
+    CustomerTimelineActivityItem | CustomerTimelineJourneyEventItem,
+    Field(discriminator="kind"),
+]
+
+
+class CustomerTimelineCounts(BaseModel):
+    all: int = Field(..., description="当前旅程筛选下全部条目数")
+    activity: int = Field(..., description="当前旅程筛选下跟进条目数")
+    journey: int = Field(..., description="当前旅程筛选下旅程节点数")
+
+
+class CustomerTimelineJourneyOption(CustomerTimelineJourney):
+    count: int = Field(..., description="当前类型筛选下该旅程条目数")
+
+
+class CustomerTimelineResponse(PaginatedResponse[CustomerTimelineItem]):
+    counts: CustomerTimelineCounts
+    journey_options: list[CustomerTimelineJourneyOption] = Field(default_factory=list)
+    unfiltered_total: int = Field(..., description="不含任何筛选的条目总数")
