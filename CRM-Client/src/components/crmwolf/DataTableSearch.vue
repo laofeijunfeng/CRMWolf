@@ -209,17 +209,17 @@ onBeforeUnmount(() => {
 .data-table-search {
   width: 256px;
   flex: 0 1 256px;
-  animation: data-table-search-expand 140ms ease-out;
+  animation: data-table-search-expand var(--duration-base) var(--ease-standard);
   transform-origin: right center;
 }
 
 @keyframes data-table-search-expand {
   from {
-    width: 32px;
+    transform: scaleX(0.125);
     opacity: 0.7;
   }
   to {
-    width: 256px;
+    transform: scaleX(1);
     opacity: 1;
   }
 }

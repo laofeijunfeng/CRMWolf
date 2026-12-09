@@ -516,7 +516,7 @@ function handleOpenChange(open: boolean): void {
   background: hsl(var(--background));
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--duration-base) var(--ease-standard), background-color var(--duration-base) var(--ease-standard);
 
   &:hover {
     border-color: hsl(var(--primary) / 0.5);

@@ -176,7 +176,7 @@ const handleSelect = (item: DetailSheetAddMenuItem): void => {
   width: 18px;
   height: 18px;
   stroke-width: 2;
-  transition: transform 0.2s ease;
+  transition: transform var(--duration-overlay) var(--ease-standard);
 }
 
 .detail-add-menu__trigger.is-open .detail-add-menu__trigger-icon {

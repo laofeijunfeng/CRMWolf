@@ -701,7 +701,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 // Title transition
 .title-fade-enter-active,
 .title-fade-leave-active {
-  transition: opacity all var(--duration-base) var(--ease-standard);
+  transition: opacity var(--duration-base) var(--ease-standard);
 }
 
 .title-fade-enter-from,
@@ -824,7 +824,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     }
 
     &:active {
-      transform: scale(0.95);
+      transform: scale(var(--press-scale));
     }
   }
 
@@ -920,7 +920,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     }
 
     &:active {
-      transform: scale(0.95);
+      transform: scale(var(--press-scale));
     }
 
     &.header-mobile-primary--solid {
@@ -969,32 +969,4 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 }
 
 // ==================== Reduced Motion ====================
-// MASTER.md 8.3 + UI/UX Pro Max §7
-@media (prefers-reduced-motion: reduce) {
-  .nav-item,
-  .nav-item::before,
-  .user-dropdown,
-  .dropdown-item,
-  .user-chevron,
-  .top-bar,
-  .header-mobile-primary {
-    transition-duration: 0.01ms;  // 0.01ms
-  }
-
-  .dropdown-enter-active,
-  .dropdown-leave-active,
-  .title-fade-enter-active,
-  .title-fade-leave-active {
-    transition-duration: 0.01ms;
-  }
-
-  @keyframes dropdown-enter {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-}
 </style>

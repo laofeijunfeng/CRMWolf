@@ -144,7 +144,7 @@ function hasDisabledReason(action: ActionConfig): boolean {
   min-height: var(--control-h-sm);
   white-space: nowrap;
   border: 1px solid transparent;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
 }
 .desktop-table-row-action-copy,
 .desktop-table-row-menu-copy {

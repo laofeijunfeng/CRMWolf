@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/combobox'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
 defineOptions({ inheritAttrs: false })
@@ -186,8 +187,8 @@ function handleOpenChange(value: boolean): void {
             @update:model-value="searchTerm = String($event ?? '')"
           />
         </div>
-        <div v-if="props.loading" class="px-2 py-2 text-sm text-muted-foreground">
-          加载中...
+        <div v-if="props.loading" class="space-y-1.5 p-2" role="status" aria-busy="true" aria-label="加载中">
+          <Skeleton v-for="index in 3" :key="index" class="h-7 w-full" />
         </div>
         <div v-else-if="hasBlockingError" class="px-2 py-2 text-sm text-danger" role="alert">
           {{ props.error }}

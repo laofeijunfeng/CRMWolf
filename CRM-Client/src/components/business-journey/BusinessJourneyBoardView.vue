@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RefreshCw } from 'lucide-vue-next'
 import { AmountText, DataViewStatePanel, PersonAvatar, StatusBadge, type DataViewState } from '@/components/crmwolf'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import { Badge } from '@/components/ui/badge'
@@ -33,7 +32,7 @@ const emit = defineEmits<{
 const columns = computed(() => props.board?.columns ?? [])
 const hasBoardData = computed(() => props.board !== null)
 const viewState = computed<DataViewState>(() => {
-  if (hasBoardData.value) return 'ready'
+  if (hasBoardData.value) return props.loading ? 'refreshing' : 'ready'
   return props.loading ? 'loading' : 'error'
 })
 
@@ -99,16 +98,6 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
 <template>
   <div class="business-board-view">
     <FeedbackAlert :error="inlineError" density="compact" @retry="emit('retry')" />
-
-    <div
-      v-if="loading && hasBoardData"
-      class="business-board-refreshing"
-      role="status"
-      aria-live="polite"
-    >
-      <RefreshCw class="refreshing-icon spinning" aria-hidden="true" />
-      <span>正在刷新，当前显示上次成功加载的数据</span>
-    </div>
 
     <Card class="business-board-surface">
       <CardContent class="business-board-surface-content">
@@ -233,27 +222,6 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
   min-height: 0;
   gap: $space-3;
   padding: $space-3; // 与图表视图 .journey-chart 同一内缩
-}
-
-.business-board-refreshing {
-  display: flex;
-  align-items: center;
-  gap: $space-2;
-  min-height: 40px;
-  padding: 0 $space-3;
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-caption);
-}
-
-.business-board-refreshing {
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted));
-}
-
-.refreshing-icon {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  flex-shrink: 0;
 }
 
 .business-board-surface {

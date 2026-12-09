@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
-import { FieldHelpTip, InputField } from '@/components/crmwolf'
+import { FieldHelpTip, InputField, RefreshProgressBar } from '@/components/crmwolf'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { oauthApi } from '@/api/oauth'
@@ -37,12 +37,13 @@ const isMobile = useMobileViewport()
 
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess, permissionsUnavailable } = useSettingsAccess()
+const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
 const integrationSettings = getSettingsNavigationItem('integrations')
 
 const loading = ref(true)
 const saving = ref(false)
 const loadError = ref(false)
+const hasLoaded = ref(false)
 const config = ref<OAuthProviderConfigResponse | null>(null)
 
 const hasAccess = computed(() => integrationSettings !== undefined && canAccess(integrationSettings))
@@ -95,6 +96,7 @@ const fetchConfig = async (): Promise<void> => {
         redirect_uri: response.redirect_uri ?? callbackUrl.value,
       },
     })
+    hasLoaded.value = true
   } catch (error) {
     loadError.value = true
     handleApiError(error, '获取第三方集成配置')
@@ -164,6 +166,12 @@ watch(hasAccess, (ok) => {
         </Button>
       </template>
     </ErrorState>
+    <div v-else-if="permissionsPending" class="flex flex-col gap-4" role="status" aria-busy="true" aria-label="正在同步权限">
+      <Card v-for="index in 2" :key="index">
+        <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
+        <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
+      </Card>
+    </div>
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -171,14 +179,15 @@ watch(hasAccess, (ok) => {
       description="你没有访问第三方集成的权限，请联系团队所有者或管理员。"
     />
     <template v-else>
-      <div v-if="loading" class="flex flex-col gap-4" aria-label="正在加载第三方集成">
+      <RefreshProgressBar :active="loading && hasLoaded" label="正在刷新第三方集成…" />
+      <div v-if="loading && !hasLoaded" class="flex flex-col gap-4" aria-label="正在加载第三方集成">
         <Card v-for="index in 2" :key="index">
           <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
           <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
         </Card>
       </div>
       <ErrorState
-        v-else-if="loadError"
+        v-else-if="loadError && !hasLoaded"
         variant="error"
         title="第三方集成加载失败"
         description="请检查网络后重试。"

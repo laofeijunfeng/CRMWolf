@@ -14,6 +14,7 @@ import {
   CardTitle
 } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import RefreshProgressBar from './RefreshProgressBar.vue'
 
 export interface AreaTrendSeries {
   key: string
@@ -68,6 +69,8 @@ const areaSvgDefs = computed<string>(() => props.series.map((item) => (
 )).join(''))
 
 const hasData = computed(() => props.data.length > 0)
+const isInitialLoading = computed(() => props.loading && !hasData.value)
+const isRefreshing = computed(() => props.loading && hasData.value)
 const normalizedSummaries = computed(() => props.summaries ?? [])
 const chartMargin = { top: 12, right: 18, bottom: 28, left: 42 }
 const chartWrapRef = ref<HTMLElement | null>(null)
@@ -226,6 +229,7 @@ const handleChartPointerMove = (event: PointerEvent): void => {
 
 <template>
   <Card class="area-trend-card" :aria-busy="loading ? 'true' : undefined">
+    <RefreshProgressBar :active="isRefreshing" :label="`正在刷新${title}…`" />
     <CardHeader class="area-trend-card__header">
       <div class="area-trend-card__title-group">
         <CardTitle class="area-trend-card__title">{{ title }}</CardTitle>
@@ -245,7 +249,7 @@ const handleChartPointerMove = (event: PointerEvent): void => {
     </CardHeader>
 
     <CardContent class="area-trend-card__content">
-      <div v-if="loading" class="area-trend-card__skeleton" :style="{ height: `${height}px` }">
+      <div v-if="isInitialLoading" class="area-trend-card__skeleton" :style="{ height: `${height}px` }">
         <span></span>
       </div>
       <Empty
@@ -331,6 +335,8 @@ const handleChartPointerMove = (event: PointerEvent): void => {
 @use '@/styles/tokens.scss' as *;
 
 .area-trend-card {
+  position: relative;
+  overflow: hidden;
   min-width: 0;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
@@ -627,9 +633,4 @@ const handleChartPointerMove = (event: PointerEvent): void => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .area-trend-card__skeleton {
-    animation: none;
-  }
-}
 </style>

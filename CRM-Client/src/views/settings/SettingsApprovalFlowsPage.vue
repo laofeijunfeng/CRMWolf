@@ -32,7 +32,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { AmountText, DataTable, DataViewStatePanel, StatusBadge, TableToolbarButton } from '@/components/crmwolf'
+import { AmountText, DataTable, DataViewStatePanel, LoadingSkeleton, StatusBadge, TableToolbarButton } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -298,12 +298,7 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
     </ErrorState>
-    <ErrorState
-      v-else-if="permissionsPending"
-      variant="error"
-      title="正在同步权限"
-      description="正在确认你的访问权限，请稍候。"
-    />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -349,14 +344,15 @@ watch([hasAccess, teamId], (): void => {
         >
           <Sparkles class="size-4" aria-hidden="true" />
         </TableToolbarButton>
-        <TableToolbarButton
-          icon-only
-          tooltip="手动创建"
-          aria-label="手动创建"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleManualCreate"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          手动创建
+        </Button>
       </template>
       <template #cell-flow_name="{ row }">
         <div class="font-medium text-foreground">{{ row.flow_name }}</div>

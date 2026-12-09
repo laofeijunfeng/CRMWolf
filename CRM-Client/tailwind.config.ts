@@ -211,10 +211,10 @@ const config: Config = {
 			},
 		},
 		animation: {
-			'accordion-down': 'accordion-down 0.2s ease-out',
-			'accordion-up': 'accordion-up 0.2s ease-out',
-			'collapsible-down': 'collapsible-down 0.2s ease-out',
-			'collapsible-up': 'collapsible-up 0.2s ease-out'
+			'accordion-down': 'accordion-down var(--duration-overlay) var(--ease-standard)',
+			'accordion-up': 'accordion-up var(--duration-overlay) var(--ease-standard)',
+			'collapsible-down': 'collapsible-down var(--duration-overlay) var(--ease-standard)',
+			'collapsible-up': 'collapsible-up var(--duration-overlay) var(--ease-standard)'
 		}
 	}
   },

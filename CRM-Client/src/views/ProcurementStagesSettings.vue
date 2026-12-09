@@ -8,7 +8,7 @@ import { ArrowLeft, Plus } from 'lucide-vue-next'
 import { Field, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
-import { CheckboxField, DataTable, InputField, TableToolbarButton, TextareaField } from '@/components/crmwolf'
+import { CheckboxField, DataTable, InputField, LoadingSkeleton, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
@@ -225,12 +225,7 @@ useTopBarRegistration({
         </Button>
       </template>
     </ErrorState>
-    <ErrorState
-      v-else-if="permissionsPending"
-      variant="error"
-      title="正在同步权限"
-      description="正在确认你的访问权限，请稍候。"
-    />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState v-else-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问采购阶段模板的权限。" />
     <ErrorState v-else-if="methodId === null" variant="error" title="采购方式不存在" description="请从采购方式管理页面选择有效的采购方式。" />
     <DataTable
@@ -267,14 +262,15 @@ useTopBarRegistration({
         </Button>
       </template>
       <template v-if="canCreate && method !== null" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新增阶段"
-          aria-label="新增阶段"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="showCreate"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新增阶段
+        </Button>
       </template>
       <template #cell-stage_name="{ row }">
         <div class="font-medium text-foreground">{{ row.stage_name }}</div>

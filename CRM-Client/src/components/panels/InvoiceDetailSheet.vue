@@ -61,7 +61,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
@@ -1376,8 +1376,9 @@ onBeforeUnmount((): void => {
       </DetailSheetHeader>
 
       <ScrollArea class="flex-1 bg-background" :class="{ 'min-h-0': isSourceMode }">
-        <div class="sheet-body">
-          <template v-if="loading">
+        <div class="sheet-body relative">
+          <RefreshProgressBar :active="loading && Boolean(invoiceInfo)" label="正在刷新发票详情…" />
+          <template v-if="loading && !invoiceInfo">
             <DetailSheetSkeleton :cards="2" />
           </template>
 

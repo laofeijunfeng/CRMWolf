@@ -55,8 +55,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     <!-- DialogOverlay: Scrim (遮罩层) z-[200] -->
     <DialogOverlay
       :class="props.elevated
-        ? 'fixed inset-0 z-[1100] bg-[var(--scrim-sheet)] backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
-        : 'fixed inset-0 z-[200] bg-[var(--scrim-sheet)] backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'"
+        ? 'fixed inset-0 z-[1100] bg-[var(--scrim-sheet)] backdrop-blur-sm duration-overlay ease-standard data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
+        : 'fixed inset-0 z-[200] bg-[var(--scrim-sheet)] backdrop-blur-sm duration-overlay ease-standard data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'"
     />
     <!-- DialogContent: Sheet 主体 z-[201]（在 Overlay 之上） -->
     <DialogContent

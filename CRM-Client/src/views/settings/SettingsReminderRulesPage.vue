@@ -26,7 +26,7 @@ import {
   DetailSheetTitle,
 } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
-import { DataTable, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, LoadingSkeleton, TopBarTabs } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
@@ -287,15 +287,20 @@ const sentence = computed(() => {
   return `每天 ${draft.value.trigger_time ?? '—'} 检查${objectLabel.value}：${rows.length ? rows.join('，并且 ') : '请添加条件'}；满足时通知${names.join('、') || '待选择成员'}。`
 })
 
+let lastLoadedTeamId: number | undefined
 const loadRules = async (expectedGeneration?: number): Promise<void> => {
   if (expectedGeneration !== undefined && expectedGeneration !== loadGeneration) return
   const generation = ++loadGeneration
   const teamId = teamStore.currentTeam?.id
   const isCurrent = (): boolean => generation === loadGeneration && teamStore.currentTeam?.id === teamId && hasAccess.value
-  rules.value = []
-  runs.value = []
-  teamMembers.value = []
-  catalog.value = []
+  const shouldClearExisting = !hasAccess.value || teamId === undefined || teamId !== lastLoadedTeamId
+  if (shouldClearExisting) {
+    rules.value = []
+    runs.value = []
+    teamMembers.value = []
+    catalog.value = []
+  }
+  lastLoadedTeamId = hasAccess.value ? teamId : undefined
   catalogError.value = null
   loadError.value = null
   runsError.value = null
@@ -459,7 +464,7 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
 <template>
   <SettingsContent ariaLabel="提醒规则">
     <ErrorState v-if="permissionsUnavailable" variant="error" title="权限信息暂不可用" description="暂时无法确认你的团队设置权限。" />
-    <ErrorState v-else-if="permissionsPending" variant="error" title="正在同步权限" description="正在确认你的访问权限，请稍候。" />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState v-else-if="!hasAccess" variant="forbidden" title="暂无访问权限" description="你没有访问提醒规则的权限。" />
     <template v-else>
       <div v-if="activeTab === 'rules' && (catalogError || recipientsError || publishError)" class="mb-4 flex flex-col gap-3">
@@ -506,14 +511,15 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           />
         </template>
         <template v-if="canCreate" #tableTools>
-          <TableToolbarButton
-            icon-only
-            tooltip="新建规则"
-            aria-label="新建规则"
+          <Button
+            type="button"
+            size="sm"
+            class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
             @click="openCreate"
           >
-            <Plus class="size-4" aria-hidden="true" />
-          </TableToolbarButton>
+            <Plus class="size-3.5" aria-hidden="true" />
+            新建规则
+          </Button>
         </template>
         <template #cell-name="{ row }">
           <div class="min-w-0">
@@ -566,14 +572,15 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
           />
         </template>
         <template v-if="canCreate" #tableTools>
-          <TableToolbarButton
-            icon-only
-            tooltip="新建规则"
-            aria-label="新建规则"
+          <Button
+            type="button"
+            size="sm"
+            class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
             @click="openCreate"
           >
-            <Plus class="size-4" aria-hidden="true" />
-          </TableToolbarButton>
+            <Plus class="size-3.5" aria-hidden="true" />
+            新建规则
+          </Button>
         </template>
         <template #cell-message="{ row }">
           <span class="font-medium text-foreground">{{ row.message }}</span>

@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
 import LoadingSkeleton from './LoadingSkeleton.vue'
+import RefreshProgressBar from './RefreshProgressBar.vue'
 import {
   Empty,
   EmptyContent,
@@ -15,7 +16,7 @@ import {
 } from '@/components/ui/empty'
 import { getEmptyStateCopy, type EmptyStateReason } from '@/types/feedback'
 
-export type DataViewState = 'loading' | 'error' | 'empty' | 'ready'
+export type DataViewState = 'loading' | 'refreshing' | 'error' | 'empty' | 'ready'
 
 interface Props {
   /** 当前读取状态；ready 状态渲染默认 slot。 */
@@ -112,12 +113,16 @@ const emit = defineEmits<{
       </EmptyContent>
     </Empty>
 
-    <slot v-else />
+    <template v-else>
+      <RefreshProgressBar :active="state === 'refreshing'" label="正在刷新…" />
+      <slot />
+    </template>
   </div>
 </template>
 
 <style scoped>
 .data-view-state-panel {
+  position: relative;
   min-width: 0;
 }
 

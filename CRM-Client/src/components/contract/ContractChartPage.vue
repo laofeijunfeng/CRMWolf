@@ -76,8 +76,12 @@ function openMonthFromDatum(datum: MonthDatum): void {
 </script>
 
 <template>
-  <ChartPageShell :state="loading && !chart ? 'loading' : error && !chart ? 'error' : chart ? 'ready' : 'empty'" aria-label="合同图表">
-    <template #loading>正在整理合同图表…</template>
+  <ChartPageShell
+    :state="loading && !chart ? 'loading' : error && !chart ? 'error' : chart ? 'ready' : 'empty'"
+    :refreshing="Boolean(loading && chart)"
+    loading-label="正在加载合同图表…"
+    aria-label="合同图表"
+  >
     <template #error><div class="contract-chart-page__state" role="alert"><span>{{ error }}</span><Button type="button" variant="outline" size="sm" @click="emit('retry')">重试</Button></div></template>
     <template #empty><DataViewStatePanel state="empty" empty-title="暂无合同图表" /></template>
     <template #summary><header class="contract-chart-page__heading"><h2>{{ population }} 份 · {{ moneyText(totalAmount) }}</h2></header></template>

@@ -209,9 +209,4 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .record-main {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

@@ -43,7 +43,7 @@ const hasFilters = computed(() => props.filters.length > 0)
 const hasHiddenColumnsNotice = computed(() => props.showHiddenColumns && props.hiddenColumnCount > 0)
 const showSave = computed(() => props.saveViewEnabled && hasFilters.value)
 const hasActiveContent = computed(() =>
-  hasFilters.value || hasHiddenColumnsNotice.value || props.applying || props.applyError !== null
+  hasFilters.value || hasHiddenColumnsNotice.value || props.applyError !== null
 )
 
 const visibleFilters = computed(() => {
@@ -310,12 +310,8 @@ onBeforeUnmount(() => {
       已隐藏 {{ hiddenColumnCount }} 列
     </div>
 
-    <div v-if="applying || applyError" class="list-view-state-summary-feedback">
-      <span v-if="applying" class="list-view-state-summary-applying" aria-live="polite">
-        <span class="list-view-state-summary-spinner" aria-hidden="true" />
-        正在应用视图…
-      </span>
-      <div v-else-if="applyError" class="list-view-state-summary-error" role="alert">
+    <div v-if="applyError" class="list-view-state-summary-feedback">
+      <div class="list-view-state-summary-error" role="alert">
         <span>{{ applyError.description || applyError.title || '视图应用失败' }}</span>
         <Button
           v-if="applyError.retryable !== false"
@@ -330,6 +326,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </section>
+  <span v-if="applying" class="sr-only" role="status" aria-live="polite">
+    正在应用视图…
+  </span>
 </template>
 
 <style scoped lang="scss">
@@ -420,7 +419,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-pill);
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
-  transition: border-color 150ms ease;
+  transition: border-color var(--duration-base) var(--ease-standard);
 
   &:hover {
     border-color: hsl(var(--foreground) / 0.22);
@@ -444,7 +443,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
 
   &:hover {
     border-color: hsl(var(--foreground) / 0.22);
@@ -540,7 +539,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: hsl(var(--muted-foreground));
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
 
   &:hover,
   &:focus-visible {
@@ -581,30 +580,11 @@ onBeforeUnmount(() => {
   color: hsl(var(--muted-foreground));
 }
 
-.list-view-state-summary-applying {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.list-view-state-summary-spinner {
-  width: 12px;
-  height: 12px;
-  border: 2px solid hsl(var(--border));
-  border-top-color: hsl(var(--brand));
-  border-radius: 50%;
-  animation: list-view-state-summary-spin 700ms linear infinite;
-}
-
 .list-view-state-summary-error {
   width: 100%;
   justify-content: space-between;
   gap: $space-2;
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-}
-
-@keyframes list-view-state-summary-spin {
-  to { transform: rotate(360deg); }
 }
 
 @media (max-width: $bp-sm - 1) {
@@ -624,9 +604,4 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .list-view-state-summary-spinner {
-    animation-duration: 0.01ms;
-  }
-}
 </style>

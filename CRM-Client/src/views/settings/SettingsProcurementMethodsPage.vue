@@ -32,7 +32,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, StatusBadge, TableToolbarButton } from '@/components/crmwolf'
+import { DataTable, LoadingSkeleton, StatusBadge } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -371,12 +371,7 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
     </ErrorState>
-    <ErrorState
-      v-else-if="permissionsPending"
-      variant="error"
-      title="正在同步权限"
-      description="正在确认你的访问权限，请稍候。"
-    />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -412,14 +407,15 @@ watch([hasAccess, teamId], (): void => {
       @retry="loadMethods"
     >
       <template v-if="canManage" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新建采购方式"
-          aria-label="新建采购方式"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="showCreateDialog"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新建采购方式
+        </Button>
       </template>
       <template #cell-name="{ row }">
         <div class="font-medium text-foreground">{{ row.name }}</div>

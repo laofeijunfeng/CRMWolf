@@ -85,7 +85,7 @@ const emit = defineEmits<{
     }
 
     &:active {
-      transform: scale(0.95);
+      transform: scale(var(--press-scale));
     }
 
     &:focus-visible {

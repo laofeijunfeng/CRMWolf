@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import InputField from '@/components/crmwolf/InputField.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
+import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import { teamApi, type TeamResponse } from '@/api/team'
 import { handleApiError } from '@/utils/errorHandler'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -31,7 +32,7 @@ const headerStore = useHeaderStore()
 const userStore = useUserStore()
 
 const permissionStore = usePermissionStore()
-const { isOwner, permissionsUnavailable, canAccess } = useSettingsAccess()
+const { isOwner, permissionsUnavailable, permissionsPending, canAccess } = useSettingsAccess()
 const teamSettings = getSettingsNavigationItem('team')
 
 const team = ref<TeamResponse | null>(null)
@@ -169,6 +170,12 @@ watch(hasAccess, (ok) => {
         </Button>
       </template>
     </ErrorState>
+    <div v-else-if="permissionsPending" class="flex flex-col gap-4" role="status" aria-busy="true" aria-label="正在同步权限">
+      <Card v-for="index in 3" :key="index">
+        <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
+        <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
+      </Card>
+    </div>
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -176,14 +183,15 @@ watch(hasAccess, (ok) => {
       description="你没有访问团队设置的权限，请联系团队所有者或管理员。"
     />
     <template v-else>
-      <div v-if="loading" class="flex flex-col gap-4" aria-label="正在加载团队信息">
+      <RefreshProgressBar :active="loading && team !== null" label="正在刷新团队信息…" />
+      <div v-if="loading && team === null" class="flex flex-col gap-4" aria-label="正在加载团队信息">
         <Card v-for="index in 3" :key="index">
           <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
           <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
         </Card>
       </div>
       <ErrorState
-        v-else-if="loadError"
+        v-else-if="loadError && team === null"
         variant="error"
         title="团队信息加载失败"
         description="请检查网络后重试。"

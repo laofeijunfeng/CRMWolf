@@ -82,7 +82,7 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractPaymentPlans from '@/components/ContractPaymentPlans.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
-import { AmountText, DataViewStatePanel, FileAttachment, InputField, PersonAvatar, TextareaField } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -199,7 +199,6 @@ const isSubmitterGeneric = computed<boolean>(() => {
 const canApproveGeneric = computed<boolean>(() => {
   return contractInfo.value?.status === 'PENDING_REVIEW' && props.canApprove
 })
-
 
 const isRevoked = computed<boolean>(() => contractInfo.value?.status === 'REVOKED')
 const canShowPaymentPlans = computed<boolean>(() => {
@@ -897,8 +896,9 @@ onBeforeUnmount((): void => {
 
       <!-- Content -->
       <ScrollArea class="flex-1 bg-background">
-        <div class="sheet-body">
-          <template v-if="loading">
+        <div class="sheet-body relative">
+          <RefreshProgressBar :active="loading && Boolean(contractInfo)" label="正在刷新合同详情…" />
+          <template v-if="loading && !contractInfo">
             <DetailSheetSkeleton :cards="3" />
           </template>
 
@@ -1460,7 +1460,6 @@ onBeforeUnmount((): void => {
   min-height: 600px;
 }
 
-
 .info-card,
 .state-card {
   background: hsl(var(--card));
@@ -1484,7 +1483,6 @@ onBeforeUnmount((): void => {
 .section-content {
   padding: $space-3;
 }
-
 
 .state-card-content,
 .payment-placeholder-content {
@@ -1581,10 +1579,4 @@ onBeforeUnmount((): void => {
   }
 }
 
-// Reduced Motion 支持
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

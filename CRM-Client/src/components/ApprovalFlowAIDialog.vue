@@ -1104,12 +1104,4 @@ watch(visible, (val): void => {
   padding: $space-2 $space-4;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .dialog-button,
-  .dialog-input,
-  .dialog-select,
-  .input-textarea {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

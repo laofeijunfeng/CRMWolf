@@ -42,12 +42,3 @@ const isDisabled = (): boolean => props.disabled || props.loading
     <slot v-else />
   </Primitive>
 </template>
-
-<style scoped>
-@media (prefers-reduced-motion: reduce) {
-  .button-loading-icon {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
-  }
-}
-</style>

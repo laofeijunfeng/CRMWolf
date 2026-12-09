@@ -83,13 +83,14 @@ describe('ListViewStateSummary', () => {
     expect(wrapper.emitted('clear-filters')).toEqual([[]])
   })
 
-  it('shows applying feedback and failure retry feedback', async () => {
+  it('announces applying state for screen readers without inserting a visible banner and shows failure retry feedback', async () => {
     const applyingWrapper = mount(ListViewStateSummary, {
-      props: { ...baseProps, applying: true },
+      props: { filters: [], sorts: [], hiddenColumnCount: 0, applying: true },
     })
-    expect(applyingWrapper.text()).toContain('正在应用视图…')
+    expect(applyingWrapper.find('.list-view-state-summary').exists()).toBe(false)
+    expect(applyingWrapper.get('[role="status"]').classes()).toContain('sr-only')
+    expect(applyingWrapper.get('[role="status"]').text()).toContain('正在应用视图…')
     expect(applyingWrapper.find('[role="alert"]').exists()).toBe(false)
-
     const errorWrapper = mount(ListViewStateSummary, {
       props: {
         ...baseProps,

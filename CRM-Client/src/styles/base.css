@@ -306,16 +306,6 @@
       font-size: 16px; /* 避免 iOS 输入框自动放大 */
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
 }
 
 @layer utilities {
@@ -351,14 +341,23 @@
     color: transparent;
     animation: text-shimmer 2s linear infinite;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .text-shimmer {
-      animation: none;
-      background-image: none;
-      background-clip: border-box;
-      -webkit-background-clip: border-box;
-      color: hsl(var(--foreground));
-    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .text-shimmer {
+    animation: none;
+    background-image: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    color: hsl(var(--foreground));
   }
 }
 

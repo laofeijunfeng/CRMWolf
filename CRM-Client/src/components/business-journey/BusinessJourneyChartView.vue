@@ -2,13 +2,14 @@
 import { computed, ref } from 'vue'
 import { Donut, GroupedBar } from '@unovis/ts'
 import { VisAxis, VisDonut, VisGroupedBar, VisSingleContainer, VisXYContainer } from '@unovis/vue'
-import { AlertCircle, RefreshCw } from 'lucide-vue-next'
+import { AlertCircle } from 'lucide-vue-next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AmountText, FieldHelpTip, TableToolbarButton } from '@/components/crmwolf'
+import { Skeleton } from '@/components/ui/skeleton'
+import { AmountText, FieldHelpTip, LoadingSkeleton, RefreshProgressBar, TableToolbarButton } from '@/components/crmwolf'
 import type {
   BusinessJourneyChartCard,
   BusinessJourneyChartPreview,
@@ -195,17 +196,22 @@ function openJourney(item: BusinessJourneyChartPreview): void {
 
 <template>
   <section class="journey-chart" aria-label="业务旅程图表">
-    <div v-if="loading && chart === null" class="journey-chart-state">正在整理业务旅程图表…</div>
+    <div v-if="loading && chart === null" class="journey-chart-skeleton" role="status" aria-label="正在加载业务旅程图表…">
+      <Skeleton class="h-6 w-44" />
+      <div class="journey-chart-grid">
+        <div v-for="i in 4" :key="i" class="journey-chart-skeleton-card">
+          <Skeleton class="h-4 w-28" />
+          <Skeleton class="h-44 w-full" />
+        </div>
+      </div>
+    </div>
     <div v-else-if="errorMessage && chart === null" class="journey-chart-state" role="alert">
       <AlertCircle class="h-5 w-5" aria-hidden="true" />
       <strong>{{ errorMessage }}</strong>
       <TableToolbarButton :disabled="loading" @click="emit('retry')">重新加载</TableToolbarButton>
     </div>
     <template v-else-if="summary">
-      <div v-if="loading" class="journey-chart-refreshing" role="status">
-        <RefreshCw class="h-4 w-4 animate-spin" aria-hidden="true" />
-        <span>正在刷新，当前显示上次成功加载的数据</span>
-      </div>
+      <RefreshProgressBar :active="Boolean(loading)" label="正在刷新业务旅程图表…" />
       <header class="journey-chart-summary">
         <h2>{{ summary.total_count }} 条 · {{ formatWan(summary.total_amount) }}</h2>
       </header>
@@ -357,7 +363,9 @@ function openJourney(item: BusinessJourneyChartPreview): void {
           <DialogDescription>{{ selectedCardTitle }} · 共 {{ segmentTotal }} 条</DialogDescription>
         </DialogHeader>
         <div class="journey-chart-segment-body">
-          <div v-if="segmentLoading && (segmentItems?.length ?? 0) === 0" class="journey-chart-state">正在读取这一段…</div>
+          <div v-if="segmentLoading && (segmentItems?.length ?? 0) === 0" class="journey-chart-state" role="status" aria-label="正在加载明细…">
+            <LoadingSkeleton type="list" :rows="4" :announce="false" class="w-full" />
+          </div>
           <div v-else-if="segmentError && (segmentItems?.length ?? 0) === 0" class="journey-chart-state" role="alert">
             <span>{{ segmentError }}</span>
             <Button type="button" variant="outline" size="sm" @click="openSelected">重试</Button>
@@ -394,6 +402,7 @@ function openJourney(item: BusinessJourneyChartPreview): void {
 @use '@/styles/tokens.scss' as *;
 
 .journey-chart {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -404,6 +413,22 @@ function openJourney(item: BusinessJourneyChartPreview): void {
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding: $space-3;
+}
+
+.journey-chart-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+}
+
+.journey-chart-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  padding: $space-4;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: hsl(var(--card));
 }
 
 .journey-chart-summary h2 {

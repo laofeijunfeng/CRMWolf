@@ -28,7 +28,8 @@ import {
 } from '@/api/command'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, CheckCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -766,14 +767,15 @@ defineExpose({
         />
       </template>
       <template v-if="canCreatePlan && !isMobile" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新建回款计划"
-          aria-label="新建回款计划"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleCreatePlan"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新建回款计划
+        </Button>
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card__header">

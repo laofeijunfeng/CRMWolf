@@ -1656,7 +1656,7 @@ const submit = async (): Promise<void> => {
 
 <style scoped>
 .agent-interaction-converge-leave-active {
-  transition: opacity 120ms var(--ease-standard);
+  transition: opacity var(--duration-base) var(--ease-standard);
 }
 
 .agent-interaction-converge-leave-to {

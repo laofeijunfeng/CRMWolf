@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import contractApi, { type ContractListResponse } from '@/api/contract'
 import customerApi, { type CustomerResponse } from '@/api/customer'
 import invoiceApi, {
@@ -708,9 +709,10 @@ watch(
           :items="selectedInvoiceTitleSummaryItems"
         />
 
-        <p v-if="isEditContextLoading" class="invoice-application-dialog__hint">
-          正在加载原申请上下文...
-        </p>
+        <div v-if="isEditContextLoading" class="space-y-2 py-1" role="status" aria-busy="true" aria-label="正在加载原申请上下文">
+          <Skeleton class="h-4 w-40" />
+          <Skeleton class="h-8 w-full" />
+        </div>
 
         </form>
       </div>

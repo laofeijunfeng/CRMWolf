@@ -56,6 +56,7 @@ import ContractsPanel from '@/components/panels/ContractsPanel.vue'
 import PaymentsPanel from '@/components/panels/PaymentsPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
+import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -1052,7 +1053,6 @@ function formatDateTime(dateStr: string | undefined | null): string {
   return `${year}-${month}-${day} ${hours}:${minutes}`
 }
 
-
 function mapOpportunityStatus(status: number): string {
   if (status === 0) return 'active'
   if (status === 1) return 'won'
@@ -1235,8 +1235,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     </div>
 
     <ScrollArea class="flex-1 bg-background">
-      <div class="deal-journey-detail-body flex flex-col gap-space-6 p-space-6">
-        <DetailSheetSkeleton v-if="loading" :cards="3" />
+      <div class="deal-journey-detail-body relative flex flex-col gap-space-6 p-space-6">
+        <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
+        <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <DetailSheetSectionCard
           v-else-if="loadError"
@@ -1942,9 +1943,4 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

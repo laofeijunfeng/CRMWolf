@@ -1365,13 +1365,6 @@ onBeforeUnmount(() => {
   }
 }
 
-// ==================== Reduced Motion（MASTER.md §8.3）====================
-@media (prefers-reduced-motion: reduce) {
-  .tabs-trigger-underline {
-    transition-duration: 0.01ms;  // 0.01ms
-  }
-}
-
 // ==================== Badge 徽标样式 ====================
 .tab-badge {
   display: inline-flex;

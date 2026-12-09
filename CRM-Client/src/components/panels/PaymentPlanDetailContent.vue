@@ -271,7 +271,6 @@ const resetState = (): void => {
   paymentPlan.value = null
 }
 
-
 const handleRetry = (): void => {
   if (props.planId !== null) {
     void fetchPaymentPlanDetail(props.planId, { preserveExisting: paymentPlan.value !== null })
@@ -487,7 +486,6 @@ const mapPaymentPlanStatus = (status: string): string => {
   return Object.prototype.hasOwnProperty.call(statusMap, status) ? statusMap[status as PaymentPlanStatus] : status
 }
 
-
 const formatDate = (dateStr: string | undefined): string => {
   if (dateStr === undefined || dateStr.trim() === '') return '-'
   const date = new Date(dateStr)
@@ -702,7 +700,7 @@ watch(
           <DataViewStatePanel
             v-else
             class="payment-plan-sections"
-            :state="loading && !paymentPlan ? 'loading' : paymentPlan ? 'ready' : 'empty'"
+            :state="loading && !paymentPlan ? 'loading' : loading && paymentPlan ? 'refreshing' : paymentPlan ? 'ready' : 'empty'"
             empty-title="暂无回款计划信息"
             empty-description="请选择一个回款计划查看详情。"
             @retry="handleRetry"
@@ -711,15 +709,6 @@ watch(
               <DetailSheetSkeleton :cards="3" />
             </template>
             <template #default>
-              <div
-                v-if="loading && paymentPlan"
-                class="mb-4 flex items-center gap-2 text-sm text-muted-foreground"
-                role="status"
-                aria-live="polite"
-              >
-                <Loader2 class="size-4 animate-spin" aria-hidden="true" />
-                正在同步回款计划详情…
-              </div>
               <Alert v-if="refreshErrorMessage" class="mb-4" role="status" aria-live="polite">
                 <AlertCircle aria-hidden="true" />
                 <AlertTitle>详情刷新失败</AlertTitle>
@@ -1094,7 +1083,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-
 .sheet-body {
   padding: $space-6;
   display: flex;
@@ -1108,7 +1096,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-6;
 }
-
 
 .info-card,
 .approval-card,
@@ -1172,7 +1159,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   flex-direction: column;
   gap: $space-4;
 }
-
 
 .state-card-content {
   min-height: $payment-empty-min-height;
@@ -1307,9 +1293,4 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .payment-header-summary {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

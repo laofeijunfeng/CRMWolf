@@ -763,9 +763,4 @@ const contentClass = computed(() => cn(
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .file-preview__spinner {
-    animation-duration: 0.01ms;
-  }
-}
 </style>

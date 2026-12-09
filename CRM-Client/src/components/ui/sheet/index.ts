@@ -33,7 +33,7 @@ export { default as SheetTrigger } from "./SheetTrigger.vue"
  * - 同时低于 Dialog (z-1000)，允许 Modal 在 Sheet 上方打开
  */
 export const sheetVariants = cva(
-  "fixed z-[201] gap-4 bg-card p-6 shadow-3 transition ease-in-out data-[state=open]:animate-in data-[state=closed]:animate-out duration-overlay",
+  "fixed z-[201] gap-4 bg-card p-6 shadow-3 transition ease-standard data-[state=open]:animate-in data-[state=closed]:animate-out duration-overlay",
   {
     variants: {
       side: {

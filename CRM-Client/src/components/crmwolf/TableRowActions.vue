@@ -268,11 +268,4 @@ const hasDisabledReason = (action: ActionConfig): boolean =>
   }
 }
 
-// Reduced motion 支持（UI/UX Pro Max §7）
-@media (prefers-reduced-motion: reduce) {
-  .action-button,
-  .dropdown-item {
-    transition: none;
-  }
-}
 </style>

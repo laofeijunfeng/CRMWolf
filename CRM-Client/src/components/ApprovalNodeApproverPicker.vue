@@ -19,11 +19,12 @@ const fetchDirectory = (teamId: number): Promise<TeamDirectory> => {
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronRight, Loader2 } from 'lucide-vue-next'
+import { ChevronRight } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { ApprovalNodeAssignees, ApprovalUserSelection } from '@/api/approvalFlow'
 import { useTeamStore } from '@/stores/team'
 import { handleApiError } from '@/utils/errorHandler'
@@ -116,7 +117,9 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
       </Button>
     </PopoverTrigger>
     <PopoverContent align="start" class="w-[32rem] max-w-[calc(100vw-2rem)] p-0">
-      <div v-if="loadingRoles" class="approval-approver-picker__loading"><Loader2 class="h-4 w-4 animate-spin" />加载中...</div>
+      <div v-if="loadingRoles" class="approval-approver-picker__loading" role="status" aria-busy="true" aria-label="正在加载审批角色与成员">
+        <Skeleton v-for="index in 4" :key="index" class="h-7 w-full" />
+      </div>
       <div v-else-if="roles.length === 0" class="p-3 text-sm text-muted-foreground">当前团队暂无可选角色</div>
       <div v-else class="approval-approver-picker__panes">
         <div class="approval-approver-picker__pane" role="group" aria-label="角色">
@@ -168,7 +171,7 @@ watch((): number | undefined => teamStore.currentTeam?.id, async (teamId, _, onC
 <style scoped lang="scss">
 .approval-approver-picker { width: 100%; height: auto; justify-content: flex-start; min-height: var(--control-h-md); padding-top: .25rem; padding-bottom: .25rem; white-space: normal; text-align: left; }
 .approval-approver-picker__chips { display: flex; flex-wrap: wrap; gap: .25rem; }
-.approval-approver-picker__loading { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .75rem; color: hsl(var(--muted-foreground)); font-size: var(--font-size-caption); }
+.approval-approver-picker__loading { display: flex; flex-direction: column; gap: .5rem; padding: .75rem; }
 .approval-approver-picker__panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: min(22rem, 60vh); }
 .approval-approver-picker__pane { display: flex; flex-direction: column; gap: .125rem; min-height: 0; overflow-y: auto; padding: .5rem; }
 .approval-approver-picker__pane + .approval-approver-picker__pane { border-left: 1px solid hsl(var(--border)); }

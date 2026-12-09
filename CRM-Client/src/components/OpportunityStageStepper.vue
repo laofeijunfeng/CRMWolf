@@ -197,10 +197,4 @@ onMounted(fetchStages)
   min-width: 0;
 }
 
-// Reduced Motion 支持
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

@@ -189,8 +189,12 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
 </script>
 
 <template>
-  <ChartPageShell :state="loading && !chart ? 'loading' : error && !chart ? 'error' : chart ? 'ready' : 'empty'" aria-label="客户图表">
-    <template #loading>正在整理客户图表…</template>
+  <ChartPageShell
+    :state="loading && !chart ? 'loading' : error && !chart ? 'error' : chart ? 'ready' : 'empty'"
+    :refreshing="Boolean(loading && chart)"
+    loading-label="正在加载客户图表…"
+    aria-label="客户图表"
+  >
     <template #error>
       <div class="customer-chart-page__state" role="alert">
         <span>{{ error }}</span>
@@ -373,7 +377,7 @@ function openRank(card: CustomerChartCard | null, datum: RankDatum): void {
   font-size: var(--font-size-control-sm);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
 }
 .customer-chart-page__theme-pill:hover { color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / 0.2); }
 .customer-chart-page__theme-pill.is-active {

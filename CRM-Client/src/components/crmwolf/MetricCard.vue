@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   Card,
   CardDescription,
@@ -7,11 +8,12 @@ import {
   CardTitle
 } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import RefreshProgressBar from './RefreshProgressBar.vue'
 
 type MetricTone = 'positive' | 'negative' | 'neutral'
 
 interface Props {
-  title: string
+  title?: string
   value?: string | number | null
   description?: string
   footer?: string
@@ -21,7 +23,8 @@ interface Props {
   loading?: boolean
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
+  title: '',
   value: null,
   description: '',
   footer: '',
@@ -30,43 +33,49 @@ withDefaults(defineProps<Props>(), {
   tone: 'neutral',
   loading: false
 })
+
+const hasValue = computed<boolean>(() => props.value !== null && props.value !== undefined && props.value !== '')
+const isInitialLoading = computed<boolean>(() => props.loading && !hasValue.value)
+const isRefreshing = computed<boolean>(() => props.loading && hasValue.value)
 </script>
 
 <template>
   <Card class="metric-card" :data-trend="tone" :aria-busy="loading ? 'true' : undefined">
+    <RefreshProgressBar :active="isRefreshing" :label="title ? `正在刷新${title}…` : '正在刷新指标…'" />
     <CardHeader class="metric-card__header">
       <div class="metric-card__topline">
-        <CardDescription class="metric-card__label">{{ title }}</CardDescription>
-        <Badge v-if="badge && !loading" variant="outline" class="metric-card__badge">
+        <span v-if="isInitialLoading && !title" class="metric-card__skeleton metric-card__skeleton--label animate-pulse" aria-hidden="true"></span>
+        <CardDescription v-else class="metric-card__label">{{ title }}</CardDescription>
+        <Badge v-if="badge && !isInitialLoading" variant="outline" class="metric-card__badge">
           {{ badge }}
         </Badge>
       </div>
 
       <CardTitle class="metric-card__value">
-        <span v-if="loading" class="metric-card__skeleton metric-card__skeleton--value"></span>
+        <span v-if="isInitialLoading" class="metric-card__skeleton metric-card__skeleton--value animate-pulse"></span>
         <slot v-else name="value">{{ value ?? '-' }}</slot>
       </CardTitle>
 
       <div class="metric-card__description">
-        <span v-if="loading" class="metric-card__skeleton"></span>
+        <span v-if="isInitialLoading" class="metric-card__skeleton animate-pulse"></span>
         <slot v-else name="description">
           <span v-if="description">{{ description }}</span>
         </slot>
       </div>
     </CardHeader>
 
-    <div v-if="!loading && $slots['viz']" class="metric-card__viz">
+    <div v-if="!isInitialLoading && $slots['viz']" class="metric-card__viz">
       <slot name="viz" />
     </div>
 
     <CardFooter class="metric-card__footer">
       <div class="metric-card__footer-inner">
-        <span v-if="loading" class="metric-card__skeleton metric-card__skeleton--short"></span>
+        <span v-if="isInitialLoading" class="metric-card__skeleton metric-card__skeleton--short animate-pulse"></span>
         <slot v-else name="footer">
           <strong v-if="footer" class="metric-card__footer-title">{{ footer }}</strong>
         </slot>
 
-        <slot v-if="!loading" name="subfooter">
+        <slot v-if="!isInitialLoading" name="subfooter">
           <span v-if="subfooter" class="metric-card__footer-note">{{ subfooter }}</span>
         </slot>
       </div>
@@ -85,13 +94,10 @@ withDefaults(defineProps<Props>(), {
   border-radius: var(--radius-xl);
   background: hsl(var(--card));
   box-shadow: var(--shadow-1);
-  transition:
-    box-shadow var(--duration-base) var(--ease-standard),
-    transform var(--duration-base) var(--ease-standard);
+  transition: box-shadow var(--duration-base) var(--ease-standard);
 }
 
 .metric-card:hover {
-  transform: translateY(-1px);
   box-shadow: var(--shadow-2);
 }
 
@@ -222,6 +228,11 @@ withDefaults(defineProps<Props>(), {
 
 .metric-card__skeleton--short {
   width: 46%;
+}
+
+.metric-card__skeleton--label {
+  width: 38%;
+  height: 14px;
 }
 
 @media (max-width: $bp-sm - 1) {

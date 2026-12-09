@@ -350,13 +350,6 @@ const formatDateTime = (iso: string): string => {
   box-shadow: 0 0 0 4px color-mix(in srgb, hsl(var(--status-warning)) var(--status-bg-mix), transparent);
 }
 
-// Reduced Motion 支持
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
-
 @media (max-width: $bp-sm - 1) {
   .approval-stepper__row {
     align-items: flex-start;

@@ -19,7 +19,8 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -776,14 +777,15 @@ watchEffect(() => {
         />
       </template>
       <template v-if="canCreateInvoice && !isMobile" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新建发票"
-          aria-label="新建发票申请"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleCreate"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新建发票
+        </Button>
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card__header">

@@ -537,7 +537,7 @@ watch(
   border-radius: var(--radius-md);
   background: hsl(var(--card));
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--duration-base) var(--ease-standard), background-color var(--duration-base) var(--ease-standard);
 }
 
 .customer-transfer-dialog__scope-item:hover,

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Building2, Loader2, LogIn } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import AuthShell from '@/layouts/AuthShell.vue'
 import { oauthApi, type InviteLoginOptionsResponse } from '@/api/oauth'
 import { handleApiError } from '@/utils/errorHandler'
@@ -51,9 +52,9 @@ onMounted(() => {
 
 <template>
   <AuthShell title="加入团队">
-    <div v-if="loading" class="invite-login__state">
-      <Loader2 class="h-5 w-5 animate-spin text-brand" />
-      <span>正在加载邀请信息</span>
+    <div v-if="loading" class="flex flex-col gap-3" role="status" aria-busy="true" aria-label="正在加载邀请信息">
+      <Skeleton class="h-11 w-full rounded-md" />
+      <Skeleton class="h-10 w-full rounded-md" />
     </div>
 
     <template v-else-if="invite">

@@ -13,7 +13,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { Check, ChevronsUpDown, Loader2 } from 'lucide-vue-next'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Check, ChevronsUpDown } from 'lucide-vue-next'
 import type { HTMLAttributes } from 'vue'
 
 defineOptions({
@@ -209,9 +210,8 @@ function handleOpenChange(value: boolean): void {
             @update:model-value="handleSearch"
           />
         </div>
-        <div v-if="loading" class="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground">
-          <Loader2 class="size-4 animate-spin" aria-hidden="true" />
-          {{ selectLoadingText }}
+        <div v-if="loading" class="space-y-1.5 p-2" role="status" aria-busy="true" :aria-label="selectLoadingText">
+          <Skeleton v-for="index in 3" :key="index" class="h-7 w-full" />
         </div>
         <div v-else-if="normalizedOptions.length === 0" role="status" class="py-6 text-center text-sm text-muted-foreground">
           {{ selectEmptyText }}

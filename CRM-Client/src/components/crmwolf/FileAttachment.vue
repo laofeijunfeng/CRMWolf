@@ -603,9 +603,4 @@ const previewAllowsDownload = computed(() =>
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .file-attachment * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

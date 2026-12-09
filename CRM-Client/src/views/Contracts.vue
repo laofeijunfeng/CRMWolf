@@ -20,7 +20,8 @@ import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Send, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -951,15 +952,16 @@ defineExpose({
         />
       </template>
       <template v-if="!isMobile" #tableTools>
-        <TableToolbarButton
+        <Button
           v-if="canCreateContract"
-          icon-only
-          tooltip="新增合同"
-          aria-label="新增合同"
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleCreate"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新增合同
+        </Button>
         <span
           v-if="canCreateContract"
           class="h-4 w-px mx-1 bg-border shrink-0"

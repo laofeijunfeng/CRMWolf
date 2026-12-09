@@ -449,7 +449,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'enum',
     group: 'basic',
     options: ownerFieldOptions.value,
-    column: { width: '120px' },
+    column: { width: '148px' },
     filter: { apiKey: 'owner_id' },
     sort: { apiKey: 'owner_id' }
   },
@@ -861,13 +861,6 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
   },
 ], fieldGroups))
 
-const collaboratorNames = (row: CustomerTableRow): string => {
-  const names = row.collaborator_infos
-    ?.map((user) => user.name?.trim())
-    .filter((name): name is string => Boolean(name))
-
-  return names !== undefined && names.length > 0 ? names.join('、') : ''
-}
 
 
 function getInitialChar(name: string | null | undefined, fallback = '客'): string {
@@ -2192,14 +2185,12 @@ defineExpose({
       </template>
 
       <template #cell-owner="{ row }">
-        <div class="customer-owner-cell data-table-stacked-cell">
-          <PersonAvatar
-            class="customer-owner-name"
-            :name="row.owner_info?.name"
-            :seed="row.owner_info?.id ?? row.owner_id"
-          />
-          <span v-if="collaboratorNames(row)" class="customer-owner-meta min-w-0 truncate text-caption text-muted-foreground">{{ collaboratorNames(row) }}</span>
-        </div>
+        <PersonAvatar
+          class="customer-owner-name"
+          :name="row.owner_info?.name"
+          :seed="row.owner_info?.id ?? row.owner_id"
+          :companions="row.collaborator_infos"
+        />
       </template>
 
       <!-- 创建人 -->

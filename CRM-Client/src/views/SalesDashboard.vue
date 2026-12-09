@@ -381,6 +381,7 @@ onMounted(() => {
               :key="metric.key"
               :title="metric.label"
               :value="formatCount(metric.count)"
+              :loading="loading"
               tone="positive"
               :aria-label="metric.label"
             >
@@ -421,7 +422,6 @@ onMounted(() => {
             <MetricCard
               v-for="item in KPI_SKELETON_COUNT"
               :key="item"
-              title="加载中"
               loading
             />
           </template>

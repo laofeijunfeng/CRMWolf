@@ -27,7 +27,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { ContextTabs, PersonAvatar } from '@/components/crmwolf'
+import { ContextTabs, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 
@@ -539,6 +539,20 @@ const setPanelError = (panel: CustomerDetailPanelKey, error: FeedbackError | nul
 const setPanelLoading = (panel: CustomerDetailPanelKey, value: boolean): void => {
   panelLoading.value = { ...panelLoading.value, [panel]: value }
 }
+
+const isCustomerRefreshing = computed<boolean>(() => {
+  if (loading.value && customer.value !== null) return true
+  if (activePanel.value === 'customer-info') {
+    return (
+      (panelLoading.value.invoiceTitles && invoiceTitles.value.length > 0) ||
+      (panelLoading.value.deployments && deployments.value.length > 0) ||
+      (panelLoading.value.customerMembers && customerMembers.value.length > 0)
+    )
+  }
+  if (activePanel.value === 'followup') return panelLoading.value.followUps && followUps.value.length > 0
+  if (activePanel.value === 'journeys') return panelLoading.value.journeys && journeys.value.length > 0
+  return false
+})
 
 const runPanelRequest = async <T>(
   panel: CustomerDetailPanelKey,
@@ -1478,7 +1492,8 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               </ErrorState>
             </div>
           </div>
-          <div v-else class="customer-detail-sheet__body p-space-6 flex flex-col gap-space-6">
+          <div v-else class="customer-detail-sheet__body relative p-space-6 flex flex-col gap-space-6">
+            <RefreshProgressBar :active="isCustomerRefreshing" label="正在刷新客户详情…" />
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -1777,7 +1792,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               />
 
               <template v-if="canViewInvoices">
-                <div v-if="panelLoading.invoiceTitles" aria-busy="true" aria-live="polite">
+                <div v-if="panelLoading.invoiceTitles && invoiceTitles.length === 0" aria-busy="true" aria-live="polite">
                   <DetailSheetSkeleton :cards="1" />
                 </div>
                 <div
@@ -1822,7 +1837,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 />
               </template>
 
-              <div v-if="panelLoading.deployments" aria-busy="true" aria-live="polite">
+              <div v-if="panelLoading.deployments && deployments.length === 0" aria-busy="true" aria-live="polite">
                 <DetailSheetSkeleton :cards="1" />
               </div>
               <div
@@ -1862,7 +1877,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 @delete-deployment="handleDeleteDeployment"
               />
 
-              <div v-if="panelLoading.customerMembers" aria-busy="true" aria-live="polite">
+              <div v-if="panelLoading.customerMembers && customerMembers.length === 0" aria-busy="true" aria-live="polite">
                 <DetailSheetSkeleton :cards="1" />
               </div>
               <div
@@ -1929,7 +1944,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             </template>
 
             <!-- 根据 activePanel 显示对应面板 -->
-            <div v-if="activePanel === 'followup' && panelLoading.followUps" aria-busy="true" aria-live="polite">
+            <div v-if="activePanel === 'followup' && panelLoading.followUps && followUps.length === 0" aria-busy="true" aria-live="polite">
               <DetailSheetSkeleton :cards="1" />
             </div>
             <div
@@ -1956,7 +1971,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               </ErrorState>
             </div>
             <FollowUpPanel
-              v-if="activePanel === 'followup' && !panelErrors.followUps"
+              v-else-if="activePanel === 'followup'"
               :follow-ups="followUps"
               :current-user-id="String(userStore.userInfo?.id)"
               :show-add="canCreateActivity"
@@ -1967,7 +1982,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               @delete="handleFollowUpDelete"
             />
 
-            <div v-if="activePanel === 'journeys' && panelLoading.journeys" aria-busy="true" aria-live="polite">
+            <div v-if="activePanel === 'journeys' && panelLoading.journeys && journeys.length === 0" aria-busy="true" aria-live="polite">
               <DetailSheetSkeleton :cards="1" />
             </div>
             <div
@@ -1994,7 +2009,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               </ErrorState>
             </div>
             <DealJourneysPanel
-              v-if="activePanel === 'journeys' && !panelErrors.journeys"
+              v-else-if="activePanel === 'journeys'"
               :customer-id="customerId ?? ''"
               :journeys="journeys"
               :highlighted-journey-id="highlightedJourneyId"
@@ -2196,20 +2211,13 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
-  transition: opacity var(--duration-base) ease, transform var(--duration-base) ease;
+  transition: opacity var(--duration-base) var(--ease-standard), transform var(--duration-base) var(--ease-standard);
 }
 
 .drilldown-fade-enter-from,
 .drilldown-fade-leave-to {
   opacity: 0;
   transform: translateX(8px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .drilldown-fade-enter-active,
-  .drilldown-fade-leave-active {
-    transition-duration: 0.01ms;
-  }
 }
 
 .customer-entity-change-banner {

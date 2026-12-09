@@ -21,7 +21,7 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TableToolbarButton, TextareaField, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TextareaField, TopBarTabs } from '@/components/crmwolf'
 import type { TableRowActionSet } from '@/components/crmwolf'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -796,14 +796,15 @@ watchEffect(() => {
         />
       </template>
       <template v-if="canCreateLead && !isMobile" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新增线索"
-          aria-label="新增线索"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="showLeadCreateDialog = true"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新增线索
+        </Button>
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">

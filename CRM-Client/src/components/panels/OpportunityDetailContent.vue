@@ -65,6 +65,7 @@ import {
 } from '@/components/ui/breadcrumb'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
+import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import OpportunityStageStepper from '@/components/OpportunityStageStepper.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
@@ -579,8 +580,9 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
     </div>
 
     <ScrollArea class="flex-1 bg-background">
-      <div class="opportunity-detail-body p-space-6 flex flex-col gap-space-6">
-        <div v-if="loading" role="status" aria-live="polite" aria-busy="true">
+      <div class="opportunity-detail-body relative p-space-6 flex flex-col gap-space-6">
+        <RefreshProgressBar :active="loading && Boolean(opportunity)" label="正在刷新商机详情…" />
+        <div v-if="loading && !opportunity" role="status" aria-live="polite" aria-busy="true">
           <span class="sr-only">正在加载商机详情，加载中...</span>
           <DetailSheetSkeleton :cards="2" />
         </div>
@@ -1130,9 +1132,4 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

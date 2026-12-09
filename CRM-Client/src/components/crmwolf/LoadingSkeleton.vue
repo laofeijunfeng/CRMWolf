@@ -14,6 +14,8 @@ interface Props {
   rows?: number
   /** Skeleton type */
   type?: 'list' | 'card' | 'table'
+  /** Column count when type === 'table' */
+  columns?: number
   /** Show avatar placeholder */
   showAvatar?: boolean
   /** Whether this skeleton owns the screen-reader loading announcement. */
@@ -23,6 +25,7 @@ interface Props {
 withDefaults(defineProps<Props>(), {
   rows: 3,
   type: 'list',
+  columns: 5,
   showAvatar: false,
   announce: true,
 })
@@ -79,18 +82,24 @@ const containerClasses = computed((): string =>
     <template v-else-if="type === 'table'">
       <div class="skeleton-table">
         <div class="skeleton-table-header">
-          <div class="skeleton-line skeleton-th"></div>
-          <div class="skeleton-line skeleton-th"></div>
-          <div class="skeleton-line skeleton-th"></div>
+          <div
+            v-for="col in columns"
+            :key="`th-${col}`"
+            class="skeleton-line skeleton-th"
+            :class="{ 'skeleton-col-primary': col === 1 }"
+          ></div>
         </div>
         <div
           v-for="i in rows"
           :key="i"
           class="skeleton-table-row"
         >
-          <div class="skeleton-line skeleton-td"></div>
-          <div class="skeleton-line skeleton-td"></div>
-          <div class="skeleton-line skeleton-td"></div>
+          <div
+            v-for="col in columns"
+            :key="`td-${i}-${col}`"
+            class="skeleton-line skeleton-td"
+            :class="{ 'skeleton-col-primary': col === 1 }"
+          ></div>
         </div>
       </div>
     </template>
@@ -209,17 +218,21 @@ const containerClasses = computed((): string =>
 .skeleton-table-header,
 .skeleton-table-row {
   display: flex;
-  gap: $space-3;
-  padding: $space-2 $space-3;
+  align-items: center;
+  gap: $space-4;
+  padding: 0 $space-3;
 }
 
 .skeleton-table-header {
+  height: 40px;
   background: var(--wash-hover);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .skeleton-table-row {
+  height: 46px;
   background: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--hairline);
 
   &:last-child {
     border-bottom: none;
@@ -228,7 +241,8 @@ const containerClasses = computed((): string =>
 
 .skeleton-th {
   flex: 1;
-  height: 14px;
+  height: 12px;
+  max-width: 120px;
 }
 
 .skeleton-td {
@@ -236,13 +250,7 @@ const containerClasses = computed((): string =>
   height: 12px;
 }
 
-// §7 reduced-motion: Disable animation for users who prefer reduced motion
-@media (prefers-reduced-motion: reduce) {
-  .loading-skeleton,
-  .skeleton-line,
-  .skeleton-avatar {
-    animation: none !important;
-    background: var(--wash-hover);  // Static gray background
-  }
+.skeleton-col-primary {
+  flex: 1.6;
 }
 </style>

@@ -20,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -1160,15 +1160,16 @@ defineExpose({
         />
       </template>
       <template v-if="!isMobile" #tableTools>
-        <TableToolbarButton
+        <Button
           v-if="canCreateOpportunity"
-          icon-only
-          tooltip="新增商机"
-          aria-label="新增商机"
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="opportunityDialogOpen = true"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新增商机
+        </Button>
         <span
           v-if="canCreateOpportunity"
           class="h-4 w-px mx-1 bg-border shrink-0"

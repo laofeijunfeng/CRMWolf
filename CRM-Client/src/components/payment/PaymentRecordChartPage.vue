@@ -397,10 +397,14 @@ function retryBucket(): void {
 </script>
 
 <template>
-  <ChartPageShell :state="pageState" aria-label="回款图表" class="payment-record-chart" data-testid="payment-record-chart">
-    <template #loading>
-      <div class="payment-record-chart__state">正在整理回款图表…</div>
-    </template>
+  <ChartPageShell
+    :state="pageState"
+    :refreshing="Boolean(loading && chart)"
+    loading-label="正在加载回款图表…"
+    aria-label="回款图表"
+    class="payment-record-chart"
+    data-testid="payment-record-chart"
+  >
     <template #error>
       <div class="payment-record-chart__state" role="alert">
         <span>{{ error }}</span>

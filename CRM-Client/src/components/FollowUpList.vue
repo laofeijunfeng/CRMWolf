@@ -165,7 +165,6 @@
             </div>
           </div>
 
-
           <div
             v-if="isProcessing(followUp)"
             class="processing-status"
@@ -557,7 +556,6 @@ const uniqueTextParts = (parts: string[]): string[] => {
   return result
 }
 
-
 const hasText = (value: string | null | undefined): value is string => {
   return value !== undefined && value !== null && value.trim() !== ''
 }
@@ -662,7 +660,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   min-height: var(--touch-target);
   padding: $space-2 $space-4;
   border-bottom: 1px solid hsl(var(--border));
-  transition: background 150ms ease;
+  transition: background var(--duration-base) var(--ease-standard);
 
   &:hover {
     background: var(--wash-hover);
@@ -750,7 +748,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   background: hsl(var(--card)) !important;
   border: 1px solid hsl(var(--border));
   opacity: 0;
-  transition: opacity 150ms ease, background 150ms ease, color 150ms ease;
+  transition: opacity var(--duration-base) var(--ease-standard), background var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
 
   &:hover {
     color: hsl(var(--muted-foreground));
@@ -810,7 +808,6 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
     overflow-wrap: anywhere;
   }
 }
-
 
 .processing-error {
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
@@ -942,7 +939,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   padding: 0 !important;
   min-width: 24px !important;
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity var(--duration-overlay) var(--ease-standard);
 }
 
 .delete-btn:hover {
@@ -985,16 +982,6 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
     height: var(--touch-target) !important;
     min-width: var(--touch-target) !important;
     min-height: var(--touch-target) !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .follow-up-item,
-  .content-expand-btn,
-  .delete-btn,
-  .effectiveness-icon-loading {
-    transition-duration: 0.01ms;
-    animation-duration: 0.01ms;
   }
 }
 

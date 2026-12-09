@@ -30,10 +30,7 @@ export function getPersonAvatarMonogram(name?: string | null): string {
 
   const cjkChars = normalized.match(CJK_CHAR_RE)
   if (cjkChars !== null && cjkChars.length > 0) {
-    if (cjkChars.length >= 3) {
-      return cjkChars.slice(-2).join('')
-    }
-    return cjkChars.join('')
+    return cjkChars[0] ?? ''
   }
 
   const parts = normalized.split(/[\s\-_.]+/).filter((part) => part.length > 0)

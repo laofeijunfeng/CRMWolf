@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import MobileMonogram from './MobileMonogram.vue'
+import RefreshProgressBar from './RefreshProgressBar.vue'
 import type { ActionConfig } from './tableRowActionTypes'
 import { getTableRowActionKey, getTableRowActionLabel, isDestructiveTableRowAction } from './tableRowActionGroups'
 
@@ -82,6 +83,8 @@ const cardClass = computed<string>(() => {
   if (props.rowActions !== undefined) classes.push('list-card--row-menu')
   return classes.join(' ')
 })
+const isInitialLoading = computed<boolean>(() => props.loading && props.items.length === 0)
+const isRefreshing = computed<boolean>(() => props.loading && props.items.length > 0)
 
 const hasDisabledReason = (action: ActionConfig): boolean =>
   action.disabled === true && Boolean(action.disabledReason?.trim())
@@ -124,7 +127,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
     <div v-if="density !== 'compact'" class="list-card-header">
       <div class="list-card-title-group">
         <h3 class="list-card-title">{{ title }}</h3>
-        <span v-if="!loading && items.length > 0" class="list-card-count" aria-hidden="true">{{ items.length }}</span>
+        <span v-if="!isInitialLoading && items.length > 0" class="list-card-count" aria-hidden="true">{{ items.length }}</span>
       </div>
       <div v-if="$slots['headerActions']" class="list-card-actions">
         <slot name="headerActions" />
@@ -133,8 +136,9 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 
     <!-- Content -->
     <div class="list-card-content">
+      <RefreshProgressBar :active="isRefreshing" label="正在刷新…" />
       <!-- Loading State (Skeleton) -->
-      <div v-if="loading" class="list-card-loading" aria-label="加载中">
+      <div v-if="isInitialLoading" class="list-card-loading" aria-label="加载中">
         <div class="skeleton-header" />
         <div v-for="i in 3" :key="i" class="skeleton-item" />
       </div>
@@ -275,6 +279,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 
 // ==================== Content ====================
 .list-card-content {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -326,15 +331,6 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   }
 }
 
-// Reduced motion: disable skeleton animation
-@media (prefers-reduced-motion: reduce) {
-  .skeleton-header,
-  .skeleton-item {
-    animation: none;
-    background: hsl(var(--muted));
-  }
-}
-
 // ==================== Empty State ====================
 .list-card-empty {
   display: flex;
@@ -356,7 +352,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   min-height: 68px;
   padding: $space-3 $space-4;
   border-bottom: 1px solid hsl(var(--border));
-  transition: background 150ms ease;
+  transition: background var(--duration-base) var(--ease-standard);
 
   &:last-child {
     border-bottom: none;
@@ -379,12 +375,6 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 
   &.is-highlighted {
     background: var(--wash-hover);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .list-card-item {
-    transition-duration: 0.01ms;
   }
 }
 

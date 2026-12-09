@@ -29,7 +29,7 @@ import {
   EmptyTitle
 } from '@/components/ui/empty'
 import LoadingSkeleton from './LoadingSkeleton.vue'
-import LiveRegion from './LiveRegion.vue'
+import RefreshProgressBar from './RefreshProgressBar.vue'
 import MobileInfiniteSentinel from './MobileInfiniteSentinel.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
@@ -379,6 +379,7 @@ const tableCardClass = computed(() => ({
 const resolvedMobileMode = computed<'card' | 'table'>(() => (props.embedded ? 'table' : props.mobileMode))
 const isInitialLoading = computed(() => !listBodyHidden.value && effectiveViewState.value === 'loading')
 const isRefreshing = computed(() => effectiveViewState.value === 'refreshing')
+const skeletonColumnCount = computed(() => Math.min(Math.max(tableColumns.value.length || 5, 3), 6))
 const hasBlockingError = computed(() =>
   effectiveViewState.value === 'error' && props.data.length === 0
 )
@@ -1264,9 +1265,9 @@ onBeforeUnmount(() => {
         class="data-table-loading"
       >
         <LoadingSkeleton
-          type="list"
+          type="table"
           :rows="10"
-          show-avatar
+          :columns="skeletonColumnCount"
         />
       </div>
       <div
@@ -1302,13 +1303,10 @@ onBeforeUnmount(() => {
         ]"
         @scroll="handleScroll"
       >
-        <LiveRegion
-          v-if="isRefreshing"
-          class="data-table-refreshing"
-        >
-          <span class="data-table-refreshing-indicator" aria-hidden="true" />
-          <span>正在刷新列表…</span>
-        </LiveRegion>
+        <RefreshProgressBar
+          :active="isRefreshing"
+          label="正在刷新列表…"
+        />
         <div
           v-if="hasRefreshError"
           class="data-table-inline-error"
@@ -1621,33 +1619,6 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   overflow: hidden;
 }
 
-.data-table-refreshing {
-  display: flex;
-  align-items: center;
-  gap: $space-1;
-  min-height: 32px;
-  padding: 0 $space-3;
-  border-bottom: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-}
-
-.data-table-refreshing-indicator {
-  width: 12px;
-  height: 12px;
-  border: 2px solid hsl(var(--border));
-  border-top-color: hsl(var(--muted-foreground));
-  border-radius: 50%;
-  animation: data-table-refresh-spin 300ms linear infinite;
-}
-
-@keyframes data-table-refresh-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .data-table-inline-error {
   display: flex;
   align-items: center;
@@ -1740,6 +1711,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
 // ==================== 表格内容区（可滚动）====================
 .data-table-content {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   overflow-x: auto;  // 支持横向滚动（固定列模式）
@@ -1876,7 +1848,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-lg);
   padding: $space-3;
-  transition: background 150ms ease, border-color 150ms ease;
+  transition: background var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
 
   &.is-interactive {
     cursor: pointer;
@@ -2040,7 +2012,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 // 表格行
 .data-table-row {
   height: 44px;  // 行高（list-page.md 3.2）
-  transition: background 150ms ease;
+  transition: background var(--duration-base) var(--ease-standard);
   border-bottom: 1px solid hsl(var(--border));  // 行分割线（list-page.md 3.2）
 
   // 右键菜单打开期间保留 hover 态，标明菜单作用的行
@@ -2299,11 +2271,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     border-radius: var(--mobile-card-radius, var(--radius-lg));
     padding: var(--mobile-card-pad, $space-4);
     box-shadow: var(--mobile-card-shadow, var(--shadow-1));
-    transition: transform var(--duration-fast) var(--ease-standard),
+    transition: transform var(--duration-base) var(--ease-standard),
       box-shadow var(--duration-base) var(--ease-standard);
 
     &.is-interactive:active {
-      transform: scale(0.99);
+      transform: scale(var(--press-scale));
     }
   }
 
@@ -2362,12 +2334,12 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   }
 
   .data-table-card:not(.data-table-card--embedded) {
+    position: relative;
     background: transparent;
     border: 0;
     border-radius: 0;
     box-shadow: none;
     overflow: visible;
-
     .data-table-tools {
       min-height: 32px;
       gap: 16px;
@@ -2386,15 +2358,64 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       padding: 0 4px 16px;
       margin: 0 -4px;
 
-      &:not(.data-table-content--page):not(.data-table-content--replacement) {
+      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
         scrollbar-gutter: stable;
         margin-right: -12px;
-        mask-image: linear-gradient(to bottom, hsl(var(--foreground)) 0%, hsl(var(--foreground)) calc(100% - 20px), transparent 100%);
-        -webkit-mask-image: linear-gradient(to bottom, hsl(var(--foreground)) 0%, hsl(var(--foreground)) calc(100% - 20px), transparent 100%);
+        padding-bottom: 76px;
       }
 
-      &.is-scrolled-y .data-table-header-cell {
-        box-shadow: 0 6px 16px -8px hsl(var(--foreground) / 0.1), inset 0 1px 0 var(--surface-glass-border);
+      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
+        content: '';
+        display: block;
+        position: sticky;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: var(--radius-lg);
+        margin-top: calc(var(--radius-lg) * -1);
+        pointer-events: none;
+        z-index: 55;
+        opacity: 0;
+        background: var(--canvas-ambient);
+        background-attachment: fixed;
+        mask-image:
+          radial-gradient(
+            circle at 100% 100%,
+            transparent var(--radius-lg),
+            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
+          ),
+          radial-gradient(
+            circle at 0 100%,
+            transparent var(--radius-lg),
+            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
+          );
+        mask-size: var(--radius-lg) var(--radius-lg);
+        mask-position: left top, right top;
+        mask-repeat: no-repeat;
+        -webkit-mask-image:
+          radial-gradient(
+            circle at 100% 100%,
+            transparent var(--radius-lg),
+            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
+          ),
+          radial-gradient(
+            circle at 0 100%,
+            transparent var(--radius-lg),
+            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
+          );
+        -webkit-mask-size: var(--radius-lg) var(--radius-lg);
+        -webkit-mask-position: left top, right top;
+        -webkit-mask-repeat: no-repeat;
+      }
+
+      &.is-scrolled-y {
+        &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
+          opacity: 1;
+        }
+
+        .data-table-header-cell {
+          box-shadow: 0 6px 16px -8px hsl(var(--foreground) / 0.1), inset 0 1px 0 var(--surface-glass-border);
+        }
       }
     }
 
@@ -2464,9 +2485,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       border-top: 1px solid var(--hairline);
       border-bottom: 1px solid var(--hairline);
       box-shadow: 0 2px 8px -4px hsl(var(--foreground) / 0.06), inset 0 1px 0 hsl(var(--card));
-      transition: background-color var(--duration-fast) var(--ease-standard),
-        border-color var(--duration-fast) var(--ease-standard),
-        box-shadow var(--duration-fast) var(--ease-standard);
+      transition: background-color var(--duration-base) var(--ease-standard),
+        border-color var(--duration-base) var(--ease-standard),
+        box-shadow var(--duration-base) var(--ease-standard);
       &:first-child {
         border-left: 1px solid var(--hairline);
         border-top-left-radius: var(--radius-lg);
@@ -2549,18 +2570,17 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
     .data-table-footer {
       position: relative;
-      z-index: 20;
+      z-index: 60;
       height: 40px;
       min-height: 40px;
       padding: 0 8px 0 16px;
-      margin-top: $space-1;
+      margin-top: $space-2;
       border: 1px solid var(--hairline);
       border-radius: var(--radius-pill);
       background: var(--surface-glass);
-      backdrop-filter: blur(var(--surface-glass-blur));
-      -webkit-backdrop-filter: blur(var(--surface-glass-blur));
+      backdrop-filter: blur(var(--surface-glass-blur)) saturate(180%);
+      -webkit-backdrop-filter: blur(var(--surface-glass-blur)) saturate(180%);
       box-shadow: var(--shadow-1);
-
       .total-text {
         font-size: var(--font-size-caption);
         font-variant-numeric: tabular-nums;
@@ -2576,9 +2596,36 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         padding-inline: 10px;
         border-radius: var(--radius-pill);
         border-color: var(--hairline);
-        background: hsl(var(--card));
+        background: color-mix(in srgb, hsl(var(--card)) 62%, transparent);
         font-size: var(--font-size-caption);
       }
+    }
+
+    &:not(.data-table-card--page):not(.data-table-card--no-scroll) > .data-table-footer {
+      position: absolute;
+      left: 50%;
+      right: auto;
+      bottom: 16px;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100% - 24px);
+      gap: 16px;
+      padding: 0 8px 0 18px;
+      margin-top: 0;
+      background: linear-gradient(
+        180deg,
+        color-mix(in srgb, hsl(var(--card)) 68%, transparent) 0%,
+        color-mix(in srgb, hsl(var(--card)) 48%, transparent) 100%
+      );
+      border: 1px solid color-mix(in srgb, hsl(var(--card)) 88%, hsl(var(--foreground)) 12%);
+      backdrop-filter: blur(14px) saturate(200%) brightness(1.02);
+      -webkit-backdrop-filter: blur(14px) saturate(200%) brightness(1.02);
+      box-shadow:
+        0 14px 34px -6px hsl(var(--foreground) / 0.22),
+        0 4px 12px -2px hsl(var(--foreground) / 0.12),
+        0 0 0 1px hsl(var(--foreground) / 0.06),
+        inset 0 1.5px 0 hsl(var(--card) / 0.95),
+        inset 0 -1px 0 hsl(var(--foreground) / 0.05);
     }
     &.data-table-card--compact {
       .data-table {
@@ -2598,17 +2645,4 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   }
 }
 
-// ==================== Reduced Motion（MASTER.md §8.3）====================
-@media (prefers-reduced-motion: reduce) {
-  .data-table-row,
-  .data-table-row > .data-table-cell {
-    transition-duration: 0.01ms;
-    transform: none;
-  }
-
-  .data-table-refreshing-indicator {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
-  }
-}
 </style>

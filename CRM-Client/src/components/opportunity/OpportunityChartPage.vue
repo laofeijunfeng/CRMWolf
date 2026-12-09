@@ -208,10 +208,13 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 </script>
 
 <template>
-  <ChartPageShell :state="pageState" aria-label="商机分析" class="opportunity-chart-page">
-    <template #loading>
-      <div class="opportunity-chart-state" role="status">正在整理商机分析…</div>
-    </template>
+  <ChartPageShell
+    :state="pageState"
+    :refreshing="Boolean(loading && chart)"
+    loading-label="正在加载商机分析…"
+    aria-label="商机分析"
+    class="opportunity-chart-page"
+  >
     <template #error>
       <div class="opportunity-chart-state" role="alert">
         <strong>{{ error }}</strong>
@@ -226,9 +229,6 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
         <h2>{{ chart?.population.toLocaleString('zh-CN') }} 条 · {{ formatSummaryAmount(chart?.total_amount ?? 0) }}</h2>
         <FieldHelpTip label="商机统计口径">金额按预计金额汇总</FieldHelpTip>
       </header>
-    </template>
-    <template #refreshing>
-      <div v-if="loading" class="opportunity-chart-refreshing" role="status">正在更新图表…</div>
     </template>
     <template #inline-error>
       <p v-if="error" class="opportunity-chart-inline-error" role="alert">
@@ -360,7 +360,6 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
         @retry="retryBucket"
         @load-more="emit('load-more')"
       >
-        <template #loading><div class="opportunity-chart-dialog-state" role="status">正在加载商机明细…</div></template>
         <template #error><div class="opportunity-chart-dialog-state" role="alert"><span>{{ bucketError }}</span></div></template>
         <template #empty><div class="opportunity-chart-dialog-state">这一段没有商机。</div></template>
         <template #items>
@@ -382,9 +381,8 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 
 .opportunity-chart-summary { display: flex; align-items: center; gap: $space-1; }
 .opportunity-chart-summary h2 { margin: 0; color: hsl(var(--foreground)); font-size: var(--font-size-body-strong); line-height: 1.25; }
-.opportunity-chart-state, .opportunity-chart-refreshing, .opportunity-chart-dialog-state { display: flex; align-items: center; justify-content: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
+.opportunity-chart-state, .opportunity-chart-dialog-state { display: flex; align-items: center; justify-content: center; gap: $space-2; color: hsl(var(--muted-foreground)); }
 .opportunity-chart-state { min-height: 320px; flex-direction: column; text-align: center; }
-.opportunity-chart-refreshing { justify-content: flex-start; min-height: var(--control-h-sm); font-size: var(--font-size-control-sm); }
 .opportunity-chart-inline-error { display: flex; align-items: center; gap: $space-2; margin: 0; color: hsl(var(--status-danger)); font-size: var(--font-size-control-sm); }
 .opportunity-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: $space-3; }
 .opportunity-chart-card { min-width: 0; }
@@ -421,7 +419,7 @@ function openBucket(card: OpportunityChartCard, bucket: OpportunityChartBucket):
 .opportunity-chart-forecast-columns :deep(.opportunity-chart-forecast-column) { display: grid; height: 100%; min-width: 0; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; align-items: stretch; gap: 2px; padding: 0 4px; text-align: center; }
 .opportunity-chart-forecast-columns :deep(.opportunity-chart-forecast-column--unscheduled) { margin-left: $space-2; border-left: 1px dashed hsl(var(--border)); border-radius: 0; padding-left: $space-3; }
 .opportunity-chart-forecast-track { display: flex; width: 100%; min-height: 0; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; }
-.opportunity-chart-forecast-fill { display: block; width: min(42px, 72%); min-width: 0; min-height: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; transition: height .2s ease; }
+.opportunity-chart-forecast-fill { display: block; width: min(42px, 72%); min-width: 0; min-height: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
 .opportunity-chart-forecast-columns :deep(.opportunity-chart-forecast-column:disabled .opportunity-chart-forecast-fill) { background: hsl(var(--muted)) !important; }
 .opportunity-chart-forecast-label { min-height: 16px; overflow-wrap: anywhere; color: hsl(var(--foreground)); font-size: var(--font-size-caption); font-weight: 500; line-height: 1.2; text-align: center; }
 .opportunity-chart-forecast-baseline { position: absolute; right: 0; bottom: 18px; left: 0; z-index: 2; border-top: 1px solid hsl(var(--border)); pointer-events: none; }

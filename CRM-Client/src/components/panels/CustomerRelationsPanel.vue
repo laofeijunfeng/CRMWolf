@@ -292,7 +292,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   gap: 12px;
   padding: 14px $space-4;
   border-bottom: 1px solid hsl(var(--border));
-  transition: background-color 0.15s ease;
+  transition: background-color var(--duration-base) var(--ease-standard);
 
   &:last-child {
     border-bottom: 0;

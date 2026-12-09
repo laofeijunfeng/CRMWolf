@@ -116,7 +116,12 @@ vi.mock('@/components/crmwolf', () => ({
   DataViewStatePanel: defineComponent({
     name: 'DataViewStatePanel',
     props: { state: String, emptyTitle: String },
-    setup: (props, { slots }) => () => h('div', props.state === 'ready' ? slots.default?.() : [props.emptyTitle, slots['empty-action']?.()]),
+    setup: (props, { slots }) => () => h('div', props.state === 'ready' || props.state === 'refreshing' ? slots.default?.() : [props.emptyTitle, slots['empty-action']?.()]),
+  }),
+  RefreshProgressBar: defineComponent({
+    name: 'RefreshProgressBar',
+    props: { active: Boolean, label: String },
+    setup: () => () => null,
   }),
   PersonAvatar: defineComponent({
     name: 'PersonAvatar',

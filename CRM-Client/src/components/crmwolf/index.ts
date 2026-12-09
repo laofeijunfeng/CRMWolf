@@ -84,6 +84,7 @@ export type { ListSortCondition, ListSortField } from './listSortTypes'
 
 // Feedback components (§8 MEDIUM Priority)
 export { default as LoadingSkeleton } from './LoadingSkeleton.vue'
+export { default as RefreshProgressBar } from './RefreshProgressBar.vue'
 export { default as DataViewStatePanel } from './DataViewStatePanel.vue'
 export { default as ErrorState } from './ErrorState.vue'
 export type { DataViewState } from './DataViewStatePanel.vue'

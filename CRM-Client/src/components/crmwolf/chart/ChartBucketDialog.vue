@@ -2,6 +2,7 @@
 import type { VNode } from 'vue'
 import { computed } from 'vue'
 import { Button } from '@/components/ui/button'
+import LoadingSkeleton from '../LoadingSkeleton.vue'
 import {
   Dialog,
   DialogContent,
@@ -67,8 +68,10 @@ function close(open: boolean): void {
       <div :key="bodyKey" class="chart-bucket-dialog__body">
         <slot v-if="$slots['default']" />
         <template v-else>
-          <div v-if="loading && !hasItems" class="chart-bucket-dialog__state" role="status">
-            <slot name="loading">正在加载明细…</slot>
+          <div v-if="loading && !hasItems" class="chart-bucket-dialog__state" role="status" aria-label="正在加载明细…">
+            <slot name="loading">
+              <LoadingSkeleton type="list" :rows="5" :announce="false" class="w-full" />
+            </slot>
           </div>
           <div v-else-if="error && !hasItems" class="chart-bucket-dialog__state" role="alert">
             <slot name="error"><span>{{ error }}</span></slot>

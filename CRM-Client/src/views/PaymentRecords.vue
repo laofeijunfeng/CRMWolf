@@ -19,7 +19,8 @@ import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TableToolbarButton, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -228,7 +229,7 @@ const fields: ListFieldDefinition[] = [
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
-  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '76px' }, filter: true, sort: true },
+  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '136px' }, filter: true, sort: true },
   { key: 'commission_member_name', label: '团队成员', type: 'text', column: false, filter: true, sort: true, export: true },
   { key: 'payment_date', label: '回款日期', type: 'date', column: { width: '112px' }, filter: true, sort: true },
   {
@@ -973,15 +974,16 @@ defineExpose({
         />
       </template>
       <template #tableTools>
-        <TableToolbarButton
+        <Button
           v-if="canCreateRecord && !isMobile"
-          icon-only
-          tooltip="登记回款"
-          aria-label="登记回款"
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="handleCreateRecord"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          登记回款
+        </Button>
         <span
           v-if="canCreateRecord && !isMobile"
           class="h-4 w-px mx-1 bg-border shrink-0"
@@ -1151,18 +1153,11 @@ defineExpose({
 
       <!-- 负责人（含团队成员） -->
       <template #cell-owner_name="{ row }">
-        <div class="data-table-stacked-cell">
-          <PersonAvatar
-            :name="row.owner_name"
-            :seed="row.owner_id ?? row.owner_name"
-          />
-          <span
-            v-if="row.commission_member_name"
-            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
-          >
-            {{ row.commission_member_name }}
-          </span>
-        </div>
+        <PersonAvatar
+          :name="row.owner_name"
+          :seed="row.owner_id ?? row.owner_name"
+          :companions="row.commission_member_name ? row.commission_member_name.split(/[,，、]+/) : undefined"
+        />
       </template>
 
       <!-- 回款金额 -->

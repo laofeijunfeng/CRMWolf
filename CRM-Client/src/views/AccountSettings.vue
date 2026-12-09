@@ -34,7 +34,7 @@ const isMobile = useMobileViewport()
 const headerStore = useHeaderStore()
 const { userInfo } = storeToRefs(userStore)
 
-const isInitialLoad = ref<boolean>(userInfo.value === null)
+const loading = ref<boolean>(userInfo.value === null)
 const loadError = ref<boolean>(false)
 const avatarFailed = ref<boolean>(false)
 const passwordDialogOpen = ref<boolean>(false)
@@ -72,7 +72,7 @@ const formatDateTime = (value?: string | null): string => {
 }
 
 const loadUser = async (): Promise<void> => {
-  isInitialLoad.value = true
+  loading.value = true
   loadError.value = false
   try {
     await userStore.fetchUserInfo()
@@ -80,7 +80,7 @@ const loadUser = async (): Promise<void> => {
     loadError.value = true
     handleApiError(error, '获取账户信息')
   } finally {
-    isInitialLoad.value = false
+    loading.value = false
   }
 }
 
@@ -188,7 +188,7 @@ onMounted(() => {
 <template>
   <SettingsContent ariaLabel="账户设置" class="account-settings">
     <DataViewStatePanel
-      :state="isInitialLoad ? 'loading' : loadError ? 'error' : userInfo === null ? 'empty' : 'ready'"
+      :state="loading && userInfo === null ? 'loading' : loading && userInfo !== null ? 'refreshing' : loadError && userInfo === null ? 'error' : userInfo === null ? 'empty' : 'ready'"
       error-title="账户信息加载失败"
       error-description="请检查网络后重试。"
       empty-title="暂无账户信息"
@@ -264,7 +264,7 @@ onMounted(() => {
             <div>
               <div class="font-medium">飞书账号</div>
               <p class="text-sm text-muted-foreground">
-                <span v-if="oauthLoading">正在加载授权状态</span>
+                <Skeleton v-if="oauthLoading" class="inline-block h-4 w-32 align-middle" aria-label="正在加载授权状态" />
                 <span v-else-if="feishuBinding?.bound === true">已绑定 {{ displayValue(feishuBinding.name ?? feishuBinding.email) }}</span>
                 <span v-else>当前未绑定飞书账号</span>
                 。这是个人绑定，不是团队应用配置

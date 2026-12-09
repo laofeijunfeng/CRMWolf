@@ -67,6 +67,7 @@ import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import {
   DateField,
   PersonAvatar,
+  RefreshProgressBar,
   SegmentedChoiceControl,
   TextareaField,
 } from '@/components/crmwolf'
@@ -362,9 +363,10 @@ watch(
 
       <!-- Content -->
       <ScrollArea class="flex-1 bg-background">
-        <div class="lead-detail-sheet__body p-space-6 flex flex-col gap-space-6 min-h-[600px] transition-opacity duration-200">
+        <div class="lead-detail-sheet__body relative p-space-6 flex flex-col gap-space-6 min-h-[600px] transition-opacity duration-200">
+          <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
           <!-- 加载骨架屏 -->
-          <template v-if="loading">
+          <template v-if="loading && !leadData">
             <DetailSheetSkeleton :cards="2" />
           </template>
           <template v-else-if="leadData">
@@ -657,10 +659,4 @@ watch(
   }
 }
 
-// Reduced Motion 支持
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

@@ -7,7 +7,7 @@ defineProps<Props>()
 </script>
 
 <template>
-  <section class="settings-content" :aria-label="ariaLabel">
+  <section class="settings-content relative" :aria-label="ariaLabel">
     <slot />
   </section>
 </template>

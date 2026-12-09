@@ -68,27 +68,12 @@ const forcedHiddenAttrs = computed(() => {
 
 /* Active tab: fade in */
 [data-state='active'] {
-  animation: fadeIn 150ms ease-out forwards;
+  animation: fadeIn var(--duration-base) var(--ease-standard) forwards;
 }
 
 /* Inactive tab: fade out */
 [data-state='inactive'] {
-  animation: fadeOut 150ms ease-out forwards;
+  animation: fadeOut var(--duration-base) var(--ease-standard) forwards;
 }
 
-/* Reduced motion support (UI/UX Pro Max §7) */
-@media (prefers-reduced-motion: reduce) {
-  [data-state='active'],
-  [data-state='inactive'] {
-    animation: none;
-  }
-
-  [data-state='active'] {
-    opacity: 1;
-  }
-
-  [data-state='inactive'] {
-    opacity: 0;
-  }
-}
 </style>

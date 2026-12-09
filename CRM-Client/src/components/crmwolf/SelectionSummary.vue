@@ -236,7 +236,7 @@ const skeletonCount = computed(() => Math.max(
 .selection-summary__details-icon {
   width: 14px;
   height: 14px;
-  transition: transform 150ms ease;
+  transition: transform var(--duration-base) var(--ease-standard);
 }
 
 .selection-summary__details-trigger[aria-expanded='true'] .selection-summary__details-icon {

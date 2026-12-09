@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { AlertTriangle, Check } from 'lucide-vue-next'
-import { InputField } from '@/components/crmwolf'
+import { InputField, RefreshProgressBar } from '@/components/crmwolf'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -35,13 +35,14 @@ const isMobile = useMobileViewport()
 
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess, permissionsUnavailable } = useSettingsAccess()
+const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
 const notificationSettings = getSettingsNavigationItem('notifications')
 
 const loading = ref(true)
 const saving = ref(false)
 const testing = ref(false)
 const loadError = ref(false)
+const hasLoaded = ref(false)
 const configInfo = ref<NotificationConfigResponse | null>(null)
 const testResult = ref<{ success: boolean; message: string } | null>(null)
 const savedUrl = ref('')
@@ -138,9 +139,12 @@ const fetchConfig = async (): Promise<void> => {
       })
       savedUrl.value = response.feishu_webhook_url ?? ''
     }
+    hasLoaded.value = true
   } catch (error) {
     const err = error as { response?: { status?: number } }
-    if (err.response?.status !== 404) {
+    if (err.response?.status === 404) {
+      hasLoaded.value = true
+    } else {
       loadError.value = true
       handleApiError(error, '获取通知配置')
     }
@@ -233,6 +237,12 @@ watch(hasAccess, (ok) => {
         </Button>
       </template>
     </ErrorState>
+    <div v-else-if="permissionsPending" class="flex flex-col gap-4" role="status" aria-busy="true" aria-label="正在同步权限">
+      <Card>
+        <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
+        <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
+      </Card>
+    </div>
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -240,14 +250,15 @@ watch(hasAccess, (ok) => {
       description="你没有访问通知配置的权限，请联系团队所有者或管理员。"
     />
     <template v-else>
-      <div v-if="loading" class="flex flex-col gap-4" aria-label="正在加载通知配置">
+      <RefreshProgressBar :active="loading && hasLoaded" label="正在刷新通知配置…" />
+      <div v-if="loading && !hasLoaded" class="flex flex-col gap-4" aria-label="正在加载通知配置">
         <Card>
           <CardHeader><Skeleton class="h-6 w-36" /></CardHeader>
           <CardContent class="space-y-3"><Skeleton class="h-10 w-full" /></CardContent>
         </Card>
       </div>
       <ErrorState
-        v-else-if="loadError"
+        v-else-if="loadError && !hasLoaded"
         variant="error"
         title="通知配置加载失败"
         description="请检查网络后重试。"

@@ -54,7 +54,7 @@ import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
-import { AmountText, DataViewStatePanel, FilePreviewDialog, PersonAvatar } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FilePreviewDialog, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -540,8 +540,9 @@ watch(
       </DetailSheetHeader>
 
       <ScrollArea class="record-sheet-scroll">
-        <div class="sheet-body">
-          <template v-if="loading">
+        <div class="sheet-body relative">
+          <RefreshProgressBar :active="loading && hasRecord" label="正在刷新回款详情…" />
+          <template v-if="loading && !hasRecord">
             <DetailSheetSkeleton :cards="2" aria-live="polite" aria-busy="true" />
           </template>
 
@@ -1015,7 +1016,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-
 .sheet-body {
   padding: $space-6;
   display: flex;
@@ -1023,7 +1023,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   gap: $space-6;
   min-height: $record-sheet-min-height;
 }
-
 
 .info-card,
 .notes-card,
@@ -1055,7 +1054,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   padding: $space-4;
 }
 
-
 .attribute-label {
   display: flex;
   align-items: center;
@@ -1070,7 +1068,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   height: 14px;
   flex-shrink: 0;
 }
-
 
 .voucher-section {
   margin-top: $space-4;
@@ -1108,7 +1105,7 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   max-height: 240px;
   border-radius: var(--radius-md);
   border: $record-border-width solid var(--hairline);
-  transition: transform 0.15s ease;
+  transition: transform var(--duration-base) var(--ease-standard);
 
   .voucher-thumb:hover & {
     transform: scale(1.02);
@@ -1280,9 +1277,4 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .record-header-summary {
-    transition-duration: 0.01ms;
-  }
-}
 </style>

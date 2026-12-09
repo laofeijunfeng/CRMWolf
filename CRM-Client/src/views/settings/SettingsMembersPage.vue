@@ -38,7 +38,7 @@ import { getSettingsNavigationItem } from '@/settingsNavigation'
 
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, DataViewStatePanel, TableToolbarButton } from '@/components/crmwolf'
+import { DataTable, DataViewStatePanel, LoadingSkeleton } from '@/components/crmwolf'
 import type { ActionConfig, DataViewState, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -446,12 +446,7 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
     </ErrorState>
-    <ErrorState
-      v-else-if="permissionsPending"
-      variant="error"
-      title="正在同步权限"
-      description="正在确认你的访问权限，请稍候。"
-    />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -487,14 +482,15 @@ watch([hasAccess, teamId], (): void => {
       @retry="loadMembers"
     >
       <template v-if="canInviteMembers" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="邀请成员"
-          aria-label="邀请成员"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="showInviteDialog"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          邀请成员
+        </Button>
       </template>
       <template #cell-member="{ row }">
         <div class="flex items-center gap-3">

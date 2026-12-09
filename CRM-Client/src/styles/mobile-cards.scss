@@ -155,7 +155,7 @@
       transform var(--duration-base) var(--ease-standard);
 
     &:active {
-      transform: scale(0.94);
+      transform: scale(var(--press-scale));
       background: color-mix(in srgb, hsl(var(--brand)) 18%, hsl(var(--card)));
     }
   }

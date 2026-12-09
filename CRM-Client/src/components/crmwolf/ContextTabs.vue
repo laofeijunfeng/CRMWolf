@@ -159,10 +159,4 @@ function handleTabChange(value: string): void {
   }
 }
 
-// ==================== Reduced Motion（MASTER.md §8.3）====================
-@media (prefers-reduced-motion: reduce) {
-  .context-tab-item {
-    transition-duration: 0.01ms;  // 0.01ms
-  }
-}
 </style>

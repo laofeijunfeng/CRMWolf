@@ -37,7 +37,7 @@ import { handleApiError } from '@/utils/errorHandler'
 import { confirmDialog, confirmDelete } from '@/utils/confirmDialog'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
-import { DataTable, TableToolbarButton } from '@/components/crmwolf'
+import { DataTable, LoadingSkeleton } from '@/components/crmwolf'
 import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -393,12 +393,7 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
     </ErrorState>
-    <ErrorState
-      v-else-if="permissionsPending"
-      variant="error"
-      title="正在同步权限"
-      description="正在确认你的访问权限，请稍候。"
-    />
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState
       v-else-if="!hasAccess"
       variant="forbidden"
@@ -435,14 +430,15 @@ watch([hasAccess, teamId], (): void => {
       @retry="loadProducts"
     >
       <template v-if="canCreate" #tableTools>
-        <TableToolbarButton
-          icon-only
-          tooltip="新建产品"
-          aria-label="新建产品"
+        <Button
+          type="button"
+          size="sm"
+          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
           @click="showCreateDialog"
         >
-          <Plus class="size-4" aria-hidden="true" />
-        </TableToolbarButton>
+          <Plus class="size-3.5" aria-hidden="true" />
+          新建产品
+        </Button>
       </template>
       <template #cell-name="{ row }">
         <div class="font-medium text-foreground">{{ row.name }}</div>

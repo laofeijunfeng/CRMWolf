@@ -121,7 +121,7 @@ describe('BusinessJourneyBoardView', () => {
     })
 
     expect(wrapper.text()).toContain('旅程看板刷新失败，当前显示上次成功加载的数据')
-    expect(wrapper.text()).toContain('正在刷新，当前显示上次成功加载的数据')
+    expect(wrapper.get('[role="status"]').text()).toBe('正在刷新…')
     expect(wrapper.find('.journey-card').exists()).toBe(true)
   })
 

@@ -281,8 +281,6 @@ const conversationLoadErrorMessage = (error: unknown): string => {
 const waiting = computed<TaskWaiting | null>(() => task.value?.waiting ?? null)
 const isTerminal = computed(() => task.value != null && task.value.status !== 'ACTIVE')
 
-
-
 const inputPlaceholder = computed(() => {
   if (waiting.value?.type === 'FIELD' && waiting.value.field === 'temporal_choice') {
     const active = entries.value.flatMap((entry) => entry.ui?.blocks ?? []).find((block) =>
@@ -812,7 +810,6 @@ const recoverProcessingTurn = async (): Promise<void> => {
   if (pending === null) return
   await startAutoRecovery(pending, '已受理，正在确认处理结果')
 }
-
 
 const publishTask = (updated: AssistantTaskView, message?: string, allowCompletion = true): void => {
   if (disposed || updated === undefined || (task.value !== null && task.value.public_id !== updated.public_id)) return
@@ -3879,7 +3876,6 @@ void loadConversation()
     box-shadow: var(--mobile-card-shadow);
   }
 
-
   .assistant-message-list {
     padding-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-4);
   }
@@ -3895,7 +3891,9 @@ void loadConversation()
     position: fixed;
     inset: 0;
     z-index: 96;
-    background: hsl(var(--foreground) / 0.24);
+    background: var(--scrim-sheet);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
   }
 
   .assistant-mobile-pill {
@@ -4071,7 +4069,8 @@ void loadConversation()
     position: fixed;
     left: 0;
     right: 0;
-    bottom: var(--mobile-keyboard-inset, 0px);
+    bottom: 0;
+    transform: translateY(calc(-1 * var(--mobile-keyboard-inset, 0px)));
     z-index: 98;
     margin-top: 0;
     padding: $space-2 $space-3 calc($space-3 + var(--safe-bottom));
@@ -4080,17 +4079,11 @@ void loadConversation()
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     background: hsl(var(--card));
     box-shadow: var(--shadow-2);
-    transition: bottom var(--duration-base) var(--ease-standard);
+    transition: transform var(--duration-base) var(--ease-standard);
   }
 
   .assistant-composer--mobile-sheet.assistant-composer--keyboard-open {
     padding-bottom: $space-3;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .assistant-composer--mobile-sheet {
-      transition: none;
-    }
   }
 
   .assistant-composer__actions {
