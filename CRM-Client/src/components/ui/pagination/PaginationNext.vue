@@ -51,7 +51,7 @@ const handleClick = (event: MouseEvent): void => {
     :rel="element === 'a' ? props.rel : undefined"
     aria-label="下一页"
     :class="cn(
-      'inline-flex size-9 items-center justify-center rounded-pill text-sm font-medium transition-colors cursor-pointer',
+      'inline-flex size-7 max-[767px]:size-9 items-center justify-center rounded-pill text-control-sm font-medium transition-colors cursor-pointer',
       'bg-card text-muted-foreground hover:bg-wash-hover hover:text-foreground border border-hairline',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
       'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',

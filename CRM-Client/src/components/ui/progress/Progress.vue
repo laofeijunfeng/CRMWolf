@@ -8,15 +8,16 @@ import {
 } from "reka-ui"
 import { cn, omitUndefined } from "@/lib/utils"
 
-export type ProgressTone = "brand" | "info" | "success" | "warning" | "danger" | "neutral"
+import type { ProgressTone } from "./index"
+export type { ProgressTone }
 
 const TONE_INDICATOR_CLASSES: Record<ProgressTone, string> = {
   brand: "bg-gradient-to-r from-brand-indicator to-info-indicator",
-  info: "bg-info-indicator",
-  success: "bg-success-indicator",
-  warning: "bg-warning-indicator",
-  danger: "bg-danger-indicator",
-  neutral: "bg-muted-foreground",
+  info: "bg-gradient-to-r from-info-indicator to-brand-indicator",
+  success: "bg-gradient-to-r from-success to-success-indicator",
+  warning: "bg-gradient-to-r from-warning to-warning-indicator",
+  danger: "bg-gradient-to-r from-danger to-danger-indicator",
+  neutral: "bg-muted-foreground/70",
 }
 
 const props = withDefaults(
@@ -41,7 +42,7 @@ const toneIndicatorClass = computed(() => TONE_INDICATOR_CLASSES[props.tone])
     v-bind="omitUndefined(delegatedProps)"
     :class="
       cn(
-        'relative h-2 w-full overflow-hidden rounded-full bg-secondary',
+        'relative h-2 w-full overflow-hidden rounded-full bg-[var(--surface-segmented)]',
         props.class,
       )
     "

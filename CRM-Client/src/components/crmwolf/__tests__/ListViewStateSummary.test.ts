@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import ListViewStateSummary from '../ListViewStateSummary.vue'
@@ -160,5 +161,43 @@ describe('ListViewStateSummary', () => {
     expect(pill.get('.list-view-state-summary-chip-body').text()).toContain('50% – 80%')
     await wrapper.get('.list-view-state-summary-remove').trigger('click')
     expect(wrapper.emitted('remove-filter')).toEqual([['filter:0:cumulative_progress_percent:between']])
+  })
+
+  it('collapses overflowing filter chips into a +N popover trigger when width is constrained', async () => {
+    const manyFilters = Array.from({ length: 4 }, (_, idx) => ({
+      id: `filter:field_${idx}:contains:${idx}`,
+      field: `field_${idx}`,
+      fieldLabel: `字段${idx + 1}`,
+      operator: 'contains' as const,
+      operatorLabel: '包含',
+      valueLabel: `示例筛选值${idx + 1}`,
+      removable: true,
+    }))
+
+    const wrapper = mount(ListViewStateSummary, {
+      props: {
+        filters: manyFilters,
+        sorts: [],
+        hiddenColumnCount: 0,
+      },
+    })
+
+    const container = wrapper.get('.list-view-state-summary-filters').element as HTMLElement
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: 320 })
+    const measureItems = wrapper.findAll('.list-view-state-summary-measure-item')
+    for (const item of measureItems) {
+      ;(item.element as HTMLElement).getBoundingClientRect = (): DOMRect =>
+        ({ width: 140, height: 26, top: 0, left: 0, right: 140, bottom: 26, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    }
+
+    // Trigger recalculation by updating filters prop
+    await wrapper.setProps({ filters: [...manyFilters] })
+    await nextTick()
+    await nextTick()
+
+    const visibleChips = wrapper.findAll('.list-view-state-summary-filter')
+    expect(visibleChips).toHaveLength(1)
+    const overflowTrigger = wrapper.get('[data-testid="list-view-state-summary-overflow-trigger"]')
+    expect(overflowTrigger.text()).toContain('+3')
   })
 })

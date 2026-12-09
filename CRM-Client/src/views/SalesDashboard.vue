@@ -401,7 +401,7 @@ onMounted(() => {
                   <Progress
                     :model-value="clampPercent(metric.rate)"
                     :tone="getMetricProgressTone(metric)"
-                    class="min-w-0 flex-1 bg-[var(--surface-segmented)]"
+                    class="min-w-0 flex-1"
                     :aria-label="getMetricRateText(metric)"
                   />
                   <span class="shrink-0 text-caption font-semibold tabular-nums text-foreground">

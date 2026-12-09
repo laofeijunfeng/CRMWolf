@@ -87,15 +87,15 @@ const props = withDefaults(defineProps<{
 <style scoped lang="scss">
 .table-toolbar-button {
   position: relative;
-  height: 30px;
+  height: 32px;
   min-width: auto;
-  padding: 0 10px;
+  padding: 0 12px;
   gap: 5px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
   background: var(--surface-glass);
   backdrop-filter: blur(var(--surface-glass-blur));
-  color: hsl(var(--muted-foreground));
+  -webkit-backdrop-filter: blur(var(--surface-glass-blur));
   font-size: var(--font-size-body);
   box-shadow: var(--shadow-1);
   transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);

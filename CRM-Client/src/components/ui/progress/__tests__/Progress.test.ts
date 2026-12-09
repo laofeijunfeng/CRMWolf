@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import Progress from '../Progress.vue'
+import { Progress, type ProgressTone } from '../index'
 
 describe('Progress indicator classes', () => {
   it('uses an 8px track and vibrant brand-to-info gradient indicator by default', () => {
@@ -47,5 +47,23 @@ describe('Progress indicator classes', () => {
     expect(indicator.classes()).toContain('bg-gradient-to-r')
     expect(indicator.classes()).toContain('from-brand-indicator')
     expect(indicator.classes()).toContain('to-info-indicator')
+  })
+
+  it('applies distinct gradient classes for semantic tones', () => {
+    const expectations: [ProgressTone, string[]][] = [
+      ['info', ['bg-gradient-to-r', 'from-info-indicator', 'to-brand-indicator']],
+      ['success', ['bg-gradient-to-r', 'from-success', 'to-success-indicator']],
+      ['warning', ['bg-gradient-to-r', 'from-warning', 'to-warning-indicator']],
+      ['danger', ['bg-gradient-to-r', 'from-danger', 'to-danger-indicator']],
+      ['neutral', ['bg-muted-foreground/70']],
+    ]
+
+    for (const [tone, expectedClasses] of expectations) {
+      const wrapper = mount(Progress, { props: { modelValue: 60, tone } })
+      const indicator = wrapper.get('[role="progressbar"] > div')
+      for (const cls of expectedClasses) {
+        expect(indicator.classes()).toContain(cls)
+      }
+    }
   })
 })

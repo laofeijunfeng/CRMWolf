@@ -803,10 +803,10 @@ onBeforeUnmount(() => {
 .tabs-measure-item {
   display: inline-flex;
   align-items: center;
-  height: 32px;
+  height: 26px;
   padding: 0 12px;
   border: 1px solid transparent;
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-control-sm);
   font-weight: 500;
   flex-shrink: 0;
 }
@@ -836,13 +836,16 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 10px;
   flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: hsl(var(--muted) / 0.7);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
+  -webkit-backdrop-filter: blur(var(--surface-glass-blur));
   color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-control-sm);
   font-weight: 500;
   white-space: nowrap;
+  box-shadow: var(--shadow-1);
   cursor: pointer;
   transition: background-color var(--duration-base) var(--ease-standard),
     color var(--duration-base) var(--ease-standard),
@@ -850,18 +853,20 @@ onBeforeUnmount(() => {
     box-shadow var(--duration-base) var(--ease-standard);
 
   &:hover {
-    background: hsl(var(--muted));
+    background: hsl(var(--card));
     color: hsl(var(--foreground));
+    box-shadow: var(--shadow-2);
   }
 
   &--active {
     background: hsl(var(--card));
-    border-color: hsl(var(--border));
-    color: hsl(var(--foreground));
+    border-color: hsl(var(--brand) / 0.25);
+    color: hsl(var(--brand));
     box-shadow: var(--shadow-1);
 
     &:hover {
       background: hsl(var(--card));
+      box-shadow: var(--shadow-2);
     }
   }
 
@@ -989,19 +994,24 @@ onBeforeUnmount(() => {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-glass-blur));
+  -webkit-backdrop-filter: blur(var(--surface-glass-blur));
   color: hsl(var(--muted-foreground));
+  box-shadow: var(--shadow-1);
   cursor: pointer;
   transition: background-color var(--duration-base) var(--ease-standard),
-    color var(--duration-base) var(--ease-standard);
+    color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
 
   &:hover {
-    background: var(--wash-hover);
+    background: hsl(var(--card));
     color: hsl(var(--foreground));
+    box-shadow: var(--shadow-2);
   }
-
   &:focus-visible {
     outline: 2px solid hsl(var(--ring) / 0.5);
     outline-offset: 2px;
@@ -1013,7 +1023,7 @@ onBeforeUnmount(() => {
 }
 
 .top-bar-tabs {
-  height: 36px;
+  height: 32px;
   display: flex;
   align-items: center;
   min-width: max-content;
@@ -1021,14 +1031,13 @@ onBeforeUnmount(() => {
 
 .tabs-list-underline {
   background: var(--surface-segmented);
-  height: 36px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: max-content;
   border-radius: var(--radius-pill);
   padding: 3px;
-  // 移动端 Touch Target 合规
   @media (max-width: $bp-md - 1) {
     height: 44px;  // Touch Target minimum
     gap: $space-2;  // 8px（移动端稍大）
@@ -1258,8 +1267,8 @@ onBeforeUnmount(() => {
 // ==================== TabsTrigger Item 样式（Underline 模式）====================
 // 用户需求：轻量扁平样式
 .tabs-trigger-underline {
-  height: 30px;
-  min-height: 30px;
+  height: 26px;
+  min-height: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   padding: 0 12px;

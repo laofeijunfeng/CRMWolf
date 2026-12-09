@@ -10,7 +10,7 @@ import { Separator } from '@/components/ui/separator'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
-import { getStatusPresentation } from '@/utils/statusPresentation'
+import { businessJourneyProgressTone } from '@/components/business-journey/businessJourneyStagePresentation'
 
 const PREVIEW_LIMIT = 3
 const HIDDEN_JOURNEY_STATUSES = new Set(['LOST', 'ARCHIVED'])
@@ -44,10 +44,8 @@ const getJourneyProgressPercent = (journey: DealJourney): number =>
 const getJourneyProgressLabel = (journey: DealJourney): string =>
   `${journey.name} 累计进度 ${getJourneyProgressPercent(journey)}%`
 
-const getJourneyProgressTone = (journey: DealJourney): ProgressTone => {
-  const tone = getStatusPresentation('businessJourney', journey.current_board_stage).tone
-  return tone === 'neutral' ? 'brand' : tone
-}
+const getJourneyProgressTone = (journey: DealJourney): ProgressTone =>
+  businessJourneyProgressTone(journey.current_board_stage)
 
 const loadJourneys = async (): Promise<void> => {
   if (loading.value || loaded.value) return
@@ -199,7 +197,7 @@ const handleViewAll = (): void => {
                     <Progress
                       :model-value="getJourneyProgressPercent(journey)"
                       :tone="getJourneyProgressTone(journey)"
-                      class="h-1.5 min-w-0 flex-1 bg-muted"
+                      class="h-1.5 min-w-0 flex-1"
                       :aria-label="getJourneyProgressLabel(journey)"
                     />
                     <span class="shrink-0 tabular-nums text-caption text-muted-foreground">

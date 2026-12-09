@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <InputGroup
-        class="data-table-search-group h-8 bg-card border-border shadow-1"
+        class="data-table-search-group h-8 rounded-pill bg-[var(--surface-glass)] backdrop-blur-[var(--surface-glass-blur)] border-hairline shadow-1"
       >
         <InputGroupAddon align="inline-start">
           <InputGroupButton

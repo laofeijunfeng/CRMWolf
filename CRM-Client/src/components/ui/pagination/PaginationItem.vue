@@ -60,7 +60,7 @@ const handleClick = (event: MouseEvent): void => {
     :data-selected="isCurrentPage ? 'true' : undefined"
     data-type="page"
     :class="cn(
-      'inline-flex size-9 items-center justify-center rounded-pill text-sm font-medium transition-colors cursor-pointer',
+      'inline-flex size-7 max-[767px]:size-9 items-center justify-center rounded-pill text-control-sm font-medium transition-colors cursor-pointer',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
       'disabled:pointer-events-none aria-disabled:pointer-events-none',
       isCurrentPage

@@ -10,7 +10,7 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { BusinessJourneyListItem } from '@/schemas/dealJourney'
 import type { FeedbackError } from '@/types/feedback'
-import { businessJourneyStageTone } from './businessJourneyStagePresentation'
+import { businessJourneyProgressTone, businessJourneyStageTone } from './businessJourneyStagePresentation'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 
@@ -129,10 +129,8 @@ const summaryClearScope = computed(() => {
 const getJourneyProgressLabel = (row: BusinessJourneyListItem): string =>
   `${row.name} 累计进度 ${getJourneyProgressPercent(row)}%`
 
-const getJourneyProgressTone = (row: BusinessJourneyListItem): ProgressTone => {
-  const tone = businessJourneyStageTone(row.current_board_stage)
-  return tone === 'neutral' ? 'brand' : tone
-}
+const getJourneyProgressTone = (row: BusinessJourneyListItem): ProgressTone =>
+  businessJourneyProgressTone(row.current_board_stage)
 
 function setDisplayMode(value: string): void {
   if (value !== 'table' && value !== 'board' && value !== 'chart') return
@@ -260,7 +258,7 @@ function setDisplayMode(value: string): void {
             <Progress
               :model-value="getJourneyProgressPercent(row)"
               :tone="getJourneyProgressTone(row)"
-              class="h-1.5 min-w-0 flex-1 bg-secondary"
+              class="h-1.5 min-w-0 flex-1"
               :aria-label="getJourneyProgressLabel(row)"
             />
             <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
@@ -318,7 +316,7 @@ function setDisplayMode(value: string): void {
         <Progress
           :model-value="getJourneyProgressPercent(row)"
           :tone="getJourneyProgressTone(row)"
-          class="h-1.5 min-w-0 flex-1 bg-secondary"
+          class="h-1.5 min-w-0 flex-1"
           :aria-label="getJourneyProgressLabel(row)"
         />
         <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
