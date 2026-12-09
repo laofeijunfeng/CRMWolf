@@ -1,5 +1,5 @@
 import request from '@/utils/request'
-import type { CustomerActivityResponse } from '@/api/customerActivity'
+import { normalizeActivity, type CustomerActivityResponse } from '@/api/customerActivity'
 import {
   CustomerTimelineResponseSchema,
   type CustomerTimelineActivityPayload,
@@ -32,16 +32,11 @@ export interface CustomerTimelineQuery {
   limit: number
 }
 
-// Same display mapping as customerActivity.normalizeActivity, so timeline cards and
-// retry/create responses share one shape.
+// Only reshapes the nested infos; display fields come from the shared normalizeActivity.
 const toActivity = (activity: CustomerTimelineActivityPayload): CustomerTimelineActivity => {
   const { creator_info: creatorInfo, customer_info: customerInfo, ...rest } = activity
-  const summary = activity.summary ?? ''
-  return {
+  return normalizeActivity({
     ...rest,
-    content: summary.length > 0 ? summary : activity.source_content,
-    method: activity.activity_label.length > 0 ? activity.activity_label : activity.activity_kind,
-    created_time: activity.occurred_at,
     ...(creatorInfo !== null
       ? { creator_info: { id: creatorInfo.id, name: creatorInfo.name, avatar_url: creatorInfo.avatar_url ?? null } }
       : {}),
@@ -56,7 +51,7 @@ const toActivity = (activity: CustomerTimelineActivityPayload): CustomerTimeline
           }
         }
       : {})
-  }
+  })
 }
 
 const customerTimelineApi = {

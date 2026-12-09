@@ -158,10 +158,11 @@ const meta = computed(() => {
 @use '@/styles/tokens.scss' as *;
 
 /* 非 scoped：DialogContent 经 Portal 渲染，scoped data 属性不随 class 传递 */
+/* 弹性列而非固定网格行：移动端 DialogContent 会多渲染一个拖拽条子元素 */
 .timeline-reading-dialog {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  height: min(80vh, 80dvh);
+  display: flex;
+  flex-direction: column;
+  max-height: min(80vh, 80dvh);
   overflow: hidden;
 }
 
@@ -174,6 +175,7 @@ const meta = computed(() => {
 }
 
 .timeline-reading-dialog__header {
+  flex-shrink: 0;
   gap: $space-2;
   padding-right: $space-6;
 }
@@ -203,6 +205,7 @@ const meta = computed(() => {
 }
 
 .timeline-reading-dialog__body {
+  flex: 1 1 auto;
   display: grid;
   align-content: start;
   gap: $space-3;
@@ -225,6 +228,7 @@ const meta = computed(() => {
 }
 
 .timeline-reading-dialog__footer {
+  flex-shrink: 0;
   display: flex;
   flex-direction: row;
   align-items: center;

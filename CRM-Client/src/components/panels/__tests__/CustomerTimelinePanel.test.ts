@@ -133,10 +133,25 @@ describe('CustomerTimelinePanel', () => {
     const wrapper = mountPanel(timeline)
     await flushPromises()
 
-    await wrapper.find('[data-testid="timeline-filter-journey"]').trigger('mousedown', { button: 0 })
+    await wrapper.find('#timeline-filter-journey').trigger('click')
 
     expect(timeline.filter.value).toEqual({ type: 'journey', journeyId: null })
     expect(wrapper.emitted('filter-change')).toHaveLength(1)
+  })
+
+  it('shows the journey filter only when there is more than one journey to choose from', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(false)
+
+    timeline.journeyOptions.value = [
+      { ...journey, count: 1 },
+      { public_id: `djy_${'b'.repeat(32)}`, name: '新产品试点', status: 'ACTIVE', count: 2 },
+    ]
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(true)
   })
 
   it('offers a filter reset when the filtered list is empty', async () => {

@@ -7,12 +7,11 @@
 import { computed, ref, type Component } from 'vue'
 import { CircleDot, Loader2, Plus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { DataViewStatePanel } from '@/components/crmwolf'
+import { DataViewStatePanel, SegmentedChoiceControl } from '@/components/crmwolf'
 import type { CustomerTimelineActivity, CustomerTimelineActivityItem, CustomerTimelineItem } from '@/api/customerTimeline'
 import type { CustomerTimelineState } from '@/composables/useCustomerTimeline'
-import { CustomerTimelineTypeSchema } from '@/schemas/customerTimeline'
+import type { CustomerTimelineType } from '@/schemas/customerTimeline'
 import {
   getActivityMethodIcon,
   getActivityPrimaryContent,
@@ -66,8 +65,8 @@ const typeOptions = computed(() => [
   { value: 'journey', label: `业务旅程 ${counts.value.journey}` }
 ])
 
-const changeFilter = (next: { type?: string; journeyId?: string | null }): void => {
-  const type = CustomerTimelineTypeSchema.catch(filter.value.type).parse(next.type ?? filter.value.type)
+const changeFilter = (next: { type?: CustomerTimelineType; journeyId?: string | null }): void => {
+  const type = next.type ?? filter.value.type
   const journeyId = next.journeyId !== undefined ? next.journeyId : filter.value.journeyId
   if (type === filter.value.type && journeyId === filter.value.journeyId) return
   props.timeline.setFilter({ type, journeyId })
@@ -161,24 +160,16 @@ const showPrevReading = (): void => {
 <template>
   <section class="customer-timeline" data-testid="customer-timeline-panel">
     <div v-if="showFilters" class="customer-timeline__filters">
-      <Tabs
+      <SegmentedChoiceControl
         :model-value="filter.type"
-        class="customer-timeline__type-tabs"
-        @update:model-value="changeFilter({ type: String($event) })"
-      >
-        <TabsList aria-label="动态类型" class="customer-timeline__segmented">
-          <TabsTrigger
-            v-for="option in typeOptions"
-            :key="option.value"
-            :value="option.value"
-            class="customer-timeline__segment"
-            :data-testid="`timeline-filter-${option.value}`"
-          >
-            {{ option.label }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+        :options="typeOptions"
+        id-prefix="timeline-filter"
+        aria-label="动态类型"
+        class="customer-timeline__type-filter"
+        @update:model-value="changeFilter({ type: $event })"
+      />
       <Select
+        v-if="timeline.journeyOptions.value.length > 1 || filter.journeyId !== null"
         :model-value="filter.journeyId ?? ALL_JOURNEYS"
         @update:model-value="changeFilter({ journeyId: $event === ALL_JOURNEYS || typeof $event !== 'string' ? null : $event })"
       >
@@ -321,47 +312,17 @@ const showPrevReading = (): void => {
   gap: $space-2;
 }
 
-.customer-timeline__type-tabs {
-  width: auto;
-  min-width: 0;
-}
+.customer-timeline__type-filter {
+  --segmented-choice-columns: 3;
 
-.customer-timeline__segmented {
-  gap: 2px;
-  height: 32px;
-  padding: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-segmented);
-}
-
-.customer-timeline__segment {
-  height: 26px;
-  padding: 0 $space-3;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-control-sm);
+  width: min(100%, 360px);
   font-variant-numeric: tabular-nums;
-
-  &:hover {
-    color: hsl(var(--foreground));
-  }
-
-  &[data-state='active'] {
-    border-color: var(--hairline);
-    background: hsl(var(--card));
-    color: hsl(var(--foreground));
-    box-shadow: var(--shadow-1);
-  }
 }
 
 .customer-timeline__journey-select {
   width: auto;
   min-width: 140px;
   max-width: 220px;
-  height: 32px;
-  font-size: var(--font-size-control-sm);
 }
 
 .customer-timeline__month {
@@ -458,9 +419,8 @@ const showPrevReading = (): void => {
     padding: var(--mobile-body-top) var(--mobile-page-x) var(--mobile-body-bottom);
   }
 
-  .customer-timeline__type-tabs {
-    max-width: 100%;
-    overflow-x: auto;
+  .customer-timeline__type-filter {
+    width: 100%;
   }
 
   .customer-timeline__journey-select {

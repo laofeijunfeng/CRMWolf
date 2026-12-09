@@ -102,7 +102,10 @@ const customerActivityApi = {
   }
 }
 
-function normalizeActivity(activity: CustomerActivityResponse): CustomerActivityResponse {
+/** 列表/时间线共用的展示映射：content 取 AI 整理稿，否则原文；method 取中文标签。 */
+export function normalizeActivity<T extends Omit<CustomerActivityResponse, 'content' | 'method'>>(
+  activity: T
+): T & Pick<CustomerActivityResponse, 'content' | 'method'> {
   return {
     ...activity,
     content: activity.summary !== null && activity.summary !== undefined && activity.summary.length > 0 ? activity.summary : activity.source_content,
