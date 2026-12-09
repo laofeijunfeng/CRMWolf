@@ -23,7 +23,7 @@
 | `--accent` / `--wash-hover` / `--wash-selected` | `#f5f5f6` / 前景色 4% / 8% 半透明 | 悬停等值色 / 嵌入式行悬停与选中；叠白 = `#f5f5f6` / `#ebebec`。 |
 | `--canvas-ambient` | 3 组极轻径向光晕（`--brand` 6.5%、`--status-info` 5.5%、`--status-success` 3.5%）叠 `--background` | 桌面主工作区柔和环境光画布。 |
 | `--surface-glass` / `--surface-glass-border` / `--surface-glass-blur` | `rgb(255 255 255 / 0.78)` / `rgb(255 255 255 / 0.82)` / `28px` | 悬浮磨砂玻璃岛（侧栏、浮层控件）底色、描边与模糊半径。 |
-| `--surface-table-header` / `--surface-table-header-blur` / `--surface-table-footer-fade` | `hsl(var(--background) / 0.86)` / `16px` / 底部柔和渐隐渐变 | 桌面列表吸顶表头防透字毛玻璃表面 / 分页胶囊顶部的画布渐隐过渡。 |
+| `--surface-table-header` / `--surface-table-header-blur` / `--surface-table-footer-fade` | `rgb(252 252 253 / 0.84)` / `18px` / 四段平滑画布渐隐渐变 | 桌面列表吸顶表头防透字毛玻璃表面 / 分页胶囊顶部的画布渐隐过渡。 |
 | `--surface-segmented` / `--hairline` | `rgb(0 0 0 / 0.045)` / `rgb(0 0 0 / 0.055)` | 分段胶囊轨道底色 / Bento 卡片与条目卡极轻发丝线描边。 |
 
 ## 状态语气

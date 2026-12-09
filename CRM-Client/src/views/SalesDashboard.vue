@@ -214,6 +214,24 @@ const getMetricRateText = (metric: SalesDashboardMetric): string => {
   return `${metric.rate_label ?? ''} ${formatPercent(metric.rate)}`
 }
 
+const getMetricProgressTone = (metric: SalesDashboardMetric): 'brand' | 'info' | 'success' | 'warning' => {
+  switch (metric.key) {
+    case 'leads':
+      return 'brand'
+    case 'customers':
+      return 'info'
+    case 'opportunities':
+      return 'warning'
+    case 'contracts':
+    case 'invoices':
+      return 'success'
+    case 'payments':
+      return 'brand'
+    default:
+      return 'brand'
+  }
+}
+
 const getMetricExtraFooter = (metric: SalesDashboardMetric): string => {
   if (!hasText(metric.extra_secondary_label)) return ''
   const value = metric.extra_secondary_type === 'amount'
@@ -382,6 +400,7 @@ onMounted(() => {
                 <div class="flex items-center gap-space-2">
                   <Progress
                     :model-value="clampPercent(metric.rate)"
+                    :tone="getMetricProgressTone(metric)"
                     class="min-w-0 flex-1 bg-[var(--surface-segmented)]"
                     :aria-label="getMetricRateText(metric)"
                   />

@@ -182,6 +182,13 @@ function calculatePlanProgress(plan: PaymentPlanResponse): number {
   return Math.min(100, Math.round(((plan.paid_amount ?? 0) / plan.planned_amount) * 100))
 }
 
+function getPlanProgressTone(plan: PaymentPlanResponse): 'success' | 'danger' | 'brand' | 'neutral' {
+  if (plan.status === 'COMPLETED') return 'success'
+  if (plan.status === 'OVERDUE') return 'danger'
+  if (plan.status === 'PARTIAL') return 'brand'
+  return 'neutral'
+}
+
 async function fetchPlans(): Promise<boolean> {
   loading.value = true
   const selectedPlanId = currentPlan.value?.id
@@ -524,6 +531,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
         <Progress
           v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'"
           :model-value="calculatePlanProgress(item)"
+          :tone="getPlanProgressTone(item)"
           class="plan-progress"
           :aria-label="`${item.stage_name} 回款进度 ${calculatePlanProgress(item)}%`"
         />

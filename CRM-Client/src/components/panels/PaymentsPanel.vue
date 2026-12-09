@@ -102,6 +102,16 @@ const calculateProgress = (plan: PaymentPlanResponse): number => {
   return Math.round((plan.paid_amount / plan.planned_amount) * 100)
 }
 
+const getPaymentProgressTone = (plan: PaymentPlanResponse): 'success' | 'danger' | 'warning' | 'info' | 'brand' | 'neutral' => {
+  const state = resolvePaymentProgress(plan)
+  if (state === 'completed') return 'success'
+  if (state === 'overdue') return 'danger'
+  if (state === 'reviewing') return 'warning'
+  if (state === 'registered') return 'info'
+  if (state === 'partial') return 'brand'
+  return 'neutral'
+}
+
 const shouldShowAction = (
   predicate: PaymentPlanActionPredicate | null | undefined,
   plan: PaymentPlanResponse
@@ -159,6 +169,7 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
         <Progress
           v-if="item.status !== 'PENDING'"
           :model-value="calculateProgress(item)"
+          :tone="getPaymentProgressTone(item)"
           class="payment-plan-progress"
           :aria-label="`${item.stage_name} 回款进度 ${calculateProgress(item)}%`"
         />

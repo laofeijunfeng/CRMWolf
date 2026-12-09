@@ -8,18 +8,32 @@ import {
 } from "reka-ui"
 import { cn, omitUndefined } from "@/lib/utils"
 
+export type ProgressTone = "brand" | "info" | "success" | "warning" | "danger" | "neutral"
+
+const TONE_INDICATOR_CLASSES: Record<ProgressTone, string> = {
+  brand: "bg-gradient-to-r from-brand-indicator to-info-indicator",
+  info: "bg-info-indicator",
+  success: "bg-success-indicator",
+  warning: "bg-warning-indicator",
+  danger: "bg-danger-indicator",
+  neutral: "bg-muted-foreground",
+}
+
 const props = withDefaults(
   defineProps<ProgressRootProps & {
     class?: HTMLAttributes["class"]
     indicatorClass?: HTMLAttributes["class"]
+    tone?: ProgressTone
   }>(),
   {
     modelValue: 0,
+    tone: "brand",
   },
 )
 
-const delegatedProps = reactiveOmit(props, "class", "indicatorClass")
+const delegatedProps = reactiveOmit(props, "class", "indicatorClass", "tone")
 const hasCustomBg = computed(() => /\bbg-/.test(cn(props.indicatorClass)))
+const toneIndicatorClass = computed(() => TONE_INDICATOR_CLASSES[props.tone])
 </script>
 
 <template>
@@ -33,7 +47,7 @@ const hasCustomBg = computed(() => /\bbg-/.test(cn(props.indicatorClass)))
     "
   >
     <ProgressIndicator
-      :class="cn('h-full w-full flex-1 rounded-full transition-transform', !hasCustomBg && 'bg-gradient-to-r from-brand-indicator to-info-indicator', props.indicatorClass)"
+      :class="cn('h-full w-full flex-1 rounded-full transition-transform', !hasCustomBg && toneIndicatorClass, props.indicatorClass)"
       :style="`transform: translateX(-${100 - (props.modelValue ?? 0)}%);`"
     />
   </ProgressRoot>

@@ -713,9 +713,10 @@ const getFixedOffset = (col: { index: number; width?: string; fixed?: 'left' | '
   return undefined
 }
 
-// 滚动位置（用于动态显示/隐藏阴影）
+// 滚动位置（用于动态显示/隐藏阴影与吸顶表头磨砂层次）
 const scrollLeft = ref(0)
 const maxScrollLeft = ref(0)
+const scrollTop = ref(0)
 
 // 是否显示左侧固定列阴影（当有滚动偏移时显示）
 const showLeftShadow = computed(() => scrollLeft.value > 0)
@@ -723,6 +724,8 @@ const showLeftShadow = computed(() => scrollLeft.value > 0)
 // 是否显示右侧固定列阴影（当未滚动到最右侧时显示）
 const showRightShadow = computed(() => scrollLeft.value < maxScrollLeft.value - 1)
 
+// 是否已向下滚动（用于增强吸顶表头磨砂分离感）
+const isScrolledVertically = computed(() => scrollTop.value > 2)
 // ==================== Methods ====================
 function handlePageChange(p: number): void {
   emit('update:page', p)
@@ -1092,11 +1095,13 @@ function handleScroll(event: Event): void {
   const target = event.target as HTMLElement
   scrollLeft.value = target.scrollLeft
   maxScrollLeft.value = target.scrollWidth - target.clientWidth
+  scrollTop.value = target.scrollTop
 }
 
 // 监听数据变化，重置滚动位置
 watch(() => props.data, () => {
   scrollLeft.value = 0
+  scrollTop.value = 0
 })
 
 watch(
@@ -1289,7 +1294,10 @@ onBeforeUnmount(() => {
         v-else
         class="data-table-content"
         :class="[
-          { 'has-mobile-cards': resolvedMobileMode === 'card' },
+          {
+            'has-mobile-cards': resolvedMobileMode === 'card',
+            'is-scrolled-y': isScrolledVertically,
+          },
           `data-table-content--${effectiveScrollMode}`
         ]"
         @scroll="handleScroll"
@@ -2375,12 +2383,16 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
     .data-table-content {
       min-height: 0;
-      padding: 0 4px 8px;
+      padding: 0 4px 16px;
       margin: 0 -4px;
 
       &:not(.data-table-content--page):not(.data-table-content--replacement) {
         scrollbar-gutter: stable;
         margin-right: -12px;
+      }
+
+      &.is-scrolled-y .data-table-header-cell {
+        box-shadow: 0 6px 16px -8px hsl(var(--foreground) / 0.1), inset 0 1px 0 var(--surface-glass-border);
       }
     }
 
@@ -2396,35 +2408,50 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
     .data-table-header-cell {
       height: 36px;
-      padding: 4px 16px 8px;
+      padding: 6px 16px;
       background: var(--surface-table-header);
-      backdrop-filter: blur(var(--surface-table-header-blur));
-      -webkit-backdrop-filter: blur(var(--surface-table-header-blur));
+      backdrop-filter: blur(var(--surface-table-header-blur)) saturate(160%);
+      -webkit-backdrop-filter: blur(var(--surface-table-header-blur)) saturate(160%);
       font-size: var(--font-size-caption);
       font-weight: 600;
       letter-spacing: 0.01em;
       color: hsl(var(--muted-foreground));
-      border-bottom: 0;
+      border-top: 1px solid var(--surface-glass-border);
+      border-bottom: 1px solid var(--hairline);
+      box-shadow: inset 0 1px 0 var(--surface-glass-border);
+      transition: box-shadow var(--duration-base) var(--ease-standard),
+        border-color var(--duration-base) var(--ease-standard);
+
+      &:first-child {
+        border-left: 1px solid var(--hairline);
+        border-top-left-radius: var(--radius-md);
+        border-bottom-left-radius: var(--radius-md);
+      }
+
+      &:last-child {
+        border-right: 1px solid var(--hairline);
+        border-top-right-radius: var(--radius-md);
+        border-bottom-right-radius: var(--radius-md);
+      }
 
       &.fixed-left,
       &.fixed-right,
       &.data-table-selection-cell,
       &.data-table-actions-header {
         background: var(--surface-table-header);
-        backdrop-filter: blur(var(--surface-table-header-blur));
-        -webkit-backdrop-filter: blur(var(--surface-table-header-blur));
-        box-shadow: none;
+        backdrop-filter: blur(var(--surface-table-header-blur)) saturate(160%);
+        -webkit-backdrop-filter: blur(var(--surface-table-header-blur)) saturate(160%);
       }
 
       &.fixed-left.has-shadow {
-        background: hsl(var(--background));
-        box-shadow: 8px 0 12px -4px hsl(var(--foreground) / 0.04);
+        background: var(--surface-table-header);
+        box-shadow: 8px 0 12px -4px hsl(var(--foreground) / 0.05), inset 0 1px 0 var(--surface-glass-border);
       }
 
       &.fixed-right.has-shadow,
       &.data-table-actions-header.has-shadow {
-        background: hsl(var(--background));
-        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.06);
+        background: var(--surface-table-header);
+        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.07), inset 0 1px 0 var(--surface-glass-border);
       }
     }
 
@@ -2523,7 +2550,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       z-index: 20;
       min-height: 44px;
       padding: 6px 16px;
-      margin-top: 8px;
+      margin-top: $space-1;
       border: 1px solid var(--surface-glass-border);
       border-radius: var(--radius-pill);
       background: var(--surface-glass);
@@ -2537,8 +2564,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       position: absolute;
       left: -4px;
       right: -4px;
-      bottom: calc(100% + 1px);
-      height: $space-6;
+      bottom: calc(100% - #{$space-3});
+      height: $space-8;
+      z-index: -1;
       background: var(--surface-table-footer-fade);
       pointer-events: none;
     }

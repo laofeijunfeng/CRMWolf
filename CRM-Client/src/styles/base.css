@@ -87,9 +87,9 @@
   --surface-glass: rgb(255 255 255 / 0.78);
   --surface-glass-border: rgb(255 255 255 / 0.82);
   --surface-glass-blur: 28px;
-  --surface-table-header: hsl(var(--background) / 0.86);
-  --surface-table-header-blur: 16px;
-  --surface-table-footer-fade: linear-gradient(to bottom, hsl(var(--background) / 0), hsl(var(--background) / 0.92) 68%, hsl(var(--background)));
+  --surface-table-header: rgb(252 252 253 / 0.84);
+  --surface-table-header-blur: 18px;
+  --surface-table-footer-fade: linear-gradient(to bottom, hsl(var(--background) / 0) 0%, hsl(var(--background) / 0.36) 38%, hsl(var(--background) / 0.84) 76%, hsl(var(--background)) 100%);
   --surface-segmented: rgb(0 0 0 / 0.045);
   --hairline: rgb(0 0 0 / 0.055);
 

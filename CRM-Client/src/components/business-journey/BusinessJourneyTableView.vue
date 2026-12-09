@@ -2,7 +2,7 @@
 import { computed, useSlots } from 'vue'
 import { Copy, Eye } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
-import { Progress } from '@/components/ui/progress'
+import { Progress, type ProgressTone } from '@/components/ui/progress'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
@@ -129,6 +129,11 @@ const summaryClearScope = computed(() => {
 const getJourneyProgressLabel = (row: BusinessJourneyListItem): string =>
   `${row.name} 累计进度 ${getJourneyProgressPercent(row)}%`
 
+const getJourneyProgressTone = (row: BusinessJourneyListItem): ProgressTone => {
+  const tone = businessJourneyStageTone(row.current_board_stage)
+  return tone === 'neutral' ? 'brand' : tone
+}
+
 function setDisplayMode(value: string): void {
   if (value !== 'table' && value !== 'board' && value !== 'chart') return
   if (value === props.displayMode) return
@@ -254,6 +259,7 @@ function setDisplayMode(value: string): void {
           >
             <Progress
               :model-value="getJourneyProgressPercent(row)"
+              :tone="getJourneyProgressTone(row)"
               class="h-1.5 min-w-0 flex-1 bg-secondary"
               :aria-label="getJourneyProgressLabel(row)"
             />
@@ -311,6 +317,7 @@ function setDisplayMode(value: string): void {
       >
         <Progress
           :model-value="getJourneyProgressPercent(row)"
+          :tone="getJourneyProgressTone(row)"
           class="h-1.5 min-w-0 flex-1 bg-secondary"
           :aria-label="getJourneyProgressLabel(row)"
         />
