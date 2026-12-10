@@ -1,9 +1,13 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AxiosError, AxiosHeaders } from 'axios'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { AssistantTurn, SubmitStreamHandlers } from '@/api/assistant'
 import type * as AssistantApi from '@/api/assistant'
 import type { AssistantTaskView, ConversationView } from '@/schemas/assistant-contracts'
+import { ConversationViewSchema } from '@/schemas/assistant-contracts'
+import type { ZodError } from 'zod'
+import { logger } from '@/utils/logger'
 
 const api = vi.hoisted(() => ({
   openConversation: vi.fn(), getConversation: vi.fn(), getTurn: vi.fn(),
@@ -391,25 +395,6 @@ describe('SalesAssistant failure recovery', () => {
     expect(mounted.findAll('button').some((button) => button.text() === '查看结果')).toBe(false)
   })
 
-  it('shows offline banner with 重试连接 and auto-recovers via background sync on network disconnect', async () => {
-    api.openConversation
-      .mockRejectedValueOnce(new Error('Network Error'))
-      .mockResolvedValueOnce(conversation(task()))
-    const mounted = mount(SalesAssistantChat)
-    wrapper = mounted
-    await flushPromises()
-
-    expect(mounted.text()).toContain('网络已断开，已有内容都还在。网络恢复后会自动同步。')
-    expect(mounted.findAll('button').some((button) => button.text() === '重试连接')).toBe(true)
-    expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)
-
-    await vi.advanceTimersByTimeAsync(2_000)
-    await flushPromises()
-
-    expect(api.openConversation).toHaveBeenCalledTimes(2)
-    expect(mounted.text()).not.toContain('网络已断开')
-  })
-
   it('auto-resumes interrupted route once on load and falls back to 继续处理 on failure', async () => {
     const pendingView: ConversationView = { ...conversation(task()), has_pending_request: true }
     api.openConversation.mockResolvedValue(pendingView)
@@ -437,6 +422,176 @@ describe('SalesAssistant failure recovery', () => {
     const mounted = await open(task({ version: 2, processing_turn_id: 'turn-1', processing_turn_status: 'RUNNING', reconciliation_required: false }))
     expect(mounted.get('textarea').attributes('disabled')).toBeUndefined()
     expect(mounted.findAll('button').some((button) => button.text() === '重新处理')).toBe(false)
+  })
+})
+
+const OFFLINE_COPY = '网络已断开，已有内容都还在。网络恢复后会自动同步。'
+const CONTRACT_COPY = '会话数据格式异常，请刷新页面；若持续出现请联系管理员'
+const SERVER_COPY = '销售助手服务暂时不可用，请稍后重试'
+const UNKNOWN_COPY = '会话加载失败，请稍后重试；若持续出现请联系管理员'
+const httpError = (status: number, data: unknown = {}): AxiosError => new AxiosError(
+  `HTTP ${status}`, status >= 500 ? 'ERR_BAD_RESPONSE' : 'ERR_BAD_REQUEST', undefined, undefined,
+  { status, statusText: '', data, headers: {}, config: { headers: new AxiosHeaders() } },
+)
+const contractError = (): ZodError => {
+  const parsed = ConversationViewSchema.safeParse({ public_id: 'conversation-1' })
+  if (parsed.success) throw new Error('expected a contract mismatch')
+  return parsed.error
+}
+interface Deferred {
+  promise: Promise<ConversationView>
+  resolve: (view: ConversationView) => void
+  reject: (error: unknown) => void
+}
+const deferred = (): Deferred => {
+  let resolve: Deferred['resolve'] = () => undefined
+  let reject: Deferred['reject'] = () => undefined
+  const promise = new Promise<ConversationView>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+const mountChat = async (): Promise<VueWrapper> => {
+  wrapper = mount(SalesAssistantChat)
+  await flushPromises()
+  return wrapper
+}
+const hasButton = (mounted: VueWrapper, label: string): boolean => (
+  mounted.findAll('button').some((button) => button.text() === label)
+)
+const showsSkeleton = (mounted: VueWrapper): boolean => mounted.find('[aria-label="加载中"]').exists()
+
+describe('SalesAssistant conversation load failures', () => {
+  let consoleError: MockInstance<typeof console.error>
+  beforeEach(() => {
+    vi.mocked(logger.error).mockClear()
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    consoleError.mockRestore()
+  })
+
+  it('shows the offline state with 重试连接 and auto-recovers on a dropped connection', async () => {
+    api.openConversation
+      .mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'))
+      .mockResolvedValueOnce(conversation(task()))
+    const mounted = await mountChat()
+
+    expect(mounted.text()).toContain(OFFLINE_COPY)
+    expect(hasButton(mounted, '重试连接')).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    await flushPromises()
+
+    expect(api.openConversation).toHaveBeenCalledTimes(2)
+    expect(mounted.text()).not.toContain('网络已断开')
+  })
+
+  it('reloads immediately when the browser comes back online after a network failure', async () => {
+    api.openConversation
+      .mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'))
+      .mockResolvedValueOnce(conversation(task()))
+    const mounted = await mountChat()
+
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+
+    expect(api.openConversation).toHaveBeenCalledTimes(2)
+    expect(mounted.text()).not.toContain(OFFLINE_COPY)
+  })
+
+  it('reports a contract mismatch with 刷新页面, never retries, and logs the failing fields', async () => {
+    api.openConversation.mockRejectedValue(contractError())
+    const mounted = await mountChat()
+
+    expect(mounted.text()).toContain(CONTRACT_COPY)
+    expect(mounted.text()).not.toContain('网络已断开')
+    expect(hasButton(mounted, '刷新页面')).toBe(true)
+    expect(hasButton(mounted, '重试连接')).toBe(false)
+
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(1)
+
+    const payload = expect.objectContaining({
+      phase: 'open', classification: 'contract', attempt: 0, online: true,
+      issue_paths: expect.arrayContaining(['version']) as unknown,
+    }) as unknown
+    await vi.waitFor(() => {
+      expect(logger.error).toHaveBeenCalledWith('[SalesAssistant]', 'conversation_load_failed', payload)
+    })
+    expect(consoleError).toHaveBeenCalledWith('[SalesAssistant] conversation_load_failed', payload)
+  })
+
+  it('retries a server error twice without the skeleton, then stops', async () => {
+    const second = deferred()
+    api.openConversation
+      .mockRejectedValueOnce(httpError(500, { error_code: 'INTERNAL_ERROR', detail: 'boom' }))
+      .mockReturnValueOnce(second.promise)
+      .mockRejectedValue(httpError(500, { error_code: 'INTERNAL_ERROR', detail: 'boom' }))
+    const mounted = await mountChat()
+
+    expect(mounted.text()).toContain(SERVER_COPY)
+    expect(mounted.text()).not.toContain('网络已断开')
+    expect(hasButton(mounted, '重试')).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(2)
+    expect(showsSkeleton(mounted)).toBe(false)
+    expect(mounted.text()).toContain(SERVER_COPY)
+
+    second.reject(httpError(500, { error_code: 'INTERNAL_ERROR' }))
+    await flushPromises()
+    expect(mounted.text()).toContain(SERVER_COPY)
+
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(3)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(3)
+    expect(mounted.text()).toContain(SERVER_COPY)
+  })
+
+  it('shows a first-screen error with the composer disabled and recovers from a manual 重试', async () => {
+    const retry = deferred()
+    api.openConversation
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockReturnValueOnce(retry.promise)
+    const mounted = await mountChat()
+
+    expect(mounted.text()).toContain(UNKNOWN_COPY)
+    expect(mounted.find('.feedback-alert').exists()).toBe(false)
+    expect(mounted.get('textarea').attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(1)
+
+    await click(mounted, '重试')
+    expect(api.openConversation).toHaveBeenCalledTimes(2)
+    expect(showsSkeleton(mounted)).toBe(false)
+    expect(mounted.find('button[aria-busy="true"]').exists()).toBe(true)
+
+    retry.resolve(conversation(task()))
+    await flushPromises()
+    expect(mounted.text()).not.toContain(UNKNOWN_COPY)
+    expect(mounted.text()).toContain(userMessage.text)
+    expect(mounted.get('textarea').attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    ['login expired', httpError(401), '登录状态已失效，请重新登录后重试；不会自动开始新的记录。', ''],
+    ['schema mismatch', httpError(500, { error_code: 'DATABASE_SCHEMA_MISMATCH', detail: 'column missing' }),
+      '数据库结构与当前版本不一致，请联系管理员执行数据库迁移后重试；不会自动开始新的记录。', ''],
+    ['business rejection', httpError(404, { error_code: 'NOT_FOUND', detail: '当前会话已归档' }),
+      '无法加载当前对话；不会自动开始新的记录。', '当前会话已归档'],
+  ])('does not auto-retry a %s', async (_name, error, title, detail) => {
+    api.openConversation.mockRejectedValue(error)
+    const mounted = await mountChat()
+
+    expect(mounted.text()).toContain(title)
+    if (detail !== '') expect(mounted.text()).toContain(detail)
+    expect(mounted.text()).not.toContain('column missing')
+    expect(mounted.text()).not.toContain('网络已断开')
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.openConversation).toHaveBeenCalledTimes(1)
   })
 })
 

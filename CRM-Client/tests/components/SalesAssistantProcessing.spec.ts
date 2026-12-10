@@ -304,7 +304,7 @@ describe('durable processing and recovery in a continuous conversation', () => {
   })
 
   it('does not silently start a new transcript when opening persisted history fails', async () => {
-    mocks.open.mockRejectedValue(new Error('断网'))
+    mocks.open.mockRejectedValue(Object.assign(new Error('断网'), { isAxiosError: true, response: undefined }))
     const wrapper = mount(SalesAssistantChat)
     await flushPromises()
     expect(wrapper.text()).toContain('网络已断开，已有内容都还在')
