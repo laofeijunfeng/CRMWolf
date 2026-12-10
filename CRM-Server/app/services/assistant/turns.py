@@ -228,7 +228,8 @@ def accept_submit(
     correction = prepared_metadata.get("correction") if prepared_metadata else None
     if correction is not None and (
         kind != "text" or choice is not None or not isinstance(text, str)
-        or waiting is None or waiting.type != "CONFIRMATION" or waiting.field != "activity_write"
+        or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
+        or waiting.field != "activity_write"
     ):
         raise AssistantStateConflict("当前没有可以修改的活动草稿")
     if (values is not None and kind != "submit_form") or (
@@ -340,6 +341,9 @@ def accept_submit(
             if not disposition_ids or (not legacy_refresh and invalid_batch):
                 raise AssistantStateConflict("请选择当前签发的历史任务处理")
         elif entity_text:
+            pass
+        elif correction is not None and waiting.type == "CONFIRMATION_EDIT":
+            # Checked above: the correction re-issues the edit form and never submits it.
             pass
         elif waiting.type in FORM_WAITING_TYPES:
             # Entity forms may also be parked ("defer") instead of cancelled.

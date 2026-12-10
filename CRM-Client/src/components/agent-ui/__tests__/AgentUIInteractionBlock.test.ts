@@ -1475,3 +1475,15 @@ it('collapses entity select_customer cleanly when READ_ONLY without inputs or bu
   expect(wrapper.find('input').exists()).toBe(false)
   expect(wrapper.find('button').exists()).toBe(false)
 })
+
+it('labels the dual gate asks apart and keeps the stage off unrelated prompts', () => {
+  const badge = (gate_stage: 'quality' | 'next_action'): string => {
+    const block = InteractionBlockSchema.parse({ ...followUpContentBlock, business_action: 'collect_field', allow_cancel: false, gate_stage })
+    return mount(AgentUIInteractionBlock, { props: { block } }).get('[data-agent-ui-gate-stage]').text()
+  }
+
+  expect(badge('quality')).toBe('补充沟通事实')
+  expect(badge('next_action')).toBe('下一步行动')
+  const stray = InteractionBlockSchema.safeParse({ ...followUpContentBlock, gate_stage: 'quality' })
+  expect(stray.success ? [] : stray.error.issues.map(issue => issue.path)).toContainEqual(['gate_stage'])
+})

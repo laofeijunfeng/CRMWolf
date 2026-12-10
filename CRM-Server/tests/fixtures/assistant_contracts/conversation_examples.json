@@ -158,7 +158,8 @@
           }
         },
         "form_revision": null,
-        "form_fields": null
+        "form_fields": null,
+        "gate_stage": null
       },
       "committed": [
         {
@@ -377,7 +378,8 @@
               }
             },
             "form_revision": null,
-            "form_fields": null
+            "form_fields": null,
+            "gate_stage": null
           },
           "committed": [],
           "budget_steps": 2,

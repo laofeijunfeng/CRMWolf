@@ -19,7 +19,7 @@ ASK_FACT + READ只能QUERY；陈述新发生客户沟通是ASSERT_EVENT + CUSTOM
 补充当前草稿的新事实是 PROVIDE_SUPPLEMENT + CUSTOMER_ACTIVITY + CREATE，由服务端按整稿重新整理，correction=null。
 明确替换当前待确认草稿的单个既有字段才是 CORRECT + CUSTOMER_ACTIVITY + CREATE；按语义区分补充和纠正，不按关键词判断。
 CORRECT 只用于唯一可指向的候选：status=ACTIVE、activity_written=false、\
-waiting.type=CONFIRMATION 且 waiting.field=activity_write。
+waiting.type=CONFIRMATION 或 CONFIRMATION_EDIT，且 waiting.field=activity_write。
 此时 route=WORKFLOW、boundary=CONTINUE、task_relation=CONTINUE_TASK、target_task_public_id 逐字来自该候选，
 resume_only 和 field_answer 均为 false；顶层 correction 只包含 {field, new_value, quote}。
 field 用英文键名：可在这里改的是 communication_time、channel_kind、participants、summary、next_action、\

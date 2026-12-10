@@ -396,6 +396,7 @@ class InteractionBlock(AgentUIBlockBase):
         "disposition_visible_count": None,
         "subject": None,
         "form_revision": None,
+        "gate_stage": None,
     }
 
     type: Literal["interaction"]
@@ -427,9 +428,13 @@ class InteractionBlock(AgentUIBlockBase):
     disposition_visible_count: int | None = Field(default=None, ge=1, le=100)
     # Active activity confirmation only: echoed by revise_confirmation_metadata to edit metadata in place.
     form_revision: int | None = Field(default=None, ge=0)
+    # collect_field only: which of the dual gates (s05) asked; the client badges the two differently.
+    gate_stage: Literal["quality", "next_action"] | None = None
 
     @model_validator(mode="after")
     def validate_interaction_shape(self) -> Self:
+        if self.gate_stage is not None and self.business_action != "collect_field":
+            raise ValueError("gate_stage is only valid on collect_field")
         if self.state == "ACTIVE" and self.submit_action_id is None:
             raise ValueError("active interaction requires submit_action_id")
         if self.state != "ACTIVE" and self.submit_action_id is not None:

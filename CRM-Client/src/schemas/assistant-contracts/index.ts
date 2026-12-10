@@ -201,8 +201,12 @@ export const TaskWaitingSchema = z.object({
   hint: z.string().max(400).nullable().optional(),
   confirmation_payload: ConfirmationPayloadSchema.nullable().optional(),
   form_revision: z.number().int().nonnegative().nullable().optional(),
-  form_fields: z.array(InteractionFieldSchema).max(20).nullable().optional()
+  form_fields: z.array(InteractionFieldSchema).max(20).nullable().optional(),
+  gate_stage: z.enum(['quality', 'next_action']).nullable().optional()
 }).strict().superRefine((waiting, ctx) => {
+  if (waiting.gate_stage != null && waiting.type !== 'FIELD') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['gate_stage'], message: '仅字段等待可携带门槛阶段' })
+  }
   const isForm = waiting.type === 'PROPOSAL_FORM' || waiting.type === 'CONFIRMATION_EDIT' || waiting.type === 'ENTITY_FORM'
   // Required on form waits; optional on CONFIRMATION (echoed by revise_confirmation_metadata); forbidden elsewhere.
   if (isForm ? waiting.form_revision == null : waiting.form_revision != null && waiting.type !== 'CONFIRMATION') {

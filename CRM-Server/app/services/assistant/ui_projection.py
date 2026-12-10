@@ -1663,6 +1663,7 @@ def _text_input(
         allow_blank=False,
         submit_label="提交",
         submit_action_id=action_id if active else None,
+        gate_stage=waiting.gate_stage,
     )
 
 

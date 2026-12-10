@@ -121,6 +121,8 @@ export const InteractionBlockObjectSchema = z.object({
   cancel_reasons: z.array(CancelReasonSchema).max(4).optional(),
   // Active activity confirmation only: echoed by revise_confirmation_metadata.
   form_revision: z.number().int().nonnegative().nullable().optional(),
+  // collect_field only: which of the dual gates asked (quality supplement, then next action).
+  gate_stage: z.enum(['quality', 'next_action']).nullable().optional(),
 }).strict()
 
 
@@ -128,6 +130,9 @@ export function validateInteractionBlock(
   block: z.infer<typeof InteractionBlockObjectSchema>,
   context: z.RefinementCtx
 ): void {
+  if (block.gate_stage != null && block.business_action !== 'collect_field') {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'gate_stage is only valid on collect_field', path: ['gate_stage'] })
+  }
   if (block.state === 'ACTIVE' && block.submit_action_id == null) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'active interaction requires submit_action_id', path: ['submit_action_id'] })
   } else if (block.state !== 'ACTIVE' && block.submit_action_id != null) {

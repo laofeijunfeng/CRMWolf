@@ -321,6 +321,13 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     if (pendingComparisonFocus.value) focusActivityHistoryHeading()
   }
   const activityHistory = computed(() => props.block.state === 'READ_ONLY')
+  // Dual gate: the quality supplement and the next-action ask read as different steps.
+  const gateStageLabel = computed(() => {
+    const stage = props.block.gate_stage
+    if (stage == null || stateStatus.value !== 'pending') return undefined
+    return stage === 'quality' ? '补充沟通事实' : '下一步行动'
+  })
+
   const activityWaitingLabel = computed(() => {
     if (activityHistory.value) return '历史'
     return activityKindFact.value?.status_label === '未识别 · 需要确认' ? '等待选择类型' : '待确认'
@@ -722,6 +729,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     compactCompletionSucceeded,
     compactStateLabel,
     stateStatus,
+    gateStageLabel,
     compactStatus,
     controlsDisabled,
     submittedTextField,

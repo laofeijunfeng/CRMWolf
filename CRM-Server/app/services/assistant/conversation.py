@@ -985,7 +985,8 @@ class ConversationService:
                 target is None or target.status != "ACTIVE" or target.active_turn_id is not None
                 or not isinstance(supplied_ids, list) or target.public_id not in supplied_ids
                 or decision.boundary != "CONTINUE" or decision.task_relation != "CONTINUE_TASK"
-                or waiting is None or waiting.type != "CONFIRMATION" or waiting.field != "activity_write"
+                or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
+                or waiting.field != "activity_write"
                 or any(r.get("kind") == "customer_activity" for r in target.committed_json or [])
             ):
                 return self._finish_message(

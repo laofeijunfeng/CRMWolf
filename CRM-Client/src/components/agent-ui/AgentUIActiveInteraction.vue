@@ -42,6 +42,7 @@ const {
   reviseActivityKind,
   showsChoiceOptions,
   stateStatus,
+  gateStageLabel,
   subject,
   submitConfirmationCancel,
   submitsOnOptionClick,
@@ -87,7 +88,8 @@ const {
         :status="isActivityConfirmation ? (activityHistory ? 'history' : 'pending') : stateStatus"
         type="agentInteraction"
         size="small"
-        :label="isActivityConfirmation ? activityWaitingLabel : undefined"
+        :label="isActivityConfirmation ? activityWaitingLabel : gateStageLabel"
+        :data-agent-ui-gate-stage="block.gate_stage ?? undefined"
       />
     </header>
 

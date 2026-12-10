@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 from pydantic import ValidationError
 
@@ -640,17 +640,22 @@ async def intake_step(
     if passed:
         return task, "已整理完成。", None, False
 
-    if not action_present:
-        gap_field, question = "next_action", "下一步是谁在什么时间做什么？如暂无下一步，请明确说明。"
-    else:
+    # Quality gap first; the next-action gate opens only once the record clears the bar.
+    gate_stage: Literal["quality", "next_action"]
+    if not gate_outcome.passed:
+        gate_stage = "quality"
         gap_field = gate_outcome.gap_field or "content"
         question = gate_outcome.question or "请补充这次沟通的关键信息。"
+    else:
+        gate_stage = "next_action"
+        gap_field, question = "next_action", "下一步是谁在什么时间做什么？如暂无下一步，请明确说明。"
 
     gap = TaskWaiting(
         type="FIELD",
         field=gap_field,
         question_id=f"q_gap_{task.public_id}_{task.version}",
         prompt=question,
+        gate_stage=gate_stage,
     )
     result = apply_task_update(
         db,

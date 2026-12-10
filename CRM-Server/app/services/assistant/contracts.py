@@ -410,9 +410,13 @@ class TaskWaiting(BaseModel):
     # revise_confirmation_metadata. Forbidden elsewhere.
     form_revision: int | None = Field(default=None, ge=0)
     form_fields: list[dict[str, object]] | None = Field(default=None, max_length=20)
+    # FIELD gaps from the dual gate (s05): quality supplement below the bar, then next action.
+    gate_stage: Literal["quality", "next_action"] | None = None
 
     @model_validator(mode="after")
     def match_confirmation_command(self) -> TaskWaiting:
+        if self.gate_stage is not None and self.type != "FIELD":
+            raise ValueError("gate_stage is only valid on field waits")
         if self.type in FORM_WAITING_TYPES:
             if self.form_revision is None:
                 raise ValueError("form_revision is required on form waits")
