@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from app.models.customer import Contact
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 MOBILE = re.compile(r"^1[3-9]\d{9}$")
 _TITLE_ONLY = re.compile(r"^.{1,2}(总|工|经理|老师|主任|老板)$")
@@ -66,7 +66,7 @@ def _contacts(ctx: FormContext) -> list[Contact]:
 
 
 class ContactForm:
-    KIND = "contact_create"
+    KIND: EntityKind = "contact_create"
     LABEL = "联系人"
     TARGET_PREFIX = "contact"
     EXTRACT_KEYS: Mapping[str, str] = {

@@ -62,6 +62,7 @@ def build_confirmation_waiting_from_command(
         question_id=f"q_confirm_{task.public_id}_{task.version}",
         prompt=CONFIRM_PROMPT,
         fingerprint=str(command["fingerprint"]),
+        form_revision=task.version,
         confirmation_payload=ActivityWriteConfirmation.model_validate(
             {
                 "kind": "activity_write",
@@ -507,10 +508,16 @@ def settle_activity_confirmation_receipt(
     return result.task, receipt_message
 
 
-def revise_frozen_activity_kind(db: Session, task: AssistantTask, kind: str) -> tuple[AssistantTask, TaskWaiting]:
-    """Replace only the frozen activity kind. Content, score and context stay put."""
+def revise_frozen_activity_kind(
+    db: Session, task: AssistantTask, kind: str, *, metadata_only: bool = False
+) -> tuple[AssistantTask, TaskWaiting]:
+    """Replace only the frozen activity kind. Content, score and context stay put.
 
-    from app.services.assistant.activity_channel import CANONICAL_KINDS, MEETING_KINDS
+    ``metadata_only`` is the inline confirmation edit: it may not cross the meeting/follow-up family,
+    whose content shapes differ (that is ``request_edit``), and is recorded as such.
+    """
+
+    from app.services.assistant.activity_channel import CANONICAL_KINDS, MEETING_KINDS, crosses_activity_family
     from app.services.customer_activity_kinds import get_activity_kind_meta
 
     command = load_authority(task).frozen_activity_command
@@ -519,6 +526,8 @@ def revise_frozen_activity_kind(db: Session, task: AssistantTask, kind: str) -> 
     options = command.get("channel_options")
     if not isinstance(options, list) or kind not in options or kind not in CANONICAL_KINDS:
         raise ValueError("activity kind is not one of the issued options")
+    if metadata_only and crosses_activity_family(command.get("activity_kind"), kind):
+        raise ValueError("metadata revision cannot change the activity family")
     meta = get_activity_kind_meta(kind)
     label = str(meta["label"])
     updated = dict(command)
@@ -559,6 +568,7 @@ def revise_frozen_activity_kind(db: Session, task: AssistantTask, kind: str) -> 
         question_id=f"q_confirm_{task.public_id}_{task.version}",
         prompt=CONFIRM_PROMPT,
         fingerprint=updated["fingerprint"],
+        form_revision=task.version,
         confirmation_payload={
             "kind": "activity_write",
             "preview": _activity_preview(updated),
@@ -574,9 +584,12 @@ def revise_frozen_activity_kind(db: Session, task: AssistantTask, kind: str) -> 
             authority=authority,
             waiting=waiting,
             action_actor="USER",
-            action_name="revise_activity_kind",
+            action_name="revise_confirmation_metadata" if metadata_only else "revise_activity_kind",
             action_input={"kind": kind},
-            action_result={"accepted": True, "kind": kind, "fingerprint": updated["fingerprint"]},
+            action_result={
+                "accepted": True, "kind": kind, "fingerprint": updated["fingerprint"],
+                **({"metadata_only": True} if metadata_only else {}),
+            },
             event_type="user_choice",
             event_key=f"kind:{updated['fingerprint'][:24]}",
             correlation_id=waiting.action_id,

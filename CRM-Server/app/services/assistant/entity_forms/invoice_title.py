@@ -20,7 +20,7 @@ from app.utils.dedupe_normalizer import normalize_taxpayer_id
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 TITLE_TYPE = FieldSpec("title_type", "抬头类型", "select", required=True)
 TITLE = FieldSpec("title", "开票抬头", required=True, max_length=100)
@@ -48,7 +48,7 @@ def customer_lookup(extracted: list[EntityQuote]) -> str | None:
 
 
 class InvoiceTitleForm:
-    KIND = "invoice_title_create"
+    KIND: EntityKind = "invoice_title_create"
     LABEL = "开票抬头"
     TARGET_PREFIX = "invoice_title"
     EXTRACT_KEYS: Mapping[str, str] = {

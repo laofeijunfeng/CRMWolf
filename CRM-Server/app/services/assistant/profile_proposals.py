@@ -17,6 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.assistant import AssistantTask, AssistantWaitingType
+from app.services.assistant.capability_registry import (
+    CONTACT_CREATE,
+    CONTACT_SUPPLEMENT,
+    ENTITIES,
+    ProfileSpec,
+    entity_capability,
+)
 from app.services.assistant.contact_matching import (
     compute_contact_delta,
     extract_contact_signals,
@@ -24,7 +31,6 @@ from app.services.assistant.contact_matching import (
     match_existing_contact,
 )
 from app.services.assistant.contracts import EntityQuote, ProfileProposalItem, TaskAuthority, TaskWaiting
-from app.services.assistant.entity_forms import module_for
 from app.services.assistant.events import stage
 from app.services.assistant.task_state import (
     InvalidTaskTransitionError,
@@ -54,57 +60,22 @@ GO_SUPPLEMENT_LABEL = "打开补充表单"
 GO_CONFIRM_CONTACT_LABEL = "去确认联系人"
 SKIP_LABEL = "不保存"
 NONE_LABEL = "全部不保存"
-_KINDS = ("contact_create", "invoice_title_create", "deployment_create")
-_ROW_LABELS: dict[str, str] = {
-    "contact_create": "新建联系人",
-    "contact_supplement": "更新已有联系人",
-    "invoice_title_create": "新建开票抬头",
-    "deployment_create": "新建部署信息",
-}
-_FIELD_LABELS: dict[str, dict[str, str]] = {
-    "contact_create": {
-        "name": "姓名",
-        "gender": "性别",
-        "position": "职位",
-        "mobile": "手机号",
-        "email": "邮箱",
-        "wechat_id": "微信",
-        "is_decision_maker": "关键决策人",
-        "reports_to": "汇报对象",
-        "remark": "备注",
-    },
-    "contact_supplement": {
-        "name": "姓名",
-        "mobile": "手机号",
-        "email": "邮箱",
-        "wechat_id": "微信",
-        "reports_to": "汇报对象",
-        "remark": "追加备注",
-    },
-    "invoice_title_create": {
-        "title_type": "抬头类型",
-        "title": "开票抬头",
-        "taxpayer_id": "纳税人识别号",
-        "bank_name": "开户行",
-        "bank_account": "开户账号",
-        "address": "开票地址",
-        "phone": "电话",
-    },
-    "deployment_create": {
-        "deployment_name": "部署名称",
-        "server_address": "服务器地址",
-        "is_default": "默认部署",
-        "authorized_users": "授权人数",
-    },
-}
+# Kinds the extraction model may name; a supplement is only reached by matching an existing contact.
+_NOMINABLE = tuple(kind for kind, entry in ENTITIES.items() if entry.profile is not None and entry.profile.nominable)
+
+
+def _profile(kind: str) -> ProfileSpec | None:
+    entry = ENTITIES.get(kind)
+    return entry.profile if entry is not None else None
 
 
 def profile_row_label(kind: str) -> str:
-    return _ROW_LABELS.get(kind) or module_for(kind).LABEL
+    entry = entity_capability(kind)
+    return entry.profile.row_label if entry.profile is not None else entry.form.LABEL
 
 
 def go_action_label(item: ProfileProposalItem) -> str:
-    if item.kind == "contact_supplement":
+    if item.kind == CONTACT_SUPPLEMENT:
         if item.match_status in {"AMBIGUOUS_NAME", "MOBILE_CONFLICT"}:
             return GO_CONFIRM_CONTACT_LABEL
         return GO_SUPPLEMENT_LABEL
@@ -121,14 +92,12 @@ def format_profile_group(
     label = row_label or profile_row_label(kind)
     cleaned = summary.strip()
     prefixes = [f"{label}：", f"{label}:"]
-    try:
-        module_label = module_for(kind).LABEL
-    except KeyError:
-        module_label = ""
+    entry = ENTITIES.get(kind)
+    module_label = entry.form.LABEL if entry is not None else ""
     if module_label and module_label != label:
         prefixes.extend([f"{module_label}：", f"{module_label}:"])
-    if kind == "contact_supplement":
-        prefixes.extend(["补充已有联系人：", "补充已有联系人:", "补充 ", "更新 "])
+    if entry is not None and entry.profile is not None:
+        prefixes.extend(entry.profile.summary_prefixes)
     for prefix in prefixes:
         if cleaned.startswith(prefix):
             cleaned = cleaned[len(prefix):].strip()
@@ -143,7 +112,8 @@ def format_extracted_summary(
     max_items: int = 4,
     max_len: int = 120,
 ) -> str | None:
-    field_labels = _FIELD_LABELS.get(kind, {})
+    spec = _profile(kind)
+    field_labels = spec.field_labels if spec is not None else {}
     parts: list[str] = []
     seen: set[tuple[str, str]] = set()
     for entry in extracted:
@@ -167,7 +137,9 @@ def format_extracted_summary(
     return f"{text[:max_len - 1]}…" if len(text) > max_len else text
 _MAX_ITEMS = 6
 _SYSTEM_PROMPT = (
-    "你只从销售自己的话里找出值得单独存档的客户资料：联系人、开票抬头、部署信息。"
+    "你只从销售自己的话里找出值得单独存档的客户资料："
+    + "、".join(entity_capability(kind).form.LABEL for kind in _NOMINABLE)
+    + "。"
     "每项给出 kind、一句 summary、逐字照抄的原文 quote，以及按该 kind 的 keys 提取的字段，"
     "每个字段的 quote 必须逐字出自原文。只是沟通过程、没有可存资料时返回空列表；禁止推断原文没说的内容。"
 )
@@ -212,8 +184,8 @@ async def extract_profile_items(db: Session, task: AssistantTask, text: str) -> 
         api_host=host, api_key=key, model=model, output_mode=team_output_mode(db, task.team_id),
         temperature=0.0, system_prompt=_SYSTEM_PROMPT,
         user_prompt=json.dumps({
-            "kinds": {kind: {"record": module_for(kind).LABEL, "keys": dict(module_for(kind).EXTRACT_KEYS)}
-                      for kind in _KINDS},
+            "kinds": {form.KIND: {"record": form.LABEL, "keys": dict(form.EXTRACT_KEYS)}
+                      for form in (entity_capability(kind).form for kind in _NOMINABLE)},
             "output": {"items": [{"kind": "", "summary": "", "quote": "",
                                   "fields": [{"key": "", "value": "", "quote": ""}]}]},
             "text": text,
@@ -234,9 +206,12 @@ def _verified(text: str, extraction: ProfileExtraction) -> list[ProfileProposalI
     found: list[tuple[int, ProfileProposalItem]] = []
     for item in extraction.items:
         summary = item.summary.strip()[:120]
-        if item.kind not in _KINDS or not summary or not item.quote or len(item.quote) > 2000 or item.quote not in text:
+        if (
+            item.kind not in _NOMINABLE or not summary or not item.quote or len(item.quote) > 2000
+            or item.quote not in text
+        ):
             continue
-        keys = module_for(item.kind).EXTRACT_KEYS
+        keys = entity_capability(item.kind).form.EXTRACT_KEYS
         quotes = [
             EntityQuote(key=field.key, value=field.value.strip()[:2000], quote=field.quote)
             for field in item.fields
@@ -281,7 +256,7 @@ def _pre_match_contact(
         summary = f"补充 {match.contact.name}（{parts}）"[:120]
         return item.model_copy(
             update={
-                "kind": "contact_supplement",
+                "kind": CONTACT_SUPPLEMENT,
                 "summary": summary,
                 "target_contact_id": match.contact.id,
                 "match_status": "MATCHED",
@@ -292,7 +267,7 @@ def _pre_match_contact(
         summary = f"补充 {name}（有 {len(match.candidates)} 位同名，需选择）"[:120]
         return item.model_copy(
             update={
-                "kind": "contact_supplement",
+                "kind": CONTACT_SUPPLEMENT,
                 "summary": summary,
                 "match_status": "AMBIGUOUS_NAME",
             }
@@ -301,7 +276,7 @@ def _pre_match_contact(
         summary = f"补充 {match.contact.name}（手机号不一致，需确认）"[:120]
         return item.model_copy(
             update={
-                "kind": "contact_supplement",
+                "kind": CONTACT_SUPPLEMENT,
                 "summary": summary,
                 "target_contact_id": match.contact.id,
                 "match_status": "MOBILE_CONFLICT",
@@ -312,7 +287,7 @@ def _pre_match_contact(
 
 
 _PRE_MATCH_HOOKS: dict[str, Callable[[Session, AssistantTask, ProfileProposalItem], ProfileProposalItem | None]] = {
-    "contact_create": _pre_match_contact,
+    CONTACT_CREATE: _pre_match_contact,
 }
 
 
@@ -403,7 +378,7 @@ def answer_profile_proposals(db: Session, task: AssistantTask, choice: str) -> t
                 if child.waiting_type == AssistantWaitingType.OBJECT_SELECTION:
                     message = f"已打开「{item.summary}」的确认卡片，请先选择处理方式"
                 else:
-                    message = f"已打开「{item.summary}」的{module_for(item.kind).LABEL}表单，核对后保存"
+                    message = f"已打开「{item.summary}」的{entity_capability(item.kind).form.LABEL}表单，核对后保存"
             except (SQLAlchemyError, InvalidTaskTransitionError, TaskStateConflictError, ValueError):
                 logger.warning("assistant profile child failed task=%s item=%s", task.public_id, index, exc_info=True)
                 items[index] = item.model_copy(update={"decision": "failed"})

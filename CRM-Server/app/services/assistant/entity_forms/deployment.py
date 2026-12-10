@@ -20,7 +20,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 NAME = FieldSpec("deployment_name", "部署名称", required=True, max_length=100)
 ADDRESS = FieldSpec("server_address", "服务器地址", required=True, max_length=500,
@@ -36,7 +36,7 @@ def clean_address(raw: str) -> str:
 
 
 class DeploymentForm:
-    KIND = "deployment_create"
+    KIND: EntityKind = "deployment_create"
     LABEL = "部署信息"
     TARGET_PREFIX = "deployment"
     EXTRACT_KEYS: Mapping[str, str] = {

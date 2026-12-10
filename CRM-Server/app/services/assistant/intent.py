@@ -12,6 +12,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from app.schemas.assistant_conversation import ConversationLink
+from app.services.assistant.capability_registry import (
+    CONTACT_SUPPLEMENT,
+    creatable_labels,
+    entity_capability,
+    entity_kind_for,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -22,26 +28,11 @@ if TYPE_CHECKING:
     from app.services.assistant.reply_cards import ReplyCategory
 
 NOT_WRITTEN_SUFFIX = "这次没有写入。"
-CAPABILITIES = "我可以记跟进，也可以新建联系人、开票抬头、部署信息、商机、客户"
+CAPABILITIES = "我可以记跟进，也可以新建" + "、".join(creatable_labels())
 CONFIDENT = 0.8
 # Below CONFIDENT but at least this sure about a create: ask entity-vs-activity once instead of refusing.
 INTENT_QUESTION_FLOOR = 0.5
 
-ENTITY_TASK_KINDS: dict[str, TaskKind] = {
-    "CONTACT": "contact_create",
-    "INVOICE_TITLE": "invoice_title_create",
-    "DEPLOYMENT_INFO": "deployment_create",
-    "OPPORTUNITY": "opportunity_create",
-    "CUSTOMER": "customer_create",
-}
-ENTITY_LABELS: dict[TaskKind, str] = {
-    "contact_create": "联系人",
-    "contact_supplement": "联系人资料",
-    "invoice_title_create": "开票抬头",
-    "deployment_create": "部署信息",
-    "opportunity_create": "商机",
-    "customer_create": "客户",
-}
 _WRITE_ACTS = frozenset({"ASSERT_EVENT", "REQUEST_ACTION", "PROVIDE_SUPPLEMENT"})
 _ACTIVITY_ACTS = frozenset({*_WRITE_ACTS, "CORRECT"})
 
@@ -113,11 +104,7 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments:
 
     sure = min(confidence, plan.confidence)
     obj, operation = plan.business_object, plan.operation
-    entity_kind: TaskKind | None = None
-    if operation == "CREATE":
-        entity_kind = ENTITY_TASK_KINDS.get(obj)
-    elif obj == "CONTACT" and operation == "TRANSITION":
-        entity_kind = "contact_supplement"
+    entity_kind: TaskKind | None = entity_kind_for(obj, operation)
     if sure < CONFIDENT:
         if entity_kind is not None and plan.speech_act in _WRITE_ACTS and sure >= INTENT_QUESTION_FLOOR:
             return IntentVerdict(route="intent_question", task_kind=entity_kind)
@@ -131,7 +118,7 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments:
     if obj == "INVOICE_TITLE" and operation == "TRANSITION":
         return _refuse("申请开票请到发票管理", _INVOICES)
     if obj == "CONTACT" and operation == "TRANSITION" and plan.speech_act in _WRITE_ACTS:
-        return IntentVerdict(route="entity", task_kind="contact_supplement")
+        return IntentVerdict(route="entity", task_kind=CONTACT_SUPPLEMENT)
     if operation in {"TRANSITION", "DELETE"}:
         return _refuse("这里不修改或删除已有记录，请到对应业务页面处理", _EXISTING_RECORD_PAGES.get(obj, _CUSTOMERS))
     if operation == "CREATE" and obj in _UNSUPPORTED_CREATES:
@@ -163,7 +150,7 @@ def open_verdict_task(
         prompt = "这张图需要记成一条客户跟进，还是这次先不记录？"
         candidates = [{"id": "activity", "label": "记一条跟进"}, {"id": "cancel", "label": "这次不记录"}]
     else:
-        label = ENTITY_LABELS[verdict.task_kind]
+        label = entity_capability(verdict.task_kind).task_label
         prompt = f"这句要存为{label}，还是记一条跟进？"
         candidates = [{"id": "entity", "label": f"存为{label}"}, {"id": "activity", "label": "记一条跟进"}]
     task = apply_task_update(

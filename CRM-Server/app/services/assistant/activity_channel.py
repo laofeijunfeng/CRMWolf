@@ -36,6 +36,12 @@ MEETING_KINDS: tuple[str, ...] = (
 )
 CANONICAL_KINDS = frozenset(FOLLOW_UP_KINDS + MEETING_KINDS)
 
+
+def crosses_activity_family(current: object, kind: str) -> bool:
+    """Meeting and follow-up kinds carry different content; switching between them is a re-edit."""
+
+    return current in CANONICAL_KINDS and (current in MEETING_KINDS) != (kind in MEETING_KINDS)
+
 _PHONE_PHRASES = ("电话联系", "电话沟通", "电话跟进", "来电", "去电", "打电话", "通电话", "打了电话", "电话里")
 _PHONE_NEGATIVE = ("电话号码", "手机号", "座机", "留个电话", "留电话")
 _WECHAT_PHRASES = ("企业微信", "企微", "微信")

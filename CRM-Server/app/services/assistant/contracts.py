@@ -405,16 +405,20 @@ class TaskWaiting(BaseModel):
     hint: str | None = Field(default=None, max_length=400)
     temporal_target: TemporalWaitingTarget | None = None
     confirmation_payload: ConfirmationPayload | None = None
-    # Form waits (PROPOSAL_FORM, CONFIRMATION_EDIT, ENTITY_FORM) only: bumped on every form edit;
-    # submit_form must echo it.
+    # Required on form waits (PROPOSAL_FORM, CONFIRMATION_EDIT, ENTITY_FORM): bumped on every form edit and
+    # echoed by submit_form. Optional on CONFIRMATION (absent on snapshots that predate it): echoed by
+    # revise_confirmation_metadata. Forbidden elsewhere.
     form_revision: int | None = Field(default=None, ge=0)
     form_fields: list[dict[str, object]] | None = Field(default=None, max_length=20)
 
     @model_validator(mode="after")
     def match_confirmation_command(self) -> TaskWaiting:
-        if (self.form_revision is not None) != (self.type in FORM_WAITING_TYPES):
-            raise ValueError("form_revision is required on form waits and forbidden elsewhere")
-        if self.form_fields is not None and self.form_revision is None:
+        if self.type in FORM_WAITING_TYPES:
+            if self.form_revision is None:
+                raise ValueError("form_revision is required on form waits")
+        elif self.form_revision is not None and self.type != "CONFIRMATION":
+            raise ValueError("form_revision is only valid on form and confirmation waits")
+        if self.form_fields is not None and self.type not in FORM_WAITING_TYPES:
             raise ValueError("form fields require a form wait")
         payload = self.confirmation_payload
         if self.type != "CONFIRMATION":

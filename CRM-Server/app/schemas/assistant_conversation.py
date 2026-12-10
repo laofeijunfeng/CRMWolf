@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.assistant import AssistantTaskView, SubmitInputRequest  # noqa: TC001 -- Pydantic runtime models.
 from app.services.agent.semantic_plan import AgentSemanticPlan  # noqa: TC001 -- Pydantic runtime model.
-from app.services.agent.ui.schemas import AgentUIEnvelope  # noqa: TC001 -- Pydantic runtime model.
+from app.services.agent.ui.schemas import AgentUIEnvelope, TurnUIPlan  # noqa: TC001 -- Pydantic runtime models.
 from app.services.assistant.contracts import (
     ENTITY_KINDS,
     AcceptedProposalReceipt,
@@ -164,6 +164,7 @@ class ConversationMessage(ConversationModel):
     error_code: str | None = Field(default=None, exclude=True)
     retryable: bool | None = Field(default=None, exclude=True)
     query_ui: dict[str, object] | None = Field(default=None, exclude=True)
+    ui_plan: TurnUIPlan | None = Field(default=None, exclude=True)
     process_steps: list[dict[str, object]] = Field(default_factory=list, exclude=True)
     reply_category: ReplyCategory | None = Field(default=None, exclude=True)
 

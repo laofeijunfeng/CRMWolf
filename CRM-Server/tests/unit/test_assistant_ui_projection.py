@@ -244,13 +244,13 @@ def test_field_gap_does_not_repeat_the_prompt_as_text() -> None:
     task = _task(draft=draft, waiting=waiting)
     message = _message("m1", "请补充客户名称", task)
     envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
-    assert [block.type for block in envelope.blocks] == ["notice", "interaction"]
-    interaction = envelope.blocks[1]
+    assert [block.type for block in envelope.blocks] == ["interaction"]
+    interaction = envelope.blocks[0]
     assert interaction.interaction_type == "text_input"
     assert interaction.prompt == "请补充客户名称"
     assert interaction.state == "ACTIVE"
     assert interaction.submit_action_id == "act_1"
-    assert envelope.blocks[0].text == "客户：旧客户"
+    assert interaction.hint == "已确认：客户：旧客户"
     assert not any(block.type == "text" for block in envelope.blocks)
 
 
@@ -1586,9 +1586,10 @@ def test_large_fallback_preserves_every_task_without_exceeding_ui_contract():
     finalize_assistant_ui([message], focused_task=None, pending_choice=None)
     assert message.ui is not None
     AgentUIEnvelope.model_validate(message.ui.model_dump(mode="json"))
-    texts = "".join(block.text for block in message.ui.blocks if block.type == "notice")
+    blocks = [part for block in message.ui.blocks for part in (block.blocks if block.type == "composite" else [block])]
+    texts = "".join(block.text for block in blocks if block.type == "notice")
     assert all(f"任务{index:03d}" in texts for index in range(100))
-    assert len(message.ui.blocks) <= 30
+    assert len(blocks) <= 30
 
 
 def test_activity_legacy_receipt_is_covered_but_retains_accepted_result_ui():
@@ -1754,8 +1755,10 @@ def test_malformed_edit_form_does_not_expose_generic_input() -> None:
     focused = _task(waiting=waiting)
     message = _message("invalid", waiting.prompt, focused)
     finalize_assistant_ui([message], focused_task=focused, pending_choice=None)
-    assert [block.type for block in message.ui.blocks] == ["error"]
-    assert not message.ui.blocks[0].retryable
+    assert [block.type for block in message.ui.blocks] == ["notice"]
+    notice = message.ui.blocks[0]
+    assert (notice.tone, notice.text) == ("warning", "这条跟进的卡片暂时无法显示，请刷新后继续处理")
+    assert message.ui.state == "final"
 
 
 def test_activity_edit_and_reject_reasons_are_active_only_without_adding_primary_options() -> None:
@@ -2125,3 +2128,105 @@ def test_uncommitted_candidate_customer_is_not_treated_as_committed() -> None:
     result = next(block for block in envelope.blocks if block.type == "action_result")
     assert result.message == "活动类型：线上会议"
     assert result.entity_ref is None
+
+
+def _no_deterministic_ui(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.assistant import ui_projection
+
+    monkeypatch.setattr(
+        ui_projection, "get_settings", lambda: SimpleNamespace(ASSISTANT_DETERMINISTIC_UI_MODE=False)
+    )
+
+
+def _metric(block_id: str = "b_plan_metric") -> dict[str, object]:
+    return {
+        "id": block_id, "type": "metric_group",
+        "metrics": [{"key": "open", "label": "在跟商机", "value": {"kind": "number", "value": 12}}],
+    }
+
+
+def test_projection_bug_degrades_to_a_final_capability_notice_without_model_prose(monkeypatch) -> None:
+    from app.services.assistant import ui_projection
+
+    def broken(_message):
+        raise ValueError("broken projection")
+
+    monkeypatch.setattr(ui_projection, "_query_ui_blocks", broken)
+    message = _message("m1", "模型写的话", _task())
+    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+    assert envelope.state == "final"
+    assert [(block.type, block.tone) for block in envelope.blocks] == [("notice", "warning")]
+    assert envelope.blocks[0].text == "这条跟进的卡片暂时无法显示，请刷新后继续处理"
+
+
+def test_a_second_card_in_one_message_is_refused_rather_than_rendered(monkeypatch) -> None:
+    from app.services.assistant import ui_projection
+
+    original = ui_projection._waiting_blocks
+
+    def doubled(*args, **kwargs):
+        blocks = original(*args, **kwargs)
+        return (*blocks, blocks[-1].model_copy(update={"id": "b_interaction_extra"}))
+
+    monkeypatch.setattr(ui_projection, "_waiting_blocks", doubled)
+    waiting = TaskWaiting(
+        type="FIELD", field="customer", question_id="q1", prompt="请补充客户名称", action_id="act_1", expected_version=1
+    )
+    message = _message("m1", "请补充客户名称", _task(waiting=waiting))
+    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["notice"]
+    assert envelope.state == "final"
+
+
+def test_unavailable_proposal_rides_on_its_result_as_a_hint() -> None:
+    message = _message("m1", "商机已变化，这条建议不再提交", _task(), outcome="proposal_unavailable", proposal_receipt={
+        "kind": "customer_fact", "public_id": "customer_fact_one", "proposal_key": "fact_key",
+        "customer_public_id": _CUSTOMER_ID,
+    })
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["action_result"]
+    assert envelope.blocks[0].hint == "商机已变化，这条建议不再提交"
+
+
+def test_ui_plan_is_ignored_in_deterministic_mode_and_inside_tasks(monkeypatch) -> None:
+    plan = {"capability": "customer_create", "blocks": [_metric()]}
+    plain = _message("m1", "今天的情况", reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(plain, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["text"]
+    _no_deterministic_ui(monkeypatch)
+    in_task = _message("m2", "今天的情况", _task(), reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(in_task, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["text"]
+
+
+def test_valid_ui_plan_shares_the_display_slot_with_the_reply(monkeypatch) -> None:
+    _no_deterministic_ui(monkeypatch)
+    message = _message("m1", "今天的情况", reply_category="chitchat", ui_plan={"blocks": [_metric()]})
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["composite"]
+    assert [(part.type, part.id) for part in envelope.blocks[0].blocks] == [
+        ("text", "b_text_1"), ("metric_group", "b_plan_metric"),
+    ]
+    assert envelope.metadata.accessibility_label == "今天的情况 在跟商机 12"
+
+
+def test_pruned_ui_plan_keeps_only_structured_facts_behind_the_capability_prompt(monkeypatch) -> None:
+    from app.services.assistant.capability_registry import BY_KIND
+
+    _no_deterministic_ui(monkeypatch)
+    plan = {"capability": "customer_create", "blocks": [
+        {"id": "b_plan_text", "type": "text", "format": "plain", "text": "模型自己写的结论"},
+        {"id": "b_plan_card", "type": "interaction"},
+        _metric("b_text_1"),
+        _metric(),
+    ]}
+    message = _message("m1", "模型的回答", reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    parts = envelope.blocks[0].blocks
+    assert [(part.type, part.id) for part in parts] == [
+        ("notice", "b_notice_plan_1"), ("metric_group", "b_plan_metric"),
+    ]
+    assert parts[0].text == BY_KIND["customer_create"].fallback_prompt
+    assert "模型" not in envelope.metadata.accessibility_label

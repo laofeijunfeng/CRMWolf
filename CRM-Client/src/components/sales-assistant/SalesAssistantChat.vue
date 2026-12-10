@@ -27,6 +27,7 @@ import type { FeedbackError } from '@/types/feedback'
 import type { InteractionNotice } from '@/components/agent-ui/interactionNotice'
 import type { EntityRef, JsonObject } from '@/schemas/agent-contracts/common'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
+import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
 import { AssistantRejectReasonSchema } from '@/schemas/assistant-contracts'
 import type {
   AssistantTaskView, TaskKind, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
@@ -2543,7 +2544,7 @@ const showExplicitNone = (entry: ChatEntry): boolean => {
     && block.fields[0]?.key === 'next_action'
 }
 
-const entryBlocks = (entry: ChatEntry): NonNullable<ChatEntry['ui']>['blocks'] => entry.ui?.blocks ?? []
+const entryBlocks = (entry: ChatEntry): AgentUIRenderableBlock[] => flattenAgentUIBlocks(entry.ui?.blocks ?? [])
 const isUnknownResult = (entry: ChatEntry): boolean => entryBlocks(entry).some((block) =>
   (block.type === 'error' && block.code === 'UNKNOWN_COMMIT_RESULT')
   || (block.type === 'notice' && block.title === '结果待核对'))

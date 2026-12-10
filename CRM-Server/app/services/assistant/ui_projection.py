@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard, cast
 
 from pydantic import TypeAdapter, ValidationError
 
+from app.core.config import get_settings
 from app.schemas.assistant_conversation import (
     ConversationBoundary,
     ConversationDispositionProjection,
@@ -31,6 +32,7 @@ from app.services.agent.ui.schemas import (
     AgentUIBlock,
     AgentUIEnvelope,
     AgentUIMetadata,
+    CompositeBlock,
     EntityCardBlock,
     EntityListBlock,
     ErrorBlock,
@@ -51,8 +53,16 @@ from app.services.agent.ui.schemas import (
 )
 from app.services.assistant.activity_channel import CANONICAL_KINDS, kind_choice_candidates
 from app.services.assistant.activity_edit import activity_edit_time
-from app.services.assistant.entity_forms import ACTIONS as ENTITY_ACTIONS
-from app.services.assistant.entity_forms import module_for as entity_module_for
+from app.services.assistant.capability_registry import (
+    BY_KIND,
+    CONTACT_SUPPLEMENT,
+    CUSTOMER_CREATE,
+    ENTITIES,
+    INVOICE_TITLE_CREATE,
+    OPPORTUNITY_CREATE,
+    ResultHook,
+    entity_capability,
+)
 from app.services.assistant.failure_contract import (
     ORGANIZE_FAILURE_MESSAGE,
     QUALITY_GATE_FAILURE_MESSAGE,
@@ -73,7 +83,10 @@ from app.services.customer_activity_kinds import ACTIVITY_KIND_META
 from app.utils.public_id import is_follow_up_task_public_id, is_opportunity_public_id
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from app.schemas.assistant import AssistantTaskView, ProfileProposalRowView
+    from app.services.agent.ui.schemas import CompositePart
     from app.services.assistant.contracts import (
         ActivityPreview,
         ProposalCandidate,
@@ -201,7 +214,7 @@ def finalize_assistant_ui(
                 handled=handled.get(message.id),
             )
         except (ValidationError, ValueError):
-            message.ui = _failure_envelope(message, code="INTERNAL_ERROR", retryable=False, text=_UNAVAILABLE)
+            message.ui = _last_resort_envelope(message, None)
         message.links = _message_links(message)
     _enforce_conversation_single_active_interaction(messages)
 
@@ -574,14 +587,17 @@ def project_assistant_message(
         return _project_failure(message)
     if _is_completion_only(message):
         return None
-    result = _result_block(message)
+    try:
+        result = _result_block(message)
+    except (ValidationError, ValueError):
+        result = None
     try:
         return _project_message_blocks(
             message, result=result, active_waiting=active_waiting, active_boundary=active_boundary,
             submitted_kind=submitted_kind, handled=handled,
         )
     except (ValidationError, ValueError):
-        return _failure_envelope(message, code="INTERNAL_ERROR", retryable=False, text=_UNAVAILABLE, result=result)
+        return _last_resort_envelope(message, result)
 
 
 def _project_message_blocks(
@@ -593,51 +609,147 @@ def _project_message_blocks(
     submitted_kind: str | None,
     handled: HandledForm | None = None,
 ) -> AgentUIEnvelope:
-    process = _process_block(message)
+    try:
+        process = _process_block(message)
+    except (ValidationError, ValueError):
+        process = None  # The trace is decoration; a broken one is dropped alone.
+    lead: tuple[AgentUIBlock, ...] = (process,) if process is not None else ()
     query_projection = _query_ui_blocks(message)
     if query_projection is not None:
         query_blocks, result_set_id = query_projection
-        combined: tuple[AgentUIBlock, ...] = (
-            (process, *query_blocks)
-            if process is not None and all(b.id != process.id for b in query_blocks)
-            else query_blocks
-        )
-        return _envelope(message, combined, route="QUERY", result_set_id=result_set_id)
-    prefix_items: list[AgentUIBlock] = []
-    if process is not None:
-        prefix_items.append(process)
-    if result is not None:
-        prefix_items.append(result)
-    prefix = tuple(prefix_items)
+        return _envelope(message, (*lead, *_display_slot(query_blocks)), route="QUERY", result_set_id=result_set_id)
+    prefix = (*lead, result) if result is not None else lead
     if message.outcome == "proposal_unavailable":
-        blocks = (*prefix, NoticeBlock(id="b_notice_1", type="notice", tone="warning", code="PROPOSAL_UNAVAILABLE",
-                                       text=_plain(message.text) or _UNAVAILABLE))
-        return _envelope(message, blocks, route="WORKFLOW")
+        text = _plain(message.text) or _UNAVAILABLE
+        if result is not None:
+            return _envelope(message, (*lead, _with_hint(result, text)), route="WORKFLOW")
+        notice = NoticeBlock(id="b_notice_1", type="notice", tone="warning", code="PROPOSAL_UNAVAILABLE", text=text)
+        return _envelope(message, (*lead, notice), route="WORKFLOW")
     if (
         message.projection is not None
         and message.projection.disposition is not None
         and message.projection.disposition.card_role == "NONE"
         and _disposition_items(message) is not None
     ):
-        return _envelope(message, (*prefix, *_disposition_receipt_blocks(message)), route="WORKFLOW")
+        receipt_parts: list[CompositePart] = [result] if result is not None else []
+        receipt_parts.extend(_disposition_receipt_blocks(message))
+        return _envelope(message, (*lead, *_display_slot(receipt_parts)), route="WORKFLOW")
     waiting = message.task.waiting if message.task is not None else None
     if message.outcome == "activity_written" and waiting is not None and waiting.type == "FOLLOW_UP_DISPOSITION":
         return _envelope(message, prefix, route="WORKFLOW")
-    disposition = _disposition_blocks(message, active_waiting=active_waiting)
+    try:
+        disposition = _disposition_blocks(message, active_waiting=active_waiting)
+    except (ValidationError, ValueError):
+        return _envelope(message, _degraded_blocks(message, lead, result), route="WORKFLOW")
     if disposition is not None:
-        return _envelope(message, (*prefix, *disposition), route="WORKFLOW")
+        # A notice-only batch shares the display slot with this event's result.
+        batch_parts: list[CompositePart] = [
+            b for b in (result, *disposition) if isinstance(b, (ActionResultBlock, NoticeBlock))
+        ]
+        interactions = [b for b in disposition if isinstance(b, InteractionBlock)]
+        return _envelope(message, (*lead, *_display_slot(batch_parts), *interactions), route="WORKFLOW")
     if message.boundary is not None:
-        return _envelope(message, (*prefix, _boundary_block(message, active=active_boundary)), route="CLARIFY")
+        try:
+            boundary = _boundary_block(message, active=active_boundary)
+        except (ValidationError, ValueError):
+            return _envelope(message, _degraded_blocks(message, lead, result), route="CLARIFY")
+        return _envelope(message, (*prefix, boundary), route="CLARIFY")
     if waiting is not None:
-        blocks = _waiting_blocks(message, waiting, active=active_waiting, submitted_kind=submitted_kind,
-                                 include_prose=result is None, handled=handled)
+        try:
+            blocks = _waiting_blocks(message, waiting, active=active_waiting, submitted_kind=submitted_kind,
+                                     include_prose=result is None, handled=handled)
+        except (ValidationError, ValueError):
+            return _envelope(message, _degraded_blocks(message, lead, result), route="WORKFLOW")
         return _envelope(message, (*prefix, *blocks), route="WORKFLOW")
     if result is not None:
         return _envelope(message, prefix, route="WORKFLOW")
+    route: Literal["WORKFLOW", "CHITCHAT"] = "CHITCHAT" if message.reply_category == "chitchat" else "WORKFLOW"
+    planned = _planned_display(message)
+    if planned is not None:
+        return _envelope(message, (*lead, *_display_slot(planned)), route=route)
     text = _plain(message.text) or _UNAVAILABLE
     block = _project_reply_block(message, text)
-    route: Literal["WORKFLOW", "CHITCHAT"] = "CHITCHAT" if message.reply_category == "chitchat" else "WORKFLOW"
-    return _envelope(message, (*prefix, block), route=route)
+    return _envelope(message, (*lead, block), route=route)
+
+
+def _fallback_prompt(kind: str | None) -> str:
+    entry = BY_KIND.get(kind) if kind is not None else None
+    return entry.fallback_prompt if entry is not None else _UNAVAILABLE
+
+
+def _with_hint(result: ActionResultBlock, text: str) -> ActionResultBlock:
+    return result.model_copy(update={"hint": _clip(text, 400)})
+
+
+def _degraded_blocks(
+    message: ConversationMessage, lead: tuple[AgentUIBlock, ...], result: ActionResultBlock | None,
+) -> tuple[AgentUIBlock, ...]:
+    """A broken interaction degrades alone to its capability's deterministic prompt; model prose is dropped."""
+
+    text = _fallback_prompt(message.task.task_kind if message.task is not None else None)
+    if result is not None:
+        return (*lead, _with_hint(result, text))
+    return (*lead, NoticeBlock(id="b_notice_1", type="notice", tone="warning", text=text))
+
+
+def _last_resort_envelope(message: ConversationMessage, result: ActionResultBlock | None) -> AgentUIEnvelope:
+    """Projection broke past per-block degradation: keep one deterministic display, never a failed card."""
+
+    logger.warning("assistant_ui_projection_last_resort message_id=%s", message.id, exc_info=True)
+    return _envelope(message, _degraded_blocks(message, (), result), route="WORKFLOW")
+
+
+def _display_slot(blocks: Sequence[CompositePart]) -> tuple[AgentUIBlock, ...]:
+    """Several read-only blocks share the message's one display slot as a composite (Q5)."""
+
+    if len(blocks) <= 1:
+        return tuple(blocks)
+    return (CompositeBlock(id="b_composite_1", type="composite", blocks=list(blocks)),)
+
+
+# Ids the deterministic projection may place beside planned blocks.
+_RESERVED_BLOCK_IDS = frozenset({"b_process_1", "b_composite_1", "b_text_1", "b_notice_reply_1", "b_notice_plan_1"})
+
+
+def _planned_display(message: ConversationMessage) -> tuple[CompositePart, ...] | None:
+    """Guardrail #3: a model ui_plan only shapes read-only replies; any pruning drops the model prose."""
+
+    plan = message.ui_plan
+    if (
+        plan is None
+        or get_settings().ASSISTANT_DETERMINISTIC_UI_MODE
+        or message.task is not None
+        or message.outcome is not None
+    ):
+        return None
+    parts: list[CompositePart] = []
+    seen = set(_RESERVED_BLOCK_IDS)
+    pruned = False
+    for raw in plan.blocks:
+        try:
+            block = _BLOCK_ADAPTER.validate_python(raw)
+        except (ValidationError, ValueError):
+            pruned = True
+            continue
+        if isinstance(block, (InteractionBlock, ProcessBlock)):
+            pruned = True
+            continue
+        for part in block.blocks if isinstance(block, CompositeBlock) else (block,):
+            if part.id in seen:
+                pruned = True
+                continue
+            seen.add(part.id)
+            parts.append(part)
+    lead: CompositePart
+    if pruned:
+        # A plan that needed pruning is untrusted as prose; keep only its structured facts.
+        parts = [part for part in parts if not isinstance(part, TextBlock)]
+        lead = NoticeBlock(id="b_notice_plan_1", type="notice", tone="warning", text=_fallback_prompt(plan.capability))
+    elif parts:
+        lead = _project_reply_block(message, _plain(message.text) or _UNAVAILABLE)
+    else:
+        return None
+    return (lead, *parts[:27])
 
 
 def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
@@ -880,10 +992,10 @@ def _waiting_blocks(
     # An entity form's title already says what is being created; the prose would repeat it.
     if include_prose and prose and prose != prompt and waiting.type != "ENTITY_FORM":
         blocks.append(_project_reply_block(message, prose))
-    if message.task is not None and waiting.type == "FIELD":
-        notice = _accepted_notice(message.task.draft)
-        if notice is not None:
-            blocks.append(notice)
+    accepted = _accepted_summary(message.task.draft) if message.task is not None and waiting.type == "FIELD" else None
+    if accepted is not None:
+        hint = "；".join(part for part in (accepted, interaction.hint) if part)
+        interaction = interaction.model_copy(update={"hint": _clip(hint, 400)})
     blocks.append(interaction)
     return tuple(blocks)
 
@@ -936,15 +1048,16 @@ def _form_interaction(
     summary: str | None = None
     if waiting.type == "ENTITY_FORM":
         kind = (waiting.field or "").removeprefix("entity:")
-        if kind not in ENTITY_ACTIONS:
+        entry = ENTITIES.get(kind)
+        if entry is None:
             raise ValueError("missing frozen form")
         if not active and handled is not None:
-            summary = _entity_form_summary(entity_module_for(kind).LABEL, handled, kind=kind)
-        business_action = ENTITY_ACTIONS[kind]
+            summary = _entity_form_summary(entry.form.LABEL, handled, kind=kind)
+        business_action = entry.business_action
         expected_field = waiting.field
-        allowed = entity_module_for(kind).FIELD_KEYS
+        allowed = entry.form.FIELD_KEYS
         entity_draft = message.task.draft.entity if message.task is not None else None
-        if active and kind != "customer_create" and entity_draft is not None:
+        if active and kind != CUSTOMER_CREATE and entity_draft is not None:
             subject = _receipt_entity(entity_draft.customer_public_id,
                                       customer_name=_plain(entity_draft.customer_name or ""))
     else:
@@ -1097,6 +1210,7 @@ def _confirmation(
         submit_on_select=active,
         submit_action_id=action_id if active else None,
         secondary_action=InteractionOption(value="request_edit", label="修改内容") if edit_enabled else None,
+        form_revision=waiting.form_revision if edit_enabled else None,
         cancel_reasons=[
             InteractionOption(value="wrong_customer", label="客户不对"),
             InteractionOption(value="wrong_content", label="内容不对"),
@@ -1570,7 +1684,7 @@ def _boundary_block(message: ConversationMessage, *, active: bool) -> Interactio
     )
 
 
-def _accepted_notice(draft: TaskDraft) -> NoticeBlock | None:
+def _accepted_summary(draft: TaskDraft) -> str | None:
     parts: list[str] = []
     if draft.customer.status == "ACCEPTED" and (draft.customer.value or "").strip():
         parts.append(f"客户：{draft.customer.value}")
@@ -1580,7 +1694,7 @@ def _accepted_notice(draft: TaskDraft) -> NoticeBlock | None:
         parts.append("下一步：已确认")
     if not parts:
         return None
-    return NoticeBlock(id="b_notice_1", type="notice", tone="info", title="已确认", text="、".join(parts))
+    return f"已确认：{'、'.join(parts)}"
 
 
 def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
@@ -1589,6 +1703,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
         return None
     proposal = message.proposal_receipt
     customer_name = _committed_customer_name(message.task)
+    hook: ResultHook | None = None
     if proposal is not None and proposal.kind in _PROPOSAL_LABELS:
         title, fallback = {
             "opportunity_stage": ("商机阶段已推进", "商机阶段"),
@@ -1616,6 +1731,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
         subject = _receipt_entity(proposal.customer_public_id, customer_name=customer_name)
     elif message.entity_receipt is not None:
         title, detail, entity, subject = _entity_result(message)
+        hook = entity_capability(message.entity_receipt.kind).result_hook
     elif message.outcome == "activity_written":
         title, detail = "活动已写入", _result_message(message)
         activity_id = message.projection.activity_public_id if message.projection else None
@@ -1630,7 +1746,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
         subject = entity
     else:
         return None
-    return ActionResultBlock(
+    block = ActionResultBlock(
         id="b_result_1",
         type="action_result",
         action_id=_clip(message.id, 128),
@@ -1640,6 +1756,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
         entity_ref=entity,
         subject=subject,
     )
+    return block if hook is None else hook(message, block)
 
 
 def _receipt_entity(
@@ -1669,16 +1786,6 @@ def _receipt_entity(
     )
 
 
-_ENTITY_RESULTS: dict[str, tuple[str, str, str | None]] = {
-    "contact_create": ("联系人已保存", "联系人", "contacts"),
-    "contact_supplement": ("联系人资料已补充", "联系人", "contacts"),
-    "invoice_title_create": ("开票抬头已保存", "开票抬头", "invoice_titles"),
-    "deployment_create": ("部署信息已保存", "部署信息", "deployments"),
-    "customer_create": ("客户已创建", "客户", None),
-    "opportunity_create": ("商机已创建", "商机", None),
-}
-
-
 def _entity_result(message: ConversationMessage) -> tuple[str, str, EntityRef | None, EntityRef | None]:
     """One directly created (or already existing) CRM record, linked on its customer page.
 
@@ -1687,30 +1794,31 @@ def _entity_result(message: ConversationMessage) -> tuple[str, str, EntityRef | 
 
     receipt = message.entity_receipt
     assert receipt is not None
-    title, label, tab = _ENTITY_RESULTS[receipt.kind]
+    shown = entity_capability(receipt.kind).receipt
+    title, label, tab = shown.title, shown.label, shown.customer_tab
     name = _clip(_plain(receipt.name), 200)
     entity_draft = message.task.draft.entity if message.task is not None else None
     customer_name = (
-        name if receipt.kind == "customer_create"
+        name if receipt.kind == CUSTOMER_CREATE
         else _plain(entity_draft.customer_name or "") if entity_draft is not None else ""
     )
     lines = [f"{label}：{name}" if name else label]
-    if receipt.kind != "customer_create" and customer_name:
+    if receipt.kind != CUSTOMER_CREATE and customer_name:
         lines.append(f"客户：{customer_name}")
     if receipt.outcome == "existing":
         title = (
             "联系人资料已存在，未重复写入"
-            if receipt.kind == "contact_supplement"
+            if receipt.kind == CONTACT_SUPPLEMENT
             else f"{label}已存在，未重复创建"
         )
     elif receipt.approval_phase == "pending_review":
         title = f"{title}，待审批"
-    if receipt.kind == "contact_supplement" and receipt.summary:
+    if receipt.kind == CONTACT_SUPPLEMENT and receipt.summary:
         lines.append(f"补充内容：{_clip(_plain(receipt.summary), 400)}")
-    if receipt.kind == "invoice_title_create":
+    if receipt.kind == INVOICE_TITLE_CREATE:
         lines.append("申请开票去发票管理")
     subject = _receipt_entity(receipt.customer_public_id, customer_name=customer_name, tab=tab)
-    if receipt.kind == "opportunity_create" and receipt.outcome == "created":
+    if receipt.kind == OPPORTUNITY_CREATE and receipt.outcome == "created":
         entity = _receipt_entity(receipt.customer_public_id, customer_name=customer_name,
                                  opportunity_id=receipt.public_id, name=name)
     else:
@@ -1766,25 +1874,6 @@ def _text_block(text: str) -> TextBlock:
     return TextBlock(id="b_text_1", type="text", format="plain", text=text)
 
 
-def _failure_envelope(
-    message: ConversationMessage,
-    *,
-    code: AgentErrorCode,
-    retryable: bool,
-    text: str,
-    result: ActionResultBlock | None = None,
-) -> AgentUIEnvelope:
-    error = ErrorBlock(
-        id="b_error_1",
-        type="error",
-        code=code,
-        title="遇到问题" if code == "INTERNAL_ERROR" else "这次没处理成",
-        message=text,
-        retryable=retryable,
-    )
-    return _envelope(message, (result, error) if result is not None else (error,), route="WORKFLOW", state="failed")
-
-
 def _demote_interaction(block: InteractionBlock) -> InteractionBlock:
     if block.state != "ACTIVE":
         return block
@@ -1795,19 +1884,6 @@ def _demote_interaction(block: InteractionBlock) -> InteractionBlock:
             "secondary_action": None,
             "cancel_reasons": [],
         }
-    )
-
-
-def _enforce_single_active_interaction(blocks: tuple[AgentUIBlock, ...]) -> tuple[AgentUIBlock, ...]:
-    active_indices = [
-        index for index, block in enumerate(blocks) if isinstance(block, InteractionBlock) and block.state == "ACTIVE"
-    ]
-    if len(active_indices) <= 1:
-        return blocks
-    demote = set(active_indices[:-1])
-    return tuple(
-        _demote_interaction(block) if index in demote and isinstance(block, InteractionBlock) else block
-        for index, block in enumerate(blocks)
     )
 
 
@@ -1877,21 +1953,24 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
     return ProcessBlock(id="b_process_1", type="process", title="处理过程", items=items)
 
 
-def _query_ui_blocks(message: ConversationMessage) -> tuple[tuple[AgentUIBlock, ...], str | None] | None:
+def _query_ui_blocks(message: ConversationMessage) -> tuple[tuple[CompositePart, ...], str | None] | None:
     payload = message.query_ui
     if not isinstance(payload, dict):
         return None
     raw_blocks = payload.get("blocks")
     if not isinstance(raw_blocks, list) or not raw_blocks:
         return None
-    blocks: list[AgentUIBlock] = []
-    seen_ids: set[str] = set()
+    blocks: list[CompositePart] = []
+    seen_ids: set[str] = {"b_process_1", "b_composite_1"}
     for item in raw_blocks:
         if not isinstance(item, dict):
             continue
         try:
             validated = _BLOCK_ADAPTER.validate_python(item)
         except (ValidationError, ValueError):
+            continue
+        # A query answer is read-only: stored interaction, process or nested composite blocks never render.
+        if isinstance(validated, (InteractionBlock, ProcessBlock, CompositeBlock)):
             continue
         if validated.id in seen_ids:
             continue
@@ -1919,15 +1998,15 @@ def _envelope(
     actions: tuple[AgentUIAction, ...] = (),
     result_set_id: str | None = None,
 ) -> AgentUIEnvelope:
-    normalized_blocks = _enforce_single_active_interaction(blocks)
-    label = _accessibility(normalized_blocks)
+    _check_card_budget(blocks)
+    label = _accessibility(blocks)
     return AgentUIEnvelope(
         schema_version="crm.agent.ui.v1",
         message_id=_message_number(message.id),
         turn_id=_clip(message.id, 128),
         role="assistant",
         state=state,
-        blocks=list(normalized_blocks),
+        blocks=list(blocks),
         suggested_actions=list(actions),
         metadata=AgentUIMetadata(
             display="MESSAGE",
@@ -2075,7 +2154,7 @@ def _handled_forms(messages: list[ConversationMessage]) -> dict[str, HandledForm
 
 
 def _entity_form_summary(label: str, handled: HandledForm, *, kind: str = "") -> str:
-    action = f"补充{label}" if kind == "contact_supplement" else f"新建{label}"
+    action = f"补充{label}" if kind == CONTACT_SUPPLEMENT else f"新建{label}"
     if handled.outcome == "cancelled":
         return f"已取消 · {action}"
     if handled.outcome == "deferred":
@@ -2119,10 +2198,27 @@ def _plain(value: str | None) -> str:
     return text
 
 
+def _check_card_budget(blocks: tuple[AgentUIBlock, ...]) -> None:
+    """Guardrail #4: one display block and one interaction per message; process is exempt."""
+
+    interactions = sum(isinstance(block, InteractionBlock) for block in blocks)
+    displays = sum(not isinstance(block, (InteractionBlock, ProcessBlock)) for block in blocks)
+    if interactions > 1 or displays > 1:
+        raise ValueError(f"card budget exceeded: {displays} display, {interactions} interaction blocks")
+
+
 def _accessibility(blocks: tuple[object, ...]) -> str:
     parts: list[str] = []
+    _accessibility_parts(blocks, parts)
+    label = " ".join(part for part in parts if part).strip()
+    return _clip(label or _UNAVAILABLE, 10000)
+
+
+def _accessibility_parts(blocks: Sequence[object], parts: list[str]) -> None:
     for block in blocks:
-        if isinstance(block, TextBlock):
+        if isinstance(block, CompositeBlock):
+            _accessibility_parts(block.blocks, parts)
+        elif isinstance(block, TextBlock):
             parts.append(block.text)
         elif isinstance(block, InteractionBlock):
             parts.append(block.prompt)
@@ -2137,7 +2233,7 @@ def _accessibility(blocks: tuple[object, ...]) -> str:
             parts.append(block.title)
             parts.append(block.message)
         elif isinstance(block, MetricGroupBlock):
-            parts.extend(f"{metric.label} {metric.value}" for metric in block.metrics)
+            parts.extend(f"{metric.label} {metric.value.display or metric.value.value}" for metric in block.metrics)
         elif isinstance(block, EntityListBlock):
             parts.append(f"共 {block.total} 项")
             parts.extend(item.entity_ref.display_name for item in block.items[:5])
@@ -2153,8 +2249,6 @@ def _accessibility(blocks: tuple[object, ...]) -> str:
             parts.append(f"第 {block.range_start}-{block.range_end} 条")
         elif isinstance(block, ProcessBlock):
             parts.append(block.title)
-    label = " ".join(part for part in parts if part).strip()
-    return _clip(label or _UNAVAILABLE, 10000)
 
 
 def _message_number(message_id: str) -> int:

@@ -20,6 +20,7 @@ from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_turn import AssistantTurn
 from app.models.team import UserTeam
 from app.schemas.assistant import (
+    AssistantCapabilitiesView,
     AssistantTaskReconcileResponse,
     AssistantTaskView,
     AssistantTurnEventView,
@@ -227,6 +228,25 @@ async def list_pending_drafts(
     from app.services.assistant.entity_tasks import pending_drafts
 
     return pending_drafts(db, team_id=team_id, user_id=current_user.id)
+
+
+@router.get("/capabilities", response_model=AssistantCapabilitiesView)
+async def get_capabilities(
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> AssistantCapabilitiesView:
+    """Role visibility only; object-level rights are still checked when the action is submitted."""
+
+    from app.crud.permission import permission_crud
+    from app.services.assistant.capability_registry import compile_capabilities
+
+    compiled = compile_capabilities(
+        permission.code for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
+    )
+    return AssistantCapabilitiesView.model_validate(
+        {"team_id": team_id, "fingerprint": compiled.fingerprint, "actions": compiled.actions}
+    )
 
 
 @router.get("/tasks/latest/active", response_model=AssistantTaskView | None)

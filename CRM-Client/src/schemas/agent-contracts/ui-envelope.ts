@@ -20,7 +20,9 @@ export const AgentUIEnvelopeSchema = z.object({
   suggested_actions: z.array(AgentUIActionSchema).max(10).default([]),
   metadata: AgentUIMetadataSchema
 }).strict().superRefine((envelope, context) => {
-  const blockIds = envelope.blocks.map(block => block.id)
+  const blockIds = envelope.blocks.flatMap(block => (
+    block.type === 'composite' ? [block.id, ...block.blocks.map(part => part.id)] : [block.id]
+  ))
   if (new Set(blockIds).size !== blockIds.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'block ids must be unique within an envelope', path: ['blocks'] })
   }

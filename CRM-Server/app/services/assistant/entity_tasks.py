@@ -19,6 +19,15 @@ from sqlalchemy import update as sql_update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus, AssistantWaitingType
+from app.services.assistant.capability_registry import (
+    CONTACT_CREATE,
+    CONTACT_SUPPLEMENT,
+    CUSTOMER_CREATE,
+    ENTITIES,
+    INVOICE_TITLE_CREATE,
+    OPPORTUNITY_CREATE,
+    entity_capability,
+)
 from app.services.assistant.contact_matching import (
     extract_contact_signals,
     list_customer_contacts,
@@ -34,12 +43,10 @@ from app.services.assistant.contracts import (
 )
 from app.services.assistant.crm_effects import AssistantCRMCommand, checked_effect, record_effect
 from app.services.assistant.entity_forms import (
-    ACTIONS,
     Canonical,
     EntityFormError,
     EntityFormModule,
     FormContext,
-    module_for,
     value,
 )
 from app.services.assistant.events import stage
@@ -74,19 +81,7 @@ CONTACT_FIELD = "contact_select"
 CONTACT_CONFLICT_FIELD = "contact_mobile_conflict"
 CREATE_NEW_CONTACT = "create_new_contact"
 KEEP_EXISTING_CONTACT = "keep_existing_contact"
-_CUSTOMER_KIND = "customer_create"
-_CONTACT_CREATE_KIND = "contact_create"
-_CONTACT_SUPPLEMENT_KIND = "contact_supplement"
 _CLAIM = "proposal_command_claim"
-# Frozen form key that names the record on a reconciled receipt.
-_NAME_KEYS = {
-    "contact_create": "name",
-    "contact_supplement": "name",
-    "invoice_title_create": "title",
-    "deployment_create": "deployment_name",
-    "customer_create": "account_name",
-    "opportunity_create": "opportunity_name",
-}
 _NOT_SAVED_HINT = "没有保存，表单内容都还在"
 # Parking an open form (D20): the draft waits in 「待补充」 with no expiry and nothing written.
 _DEFER_PHRASES = ("稍后再补", "先放着", "晚点再补", "回头再补")
@@ -110,7 +105,7 @@ def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEn
             AssistantTask.team_id == team_id,
             AssistantTask.user_id == user_id,
             AssistantTask.status == AssistantTaskStatus.ACTIVE,
-            AssistantTask.task_kind.in_(tuple(ACTIONS)),
+            AssistantTask.task_kind.in_(tuple(ENTITIES)),
         )
         .order_by(AssistantTask.last_modified_time.desc(), AssistantTask.id.desc())
         .limit(50)
@@ -120,9 +115,8 @@ def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEn
     for task in tasks:
         waiting = load_waiting(task)
         entity = load_draft(task).entity
-        draft_label = "补充联系人资料" if task.task_kind == _CONTACT_SUPPLEMENT_KIND else module_for(task.task_kind).LABEL
         views.append(PendingEntityDraftView(
-            public_id=task.public_id, task_kind=task.task_kind, label=draft_label,
+            public_id=task.public_id, task_kind=task.task_kind, label=entity_capability(task.task_kind).draft_label,
             customer_name=entity.customer_name if entity is not None else None,
             waiting_type=waiting.type if waiting is not None else None,
             prompt=waiting.prompt if waiting is not None else None,
@@ -197,7 +191,7 @@ def _verified(
     ][:40]
     named = extraction.customer_name
     name = named.value.strip()[:200] if named is not None and named.quote in text and named.value.strip() else None
-    return quotes, (None if module.KIND == _CUSTOMER_KIND else name)
+    return quotes, (None if module.KIND == CUSTOMER_CREATE else name)
 
 
 def _outcome(
@@ -247,29 +241,20 @@ def _permission_refusal(db: Session, task: AssistantTask, kind: str, customer: C
     from app.core.exceptions import AppException
     from app.services.assistant.crm_proposal_commands import _customer_right, _customer_view, _permissions
 
+    entry = entity_capability(kind)
     try:
-        if kind == _CUSTOMER_KIND:
-            return None if "customer:create" in _permissions(db, task) else "你没有新建客户的权限"
-        if customer is None:
-            raise InvalidTaskTransitionError("entity permission check requires a bound customer")
-        name = customer.account_name
-        try:
-            if kind == "opportunity_create":
-                _customer_view(db, task, customer)
-            elif kind in (_CONTACT_CREATE_KIND, _CONTACT_SUPPLEMENT_KIND):
-                _customer_right(db, task, customer, "contact")
-            else:
-                _customer_right(db, task, customer, "billing")
-        except (HTTPException, AppException):
-            if kind == "opportunity_create":
-                return f"你没有查看客户“{name}”的权限"
-            if kind in (_CONTACT_CREATE_KIND, _CONTACT_SUPPLEMENT_KIND):
-                return f"你没有管理客户“{name}”联系人的权限"
-            return f"你没有修改客户“{name}”开票或部署信息的权限"
-        if kind == "invoice_title_create" and "invoice:title:create" not in _permissions(db, task):
-            return "你没有新建开票抬头的权限"
-        if kind == "opportunity_create" and "opportunity:create" not in _permissions(db, task):
-            return "你没有新建商机的权限"
+        if entry.customer_right is not None:
+            if customer is None:
+                raise InvalidTaskTransitionError("entity permission check requires a bound customer")
+            try:
+                if entry.customer_right == "view":
+                    _customer_view(db, task, customer)
+                else:
+                    _customer_right(db, task, customer, entry.customer_right)
+            except (HTTPException, AppException):
+                return entry.customer_denied.format(name=customer.account_name)
+        if entry.create_permission is not None and entry.create_permission not in _permissions(db, task):
+            return entry.create_denied
     except PermissionError:
         return "你的账号已不在当前团队或已停用"
     return None
@@ -307,9 +292,9 @@ def _user(db: Session, task: AssistantTask) -> User | None:
 async def handle_entity_task(
     db: Session, task: AssistantTask, user_input: AssistantInput, *, reporter: ProgressReporter
 ) -> CoordinatorOutcome:
-    if task.task_kind not in ACTIONS:
+    if task.task_kind not in ENTITIES:
         raise InvalidTaskTransitionError(f"task kind {task.task_kind} is not a direct-create entity")
-    module = module_for(task.task_kind)
+    module = entity_capability(task.task_kind).form
     user = _user(db, task)
     if user is None:
         return _refuse(db, task, "你的账号已不在当前团队或已停用")
@@ -383,12 +368,12 @@ async def _intake(
         kind=module.KIND, customer_name=customer_name, extracted=quotes, source_text=source,
         credentials_mentioned=extraction.credentials_mentioned,
     )
-    if module.KIND == "invoice_title_create" and not customer_name:
+    if module.KIND == INVOICE_TITLE_CREATE and not customer_name:
         from app.services.assistant.entity_forms.invoice_title import customer_lookup
 
         # A company title is usually the customer's own name: try it before asking (CRM-195).
         entity = entity.model_copy(update={"customer_name": customer_lookup(quotes)})
-    if module.KIND == _CUSTOMER_KIND:
+    if module.KIND == CUSTOMER_CREATE:
         refusal = _permission_refusal(db, task, module.KIND, None)
         if refusal is not None:
             return _refuse(db, task, refusal)
@@ -460,7 +445,7 @@ def _select_customer(
 ) -> CoordinatorOutcome:
     entity = _entity(task)
     if choice == NEW_CUSTOMER:
-        refusal = _permission_refusal(db, task, _CUSTOMER_KIND, None)
+        refusal = _permission_refusal(db, task, CUSTOMER_CREATE, None)
         if refusal is not None:
             return _refuse(db, task, refusal)
         name = entity.customer_name
@@ -578,11 +563,11 @@ def _switch_to_contact_create(
     entity: EntityDraft,
     customer: Customer,
 ) -> CoordinatorOutcome:
-    task.task_kind = _CONTACT_CREATE_KIND
-    create_module = module_for(_CONTACT_CREATE_KIND)
+    task.task_kind = CONTACT_CREATE
+    create_module = entity_capability(CONTACT_CREATE).form
     switched = entity.model_copy(
         update={
-            "kind": _CONTACT_CREATE_KIND,
+            "kind": CONTACT_CREATE,
             "target_contact_id": None,
             "target_contact_revision": None,
             "target_contact_name": None,
@@ -658,7 +643,7 @@ def _bind_and_issue(
     entity = entity.model_copy(update={
         "customer_public_id": customer.public_id, "customer_name": customer.account_name[:200],
     })
-    if module.KIND == _CONTACT_SUPPLEMENT_KIND:
+    if module.KIND == CONTACT_SUPPLEMENT:
         contacts = list_customer_contacts(db, team_id=task.team_id, customer_id=customer.id)
         if entity.target_contact_id is not None:
             target = next((c for c in contacts if c.id == entity.target_contact_id), None)
@@ -704,9 +689,9 @@ def _issue_form(
     action_name: str, inline: bool = False, errors: dict[str, str] | None = None, hint: str | None = None,
     fence: bool = False, flag_cleared: bool = False,
 ) -> CoordinatorOutcome:
-    form = module_for(_CUSTOMER_KIND) if inline else module
-    customer = None if form.KIND == _CUSTOMER_KIND else _customer(db, task, entity.customer_public_id)
-    if form.KIND != _CUSTOMER_KIND and customer is None:
+    form = entity_capability(CUSTOMER_CREATE).form if inline else module
+    customer = None if form.KIND == CUSTOMER_CREATE else _customer(db, task, entity.customer_public_id)
+    if form.KIND != CUSTOMER_CREATE and customer is None:
         return _ask_customer(db, task, entity.model_copy(update={"customer_public_id": None}), "存到哪个客户？")
     values = entity.customer_fields if inline else entity.fields
     ctx = FormContext(db, task, user, customer, entity)
@@ -717,7 +702,7 @@ def _issue_form(
     if entity.credentials_mentioned and not inline:
         notes.append("账号密码不会保存")
     # The title only names the action; the customer is the form's subject line, linked to its page.
-    if form.KIND == _CONTACT_SUPPLEMENT_KIND:
+    if form.KIND == CONTACT_SUPPLEMENT:
         target_bits = [part for part in (entity.target_contact_name, mask_mobile(entity.target_contact_mobile)) if part]
         prompt = (
             f"补充联系人资料 · {target_bits[0]}（{target_bits[1]}）"
@@ -796,13 +781,13 @@ def _resume(
     """Re-issue the parked form with fresh permission, duplicates and options; never re-prepares values."""
 
     entity = _entity(task)
-    inline = waiting.field == f"entity:{_CUSTOMER_KIND}" and module.KIND != _CUSTOMER_KIND
+    inline = waiting.field == f"entity:{CUSTOMER_CREATE}" and module.KIND != CUSTOMER_CREATE
     customer = None
-    if module.KIND != _CUSTOMER_KIND and not inline:
+    if module.KIND != CUSTOMER_CREATE and not inline:
         customer = _customer(db, task, entity.customer_public_id)
         if customer is None:
             return _resolve_customer(db, task, module, user, entity.model_copy(update={"customer_public_id": None}))
-    refusal = _permission_refusal(db, task, _CUSTOMER_KIND if inline else module.KIND, customer)
+    refusal = _permission_refusal(db, task, CUSTOMER_CREATE if inline else module.KIND, customer)
     if refusal is not None:
         return _refuse(db, task, refusal)
     return _issue_form(db, task, module, user, entity, inline=inline, flag_cleared=True,
@@ -830,8 +815,8 @@ async def _supplement(
 
     from app.services.assistant.llm import AssistantLLMError
 
-    inline = waiting.field == f"entity:{_CUSTOMER_KIND}" and module.KIND != _CUSTOMER_KIND
-    form = module_for(_CUSTOMER_KIND) if inline else module
+    inline = waiting.field == f"entity:{CUSTOMER_CREATE}" and module.KIND != CUSTOMER_CREATE
+    form = entity_capability(CUSTOMER_CREATE).form if inline else module
     entity = _entity(task)
     source = text[:20000]
     started = monotonic()
@@ -846,8 +831,8 @@ async def _supplement(
         return _issue_form(db, task, module, user, entity, inline=inline, hint="没能整理这段补充，请直接填写",
                            action_name="supplement_entity_form")
     quotes, _ = _verified(form, source, extraction)
-    customer = None if form.KIND == _CUSTOMER_KIND else _customer(db, task, entity.customer_public_id)
-    if form.KIND != _CUSTOMER_KIND and customer is None:
+    customer = None if form.KIND == CUSTOMER_CREATE else _customer(db, task, entity.customer_public_id)
+    if form.KIND != CUSTOMER_CREATE and customer is None:
         return _ask_customer(db, task, entity.model_copy(update={"customer_public_id": None}), "存到哪个客户？")
     values = entity.customer_fields if inline else entity.fields
     submitted = entity.submitted.get(form.KIND)
@@ -880,19 +865,19 @@ async def _submit_form(
     db: Session, task: AssistantTask, waiting: TaskWaiting, module: EntityFormModule, user: User,
     user_input: AssistantInput, reporter: ProgressReporter,
 ) -> CoordinatorOutcome:
-    inline = waiting.field == f"entity:{_CUSTOMER_KIND}" and module.KIND != _CUSTOMER_KIND
+    inline = waiting.field == f"entity:{CUSTOMER_CREATE}" and module.KIND != CUSTOMER_CREATE
     if user_input.choice == "cancel":
         return cancel_entity_task(db, task)
     if user_input.choice == "defer":
         return _defer(db, task, waiting, module)
     if user_input.choice is not None:
         raise InvalidTaskTransitionError("当前表单不接受这个操作")
-    form = module_for(_CUSTOMER_KIND) if inline else module
+    form = entity_capability(CUSTOMER_CREATE).form if inline else module
     entity = _entity(task)
     submitted = _submitted(form, user_input.values)
     entity = entity.model_copy(update={"submitted": {**entity.submitted, form.KIND: submitted}})
-    customer = None if form.KIND == _CUSTOMER_KIND else _customer(db, task, entity.customer_public_id)
-    if form.KIND != _CUSTOMER_KIND and customer is None:
+    customer = None if form.KIND == CUSTOMER_CREATE else _customer(db, task, entity.customer_public_id)
+    if form.KIND != CUSTOMER_CREATE and customer is None:
         return _ask_customer(db, task, entity.model_copy(update={"customer_public_id": None}), "存到哪个客户？")
     refusal = _permission_refusal(db, task, form.KIND, customer)
     if refusal is not None:
@@ -902,7 +887,7 @@ async def _submit_form(
     if errors:
         return _issue_form(db, task, module, user, entity, inline=inline, errors=errors,
                            action_name="entity_form_rejected")
-    if form.KIND == "opportunity_create":
+    if form.KIND == OPPORTUNITY_CREATE:
         return await _write_opportunity(db, task, module, user, ctx, canonical, reporter)
     return _write(db, task, module, form, user, ctx, canonical, reporter, inline=inline)
 
@@ -917,10 +902,9 @@ def cancel_entity_task(db: Session, task: AssistantTask) -> CoordinatorOutcome:
         status=AssistantTaskStatus.CANCELLED, clear_waiting=True, action_actor="USER", action_name="cancel_task",
         action_input={"source": "explicit_user_cancel", "input_kind": "submit_form"},
     ))
-    if task.task_kind == _CONTACT_SUPPLEMENT_KIND:
-        return _outcome(result.task, not_written("已取消补充联系人资料"), reply_category="cancelled")
-    label = module_for(task.task_kind).LABEL if task.task_kind in ACTIONS else "资料"
-    return _outcome(result.task, not_written(f"已取消新建{label}"), reply_category="cancelled")
+    entry = ENTITIES.get(task.task_kind)
+    title = entry.title if entry is not None else "新建资料"
+    return _outcome(result.task, not_written(f"已取消{title}"), reply_category="cancelled")
 
 
 # ---------------------------------------------------------------------------
@@ -975,12 +959,12 @@ def _receipt(kind: str, public_id: str, name: str, customer_public_id: str | Non
     ).model_dump(mode="json", exclude_none=True)
 
 
-def _saved_message(kind: str, label: str, name: str, *, outcome: str = "created", summary: str | None = None) -> str:
-    if kind == _CONTACT_SUPPLEMENT_KIND:
+def _saved_message(kind: str, name: str, *, outcome: str = "created", summary: str | None = None) -> str:
+    if kind == CONTACT_SUPPLEMENT:
         if outcome == "existing":
             return f"{name}：{summary or '所填内容已存在，未重复写入'}"
         return f"联系人资料已补充：{name}" + (f"（{summary}）" if summary else "")
-    return f"客户已创建：{name}" if kind == _CUSTOMER_KIND else f"{label}已保存：{name}"
+    return f"{entity_capability(kind).saved_title}：{name}"
 
 
 def _claim(
@@ -1039,7 +1023,7 @@ def _write(
         assert_owned_execution_lease(db, task)
         _mark_claim_status(db, claim, "NO_EFFECT")
         refreshed_entity = _entity(task)
-        if kind == _CONTACT_SUPPLEMENT_KIND:
+        if kind == CONTACT_SUPPLEMENT:
             refreshed_entity = refreshed_entity.model_copy(
                 update={
                     "target_contact_revision": ctx.draft.target_contact_revision,
@@ -1092,7 +1076,7 @@ def _write(
         return _bind_and_issue(db, task, module, user, _entity(task), customer)
     return _outcome(
         task,
-        _saved_message(kind, form.LABEL, result.name, outcome=result.outcome, summary=result.summary),
+        _saved_message(kind, result.name, outcome=result.outcome, summary=result.summary),
         reply_category="saved",
     )
 
@@ -1195,7 +1179,7 @@ def _attach_inline_customer(db: Session, parent: AssistantTask, receipt: dict[st
 
     db.add(AssistantTask(
         team_id=parent.team_id, user_id=parent.user_id, status=AssistantTaskStatus.COMPLETED,
-        task_kind=_CUSTOMER_KIND, parent_task_id=parent.id, goal=parent.goal, draft_json={}, waiting_json={},
+        task_kind=CUSTOMER_CREATE, parent_task_id=parent.id, goal=parent.goal, draft_json={}, waiting_json={},
         authority_json={}, committed_json=[receipt], version=0,
     ))
     entity = _entity(parent).model_copy(update={
@@ -1203,7 +1187,7 @@ def _attach_inline_customer(db: Session, parent: AssistantTask, receipt: dict[st
     })
     apply_task_update(db, parent, TaskUpdate(
         draft=_with_entity(parent, entity), action_actor="USER", action_name="inline_customer_create",
-        action_result={"kind": _CUSTOMER_KIND, "public_id": receipt["public_id"]},
+        action_result={"kind": CUSTOMER_CREATE, "public_id": receipt["public_id"]},
     ))
 
 
@@ -1224,7 +1208,7 @@ def open_profile_child(db: Session, parent: AssistantTask, item: ProfileProposal
     )
     db.add(child)
     db.flush()
-    module = module_for(item.kind)
+    module = entity_capability(item.kind).form
     entity = EntityDraft(
         kind=item.kind,
         extracted=item.extracted,
@@ -1266,7 +1250,7 @@ def _settle_duplicate(
     from app.models.customer import Customer
 
     entity = _entity(task)
-    if form.KIND == _CUSTOMER_KIND:
+    if form.KIND == CUSTOMER_CREATE:
         existing = db.query(Customer).filter(
             Customer.team_id == task.team_id, Customer.id == exc.existing_id,
         ).one_or_none()
@@ -1277,11 +1261,11 @@ def _settle_duplicate(
             return _offer_customers(db, task, entity, f"客户“{existing.account_name}”已存在，未重复创建。", [
                 {"id": existing.public_id, "label": f"用这个客户：{existing.account_name}"},
             ])
-        receipt = _receipt(_CUSTOMER_KIND, existing.public_id, existing.account_name, existing.public_id, "existing")
+        receipt = _receipt(CUSTOMER_CREATE, existing.public_id, existing.account_name, existing.public_id, "existing")
         name = existing.account_name
     else:
         target = f"{form.TARGET_PREFIX}:{exc.existing_id}"
-        name = exc.existing_name or str(canonical.get(_NAME_KEYS[form.KIND]) or form.LABEL)
+        name = exc.existing_name or str(canonical.get(entity_capability(form.KIND).name_key) or form.LABEL)
         receipt = _receipt(form.KIND, target, name, entity.customer_public_id, "existing")
     customer = _customer(db, task, entity.customer_public_id)
     detail = form.describe_existing(FormContext(db, task, user, customer, entity), canonical, exc.existing_id)
@@ -1309,7 +1293,7 @@ async def adjudicate_entity_claim(
     key = correlation.get("proposal_key")
     kind = key.removeprefix("entity:") if isinstance(key, str) and key.startswith("entity:") else None
     canonical = correlation.get("form_values")
-    if kind not in ACTIONS or (kind != task.task_kind and kind != _CUSTOMER_KIND) or not isinstance(canonical, dict):
+    if kind not in ENTITIES or (kind != task.task_kind and kind != CUSTOMER_CREATE) or not isinstance(canonical, dict):
         raise TaskStateConflictError("待核对命令与当前任务不匹配。")
     latest = _latest_claim(db, task, kind)
     if latest is None or latest.id != claim.id:
@@ -1322,16 +1306,17 @@ async def adjudicate_entity_claim(
         raise TaskStateConflictError("缺少可归因的目标提交回执，结果仍待核对。")
     entity = _entity(task)
     public_id = effect.target_public_id
-    if kind == _CUSTOMER_KIND:
+    if kind == CUSTOMER_CREATE:
         customer = _customer(db, task, public_id)
         if customer is None:
             raise TaskStateConflictError("已提交的客户不存在，结果仍待核对。")
         receipt = _receipt(kind, public_id, customer.account_name, public_id)
     else:
-        if kind == "opportunity_create" and effect.approval_id is None:
+        if kind == OPPORTUNITY_CREATE and effect.approval_id is None:
             raise TaskStateConflictError("商机创建缺少审批凭据，结果仍待核对。")
-        receipt = _receipt(kind, public_id, str(canonical.get(_NAME_KEYS[kind]) or module_for(kind).LABEL),
-                           entity.customer_public_id, pending_review=kind == "opportunity_create")
+        entry = entity_capability(kind)
+        receipt = _receipt(kind, public_id, str(canonical.get(entry.name_key) or entry.form.LABEL),
+                           entity.customer_public_id, pending_review=kind == OPPORTUNITY_CREATE)
     if kind == task.task_kind:
         apply_task_update(db, task, TaskUpdate(
             require_no_active_turn=True, clear_waiting=True, status=AssistantTaskStatus.COMPLETED,
@@ -1343,7 +1328,7 @@ async def adjudicate_entity_claim(
         if user is None:
             raise TaskStateConflictError("任务所属用户已不可用。")
         _attach_inline_customer(db, task, receipt)
-        _bind_and_issue(db, task, module_for(task.task_kind), user, _entity(task), customer, fence=True)
+        _bind_and_issue(db, task, entity_capability(task.task_kind).form, user, _entity(task), customer, fence=True)
     changed = db.execute(sql_update(AssistantAction).where(
         AssistantAction.id == claim.id,
         AssistantAction.team_id == task.team_id,

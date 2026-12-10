@@ -19,7 +19,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 SCALE_BANDS = ("1-50人", "51-200人", "201-500人", "501-1000人", "1000人以上")
 _UPPER = (50, 200, 500, 1000)
@@ -117,7 +117,7 @@ def _industry_name(ctx: FormContext, text: str) -> str | None:
 
 
 class CustomerForm:
-    KIND = "customer_create"
+    KIND: EntityKind = "customer_create"
     LABEL = "客户"
     TARGET_PREFIX = ""
     EXTRACT_KEYS: Mapping[str, str] = {

@@ -42,6 +42,28 @@ class PendingEntityDraftView(BaseModel):
     last_modified_time: datetime
 
 
+class AssistantCapabilityAction(BaseModel):
+    """One `/` action the caller's role may start."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: TaskKind
+    business_action: str
+    label: str
+    description: str
+    keywords: list[str]
+
+
+class AssistantCapabilitiesView(BaseModel):
+    """Role-visible `/` actions for one team; refetch when the team or the fingerprint changes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    team_id: int
+    fingerprint: str
+    actions: list[AssistantCapabilityAction]
+
+
 class ProfileProposalRowView(BaseModel):
     """One row of the post-activity profile list, with its child task's own result (D29)."""
 
@@ -146,6 +168,7 @@ class SubmitInputRequest(BaseModel):
         "confirm",
         "cancel",
         "revise_activity_kind",
+        "revise_confirmation_metadata",
         "submit_form",
         "request_edit",
     ]
@@ -156,6 +179,7 @@ class SubmitInputRequest(BaseModel):
     expected_version: int | None = Field(default=None, ge=0)
     # submit_form: values keyed by InteractionField.key plus the form revision they were edited against;
     # choice="cancel" without values backs out of the form; choice="defer" parks an entity form.
+    # revise_confirmation_metadata: choice is the new activity kind, form_revision the confirmation's.
     values: dict[str, JsonValue] | None = None
     form_revision: int | None = Field(default=None, ge=0)
     # FOLLOW_UP_DISPOSITION multi-select: checked task ids are completed, unchecked are kept.
@@ -166,8 +190,14 @@ class SubmitInputRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_kind_fields(self) -> SubmitInputRequest:
-        if (self.values is not None or self.form_revision is not None) and self.kind != "submit_form":
-            raise ValueError("values/form_revision are only valid for submit_form")
+        if self.values is not None and self.kind != "submit_form":
+            raise ValueError("values are only valid for submit_form")
+        if self.form_revision is not None and self.kind not in {"submit_form", "revise_confirmation_metadata"}:
+            raise ValueError("form_revision is only valid for submit_form and revise_confirmation_metadata")
+        if self.kind == "revise_confirmation_metadata" and (
+            self.choice is None or self.text is not None or self.form_revision is None
+        ):
+            raise ValueError("revise_confirmation_metadata requires choice and form_revision only")
         if self.kind == "submit_form":
             if self.text is not None or self.choice not in {None, "cancel", "defer"}:
                 raise ValueError("submit_form accepts values or choice='cancel'|'defer' only")

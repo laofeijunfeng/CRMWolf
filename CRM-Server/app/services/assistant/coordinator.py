@@ -1204,7 +1204,8 @@ class AssistantCoordinator:
             "error_message": self._edit_error_text(error) if error and error.field == "channel_kind" else None,
         })
         old = load_waiting(task)
-        revision = (old.form_revision if old else None) or 0
+        # The edit form counts its own revisions; the confirmation's revision is the task version.
+        revision = (old.form_revision if old and old.type == "CONFIRMATION_EDIT" else None) or 0
         waiting = TaskWaiting(
             type="CONFIRMATION_EDIT", field="activity_write",
             question_id=f"q_edit_{task.public_id}_{revision + 1}",
@@ -1396,8 +1397,10 @@ class AssistantCoordinator:
             from app.services.assistant.turns import AssistantConfigurationError
 
             raise AssistantConfigurationError("confirmation submitted but no activity writer is configured")
-        if user_input.kind == "revise_activity_kind":
-            return self._revise_activity_kind(db, task, user_input.choice or "")
+        if user_input.kind in {"revise_activity_kind", "revise_confirmation_metadata"}:
+            return self._revise_activity_kind(
+                db, task, user_input.choice or "", metadata_only=user_input.kind == "revise_confirmation_metadata"
+            )
         if choice == "confirm":
             command = load_authority(task).frozen_activity_command
             if isinstance(command, dict) and command.get("channel_status") == "required":
@@ -1886,11 +1889,13 @@ class AssistantCoordinator:
         )
         return result.task
 
-    def _revise_activity_kind(self, db: Session, task: AssistantTask, kind: str) -> CoordinatorOutcome:
+    def _revise_activity_kind(
+        self, db: Session, task: AssistantTask, kind: str, *, metadata_only: bool
+    ) -> CoordinatorOutcome:
         from app.services.assistant.confirmation import revise_frozen_activity_kind
 
         try:
-            updated, waiting = revise_frozen_activity_kind(db, task, kind)
+            updated, waiting = revise_frozen_activity_kind(db, task, kind, metadata_only=metadata_only)
         except ValueError:
             return CoordinatorOutcome(
                 CoordinatorReply(

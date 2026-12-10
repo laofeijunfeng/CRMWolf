@@ -1,13 +1,13 @@
 import { z } from 'zod'
 
 import {
-  AssistantTaskViewSchema,
+  AssistantCapabilitiesSchema, AssistantTaskViewSchema,
   ConversationAttachmentRefSchema, ConversationViewSchema, ConversationReplySchema, ConversationRequestStatusSchema,
   AssistantTurnStatusSchema, PendingEntityDraftSchema,
   StopTurnResponseSchema, TextDeltaEventSchema,
 } from '@/schemas/assistant-contracts'
 import type {
-  AssistantInputKind, AssistantRejectReason, AssistantTaskView,
+  AssistantCapabilities, AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
   PendingEntityDraft, StopTurnReason, StopTurnResponse, TaskKind, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
@@ -421,6 +421,12 @@ export const assistantApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/resume', undefined, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
+  },
+  /** Refetch on team switch; the fingerprint changes only when the visible list does. */
+  async capabilities(): Promise<AssistantCapabilities> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.get('/v1/assistant/capabilities')
+    return AssistantCapabilitiesSchema.parse(payload)
   },
   async pendingDrafts(): Promise<PendingEntityDraft[]> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary

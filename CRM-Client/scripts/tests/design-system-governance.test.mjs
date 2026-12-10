@@ -303,3 +303,16 @@ test('GATE-12 rejects color opacity modifiers outside the opacity scale', () => 
   ])
   assert.equal(inspectContent('CRM-Client/src/components/__tests__/Example.test.ts', ['bg-danger/12'], []).length, 0)
 })
+
+test('assistant surfaces are audited by every component rule', () => {
+  const lines = [
+    '<div class="bg-danger/12 text-[13px] bg-blue-50" style="color: #2563eb">',
+    "import CustomerDetailSheet from '@/views/CustomerDetailSheet.vue'",
+  ]
+  const expected = categories('CRM-Client/src/components/Example.vue', lines)
+  assert.equal(expected.length, 5)
+  for (const file of [
+    'CRM-Client/src/components/agent-ui/AgentUINoticeBlock.vue',
+    'CRM-Client/src/components/sales-assistant/SalesAssistantChat.vue',
+  ]) assert.deepEqual(categories(file, lines), expected)
+})

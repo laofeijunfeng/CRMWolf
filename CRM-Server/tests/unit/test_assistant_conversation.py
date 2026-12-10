@@ -2077,6 +2077,11 @@ async def test_double_click_with_same_key_saves_once(db):
     assert len(classifier.calls) == 1
 
 
+def _flat_blocks(ui):
+    """Composite display slots are layout only; assertions read their parts."""
+    return [part for block in ui.blocks for part in (block.blocks if block.type == "composite" else [block])]
+
+
 async def test_query_route_lists_customers_and_paginates_by_server_action(db, query_model):
     agent = QueryAgent(lambda _request: answered("已找到客户", query_results=[customer_page(0)]))
     pages = CustomerPages()
@@ -2103,7 +2108,10 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
 
     reply = first.conversation.messages[-1]
     assert reply.ui is not None and reply.ui.metadata.route == "QUERY"
-    blocks = {block.type: block for block in reply.ui.blocks}
+    # The trace stays outside; the read-only results share one display slot.
+    assert [block.type for block in reply.ui.blocks] == ["process", "composite"]
+    assert "共 12 项" in reply.ui.metadata.accessibility_label
+    blocks = {block.type: block for block in _flat_blocks(reply.ui)}
     process_items = [(item.key, item.status) for item in blocks["process"].items]
     assert process_items == [("route", "COMPLETED"), ("query", "COMPLETED")]
     entity_list = blocks["entity_list"]
@@ -2124,7 +2132,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
     spec, context = pages.calls[0]
     assert spec.cursor == encode_offset_cursor(10)
     assert (context.team_id, context.user_id, context.authorization) == (1, 2, "Bearer caller-token")
-    page2_blocks = {block.type: block for block in page2.conversation.messages[-1].ui.blocks}
+    page2_blocks = {block.type: block for block in _flat_blocks(page2.conversation.messages[-1].ui)}
     assert [item.entity_ref.public_id for item in page2_blocks["entity_list"].items] == ["cus_10", "cus_11"]
     assert page2_blocks["entity_list"].result_set_id == entity_list.result_set_id
     page2_pagination = page2_blocks["pagination"]
@@ -2149,7 +2157,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
         authorization="Bearer caller-token",
     )
     assert pages.calls[1][0].cursor is None
-    page1_pagination = next(b for b in page1.conversation.messages[-1].ui.blocks if b.type == "pagination")
+    page1_pagination = next(b for b in _flat_blocks(page1.conversation.messages[-1].ui) if b.type == "pagination")
     assert (page1_pagination.range_start, page1_pagination.range_end) == (1, 10)
     assert len(agent.calls) == 1
 
@@ -2212,9 +2220,9 @@ async def test_mentioned_customer_query_binds_selected_entity_and_attachments_va
     )
     message = reply.conversation.messages[-1]
     assert message.ui is not None and message.ui.metadata.route == "QUERY"
-    entity_list = next(block for block in message.ui.blocks if block.type == "entity_list")
+    entity_list = next(block for block in _flat_blocks(message.ui) if block.type == "entity_list")
     assert [item.entity_ref.public_id for item in entity_list.items] == ["cus_mention_01"]
-    assert all(block.type != "pagination" for block in message.ui.blocks)
+    assert all(block.type != "pagination" for block in _flat_blocks(message.ui))
 
     from pydantic import ValidationError
 

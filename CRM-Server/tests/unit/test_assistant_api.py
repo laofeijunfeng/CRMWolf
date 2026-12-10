@@ -1340,3 +1340,34 @@ def test_conversation_http_contract_persists_and_isolates_owner(client, db_sessi
     assert other.status_code == 200
     assert other.json()['public_id'] != opened.json()['public_id']
     assert other.json()['messages'] == []
+
+
+def test_capabilities_list_only_the_actions_the_callers_role_may_start_in_the_current_team(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.crud.permission import permission_crud
+
+    looked_up: list[tuple[int, int]] = []
+    codes = {"customer:create"}
+
+    def permissions(_db, user_id, team_id):
+        looked_up.append((user_id, team_id))
+        return [SimpleNamespace(code=code) for code in codes]
+
+    monkeypatch.setattr(permission_crud, "get_user_permissions", permissions)
+    sales = client.get("/api/v1/assistant/capabilities")
+    codes.add("opportunity:create")
+    manager = client.get("/api/v1/assistant/capabilities").json()
+
+    assert sales.status_code == 200 and looked_up == [(2, 1), (2, 1)]
+    body = sales.json()
+    assert body["team_id"] == 1
+    visible = [action["business_action"] for action in body["actions"]]
+    assert "create_customer" in visible
+    assert "create_opportunity" not in visible and "create_invoice_title" not in visible
+    assert "create_opportunity" in [action["business_action"] for action in manager["actions"]]
+    assert manager["fingerprint"] != body["fingerprint"]
+
+
+def test_capabilities_require_a_signed_in_user():
+    assert TestClient(app).get("/api/v1/assistant/capabilities").status_code in {401, 403}

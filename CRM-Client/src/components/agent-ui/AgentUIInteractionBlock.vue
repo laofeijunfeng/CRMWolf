@@ -1525,7 +1525,7 @@ const submit = async (): Promise<void> => {
       </form>
       <!-- 表单级校验原因由服务端给出；字段级错误仍贴在各自输入框下。 -->
       <p
-        v-if="block.interaction_type === 'form' && block.hint"
+        v-if="(block.interaction_type === 'form' || block.interaction_type === 'text_input') && block.hint"
         class="m-0 text-caption text-muted-foreground"
         data-agent-ui-form-hint
       >

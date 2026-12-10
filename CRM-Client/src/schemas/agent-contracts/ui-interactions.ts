@@ -119,6 +119,8 @@ export const InteractionBlockObjectSchema = z.object({
   submitted_values: z.record(JsonValueSchema).nullable().optional(),
   secondary_action: SecondaryActionSchema.nullable().optional(),
   cancel_reasons: z.array(CancelReasonSchema).max(4).optional(),
+  // Active activity confirmation only: echoed by revise_confirmation_metadata.
+  form_revision: z.number().int().nonnegative().nullable().optional(),
 }).strict()
 
 
