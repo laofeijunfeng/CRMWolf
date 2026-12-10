@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { JsonObjectSchema } from '@/schemas/agent-contracts/common'
-import { AgentUIEnvelopeSchema } from '@/schemas/agent-contracts/ui-envelope'
+import { RenderableAgentUIEnvelopeSchema } from '@/schemas/agent-contracts/ui-envelope'
 import { InteractionFieldSchema } from '@/schemas/agent-contracts/ui-interactions'
 
 export const DraftFieldStatusSchema = z.enum(['MISSING', 'CANDIDATE', 'ACCEPTED', 'EXPLICITLY_NONE'])
@@ -405,7 +405,7 @@ export const ConversationMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'assistant']), text: z.string(), at: z.string(),
   task: AssistantTaskViewSchema.nullable(), boundary: ConversationBoundarySchema.nullable(),
   outcome: z.enum(['activity_written', 'failure', 'follow_up_disposition', 'task_completed', 'proposal_unavailable']).nullable(),
-  ui: AgentUIEnvelopeSchema.nullable(), links: z.array(ConversationLinkSchema).max(4).optional(),
+  ui: RenderableAgentUIEnvelopeSchema.nullable(), links: z.array(ConversationLinkSchema).max(4).optional(),
   attachments: z.array(ConversationMessageAttachmentSchema).max(3).optional(),
   projection: ConversationProjectionSchema.nullable().optional()
 }).strict()

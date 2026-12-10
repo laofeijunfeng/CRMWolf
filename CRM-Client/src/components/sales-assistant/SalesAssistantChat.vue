@@ -24,11 +24,9 @@ import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import { CONVERSATION_LOAD_POLICIES, LOGIN_EXPIRED_MESSAGE, classifyConversationLoadError, responseDetail, type ConversationLoadError } from '@/components/sales-assistant/conversationLoadError'
 import type { ProcessBlock, ProcessItemMeta, ProcessItemStatus } from '@/components/agent-ui/agentUIProcess'
 import type { FeedbackError } from '@/types/feedback'
-import type { InteractionNotice } from '@/components/agent-ui/interactionNotice'
 import type { EntityRef, JsonObject } from '@/schemas/agent-contracts/common'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
-import { AssistantRejectReasonSchema } from '@/schemas/assistant-contracts'
 import type {
   AssistantTaskView, TaskKind, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
   ConversationLink, PendingEntityDraft
@@ -37,6 +35,8 @@ import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/age
 import { handOffAssistantTurn, reclaimAssistantTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
 import { assistantCommandReplyLabel } from '@/components/sales-assistant/replyLabel'
 import type { InteractionBlock } from '@/components/sales-assistant/replyLabel'
+import { resolveInteractionCommand } from '@/components/sales-assistant/interactionCommand'
+import { cardNoticeKey, isSameWait, useInteractionCardState } from '@/components/sales-assistant/useInteractionCardState'
 import { useAssistantAutoScroll } from '@/components/sales-assistant/useAssistantAutoScroll'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 
@@ -150,17 +150,7 @@ onUnmounted(() => {
 })
 const submitting = ref(false)
 const sendingText = ref(false)
-const heldActionIds = ref<ReadonlySet<string>>(new Set())
-const holdAction = (actionId: string | null): void => {
-  if (actionId === null || heldActionIds.value.has(actionId)) return
-  heldActionIds.value = new Set([...heldActionIds.value, actionId])
-}
-const releaseAction = (actionId: string | null): void => {
-  if (actionId === null || !heldActionIds.value.has(actionId)) return
-  const next = new Set(heldActionIds.value)
-  next.delete(actionId)
-  heldActionIds.value = next
-}
+const { heldActionIds, holdAction, releaseAction, interactionNotices, clearCardNotice, reusableRequestId } = useInteractionCardState()
 const seq = ref(0)
 const conversation = shallowRef<ConversationView | null>(null)
 const loadingConversation = ref(true)
@@ -171,8 +161,6 @@ const retryingLoad = ref(false)
 const routing = ref(false)
 const olderCursor = ref<number | null>(null)
 const unacceptedText = ref('')
-/** Submission outcome per card (submit_action_id) that the server card cannot express. */
-const interactionNotices = ref<Record<string, InteractionNotice>>({})
 const lostSend = shallowRef<LostSend | null>(null)
 const lostSendBlocking = computed(() => lostSend.value !== null && lostSend.value.phase !== 'not_saved')
 /** Same content after a confirmed not-saved send keeps its key, so the server can never save it twice. */
@@ -1124,24 +1112,6 @@ const onComposerKeydown = (event: KeyboardEvent): void => {
   }
 }
 
-const clearCardNotice = (key: string): void => {
-  if (interactionNotices.value[key] === undefined) return
-  const next: Record<string, InteractionNotice> = {}
-  for (const [entryKey, notice] of Object.entries(interactionNotices.value)) {
-    if (entryKey !== key) next[entryKey] = notice
-  }
-  interactionNotices.value = next
-}
-
-const cardNoticeKey = (source: TaskWaiting | null): string | null => (
-  source?.type === 'ACTIVITY_KIND' && typeof source.action_id === 'string' ? source.action_id : null
-)
-
-const isSameWait = (source: TaskWaiting, current?: TaskWaiting | null): boolean =>
-  current != null && source.type === current.type && source.question_id === current.question_id
-  && source.action_id === current.action_id && source.expected_version === current.expected_version
-  && source.field === current.field && source.form_revision === current.form_revision
-
 interface SubmitOptions {
   reuseClientRequestId?: string | null | undefined
   block?: InteractionBlock | undefined
@@ -1355,17 +1325,6 @@ const chooseBoundary = async (entry: ChatEntry, choice: 'CONTINUE' | 'NEW'): Pro
   })
 }
 
-const pickKind = (choice: string, source: TaskWaiting | null, options: SubmitOptions = {}): Promise<boolean> =>
-  submit({ kind: 'submit_field', choice }, source, options)
-
-const confirmWrite = (source: TaskWaiting | null): Promise<boolean> =>
-  submit({ kind: 'confirm', choice: 'confirm' }, source)
-
-const rejectWrite = (source: TaskWaiting | null, reason?: SubmitAssistantInput['reason']): Promise<boolean> =>
-  submit({ kind: 'confirm', choice: 'reject', ...(reason === undefined ? {} : { reason }) }, source)
-
-const requestEdit = (source: TaskWaiting | null): Promise<boolean> =>
-  submit({ kind: 'request_edit' }, source)
 const cancelTask = async (source: TaskWaiting | null = waiting.value): Promise<void> => {
   if (busy.value) return
   const pending = conversation.value?.pending_choice
@@ -2420,8 +2379,8 @@ const interactionBlock = (entry: ChatEntry): InteractionBlock | undefined =>
 const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: JsonObject): void => {
   const block = interactionBlock(entry)
   if (block?.state !== 'ACTIVE' || block.submit_action_id !== actionId || busy.value) return
-  const choice = typeof values['choice'] === 'string' ? values['choice'] : ''
   if (block.business_action === 'assistant_boundary') {
+    const choice = values['choice']
     if (choice === 'CONTINUE' || choice === 'NEW') void chooseBoundary(entry, choice)
     return
   }
@@ -2431,99 +2390,20 @@ const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: Json
   if (block.business_action === 'settle_follow_up_disposition') {
     const disposition = task.value?.follow_up_disposition
     if (source.type !== 'FOLLOW_UP_DISPOSITION' || disposition?.status !== 'ACTIVE' || disposition.settling === true) return
-    const choices = values['choices']
-    if (!Array.isArray(choices) || !choices.every((item): item is string => typeof item === 'string')) return
-    const suppressWeek = values['suppress_week']
-    if (suppressWeek !== undefined && typeof suppressWeek !== 'boolean') return
-    void submit({ kind: 'submit_field', choices, ...(suppressWeek !== undefined ? { suppress_week: suppressWeek } : {}) }, source)
+  }
+  const command = resolveInteractionCommand(block, source, values)
+  if (command === null) return
+  if (!command.hold) {
+    const options: SubmitOptions = command.pickedChoice === null
+      ? {}
+      : { reuseClientRequestId: reusableRequestId(block, command.pickedChoice), block }
+    void submit(command.input, source, options)
     return
   }
-  if (block.secondary_action?.value === 'request_edit' && choice === 'request_edit') {
-    void requestEdit(entry.waiting)
-    return
-  }
-  if (choice === 'request_edit') return
-  if (typeof values['revise_activity_kind'] === 'string') {
-    void submit({ kind: 'revise_activity_kind', choice: values['revise_activity_kind'] }, entry.waiting)
-    return
-  }
-  if (block.interaction_type === 'confirmation') {
-    if (choice === 'confirm') {
-      void confirmWrite(entry.waiting)
-    } else if (choice === 'cancel') {
-      const reason = AssistantRejectReasonSchema.safeParse(values['reason'])
-      void rejectWrite(source, reason.success ? reason.data : undefined)
-    }
-    return
-  }
-  if (block.interaction_type === 'choice') {
-    if (choice !== '') {
-      const notice = interactionNotices.value[block.submit_action_id ?? block.interaction_id]
-      const reuse = notice?.kind === 'failed' && notice.choice === choice ? notice.clientRequestId : null
-      void pickKind(choice, entry.waiting, { reuseClientRequestId: reuse, block })
-      return
-    }
-    const typed = typeof values['text'] === 'string' ? values['text'].trim() : ''
-    if (typed !== '') {
-      holdAction(actionId)
-      void submit({ kind: 'submit_field', text: typed }, entry.waiting).then((started) => {
-        if (!started) releaseAction(actionId)
-      })
-    }
-    return
-  }
-  if (block.interaction_type === 'text_input') {
-    const answer = typeof values['text'] === 'string' ? values['text'].trim() : ''
-    if (answer === '') return
-    holdAction(actionId)
-    void submit({ kind: 'submit_field', text: answer }, entry.waiting).then((started) => {
-      if (!started) releaseAction(actionId)
-    })
-    return
-  }
-  if (block.business_action === 'provide_follow_up_content' && values['cancel'] === true) {
-    void submit({ kind: 'cancel' }, entry.waiting)
-    return
-  }
-  if (source.type === 'ENTITY_FORM') {
-    const formRevision = source.form_revision
-    if (formRevision == null) return
-    const onlyChoice = Object.keys(values).length === 1 && (choice === 'cancel' || choice === 'defer')
-    void submit(onlyChoice
-      ? { kind: 'submit_form', form_revision: formRevision, choice }
-      : { kind: 'submit_form', form_revision: formRevision, values },
-    source)
-    return
-  }
-  if (source.type === 'PROPOSAL_FORM' || source.type === 'CONFIRMATION_EDIT') {
-    const formRevision = source.form_revision
-    if (formRevision == null) return
-    const canceled = choice === 'cancel' && Object.keys(values).length === 1
-    const input: SubmitAssistantInput = { kind: 'submit_form', form_revision: formRevision }
-    if (canceled) {
-      input.choice = 'cancel'
-    } else if (source.type === 'CONFIRMATION_EDIT') {
-      const editValues = { ...values }
-      // The coordinator accepts newline text and converts it to canonical participant lists.
-      for (const key of ['internal_participants', 'customer_participants']) {
-        const raw = editValues[key]
-        if (typeof raw === 'string') {
-          editValues[key] = raw.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).join('\n')
-        }
-      }
-      input.values = editValues
-    } else {
-      input.values = values
-    }
-    // Cancelling a proposal form backs out of the form; it does not edit the activity.
-    void submit(input, source)
-    return
-  }
-  const fieldKey = block.fields[0]?.key
-  const raw = fieldKey === undefined ? values['text'] : values[fieldKey]
-  const answer = typeof raw === 'string' ? raw.trim() : ''
-  if (answer === '') return
-  void submit({ kind: 'submit_field', text: answer }, entry.waiting)
+  holdAction(actionId)
+  void submit(command.input, source).then((started) => {
+    if (!started) releaseAction(actionId)
+  })
 }
 
 const openAssistantEntity = (entity: EntityRef): void => {

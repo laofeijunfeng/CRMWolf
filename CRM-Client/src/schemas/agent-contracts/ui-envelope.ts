@@ -33,3 +33,31 @@ export const AgentUIEnvelopeSchema = z.object({
 })
 
 export type AgentUIEnvelope = z.infer<typeof AgentUIEnvelopeSchema>
+
+const DEGRADED_BLOCK_TEXT = '这部分内容暂时无法显示'
+
+/**
+ * Replaces each block that fails its own schema with a warning notice so one bad
+ * block cannot blank the whole message. Interaction blocks degrade fail-closed:
+ * the notice has no submit. Envelope-level rules still apply after this step.
+ */
+export function degradeInvalidAgentUIBlocks(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { blocks?: unknown }).blocks)) return raw
+  const envelope = raw as { blocks: unknown[] }
+  let degraded = false
+  const blocks = envelope.blocks.map((block, index) => {
+    if (AgentUIBlockSchema.safeParse(block).success) return block
+    degraded = true
+    const id = (block as { id?: unknown } | null)?.id
+    return {
+      id: typeof id === 'string' && id.length >= 1 && id.length <= 128 ? id : `degraded_block_${index}`,
+      type: 'notice',
+      tone: 'warning',
+      text: DEGRADED_BLOCK_TEXT
+    }
+  })
+  return degraded ? { ...envelope, blocks } : raw
+}
+
+/** Render-side envelope: strict contract after per-block degradation. */
+export const RenderableAgentUIEnvelopeSchema = z.preprocess(degradeInvalidAgentUIBlocks, AgentUIEnvelopeSchema)
