@@ -6,10 +6,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { CalendarClock, ChevronDown, ChevronUp, Loader2, Maximize2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { StatusBadge } from '@/components/crmwolf'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
-import { getActivityPrimaryContent, getText } from '@/utils/activityPrimaryContent'
+import { getActivityPrimaryContent, getText, isActivityProcessing } from '@/utils/activityPrimaryContent'
 import { stripInternalActionIds } from '@/utils/activityMarkdown'
 import {
   formatTimelineTime,
@@ -85,7 +84,7 @@ onBeforeUnmount(() => {
 <template>
   <article
     class="timeline-activity-card"
-    :class="{ 'is-expanded': expanded }"
+    :class="{ 'is-expanded': expanded, 'is-processing': isActivityProcessing(activity) }"
     data-testid="timeline-activity"
     :data-expanded="expanded"
   >
@@ -96,7 +95,7 @@ onBeforeUnmount(() => {
           {{ activity.display_summary }}
         </span>
         <span v-if="scoreBadge !== null" class="timeline-activity-card__score" :title="scoreBadge.hint">
-          <StatusBadge type="generic" size="small" :status="scoreBadge.status" :label="scoreBadge.label" />
+          <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
         </span>
         <time class="timeline-activity-card__time" :datetime="item.occurred_at">
           {{ formatTimelineTime(item.occurred_at) }}
@@ -198,8 +197,12 @@ onBeforeUnmount(() => {
 .timeline-activity-card {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, hsl(var(--muted)) 55%, hsl(var(--card)));
+  background: hsl(var(--card));
   transition: background-color 150ms ease, border-color 150ms ease;
+
+  &.is-processing {
+    background: color-mix(in srgb, hsl(var(--muted)) 55%, hsl(var(--card)));
+  }
 
   &.is-expanded {
     border-color: color-mix(in srgb, hsl(var(--brand)) 35%, hsl(var(--border)));
@@ -228,7 +231,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   color: hsl(var(--foreground));
   font-size: var(--font-size-body);
-  font-weight: 500;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -345,5 +348,22 @@ onBeforeUnmount(() => {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+// Phone width cannot fit pill, summary, score, time and toggle on one line; give the summary its own row.
+@media (max-width: $bp-sm - 1) {
+  .timeline-activity-card__row {
+    flex-wrap: wrap;
+    row-gap: $space-1;
+  }
+
+  .timeline-activity-card__summary {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .timeline-activity-card__time {
+    margin-left: auto;
+  }
 }
 </style>

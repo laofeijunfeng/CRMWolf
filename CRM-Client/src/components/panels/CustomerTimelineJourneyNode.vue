@@ -5,7 +5,7 @@ import type { CustomerTimelineJourneyEventItem } from '@/schemas/customerTimelin
 import { getText } from '@/utils/activityPrimaryContent'
 import {
   JOURNEY_EVENT_LABELS,
-  JOURNEY_EVENT_TONES,
+  JOURNEY_EVENT_PILL_TONES,
   formatTimelineTime,
   getJourneyColorVar
 } from '@/utils/customerTimeline'
@@ -27,7 +27,7 @@ const operator = computed(() => getText(props.item.operator_name))
 <template>
   <article class="timeline-journey-card" data-testid="timeline-journey-event">
     <div class="timeline-journey-card__row">
-      <CustomerTimelinePill :label="label" :tone="JOURNEY_EVENT_TONES[item.event_type] ?? 'info'" />
+      <CustomerTimelinePill :label="label" :tone="JOURNEY_EVENT_PILL_TONES[item.event_type] ?? 'neutral'" />
       <span class="timeline-journey-card__summary">{{ summary !== '' ? summary : label }}</span>
       <time class="timeline-journey-card__time" :datetime="item.occurred_at">{{ formatTimelineTime(item.occurred_at) }}</time>
     </div>
@@ -92,6 +92,22 @@ const operator = computed(() => getText(props.item.operator_name))
   &::before {
     content: '·';
     margin-right: $space-2;
+  }
+}
+
+@media (max-width: $bp-sm - 1) {
+  .timeline-journey-card__row {
+    flex-wrap: wrap;
+    row-gap: $space-1;
+  }
+
+  .timeline-journey-card__summary {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .timeline-journey-card__time {
+    margin-left: auto;
   }
 }
 </style>

@@ -8,10 +8,11 @@ import { computed, ref, type Component } from 'vue'
 import { CircleDot, Loader2, Plus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { DataViewStatePanel, SegmentedChoiceControl } from '@/components/crmwolf'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { DataViewStatePanel } from '@/components/crmwolf'
 import type { CustomerTimelineActivity, CustomerTimelineActivityItem, CustomerTimelineItem } from '@/api/customerTimeline'
 import type { CustomerTimelineState } from '@/composables/useCustomerTimeline'
-import type { CustomerTimelineType } from '@/schemas/customerTimeline'
+import { CustomerTimelineTypeSchema, type CustomerTimelineType } from '@/schemas/customerTimeline'
 import {
   getActivityMethodIcon,
   getActivityPrimaryContent,
@@ -59,7 +60,7 @@ const counts = computed(() => props.timeline.counts.value)
 const monthGroups = computed(() => groupTimelineByMonth(items.value))
 const isFiltered = computed(() => filter.value.type !== 'all' || filter.value.journeyId !== null)
 const showFilters = computed(() => props.timeline.unfilteredTotal.value > 0 || isFiltered.value)
-const typeOptions = computed(() => [
+const typeOptions = computed<{ value: CustomerTimelineType; label: string }[]>(() => [
   { value: 'all', label: `全部 ${counts.value.all}` },
   { value: 'activity', label: `客户跟进 ${counts.value.activity}` },
   { value: 'journey', label: `业务旅程 ${counts.value.journey}` }
@@ -71,6 +72,11 @@ const changeFilter = (next: { type?: CustomerTimelineType; journeyId?: string | 
   if (type === filter.value.type && journeyId === filter.value.journeyId) return
   props.timeline.setFilter({ type, journeyId })
   emit('filter-change')
+}
+
+const changeType = (value: unknown): void => {
+  const parsed = CustomerTimelineTypeSchema.safeParse(value)
+  if (parsed.success) changeFilter({ type: parsed.data })
 }
 
 const resetFilter = (): void => {
@@ -99,14 +105,14 @@ const getNodeVisual = (item: CustomerTimelineItem): TimelineNodeVisual => {
   if (item.kind === 'journey_event') {
     return {
       icon: JOURNEY_EVENT_ICONS[item.event_type] ?? CircleDot,
-      tone: JOURNEY_EVENT_TONES[item.event_type] ?? 'info',
+      tone: JOURNEY_EVENT_TONES[item.event_type] ?? 'neutral',
       spinning: false
     }
   }
   if (isActivityProcessing(item.activity)) return { icon: Loader2, tone: undefined, spinning: true }
   return {
     icon: getActivityMethodIcon(item.activity),
-    tone: isActivityFailed(item.activity) ? 'danger' : 'info',
+    tone: isActivityFailed(item.activity) ? 'danger' : 'brand',
     spinning: false
   }
 }
@@ -160,14 +166,22 @@ const showPrevReading = (): void => {
 <template>
   <section class="customer-timeline" data-testid="customer-timeline-panel">
     <div v-if="showFilters" class="customer-timeline__filters">
-      <SegmentedChoiceControl
-        :model-value="filter.type"
-        :options="typeOptions"
-        id-prefix="timeline-filter"
-        aria-label="动态类型"
-        class="customer-timeline__type-filter"
-        @update:model-value="changeFilter({ type: $event })"
-      />
+      <Tabs :model-value="filter.type" class="customer-timeline__type-tabs w-auto" @update:model-value="changeType">
+        <TabsList
+          aria-label="动态类型"
+          class="customer-timeline__type-list gap-0.5 rounded-pill bg-[var(--surface-segmented)]"
+        >
+          <TabsTrigger
+            v-for="option in typeOptions"
+            :key="option.value"
+            :value="option.value"
+            :data-testid="`timeline-filter-${option.value}`"
+            class="customer-timeline__type-trigger rounded-pill border border-transparent bg-transparent text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
+          >
+            {{ option.label }}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       <Select
         v-if="timeline.journeyOptions.value.length > 1 || filter.journeyId !== null"
         :model-value="filter.journeyId ?? ALL_JOURNEYS"
@@ -312,10 +326,15 @@ const showPrevReading = (): void => {
   gap: $space-2;
 }
 
-.customer-timeline__type-filter {
-  --segmented-choice-columns: 3;
+.customer-timeline__type-list {
+  height: 32px;
+  padding: 3px;
+}
 
-  width: min(100%, 360px);
+.customer-timeline__type-trigger {
+  height: 26px;
+  padding: 0 $space-3;
+  font-size: var(--font-size-control-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -334,7 +353,7 @@ const showPrevReading = (): void => {
   margin: 0;
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-control-sm);
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .customer-timeline__list {
@@ -380,8 +399,12 @@ const showPrevReading = (): void => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: hsl(var(--muted));
-  color: hsl(var(--muted-foreground));
+
+  // Unlayered scoped CSS beats the layered tone rules, so only paint the fallback when untoned.
+  &:not([data-tone]) {
+    background: hsl(var(--muted));
+    color: hsl(var(--muted-foreground));
+  }
 }
 
 .customer-timeline__node-icon {
@@ -419,8 +442,14 @@ const showPrevReading = (): void => {
     padding: var(--mobile-body-top) var(--mobile-page-x) var(--mobile-body-bottom);
   }
 
-  .customer-timeline__type-filter {
+  .customer-timeline__type-tabs,
+  .customer-timeline__type-list {
     width: 100%;
+  }
+
+  .customer-timeline__type-trigger {
+    flex: 1;
+    padding: 0 $space-2;
   }
 
   .customer-timeline__journey-select {

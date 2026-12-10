@@ -65,11 +65,11 @@ const bindings = computed(() => ({
   white-space: nowrap;
 }
 
+/* Journey capsule: a light tint of the journey's own chart color, text darkened toward foreground. */
 .timeline-pill--capsule {
-  border: 1px solid hsl(var(--border));
   border-radius: var(--radius-pill);
-  background: hsl(var(--card));
-  color: hsl(var(--muted-foreground));
+  background: hsl(var(--journey-color) / 0.12);
+  color: color-mix(in srgb, hsl(var(--journey-color)) 70%, hsl(var(--foreground)));
 }
 
 .timeline-pill--interactive {
@@ -78,6 +78,11 @@ const bindings = computed(() => ({
   &:hover {
     color: hsl(var(--foreground));
     background: var(--wash-hover);
+  }
+
+  &.timeline-pill--capsule:hover {
+    color: color-mix(in srgb, hsl(var(--journey-color)) 70%, hsl(var(--foreground)));
+    background: hsl(var(--journey-color) / 0.2);
   }
 
   &:focus-visible {

@@ -11,7 +11,6 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { StatusBadge } from '@/components/crmwolf'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import { getActivityPrimaryContent, getText } from '@/utils/activityPrimaryContent'
@@ -71,7 +70,7 @@ const meta = computed(() => {
           <div class="timeline-reading-dialog__pills">
             <CustomerTimelinePill v-if="typePill !== null" :label="typePill.label" :tone="typePill.tone" />
             <span v-if="scoreBadge !== null" class="timeline-reading-dialog__score" :title="scoreBadge.hint">
-              <StatusBadge type="generic" size="small" :status="scoreBadge.status" :label="scoreBadge.label" />
+              <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
             </span>
             <CustomerTimelinePill
               v-if="item.journey !== null"

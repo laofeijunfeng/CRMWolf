@@ -133,7 +133,7 @@ describe('CustomerTimelinePanel', () => {
     const wrapper = mountPanel(timeline)
     await flushPromises()
 
-    await wrapper.find('#timeline-filter-journey').trigger('click')
+    await wrapper.find('[data-testid="timeline-filter-journey"]').trigger('mousedown', { button: 0 })
 
     expect(timeline.filter.value).toEqual({ type: 'journey', journeyId: null })
     expect(wrapper.emitted('filter-change')).toHaveLength(1)

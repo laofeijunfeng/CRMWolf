@@ -1421,7 +1421,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               <template v-if="activePanel === 'followup' && canCreateActivity" #actions>
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
                   class="max-sm:hidden"
                   data-testid="customer-detail-add-activity"
