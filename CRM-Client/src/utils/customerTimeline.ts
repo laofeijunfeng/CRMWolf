@@ -16,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import type { CustomerActivityResponse } from '@/api/customerActivity'
 import type { CustomerTimelineItem } from '@/api/customerTimeline'
-import { getText, isActivityFailed, isActivityProcessing } from '@/utils/activityPrimaryContent'
+import { getActivityPrimaryContent, getText, isActivityFailed, isActivityProcessing } from '@/utils/activityPrimaryContent'
 
 /** `neutral` matches no tone rule, so `[data-tone]` falls back to the neutral status color. */
 export type TimelineTone = 'neutral' | 'brand' | 'info' | 'success' | 'warning' | 'danger'
@@ -132,6 +132,20 @@ export const getActivityStatusNotice = (activity: CustomerActivityResponse): Tim
     state: 'failed',
     text: activity.processing_status === 'FAILED' ? '整理失败，已保留原文' : 'AI 评分失败，可重新整理'
   }
+}
+
+const LONG_FORM_MAX_CHARS = 320
+const LONG_FORM_MAX_LINES = 8
+
+/**
+ * Long-form bodies (meeting notes, > 8 non-empty lines, > 320 chars) open the reading dialog
+ * instead of expanding inline, so the timeline never needs a nested scroll box.
+ */
+export const isActivityLongForm = (activity: CustomerActivityResponse): boolean => {
+  if (activity.activity_category === 'MEETING') return true
+  const content = getActivityPrimaryContent(activity, { markdown: true })
+  if (content.length > LONG_FORM_MAX_CHARS) return true
+  return content.split('\n').filter((line) => line.trim() !== '').length > LONG_FORM_MAX_LINES
 }
 
 /**

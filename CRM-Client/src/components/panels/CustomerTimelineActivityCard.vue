@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * Customer activity card in the timeline. Collapsed: one-line AI summary.
- * Expanded: full Markdown body in a capped scroll box, next step and actions.
+ * Short bodies expand in place (full Markdown, next step, actions); long-form bodies
+ * and meeting notes open the reading dialog instead, so the timeline never nests a scroll box.
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { CalendarClock, ChevronDown, ChevronUp, Loader2, Maximize2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
@@ -15,7 +16,8 @@ import {
   getActivityScoreBadge,
   getActivityStatusNotice,
   getActivityTypePill,
-  getJourneyColorVar
+  getJourneyColorVar,
+  isActivityLongForm
 } from '@/utils/customerTimeline'
 import CustomerTimelinePill from './CustomerTimelinePill.vue'
 
@@ -49,46 +51,19 @@ const nextStep = computed(() => {
   return parts.filter((part) => part !== '').join(' · ')
 })
 const hasFooter = computed(() => nextStep.value !== '' || props.canProcess || props.canDelete)
-
-// Bottom fade only while more content remains below the fold of the capped body.
-const bodyRef = ref<HTMLElement | null>(null)
-const showFade = ref(false)
-let resizeObserver: ResizeObserver | null = null
-
-const measureFade = (): void => {
-  const el = bodyRef.value
-  showFade.value = el !== null && el.scrollHeight - el.scrollTop - el.clientHeight > 1
-}
-
-watch(bodyRef, (el) => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  if (el === null) {
-    showFade.value = false
-    return
-  }
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(measureFade)
-    resizeObserver.observe(el)
-    if (el.firstElementChild !== null) resizeObserver.observe(el.firstElementChild)
-  }
-  void nextTick(measureFade)
-}, { flush: 'post' })
-
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-})
+const isLongForm = computed(() => isActivityLongForm(activity.value))
+// A row that grew long while expanded (e.g. AI processing finished) falls back to collapsed.
+const isExpanded = computed(() => props.expanded && !isLongForm.value)
 </script>
 
 <template>
   <article
     class="timeline-activity-card"
-    :class="{ 'is-expanded': expanded, 'is-processing': isActivityProcessing(activity) }"
+    :class="{ 'is-expanded': isExpanded, 'is-processing': isActivityProcessing(activity) }"
     data-testid="timeline-activity"
-    :data-expanded="expanded"
+    :data-expanded="isExpanded"
   >
-    <div class="timeline-activity-card__head" @click="emit('toggle')">
+    <div class="timeline-activity-card__head" @click="isLongForm ? emit('open-reading') : emit('toggle')">
       <div class="timeline-activity-card__row">
         <CustomerTimelinePill :label="typePill.label" :tone="typePill.tone" />
         <span class="timeline-activity-card__summary" data-testid="timeline-activity-summary">
@@ -101,11 +76,11 @@ onBeforeUnmount(() => {
           {{ formatTimelineTime(item.occurred_at) }}
         </time>
         <Button
-          v-if="expanded"
+          v-if="isLongForm"
           type="button"
           variant="ghost"
           size="icon-sm"
-          class="timeline-activity-card__icon-btn timeline-activity-card__icon-btn--filled"
+          class="timeline-activity-card__icon-btn timeline-activity-card__icon-btn--reading"
           aria-label="阅读全文"
           title="阅读全文"
           data-testid="timeline-activity-open-reading"
@@ -114,16 +89,17 @@ onBeforeUnmount(() => {
           <Maximize2 />
         </Button>
         <Button
+          v-else
           type="button"
           variant="ghost"
           size="icon-sm"
           class="timeline-activity-card__icon-btn"
-          :aria-expanded="expanded"
-          :aria-label="expanded ? '收起' : '展开'"
+          :aria-expanded="isExpanded"
+          :aria-label="isExpanded ? '收起' : '展开'"
           data-testid="timeline-activity-toggle"
           @click.stop="emit('toggle')"
         >
-          <ChevronUp v-if="expanded" />
+          <ChevronUp v-if="isExpanded" />
           <ChevronDown v-else />
         </Button>
       </div>
@@ -139,7 +115,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="expanded" class="timeline-activity-card__detail">
+    <div v-if="isExpanded" class="timeline-activity-card__detail">
       <p
         v-if="statusNotice !== null"
         class="timeline-activity-card__notice"
@@ -149,12 +125,7 @@ onBeforeUnmount(() => {
         <Loader2 v-if="statusNotice.state === 'pending'" class="timeline-activity-card__spinner" />
         {{ statusNotice.text }}
       </p>
-      <div
-        ref="bodyRef"
-        class="timeline-activity-card__body"
-        :class="{ 'has-fade': showFade }"
-        @scroll.passive="measureFade"
-      >
+      <div class="timeline-activity-card__body">
         <ActivityMarkdownContent :content="getActivityPrimaryContent(activity, { markdown: true })" />
       </div>
       <div v-if="hasFooter" class="timeline-activity-card__footer">
@@ -261,9 +232,10 @@ onBeforeUnmount(() => {
   }
 }
 
-.timeline-activity-card__icon-btn--filled {
+.timeline-activity-card__icon-btn--reading {
   border-radius: var(--radius-sm);
-  background: hsl(var(--muted));
+  background: hsl(var(--brand) / 0.1);
+  color: hsl(var(--brand));
 }
 
 .timeline-activity-card__byline {
@@ -297,17 +269,10 @@ onBeforeUnmount(() => {
 }
 
 .timeline-activity-card__body {
-  max-height: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: $space-3;
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-md);
   background: hsl(var(--muted) / 0.5);
-
-  &.has-fade {
-    mask-image: linear-gradient(to bottom, black calc(100% - 32px), transparent);
-  }
 }
 
 .timeline-activity-card__footer {

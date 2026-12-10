@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Deal-journey milestone card in the customer timeline; read-only, no expansion. */
+/** Deal-journey milestone in the customer timeline: a borderless axis row; read-only, no expansion. */
 import { computed } from 'vue'
 import type { CustomerTimelineJourneyEventItem } from '@/schemas/customerTimeline'
 import { getText } from '@/utils/activityPrimaryContent'
@@ -25,20 +25,20 @@ const operator = computed(() => getText(props.item.operator_name))
 </script>
 
 <template>
-  <article class="timeline-journey-card" data-testid="timeline-journey-event">
-    <div class="timeline-journey-card__row">
+  <article class="timeline-journey-row" data-testid="timeline-journey-event">
+    <div class="timeline-journey-row__head">
       <CustomerTimelinePill :label="label" :tone="JOURNEY_EVENT_PILL_TONES[item.event_type] ?? 'neutral'" />
-      <span class="timeline-journey-card__summary">{{ summary !== '' ? summary : label }}</span>
-      <time class="timeline-journey-card__time" :datetime="item.occurred_at">{{ formatTimelineTime(item.occurred_at) }}</time>
+      <span class="timeline-journey-row__summary">{{ summary !== '' ? summary : label }}</span>
+      <time class="timeline-journey-row__time" :datetime="item.occurred_at">{{ formatTimelineTime(item.occurred_at) }}</time>
     </div>
-    <div class="timeline-journey-card__meta">
+    <div class="timeline-journey-row__meta">
       <CustomerTimelinePill
         :label="item.journey.name"
         :dot-color="getJourneyColorVar(item.journey.public_id)"
         :interactive="item.journey.status !== 'ARCHIVED'"
         @click="emit('view-journey', item.journey.public_id)"
       />
-      <span v-if="operator !== ''" class="timeline-journey-card__operator">{{ operator }}</span>
+      <span v-if="operator !== ''" class="timeline-journey-row__operator">{{ operator }}</span>
     </div>
   </article>
 </template>
@@ -46,24 +46,22 @@ const operator = computed(() => getText(props.item.operator_name))
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-.timeline-journey-card {
+// Block padding keeps the first line level with the axis node, like the bordered activity cards.
+.timeline-journey-row {
   display: grid;
-  gap: $space-2;
-  padding: $space-3;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-lg);
-  background: hsl(var(--card));
+  gap: $space-1;
+  padding: $space-3 0;
 }
 
-.timeline-journey-card__row,
-.timeline-journey-card__meta {
+.timeline-journey-row__head,
+.timeline-journey-row__meta {
   display: flex;
   align-items: center;
   gap: $space-2;
   min-width: 0;
 }
 
-.timeline-journey-card__summary {
+.timeline-journey-row__summary {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -74,14 +72,14 @@ const operator = computed(() => getText(props.item.operator_name))
   white-space: nowrap;
 }
 
-.timeline-journey-card__time {
+.timeline-journey-row__time {
   flex-shrink: 0;
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
   font-variant-numeric: tabular-nums;
 }
 
-.timeline-journey-card__operator {
+.timeline-journey-row__operator {
   min-width: 0;
   overflow: hidden;
   color: hsl(var(--muted-foreground));
@@ -96,17 +94,17 @@ const operator = computed(() => getText(props.item.operator_name))
 }
 
 @media (max-width: $bp-sm - 1) {
-  .timeline-journey-card__row {
+  .timeline-journey-row__head {
     flex-wrap: wrap;
     row-gap: $space-1;
   }
 
-  .timeline-journey-card__summary {
+  .timeline-journey-row__summary {
     order: 1;
     flex-basis: 100%;
   }
 
-  .timeline-journey-card__time {
+  .timeline-journey-row__time {
     margin-left: auto;
   }
 }

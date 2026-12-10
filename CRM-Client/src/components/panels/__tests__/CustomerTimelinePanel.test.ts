@@ -127,6 +127,37 @@ describe('CustomerTimelinePanel', () => {
     expect(cards.map((card) => card.attributes('data-expanded'))).toEqual(['false', 'true'])
   })
 
+  it('expands short rows in place and sends long rows and meeting notes to the reading dialog', async () => {
+    const timeline = useCustomerTimeline()
+    const short = activityItem(3, '2026-12-08T10:00:00', '确认续约预算')
+    const long = activityItem(2, '2026-12-05T10:00:00', '续约复盘')
+    Object.assign(long['activity'] as Record<string, unknown>, { summary: '预算、排期与决策链逐项复盘。'.repeat(30) })
+    const meeting = activityItem(1, '2026-12-01T10:00:00', '季度复盘会')
+    Object.assign(meeting['activity'] as Record<string, unknown>, { activity_kind: 'ONLINE_MEETING', activity_category: 'MEETING' })
+    await loadFirstPage(timeline, [short, long, meeting])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+    const cards = wrapper.findAll('[data-testid="timeline-activity"]')
+    const dialogText = (): string => document.body.querySelector('[role="dialog"]')?.textContent ?? ''
+
+    await cards[0]?.find('[data-testid="timeline-activity-summary"]').trigger('click')
+    expect(cards[0]?.attributes('data-expanded')).toBe('true')
+    expect(cards[0]?.text()).toContain('确认续约预算全文')
+    expect(cards[0]?.find('[data-testid="timeline-activity-open-reading"]').exists()).toBe(false)
+    expect(dialogText()).toBe('')
+
+    await cards[1]?.find('[data-testid="timeline-activity-summary"]').trigger('click')
+    await flushPromises()
+    expect(cards[1]?.attributes('data-expanded')).toBe('false')
+    expect(dialogText()).toContain('预算、排期与决策链逐项复盘。')
+
+    expect(cards[2]?.find('[data-testid="timeline-activity-toggle"]').exists()).toBe(false)
+    await cards[2]?.find('[data-testid="timeline-activity-open-reading"]').trigger('click')
+    await flushPromises()
+    expect(cards[2]?.attributes('data-expanded')).toBe('false')
+    expect(dialogText()).toContain('季度复盘会全文')
+  })
+
   it('changes the type filter and asks the host to refetch', async () => {
     const timeline = useCustomerTimeline()
     await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
