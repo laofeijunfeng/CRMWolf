@@ -162,12 +162,6 @@ describe('conversation load failures', () => {
     expect(text).toContain('网络已断开，已有内容都还在。网络恢复后会自动同步。')
     expect(text).toContain('重试连接')
   })
-
-  it('falls back to the converged offline banner for an unclassified load error', async () => {
-    const text = await loadError(new Error('boom'))
-    expect(text).toContain('网络已断开，已有内容都还在。网络恢复后会自动同步。')
-    expect(text).toContain('重试连接')
-  })
 })
 
 

@@ -21,6 +21,7 @@ import AgentUIBanner from '@/components/agent-ui/AgentUIBanner.vue'
 import AgentUIProcessBlock from '@/components/agent-ui/AgentUIProcessBlock.vue'
 import DataViewStatePanel from '@/components/crmwolf/DataViewStatePanel.vue'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
+import { CONVERSATION_LOAD_POLICIES, LOGIN_EXPIRED_MESSAGE, classifyConversationLoadError, responseDetail, type ConversationLoadError } from '@/components/sales-assistant/conversationLoadError'
 import type { ProcessBlock, ProcessItemMeta, ProcessItemStatus } from '@/components/agent-ui/agentUIProcess'
 import type { FeedbackError } from '@/types/feedback'
 import type { InteractionNotice } from '@/components/agent-ui/interactionNotice'
@@ -163,6 +164,9 @@ const seq = ref(0)
 const conversation = shallowRef<ConversationView | null>(null)
 const loadingConversation = ref(true)
 const historyError = ref('')
+/** Why the last conversation load failed; describes the error only while historyError still shows its title. */
+const loadFailure = shallowRef<ConversationLoadError | null>(null)
+const retryingLoad = ref(false)
 const routing = ref(false)
 const olderCursor = ref<number | null>(null)
 const unacceptedText = ref('')
@@ -177,11 +181,9 @@ const requestKey = (fingerprint: string): string => {
 }
 
 const SESSION_UPDATED_MESSAGE = '会话已更新，请查看当前提示；未接受的内容可重新发送。'
-const LOGIN_EXPIRED_MESSAGE = '登录状态已失效，请重新登录后重试；不会自动开始新的记录。'
 const REJECTED_SUBMIT_MESSAGE = '这次提交没有被接受，请按当前提示修改后再提交。'
 const NOT_SAVED_MESSAGE = '刚才网络不稳定，这条还没有保存。内容都在，可以直接再提交。'
 const UNCONFIRMED_MESSAGE = '结果暂时未确认，为避免重复，先不要再次提交。'
-const OFFLINE_BANNER_MESSAGE = '网络已断开，已有内容都还在。网络恢复后会自动同步。'
 const WEAK_NETWORK_NOTICE = '网络波动，正在自动恢复进度…'
 const RECONCILE_LOCKED_HINT = '正在核对上一条保存结果，暂不可输入'
 const RECONCILE_CHECKING_STATUS = '正在自动核对是否已保存到 CRM…'
@@ -233,17 +235,7 @@ const LIVE_STAGE_STATUS: Record<LiveStage['status'], ProcessItemStatus> = {
   awaiting: 'WAITING',
 }
 
-const conflictDetail = (error: unknown): string => {
-  if (!isAxiosError(error)) return ''
-  const data = error.response?.data as { detail?: unknown } | undefined
-  const detail = data?.detail
-  if (typeof detail === 'string') return detail
-  if (detail !== null && typeof detail === 'object' && 'message' in detail) {
-    const message = (detail as { message?: unknown }).message
-    if (typeof message === 'string') return message
-  }
-  return ''
-}
+const conflictDetail = (error: unknown): string => (isAxiosError(error) ? responseDetail(error.response?.data) : '')
 
 const explicitCommandFailure = (error: unknown): CommandFailure | null => {
   if (!isAxiosError(error)) return null
@@ -252,30 +244,6 @@ const explicitCommandFailure = (error: unknown): CommandFailure | null => {
   if (status === 409) return 'conflict'
   if (status === 400 || status === 403 || status === 404 || status === 422) return 'rejected'
   return null
-}
-
-const isExplicitNonNetworkLoadError = (error: unknown): boolean => {
-  if (!isAxiosError(error)) return false
-  const status = error.response?.status
-  const responseData = error.response?.data as { error_code?: unknown } | undefined
-  return responseData?.error_code === 'DATABASE_SCHEMA_MISMATCH'
-    || status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 422
-}
-
-const conversationLoadErrorMessage = (error: unknown): string => {
-  const noNewRecord = '；不会自动开始新的记录。'
-  if (isAxiosError(error)) {
-    const responseData = error.response?.data as { error_code?: unknown } | undefined
-    if (responseData?.error_code === 'DATABASE_SCHEMA_MISMATCH') {
-      return `数据库结构与当前版本不一致，请联系管理员执行数据库迁移后重试${noNewRecord}`
-    }
-    if (error.response?.status === 401) return LOGIN_EXPIRED_MESSAGE
-    const status = error.response?.status
-    if (status === 400 || status === 403 || status === 404 || status === 409 || status === 422) {
-      return `无法加载当前对话${noNewRecord}`
-    }
-  }
-  return OFFLINE_BANNER_MESSAGE
 }
 
 const waiting = computed<TaskWaiting | null>(() => task.value?.waiting ?? null)
@@ -578,15 +546,17 @@ const stopAutoReconcile = (resetPhase = true): void => {
   if (resetPhase) reconcilePhase.value = 'idle'
 }
 
+// Only a dropped connection waits for online/visibility events; bounded server retries share the timer.
 const offlineSyncNeeded = ref(false)
-let offlineSyncTimer: ReturnType<typeof setTimeout> | null = null
-let offlineSyncToken = 0
+let loadRetryTimer: ReturnType<typeof setTimeout> | null = null
+let loadRetryToken = 0
 
-const stopOfflineSync = (): void => {
+const stopLoadRetry = (): void => {
+  loadRetryToken += 1
   offlineSyncNeeded.value = false
-  if (offlineSyncTimer !== null) {
-    clearTimeout(offlineSyncTimer)
-    offlineSyncTimer = null
+  if (loadRetryTimer !== null) {
+    clearTimeout(loadRetryTimer)
+    loadRetryTimer = null
   }
 }
 
@@ -603,10 +573,9 @@ const logRecovery = (action: string, data: Record<string, unknown>): void => {
 onUnmounted(() => {
   recoveryToken += 1
   reconcileToken += 1
-  offlineSyncToken += 1
   stopAutoRecovery()
   stopAutoReconcile(true)
-  stopOfflineSync()
+  stopLoadRetry()
   streamAbortController?.abort()
   streamAbortController = null
 })
@@ -2266,7 +2235,7 @@ const entrySpacing = (index: number): string => {
 }
 // 等待待办卡片时输入框被禁用；用一行文字说明原因，不靠边框变色。
 const cardLocked = computed(() => conversation.value?.pending_choice != null)
-const inputDisabled = computed(() => loadingConversation.value || busy.value || conversation.value?.pending_choice != null)
+const inputDisabled = computed(() => loadingConversation.value || conversation.value === null || busy.value || conversation.value.pending_choice != null)
 const canSubmitWithAction = computed(() => selectedAction.value !== null && ENTITY_ACTION_KINDS.has(selectedAction.value.kind))
 const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim() === '' && pendingAttachments.value.length === 0 && !canSubmitWithAction.value))
 const applyEmptySuggestion = (suggestion: string): void => {
@@ -2374,8 +2343,21 @@ watch([cardLocked, inputDisabled], ([locked, disabled]) => {
     getComposerEl()?.focus({ preventScroll: true })
   })
 })
+const loadFailurePolicy = computed(() => {
+  const failure = loadFailure.value
+  if (failure === null) return null
+  const policy = CONVERSATION_LOAD_POLICIES[failure.kind]
+  return historyError.value === policy.title ? policy : null
+})
+const loadFailureDescription = computed(() => (
+  loadFailurePolicy.value?.showDetail === true ? loadFailure.value?.detail ?? '' : ''
+))
+// Without a conversation there is nothing to keep on screen, so the failure owns the page instead of a banner.
+const firstScreenLoadFailed = computed(() => conversation.value === null && historyError.value !== '')
 const historyErrorFeedback = computed<FeedbackError | null>(() => (
-  historyError.value === '' ? null : { title: historyError.value, description: '' }
+  historyError.value === '' || conversation.value === null
+    ? null
+    : { title: historyError.value, description: loadFailureDescription.value }
 ))
 // 聊天里的实时阶段走同一个执行过程块：阶段映射成步骤，耗时与评分作为右侧元信息。
 const liveProcess = computed<ProcessBlock | null>(() => {
@@ -2781,7 +2763,8 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       && (view.focused_task?.version ?? 0) < (task.value?.version ?? 0)))) return false
   const isInitialLoad = conversation.value === null
   historyError.value = ''
-  stopOfflineSync()
+  loadFailure.value = null
+  stopLoadRetry()
   if (!older) {
     appliedViewRequest = requestOrder
     if (task.value?.public_id !== view.focused_task?.public_id) {
@@ -2892,31 +2875,39 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
   return true
 }
 
-const scheduleOfflineSync = (attempt = 0): void => {
+const scheduleLoadRetry = (attempt: number, waitForNetwork: boolean): void => {
   if (disposed) return
-  offlineSyncNeeded.value = true
-  if (offlineSyncTimer !== null) {
-    clearTimeout(offlineSyncTimer)
-    offlineSyncTimer = null
-  }
-  offlineSyncToken += 1
-  const token = offlineSyncToken
-  const delay = nextBackoffDelay(WEAK_NETWORK_DELAYS_MS, attempt)
-  offlineSyncTimer = setTimeout(() => {
-    offlineSyncTimer = null
-    if (disposed || token !== offlineSyncToken || !offlineSyncNeeded.value) return
-    void (async (): Promise<void> => {
-      const ok = conversation.value !== null
-        ? await refreshConversation(attempt + 1)
-        : await loadConversation(attempt + 1)
-      if (!ok && !disposed && token === offlineSyncToken && offlineSyncNeeded.value) {
-        scheduleOfflineSync(attempt + 1)
-      }
-    })()
-  }, delay)
+  stopLoadRetry()
+  offlineSyncNeeded.value = waitForNetwork
+  const token = loadRetryToken
+  loadRetryTimer = setTimeout(() => {
+    loadRetryTimer = null
+    if (disposed || token !== loadRetryToken) return
+    void (conversation.value !== null ? refreshConversation(attempt + 1) : loadConversation(attempt + 1))
+  }, nextBackoffDelay(WEAK_NETWORK_DELAYS_MS, attempt))
 }
 
-const refreshConversation = async (offlineAttempt = 0): Promise<boolean> => {
+/** Shows the class-specific copy, logs the cause, and retries only what a retry can fix. */
+const handleLoadFailure = (error: unknown, phase: 'open' | 'refresh', attempt: number): void => {
+  const online = navigator.onLine
+  const failure = classifyConversationLoadError(error, online)
+  const policy = CONVERSATION_LOAD_POLICIES[failure.kind]
+  loadFailure.value = failure
+  historyError.value = policy.title
+  const payload = {
+    phase, classification: failure.kind, status: failure.status, error_code: failure.errorCode,
+    issue_paths: failure.issuePaths, online, attempt,
+  }
+  // eslint-disable-next-line no-console -- the cause must stay visible in DevTools even when the remote logger cannot flush
+  console.error('[SalesAssistant] conversation_load_failed', payload)
+  void import('@/utils/logger').then(({ logger }) => {
+    logger.error('[SalesAssistant]', 'conversation_load_failed', payload)
+  }).catch(() => undefined)
+  if (policy.autoRetries === null || attempt < policy.autoRetries) scheduleLoadRetry(attempt, failure.kind === 'network')
+  else stopLoadRetry()
+}
+
+const refreshConversation = async (attempt = 0): Promise<boolean> => {
   const order = ++viewRequestSequence
   const navigation = navigationVersion
   try {
@@ -2924,15 +2915,7 @@ const refreshConversation = async (offlineAttempt = 0): Promise<boolean> => {
     if (navigation === navigationVersion) applyConversation(view, false, order)
     return true
   } catch (error) {
-    if (!disposed && navigation === navigationVersion && order >= appliedViewRequest) {
-      historyError.value = conversationLoadErrorMessage(error)
-      if (isExplicitNonNetworkLoadError(error)) {
-        offlineSyncToken += 1
-        stopOfflineSync()
-      } else {
-        scheduleOfflineSync(offlineAttempt)
-      }
-    }
+    if (!disposed && navigation === navigationVersion && order >= appliedViewRequest) handleLoadFailure(error, 'refresh', attempt)
     return false
   }
 }
@@ -2967,12 +2950,12 @@ const reattachProcessingTurn = (): void => {
 }
 const onVisibilityChange = (): void => {
   if (document.visibilityState !== 'visible') return
-  if (offlineSyncNeeded.value) void (conversation.value !== null ? refreshConversation() : loadConversation())
+  if (offlineSyncNeeded.value) void reloadConversationNow()
   reattachProcessingTurn()
 }
 const onOnline = (): void => {
   if (disposed) return
-  if (offlineSyncNeeded.value) void (conversation.value !== null ? refreshConversation() : loadConversation())
+  if (offlineSyncNeeded.value) void reloadConversationNow()
   reattachProcessingTurn()
   if (reconciliationRequired.value && reconcilePhase.value === 'unconfirmed') void manualReconcileCheck()
   if (lostSend.value?.phase === 'unconfirmed') void checkLostSend()
@@ -2983,7 +2966,7 @@ const onOnline = (): void => {
 onActivated(() => {
   restoreScrollPosition()
   reclaimAssistantTurn()
-  if (offlineSyncNeeded.value) void (conversation.value !== null ? refreshConversation() : loadConversation())
+  if (offlineSyncNeeded.value) void reloadConversationNow()
   reattachProcessingTurn()
 })
 onDeactivated(() => {
@@ -3002,8 +2985,8 @@ onUnmounted(() => {
   window.removeEventListener('online', onOnline)
 })
 
-const loadConversation = async (offlineAttempt = 0): Promise<boolean> => {
-  loadingConversation.value = true
+// Retries keep the current screen and error in place; only the very first open shows the skeleton.
+const loadConversation = async (attempt = 0): Promise<boolean> => {
   const order = ++viewRequestSequence
   try {
     const opened = await assistantApi.openConversation()
@@ -3015,17 +2998,22 @@ const loadConversation = async (offlineAttempt = 0): Promise<boolean> => {
     }
     return true
   } catch (error) {
-    if (!disposed) {
-      historyError.value = conversationLoadErrorMessage(error)
-      if (isExplicitNonNetworkLoadError(error)) {
-        offlineSyncToken += 1
-        stopOfflineSync()
-      } else {
-        scheduleOfflineSync(offlineAttempt)
-      }
-    }
+    if (!disposed) handleLoadFailure(error, 'open', attempt)
     return false
   } finally { if (!disposed) loadingConversation.value = false }
+}
+const reloadConversationNow = (): Promise<boolean> => {
+  stopLoadRetry()
+  return conversation.value !== null ? refreshConversation() : loadConversation()
+}
+const runLoadFailureAction = async (): Promise<void> => {
+  if (loadFailurePolicy.value?.action === 'reload') {
+    window.location.reload()
+    return
+  }
+  if (retryingLoad.value) return
+  retryingLoad.value = true
+  try { await reloadConversationNow() } finally { if (!disposed) retryingLoad.value = false }
 }
 void loadConversation()
 </script>
@@ -3039,7 +3027,7 @@ void loadConversation()
       :error="historyErrorFeedback"
     >
       <template #actions>
-        <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="conversation ? refreshConversation() : loadConversation()">重试连接</Button>
+        <Button type="button" variant="outline" size="sm" :disabled="submitting" :loading="retryingLoad" @click="runLoadFailureAction">{{ loadFailurePolicy?.actionLabel ?? '重试连接' }}</Button>
       </template>
     </FeedbackAlert>
 
@@ -3074,6 +3062,17 @@ void loadConversation()
                 {{ suggestion }}
               </Button>
             </div>
+          </template>
+        </DataViewStatePanel>
+        <DataViewStatePanel
+          v-else-if="firstScreenLoadFailed"
+          state="error"
+          :error-title="historyError"
+          :error-description="loadFailureDescription"
+          class="py-space-4"
+        >
+          <template #error-action>
+            <Button type="button" variant="outline" size="sm" :loading="retryingLoad" @click="runLoadFailureAction">{{ loadFailurePolicy?.actionLabel ?? '重试' }}</Button>
           </template>
         </DataViewStatePanel>
         <template v-for="(entry, index) in visibleEntries" :key="entry.id">
