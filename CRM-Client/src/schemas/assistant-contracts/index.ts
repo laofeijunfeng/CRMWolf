@@ -55,6 +55,7 @@ export const TaskDraftSchema = z.object({
   meeting_subject: DraftFieldSchema.optional(),
   participants: DraftFieldSchema.optional(),
   content_json: z.record(z.unknown()).optional(),
+  brief_summary: z.string().max(100).optional(),
   source_segments: z.array(z.string()).optional(),
   source_records: z.array(z.object({
     segment_id: z.string(), turn_id: z.string().nullable(), recorded_at: z.string(),
@@ -133,7 +134,7 @@ export const ActivityPreviewSchema = z.object({
   ignored_noise_summary: z.string().nullable().optional()
 }).strict()
 
-export const ProposalKindSchema = z.enum(['follow_up_task_create', 'opportunity_stage', 'opportunity_create'])
+export const ProposalKindSchema = z.enum(['follow_up_task_create', 'opportunity_stage', 'opportunity_create', 'opportunity_lose'])
 export type ProposalKind = z.infer<typeof ProposalKindSchema>
 // Waits frozen before CRM-154 may still carry retired kinds; they stay loadable and the server settles
 // them as no-effect. `follow_up_task` receipts are still written by the follow-up disposition.
@@ -158,7 +159,7 @@ export const ProposalCandidateSchema = z.object({
   prior_fact_version: z.number().int().nullable().optional(),
   task_hash: z.string().nullable().optional()
 }).strict().superRefine((candidate, ctx) => {
-  if (candidate.kind === 'opportunity_stage'
+  if ((candidate.kind === 'opportunity_stage' || candidate.kind === 'opportunity_lose')
     && (candidate.target_public_id === undefined || candidate.target_public_id === null || candidate.target_public_id === '')) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['target_public_id'], message: '现有对象提议缺少目标' })
   }
@@ -248,16 +249,17 @@ const AcceptedProposalReceiptSchema = z.object({
 const RefusedProposalReceiptSchema = z.object({
   kind: z.enum([
     'refused:customer_fact', 'refused:follow_up_task_create', 'refused:follow_up_task',
-    'refused:opportunity_stage', 'refused:opportunity_create', 'refused:opportunity',
+    'refused:opportunity_stage', 'refused:opportunity_create', 'refused:opportunity_lose', 'refused:opportunity',
     'refused:contact_create', 'refused:contact_supplement', 'refused:invoice_title_create', 'refused:deployment_create', 'refused:customer_create'
   ]),
-  proposal_key: z.string().min(1).optional()
+  proposal_key: z.string().nullable().optional()
 }).strict()
 
 export const EntityCreateReceiptSchema = z.object({
   kind: EntityKindSchema,
   public_id: z.string().min(1).max(64),
-  outcome: z.enum(['created', 'existing', 'supplemented']),
+  // Receipts stored before `outcome` existed omit it; the server default is 'created'.
+  outcome: z.enum(['created', 'existing', 'supplemented']).default('created'),
   customer_public_id: z.string().nullable().optional(),
   name: z.string().min(1).max(200).nullable().optional(),
   summary: z.string().max(400).nullable().optional(),
@@ -284,7 +286,7 @@ export const AssistantTaskViewSchema = z.object({
   version: z.number().int().nonnegative(),
   last_modified_time: z.string().nullable().optional(),
   processing_turn_id: z.string().min(1).nullable().optional(),
-  processing_turn_status: AssistantTurnStatusSchema.nullable().optional(),
+  processing_turn_status: z.enum([...AssistantTurnStatusSchema.options, 'CANCELLED']).nullable().optional(),
   reprocess_turn_id: z.string().min(1).nullable().optional(),
   proposal_outcome: z.enum(['proposal_failed', 'proposal_rejected']).nullable().optional(),
   reconciliation_required: z.boolean().optional(),
