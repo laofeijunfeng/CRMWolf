@@ -21,6 +21,7 @@ export interface CustomerActivityCreate {
   next_follow_time?: string | null
   next_follow_time_source?: 'UI_DEFAULT' | 'USER' | 'AI_EXTRACTED' | 'AGENT' | 'MIGRATED' | null
   next_action?: string | null
+  deal_journey_public_id?: string | null
 }
 
 export interface CustomerActivityResponse {

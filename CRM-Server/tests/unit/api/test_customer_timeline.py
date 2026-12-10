@@ -1,4 +1,5 @@
 """Customer-detail unified timeline API contract tests (CRM-262)."""
+
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -27,6 +28,7 @@ from app.models.deal_journey import (
 )
 from app.models.opportunity import Opportunity
 from app.models.product import Product
+from app.models.team import UserTeam
 from app.models.user import User, UserStatus
 from app.services.customer_activity_kinds import CustomerActivityKind
 
@@ -45,6 +47,7 @@ def env(monkeypatch):
     )
     tables = [
         User.__table__,
+        UserTeam.__table__,
         Customer.__table__,
         Contact.__table__,
         CustomerProduct.__table__,
@@ -146,18 +149,29 @@ def seed_activity(
     summary: str | None = None,
     brief_summary: str | None = None,
     source_content: str = "原始跟进记录",
+    title: str | None = None,
+    creator_id: str = "1",
+    is_valid: bool | None = None,
+    next_action: str | None = None,
+    next_follow_time: datetime | None = None,
+    content_json: str | None = None,
 ) -> CustomerActivity:
     activity = CustomerActivity(
         team_id=team_id,
         customer_id=customer.id,
         deal_journey_id=journey.id if journey is not None else None,
         activity_kind=CustomerActivityKind.PHONE_FOLLOW_UP,
+        title=title,
         source_content=source_content,
         summary=summary,
         brief_summary=brief_summary,
         occurred_at=at,
-        creator_id="1",
+        creator_id=creator_id,
         owner_id="1",
+        effectiveness_is_valid=is_valid,
+        next_action=next_action,
+        next_follow_time=next_follow_time,
+        content_json=content_json,
     )
     env.db.add(activity)
     env.db.commit()
@@ -173,6 +187,7 @@ def seed_event(
     event_type: str = DealJourneyEventType.CONTRACT_SIGNED,
     actor_id: str | None = "1",
     team_id: int = 1,
+    summary: str | None = None,
 ) -> CustomerDealJourneyEvent:
     event = CustomerDealJourneyEvent(
         team_id=team_id,
@@ -182,7 +197,7 @@ def seed_event(
         event_time=at,
         source_type="contract",
         actor_id=actor_id,
-        summary=f"{event_type} 摘要",
+        summary=summary if summary is not None else f"{event_type} 摘要",
     )
     env.db.add(event)
     env.db.commit()
@@ -318,3 +333,106 @@ def test_other_team_customer_is_not_found(env):
     customer = seed_customer(env, suffix="X", team_id=2)
 
     assert get_timeline(env, customer).status_code == 404
+
+
+def test_keyword_matches_activity_text_and_milestone_summary_within_team(env):
+    customer = seed_customer(env, suffix="A")
+    journey = seed_journey(env, customer, suffix="A")
+    by_title = seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), title="报价沟通")
+    by_brief = seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), brief_summary="王总要报价单。")
+    by_summary = seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), summary="讨论报价细节。")
+    by_source = seed_activity(env, customer, at=datetime(2026, 5, 4, 9, 0), source_content="客户催报价")
+    seed_activity(env, customer, at=datetime(2026, 5, 5, 9, 0), source_content="问候一下")
+    seed_activity(env, customer, at=datetime(2026, 5, 6, 9, 0), team_id=2, source_content="他队报价")
+    event = seed_event(env, journey, at=datetime(2026, 5, 7, 9, 0), summary="已发送报价")
+    seed_event(env, journey, at=datetime(2026, 5, 8, 9, 0), summary="合同签署")
+
+    body = get_timeline(env, customer, keyword=" 报价 ").json()
+
+    assert [item["id"] for item in body["items"]] == [
+        f"event:{event.id}",
+        f"activity:{by_source.id}",
+        f"activity:{by_summary.id}",
+        f"activity:{by_brief.id}",
+        f"activity:{by_title.id}",
+    ]
+    assert body["counts"] == {"all": 5, "activity": 4, "journey": 1}
+    assert [(option["public_id"], option["count"]) for option in body["journey_options"]] == [(journey.public_id, 1)]
+    assert body["unfiltered_total"] == 7
+
+
+def test_keyword_matches_author_names_and_stacks_with_type_and_journey(env):
+    env.db.add(User(id=2, email="li@example.com", name="李经理", status=UserStatus.ACTIVE))
+    env.db.add(UserTeam(user_id=2, team_id=1))
+    env.db.commit()
+    customer = seed_customer(env, suffix="A")
+    first = seed_journey(env, customer, suffix="一")
+    second = seed_journey(env, customer, suffix="二")
+    in_first = seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), journey=first, creator_id="2")
+    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), creator_id="2")
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), journey=first)
+    seed_event(env, first, at=datetime(2026, 5, 4, 9, 0), actor_id="2")
+    seed_event(env, second, at=datetime(2026, 5, 5, 9, 0))
+
+    body = get_timeline(env, customer, keyword="李经", type="activity", deal_journey_id=first.public_id).json()
+
+    assert [item["id"] for item in body["items"]] == [f"activity:{in_first.id}"]
+    assert body["counts"] == {"all": 2, "activity": 1, "journey": 1}
+    assert [(option["public_id"], option["count"]) for option in body["journey_options"]] == [(first.public_id, 1)]
+    assert body["unfiltered_total"] == 5
+
+
+def test_keyword_treats_like_wildcards_literally(env):
+    customer = seed_customer(env, suffix="A")
+    percent = seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), source_content="折扣 50% 已确认")
+    underscore = seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), source_content="编号 A_1")
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), source_content="折扣 500 编号 AB1")
+
+    assert [item["id"] for item in get_timeline(env, customer, keyword="50%").json()["items"]] == [
+        f"activity:{percent.id}"
+    ]
+    assert [item["id"] for item in get_timeline(env, customer, keyword="A_1").json()["items"]] == [
+        f"activity:{underscore.id}"
+    ]
+
+
+def test_status_band_comes_from_latest_valid_activity_with_next_step_or_risks(env):
+    customer = seed_customer(env, suffix="A")
+    seed_activity(
+        env,
+        customer,
+        at=datetime(2026, 5, 1, 9, 0),
+        is_valid=True,
+        next_action="发送报价",
+        next_follow_time=datetime(2026, 5, 3, 10, 0),
+    )
+    # Invalid scoring never drives the band, and valid rows without next step or risks are skipped.
+    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), is_valid=False, next_action="无效下一步")
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=True, content_json='{"risks": [" "]}')
+
+    band = get_timeline(env, customer, type="journey", keyword="无关").json()["status_band"]
+    assert band == {
+        "next_action": "发送报价",
+        "next_follow_time": "2026-05-03T10:00:00",
+        "is_overdue": True,
+        "risks": [],
+    }
+
+    seed_activity(
+        env,
+        customer,
+        at=datetime(2026, 5, 4, 9, 0),
+        is_valid=True,
+        content_json='{"risks": ["预算未批", 3]}',
+    )
+    band = get_timeline(env, customer).json()["status_band"]
+    assert band == {"next_action": None, "next_follow_time": None, "is_overdue": False, "risks": ["预算未批"]}
+
+
+def test_status_band_is_absent_without_a_qualifying_valid_activity(env):
+    customer = seed_customer(env, suffix="A")
+    seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), is_valid=False, next_action="发送报价")
+    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), is_valid=True, content_json="not json")
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=True, next_action="他队", team_id=2)
+
+    assert get_timeline(env, customer).json()["status_band"] is None

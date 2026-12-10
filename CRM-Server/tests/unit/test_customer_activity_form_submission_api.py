@@ -17,6 +17,7 @@ from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_post_commit_job import CustomerActivityPostCommitJob
+from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.services.customer_activity_contracts import (
     CustomerActivityAIJobStatus,
     CustomerActivityEffectivenessStatus,
@@ -49,6 +50,7 @@ def form_submission_context(monkeypatch):
         tables=[
             Customer.__table__,
             CustomerMember.__table__,
+            CustomerDealJourney.__table__,
             CustomerActivity.__table__,
             CustomerActivityPostCommitJob.__table__,
             CustomerActivityAIJob.__table__,
@@ -225,3 +227,77 @@ def test_legacy_activity_mutation_and_processing_routes_are_not_registered():
     assert ("/v1/customer-activities/{activity_id}/process", ("POST",)) not in routes
     assert ("/v1/customer-activities/{activity_id}/evaluate", ("POST",)) not in routes
 
+
+def _add_journey(session, *, customer_id=1, team_id=1):
+    journey = CustomerDealJourney(
+        team_id=team_id,
+        customer_id=customer_id,
+        name="旅程",
+        status=DealJourneyStatus.ACTIVE,
+    )
+    session.add(journey)
+    session.commit()
+    return journey
+
+
+def test_page_form_submission_links_explicit_deal_journey(form_submission_context):
+    client, session = form_submission_context
+    journey = _add_journey(session)
+
+    response = client.post(
+        "/api/v1/customer-activities/cus_11111111111111111111111111111111",
+        json={
+            "activity_kind": "WECHAT_FOLLOW_UP",
+            "source_content": "客户确认下周安排产品测试。",
+            "deal_journey_public_id": journey.public_id,
+        },
+    )
+
+    assert response.status_code == 201
+    assert session.query(CustomerActivity).one().deal_journey_id == journey.id
+
+
+def test_page_form_submission_rejects_journey_outside_customer_or_team(form_submission_context):
+    client, session = form_submission_context
+    endpoint = "/api/v1/customer-activities/cus_11111111111111111111111111111111"
+    foreign_journeys = [_add_journey(session, customer_id=2), _add_journey(session, team_id=2)]
+
+    for journey in foreign_journeys:
+        response = client.post(
+            endpoint,
+            json={
+                "activity_kind": "PHONE_FOLLOW_UP",
+                "source_content": "客户确认下周安排产品测试。",
+                "deal_journey_public_id": journey.public_id,
+            },
+        )
+        assert response.status_code == 404
+
+    malformed = client.post(
+        endpoint,
+        json={
+            "activity_kind": "PHONE_FOLLOW_UP",
+            "source_content": "客户确认下周安排产品测试。",
+            "deal_journey_public_id": "42",
+        },
+    )
+    assert malformed.status_code == 422
+    assert session.query(CustomerActivity).count() == 0
+    assert session.query(CustomerActivityAIJob).count() == 0
+
+
+def test_page_form_submission_without_journey_falls_back_to_inference(form_submission_context, monkeypatch):
+    client, session = form_submission_context
+    journey = _add_journey(session)
+    monkeypatch.setattr(
+        "app.services.deal_journey_service.deal_journey_service.infer_for_customer",
+        lambda db, customer_id, team_id: journey,
+    )
+
+    response = client.post(
+        "/api/v1/customer-activities/cus_11111111111111111111111111111111",
+        json={"activity_kind": "PHONE_FOLLOW_UP", "source_content": "客户确认下周安排产品测试。"},
+    )
+
+    assert response.status_code == 201
+    assert session.query(CustomerActivity).one().deal_journey_id == journey.id

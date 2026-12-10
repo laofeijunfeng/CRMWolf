@@ -48,16 +48,24 @@ CustomerTimelineItem = Annotated[
 
 
 class CustomerTimelineCounts(BaseModel):
-    all: int = Field(..., description="当前旅程筛选下全部条目数")
-    activity: int = Field(..., description="当前旅程筛选下跟进条目数")
-    journey: int = Field(..., description="当前旅程筛选下旅程节点数")
+    all: int = Field(..., description="当前旅程与关键词筛选下全部条目数")
+    activity: int = Field(..., description="当前旅程与关键词筛选下跟进条目数")
+    journey: int = Field(..., description="当前旅程与关键词筛选下旅程节点数")
 
 
 class CustomerTimelineJourneyOption(CustomerTimelineJourney):
-    count: int = Field(..., description="当前类型筛选下该旅程条目数")
+    count: int = Field(..., description="当前类型与关键词筛选下该旅程条目数")
+
+
+class CustomerTimelineStatusBand(BaseModel):
+    next_action: str | None = Field(None, description="最近一条有效跟进的下一步动作")
+    next_follow_time: datetime | None = Field(None, description="最近一条有效跟进的计划跟进时间")
+    is_overdue: bool = Field(..., description="计划跟进时间已过")
+    risks: list[str] = Field(default_factory=list, description="最近一条有效跟进识别的风险")
 
 
 class CustomerTimelineResponse(PaginatedResponse[CustomerTimelineItem]):
     counts: CustomerTimelineCounts
     journey_options: list[CustomerTimelineJourneyOption] = Field(default_factory=list)
-    unfiltered_total: int = Field(..., description="不含任何筛选的条目总数")
+    unfiltered_total: int = Field(..., description="不含类型、旅程与关键词筛选的条目总数")
+    status_band: CustomerTimelineStatusBand | None = Field(None, description="下一步/风险状态带, 不受筛选影响")

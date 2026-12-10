@@ -85,7 +85,7 @@ import customerApi, { type CustomerDetailResponse, type ContactResponse, type Cu
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { formatCompactCurrency } from '@/utils/format'
 import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
-import { confirmDialog } from '@/utils/confirmDialog'
+import { confirmDialog, confirmDiscardChanges } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
 import customerActivityApi from '@/api/customerActivity'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
@@ -152,6 +152,8 @@ const activePanel = ref('customer-info')  // Sidebar 导航切换
 
 // ==================== Dialog States ====================
 const followUpDialogOpen = ref(false)
+/** 客户动态 inline composer holds an unsaved draft; it unmounts on tab switch, journey drill-down and close. */
+const quickInputDirty = ref(false)
 const customerEditDialogOpen = ref(false)
 const contactDialogOpen = ref(false)
 const opportunityDialogOpen = ref(false)
@@ -370,6 +372,24 @@ const setActivePanel = (panel: string): void => {
   highlightedJourneyId.value = null
   restoreFocusJourneyId.value = null
   resetDetailContext()
+}
+
+const confirmDropQuickInputDraft = async (kind: 'close' | 'leave'): Promise<boolean> =>
+  !quickInputDirty.value || await confirmDiscardChanges(kind)
+
+const handleTabChange = async (panel: string): Promise<void> => {
+  if (panel === activePanel.value || !(await confirmDropQuickInputDraft('leave'))) return
+  setActivePanel(panel)
+}
+
+const handleSurfaceOpenChange = async (open: boolean): Promise<void> => {
+  if (!open && !(await confirmDropQuickInputDraft('close'))) return
+  emit('update:visible', open)
+}
+
+const handleTimelineViewJourney = async (journeyId: string): Promise<void> => {
+  if (!(await confirmDropQuickInputDraft('leave'))) return
+  handleViewJourney(journeyId)
 }
 
 // ==================== Helper Functions ====================
@@ -1342,7 +1362,7 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     :embedded="embedded"
     :elevated="elevated"
     :title="customer?.account_name || '客户详情'"
-    @update:open="emit('update:visible', $event)"
+    @update:open="handleSurfaceOpenChange"
   >
       <ApprovalSourceHeader
         v-if="sourceApproval"
@@ -1415,22 +1435,9 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
             <ContextTabs
               :tabs="navTabs"
               :active-tab="activePanel"
-              @update:activeTab="setActivePanel"
+              @update:activeTab="handleTabChange"
               class="w-full"
-            >
-              <template v-if="activePanel === 'followup' && canCreateActivity" #actions>
-                <Button
-                  type="button"
-                  size="sm"
-                  class="max-sm:hidden"
-                  data-testid="customer-detail-add-activity"
-                  @click="handleCreateFollowUp"
-                >
-                  <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-                  添加活动
-                </Button>
-              </template>
-            </ContextTabs>
+            />
           </div>
         </DetailSheetHeader>
 
@@ -1944,12 +1951,16 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
               :customer-id="customerId"
               :current-user-id="String(userStore.userInfo?.id ?? '')"
               :can-create="canCreateActivity"
+              :show-quick-input="!isMobile"
+              :journeys="journeys"
               :retrying-ids="retryingActivityIds"
               v-bind="elevated ? { elevated: true } : {}"
               @add="handleCreateFollowUp"
+              @created="handleFollowUpSuccess"
+              @quick-input-dirty-change="quickInputDirty = $event"
               @process="handleFollowUpProcess"
               @delete="handleFollowUpDelete"
-              @view-journey="handleViewJourney"
+              @view-journey="handleTimelineViewJourney"
               @filter-change="handleTimelineFilterChange"
             />
 

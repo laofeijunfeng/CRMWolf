@@ -14,7 +14,7 @@ from app.core.deps import (
     get_current_user_team,
     require_permission,
 )
-from app.crud.customer_activity import customer_activity_crud
+from app.crud.customer_activity import CustomerActivityJourneyNotFoundError, customer_activity_crud
 from app.crud.sales_commitment import follow_up_task_crud
 from app.models.customer_activity import CustomerActivity
 from app.schemas.customer_activity import (
@@ -165,6 +165,8 @@ async def create_activity(
         )
     except CustomerActivitySubmissionConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except CustomerActivityJourneyNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     customer_activity_write_service.kick(write_result)
     return _build_activity_response(db, write_result.activity, write_result=write_result)
 
@@ -209,6 +211,8 @@ def create_agent_finalized_activity(
             post_commit_trigger_type=FollowUpTaskProjectionTrigger.ACTIVITY_CREATED_DETERMINISTIC,
             actor_id=str(current_user.id),
         )
+    except CustomerActivityJourneyNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     customer_activity_write_service.kick(write_result)
@@ -285,6 +289,8 @@ async def create_activity_and_complete_tracking(
             operator_name=current_user.name,
             before_commit=complete_tracking_before_commit,
         )
+    except CustomerActivityJourneyNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

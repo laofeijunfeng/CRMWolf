@@ -28,6 +28,7 @@ export type CustomerTimelinePage = Omit<CustomerTimelineResponsePayload, 'items'
 export interface CustomerTimelineQuery {
   type: CustomerTimelineType
   dealJourneyId: string | null
+  keyword: string
   skip: number
   limit: number
 }
@@ -60,7 +61,8 @@ const customerTimelineApi = {
       type: query.type,
       skip: query.skip,
       limit: query.limit,
-      ...(query.dealJourneyId !== null ? { deal_journey_id: query.dealJourneyId } : {})
+      ...(query.dealJourneyId !== null ? { deal_journey_id: query.dealJourneyId } : {}),
+      ...(query.keyword !== '' ? { keyword: query.keyword } : {})
     }
     const parsed = CustomerTimelineResponseSchema.parse(
       await request.get(`/v1/customers/${customerPublicId}/timeline`, { params })

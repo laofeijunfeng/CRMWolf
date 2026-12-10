@@ -73,7 +73,7 @@ def user_name_expression(user_id_expression: ColumnElement[Any] | InstrumentedAt
     )
 
 
-def _escape_like_wildcards(value: str) -> str:
+def escape_like_wildcards(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -84,7 +84,7 @@ def text_search_predicate(
     """Build a module-scoped search predicate; search is deliberately separate from filters."""
 
     def builder(value: str, context: ListQueryContext):  # noqa: ARG001
-        like = f"%{_escape_like_wildcards(value)}%"
+        like = f"%{escape_like_wildcards(value)}%"
         clauses = [expression.ilike(like, escape="\\") for expression in expressions]
         if include_customer_identity_terms:
             identity_terms = exists().where(

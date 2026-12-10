@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.crud.deal_journey import deal_journey_crud
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.lead import LeadFollowUp
@@ -18,6 +19,11 @@ from app.services.customer_activity_meeting_markdown import (
 )
 from app.services.legacy_customer_activity_adapter import activity_kind_from_legacy_lead_method
 from app.utils.time import business_now
+
+
+class CustomerActivityJourneyNotFoundError(LookupError):
+    """The requested deal journey does not belong to the activity's customer and team."""
+
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +294,13 @@ class CustomerActivityCRUD:
         if data.get("title") is None:
             data["title"] = self.build_title(data["activity_kind"], content_json)
 
-        journey = deal_journey_service.infer_for_customer(db, customer_id, team_id)
+        journey_public_id = data.pop("deal_journey_public_id", None)
+        if journey_public_id is None:
+            journey = deal_journey_service.infer_for_customer(db, customer_id, team_id)
+        else:
+            journey = deal_journey_crud.get_by_public_id(db, journey_public_id, team_id, customer_id=customer_id)
+            if journey is None:
+                raise CustomerActivityJourneyNotFoundError("业务旅程不存在或不属于当前客户")
         if journey:
             data["deal_journey_id"] = journey.id
         db_obj = CustomerActivity(**data)

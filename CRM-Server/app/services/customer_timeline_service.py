@@ -18,10 +18,12 @@ from app.schemas.customer_timeline import (
     CustomerTimelineJourneyEventItem,
     CustomerTimelineJourneyOption,
     CustomerTimelineResponse,
+    CustomerTimelineStatusBand,
     CustomerTimelineType,
 )
 from app.services.customer_activity_brief_summary import display_summary
 from app.services.customer_activity_presenter import customer_activity_response_fields
+from app.utils.time import business_now
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -74,6 +76,7 @@ def build_customer_timeline(
     customer: Customer,
     timeline_type: CustomerTimelineType,
     journey: CustomerDealJourney | None,
+    keyword: str | None,
     skip: int,
     limit: int,
 ) -> CustomerTimelineResponse:
@@ -81,12 +84,17 @@ def build_customer_timeline(
     include_activities = timeline_type in {"all", "activity"}
     include_events = timeline_type in {"all", "journey"}
     journey_id = int(journey.id) if journey is not None else None
+    search = (
+        customer_timeline_crud.resolve_keyword(db, team_id=team_id, keyword=keyword) if keyword is not None else None
+    )
 
-    counts = customer_timeline_crud.counts(db, team_id=team_id, customer_id=customer_id, journey_id=journey_id)
+    counts = customer_timeline_crud.counts(
+        db, team_id=team_id, customer_id=customer_id, journey_id=journey_id, keyword=search
+    )
     unfiltered = (
         counts
-        if journey_id is None
-        else customer_timeline_crud.counts(db, team_id=team_id, customer_id=customer_id, journey_id=None)
+        if journey_id is None and keyword is None
+        else customer_timeline_crud.counts(db, team_id=team_id, customer_id=customer_id, journey_id=None, keyword=None)
     )
     total = (counts.activity if include_activities else 0) + (counts.journey if include_events else 0)
     refs = customer_timeline_crud.page(
@@ -96,6 +104,7 @@ def build_customer_timeline(
         include_activities=include_activities,
         include_events=include_events,
         journey_id=journey_id,
+        keyword=search,
         skip=skip,
         limit=limit,
     )
@@ -105,7 +114,9 @@ def build_customer_timeline(
         customer_id=customer_id,
         include_activities=include_activities,
         include_events=include_events,
+        keyword=search,
     )
+    status_source = customer_timeline_crud.status_source(db, team_id=team_id, customer_id=customer_id)
     activities = customer_timeline_crud.activities_by_ids(
         db, team_id=team_id, ids=[ref.id for ref in refs if ref.kind == "activity"]
     )
@@ -190,4 +201,16 @@ def build_customer_timeline(
         counts=CustomerTimelineCounts(all=counts.all, activity=counts.activity, journey=counts.journey),
         journey_options=_journey_options(journey_counts, journeys, journey),
         unfiltered_total=unfiltered.all,
+        status_band=(
+            CustomerTimelineStatusBand(
+                next_action=status_source.next_action,
+                next_follow_time=status_source.next_follow_time,
+                is_overdue=(
+                    status_source.next_follow_time is not None and status_source.next_follow_time < business_now()
+                ),
+                risks=status_source.risks,
+            )
+            if status_source is not None
+            else None
+        ),
     )

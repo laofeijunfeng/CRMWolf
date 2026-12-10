@@ -4,7 +4,11 @@ import customerTimelineApi, {
   type CustomerTimelinePage
 } from '@/api/customerTimeline'
 import type { CustomerActivityResponse } from '@/api/customerActivity'
-import type { CustomerTimelineResponsePayload, CustomerTimelineType } from '@/schemas/customerTimeline'
+import type {
+  CustomerTimelineResponsePayload,
+  CustomerTimelineStatusBand,
+  CustomerTimelineType
+} from '@/schemas/customerTimeline'
 import { isActivityProcessing } from '@/utils/activityPrimaryContent'
 
 export const CUSTOMER_TIMELINE_PAGE_SIZE = 50
@@ -12,6 +16,8 @@ export const CUSTOMER_TIMELINE_PAGE_SIZE = 50
 export interface CustomerTimelineFilter {
   type: CustomerTimelineType
   journeyId: string | null
+  /** Trimmed search text; empty means no keyword. */
+  keyword: string
 }
 
 /** A fetched first page tagged with the filter it was requested under. */
@@ -23,15 +29,17 @@ export interface CustomerTimelineFetchResult {
 export type CustomerTimelineCounts = CustomerTimelineResponsePayload['counts']
 export type CustomerTimelineJourneyOption = CustomerTimelineResponsePayload['journey_options'][number]
 
-const DEFAULT_FILTER: CustomerTimelineFilter = { type: 'all', journeyId: null }
+const DEFAULT_FILTER: CustomerTimelineFilter = { type: 'all', journeyId: null, keyword: '' }
 const EMPTY_COUNTS: CustomerTimelineCounts = { all: 0, activity: 0, journey: 0 }
 
 export interface CustomerTimelineState {
   items: Ref<CustomerTimelineItem[]>
   counts: Ref<CustomerTimelineCounts>
   journeyOptions: Ref<CustomerTimelineJourneyOption[]>
-  /** Item count ignoring both filters; shown on the 「客户动态」 tab. */
+  /** Item count ignoring every filter; shown on the 「客户动态」 tab. */
   unfilteredTotal: Ref<number>
+  /** Latest valid next step / risks; filter-independent, null when nothing qualifies. */
+  statusBand: Ref<CustomerTimelineStatusBand | null>
   /** Item count under the current filter. */
   total: Ref<number>
   filter: Ref<CustomerTimelineFilter>
@@ -62,6 +70,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
   const counts = ref<CustomerTimelineCounts>({ ...EMPTY_COUNTS })
   const journeyOptions = ref<CustomerTimelineJourneyOption[]>([])
   const unfilteredTotal = ref(0)
+  const statusBand = ref<CustomerTimelineStatusBand | null>(null)
   const total = ref(0)
   const filter = ref<CustomerTimelineFilter>({ ...DEFAULT_FILTER })
   const loadingMore = ref(false)
@@ -87,6 +96,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     counts.value = page.counts
     journeyOptions.value = page.journey_options
     unfilteredTotal.value = page.unfiltered_total
+    statusBand.value = page.status_band
     total.value = page.total
   }
 
@@ -95,6 +105,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     const page = await customerTimelineApi.getCustomerTimeline(customerId, {
       type: snapshot.type,
       dealJourneyId: snapshot.journeyId,
+      keyword: snapshot.keyword,
       skip: 0,
       limit: CUSTOMER_TIMELINE_PAGE_SIZE
     })
@@ -102,7 +113,12 @@ export function useCustomerTimeline(): CustomerTimelineState {
   }
 
   const applyFirstPage = (result: CustomerTimelineFetchResult, mode: 'replace' | 'merge'): void => {
-    if (result.filter.type !== filter.value.type || result.filter.journeyId !== filter.value.journeyId) return
+    const current = filter.value
+    if (
+      result.filter.type !== current.type ||
+      result.filter.journeyId !== current.journeyId ||
+      result.filter.keyword !== current.keyword
+    ) return
     const { page } = result
     applyPageMeta(page)
     if (mode === 'replace') {
@@ -132,6 +148,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
       const page = await customerTimelineApi.getCustomerTimeline(customerId, {
         type: filter.value.type,
         dealJourneyId: filter.value.journeyId,
+        keyword: filter.value.keyword,
         skip: items.value.length,
         limit: CUSTOMER_TIMELINE_PAGE_SIZE
       })
@@ -172,6 +189,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     counts.value = { ...EMPTY_COUNTS }
     journeyOptions.value = []
     unfilteredTotal.value = 0
+    statusBand.value = null
     total.value = 0
     filter.value = { ...DEFAULT_FILTER }
   }
@@ -181,6 +199,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     counts,
     journeyOptions,
     unfilteredTotal,
+    statusBand,
     total,
     filter,
     loadingMore,

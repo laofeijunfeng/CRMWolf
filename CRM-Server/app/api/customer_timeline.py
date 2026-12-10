@@ -23,6 +23,7 @@ def get_customer_timeline(
     customer_public_id: str,
     timeline_type: CustomerTimelineType = Query("all", alias="type", description="条目类型"),
     deal_journey_id: str | None = Query(None, description="业务旅程对外ID"),
+    keyword: str | None = Query(None, max_length=100, description="按标题/摘要/正文/记录人搜索"),
     skip: int = Query(0, ge=0, description="跳过记录数"),
     limit: int = Query(50, ge=1, le=100, description="每页数量"),
     team_id: int = Depends(get_current_user_team),
@@ -43,6 +44,7 @@ def get_customer_timeline(
         customer=customer,
         timeline_type=timeline_type,
         journey=journey,
+        keyword=(keyword or "").strip() or None,
         skip=skip,
         limit=limit,
     )

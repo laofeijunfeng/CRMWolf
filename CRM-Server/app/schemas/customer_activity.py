@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.services.customer_activity_contracts import CustomerActivitySubmissionSource
 from app.services.customer_activity_kinds import ACTIVITY_KIND_META, get_activity_kind_meta, normalize_activity_kind
+from app.utils.public_id import is_deal_journey_public_id
 
 CUSTOMER_ACTIVITY_FIELD_SOURCES = {"UI_DEFAULT", "USER", "AI_EXTRACTED", "AGENT", "MIGRATED"}
 
@@ -87,7 +88,16 @@ class CustomerActivityBase(BaseModel):
 
 
 class CustomerActivityCreate(CustomerActivityBase):
-    pass
+    deal_journey_public_id: str | None = Field(
+        None, description="关联的业务旅程对外ID, 不传时自动关联客户唯一进行中旅程"
+    )
+
+    @field_validator("deal_journey_public_id")
+    @classmethod
+    def deal_journey_public_id_must_be_valid(cls, value: str | None) -> str | None:
+        if value is not None and not is_deal_journey_public_id(value):
+            raise ValueError("业务旅程ID格式不正确")
+        return value
 
 
 class CustomerActivityAgentFinalizedCreate(CustomerActivityCreate):

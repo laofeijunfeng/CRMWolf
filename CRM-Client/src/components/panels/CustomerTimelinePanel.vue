@@ -4,9 +4,11 @@
  * deal-journey milestones, grouped by month. Data and paging live in
  * `useCustomerTimeline`; the host refetches page 1 on `filter-change`.
  */
-import { computed, ref, type Component } from 'vue'
-import { CircleDot, Loader2, Plus } from 'lucide-vue-next'
+import { computed, ref, watch, type Component } from 'vue'
+import { watchDebounced } from '@vueuse/core'
+import { CircleDot, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataViewStatePanel } from '@/components/crmwolf'
@@ -29,7 +31,9 @@ import {
 import { confirmDialog } from '@/utils/confirmDialog'
 import CustomerTimelineActivityCard from './CustomerTimelineActivityCard.vue'
 import CustomerTimelineJourneyNode from './CustomerTimelineJourneyNode.vue'
+import CustomerTimelineQuickInput from './CustomerTimelineQuickInput.vue'
 import CustomerTimelineReadingDialog from './CustomerTimelineReadingDialog.vue'
+import type { DealJourney } from '@/schemas/dealJourney'
 
 const props = withDefaults(defineProps<{
   timeline: CustomerTimelineState
@@ -38,18 +42,32 @@ const props = withDefaults(defineProps<{
   canCreate: boolean
   retryingIds?: number[]
   elevated?: boolean
+  /** Desktop inline composer; mobile keeps the 记跟进 dialog via `add`. */
+  showQuickInput?: boolean
+  journeys?: Pick<DealJourney, 'public_id' | 'name'>[]
 }>(), {
   retryingIds: () => [],
-  elevated: false
+  elevated: false,
+  showQuickInput: false,
+  journeys: () => []
 })
 
 const emit = defineEmits<{
   add: []
+  created: []
+  'quick-input-dirty-change': [dirty: boolean]
   process: [activity: CustomerTimelineActivity]
   delete: [activity: CustomerTimelineActivity]
   'view-journey': [journeyPublicId: string]
   'filter-change': []
 }>()
+
+const quickInput = ref<{ expand: (method?: string) => Promise<void> } | null>(null)
+
+const handleEmptyAdd = (): void => {
+  if (quickInput.value !== null) void quickInput.value.expand()
+  else emit('add')
+}
 
 /** Select sentinel for 「全部业务旅程」; journey public ids are `djy_…`, so it cannot collide. */
 const ALL_JOURNEYS = 'all'
@@ -58,7 +76,9 @@ const items = computed(() => props.timeline.items.value)
 const filter = computed(() => props.timeline.filter.value)
 const counts = computed(() => props.timeline.counts.value)
 const monthGroups = computed(() => groupTimelineByMonth(items.value))
-const isFiltered = computed(() => filter.value.type !== 'all' || filter.value.journeyId !== null)
+const isFiltered = computed(() =>
+  filter.value.type !== 'all' || filter.value.journeyId !== null || filter.value.keyword !== ''
+)
 const showFilters = computed(() => props.timeline.unfilteredTotal.value > 0 || isFiltered.value)
 const typeOptions = computed<{ value: CustomerTimelineType; label: string }[]>(() => [
   { value: 'all', label: `全部 ${counts.value.all}` },
@@ -66,11 +86,22 @@ const typeOptions = computed<{ value: CustomerTimelineType; label: string }[]>((
   { value: 'journey', label: `业务旅程 ${counts.value.journey}` }
 ])
 
-const changeFilter = (next: { type?: CustomerTimelineType; journeyId?: string | null }): void => {
-  const type = next.type ?? filter.value.type
-  const journeyId = next.journeyId !== undefined ? next.journeyId : filter.value.journeyId
-  if (type === filter.value.type && journeyId === filter.value.journeyId) return
-  props.timeline.setFilter({ type, journeyId })
+const statusBand = computed(() => props.timeline.statusBand.value)
+const nextStepText = computed(() => {
+  const band = statusBand.value
+  if (band === null) return ''
+  return [band.next_follow_time?.slice(5, 10), band.next_action]
+    .filter((part): part is string => part !== undefined && part !== null)
+    .join(' · ')
+})
+
+const changeFilter = (next: { type?: CustomerTimelineType; journeyId?: string | null; keyword?: string }): void => {
+  const current = filter.value
+  const type = next.type ?? current.type
+  const journeyId = next.journeyId !== undefined ? next.journeyId : current.journeyId
+  const keyword = next.keyword ?? current.keyword
+  if (type === current.type && journeyId === current.journeyId && keyword === current.keyword) return
+  props.timeline.setFilter({ type, journeyId, keyword })
   emit('filter-change')
 }
 
@@ -79,8 +110,16 @@ const changeType = (value: unknown): void => {
   if (parsed.success) changeFilter({ type: parsed.data })
 }
 
+// Typed search text; applied to the filter after a pause so each keystroke does not refetch.
+const searchText = ref(filter.value.keyword)
+watchDebounced(searchText, (value) => changeFilter({ keyword: value.trim() }), { debounce: 300 })
+// External resets (filter reset, customer switch) clear the box too.
+watch(() => filter.value.keyword, (keyword) => {
+  if (keyword !== searchText.value.trim()) searchText.value = keyword
+})
+
 const resetFilter = (): void => {
-  props.timeline.setFilter({ type: 'all', journeyId: null })
+  props.timeline.setFilter({ type: 'all', journeyId: null, keyword: '' })
   emit('filter-change')
 }
 
@@ -165,6 +204,41 @@ const showPrevReading = (): void => {
 
 <template>
   <section class="customer-timeline" data-testid="customer-timeline-panel">
+    <CustomerTimelineQuickInput
+      v-if="canCreate && showQuickInput"
+      ref="quickInput"
+      :customer-id="customerId"
+      :journeys="props.journeys"
+      @success="emit('created')"
+      @dirty-change="emit('quick-input-dirty-change', $event)"
+    />
+    <div v-if="statusBand !== null" class="customer-timeline__band" data-testid="timeline-status-band">
+      <p
+        v-if="nextStepText !== ''"
+        class="customer-timeline__band-row tone-surface"
+        data-tone="info"
+        data-testid="timeline-status-next"
+      >
+        <strong class="customer-timeline__band-label">下一步</strong>
+        <span class="customer-timeline__band-text">{{ nextStepText }}</span>
+        <span
+          v-if="statusBand.is_overdue"
+          class="customer-timeline__band-flag tone-surface"
+          data-tone="danger"
+          data-testid="timeline-status-overdue"
+        >已逾期</span>
+      </p>
+      <p
+        v-if="statusBand.risks.length > 0"
+        class="customer-timeline__band-row tone-surface"
+        data-tone="warning"
+        data-testid="timeline-status-risks"
+      >
+        <strong class="customer-timeline__band-label">风险</strong>
+        <span class="customer-timeline__band-text">{{ statusBand.risks.join('、') }}</span>
+      </p>
+    </div>
+
     <div v-if="showFilters" class="customer-timeline__filters">
       <Tabs :model-value="filter.type" class="customer-timeline__type-tabs w-auto" @update:model-value="changeType">
         <TabsList
@@ -197,13 +271,38 @@ const showPrevReading = (): void => {
           </SelectItem>
         </SelectContent>
       </Select>
+      <InputGroup class="customer-timeline__search h-8 rounded-pill border-hairline" role="search">
+        <InputGroupAddon align="inline-start">
+          <Search class="customer-timeline__button-icon text-muted-foreground" aria-hidden="true" />
+        </InputGroupAddon>
+        <InputGroupInput
+          v-model="searchText"
+          class="text-body"
+          placeholder="搜索动态…"
+          aria-label="搜索动态"
+          autocomplete="off"
+          data-testid="timeline-search"
+        />
+        <InputGroupAddon v-if="searchText !== ''" align="inline-end">
+          <InputGroupButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="清空搜索"
+            data-testid="timeline-search-clear"
+            @click="searchText = ''"
+          >
+            <X class="customer-timeline__button-icon" aria-hidden="true" />
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
     </div>
 
     <DataViewStatePanel
       v-if="items.length === 0 && isFiltered"
       state="empty"
       empty-title="没有符合筛选的动态"
-      empty-description="换个筛选条件试试"
+      :empty-description="filter.keyword !== '' ? `没有找到与“${filter.keyword}”相关的动态` : '换个筛选条件试试'"
       density="compact"
       data-testid="timeline-filtered-empty"
     >
@@ -220,7 +319,7 @@ const showPrevReading = (): void => {
       data-testid="timeline-empty"
     >
       <template v-if="canCreate" #empty-action>
-        <Button variant="outline" size="sm" @click="emit('add')">
+        <Button variant="outline" size="sm" @click="handleEmptyAdd">
           <Plus class="customer-timeline__button-icon" />
           添加活动
         </Button>
@@ -322,8 +421,46 @@ const showPrevReading = (): void => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: $space-2;
+}
+
+.customer-timeline__search {
+  width: 200px;
+  margin-left: auto;
+}
+
+.customer-timeline__band {
+  display: grid;
+  gap: $space-2;
+}
+
+.customer-timeline__band-row {
+  display: flex;
+  align-items: baseline;
+  gap: $space-2;
+  margin: 0;
+  padding: $space-2 $space-3;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-control-sm);
+}
+
+.customer-timeline__band-label {
+  flex: none;
+  font-weight: 600;
+}
+
+.customer-timeline__band-text {
+  min-width: 0;
+  flex: 1;
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
+}
+
+.customer-timeline__band-flag {
+  flex: none;
+  padding: 0 $space-2;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-caption);
 }
 
 .customer-timeline__type-list {
@@ -452,8 +589,14 @@ const showPrevReading = (): void => {
     padding: 0 $space-2;
   }
 
-  .customer-timeline__journey-select {
+  .customer-timeline__journey-select,
+  .customer-timeline__search {
     max-width: 100%;
+  }
+
+  .customer-timeline__search {
+    width: 100%;
+    margin-left: 0;
   }
 }
 </style>

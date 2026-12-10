@@ -10,6 +10,13 @@ import invoiceApi from '@/api/invoice'
 import deploymentApi from '@/api/deployment'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
+import type * as ConfirmDialogModule from '@/utils/confirmDialog'
+
+const confirmDiscardChanges = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/confirmDialog', async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfirmDialogModule>()),
+  confirmDiscardChanges,
+}))
 
 const makeCustomer = (overrides: Record<string, unknown> = {}): CustomerDetailResponse => ({
   id: 'cust-1',
@@ -66,7 +73,7 @@ const ContextTabsStub = defineComponent({
     activeTab: { type: String, required: true },
   },
   emits: ['update:activeTab'],
-  setup(props, { emit, slots }) {
+  setup(props, { emit }) {
     return (): VNode =>
       h('div', { 'data-testid': 'context-tabs' }, [
         ...(props.tabs as { key: string; label: string; count?: number }[]).map((tab) =>
@@ -81,7 +88,6 @@ const ContextTabsStub = defineComponent({
             tab.count === undefined ? tab.label : `${tab.label} ${tab.count}`,
           ),
         ),
-        h('div', { 'data-testid': 'context-tabs-actions' }, slots['actions']?.()),
       ])
   },
 })
@@ -90,18 +96,28 @@ const CustomerTimelinePanelStub = defineComponent({
   name: 'CustomerTimelinePanel',
   props: {
     canCreate: { type: Boolean, default: false },
+    showQuickInput: { type: Boolean, default: false },
   },
-  setup(props) {
+  emits: ['quick-input-dirty-change'],
+  setup(props, { emit }) {
     return (): VNode =>
       h('div', {
         'data-testid': 'customer-timeline-panel',
         'data-can-create': String(props.canCreate),
-      })
+        'data-show-quick-input': String(props.showQuickInput),
+      }, [
+        h('button', {
+          type: 'button',
+          'data-testid': 'stub-quick-input-type',
+          onClick: () => emit('quick-input-dirty-change', true),
+        }),
+      ])
   },
 })
 
 describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer', () => {
   beforeEach(() => {
+    confirmDiscardChanges.mockReset()
     vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([])
     vi.spyOn(customerApi, 'getCustomerRelations').mockResolvedValue([])
     vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
@@ -116,6 +132,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
       counts: { all: 0, activity: 0, journey: 0 },
       journey_options: [],
       unfiltered_total: 7,
+      status_band: null,
     })
   })
 
@@ -257,7 +274,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(healthyWrapper.findAll('.customer-analysis-summary__risk-trigger')).toHaveLength(0)
   })
 
-  it('deduplicates desktop footer across tabs, moves 添加活动 into the 客户动态 tab bar, keeps mobile 记跟进', async () => {
+  it('deduplicates desktop footer across tabs, records desktop follow-ups inline in 客户动态, keeps mobile 记跟进', async () => {
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
 
     const wrapper = mountSheet()
@@ -274,11 +291,13 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(footer.text()).not.toContain('新建抬头')
     expect(footer.text()).not.toContain('新建部署')
 
-    // followup tab: tab-bar 添加活动 replaces the panel header button, desktop footer hidden, mobile footer keeps 记跟进
+    // followup tab: desktop records via the inline composer (no tab-bar button), desktop footer hidden, mobile footer keeps 记跟进
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="customer-timeline-panel"]').attributes('data-can-create')).toBe('true')
-    expect(wrapper.find('[data-testid="context-tabs-actions"] [data-testid="customer-detail-add-activity"]').text()).toContain('添加活动')
+    const panel = wrapper.find('[data-testid="customer-timeline-panel"]')
+    expect(panel.attributes('data-can-create')).toBe('true')
+    expect(panel.attributes('data-show-quick-input')).toBe('true')
+    expect(wrapper.find('[data-testid="customer-detail-add-activity"]').exists()).toBe(false)
     const followupFooter = wrapper.find('.customer-detail-sheet__footer')
     expect(followupFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
     expect(followupFooter.text()).toContain('记跟进')
@@ -289,5 +308,32 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     const journeysFooter = wrapper.find('.customer-detail-sheet__footer')
     expect(journeysFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
     expect(journeysFooter.text()).toContain('新建商机')
+  })
+
+  it('asks before a tab switch drops an unsaved inline follow-up draft', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
+    const wrapper = mountSheet()
+    await flushPromises()
+    await wrapper.find('[data-testid="tab-followup"]').trigger('click')
+    await flushPromises()
+
+    // Clean composer: switching never prompts.
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(confirmDiscardChanges).not.toHaveBeenCalled()
+    await wrapper.find('[data-testid="tab-followup"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-testid="stub-quick-input-type"]').trigger('click')
+    confirmDiscardChanges.mockResolvedValueOnce(false)
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(confirmDiscardChanges).toHaveBeenCalledWith('leave')
+    expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(true)
+
+    confirmDiscardChanges.mockResolvedValueOnce(true)
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(false)
   })
 })

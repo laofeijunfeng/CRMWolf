@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
-import { CircleHelp } from 'lucide-vue-next'
 import { Field, useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
-import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import {
   Dialog,
@@ -16,24 +14,23 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   DateField,
-  HoverInfo,
   SegmentedChoiceControl,
   TextareaField,
 } from '@/components/crmwolf'
 import FormErrorSummary from '@/components/crmwolf/FormErrorSummary.vue'
-import customerActivityApi, { type CustomerActivityCreate } from '@/api/customerActivity'
+import customerActivityApi from '@/api/customerActivity'
 import { formatLocalDate } from '@/utils/format'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
+import FollowUpPrinciplesHint from './FollowUpPrinciplesHint.vue'
+import {
+  FOLLOW_UP_FORM_EMPTY_VALUES,
+  FOLLOW_UP_METHOD_OPTIONS,
+  FollowUpFormSchema,
+  toFollowUpActivityPayload,
+  type FollowUpFormValues,
+} from './followUpForm'
 
-// Zod schema for form validation
-const schema = toTypedSchema(
-  z.object({
-    method: z.string().min(1, '请选择活动类型'),
-    content: z.string().min(1, '请输入活动内容').max(20000, '内容不能超过20000字'),
-    next_follow_time: z.string().optional(),
-    next_action: z.string().max(200, '动作不能超过200字').optional()
-  })
-)
+const schema = toTypedSchema(FollowUpFormSchema)
 
 interface Props {
   elevated?: boolean
@@ -55,12 +52,7 @@ const emit = defineEmits<Emits>()
 // VeeValidate form setup
 const { handleSubmit, resetForm, meta, errors } = useForm({
   validationSchema: schema,
-  initialValues: {
-    method: '',
-    content: '',
-    next_follow_time: '',
-    next_action: ''
-  }
+  initialValues: { ...FOLLOW_UP_FORM_EMPTY_VALUES }
 })
 
 // Use useField for RadioGroup to handle type compatibility
@@ -104,17 +96,6 @@ async function focusFirstError(): Promise<void> {
   target.focus({ preventScroll: true })
 }
 
-// Follow-up method options
-const methodOptions: { value: string; label: string }[] = [
-  { value: 'PHONE_FOLLOW_UP', label: '电话' },
-  { value: 'WECHAT_FOLLOW_UP', label: '微信' },
-  { value: 'VISIT_FOLLOW_UP', label: '拜访' },
-  { value: 'EMAIL_FOLLOW_UP', label: '邮件' },
-  { value: 'ONLINE_MEETING', label: '线上会议' },
-  { value: 'OFFLINE_MEETING', label: '线下会议' },
-  { value: 'OTHER_FOLLOW_UP', label: '其他' }
-]
-
 // Reset form when dialog opens
 watch(() => props.open, (newOpen) => {
   if (!newOpen) {
@@ -123,14 +104,7 @@ watch(() => props.open, (newOpen) => {
   }
 
   if (newOpen) {
-    resetForm({
-      values: {
-        method: '',
-        content: '',
-        next_follow_time: '',
-        next_action: ''
-      }
-    })
+    resetForm({ values: { ...FOLLOW_UP_FORM_EMPTY_VALUES } })
     closeGuard.reset()
   }
 })
@@ -142,29 +116,11 @@ function handleNextFollowTimeChange(
   handleChange(date ? formatLocalDate(date) : '')
 }
 
-function toOptionalText(value: string | undefined): string | null {
-  const normalizedValue = value?.trim()
-  return normalizedValue === undefined || normalizedValue.length === 0 ? null : normalizedValue
-}
-
-function activityPayload(formValues: Record<string, string | undefined>): CustomerActivityCreate {
-  const nextFollowTime = toOptionalText(formValues['next_follow_time'])
-  const nextAction = toOptionalText(formValues['next_action'])
-
-  return {
-    activity_kind: formValues['method'] ?? '',
-    source_content: formValues['content'] ?? '',
-    next_follow_time: nextFollowTime,
-    next_follow_time_source: nextFollowTime === null ? null : 'USER' as const,
-    next_action: nextAction,
-  }
-}
-
 async function submitActivity(
-  formValues: Record<string, string | undefined>,
+  formValues: FollowUpFormValues,
   mode: SubmitMode,
 ): Promise<void> {
-  const activity = activityPayload(formValues)
+  const activity = toFollowUpActivityPayload(formValues)
   submittingMode.value = mode
   try {
     if (mode === 'activity_and_complete_tracking') {
@@ -218,28 +174,7 @@ function handleOpenChange(open: boolean): void {
       <DialogHeader>
         <div class="follow-up-form-dialog__title">
           <DialogTitle>添加客户跟进</DialogTitle>
-          <HoverInfo side="bottom" align="start" content-class="principle-hover-card">
-            <template #trigger>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                class="principle-trigger"
-                aria-label="有效跟进评估原则"
-              >
-                <CircleHelp class="principle-icon" />
-              </Button>
-            </template>
-            <div class="principle-tooltip">
-              <div class="principle-tooltip-title">有效跟进评估 6 大原则</div>
-              <div>事实优先：记录客观事实，避免主观感受。</div>
-              <div>动作闭环：明确时间、责任人和下一步。</div>
-              <div>决策穿透：识别决策链和关键角色。</div>
-              <div>阶段推进：体现销售阶段或关键节点变化。</div>
-              <div>异议具象：写清异议原因和影响。</div>
-              <div>信息可接力：他人可直接接手跟进。</div>
-            </div>
-          </HoverInfo>
+          <FollowUpPrinciplesHint />
         </div>
         <DialogDescription class="sr-only">记录本次客户活动的详细信息</DialogDescription>
       </DialogHeader>
@@ -256,7 +191,7 @@ function handleOpenChange(open: boolean): void {
           </p>
           <SegmentedChoiceControl
             v-model="methodValue"
-            :options="methodOptions"
+            :options="FOLLOW_UP_METHOD_OPTIONS"
             labelled-by="follow-up-method-label"
             id-prefix="follow-up-method"
             :invalid="Boolean(methodError)"
@@ -371,35 +306,5 @@ function handleOpenChange(open: boolean): void {
   align-items: center;
   gap: $space-1;
   min-width: 0;
-}
-
-.follow-up-form-dialog .principle-trigger {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  color: hsl(var(--muted-foreground));
-}
-
-.follow-up-form-dialog .principle-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.principle-hover-card {
-  width: 300px;
-  padding: $space-2 $space-3;
-}
-
-.principle-tooltip {
-  max-width: 300px;
-  display: grid;
-  gap: $space-1;
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-}
-
-.principle-tooltip-title {
-  color: hsl(var(--foreground));
-  font-weight: 600;
 }
 </style>

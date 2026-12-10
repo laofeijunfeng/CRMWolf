@@ -64,7 +64,11 @@ const journeyEvent = (id: number, occurredAt: string): Record<string, unknown> =
   journey,
 })
 
-const rawPage = (items: Record<string, unknown>[], total = items.length): Record<string, unknown> => ({
+const rawPage = (
+  items: Record<string, unknown>[],
+  total = items.length,
+  statusBand: Record<string, unknown> | null = null,
+): Record<string, unknown> => ({
   items,
   total,
   page: 1,
@@ -73,6 +77,7 @@ const rawPage = (items: Record<string, unknown>[], total = items.length): Record
   counts: { all: total, activity: total, journey: 0 },
   journey_options: [{ ...journey, count: 1 }],
   unfiltered_total: total,
+  status_band: statusBand,
 })
 
 const loadFirstPage = async (
@@ -166,7 +171,7 @@ describe('CustomerTimelinePanel', () => {
 
     await wrapper.find('[data-testid="timeline-filter-journey"]').trigger('mousedown', { button: 0 })
 
-    expect(timeline.filter.value).toEqual({ type: 'journey', journeyId: null })
+    expect(timeline.filter.value).toEqual({ type: 'journey', journeyId: null, keyword: '' })
     expect(wrapper.emitted('filter-change')).toHaveLength(1)
   })
 
@@ -185,9 +190,71 @@ describe('CustomerTimelinePanel', () => {
     expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(true)
   })
 
+  it('applies the trimmed search text as a keyword filter once typing pauses', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const search = wrapper.find('[data-testid="timeline-search"]')
+      await search.setValue('华')
+      vi.advanceTimersByTime(200)
+      await search.setValue('  华东  ')
+      vi.advanceTimersByTime(299)
+      expect(wrapper.emitted('filter-change')).toBeUndefined()
+
+      vi.advanceTimersByTime(1)
+      expect(timeline.filter.value).toEqual({ type: 'all', journeyId: null, keyword: '华东' })
+      expect(wrapper.emitted('filter-change')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await loadFirstPage(timeline, [])
+    expect(requestGet).toHaveBeenLastCalledWith(
+      `/v1/customers/${CUSTOMER_ID}/timeline`,
+      { params: { type: 'all', skip: 0, limit: 50, keyword: '华东' } },
+    )
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-filtered-empty"]').text()).toContain('没有找到与“华东”相关的动态')
+  })
+
+  it('shows the latest next step and risks above the filters, flagging an overdue follow-up', async () => {
+    const timeline = useCustomerTimeline()
+    const items = [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')]
+    requestGet.mockResolvedValueOnce(rawPage(items, 1, {
+      next_action: '安排产品演示',
+      next_follow_time: '2026-12-05T14:00:00',
+      is_overdue: true,
+      risks: ['预算未批', '竞品压价'],
+    }))
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'replace')
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="timeline-status-next"]').text()).toBe('下一步12-05 · 安排产品演示已逾期')
+    expect(wrapper.find('[data-testid="timeline-status-risks"]').text()).toBe('风险预算未批、竞品压价')
+
+    requestGet.mockResolvedValueOnce(rawPage(items, 1, {
+      next_action: null,
+      next_follow_time: null,
+      is_overdue: false,
+      risks: ['决策人变更'],
+    }))
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'merge')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-status-next"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="timeline-status-risks"]').text()).toBe('风险决策人变更')
+
+    await loadFirstPage(timeline, items)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-status-band"]').exists()).toBe(false)
+  })
+
   it('offers a filter reset when the filtered list is empty', async () => {
     const timeline = useCustomerTimeline()
-    timeline.setFilter({ type: 'activity', journeyId: journey.public_id })
+    timeline.setFilter({ type: 'activity', journeyId: journey.public_id, keyword: '预算' })
     await loadFirstPage(timeline, [])
     const wrapper = mountPanel(timeline)
     await flushPromises()
@@ -196,7 +263,7 @@ describe('CustomerTimelinePanel', () => {
     expect(wrapper.find('[data-testid="timeline-empty"]').exists()).toBe(false)
     await empty.findAll('button').find((button) => button.text() === '重置筛选')?.trigger('click')
 
-    expect(timeline.filter.value).toEqual({ type: 'all', journeyId: null })
+    expect(timeline.filter.value).toEqual({ type: 'all', journeyId: null, keyword: '' })
     expect(wrapper.emitted('filter-change')).toHaveLength(1)
   })
 
@@ -269,7 +336,19 @@ describe('useCustomerTimeline', () => {
 
     requestGet.mockResolvedValueOnce(rawPage([journeyEvent(9, '2026-12-02T09:00:00')]))
     const stale = await timeline.fetchFirstPage(CUSTOMER_ID)
-    timeline.setFilter({ type: 'activity', journeyId: null })
+    timeline.setFilter({ type: 'activity', journeyId: null, keyword: '' })
+    timeline.applyFirstPage(stale, 'replace')
+
+    expect(itemIds(timeline)).toEqual(['activity:1'])
+  })
+
+  it('drops a first page fetched under a keyword that has since changed', async () => {
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '一')])
+
+    requestGet.mockResolvedValueOnce(rawPage([journeyEvent(9, '2026-12-02T09:00:00')]))
+    const stale = await timeline.fetchFirstPage(CUSTOMER_ID)
+    timeline.setFilter({ type: 'all', journeyId: null, keyword: '预算' })
     timeline.applyFirstPage(stale, 'replace')
 
     expect(itemIds(timeline)).toEqual(['activity:1'])
@@ -284,7 +363,7 @@ describe('useCustomerTimeline', () => {
     const pending = timeline.loadMore(CUSTOMER_ID)
     expect(timeline.loadingMore.value).toBe(true)
 
-    timeline.setFilter({ type: 'journey', journeyId: null })
+    timeline.setFilter({ type: 'journey', journeyId: null, keyword: '' })
     await pending
 
     expect(itemIds(timeline)).toEqual(['activity:2'])

@@ -89,7 +89,13 @@ export const CustomerTimelineResponseSchema = z.object({
   journey_options: z.array(CustomerTimelineJourneySchema.extend({
     count: z.number().int().min(0)
   })),
-  unfiltered_total: z.number().int().min(0)
+  unfiltered_total: z.number().int().min(0),
+  status_band: z.object({
+    next_action: NullableStringSchema,
+    next_follow_time: BusinessDateTimeStringSchema.nullable(),
+    is_overdue: z.boolean(),
+    risks: z.array(z.string())
+  }).nullable()
 })
 
 export type CustomerTimelineType = z.infer<typeof CustomerTimelineTypeSchema>
@@ -97,3 +103,4 @@ export type CustomerTimelineJourney = z.infer<typeof CustomerTimelineJourneySche
 export type CustomerTimelineActivityPayload = z.infer<typeof CustomerTimelineActivitySchema>
 export type CustomerTimelineJourneyEventItem = z.infer<typeof CustomerTimelineJourneyEventItemSchema>
 export type CustomerTimelineResponsePayload = z.infer<typeof CustomerTimelineResponseSchema>
+export type CustomerTimelineStatusBand = NonNullable<CustomerTimelineResponsePayload['status_band']>

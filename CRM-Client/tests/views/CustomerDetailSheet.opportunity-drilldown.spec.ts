@@ -370,6 +370,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
       counts: { all: 0, activity: 0, journey: 0 },
       journey_options: [],
       unfiltered_total: 0,
+      status_band: null,
     })
     dealJourneyApi.listByCustomer.mockResolvedValue([journeyFixture()])
     dealJourneyApi.getByCustomer.mockResolvedValue(journeyFixture())

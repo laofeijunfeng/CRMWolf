@@ -44,7 +44,7 @@ def _clean_str(value: object) -> str:
     return strip_internal_action_ids(value).strip()
 
 
-def _clean_str_list(value: object) -> list[str]:
+def clean_str_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     items: list[str] = []
@@ -105,7 +105,7 @@ def format_meeting_participants(content_json: Mapping[str, object] | None) -> st
         return None
     parts: list[str] = []
     for key, label in (("internal", "我方"), ("customer", "客户方")):
-        names = _dedupe_preserve_order(_clean_str_list(participants.get(key)))
+        names = _dedupe_preserve_order(clean_str_list(participants.get(key)))
         if names:
             parts.append(f"{label}：{'、'.join(names)}")
     return "；".join(parts) or None
@@ -215,7 +215,7 @@ def has_structured_meeting_content(content_json: Mapping[str, object] | None) ->
         "risks",
         "decisions_or_commitments",
     ):
-        if _clean_str_list(content_json.get(list_key)):
+        if clean_str_list(content_json.get(list_key)):
             return True
     if _format_qa_items(content_json.get("qa_items")):
         return True
@@ -245,15 +245,14 @@ def build_meeting_markdown_summary(
 
     participants_line = format_meeting_participants(content_json) if include_participants else None
     background = _clean_str(content_json.get("meeting_background"))
-    requirements = _dedupe_preserve_order(_clean_str_list(content_json.get("requirements")))
+    requirements = _dedupe_preserve_order(clean_str_list(content_json.get("requirements")))
     qa_items = _format_qa_items(content_json.get("qa_items"))
-    decisions = _dedupe_preserve_order(_clean_str_list(content_json.get("decisions_or_commitments")))
+    decisions = _dedupe_preserve_order(clean_str_list(content_json.get("decisions_or_commitments")))
     risks = _dedupe_preserve_order(
-        _clean_str_list(content_json.get("risks"))
-        + _clean_str_list(content_json.get("concerns_or_objections"))
+        clean_str_list(content_json.get("risks")) + clean_str_list(content_json.get("concerns_or_objections"))
     )
     key_minutes = _dedupe_preserve_order(
-        _clean_str_list(content_json.get("key_minutes")),
+        clean_str_list(content_json.get("key_minutes")),
         exclude_keys={_dedupe_key(item) for item in requirements + decisions + risks},
     )
     actions_block = _render_action_items(content_json.get("action_items"))
