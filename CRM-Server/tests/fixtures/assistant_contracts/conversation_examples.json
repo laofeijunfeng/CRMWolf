@@ -1,0 +1,857 @@
+{
+  "conversation_view": {
+    "public_id": "conv-1",
+    "version": 12,
+    "focused_task": {
+      "public_id": "task-focused",
+      "status": "ACTIVE",
+      "goal": "记录杭州云栖科技的跟进",
+      "activity_kind": "PHONE_FOLLOW_UP",
+      "task_kind": "customer_activity",
+      "draft": {
+        "customer": {
+          "status": "ACCEPTED",
+          "value": "杭州云栖科技"
+        },
+        "content": {
+          "status": "ACCEPTED",
+          "value": "电话沟通续约，客户希望下周给报价"
+        },
+        "next_action": {
+          "status": "ACCEPTED",
+          "value": "发送续约报价"
+        },
+        "next_follow_time": {
+          "status": "ACCEPTED",
+          "value": "2026-12-15"
+        },
+        "meeting_subject": {
+          "status": "MISSING",
+          "value": null
+        },
+        "participants": {
+          "status": "EXPLICITLY_NONE",
+          "value": null
+        },
+        "content_json": {
+          "summary": "续约沟通"
+        },
+        "brief_summary": "电话沟通续约，下周报价",
+        "source_segments": [
+          "今天和杭州云栖科技电话沟通续约"
+        ],
+        "source_records": [
+          {
+            "segment_id": "seg-1",
+            "turn_id": "turn-1",
+            "recorded_at": "2026-12-10T10:00:00+08:00",
+            "timezone": "Asia/Shanghai",
+            "text": "今天和杭州云栖科技电话沟通续约"
+          }
+        ],
+        "score_reason": "内容完整",
+        "score_detail": {
+          "completeness": 90
+        },
+        "quality_score": {
+          "status": "CANDIDATE",
+          "value": "90"
+        },
+        "channel_status": "recognized",
+        "channel_kind": "PHONE_FOLLOW_UP",
+        "channel_source": "keyword",
+        "channel_quote": "电话",
+        "channel_reason": "原文提到电话",
+        "channel_confidence": 0.9,
+        "channel_status_label": "已识别",
+        "channel_source_text": "根据“电话”识别",
+        "channel_options": [
+          "PHONE_FOLLOW_UP",
+          "WECHAT_FOLLOW_UP"
+        ],
+        "channel_origin_label": "关键词",
+        "input_noise": [
+          {
+            "segment_id": "seg-1",
+            "kind": "CHANNEL_MENTION",
+            "start": 13,
+            "end": 15,
+            "raw_text": "电话"
+          }
+        ],
+        "entity": null
+      },
+      "waiting": {
+        "type": "CONFIRMATION",
+        "field": "activity_write",
+        "question_id": "q-activity",
+        "prompt": "确认写入这条跟进吗？",
+        "action_id": "act-1",
+        "expected_version": 3,
+        "fingerprint": "fp-activity",
+        "candidates": [],
+        "hint": "确认后写入客户跟进",
+        "confirmation_payload": {
+          "kind": "activity_write",
+          "preview": {
+            "customer_name": "杭州云栖科技",
+            "activity_kind": "PHONE_FOLLOW_UP",
+            "channel_status": "recognized",
+            "channel_status_label": "已识别",
+            "channel_source_text": "根据“电话”识别",
+            "channel_options": [
+              "PHONE_FOLLOW_UP"
+            ],
+            "title": "续约电话沟通",
+            "summary": "客户希望下周给报价",
+            "content_json": {
+              "summary": "续约沟通"
+            },
+            "source_content": "今天和杭州云栖科技电话沟通续约",
+            "score": 90,
+            "score_reason": "内容完整",
+            "next_action": "发送续约报价",
+            "next_follow_time": "2026-12-15",
+            "next_follow_time_text": "下周二",
+            "next_follow_time_granularity": "DATE",
+            "comparison": {
+              "kind": "RESCHEDULE",
+              "subject": "报价时间",
+              "action_id": "act-1",
+              "summary": "报价时间从本周改到下周",
+              "current": {
+                "segment_id": "seg-1",
+                "quote_start": 0,
+                "quote_end": 4,
+                "quote": "下周报价"
+              },
+              "previous": {
+                "ref": "H1",
+                "source_type": "跟进记录",
+                "occurred_at": "2026-12-03",
+                "quote_start": 0,
+                "quote_end": 4,
+                "quote": "本周报价"
+              },
+              "previous_date": "2026-12-05",
+              "current_date": "2026-12-15"
+            },
+            "context_status": "已参考近 30 天记录",
+            "change_signal": "推进",
+            "change_summary": "进入报价",
+            "opportunity_name": "云栖续约",
+            "opportunity_stage": "方案报价",
+            "context_as_of": "2026-12-10",
+            "context_notices": [
+              "仅展示有权限的记录"
+            ],
+            "context_evidence": [
+              {
+                "source_type": "跟进记录",
+                "occurred_at": "2026-12-03",
+                "summary": "约定本周报价",
+                "relation": "改期",
+                "key": true
+              }
+            ],
+            "ignored_noise_summary": "忽略 1 处渠道词"
+          }
+        },
+        "form_revision": null,
+        "form_fields": null
+      },
+      "committed": [
+        {
+          "kind": "customer_activity",
+          "public_id": "act-pub-1",
+          "customer_id": 7,
+          "customer_public_id": "cus-1"
+        },
+        {
+          "kind": "opportunity_lose",
+          "public_id": "opp-1",
+          "proposal_key": "lose:opp-1",
+          "customer_id": 7,
+          "customer_public_id": "cus-1",
+          "approval_id": 31,
+          "approval_phase": "pending_review",
+          "detail": "等待审批",
+          "name": "云栖续约"
+        },
+        {
+          "kind": "refused:opportunity_lose",
+          "proposal_key": null
+        },
+        {
+          "kind": "contact_create",
+          "public_id": "con-legacy"
+        },
+        {
+          "kind": "contact_supplement",
+          "public_id": "con-1",
+          "outcome": "supplemented",
+          "customer_public_id": "cus-1",
+          "name": "王经理",
+          "summary": "补充手机号",
+          "approval_phase": null
+        }
+      ],
+      "budget_steps": 2,
+      "budget_max_steps": 8,
+      "version": 3,
+      "last_modified_time": "2026-12-10T10:05:00+08:00",
+      "processing_turn_id": "turn-9",
+      "processing_turn_status": "CANCELLED",
+      "reprocess_turn_id": "turn-9",
+      "follow_up_disposition": null,
+      "proposal_outcome": "proposal_rejected",
+      "reconciliation_required": false,
+      "profile_proposals": [
+        {
+          "index": 0,
+          "kind": "contact_create",
+          "label": "新建联系人",
+          "summary": "王经理 13800000000",
+          "quote": "王经理电话 13800000000",
+          "extracted_summary": "姓名：王经理",
+          "decision": "go",
+          "child_task_public_id": "task-child",
+          "child_status": "COMPLETED",
+          "child_waiting_type": null,
+          "child_receipt": {
+            "kind": "contact_create",
+            "public_id": "con-2",
+            "outcome": "created",
+            "customer_public_id": null,
+            "name": "王经理",
+            "summary": null,
+            "approval_phase": null
+          }
+        }
+      ]
+    },
+    "pending_choice": {
+      "entry_id": "entry-3",
+      "prompt": "继续当前任务还是新建？"
+    },
+    "has_pending_request": false,
+    "messages": [
+      {
+        "id": "entry-1",
+        "role": "user",
+        "text": "客户说预算取消了",
+        "at": "2026-12-10T10:00:00+08:00",
+        "task": null,
+        "boundary": null,
+        "outcome": null,
+        "ui": null,
+        "links": [],
+        "attachments": [
+          {
+            "file_url": "https://files.example.com/a.png",
+            "file_name": "a.png",
+            "mime_type": "image/png",
+            "size_bytes": 1024,
+            "expired": false
+          }
+        ],
+        "projection": null
+      },
+      {
+        "id": "entry-2",
+        "role": "assistant",
+        "text": "要把商机标记为输单吗？",
+        "at": "2026-12-10T10:00:05+08:00",
+        "task": {
+          "public_id": "task-lose",
+          "status": "ACTIVE",
+          "goal": "记录杭州云栖科技的跟进",
+          "activity_kind": "PHONE_FOLLOW_UP",
+          "task_kind": "customer_activity",
+          "draft": {
+            "customer": {
+              "status": "ACCEPTED",
+              "value": "杭州云栖科技"
+            },
+            "content": {
+              "status": "ACCEPTED",
+              "value": "电话沟通续约，客户希望下周给报价"
+            },
+            "next_action": {
+              "status": "ACCEPTED",
+              "value": "发送续约报价"
+            },
+            "next_follow_time": {
+              "status": "ACCEPTED",
+              "value": "2026-12-15"
+            },
+            "meeting_subject": {
+              "status": "MISSING",
+              "value": null
+            },
+            "participants": {
+              "status": "EXPLICITLY_NONE",
+              "value": null
+            },
+            "content_json": {
+              "summary": "续约沟通"
+            },
+            "brief_summary": "电话沟通续约，下周报价",
+            "source_segments": [
+              "今天和杭州云栖科技电话沟通续约"
+            ],
+            "source_records": [
+              {
+                "segment_id": "seg-1",
+                "turn_id": "turn-1",
+                "recorded_at": "2026-12-10T10:00:00+08:00",
+                "timezone": "Asia/Shanghai",
+                "text": "今天和杭州云栖科技电话沟通续约"
+              }
+            ],
+            "score_reason": "内容完整",
+            "score_detail": {
+              "completeness": 90
+            },
+            "quality_score": {
+              "status": "CANDIDATE",
+              "value": "90"
+            },
+            "channel_status": "recognized",
+            "channel_kind": "PHONE_FOLLOW_UP",
+            "channel_source": "keyword",
+            "channel_quote": "电话",
+            "channel_reason": "原文提到电话",
+            "channel_confidence": 0.9,
+            "channel_status_label": "已识别",
+            "channel_source_text": "根据“电话”识别",
+            "channel_options": [
+              "PHONE_FOLLOW_UP",
+              "WECHAT_FOLLOW_UP"
+            ],
+            "channel_origin_label": "关键词",
+            "input_noise": [
+              {
+                "segment_id": "seg-1",
+                "kind": "CHANNEL_MENTION",
+                "start": 13,
+                "end": 15,
+                "raw_text": "电话"
+              }
+            ],
+            "entity": null
+          },
+          "waiting": {
+            "type": "CONFIRMATION",
+            "field": "proposal:opportunity_lose",
+            "question_id": "q-lose",
+            "prompt": "要把商机「云栖续约」标记为输单吗？",
+            "action_id": null,
+            "expected_version": null,
+            "fingerprint": null,
+            "candidates": [],
+            "hint": null,
+            "confirmation_payload": {
+              "kind": "proposal",
+              "proposal_kind": "opportunity_lose",
+              "candidate": {
+                "kind": "opportunity_lose",
+                "key": "lose:opp-1",
+                "payload": {
+                  "loss_reason": "预算取消"
+                },
+                "evidence_quote": "客户说预算取消了",
+                "activity_id": 101,
+                "action_id": "act-2",
+                "customer_id": 7,
+                "due_date_granularity": null,
+                "source_revision": 2,
+                "segment_id": "seg-2",
+                "target_public_id": "opp-1",
+                "prior_status": "OPEN",
+                "task_owner_id": null,
+                "prior_stage_snapshot_id": 11,
+                "prior_version": 4,
+                "prior_fact_version": null,
+                "task_hash": null
+              }
+            },
+            "form_revision": null,
+            "form_fields": null
+          },
+          "committed": [],
+          "budget_steps": 2,
+          "budget_max_steps": 8,
+          "version": 3,
+          "last_modified_time": "2026-12-10T10:05:00+08:00",
+          "processing_turn_id": null,
+          "processing_turn_status": null,
+          "reprocess_turn_id": null,
+          "follow_up_disposition": null,
+          "proposal_outcome": null,
+          "reconciliation_required": false,
+          "profile_proposals": null
+        },
+        "boundary": {
+          "entry_id": "entry-2",
+          "prompt": "继续当前任务还是新建？"
+        },
+        "outcome": "follow_up_disposition",
+        "ui": {
+          "schema_version": "crm.agent.ui.v1",
+          "message_id": 12345,
+          "turn_id": "turn_01JEXAMPLE",
+          "role": "assistant",
+          "state": "final",
+          "blocks": [
+            {
+              "id": "b_text_1",
+              "type": "text",
+              "format": "plain",
+              "text": "共找到 18 家公司。"
+            },
+            {
+              "id": "b_customers_1",
+              "type": "entity_list",
+              "entity_type": "customer",
+              "items": [
+                {
+                  "entity_ref": {
+                    "ref_id": "eref_01J1",
+                    "resource": "customer",
+                    "public_id": "cus_01J1",
+                    "display_name": "示例科技有限公司",
+                    "result_set_id": "rs_01JEXAMPLE"
+                  }
+                }
+              ],
+              "total": 18,
+              "result_set_id": "rs_01JEXAMPLE"
+            },
+            {
+              "id": "b_page_1",
+              "type": "pagination",
+              "result_set_id": "rs_01JEXAMPLE",
+              "range_start": 1,
+              "range_end": 10,
+              "total": 18,
+              "previous_action_id": null,
+              "next_action_id": "act_next_01J"
+            }
+          ],
+          "suggested_actions": [
+            {
+              "action_id": "act_filter_mine",
+              "label": "只看我负责的客户",
+              "type": "query_refinement"
+            }
+          ],
+          "metadata": {
+            "display": "MESSAGE",
+            "route": "QUERY",
+            "result_set_id": "rs_01JEXAMPLE",
+            "accessibility_label": "上海客户列表，共18家"
+          }
+        },
+        "links": [
+          {
+            "page": "customers",
+            "label": "查看客户",
+            "customer_public_id": "cus-1"
+          }
+        ],
+        "attachments": [],
+        "projection": {
+          "visibility": "VISIBLE",
+          "covered_by": null,
+          "activity_public_id": "act-pub-1",
+          "disposition": {
+            "task_public_id": "task-lose",
+            "batch_id": "batch-1",
+            "item_ids": [
+              "item-1"
+            ],
+            "card_role": "CURRENT",
+            "version": 1
+          }
+        }
+      },
+      {
+        "id": "entry-3",
+        "role": "assistant",
+        "text": "已整理联系人草稿",
+        "at": "2026-12-10T10:01:00+08:00",
+        "task": {
+          "public_id": "task-entity",
+          "status": "ACTIVE",
+          "goal": "记录杭州云栖科技的跟进",
+          "activity_kind": null,
+          "task_kind": "contact_create",
+          "draft": {
+            "customer": {
+              "status": "ACCEPTED",
+              "value": "杭州云栖科技"
+            },
+            "content": {
+              "status": "ACCEPTED",
+              "value": "电话沟通续约，客户希望下周给报价"
+            },
+            "next_action": {
+              "status": "ACCEPTED",
+              "value": "发送续约报价"
+            },
+            "next_follow_time": {
+              "status": "ACCEPTED",
+              "value": "2026-12-15"
+            },
+            "meeting_subject": {
+              "status": "MISSING",
+              "value": null
+            },
+            "participants": {
+              "status": "EXPLICITLY_NONE",
+              "value": null
+            },
+            "content_json": {
+              "summary": "续约沟通"
+            },
+            "brief_summary": "新建联系人王经理",
+            "source_segments": [
+              "今天和杭州云栖科技电话沟通续约"
+            ],
+            "source_records": [
+              {
+                "segment_id": "seg-1",
+                "turn_id": "turn-1",
+                "recorded_at": "2026-12-10T10:00:00+08:00",
+                "timezone": "Asia/Shanghai",
+                "text": "今天和杭州云栖科技电话沟通续约"
+              }
+            ],
+            "score_reason": "内容完整",
+            "score_detail": {
+              "completeness": 90
+            },
+            "quality_score": {
+              "status": "CANDIDATE",
+              "value": "90"
+            },
+            "channel_status": "recognized",
+            "channel_kind": "PHONE_FOLLOW_UP",
+            "channel_source": "keyword",
+            "channel_quote": "电话",
+            "channel_reason": "原文提到电话",
+            "channel_confidence": 0.9,
+            "channel_status_label": "已识别",
+            "channel_source_text": "根据“电话”识别",
+            "channel_options": [
+              "PHONE_FOLLOW_UP",
+              "WECHAT_FOLLOW_UP"
+            ],
+            "channel_origin_label": "关键词",
+            "input_noise": [
+              {
+                "segment_id": "seg-1",
+                "kind": "CHANNEL_MENTION",
+                "start": 13,
+                "end": 15,
+                "raw_text": "电话"
+              }
+            ],
+            "entity": {
+              "kind": "contact_create",
+              "customer_public_id": "cus-1",
+              "customer_name": "杭州云栖科技",
+              "fields": {
+                "name": {
+                  "value": "王经理",
+                  "source": "ORIGINAL",
+                  "phrase": "王经理",
+                  "choices": [],
+                  "warning": null
+                }
+              },
+              "customer_fields": {
+                "scale": {
+                  "value": 50,
+                  "source": "DERIVED",
+                  "phrase": "50 人",
+                  "choices": [
+                    "50"
+                  ],
+                  "warning": "请核对"
+                }
+              },
+              "extracted": [
+                {
+                  "key": "name",
+                  "value": "王经理",
+                  "quote": "王经理"
+                }
+              ],
+              "submitted": {
+                "contact_create": {
+                  "name": "王经理"
+                }
+              },
+              "source_text": "王经理电话 13800000000",
+              "credentials_mentioned": false,
+              "target_contact_id": 5,
+              "target_contact_revision": 2,
+              "target_contact_name": "王经理",
+              "target_contact_mobile": "13800000000",
+              "target_existing_remark": null,
+              "conflict_mobile": null
+            }
+          },
+          "waiting": null,
+          "committed": [],
+          "budget_steps": 2,
+          "budget_max_steps": 8,
+          "version": 3,
+          "last_modified_time": "2026-12-10T10:05:00+08:00",
+          "processing_turn_id": null,
+          "processing_turn_status": null,
+          "reprocess_turn_id": null,
+          "follow_up_disposition": null,
+          "proposal_outcome": null,
+          "reconciliation_required": false,
+          "profile_proposals": null
+        },
+        "boundary": null,
+        "outcome": null,
+        "ui": null,
+        "links": [],
+        "attachments": [],
+        "projection": null
+      }
+    ],
+    "older_cursor": 41
+  },
+  "conversation_reply": {
+    "conversation": {
+      "public_id": "conv-1",
+      "version": 13,
+      "focused_task": {
+        "public_id": "task-focused",
+        "status": "ACTIVE",
+        "goal": "记录杭州云栖科技的跟进",
+        "activity_kind": "PHONE_FOLLOW_UP",
+        "task_kind": "customer_activity",
+        "draft": {
+          "customer": {
+            "status": "ACCEPTED",
+            "value": "杭州云栖科技"
+          },
+          "content": {
+            "status": "ACCEPTED",
+            "value": "电话沟通续约，客户希望下周给报价"
+          },
+          "next_action": {
+            "status": "ACCEPTED",
+            "value": "发送续约报价"
+          },
+          "next_follow_time": {
+            "status": "ACCEPTED",
+            "value": "2026-12-15"
+          },
+          "meeting_subject": {
+            "status": "MISSING",
+            "value": null
+          },
+          "participants": {
+            "status": "EXPLICITLY_NONE",
+            "value": null
+          },
+          "content_json": {
+            "summary": "续约沟通"
+          },
+          "brief_summary": "电话沟通续约，下周报价",
+          "source_segments": [
+            "今天和杭州云栖科技电话沟通续约"
+          ],
+          "source_records": [
+            {
+              "segment_id": "seg-1",
+              "turn_id": "turn-1",
+              "recorded_at": "2026-12-10T10:00:00+08:00",
+              "timezone": "Asia/Shanghai",
+              "text": "今天和杭州云栖科技电话沟通续约"
+            }
+          ],
+          "score_reason": "内容完整",
+          "score_detail": {
+            "completeness": 90
+          },
+          "quality_score": {
+            "status": "CANDIDATE",
+            "value": "90"
+          },
+          "channel_status": "recognized",
+          "channel_kind": "PHONE_FOLLOW_UP",
+          "channel_source": "keyword",
+          "channel_quote": "电话",
+          "channel_reason": "原文提到电话",
+          "channel_confidence": 0.9,
+          "channel_status_label": "已识别",
+          "channel_source_text": "根据“电话”识别",
+          "channel_options": [
+            "PHONE_FOLLOW_UP",
+            "WECHAT_FOLLOW_UP"
+          ],
+          "channel_origin_label": "关键词",
+          "input_noise": [
+            {
+              "segment_id": "seg-1",
+              "kind": "CHANNEL_MENTION",
+              "start": 13,
+              "end": 15,
+              "raw_text": "电话"
+            }
+          ],
+          "entity": null
+        },
+        "waiting": null,
+        "committed": [],
+        "budget_steps": 2,
+        "budget_max_steps": 8,
+        "version": 3,
+        "last_modified_time": "2026-12-10T10:05:00+08:00",
+        "processing_turn_id": null,
+        "processing_turn_status": null,
+        "reprocess_turn_id": null,
+        "follow_up_disposition": null,
+        "proposal_outcome": null,
+        "reconciliation_required": false,
+        "profile_proposals": null
+      },
+      "pending_choice": null,
+      "has_pending_request": true,
+      "messages": [],
+      "older_cursor": null
+    },
+    "submission": {
+      "task_public_id": "task-focused",
+      "turn_id": "turn-10",
+      "input": {
+        "kind": "submit_form",
+        "text": null,
+        "choice": null,
+        "client_request_id": "req-00000001",
+        "action_id": "act-1",
+        "expected_version": 3,
+        "values": {
+          "name": "王经理"
+        },
+        "form_revision": 1,
+        "choices": null,
+        "suppress_week": false,
+        "reason": null
+      }
+    }
+  },
+  "conversation_request_status": {
+    "state": "saved",
+    "conversation": {
+      "public_id": "conv-1",
+      "version": 13,
+      "focused_task": {
+        "public_id": "task-focused",
+        "status": "ACTIVE",
+        "goal": "记录杭州云栖科技的跟进",
+        "activity_kind": "PHONE_FOLLOW_UP",
+        "task_kind": "customer_activity",
+        "draft": {
+          "customer": {
+            "status": "ACCEPTED",
+            "value": "杭州云栖科技"
+          },
+          "content": {
+            "status": "ACCEPTED",
+            "value": "电话沟通续约，客户希望下周给报价"
+          },
+          "next_action": {
+            "status": "ACCEPTED",
+            "value": "发送续约报价"
+          },
+          "next_follow_time": {
+            "status": "ACCEPTED",
+            "value": "2026-12-15"
+          },
+          "meeting_subject": {
+            "status": "MISSING",
+            "value": null
+          },
+          "participants": {
+            "status": "EXPLICITLY_NONE",
+            "value": null
+          },
+          "content_json": {
+            "summary": "续约沟通"
+          },
+          "brief_summary": "电话沟通续约，下周报价",
+          "source_segments": [
+            "今天和杭州云栖科技电话沟通续约"
+          ],
+          "source_records": [
+            {
+              "segment_id": "seg-1",
+              "turn_id": "turn-1",
+              "recorded_at": "2026-12-10T10:00:00+08:00",
+              "timezone": "Asia/Shanghai",
+              "text": "今天和杭州云栖科技电话沟通续约"
+            }
+          ],
+          "score_reason": "内容完整",
+          "score_detail": {
+            "completeness": 90
+          },
+          "quality_score": {
+            "status": "CANDIDATE",
+            "value": "90"
+          },
+          "channel_status": "recognized",
+          "channel_kind": "PHONE_FOLLOW_UP",
+          "channel_source": "keyword",
+          "channel_quote": "电话",
+          "channel_reason": "原文提到电话",
+          "channel_confidence": 0.9,
+          "channel_status_label": "已识别",
+          "channel_source_text": "根据“电话”识别",
+          "channel_options": [
+            "PHONE_FOLLOW_UP",
+            "WECHAT_FOLLOW_UP"
+          ],
+          "channel_origin_label": "关键词",
+          "input_noise": [
+            {
+              "segment_id": "seg-1",
+              "kind": "CHANNEL_MENTION",
+              "start": 13,
+              "end": 15,
+              "raw_text": "电话"
+            }
+          ],
+          "entity": null
+        },
+        "waiting": null,
+        "committed": [],
+        "budget_steps": 2,
+        "budget_max_steps": 8,
+        "version": 3,
+        "last_modified_time": "2026-12-10T10:05:00+08:00",
+        "processing_turn_id": null,
+        "processing_turn_status": null,
+        "reprocess_turn_id": null,
+        "follow_up_disposition": null,
+        "proposal_outcome": null,
+        "reconciliation_required": false,
+        "profile_proposals": null
+      },
+      "pending_choice": null,
+      "has_pending_request": true,
+      "messages": [],
+      "older_cursor": null
+    }
+  }
+}
