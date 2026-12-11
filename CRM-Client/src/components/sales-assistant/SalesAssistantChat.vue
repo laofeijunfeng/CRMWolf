@@ -29,7 +29,7 @@ import type { EntityRef, JsonObject } from '@/schemas/agent-contracts/common'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
 import type {
-  AssistantTaskView, TaskKind, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
+  AssistantCapabilities, AssistantTaskView, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
   ConversationLink, PendingEntityDraft
 } from '@/schemas/assistant-contracts'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
@@ -1451,40 +1451,25 @@ interface MentionedCustomer {
   public_id: string
   account_name: string
 }
-interface SlashActionItem {
-  kind: TaskKind
-  label: string
-  description: string
-  keywords: readonly string[]
+type SlashAction = AssistantCapabilities['actions'][number]
+/** A `/` pick as saved in a draft: only valid against the same capability list it was picked from. */
+interface StoredSlashAction {
+  kind: string
+  fingerprint: string
 }
-const SLASH_ACTIONS: readonly SlashActionItem[] = [
-  { kind: 'customer_activity', label: '记跟进', description: '记录客户沟通、技术排查或会议跟进', keywords: ['跟进', '记录', 'activity', 'followup', 'jgj'] },
-  { kind: 'contact_create', label: '新建联系人', description: '为客户新增联系人信息', keywords: ['联系人', '新建', 'contact', 'lxr'] },
-  { kind: 'contact_supplement', label: '补充联系人', description: '为已有联系人补充电话、职位等资料', keywords: ['补充', '联系人', 'contact', 'supplement', 'bclxr'] },
-  { kind: 'invoice_title_create', label: '新建开票抬头', description: '登记客户开票抬头与税号', keywords: ['开票', '抬头', '发票', 'invoice', 'kp'] },
-  { kind: 'deployment_create', label: '新建部署信息', description: '记录客户环境或部署配置', keywords: ['部署', '环境', 'deployment', 'bs'] },
-  { kind: 'opportunity_create', label: '新建商机', description: '为客户创建新的销售商机', keywords: ['商机', '机会', 'opportunity', 'sj'] },
-  { kind: 'customer_create', label: '新建客户', description: '录入新客户档案', keywords: ['客户', '新建', 'customer', 'kh'] },
-]
-const ENTITY_ACTION_KINDS: ReadonlySet<TaskKind> = new Set([
-  'contact_create',
-  'contact_supplement',
-  'invoice_title_create',
-  'deployment_create',
-  'opportunity_create',
-  'customer_create',
-])
-const findSlashAction = (kind: unknown): SlashActionItem | null => (
-  typeof kind === 'string' ? (SLASH_ACTIONS.find((item) => item.kind === kind) ?? null) : null
-)
 interface StoredAssistantDraft {
   text: string
   mentionedCustomer: MentionedCustomer | null
-  explicitAction?: TaskKind | null
+  explicitAction?: StoredSlashAction | null
   updatedAt: string
 }
+// Server-issued per role and team, so a new entity reaches `/` without a client release.
+const capabilities = shallowRef<AssistantCapabilities | null>(null)
+const capabilitiesLoading = ref(false)
 const mentionedCustomer = shallowRef<MentionedCustomer | null>(null)
-const selectedAction = shallowRef<SlashActionItem | null>(null)
+const selectedAction = shallowRef<SlashAction | null>(null)
+// A restored pick waits for the list; a changed list drops it and keeps the text.
+let restoredAction: StoredSlashAction | null = null
 const draftRestoredAt = ref<string | null>(null)
 let draftSaveTimer: ReturnType<typeof setTimeout> | null = null
 let restoringDraft = false
@@ -1511,6 +1496,7 @@ const clearStoredDraft = (keyOverride?: string | null): void => {
     draftSaveTimer = null
   }
   draftRestoredAt.value = null
+  restoredAction = null
   const key = keyOverride === undefined ? draftStorageKey.value : keyOverride
   if (key === null) return
   try {
@@ -1518,6 +1504,18 @@ const clearStoredDraft = (keyOverride?: string | null): void => {
   } catch {
     // Ignore storage quota/security errors.
   }
+}
+
+const applyRestoredAction = (): void => {
+  const saved = restoredAction
+  const list = capabilities.value
+  if (saved === null || list === null) return
+  restoredAction = null
+  if (selectedAction.value !== null) return
+  if (saved.fingerprint === list.fingerprint) {
+    selectedAction.value = list.actions.find((item) => item.kind === saved.kind) ?? null
+  }
+  if (selectedAction.value === null && inputText.value.trim() === '' && mentionedCustomer.value === null) clearStoredDraft()
 }
 
 const clearDraft = (): void => {
@@ -1540,14 +1538,16 @@ const scheduleDraftSave = (): void => {
     const text = inputText.value
     const customer = mentionedCustomer.value
     const action = selectedAction.value
+    const list = capabilities.value
+    const explicitAction = action !== null && list !== null ? { kind: action.kind, fingerprint: list.fingerprint } : restoredAction
     try {
-      if (text.trim() === '' && customer === null && action === null) {
+      if (text.trim() === '' && customer === null && explicitAction === null) {
         window.localStorage.removeItem(key)
       } else {
         const payload: StoredAssistantDraft = {
           text,
           mentionedCustomer: customer,
-          explicitAction: action?.kind ?? null,
+          explicitAction,
           updatedAt: new Date().toISOString(),
         }
         window.localStorage.setItem(key, JSON.stringify(payload))
@@ -1573,6 +1573,7 @@ watch(draftStorageKey, (nextKey, prevKey) => {
     mentionedCustomer.value = null
     selectedAction.value = null
     draftRestoredAt.value = null
+    restoredAction = null
     restoringDraft = false
   }
   if (nextKey === null || inputText.value !== '' || mentionedCustomer.value !== null || selectedAction.value !== null) return
@@ -1594,18 +1595,53 @@ watch(draftStorageKey, (nextKey, prevKey) => {
         }
       }
     }
-    const savedAction = findSlashAction(record['explicitAction'])
+    const savedActionRaw = record['explicitAction']
+    let savedAction: StoredSlashAction | null = null
+    if (typeof savedActionRaw === 'object' && savedActionRaw !== null) {
+      const actionRecord = savedActionRaw as Record<string, unknown>
+      if (typeof actionRecord['kind'] === 'string' && typeof actionRecord['fingerprint'] === 'string') {
+        savedAction = { kind: actionRecord['kind'], fingerprint: actionRecord['fingerprint'] }
+      }
+    }
     const updatedAt = typeof record['updatedAt'] === 'string' ? record['updatedAt'] : ''
     if (savedText.trim() === '' && savedCustomer === null && savedAction === null) return
     restoringDraft = true
     inputText.value = savedText
     mentionedCustomer.value = savedCustomer
-    selectedAction.value = savedAction
+    restoredAction = savedAction
     draftRestoredAt.value = formatDraftTime(updatedAt) || '刚刚'
     restoringDraft = false
+    applyRestoredAction()
   } catch {
     // Ignore malformed localStorage entries.
   }
+}, { immediate: true })
+
+let capabilitiesRequest = 0
+const loadCapabilities = async (): Promise<void> => {
+  const order = ++capabilitiesRequest
+  capabilitiesLoading.value = true
+  try {
+    const next = await assistantApi.capabilities()
+    if (disposed || order !== capabilitiesRequest) return
+    capabilities.value = next
+    const action = selectedAction.value
+    if (action !== null) selectedAction.value = next.actions.find((item) => item.kind === action.kind) ?? null
+    applyRestoredAction()
+  } catch {
+    // `/` offers nothing until the list loads; reopening the menu retries.
+  } finally {
+    if (order === capabilitiesRequest) capabilitiesLoading.value = false
+  }
+}
+watch(() => teamStore?.currentTeam?.id, (teamId, prevTeamId) => {
+  if (prevTeamId !== undefined && teamId !== prevTeamId) {
+    capabilitiesRequest++
+    capabilitiesLoading.value = false
+    capabilities.value = null
+    selectedAction.value = null
+  }
+  if (teamId !== undefined) void loadCapabilities()
 }, { immediate: true })
 
 onUnmounted(() => {
@@ -1720,15 +1756,24 @@ const slashQuery = ref('')
 const slashActiveIndex = ref(0)
 const slashTriggerStart = ref<number | null>(null)
 
-const filteredSlashActions = computed<readonly SlashActionItem[]>(() => {
+const filteredSlashActions = computed<readonly SlashAction[]>(() => {
+  const actions = capabilities.value?.actions ?? []
   const q = slashQuery.value.trim().toLowerCase()
-  if (q === '') return SLASH_ACTIONS
-  return SLASH_ACTIONS.filter((item) => (
+  if (q === '') return actions
+  return actions.filter((item) => (
     item.label.toLowerCase().includes(q)
     || item.description.toLowerCase().includes(q)
     || item.kind.toLowerCase().includes(q)
     || item.keywords.some((kw) => kw.toLowerCase().includes(q))
   ))
+})
+
+const slashEmptyText = computed(() => {
+  if (capabilities.value === null) return capabilitiesLoading.value ? '正在加载快捷操作…' : '快捷操作暂时无法加载，请重新打开菜单重试'
+  return capabilities.value.actions.length === 0 ? '当前角色暂无可用的快捷操作' : '未找到匹配的操作'
+})
+watch(slashOpen, (open) => {
+  if (open && capabilities.value === null && !capabilitiesLoading.value) void loadCapabilities()
 })
 
 const closeSlashPopover = (): void => {
@@ -1776,7 +1821,7 @@ const detectSlashTrigger = (): void => {
   }
 }
 
-const selectSlashAction = (action: SlashActionItem): void => {
+const selectSlashAction = (action: SlashAction): void => {
   selectedAction.value = action
   const start = slashTriggerStart.value
   if (start !== null) {
@@ -2201,7 +2246,8 @@ const entrySpacing = (index: number): string => {
 // 等待待办卡片时输入框被禁用；用一行文字说明原因，不靠边框变色。
 const cardLocked = computed(() => conversation.value?.pending_choice != null)
 const inputDisabled = computed(() => loadingConversation.value || conversation.value === null || busy.value || conversation.value.pending_choice != null)
-const canSubmitWithAction = computed(() => selectedAction.value !== null && ENTITY_ACTION_KINDS.has(selectedAction.value.kind))
+// Only recording an activity needs words; every create action opens its form empty.
+const canSubmitWithAction = computed(() => selectedAction.value !== null && selectedAction.value.business_action !== 'record_activity')
 const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim() === '' && pendingAttachments.value.length === 0 && !canSubmitWithAction.value))
 const applyEmptySuggestion = (suggestion: string): void => {
   if (inputDisabled.value) return
@@ -3672,7 +3718,7 @@ void loadConversation()
           <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
             选择快捷操作 · 输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
-          <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的操作</div>
+          <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground" data-assistant-slash-empty>{{ slashEmptyText }}</div>
           <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
             <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
               <button
