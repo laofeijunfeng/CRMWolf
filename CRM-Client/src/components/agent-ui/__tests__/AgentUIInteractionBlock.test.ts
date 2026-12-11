@@ -1461,6 +1461,42 @@ it('renders inline customer input and new-customer exit for not-found entity sel
   ])
 })
 
+it('folds more than ten candidates and reveals the rest in place, focusing the first revealed one', async () => {
+  const candidates = Array.from({ length: 12 }, (_, index) => ({
+    value: `c${index + 1}`, label: `候选客户 ${index + 1}`, description: null, disabled: false,
+  }))
+  const block = InteractionBlockSchema.parse({
+    id: 'b_customer_many',
+    type: 'interaction',
+    interaction_id: 'int_customer_many',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'ACTIVE',
+    prompt: '找到多个同名客户，请选择。',
+    fields: [],
+    options: [...candidates, { value: 'new_customer', label: '新建客户', description: null, disabled: false }],
+    submit_label: '提交',
+    submit_action_id: 'act_select_customer',
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block }, attachTo: document.body })
+  const radios = (): string[] => wrapper.get('[data-agent-ui-choice]').findAll('[role="radio"]').map(radio => radio.text())
+
+  expect(radios()).toEqual(candidates.slice(0, 10).map(candidate => candidate.label))
+  await wrapper.get('[data-agent-ui-choice-expand]').trigger('click')
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+  expect(radios()).toEqual(candidates.map(candidate => candidate.label))
+  expect(wrapper.find('[data-agent-ui-choice-expand]').exists()).toBe(false)
+  expect(document.activeElement?.textContent).toBe('候选客户 11')
+  await wrapper.get('[data-agent-ui-choice]').findAll('[role="radio"]')[11]?.trigger('click')
+  expect(wrapper.emitted('submit')).toEqual([['act_select_customer', { choice: 'c12' }]])
+  wrapper.unmount()
+})
+
 it('renders existing candidates separately from inline input and new_customer for multi-match entity select_customer', async () => {
   const block = InteractionBlockSchema.parse({
     id: 'b_customer_multi',

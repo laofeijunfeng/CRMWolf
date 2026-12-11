@@ -1,6 +1,10 @@
 <script setup lang="ts">
 // 选择题选项区（瓦片 / 列表 / 客户匹配）
+import { ChevronDown } from 'lucide-vue-next'
+import { computed, nextTick, ref } from 'vue'
+
 import SegmentedChoiceControl from '@/components/crmwolf/SegmentedChoiceControl.vue'
+import { segmentedChoiceOptionId } from '@/components/crmwolf/segmentedChoiceControl'
 import InputField from '@/components/crmwolf/InputField.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,6 +31,26 @@ const {
   submitManualDate,
   submitting
 } = useInjectedAgentInteraction()
+
+// 候选超过 10 个时先列前 10 个，展开后显示全部；已选项落在后面时不折叠，免得选中项被藏起。
+const CHOICE_FOLD_LIMIT = 10
+const choicesExpanded = ref(false)
+const choiceTiles = computed(() => (isEntityCustomerChoice.value ? entityCustomerTileOptions.value : choiceTileOptions.value))
+const hiddenChoiceCount = computed(() => (
+  choicesExpanded.value || choiceTiles.value.slice(CHOICE_FOLD_LIMIT).some(option => selectedValues.value.includes(option.value))
+    ? 0
+    : Math.max(choiceTiles.value.length - CHOICE_FOLD_LIMIT, 0)
+))
+const visibleChoiceTiles = computed(() => choiceTiles.value.slice(0, choiceTiles.value.length - hiddenChoiceCount.value))
+
+// 展开后按钮消失，焦点接到第一个新露出的候选上。
+const expandChoices = async (): Promise<void> => {
+  const firstHidden = visibleChoiceTiles.value.length
+  choicesExpanded.value = true
+  await nextTick()
+  const option = choiceTiles.value[firstHidden]
+  if (option !== undefined) document.getElementById(segmentedChoiceOptionId(`${block.value.id}-option`, option.value))?.focus()
+}
 </script>
 
 <template>
@@ -47,21 +71,48 @@ const {
   >
     {{ block.hint }}
   </p>
+  <div v-if="choiceTiles.length > 0" class="grid gap-space-2" data-agent-ui-choice>
+    <SegmentedChoiceControl
+      v-if="block.selection_mode === 'multiple' && !isEntityCustomerChoice"
+      multiple
+      :model-value="selectedValues"
+      :options="visibleChoiceTiles"
+      :disabled="controlsDisabled"
+      :labelled-by="`${block.id}-prompt`"
+      :id-prefix="`${block.id}-option`"
+      :invalid="selectionError !== null"
+      :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
+      wrap
+      class="[--segmented-choice-columns:2]"
+      @update:model-value="selectedValues = $event"
+    />
+    <SegmentedChoiceControl
+      v-else
+      :model-value="selectedValues[0] ?? ''"
+      :options="visibleChoiceTiles"
+      :disabled="controlsDisabled"
+      :labelled-by="`${block.id}-prompt`"
+      :id-prefix="`${block.id}-option`"
+      :invalid="selectionError !== null"
+      :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
+      wrap
+      class="[--segmented-choice-columns:2]"
+      @update:model-value="handleOptionClick"
+    />
+    <Button
+      v-if="hiddenChoiceCount > 0"
+      type="button"
+      variant="ghost"
+      size="sm"
+      class="min-h-11 justify-self-start"
+      data-agent-ui-choice-expand
+      @click="expandChoices"
+    >
+      <ChevronDown class="size-icon-sm" aria-hidden="true" />
+      展开其余 {{ hiddenChoiceCount }} 个候选
+    </Button>
+  </div>
   <template v-if="isEntityCustomerChoice">
-    <div v-if="entityCustomerTileOptions.length > 0" class="grid gap-space-2" data-agent-ui-choice>
-      <SegmentedChoiceControl
-        :model-value="selectedValues[0] ?? ''"
-        :options="entityCustomerTileOptions"
-        :disabled="controlsDisabled"
-        :labelled-by="`${block.id}-prompt`"
-        :id-prefix="`${block.id}-option`"
-        :invalid="selectionError !== null"
-        :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
-        wrap
-        class="[--segmented-choice-columns:2]"
-        @update:model-value="handleOptionClick"
-      />
-    </div>
     <div class="grid gap-space-2" data-agent-ui-customer-input>
       <Label :for="`${block.id}-manual-customer`" class="text-caption font-medium text-muted-foreground">
         {{ entityCustomerTileOptions.length > 0 ? '以上都不是？输入其他客户名称' : '存到已有客户' }}
@@ -117,35 +168,6 @@ const {
       {{ newCustomerOption.label }}
     </Button>
   </template>
-  <div v-else class="grid gap-space-2" data-agent-ui-choice>
-    <SegmentedChoiceControl
-      v-if="block.selection_mode === 'multiple'"
-      multiple
-      :model-value="selectedValues"
-      :options="choiceTileOptions"
-      :disabled="controlsDisabled"
-      :labelled-by="`${block.id}-prompt`"
-      :id-prefix="`${block.id}-option`"
-      :invalid="selectionError !== null"
-      :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
-      wrap
-      class="[--segmented-choice-columns:2]"
-      @update:model-value="selectedValues = $event"
-    />
-    <SegmentedChoiceControl
-      v-else
-      :model-value="selectedValues[0] ?? ''"
-      :options="choiceTileOptions"
-      :disabled="controlsDisabled"
-      :labelled-by="`${block.id}-prompt`"
-      :id-prefix="`${block.id}-option`"
-      :invalid="selectionError !== null"
-      :described-by="selectionError === null ? undefined : `${block.id}-selection-error`"
-      wrap
-      class="[--segmented-choice-columns:2]"
-      @update:model-value="handleOptionClick"
-    />
-  </div>
   <InputField
     v-if="block.business_action === 'resolve_temporal_choice'"
     :id="`${block.id}-manual-date`"
