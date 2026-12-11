@@ -2269,6 +2269,10 @@ const isMobileProcessingPill = computed(() => (
     || showContinuePending.value
   )
 ))
+// 执行过程卡在场时它就是唯一的进度锚点，pill 只留文字不再转圈。
+const mobilePillSpinning = computed(() => (
+  sendingText.value || routing.value || processing.value.active || lostSend.value?.phase === 'checking' || autoResumingPending.value
+))
 const isMobileComposerExpanded = computed(() => (
   isMobileViewport.value
   && mobileComposerExpanded.value
@@ -3338,11 +3342,11 @@ void loadConversation()
       data-assistant-mobile-pill="processing"
     >
       <LoaderCircle
-        v-if="sendingText || routing || processing.active || lostSend?.phase === 'checking' || autoResumingPending"
+        v-if="mobilePillSpinning && !showProcessCard"
         class="size-icon-sm shrink-0 animate-spin text-brand motion-reduce:animate-none"
         aria-hidden="true"
       />
-      <Info v-else class="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Info v-else-if="!mobilePillSpinning" class="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
       <span class="assistant-mobile-pill__status truncate" role="status" aria-live="polite">{{ mobileProcessingLabel }}</span>
       <Button
         v-if="lostSend?.phase === 'unconfirmed'"

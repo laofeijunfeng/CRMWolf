@@ -172,6 +172,41 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     expect(headerStore.mobileBottomNavHidden).toBe(false)
   })
 
+  it('leaves the live process card as the only spinner while the processing pill keeps its label', async () => {
+    conversationText.mockResolvedValueOnce({
+      conversation: baseView({
+        version: 2,
+        focused_task: {
+          public_id: 'ast_mobile_1', status: 'ACTIVE', goal: '记录客户沟通', task_kind: 'customer_activity',
+          draft: {
+            customer: { status: 'MISSING' }, content: { status: 'MISSING' },
+            next_action: { status: 'MISSING' }, next_follow_time: { status: 'MISSING' },
+          },
+          committed: [], budget_steps: 1, budget_max_steps: 10, version: 1,
+          processing_turn_id: 'atn_mobile_1', processing_turn_status: 'RUNNING', reprocess_turn_id: null, waiting: null,
+        },
+      }),
+      submission: { task_public_id: 'ast_mobile_1', turn_id: 'atn_mobile_1', input: { kind: 'text', text: '记录今天电话沟通' } },
+    })
+    submitInputStream.mockImplementation(
+      (_taskId: string, _req: unknown, callbacks: AssistantApiModule.SubmitStreamHandlers) => new Promise<never>(() => {
+        callbacks.onAccepted?.('atn_mobile_1', 1)
+        callbacks.onStage({ stage: 'classify', phase: 'start', seq: 2 })
+      }),
+    )
+    const mounted = await mountChat()
+
+    await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+    await mounted.get('textarea').setValue('记录今天电话沟通')
+    await mounted.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mounted.find('section[aria-label="执行过程"] .animate-spin').exists()).toBe(true)
+    const pill = mounted.get('[data-assistant-mobile-pill="processing"]')
+    expect(pill.find('.animate-spin').exists()).toBe(false)
+    expect(pill.get('[role="status"]').text()).not.toBe('')
+  })
+
   it('keeps desktop composer expanded with no voice reserved button at >= 768px', async () => {
     const mounted = await mountChat(baseView(), false)
     expect(mounted.find('[data-assistant-mobile-pill]').exists()).toBe(false)
