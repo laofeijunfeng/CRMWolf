@@ -64,7 +64,7 @@ const kinds = (w: VueWrapper): (string | undefined)[] => (
 
 let wrapper: VueWrapper | undefined
 
-const mountChat = async (overrides: Partial<ConversationView> = {}): Promise<VueWrapper> => {
+const mountChat = async (overrides: Partial<ConversationView> = {}, attachTo?: HTMLElement): Promise<VueWrapper> => {
   setActivePinia(createPinia())
   useTeamStore().currentTeam = team
   useUserStore().userInfo = owner
@@ -74,7 +74,7 @@ const mountChat = async (overrides: Partial<ConversationView> = {}): Promise<Vue
     conversation: baseView({ version: 4 }),
     submission: null,
   })
-  wrapper = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
+  wrapper = mount(SalesAssistantChat, { ...(attachTo ? { attachTo } : {}), global: { stubs: { Teleport: { template: '<slot />' } } } })
   await flushPromises()
   return wrapper
 }
@@ -116,6 +116,19 @@ describe('SalesAssistantChat / explicit action picker', () => {
 
     await chip.find('button[aria-label="移除操作"]').trigger('click')
     expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
+  })
+
+  it('keeps the / popover open with the textarea focused after the toolbar click settles', async () => {
+    const w = await mountChat({}, document.body)
+    await w.get('[data-assistant-slash-trigger]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(document.activeElement).toBe(w.get('textarea').element)
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(true)
+    await w.get('[data-assistant-slash-option="customer_activity"]').trigger('mousedown')
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)
+    expect(w.get('[data-assistant-slash-chip]').text()).toContain('记跟进')
   })
 
   it('triggers on / at start-of-line or after whitespace, filters by keyword, and supports keyboard navigation', async () => {

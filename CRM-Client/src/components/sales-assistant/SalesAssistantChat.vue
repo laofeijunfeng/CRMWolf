@@ -1670,6 +1670,10 @@ const closeMentionPopover = (): void => {
   mentionTriggerStart.value = null
   mentionQuery.value = ''
   mentionActiveIndex.value = 0
+  // 丢弃在途请求与旧结果：下次打开从加载态开始，不闪上次的列表
+  mentionRequestSeq += 1
+  mentionResults.value = []
+  mentionLoading.value = false
   if (mentionDebounceTimer !== null) {
     clearTimeout(mentionDebounceTimer)
     mentionDebounceTimer = null
@@ -1694,6 +1698,9 @@ const fetchMentionCustomers = async (search: string): Promise<void> => {
 
 const scheduleMentionSearch = (search: string): void => {
   if (mentionDebounceTimer !== null) clearTimeout(mentionDebounceTimer)
+  // 防抖期间即处于加载态，并作废在途请求，避免先闪「未找到」
+  mentionRequestSeq += 1
+  mentionLoading.value = true
   mentionDebounceTimer = setTimeout(() => {
     mentionDebounceTimer = null
     void fetchMentionCustomers(search)
@@ -1792,6 +1799,12 @@ const handleComposerPopoverOpenChange = (open: boolean): void => {
     closeMentionPopover()
     closeSlashPopover()
   }
+}
+
+// 浮层锚定在整个输入区：输入区内的点击/聚焦（含打开后把光标交回输入框）不算「外部」，不关闭浮层
+const handleComposerPopoverInteractOutside = (event: CustomEvent<{ originalEvent: Event }>): void => {
+  const target = event.detail.originalEvent.target
+  if (target instanceof Element && target.closest('[data-assistant-composer]') !== null) event.preventDefault()
 }
 
 const openSlashPopover = (): void => {
@@ -3447,6 +3460,7 @@ void loadConversation()
     <Popover v-else :open="mentionOpen || slashOpen" @update:open="handleComposerPopoverOpenChange">
       <PopoverAnchor as-child>
         <div
+          data-assistant-composer
           class="assistant-composer relative mt-space-4 shrink-0 rounded-xl border border-hairline bg-[var(--surface-glass)] p-space-3 shadow-1 backdrop-blur-[var(--surface-glass-blur)] transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
           :class="{
             'assistant-composer--mobile-sheet': isMobileComposerExpanded,
@@ -3698,6 +3712,7 @@ void loadConversation()
         class="w-[var(--reka-popper-anchor-width)] p-space-2"
         @open-auto-focus.prevent
         @close-auto-focus.prevent
+        @interact-outside="handleComposerPopoverInteractOutside"
       >
         <div
           v-if="mentionOpen"
@@ -3708,7 +3723,7 @@ void loadConversation()
           <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
             选择关联客户 · 输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
-          <div v-if="mentionLoading" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索客户…</div>
+          <div v-if="mentionLoading && mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索客户…</div>
           <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的客户</div>
           <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
             <li v-for="(customer, idx) in mentionResults" :key="customer.public_id">

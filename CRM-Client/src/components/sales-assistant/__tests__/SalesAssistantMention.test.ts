@@ -113,4 +113,63 @@ describe('SalesAssistant @customer mention', () => {
     await flushPromises()
     expect(conversationText.mock.calls[0]?.[0]).not.toHaveProperty('mentioned_customer_public_id')
   })
+
+  it('keeps the popover open with the textarea focused after clicking the @ button, and closes on focus outside the composer', async () => {
+    const mounted = mount(SalesAssistantChat, { attachTo: document.body, global: { stubs: { Teleport: { template: '<slot />' } } } })
+    wrapper = mounted
+    await flushPromises()
+    const textarea = mounted.get('textarea')
+
+    await mounted.get('[data-assistant-mention-trigger]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.activeElement).toBe(textarea.element)
+    expect(mounted.find('[data-assistant-mention-popover]').exists()).toBe(true)
+
+    await textarea.trigger('pointerdown')
+    await flushPromises()
+    expect(mounted.find('[data-assistant-mention-popover]').exists()).toBe(true)
+
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    await flushPromises()
+    expect(mounted.find('[data-assistant-mention-popover]').exists()).toBe(false)
+    outside.remove()
+  })
+
+  it('shows the loading state immediately on @ and never flashes the empty state or stale results', async () => {
+    const mounted = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
+    wrapper = mounted
+    await flushPromises()
+    const textarea = mounted.get('textarea')
+    const popoverText = (): string => mounted.get('[data-assistant-mention-popover]').text()
+
+    await textarea.setValue('@')
+    expect(popoverText()).toContain('正在搜索客户…')
+    expect(popoverText()).not.toContain('未找到匹配的客户')
+    await vi.advanceTimersByTimeAsync(200)
+    await flushPromises()
+    expect(mounted.findAll('[role="option"]')).toHaveLength(2)
+
+    const narrowed: { resolve?: (value: CustomerResponse[]) => void } = {}
+    getCustomers.mockReturnValueOnce(new Promise<CustomerResponse[]>((resolve) => { narrowed.resolve = resolve }))
+    await textarea.setValue('@睿狐科')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(mounted.findAll('[role="option"]')).toHaveLength(2)
+    narrowed.resolve?.([customer('1', '睿狐科技')])
+    await flushPromises()
+    expect(mounted.findAll('[role="option"]').map(option => option.text())).toEqual(['睿狐科技'])
+
+    await textarea.trigger('keydown', { key: 'Escape' })
+    await textarea.setValue('')
+    getCustomers.mockResolvedValueOnce([])
+    await textarea.setValue('@')
+    expect(mounted.findAll('[role="option"]')).toHaveLength(0)
+    expect(popoverText()).toContain('正在搜索客户…')
+    await vi.advanceTimersByTimeAsync(200)
+    await flushPromises()
+    expect(popoverText()).toContain('未找到匹配的客户')
+    expect(popoverText()).not.toContain('正在搜索客户…')
+  })
 })
