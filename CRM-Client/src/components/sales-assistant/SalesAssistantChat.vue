@@ -216,10 +216,14 @@ const OUT_OF_RANGE_KIND = '请从卡片给出的活动类型中选择'
 const EMPTY_CONVERSATION_TITLE = '把一次客户沟通交给我整理'
 const EMPTY_CONVERSATION_HINT = '发送一句话开始，例如「今天下午和睿狐科技开了个线上会议，聊了 POC 部署」。'
 const INPUT_LOCKED_HINT = '请先处理上方的待办卡片，处理完成后可以继续输入。'
-const EMPTY_SUGGESTIONS: readonly string[] = [
-  '今天下午和睿狐科技开了线上会，聊了 POC 部署方案，下周三需要跟进报价',
-  '刚给华东制造的王总打了电话，客户确认下月预算已批，准备安排商务合同评审',
-  '帮我查一下最近 7 天待跟进的重点商机和客户进展',
+interface EmptySuggestion {
+  label: string
+  text: string
+}
+const EMPTY_SUGGESTIONS: readonly EmptySuggestion[] = [
+  { label: '记会议纪要', text: '今天下午和睿狐科技开了线上会，聊了 POC 部署方案，下周三需要跟进报价' },
+  { label: '记电话跟进', text: '刚给华东制造的王总打了电话，客户确认下月预算已批，准备安排商务合同评审' },
+  { label: '查待跟进', text: '帮我查一下最近 7 天待跟进的重点商机和客户进展' },
 ]
 const LIVE_STAGE_STATUS: Record<LiveStage['status'], ProcessItemStatus> = {
   pending: 'PENDING',
@@ -2975,35 +2979,37 @@ void loadConversation()
 
     <div v-else class="relative flex min-h-0 flex-1 flex-col">
       <div ref="scrollId" class="relative min-h-0 flex-1 overflow-y-auto pr-space-1" @scroll="onScroll">
-      <div class="assistant-message-list flex flex-col py-space-2">
+      <div class="assistant-message-list flex flex-col py-space-2 sm:min-h-full">
         <Button v-if="olderCursor !== null" variant="ghost" size="sm" class="self-start" :disabled="submitting" @click="loadOlder">查看更早对话</Button>
-        <DataViewStatePanel
+        <div
           v-if="visibleEntries.length === 0 && !historyError"
-          state="empty"
-          :empty-title="EMPTY_CONVERSATION_TITLE"
-          :empty-description="isMobileViewport ? EMPTY_CONVERSATION_HINT : ''"
-          class="py-space-4"
+          class="flex flex-col items-center gap-space-4 py-space-4 sm:flex-1 sm:justify-center"
+          data-assistant-empty
         >
-          <template #empty-media>
-            <MessageSquare class="size-icon-lg text-muted-foreground" aria-hidden="true" />
-          </template>
-          <template #empty-action>
-            <div class="flex flex-wrap justify-center gap-space-2" data-assistant-empty-suggestions>
-              <Button
-                v-for="suggestion in EMPTY_SUGGESTIONS"
-                :key="suggestion"
-                type="button"
-                variant="outline"
-                size="sm"
-                class="h-auto whitespace-normal py-space-2 text-left"
-                :disabled="inputDisabled"
-                @click="applyEmptySuggestion(suggestion)"
-              >
-                {{ suggestion }}
-              </Button>
-            </div>
-          </template>
-        </DataViewStatePanel>
+          <DataViewStatePanel
+            state="empty"
+            :empty-title="EMPTY_CONVERSATION_TITLE"
+            :empty-description="isMobileViewport ? EMPTY_CONVERSATION_HINT : ''"
+          >
+            <template #empty-media>
+              <MessageSquare class="size-icon-lg text-muted-foreground" aria-hidden="true" />
+            </template>
+          </DataViewStatePanel>
+          <div class="grid w-full gap-space-2 sm:grid-cols-3" data-assistant-empty-suggestions>
+            <Button
+              v-for="suggestion in EMPTY_SUGGESTIONS"
+              :key="suggestion.label"
+              type="button"
+              variant="outline"
+              class="h-auto flex-col items-start justify-start gap-space-1 whitespace-normal p-space-3 text-left font-normal"
+              :disabled="inputDisabled"
+              @click="applyEmptySuggestion(suggestion.text)"
+            >
+              <span class="text-caption text-muted-foreground" data-assistant-empty-suggestion-label>{{ suggestion.label }}</span>
+              <span class="text-body" data-assistant-empty-suggestion-text>{{ suggestion.text }}</span>
+            </Button>
+          </div>
+        </div>
         <DataViewStatePanel
           v-else-if="firstScreenLoadFailed"
           state="error"
@@ -3804,11 +3810,6 @@ void loadConversation()
 }
 
 @media (max-width: $bp-sm - 1) {
-  [data-assistant-empty-suggestions] {
-    width: 100%;
-    gap: $space-2;
-  }
-
   [data-assistant-empty-suggestions] :deep(button) {
     min-height: var(--touch-target);
     padding: $space-2 $space-3;

@@ -127,7 +127,7 @@ describe('SalesAssistant CRM-181 interactions', () => {
     expect(firstSuggestion).toBeDefined()
     if (!firstSuggestion) return
 
-    const expectedText = firstSuggestion.text()
+    const expectedText = firstSuggestion.get('[data-assistant-empty-suggestion-text]').text()
     await firstSuggestion.trigger('click')
     await nextTick()
 
