@@ -41,8 +41,9 @@ from app.services.agent.principal import AgentPrincipal
 from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.result_sets import sign_query_results
 from app.services.agent.query.schemas import CRMQuerySpec, EntityRef
-from app.services.agent.semantic_plan import AgentSemanticPlan, BusinessObject, Operation, SpeechAct
-from app.services.agent.ui.schemas import PaginationBlock
+from app.services.agent.semantic_plan import AgentSemanticPlan
+from app.services.agent.ui.schemas import PaginationBlock, TurnUIPlan
+from app.services.assistant.capability_registry import BY_KIND, capability, entity_capability, entity_kind_for
 from app.services.assistant.contracts import (
     ENTITY_KINDS,
     AcceptedProposalReceipt,
@@ -332,6 +333,13 @@ class ConversationService:
             )
             raw_query_ui = row.command_json.get("query_ui")
             raw_process_steps = row.command_json.get("process_steps")
+            raw_ui_plan = row.command_json.get("ui_plan")
+            ui_plan: TurnUIPlan | None = None
+            if isinstance(raw_ui_plan, dict):
+                try:
+                    ui_plan = TurnUIPlan.model_validate(raw_ui_plan)
+                except ValidationError:
+                    ui_plan = None
             result.append(
                 ConversationMessage(
                     id=f"{row.public_id}:reply",
@@ -348,6 +356,7 @@ class ConversationService:
                     retryable=bool(row.error_retryable) if root_failure else None,
                     projection=self._activity_projection(snapshot) if reconcile_activity else None,
                     query_ui=raw_query_ui if isinstance(raw_query_ui, dict) else None,
+                    ui_plan=ui_plan,
                     process_steps=raw_process_steps if isinstance(raw_process_steps, list) else [],
                     reply_category=parse_reply_category(row.command_json.get("reply_category")),
                 )
@@ -976,7 +985,8 @@ class ConversationService:
                 target is None or target.status != "ACTIVE" or target.active_turn_id is not None
                 or not isinstance(supplied_ids, list) or target.public_id not in supplied_ids
                 or decision.boundary != "CONTINUE" or decision.task_relation != "CONTINUE_TASK"
-                or waiting is None or waiting.type != "CONFIRMATION" or waiting.field != "activity_write"
+                or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
+                or waiting.field != "activity_write"
                 or any(r.get("kind") == "customer_activity" for r in target.committed_json or [])
             ):
                 return self._finish_message(
@@ -1065,7 +1075,6 @@ class ConversationService:
         """D19: the open entity form takes the text first; else exactly one parked draft may resume."""
 
         from app.services.assistant.entity_tasks import is_defer_text
-        from app.services.assistant.intent import ENTITY_LABELS, ENTITY_TASK_KINDS
 
         plan = decision.semantic_plan
         text = _effective_text(entry)
@@ -1095,7 +1104,7 @@ class ConversationService:
         ):
             return None
         drafts = crud.deferred_entity_tasks(db, conversation)
-        kind = ENTITY_TASK_KINDS.get(plan.business_object)
+        kind = entity_kind_for(plan.business_object, "CREATE")
         if kind is not None:
             drafts = [task for task in drafts if task.task_kind == kind]
         named = [task for task in drafts if (name := _draft_customer(task)) and name in text]
@@ -1104,7 +1113,8 @@ class ConversationService:
             return None
         if len(drafts) > 1:
             listed = "、".join(
-                f"{_draft_customer(task) or '未定客户'}的{ENTITY_LABELS[task.task_kind]}" for task in drafts[:5]
+                f"{_draft_customer(task) or '未定客户'}的{entity_capability(task.task_kind).task_label}"
+                for task in drafts[:5]
             )
             return self._finish_message(
                 db,
@@ -2074,30 +2084,19 @@ class ConversationService:
         return None
 
 
-_EXPLICIT_ACTION_SPECS: dict[TaskKind, tuple[SpeechAct, BusinessObject, Operation]] = {
-    "customer_activity": ("ASSERT_EVENT", "CUSTOMER_ACTIVITY", "CREATE"),
-    "contact_create": ("REQUEST_ACTION", "CONTACT", "CREATE"),
-    "contact_supplement": ("REQUEST_ACTION", "CONTACT", "TRANSITION"),
-    "invoice_title_create": ("REQUEST_ACTION", "INVOICE_TITLE", "CREATE"),
-    "deployment_create": ("REQUEST_ACTION", "DEPLOYMENT_INFO", "CREATE"),
-    "opportunity_create": ("REQUEST_ACTION", "OPPORTUNITY", "CREATE"),
-    "customer_create": ("REQUEST_ACTION", "CUSTOMER", "CREATE"),
-}
-
-
 def _stored_explicit_action(raw: object) -> TaskKind | None:
-    if isinstance(raw, str) and raw in _EXPLICIT_ACTION_SPECS:
+    if isinstance(raw, str) and raw in BY_KIND:
         return cast("TaskKind", raw)
     return None
 
 
 def _explicit_action_decision(action: TaskKind) -> ConversationDecision:
-    speech_act, business_object, operation = _EXPLICIT_ACTION_SPECS[action]
+    intent = capability(action).intent
     return ConversationDecision(
         semantic_plan=AgentSemanticPlan(
-            speech_act=speech_act,
-            business_object=business_object,
-            operation=operation,
+            speech_act=intent.speech_act,
+            business_object=intent.business_object,
+            operation=intent.operation,
             confidence=1.0,
         ),
         task_relation="NEW_TASK",

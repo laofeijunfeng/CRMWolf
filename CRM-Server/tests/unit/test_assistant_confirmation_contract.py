@@ -1596,7 +1596,7 @@ async def test_vague_year_wait_is_single_and_date_reply_restructures_and_rescore
     assert session.query(CustomerActivity).count() == 0 and recovered.task.committed_json == []
 
 
-async def persisted_temporal_confirmation(db, monkeypatch, *, quality_gate=None):
+async def persisted_temporal_confirmation(db, monkeypatch, *, quality_gate=None, channel_options=()):
     from app.services.assistant import turns
     from app.services.assistant.llm_contracts import ModelDraftAction, ModelTemporalMention, StructureDraftResult
     from app.services.assistant.task_state import load_waiting
@@ -1610,6 +1610,7 @@ async def persisted_temporal_confirmation(db, monkeypatch, *, quality_gate=None)
         channel_kind="WECHAT_FOLLOW_UP",
         channel_status="selected",
         channel_source="user",
+        channel_options=list(channel_options),
         customer=DraftField(status="ACCEPTED", value=customer.account_name),
     ).model_dump(mode="json")
     session.commit()

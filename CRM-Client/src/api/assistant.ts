@@ -1,15 +1,15 @@
 import { z } from 'zod'
 
 import {
-  AssistantTaskViewSchema,
+  AssistantCapabilitiesSchema, AssistantTaskViewSchema,
   ConversationAttachmentRefSchema, ConversationViewSchema, ConversationReplySchema, ConversationRequestStatusSchema,
   AssistantTurnStatusSchema, PendingEntityDraftSchema,
   StopTurnResponseSchema, TextDeltaEventSchema,
 } from '@/schemas/assistant-contracts'
 import type {
-  AssistantInputKind, AssistantRejectReason, AssistantTaskView,
+  AssistantCapabilities, AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
-  PendingEntityDraft, StopTurnReason, StopTurnResponse, TaskKind, TextDeltaEvent,
+  PendingEntityDraft, StopTurnReason, StopTurnResponse, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
 
 export type {
@@ -359,7 +359,7 @@ export const assistantApi = {
     expected_version: number
     mentioned_customer_public_id?: string | null | undefined
     attachments?: ConversationAttachmentRef[] | undefined
-    explicit_action?: TaskKind | null | undefined
+    explicit_action?: string | null | undefined
   }): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/messages', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
@@ -421,6 +421,12 @@ export const assistantApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/resume', undefined, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
+  },
+  /** Refetch on team switch; the fingerprint changes only when the visible list does. */
+  async capabilities(): Promise<AssistantCapabilities> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.get('/v1/assistant/capabilities')
+    return AssistantCapabilitiesSchema.parse(payload)
   },
   async pendingDrafts(): Promise<PendingEntityDraft[]> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary

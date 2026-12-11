@@ -85,5 +85,6 @@ const toneByStatus = {
         {{ block.entity_ref.display_name }}
       </p>
     </template>
+    <p v-if="block.hint" class="m-0 text-caption text-muted-foreground" data-agent-ui-result-hint>{{ block.hint }}</p>
   </AgentUIBanner>
 </template>

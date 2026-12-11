@@ -28,10 +28,8 @@ if TYPE_CHECKING:
 
 # ruff: noqa: RUF001
 
-GAP_QUESTIONS = {
-    "content": "这次沟通里客户明确反馈了什么？请用一两句话补充事实。",
-    "next_action": "下一步是谁在什么时间做什么？",
-}
+# Below the bar the gate only asks about facts; next action is the separate gate after it (s05).
+CONTENT_GAP_QUESTION = "这次沟通里客户明确反馈了什么？请用一两句话补充事实。"
 
 
 class AssistantActivityScore(ActivityEvaluationResult):
@@ -77,7 +75,8 @@ def quality_system_prompt(kind: str) -> str:
         f"{rubric.principles}\n重点：{rubric.emphasis}\n"
         f"{extra}"
         "只根据用户原文与最终稿事实评分，不得编造。score 为 0-100 整数；"
-        "principle_scores 数组逐维列出 name、score、max_score、comment；低分只提一个最重要的补充问题。"
+        "principle_scores 数组逐维列出 name、score、max_score、comment；低分只提一个最重要的补充问题；"
+        "补充问题只问沟通事实，不问下一步行动（下一步由后续独立环节追问）。"
     )
 
 @dataclass(frozen=True)
@@ -160,13 +159,12 @@ class QualityGate:
         }
         if result.is_valid:
             return QualityGateOutcome(True, result.score, result.reason, None, None, detail)
-        gap_field = "next_action" if not next_action.strip() else "content"
         return QualityGateOutcome(
             False,
             result.score,
             result.reason,
-            gap_field,
-            result.supplement_question or GAP_QUESTIONS[gap_field],
+            "content",
+            result.supplement_question or CONTENT_GAP_QUESTION,
             detail,
         )
 

@@ -967,6 +967,7 @@ class AssistantCoordinator:
                 field=gate_outcome.gap_field or "content",
                 question_id=f"q_gap_{task.public_id}_{task.version + 1}",
                 prompt=gate_outcome.question or "请补充这次沟通的关键信息。",
+                gate_stage="quality",
             )
             result = apply_task_update(
                 db,
@@ -1022,6 +1023,7 @@ class AssistantCoordinator:
                 field=gate_outcome.gap_field or "content",
                 question_id=f"q_gap_{task.public_id}_{task.version}",
                 prompt=gate_outcome.question or "请补充这次沟通的关键信息。",
+                gate_stage="quality",
             )
             result = apply_task_update(
                 db,
@@ -1204,7 +1206,8 @@ class AssistantCoordinator:
             "error_message": self._edit_error_text(error) if error and error.field == "channel_kind" else None,
         })
         old = load_waiting(task)
-        revision = (old.form_revision if old else None) or 0
+        # The edit form counts its own revisions; the confirmation's revision is the task version.
+        revision = (old.form_revision if old and old.type == "CONFIRMATION_EDIT" else None) or 0
         waiting = TaskWaiting(
             type="CONFIRMATION_EDIT", field="activity_write",
             question_id=f"q_edit_{task.public_id}_{revision + 1}",
@@ -1217,6 +1220,52 @@ class AssistantCoordinator:
             action_result={"field": error.field} if error else {},
         ))
         return self._waiting_outcome(result.task, waiting.prompt)
+
+    def _correct_activity_edit_form(
+        self, db: Session, task: AssistantTask, waiting: TaskWaiting, values: dict[str, JsonValue],
+    ) -> CoordinatorOutcome:
+        """Re-issue the open edit form with the corrected field as its new default.
+
+        Nothing reaches the draft: the user still submits the form. Other defaults stay as
+        issued, so earlier chat corrections survive; the client keeps fields the user typed.
+        """
+
+        from app.utils.time import business_now
+        self._require_editable_activity(task)
+        (field,) = values
+        label = EDITABLE_ACTIVITY_FIELD_LABELS.get(field, "这项")
+        try:
+            corrected, _ = apply_activity_edits(load_draft(task), values, anchor=business_now())
+        except ActivityEditValidationError as exc:
+            return self._waiting_outcome(task, f"{label}没有修改：{exc.message}这次没有写入。")
+        value = editable_activity_fields(corrected)[field]
+        if field == "participants":
+            contacts = value if isinstance(value, dict) else {}
+            defaults: dict[str, object] = {}
+            for group in ("internal", "customer"):
+                names = contacts.get(group)
+                defaults[f"{group}_participants"] = (
+                    "\n".join(str(name) for name in names) if isinstance(names, list) else None
+                )
+        else:
+            defaults = {field: value}
+        fields = [
+            {**item, "default_value": defaults[key], "error_message": None}
+            if isinstance(key := item.get("key"), str) and key in defaults else item
+            for item in waiting.form_fields or []
+        ]
+        revision = (waiting.form_revision or 0) + 1
+        patched = TaskWaiting(
+            type="CONFIRMATION_EDIT", field="activity_write",
+            question_id=f"q_edit_{task.public_id}_{revision}",
+            prompt=waiting.prompt, form_revision=revision, form_fields=fields,
+            hint=f"已按你的话更新{label}；提交后才会写入。",
+        )
+        result = apply_task_update(db, task, TaskUpdate(
+            waiting=patched, preserve_version=True, action_actor="USER",
+            action_name="correct_activity_form", action_input={"fields": [field], "values": values},
+        ))
+        return self._waiting_outcome(result.task, f"已更新表单里的{label}，提交后才会写入。")
 
     @staticmethod
     def _edit_error_text(error: ActivityEditValidationError) -> str:
@@ -1247,6 +1296,8 @@ class AssistantCoordinator:
         self, db: Session, task: AssistantTask, waiting: TaskWaiting, user_input: AssistantInput,
         *, reporter: ProgressReporter,
     ) -> CoordinatorOutcome:
+        if user_input.kind == "correct_activity":
+            return self._correct_activity_edit_form(db, task, waiting, user_input.values or {})
         if user_input.kind != "submit_form" or user_input.form_revision != waiting.form_revision:
             raise InvalidTaskTransitionError("activity edit is no longer current")
         if user_input.choice == "cancel":
@@ -1396,8 +1447,10 @@ class AssistantCoordinator:
             from app.services.assistant.turns import AssistantConfigurationError
 
             raise AssistantConfigurationError("confirmation submitted but no activity writer is configured")
-        if user_input.kind == "revise_activity_kind":
-            return self._revise_activity_kind(db, task, user_input.choice or "")
+        if user_input.kind in {"revise_activity_kind", "revise_confirmation_metadata"}:
+            return self._revise_activity_kind(
+                db, task, user_input.choice or "", metadata_only=user_input.kind == "revise_confirmation_metadata"
+            )
         if choice == "confirm":
             command = load_authority(task).frozen_activity_command
             if isinstance(command, dict) and command.get("channel_status") == "required":
@@ -1886,11 +1939,13 @@ class AssistantCoordinator:
         )
         return result.task
 
-    def _revise_activity_kind(self, db: Session, task: AssistantTask, kind: str) -> CoordinatorOutcome:
+    def _revise_activity_kind(
+        self, db: Session, task: AssistantTask, kind: str, *, metadata_only: bool
+    ) -> CoordinatorOutcome:
         from app.services.assistant.confirmation import revise_frozen_activity_kind
 
         try:
-            updated, waiting = revise_frozen_activity_kind(db, task, kind)
+            updated, waiting = revise_frozen_activity_kind(db, task, kind, metadata_only=metadata_only)
         except ValueError:
             return CoordinatorOutcome(
                 CoordinatorReply(

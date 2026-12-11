@@ -109,7 +109,7 @@ def command_label(
 ) -> str:
     if payload.kind == "cancel":
         return "算了，不记了"
-    if payload.kind == "revise_activity_kind":
+    if payload.kind in {"revise_activity_kind", "revise_confirmation_metadata"}:
         label = KIND_LABELS.get(payload.choice or "")
         return f"改为{label}" if label else "修改活动类型"
     if payload.kind == "confirm":
@@ -212,7 +212,9 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
         elif action.actor == "USER":
             role = "user"
             text = action.input_json.get("text") or data.get("label")
-            if action.action in {"change_kind", "select_activity_kind", "revise_activity_kind"}:
+            if action.action in {
+                "change_kind", "select_activity_kind", "revise_activity_kind", "revise_confirmation_metadata",
+            }:
                 text = KIND_LABELS.get(str(action.input_json.get("kind")), "选择活动类型")
             elif action.action == "submit_field" and isinstance(text, str):
                 label = FIELD_LABELS.get(str(action.input_json.get("field")), "补充内容")

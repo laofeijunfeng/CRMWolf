@@ -28,12 +28,9 @@ class PassGate:
 
 
 class FailGate:
-    def __init__(self, gap="next_action"):
-        self.gap = gap
-
     async def evaluate(self, db, *, team_id, user_text, content, next_action, kind="FOLLOW_UP", content_json=None):
         return QualityGateOutcome(
-            passed=False, score=40, reason="缺关键信息", gap_field=self.gap, question="下一步是什么？"
+            passed=False, score=40, reason="缺关键信息", gap_field="content", question="客户具体反馈了什么？"
         )
 
 
@@ -92,12 +89,44 @@ async def test_failed_gate_asks_single_gap_not_confirmation(db_session):
 
     assert failed is False
     assert waiting is not None and waiting.type == AssistantWaitingType.FIELD
-    assert waiting.field == "next_action"
+    assert (waiting.field, waiting.gate_stage) == ("content", "quality")
     assert updated.waiting_type == AssistantWaitingType.FIELD
     assert TaskDraft.model_validate(updated.draft_json).quality_score.status == "MISSING"
     assert updated.authority_json.get("frozen_activity_command") is None
     assert updated.committed_json == []
+    assert message == "客户具体反馈了什么？"
+
+
+class NoActionStructurer(GoodStructurer):
+    async def structure(self, db, *, team_id, kind, user_text):
+        result = await super().structure(db, team_id=team_id, kind=kind, user_text=user_text)
+        return result.model_copy(update={"next_action": ""})
+
+
+async def test_low_score_asks_quality_before_missing_next_action(db_session):
+    task = _make_task(db_session)
+
+    _updated, _message, waiting, _failed = await intake_step(
+        db_session, task, "聊了一下", NoActionStructurer(), FailGate()
+    )
+
+    assert waiting is not None
+    assert (waiting.field, waiting.gate_stage) == ("content", "quality")
+
+
+async def test_next_action_gate_opens_only_after_quality_passes(db_session):
+    task = _make_task(db_session)
+
+    updated, message, waiting, _failed = await intake_step(
+        db_session, task, "聊得很好", NoActionStructurer(), PassGate()
+    )
+
+    assert waiting is not None
+    assert (waiting.field, waiting.gate_stage) == ("next_action", "next_action")
     assert "下一步" in message
+    # ADR 0001: a missing next action still blocks scoring and confirmation.
+    assert TaskDraft.model_validate(updated.draft_json).quality_score.status == "MISSING"
+    assert updated.authority_json.get("frozen_activity_command") is None
 
 
 async def test_passed_gate_scores_draft_without_freezing_confirmation(db_session):

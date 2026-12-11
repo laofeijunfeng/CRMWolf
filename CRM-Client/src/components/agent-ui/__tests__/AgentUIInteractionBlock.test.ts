@@ -1,10 +1,11 @@
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import { Select, SelectContent, SelectItem } from '@/components/ui/select'
 import { InteractionBlockSchema, type AgentUIBlock } from '@/schemas/agent-contracts'
 
 import AgentUIInteractionBlock from '../AgentUIInteractionBlock.vue'
+import { FORM_CARRY_KEY, type FormCarry } from '../useAgentInteractionState'
 
 describe('AgentUIInteractionBlock', () => {
   it('renders the server-defined submit button label', () => {
@@ -1101,7 +1102,9 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
     ],
     selection_mode: 'single',
     submit_on_select: true,
-    submit_action_id: 'act_kind_confirm'
+    submit_action_id: 'act_kind_confirm',
+    secondary_action: { value: 'request_edit', label: '修改内容' },
+    form_revision: 2
   })
 
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
@@ -1116,9 +1119,17 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
   const revisions = wrapper.findAll('[role="radio"]')
   expect(revisions.map(button => button.text())).toEqual(['电话跟进', '微信跟进'])
   expect(revisions.map(button => button.attributes('aria-checked'))).toEqual(['false', 'true'])
+  // Crossing to a meeting kind is not a tile: the hint points at the one 「修改内容」 button.
+  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('修改内容')
+  expect(wrapper.findAll('button').filter(button => button.text() === '修改内容')).toHaveLength(1)
 
   await revisions[0]?.trigger('click')
   expect(wrapper.emitted('submit')?.[0]).toEqual(['act_kind_confirm', { revise_activity_kind: 'PHONE_FOLLOW_UP' }])
+  // Single-Flight: the frozen command is being re-signed, so 「确认写入」 cannot race it.
+  const confirm = wrapper.findAll('button').find(button => button.text().startsWith('确认写入'))
+  expect(confirm?.attributes('disabled')).toBeDefined()
+  await confirm?.trigger('click')
+  expect(wrapper.emitted('submit')).toHaveLength(1)
 })
 
 const contactFormBlock = (): ReturnType<typeof InteractionBlockSchema.parse> =>
@@ -1193,6 +1204,74 @@ it('renders boolean entity-form fields as a full-row checkbox without 是/否 te
   await checkbox.trigger('click')
   await wrapper.findAll('button').find(button => button.text() === '提交')?.trigger('click')
   expect(wrapper.emitted('submit')).toEqual([['act_contact', { deployment_name: '生产环境', is_default: true }]])
+})
+
+const foldedContactBlock = (email: string | null): Extract<AgentUIBlock, { type: 'interaction' }> => InteractionBlockSchema.parse({
+  ...contactFormBlock(),
+  fields: [
+    { key: 'name', label: '姓名', field_type: 'text', required: true, default_value: '王总', min_length: 1, max_length: 50, options: [] },
+    { key: 'email', label: '邮箱', field_type: 'text', required: false, default_value: email, min_length: 0, max_length: 100, options: [], group: '联系方式' },
+    { key: 'authorized_users', label: '授权人数', field_type: 'number', required: false, default_value: null, minimum: 1, maximum: 100, options: [], group: '联系方式' },
+  ],
+})
+
+const groupTrigger = (wrapper: VueWrapper): ReturnType<VueWrapper['get']> => wrapper.get('[data-agent-ui-field-group] button')
+
+it('folds optional field groups and still submits their values', async () => {
+  const empty = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock(null) } })
+  expect(empty.findAll('[data-agent-ui-field]')).toHaveLength(1)
+  expect(groupTrigger(empty).text()).toContain('联系方式')
+  expect(groupTrigger(empty).attributes('aria-expanded')).toBe('false')
+
+  // A fold that already holds a value starts open; closing it hides the inputs, not the values.
+  const prefilled = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock('wang@example.com') } })
+  expect(prefilled.findAll('[data-agent-ui-field]')).toHaveLength(3)
+  await groupTrigger(prefilled).trigger('click')
+  expect(prefilled.findAll('[data-agent-ui-field]')).toHaveLength(1)
+  await prefilled.findAll('button').find(button => button.text() === '创建联系人')?.trigger('click')
+  expect(prefilled.emitted('submit')).toEqual([['act_contact', { name: '王总', email: 'wang@example.com', authorized_users: null }]])
+})
+
+it('opens a closed fold holding an invalid value and focuses that field on submit', async () => {
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock(null) }, attachTo: document.body })
+  await groupTrigger(wrapper).trigger('click')
+  await wrapper.get('input#contact-authorized_users').setValue('500')
+  await groupTrigger(wrapper).trigger('click')
+  expect(wrapper.find('input#contact-authorized_users').exists()).toBe(false)
+
+  await wrapper.findAll('button').find(button => button.text() === '创建联系人')?.trigger('click')
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+  expect(wrapper.emitted('submit')).toBeUndefined()
+  expect(groupTrigger(wrapper).attributes('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(wrapper.get('input#contact-authorized_users').element)
+  wrapper.unmount()
+})
+
+it('offers number and date suggestions as chips while the inputs stay blank', async () => {
+  const block = InteractionBlockSchema.parse({
+    ...contactFormBlock(),
+    business_action: 'create_opportunity',
+    submit_label: '创建商机',
+    fields: [
+      { key: 'total_amount', label: '金额', field_type: 'number', required: true, default_value: null, minimum: 0, maximum: 1000000000, options: [], suggestions: ['500000'] },
+      { key: 'expected_closing_date', label: '预计签单', field_type: 'date', required: true, default_value: null, options: [], suggestions: ['2027-01-31', '2027-02-28'] },
+    ],
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  const amount = wrapper.get('input#contact-total_amount').element as HTMLInputElement
+  const closing = wrapper.get('input#contact-expected_closing_date').element as HTMLInputElement
+  expect([amount.value, closing.value]).toEqual(['', ''])
+  expect(wrapper.findAll('[data-agent-ui-suggestions]')).toHaveLength(2)
+
+  const chip = (text: string): ReturnType<VueWrapper['get']> | undefined => wrapper.findAll('[data-agent-ui-suggestions] button').find(button => button.text() === text)
+  await chip('500000')?.trigger('click')
+  await chip('2027-02-28')?.trigger('click')
+  expect([amount.value, closing.value]).toEqual(['500000', '2027-02-28'])
+  expect(chip('500000')?.attributes('aria-pressed')).toBe('true')
+  expect(chip('2027-01-31')?.attributes('aria-pressed')).toBe('false')
+  await wrapper.findAll('button').find(button => button.text() === '创建商机')?.trigger('click')
+  expect(wrapper.emitted('submit')).toEqual([['act_contact', { total_amount: 500000, expected_closing_date: '2027-02-28' }]])
 })
 
 it('collapses non-active entity forms into a single summary line without form chrome', () => {
@@ -1382,6 +1461,42 @@ it('renders inline customer input and new-customer exit for not-found entity sel
   ])
 })
 
+it('folds more than ten candidates and reveals the rest in place, focusing the first revealed one', async () => {
+  const candidates = Array.from({ length: 12 }, (_, index) => ({
+    value: `c${index + 1}`, label: `候选客户 ${index + 1}`, description: null, disabled: false,
+  }))
+  const block = InteractionBlockSchema.parse({
+    id: 'b_customer_many',
+    type: 'interaction',
+    interaction_id: 'int_customer_many',
+    interaction_type: 'choice',
+    business_action: 'select_customer',
+    selection_mode: 'single',
+    min_selections: 1,
+    max_selections: 1,
+    submit_on_select: true,
+    state: 'ACTIVE',
+    prompt: '找到多个同名客户，请选择。',
+    fields: [],
+    options: [...candidates, { value: 'new_customer', label: '新建客户', description: null, disabled: false }],
+    submit_label: '提交',
+    submit_action_id: 'act_select_customer',
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block }, attachTo: document.body })
+  const radios = (): string[] => wrapper.get('[data-agent-ui-choice]').findAll('[role="radio"]').map(radio => radio.text())
+
+  expect(radios()).toEqual(candidates.slice(0, 10).map(candidate => candidate.label))
+  await wrapper.get('[data-agent-ui-choice-expand]').trigger('click')
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+  expect(radios()).toEqual(candidates.map(candidate => candidate.label))
+  expect(wrapper.find('[data-agent-ui-choice-expand]').exists()).toBe(false)
+  expect(document.activeElement?.textContent).toBe('候选客户 11')
+  await wrapper.get('[data-agent-ui-choice]').findAll('[role="radio"]')[11]?.trigger('click')
+  expect(wrapper.emitted('submit')).toEqual([['act_select_customer', { choice: 'c12' }]])
+  wrapper.unmount()
+})
+
 it('renders existing candidates separately from inline input and new_customer for multi-match entity select_customer', async () => {
   const block = InteractionBlockSchema.parse({
     id: 'b_customer_multi',
@@ -1474,4 +1589,55 @@ it('collapses entity select_customer cleanly when READ_ONLY without inputs or bu
   expect(wrapper.find('[data-agent-ui-new-customer]').exists()).toBe(false)
   expect(wrapper.find('input').exists()).toBe(false)
   expect(wrapper.find('button').exists()).toBe(false)
+})
+
+it('labels the dual gate asks apart and keeps the stage off unrelated prompts', () => {
+  const badge = (gate_stage: 'quality' | 'next_action'): string => {
+    const block = InteractionBlockSchema.parse({ ...followUpContentBlock, business_action: 'collect_field', allow_cancel: false, gate_stage })
+    return mount(AgentUIInteractionBlock, { props: { block } }).get('[data-agent-ui-gate-stage]').text()
+  }
+
+  expect(badge('quality')).toBe('补充沟通事实')
+  expect(badge('next_action')).toBe('下一步行动')
+  const stray = InteractionBlockSchema.safeParse({ ...followUpContentBlock, gate_stage: 'quality' })
+  expect(stray.success ? [] : stray.error.issues.map(issue => issue.path)).toContainEqual(['gate_stage'])
+})
+
+it('keeps what the user typed when chat re-issues the edit form, except the field chat corrected', async () => {
+  const carry: { current: FormCarry | null } = { current: null }
+  const editForm = (actionId: string, defaults: Record<string, string>): ReturnType<typeof InteractionBlockSchema.parse> =>
+    InteractionBlockSchema.parse({
+      id: `b_${actionId}`,
+      type: 'interaction',
+      interaction_id: `ix_${actionId}`,
+      interaction_type: 'form',
+      business_action: 'edit_confirmation',
+      state: 'ACTIVE',
+      prompt: '修改活动内容',
+      allow_cancel: true,
+      fields: Object.entries(defaults).map(([key, value]) => ({ key, label: key, field_type: 'text', min_length: 0, max_length: 200, default_value: value })),
+      options: [],
+      submit_action_id: actionId
+    })
+  const mountForm = (block: ReturnType<typeof InteractionBlockSchema.parse>): VueWrapper =>
+    mount(AgentUIInteractionBlock, { props: { block }, global: { provide: { [FORM_CARRY_KEY]: carry } } })
+  const inputValues = (wrapper: VueWrapper): string[] =>
+    wrapper.findAll('input').map(input => (input.element as HTMLInputElement).value)
+  const issued = { next_action: '发报价', customer_commitment: '下周回复', location: '' }
+
+  const first = mountForm(editForm('act_r1', issued))
+  const [nextAction, commitment] = first.findAll('input')
+  await commitment?.setValue('周五前回复')
+  await nextAction?.setValue('发合同')
+  first.unmount()
+
+  // 聊天“下一步改成发方案”：服务端只改 next_action 的默认值重签表单。
+  const second = mountForm(editForm('act_r2', { ...issued, next_action: '发方案' }))
+  expect(inputValues(second)).toEqual(['发方案', '周五前回复', ''])
+  await second.findAll('button').find(button => button.text() === '提交')?.trigger('click')
+  expect(second.emitted('submit')).toEqual([['act_r2', { next_action: '发方案', customer_commitment: '周五前回复', location: '' }]])
+  second.unmount()
+
+  // Submitting ends the draft: the next form starts from what the server issued.
+  expect(inputValues(mountForm(editForm('act_r3', issued)))).toEqual(['发报价', '下周回复', ''])
 })

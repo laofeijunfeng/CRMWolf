@@ -26,7 +26,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
     from app.services.assistant.opportunity_form import _FormOptions
 
 # Select options narrowed by another field: stage by procurement method, modules by product.
@@ -187,7 +187,7 @@ def _named(ctx: FormContext, fields: Mapping[str, EntityFieldValue]) -> str | No
 
 
 class OpportunityForm:
-    KIND = "opportunity_create"
+    KIND: EntityKind = "opportunity_create"
     LABEL = "商机"
     # Opportunities carry their own public id.
     TARGET_PREFIX = ""

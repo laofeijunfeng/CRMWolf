@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { JsonObjectSchema } from '@/schemas/agent-contracts/common'
-import { AgentUIEnvelopeSchema } from '@/schemas/agent-contracts/ui-envelope'
+import { RenderableAgentUIEnvelopeSchema } from '@/schemas/agent-contracts/ui-envelope'
 import { InteractionFieldSchema } from '@/schemas/agent-contracts/ui-interactions'
 
 export const DraftFieldStatusSchema = z.enum(['MISSING', 'CANDIDATE', 'ACCEPTED', 'EXPLICITLY_NONE'])
@@ -201,11 +201,16 @@ export const TaskWaitingSchema = z.object({
   hint: z.string().max(400).nullable().optional(),
   confirmation_payload: ConfirmationPayloadSchema.nullable().optional(),
   form_revision: z.number().int().nonnegative().nullable().optional(),
-  form_fields: z.array(InteractionFieldSchema).max(20).nullable().optional()
+  form_fields: z.array(InteractionFieldSchema).max(20).nullable().optional(),
+  gate_stage: z.enum(['quality', 'next_action']).nullable().optional()
 }).strict().superRefine((waiting, ctx) => {
+  if (waiting.gate_stage != null && waiting.type !== 'FIELD') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['gate_stage'], message: '仅字段等待可携带门槛阶段' })
+  }
   const isForm = waiting.type === 'PROPOSAL_FORM' || waiting.type === 'CONFIRMATION_EDIT' || waiting.type === 'ENTITY_FORM'
-  if (isForm !== (waiting.form_revision != null)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['form_revision'], message: '仅表单等待需要表单版本' })
+  // Required on form waits; optional on CONFIRMATION (echoed by revise_confirmation_metadata); forbidden elsewhere.
+  if (isForm ? waiting.form_revision == null : waiting.form_revision != null && waiting.type !== 'CONFIRMATION') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['form_revision'], message: '仅表单与确认等待可携带表单版本' })
   }
   if (!isForm && waiting.form_fields != null) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['form_fields'], message: '仅表单等待可携带表单字段' })
@@ -348,7 +353,18 @@ export const PendingEntityDraftSchema = z.object({
 }).strict()
 export type PendingEntityDraft = z.infer<typeof PendingEntityDraftSchema>
 
-export const AssistantInputKindSchema = z.enum(['text', 'submit_field', 'confirm', 'cancel', 'revise_activity_kind', 'submit_form', 'request_edit'])
+/** Role-visible `/` actions; kinds are server-issued so a new entity needs no client release. */
+export const AssistantCapabilitiesSchema = z.object({
+  team_id: z.number().int().positive(),
+  fingerprint: z.string().length(64),
+  actions: z.array(z.object({
+    kind: z.string().min(1), business_action: z.string().min(1),
+    label: z.string().min(1), description: z.string().min(1), keywords: z.array(z.string().min(1))
+  }).strict())
+}).strict()
+export type AssistantCapabilities = z.infer<typeof AssistantCapabilitiesSchema>
+
+export const AssistantInputKindSchema = z.enum(['text', 'submit_field', 'confirm', 'cancel', 'revise_activity_kind', 'revise_confirmation_metadata', 'submit_form', 'request_edit'])
 export type AssistantInputKind = z.infer<typeof AssistantInputKindSchema>
 
 export const AssistantRejectReasonSchema = z.enum(['wrong_customer', 'wrong_content', 'should_not_record', 'other'])
@@ -393,7 +409,7 @@ export const ConversationMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'assistant']), text: z.string(), at: z.string(),
   task: AssistantTaskViewSchema.nullable(), boundary: ConversationBoundarySchema.nullable(),
   outcome: z.enum(['activity_written', 'failure', 'follow_up_disposition', 'task_completed', 'proposal_unavailable']).nullable(),
-  ui: AgentUIEnvelopeSchema.nullable(), links: z.array(ConversationLinkSchema).max(4).optional(),
+  ui: RenderableAgentUIEnvelopeSchema.nullable(), links: z.array(ConversationLinkSchema).max(4).optional(),
   attachments: z.array(ConversationMessageAttachmentSchema).max(3).optional(),
   projection: ConversationProjectionSchema.nullable().optional()
 }).strict()

@@ -145,7 +145,8 @@ const ActionResultBlockObjectSchema = z.object({
   title: z.string().min(1).max(200),
   message: z.string().min(1).max(10000),
   entity_ref: EntityRefSchema.nullable().optional(),
-  subject: EntityRefSchema.nullable().optional()
+  subject: EntityRefSchema.nullable().optional(),
+  hint: z.string().min(1).max(400).nullable().optional()
 }).strict()
 
 const PaginationBlockObjectSchema = z.object({
@@ -157,6 +158,26 @@ const PaginationBlockObjectSchema = z.object({
   total: z.number().int().nonnegative().nullable().optional(),
   previous_action_id: z.string().min(1).max(128).nullable().optional(),
   next_action_id: z.string().min(1).max(128).nullable().optional()
+}).strict()
+
+const CompositePartSchema = z.discriminatedUnion('type', [
+  TextBlockObjectSchema,
+  EntityListBlockObjectSchema,
+  EntityCardBlockObjectSchema,
+  TableBlockObjectSchema,
+  TimelineBlockObjectSchema,
+  MetricGroupBlockObjectSchema,
+  NoticeBlockObjectSchema,
+  ErrorBlockObjectSchema,
+  ActionResultBlockObjectSchema,
+  PaginationBlockObjectSchema
+])
+
+/** One display slot holding several read-only parts; never interaction, process or another composite. */
+const CompositeBlockObjectSchema = z.object({
+  id: z.string().min(1).max(128),
+  type: z.literal('composite'),
+  blocks: z.array(CompositePartSchema).min(2).max(28)
 }).strict()
 
 const RawAgentUIBlockSchema = z.discriminatedUnion('type', [
@@ -171,58 +192,74 @@ const RawAgentUIBlockSchema = z.discriminatedUnion('type', [
   ErrorBlockObjectSchema,
   InteractionBlockObjectSchema,
   ActionResultBlockObjectSchema,
-  PaginationBlockObjectSchema
+  PaginationBlockObjectSchema,
+  CompositeBlockObjectSchema
 ])
 
-export const AgentUIBlockSchema = RawAgentUIBlockSchema.superRefine((block, context) => {
+type RawAgentUIBlock = z.infer<typeof RawAgentUIBlockSchema>
+
+function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (string | number)[]): void {
+  const issue = (message: string, key: string): void => {
+    context.addIssue({ code: z.ZodIssueCode.custom, message, path: [...at, key] })
+  }
   if (block.type === 'text') {
     const markdownError = block.format === 'markdown'
       ? restrictedMarkdownError(block.text)
       : containsRawHtml(block.text) ? 'text blocks must not contain raw HTML' : null
     if (markdownError !== null) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: markdownError, path: ['text'] })
+      issue(markdownError, 'text')
     }
   }
 
   if (block.type === 'entity_list') {
     if (block.items.some(item => item.entity_ref.resource !== block.entity_type)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'entity resource must match entity_type', path: ['items'] })
+      issue('entity resource must match entity_type', 'items')
     }
     const resultSetId = block.result_set_id ?? null
     if (block.items.some(item => (item.entity_ref.result_set_id ?? null) !== resultSetId)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'entity result_set_id must match list result_set_id', path: ['items'] })
+      issue('entity result_set_id must match list result_set_id', 'items')
     }
   }
 
   if (block.type === 'table') {
     const columnKeys = block.columns.map(column => column.key)
     if (new Set(columnKeys).size !== columnKeys.length) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'table column keys must be unique', path: ['columns'] })
+      issue('table column keys must be unique', 'columns')
     }
     const allowedKeys = new Set(columnKeys)
     if (block.rows.some(row => row.cells.some(cell => !allowedKeys.has(cell.column_key)))) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'table row references an unknown column_key', path: ['rows'] })
+      issue('table row references an unknown column_key', 'rows')
     }
   }
 
   if (block.type === 'process') {
     const keys = block.items.map(item => item.key)
     if (new Set(keys).size !== keys.length) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'process item keys must be unique', path: ['items'] })
+      issue('process item keys must be unique', 'items')
     }
   }
 
   if (block.type === 'pagination') {
     if (block.range_end < block.range_start) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'range_end cannot be less than range_start', path: ['range_end'] })
+      issue('range_end cannot be less than range_start', 'range_end')
     }
     if (block.total != null && block.range_end > block.total) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'range_end cannot exceed total', path: ['range_end'] })
+      issue('range_end cannot exceed total', 'range_end')
     }
   }
 
   if (block.type === 'interaction') validateInteractionBlock(block, context)
+  if (block.type === 'composite') {
+    block.blocks.forEach((part, index) => refineBlock(part, context, [...at, 'blocks', index]))
+  }
+}
 
-})
+export const AgentUIBlockSchema = RawAgentUIBlockSchema.superRefine((block, context) => refineBlock(block, context, []))
 
 export type AgentUIBlock = z.infer<typeof AgentUIBlockSchema>
+export type AgentUIRenderableBlock = Exclude<AgentUIBlock, { type: 'composite' }>
+
+/** A composite is one display slot; renderers walk its parts in place. */
+export const flattenAgentUIBlocks = (blocks: readonly AgentUIBlock[]): AgentUIRenderableBlock[] => (
+  blocks.flatMap((block) => block.type === 'composite' ? block.blocks : [block])
+)

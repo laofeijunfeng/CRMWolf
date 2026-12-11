@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 from app.schemas.assistant import AssistantTaskView
 from app.schemas.assistant_conversation import ConversationBoundary, ConversationMessage
 from app.services.assistant.activity_channel import (
     FOLLOW_UP_KINDS,
+    MEETING_KINDS,
     kind_choice_candidates,
 )
 from app.services.assistant.contracts import (
@@ -22,6 +23,9 @@ from app.services.assistant.contracts import (
     TaskWaiting,
 )
 from app.services.assistant.ui_projection import _KIND_LABELS, finalize_assistant_ui, project_assistant_message
+
+if TYPE_CHECKING:
+    from app.services.agent.ui.schemas import InteractionBlock
 
 
 def _task(**overrides: object) -> AssistantTaskView:
@@ -81,6 +85,7 @@ def _confirmation(preview: ActivityPreview | None = None, **overrides: object) -
         "prompt": "确认后写入这条客户活动？",
         "action_id": "act_1",
         "expected_version": 1,
+        "form_revision": 1,
         "confirmation_payload": ActivityWriteConfirmation(kind="activity_write", preview=preview or _preview()),
     }
     payload.update(overrides)
@@ -244,13 +249,13 @@ def test_field_gap_does_not_repeat_the_prompt_as_text() -> None:
     task = _task(draft=draft, waiting=waiting)
     message = _message("m1", "请补充客户名称", task)
     envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
-    assert [block.type for block in envelope.blocks] == ["notice", "interaction"]
-    interaction = envelope.blocks[1]
+    assert [block.type for block in envelope.blocks] == ["interaction"]
+    interaction = envelope.blocks[0]
     assert interaction.interaction_type == "text_input"
     assert interaction.prompt == "请补充客户名称"
     assert interaction.state == "ACTIVE"
     assert interaction.submit_action_id == "act_1"
-    assert envelope.blocks[0].text == "客户：旧客户"
+    assert interaction.hint == "已确认：客户：旧客户"
     assert not any(block.type == "text" for block in envelope.blocks)
 
 
@@ -1334,25 +1339,31 @@ def test_history_keeps_the_chosen_kind_submitted_and_read_only() -> None:
     assert interaction.submit_action_id is None
 
 
-def test_confirmation_names_the_chosen_kind_and_keeps_its_siblings_editable() -> None:
+def test_confirmation_names_the_chosen_kind_and_offers_only_its_family_inline() -> None:
+    """Meeting and follow-up content differ: crossing the family is 「修改内容」, never an inline kind tile."""
     preview = _preview(
         activity_kind="WECHAT_FOLLOW_UP",
         channel_status="recognized",
         channel_status_label="已选择",
         channel_source_text="你选择：微信跟进",
-        channel_options=list(FOLLOW_UP_KINDS),
+        channel_options=[*FOLLOW_UP_KINDS, *MEETING_KINDS],
     )
-    message = _message(
-        "m_confirm", "确认后写入这条客户活动？", _task(activity_kind="FOLLOW_UP", waiting=_confirmation(preview))
-    )
-    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
 
-    interaction = next(block for block in envelope.blocks if block.type == "interaction")
+    def project(waiting: TaskWaiting) -> InteractionBlock:
+        message = _message("m_confirm", "确认后写入这条客户活动？", _task(activity_kind="FOLLOW_UP", waiting=waiting))
+        envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+        return next(block for block in envelope.blocks if block.type == "interaction")
+
+    interaction = project(_confirmation(preview))
     fact = next(item for item in interaction.facts if item.key == "activity_kind")
     assert fact.value == "微信跟进"
     assert fact.status_label == "已选择"
     assert fact.source == "你选择：微信跟进"
     assert [option.value for option in fact.options] == list(FOLLOW_UP_KINDS)
+    assert interaction.secondary_action is not None and interaction.secondary_action.value == "request_edit"
+    # The inline edit echoes form_revision; a card issued without one cannot offer it.
+    legacy = project(_confirmation(preview, form_revision=None))
+    assert not next(item for item in legacy.facts if item.key == "activity_kind").options
 
 
 def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None:
@@ -1361,7 +1372,7 @@ def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None
         channel_status="required",
         channel_status_label="请选择类型",
         channel_source_text="原文没有写明渠道",
-        channel_options=list(FOLLOW_UP_KINDS),
+        channel_options=[*FOLLOW_UP_KINDS, *MEETING_KINDS],
     )
     message = _message(
         "m_required", "确认后写入这条客户活动？", _task(activity_kind=None, waiting=_confirmation(preview))
@@ -1371,7 +1382,9 @@ def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
     fact = next(item for item in interaction.facts if item.key == "activity_kind")
     assert fact.source == "原文没有写明渠道"
-    assert [option.label for option in fact.options] == [_KIND_LABELS[kind] for kind in FOLLOW_UP_KINDS]
+    # No kind yet means no family to stay in: every issued kind is offered.
+    every_kind = (*FOLLOW_UP_KINDS, *MEETING_KINDS)
+    assert [option.label for option in fact.options] == [_KIND_LABELS[kind] for kind in every_kind]
 
 
 def test_verified_comparison_keeps_both_sources_and_score_with_full_details() -> None:
@@ -1586,9 +1599,10 @@ def test_large_fallback_preserves_every_task_without_exceeding_ui_contract():
     finalize_assistant_ui([message], focused_task=None, pending_choice=None)
     assert message.ui is not None
     AgentUIEnvelope.model_validate(message.ui.model_dump(mode="json"))
-    texts = "".join(block.text for block in message.ui.blocks if block.type == "notice")
+    blocks = [part for block in message.ui.blocks for part in (block.blocks if block.type == "composite" else [block])]
+    texts = "".join(block.text for block in blocks if block.type == "notice")
     assert all(f"任务{index:03d}" in texts for index in range(100))
-    assert len(message.ui.blocks) <= 30
+    assert len(blocks) <= 30
 
 
 def test_activity_legacy_receipt_is_covered_but_retains_accepted_result_ui():
@@ -1754,8 +1768,10 @@ def test_malformed_edit_form_does_not_expose_generic_input() -> None:
     focused = _task(waiting=waiting)
     message = _message("invalid", waiting.prompt, focused)
     finalize_assistant_ui([message], focused_task=focused, pending_choice=None)
-    assert [block.type for block in message.ui.blocks] == ["error"]
-    assert not message.ui.blocks[0].retryable
+    assert [block.type for block in message.ui.blocks] == ["notice"]
+    notice = message.ui.blocks[0]
+    assert (notice.tone, notice.text) == ("warning", "这条跟进的卡片暂时无法显示，请刷新后继续处理")
+    assert message.ui.state == "final"
 
 
 def test_activity_edit_and_reject_reasons_are_active_only_without_adding_primary_options() -> None:
@@ -2125,3 +2141,151 @@ def test_uncommitted_candidate_customer_is_not_treated_as_committed() -> None:
     result = next(block for block in envelope.blocks if block.type == "action_result")
     assert result.message == "活动类型：线上会议"
     assert result.entity_ref is None
+
+
+def _no_deterministic_ui(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.assistant import ui_projection
+
+    monkeypatch.setattr(
+        ui_projection, "get_settings", lambda: SimpleNamespace(ASSISTANT_DETERMINISTIC_UI_MODE=False)
+    )
+
+
+def _metric(block_id: str = "b_plan_metric") -> dict[str, object]:
+    return {
+        "id": block_id, "type": "metric_group",
+        "metrics": [{"key": "open", "label": "在跟商机", "value": {"kind": "number", "value": 12}}],
+    }
+
+
+def test_projection_bug_degrades_to_a_final_capability_notice_without_model_prose(monkeypatch) -> None:
+    from app.services.assistant import ui_projection
+
+    def broken(_message):
+        raise ValueError("broken projection")
+
+    monkeypatch.setattr(ui_projection, "_query_ui_blocks", broken)
+    message = _message("m1", "模型写的话", _task())
+    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+    assert envelope.state == "final"
+    assert [(block.type, block.tone) for block in envelope.blocks] == [("notice", "warning")]
+    assert envelope.blocks[0].text == "这条跟进的卡片暂时无法显示，请刷新后继续处理"
+
+
+def test_a_second_card_in_one_message_is_refused_rather_than_rendered(monkeypatch) -> None:
+    from app.services.assistant import ui_projection
+
+    original = ui_projection._waiting_blocks
+
+    def doubled(*args, **kwargs):
+        blocks = original(*args, **kwargs)
+        return (*blocks, blocks[-1].model_copy(update={"id": "b_interaction_extra"}))
+
+    monkeypatch.setattr(ui_projection, "_waiting_blocks", doubled)
+    waiting = TaskWaiting(
+        type="FIELD", field="customer", question_id="q1", prompt="请补充客户名称", action_id="act_1", expected_version=1
+    )
+    message = _message("m1", "请补充客户名称", _task(waiting=waiting))
+    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["notice"]
+    assert envelope.state == "final"
+
+
+def test_unavailable_proposal_rides_on_its_result_as_a_hint() -> None:
+    message = _message("m1", "商机已变化，这条建议不再提交", _task(), outcome="proposal_unavailable", proposal_receipt={
+        "kind": "customer_fact", "public_id": "customer_fact_one", "proposal_key": "fact_key",
+        "customer_public_id": _CUSTOMER_ID,
+    })
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["action_result"]
+    assert envelope.blocks[0].hint == "商机已变化，这条建议不再提交"
+
+
+def test_ui_plan_is_ignored_in_deterministic_mode_and_inside_tasks(monkeypatch) -> None:
+    plan = {"capability": "customer_create", "blocks": [_metric()]}
+    plain = _message("m1", "今天的情况", reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(plain, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["text"]
+    _no_deterministic_ui(monkeypatch)
+    in_task = _message("m2", "今天的情况", _task(), reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(in_task, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["text"]
+
+
+def test_valid_ui_plan_shares_the_display_slot_with_the_reply(monkeypatch) -> None:
+    _no_deterministic_ui(monkeypatch)
+    message = _message("m1", "今天的情况", reply_category="chitchat", ui_plan={"blocks": [_metric()]})
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    assert [block.type for block in envelope.blocks] == ["composite"]
+    assert [(part.type, part.id) for part in envelope.blocks[0].blocks] == [
+        ("text", "b_text_1"), ("metric_group", "b_plan_metric"),
+    ]
+    assert envelope.metadata.accessibility_label == "今天的情况 在跟商机 12"
+
+
+def test_pruned_ui_plan_keeps_only_structured_facts_behind_the_capability_prompt(monkeypatch) -> None:
+    from app.services.assistant.capability_registry import BY_KIND
+
+    _no_deterministic_ui(monkeypatch)
+    plan = {"capability": "customer_create", "blocks": [
+        {"id": "b_plan_text", "type": "text", "format": "plain", "text": "模型自己写的结论"},
+        {"id": "b_plan_card", "type": "interaction"},
+        _metric("b_text_1"),
+        _metric(),
+    ]}
+    message = _message("m1", "模型的回答", reply_category="chitchat", ui_plan=plan)
+    envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+    parts = envelope.blocks[0].blocks
+    assert [(part.type, part.id) for part in parts] == [
+        ("notice", "b_notice_plan_1"), ("metric_group", "b_plan_metric"),
+    ]
+    assert parts[0].text == BY_KIND["customer_create"].fallback_prompt
+    assert "模型" not in envelope.metadata.accessibility_label
+
+
+def _opportunity_form(*fields: dict[str, object]) -> InteractionBlock:
+    waiting = TaskWaiting(
+        type="ENTITY_FORM", field="entity:opportunity_create", question_id="q_form", prompt="新建商机",
+        action_id="act_form", expected_version=1, form_revision=1, form_fields=list(fields),
+    )
+    message = _message("m1", "新建商机", _task(waiting=waiting))
+    return project_assistant_message(message, active_waiting=True, active_boundary=False).blocks[0]
+
+
+_BOUNDS = {"minimum": 0, "maximum": 100}
+_PROCUREMENT = {
+    "key": "procurement_method_id", "label": "采购方式", "field_type": "select", "required": False,
+    "options": [{"value": "1", "label": "招标"}],
+}
+_STAGE = {
+    "key": "stage_id", "label": "阶段", "field_type": "select", "required": False,
+    "depends_on_key": "procurement_method_id", "options": [{"value": "9", "label": "立项", "depends_on_value": "1"}],
+}
+
+
+def test_entity_form_folds_only_optional_registry_group_fields() -> None:
+    interaction = _opportunity_form(
+        {"key": "total_amount", "label": "金额", "field_type": "number", "required": True, **_BOUNDS},
+        {"key": "subscription_years", "label": "订阅年限", "field_type": "number", "required": False, **_BOUNDS},
+        {"key": "decision_maker_count", "label": "决策人数", "field_type": "number", "required": True, **_BOUNDS},
+        _PROCUREMENT,
+        _STAGE,
+    )
+    # A required Registry-group member stays visible; a folded child may sit under a visible parent.
+    assert {field.key: field.group for field in interaction.fields} == {
+        "total_amount": None, "subscription_years": "更多信息", "decision_maker_count": None,
+        "procurement_method_id": None, "stage_id": "更多信息",
+    }
+
+
+def test_entity_form_never_folds_a_parent_away_from_its_child(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from app.services.assistant import ui_projection
+    from app.services.assistant.capability_registry import ENTITIES, OPPORTUNITY_CREATE
+
+    entry = replace(ENTITIES[OPPORTUNITY_CREATE], field_groups=(("采购", ("procurement_method_id",)),))
+    monkeypatch.setattr(ui_projection, "ENTITIES", {**ENTITIES, OPPORTUNITY_CREATE: entry})
+    assert [field.group for field in _opportunity_form(_PROCUREMENT, _STAGE).fields] == [None, None]

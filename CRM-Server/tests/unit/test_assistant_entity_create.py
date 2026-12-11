@@ -1197,3 +1197,28 @@ async def test_unanswered_entity_form_keeps_its_fields_and_boolean_starts_unchec
     assert interaction.state == "ACTIVE" and "已提交" not in interaction.prompt
     decision = next(field for field in interaction.fields if field.key == "is_decision_maker")
     assert decision.default_value is False
+
+
+@pytest.mark.parametrize(("kind", "customer", "granted", "refusal"), [
+    ("contact_create", "睿狐科技", (), None),
+    ("contact_create", "别家科技", (), "你没有管理客户“别家科技”联系人的权限"),
+    ("contact_supplement", "别家科技", (), "你没有管理客户“别家科技”联系人的权限"),
+    ("deployment_create", "睿狐科技", (), None),
+    ("deployment_create", "别家科技", (), "你没有修改客户“别家科技”开票或部署信息的权限"),
+    ("invoice_title_create", "别家科技", ("invoice:title:create",),
+     "你没有修改客户“别家科技”开票或部署信息的权限"),
+    ("invoice_title_create", "睿狐科技", (), "你没有新建开票抬头的权限"),
+    ("invoice_title_create", "睿狐科技", ("invoice:title:create",), None),
+    ("opportunity_create", "别家科技", ("opportunity:create",), "你没有查看客户“别家科技”的权限"),
+    ("opportunity_create", "睿狐科技", (), "你没有新建商机的权限"),
+    ("opportunity_create", "睿狐科技", ("opportunity:create",), None),
+    ("customer_create", None, (), "你没有新建客户的权限"),
+    ("customer_create", None, ("customer:create",), None),
+])
+def test_each_entity_refuses_with_its_own_object_or_role_permission_text(db, kind, customer, granted, refusal):
+    session, _, permissions = db
+    permissions.extend(SimpleNamespace(code=code) for code in granted)
+    task = turns.accept_create(session, team_id=1, user_id=2, key=f"refusal-{kind}", goal="", task_kind=kind)
+    bound = session.query(Customer).filter_by(account_name=customer).one() if customer else None
+
+    assert entity_tasks._permission_refusal(session, task, kind, bound) == refusal

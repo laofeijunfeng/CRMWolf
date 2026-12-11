@@ -128,7 +128,7 @@ export function assistantCommandReplyLabel(
   context?: ReplyLabelContext
 ): string {
   if (input.kind === 'cancel') return '算了，不记了'
-  if (input.kind === 'revise_activity_kind') {
+  if (input.kind === 'revise_confirmation_metadata') {
     const label = input.choice !== undefined ? ACTIVITY_KIND_LABELS[input.choice] : undefined
     return label !== undefined ? `改为${label}` : '修改活动类型'
   }

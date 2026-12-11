@@ -32,14 +32,6 @@ SOURCE_LABELS: dict[FieldSource, str] = {
     "AUTO_NAME": "自动生成",
     "CUSTOMER_DEFAULT": "客户默认",
 }
-ACTIONS: dict[EntityKind, str] = {
-    "contact_create": "create_contact",
-    "contact_supplement": "supplement_contact",
-    "invoice_title_create": "create_invoice_title",
-    "deployment_create": "create_deployment",
-    "customer_create": "create_customer",
-    "opportunity_create": "create_opportunity",
-}
 
 Canonical = dict[str, JsonValue]
 Submitted = Mapping[str, JsonValue]
@@ -214,27 +206,6 @@ class EntityFormModule(Protocol):
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult: ...
 
     def describe_existing(self, ctx: FormContext, values: Canonical, existing_id: int) -> str | None: ...
-
-
-def module_for(kind: str) -> EntityFormModule:
-    from app.services.assistant.entity_forms import (
-        contact,
-        contact_supplement,
-        customer,
-        deployment,
-        invoice_title,
-        opportunity,
-    )
-
-    modules: dict[str, EntityFormModule] = {
-        "contact_create": contact.FORM,
-        "contact_supplement": contact_supplement.FORM,
-        "invoice_title_create": invoice_title.FORM,
-        "deployment_create": deployment.FORM,
-        "customer_create": customer.FORM,
-        "opportunity_create": opportunity.FORM,
-    }
-    return modules[kind]
 
 
 def refresh_after_commit(

@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
-from app.services.assistant.activity_channel import CANONICAL_KINDS
+from app.services.assistant.activity_channel import CANONICAL_KINDS, crosses_activity_family
 from app.services.assistant.contracts import FORM_WAITING_TYPES
 from app.services.assistant.coordinator import AssistantInput
 from app.services.assistant.events import (
@@ -228,10 +228,13 @@ def accept_submit(
     correction = prepared_metadata.get("correction") if prepared_metadata else None
     if correction is not None and (
         kind != "text" or choice is not None or not isinstance(text, str)
-        or waiting is None or waiting.type != "CONFIRMATION" or waiting.field != "activity_write"
+        or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
+        or waiting.field != "activity_write"
     ):
         raise AssistantStateConflict("当前没有可以修改的活动草稿")
-    if (values is not None or input_data.get("form_revision") is not None) and kind != "submit_form":
+    if (values is not None and kind != "submit_form") or (
+        input_data.get("form_revision") is not None and kind not in {"submit_form", "revise_confirmation_metadata"}
+    ):
         raise AssistantStateConflict("表单值仅用于当前表单")
     if input_data.get("suppress_week") not in (None, False, True) or (
         input_data.get("suppress_week") and choices is None
@@ -260,7 +263,7 @@ def accept_submit(
             "ENTITY_DEFERRED": "submit_field",
             "PROFILE_PROPOSALS": "submit_field",
         }
-        revising = waiting.type == "CONFIRMATION" and kind == "revise_activity_kind"
+        revising = waiting.type == "CONFIRMATION" and kind in {"revise_activity_kind", "revise_confirmation_metadata"}
         editing = waiting.type == "CONFIRMATION" and waiting.field == "activity_write" and kind == "request_edit"
         # Typed text on an entity form supplements it (D18) or parks it; it never writes.
         entity_text = (
@@ -308,11 +311,11 @@ def accept_submit(
             if not isinstance(choice, str) or choice not in offered_ids or text is not None:
                 raise AssistantStateConflict("请从卡片给出的活动类型中选择。")
         elif waiting.type == "OBJECT_SELECTION":
-            from app.services.assistant.entity_forms import ACTIONS as ENTITY_ACTIONS
+            from app.services.assistant.capability_registry import ENTITIES
 
             # An entity task's customer question also takes a typed customer name (CRM-195).
             typed_customer = (
-                task.task_kind in ENTITY_ACTIONS
+                task.task_kind in ENTITIES
                 and waiting.field == "customer"
                 and choice is None
                 and isinstance(text, str)
@@ -338,6 +341,9 @@ def accept_submit(
             if not disposition_ids or (not legacy_refresh and invalid_batch):
                 raise AssistantStateConflict("请选择当前签发的历史任务处理")
         elif entity_text:
+            pass
+        elif correction is not None and waiting.type == "CONFIRMATION_EDIT":
+            # Checked above: the correction re-issues the edit form and never submits it.
             pass
         elif waiting.type in FORM_WAITING_TYPES:
             # Entity forms may also be parked ("defer") instead of cancelled.
@@ -378,6 +384,11 @@ def accept_submit(
             offered = set(preview.channel_options) if preview is not None else set()
             if not isinstance(choice, str) or choice not in offered or text is not None:
                 raise AssistantStateConflict("请选择当前签发的活动类型")
+            if kind == "revise_confirmation_metadata":
+                if waiting.form_revision is None or input_data.get("form_revision") != waiting.form_revision:
+                    raise AssistantStateConflict("确认卡已变化，请读取最新任务")
+                if preview is not None and crosses_activity_family(preview.activity_kind, choice):
+                    raise AssistantStateConflict("换成会议和跟进之间的类型需要重新整理内容，请点“修改内容”")
         elif (
             correction is None
             and not temporal_supplement
@@ -387,7 +398,10 @@ def accept_submit(
     elif waiting is None and (
         action_id is not None
         or expected_version is not None
-        or kind in {"confirm", "submit_field", "revise_activity_kind", "submit_form", "request_edit"}
+        or kind in {
+            "confirm", "submit_field", "revise_activity_kind", "revise_confirmation_metadata", "submit_form",
+            "request_edit",
+        }
     ):
         raise AssistantStateConflict("没有待回复的动作")
     if kind == "cancel" and (choice is not None or text is not None):

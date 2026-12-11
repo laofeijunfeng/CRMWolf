@@ -166,20 +166,14 @@ describe('assistantCommandReplyLabel', () => {
       '普通跟进',
     ],
     [
-      'revise_activity_kind FOLLOW_UP',
-      { kind: 'revise_activity_kind', choice: 'FOLLOW_UP' },
-      makeWaiting('CONFIRMATION', { field: 'activity_write' }),
-      '改为普通跟进',
-    ],
-    [
-      'revise_activity_kind ONLINE_MEETING',
-      { kind: 'revise_activity_kind', choice: 'ONLINE_MEETING' },
+      'revise_confirmation_metadata ONLINE_MEETING',
+      { kind: 'revise_confirmation_metadata', choice: 'ONLINE_MEETING', form_revision: 3 },
       makeWaiting('CONFIRMATION', { field: 'activity_write' }),
       '改为线上会议',
     ],
     [
-      'revise_activity_kind unknown fallback',
-      { kind: 'revise_activity_kind', choice: 'UNKNOWN_KIND' },
+      'revise_confirmation_metadata unknown fallback',
+      { kind: 'revise_confirmation_metadata', choice: 'UNKNOWN_KIND', form_revision: 3 },
       makeWaiting('CONFIRMATION', { field: 'activity_write' }),
       '修改活动类型',
     ],
@@ -497,6 +491,7 @@ describe('SalesAssistantChat optimistic user reply bubbles', () => {
         selection_mode: 'single',
         submit_action_id: 'act_1',
         submit_on_select: true,
+        form_revision: 1,
         prompt: '请确认写入这条沟通记录',
         facts: [
           { key: 'customer', label: '客户', value: '睿狐科技', group: 'write' },

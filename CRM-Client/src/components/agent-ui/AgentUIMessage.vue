@@ -15,6 +15,7 @@ import AgentUITableBlock from './AgentUITableBlock.vue'
 import AgentUITextBlock from './AgentUITextBlock.vue'
 import AgentUITimelineBlock from './AgentUITimelineBlock.vue'
 import type { InteractionNotice } from './interactionNotice'
+import { flattenAgentUIBlocks } from '@/schemas/agent-contracts'
 import type { AgentUIBlock, AgentUIEnvelope, EntityRef, JsonObject } from '@/schemas/agent-contracts'
 
 type InteractionBlock = Extract<AgentUIBlock, { type: 'interaction' }>
@@ -48,14 +49,15 @@ const isInteractionLocked = (actionId: string | null): boolean => (
   actionId !== null && props.lockedActionIds?.has(actionId) === true
 )
 
-const compactTaskBlocks = computed(() => props.message.blocks.filter(
+const blocks = computed(() => flattenAgentUIBlocks(props.message.blocks))
+const compactTaskBlocks = computed(() => blocks.value.filter(
   (block): block is InteractionBlock => (
     block.type === 'interaction' && block.presentation === 'COMPACT_TASK_COMPLETION'
   )
 ))
 const isCompactTaskMessage = computed(() => (
   compactTaskBlocks.value.length > 0
-  && compactTaskBlocks.value.length === props.message.blocks.length
+  && compactTaskBlocks.value.length === blocks.value.length
 ))
 </script>
 
@@ -71,7 +73,7 @@ const isCompactTaskMessage = computed(() => (
       :locked-action-ids="lockedActionIds ?? EMPTY_ACTION_IDS"
       @submit="forwardInteraction"
     />
-    <template v-else v-for="block in message.blocks" :key="block.id">
+    <template v-else v-for="block in blocks" :key="block.id">
       <AgentUITextBlock v-if="block.type === 'text'" :block="block" />
       <AgentUIEntityListBlock
         v-else-if="block.type === 'entity_list'"

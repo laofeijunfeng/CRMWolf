@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 from uuid import UUID  # noqa: TC003
 
@@ -307,6 +308,7 @@ class InteractionField(AgentUIContractModel):
         "error_message": None,
         "suggestions": [],
         "read_only": False,
+        "group": None,
     }
     key: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_]*$")
     label: str = Field(min_length=1, max_length=200)
@@ -326,6 +328,8 @@ class InteractionField(AgentUIContractModel):
     # Server-offered one-tap values for a text field (e.g. 生产环境 / 测试环境); tapping only fills the field.
     suggestions: list[str] = Field(default_factory=list, max_length=8)
     read_only: bool = False
+    # Title of the fold an optional field renders under; folding is display-only, its value is still submitted.
+    group: str | None = Field(default=None, min_length=1, max_length=40)
 
     @model_validator(mode="after")
     def validate_field_constraints(self) -> Self:
@@ -376,11 +380,16 @@ class OpenFollowUpDispositionCardItem(AgentUIContractModel):
 _CONFIRMATION_SECONDARY_ACTION = "request_edit"
 _DISPOSITION_SECONDARY_ACTION = "suppress_week"
 _CANCEL_REASON_VALUES = frozenset({"wrong_customer", "wrong_content", "should_not_record", "other"})
-_CANCELLABLE_FORM_ACTIONS = frozenset({
-    "create_opportunity_proposal", "edit_confirmation",
-    "create_contact", "supplement_contact", "create_invoice_title", "create_deployment", "create_customer",
-    "create_opportunity",
-})
+_CANCELLABLE_FORM_ACTIONS = frozenset({"create_opportunity_proposal", "edit_confirmation"})
+
+
+@cache
+def _cancellable_form_actions() -> frozenset[str]:
+    """Fixed form actions plus every direct-create entity form the Capability Registry declares."""
+    # Imported lazily: the registry pulls in the assistant forms, which build on these UI schemas.
+    from app.services.assistant.capability_registry import ENTITIES
+
+    return _CANCELLABLE_FORM_ACTIONS | {entry.business_action for entry in ENTITIES.values()}
 
 
 class InteractionBlock(AgentUIBlockBase):
@@ -389,6 +398,8 @@ class InteractionBlock(AgentUIBlockBase):
         "cancel_reasons": [],
         "disposition_visible_count": None,
         "subject": None,
+        "form_revision": None,
+        "gate_stage": None,
     }
 
     type: Literal["interaction"]
@@ -418,16 +429,22 @@ class InteractionBlock(AgentUIBlockBase):
     cancel_reasons: list[InteractionOption] = Field(default_factory=list, max_length=4)
     # How many disposition rows start expanded; the rest stay behind one summary row.
     disposition_visible_count: int | None = Field(default=None, ge=1, le=100)
+    # Active activity confirmation only: echoed by revise_confirmation_metadata to edit metadata in place.
+    form_revision: int | None = Field(default=None, ge=0)
+    # collect_field only: which of the dual gates (s05) asked; the client badges the two differently.
+    gate_stage: Literal["quality", "next_action"] | None = None
 
     @model_validator(mode="after")
     def validate_interaction_shape(self) -> Self:
+        if self.gate_stage is not None and self.business_action != "collect_field":
+            raise ValueError("gate_stage is only valid on collect_field")
         if self.state == "ACTIVE" and self.submit_action_id is None:
             raise ValueError("active interaction requires submit_action_id")
         if self.state != "ACTIVE" and self.submit_action_id is not None:
             raise ValueError("non-active interaction cannot expose submit_action_id")
         if self.allow_cancel and not (
             (self.business_action == "provide_follow_up_content" and self.interaction_type in {"text_input", "form"})
-            or (self.business_action in _CANCELLABLE_FORM_ACTIONS and self.interaction_type == "form")
+            or (self.business_action in _cancellable_form_actions() and self.interaction_type == "form")
         ):
             raise ValueError("cancellation is only available for follow-up content input and assistant forms")
         if len({option.value for option in self.options}) != len(self.options):
@@ -569,7 +586,7 @@ class InteractionBlock(AgentUIBlockBase):
 
 
 class ActionResultBlock(AgentUIBlockBase):
-    _omit_unused_extensions: ClassVar[dict[str, object]] = {"subject": None}
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"subject": None, "hint": None}
 
     type: Literal["action_result"]
     action_id: str = Field(min_length=1, max_length=128)
@@ -579,6 +596,8 @@ class ActionResultBlock(AgentUIBlockBase):
     entity_ref: EntityRef | None = None
     # The owning customer; its name on the customer line links to the customer page.
     subject: EntityRef | None = None
+    # A short follow-up note folded into the result instead of a second display block.
+    hint: str | None = Field(default=None, min_length=1, max_length=400)
 
 
 class PaginationBlock(AgentUIBlockBase):
@@ -599,6 +618,28 @@ class PaginationBlock(AgentUIBlockBase):
         return self
 
 
+CompositePart: TypeAlias = Annotated[
+    TextBlock
+    | EntityListBlock
+    | EntityCardBlock
+    | TableBlock
+    | TimelineBlock
+    | MetricGroupBlock
+    | NoticeBlock
+    | ErrorBlock
+    | ActionResultBlock
+    | PaginationBlock,
+    Field(discriminator="type"),
+]
+
+
+class CompositeBlock(AgentUIBlockBase):
+    """One display slot holding several read-only parts; never interaction or process."""
+
+    type: Literal["composite"]
+    blocks: list[CompositePart] = Field(min_length=2, max_length=28)
+
+
 AgentUIBlock: TypeAlias = Annotated[
     TextBlock
     | EntityListBlock
@@ -611,9 +652,17 @@ AgentUIBlock: TypeAlias = Annotated[
     | ErrorBlock
     | InteractionBlock
     | ActionResultBlock
-    | PaginationBlock,
+    | PaginationBlock
+    | CompositeBlock,
     Field(discriminator="type"),
 ]
+
+
+class TurnUIPlan(AgentUIContractModel):
+    """Optional model-proposed display plan; each raw block is validated on projection."""
+
+    capability: str | None = Field(default=None, min_length=1, max_length=64)
+    blocks: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=30)
 
 
 class AgentUIMetadata(AgentUIContractModel):
@@ -636,6 +685,7 @@ class AgentUIEnvelope(AgentUIContractModel):
     @model_validator(mode="after")
     def require_unique_ids(self) -> Self:
         block_ids = [block.id for block in self.blocks]
+        block_ids.extend(part.id for block in self.blocks if isinstance(block, CompositeBlock) for part in block.blocks)
         if len(block_ids) != len(set(block_ids)):
             raise ValueError("block ids must be unique within an envelope")
         action_ids = [action.action_id for action in self.suggested_actions]

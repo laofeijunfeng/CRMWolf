@@ -34,6 +34,7 @@ export const InteractionFieldSchema = z.object({
   error_message: z.string().min(1).max(500).nullable().optional(),
   suggestions: z.array(z.string().min(1).max(200)).max(8).default([]),
   read_only: z.boolean().default(false),
+  group: z.string().min(1).max(40).nullable().optional(),
 }).strict().superRefine((field, context) => {
   if (field.min_length != null && field.max_length != null && field.min_length > field.max_length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'min_length cannot exceed max_length', path: ['min_length'] })
@@ -119,6 +120,10 @@ export const InteractionBlockObjectSchema = z.object({
   submitted_values: z.record(JsonValueSchema).nullable().optional(),
   secondary_action: SecondaryActionSchema.nullable().optional(),
   cancel_reasons: z.array(CancelReasonSchema).max(4).optional(),
+  // Active activity confirmation only: echoed by revise_confirmation_metadata.
+  form_revision: z.number().int().nonnegative().nullable().optional(),
+  // collect_field only: which of the dual gates asked (quality supplement, then next action).
+  gate_stage: z.enum(['quality', 'next_action']).nullable().optional(),
 }).strict()
 
 
@@ -126,6 +131,9 @@ export function validateInteractionBlock(
   block: z.infer<typeof InteractionBlockObjectSchema>,
   context: z.RefinementCtx
 ): void {
+  if (block.gate_stage != null && block.business_action !== 'collect_field') {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'gate_stage is only valid on collect_field', path: ['gate_stage'] })
+  }
   if (block.state === 'ACTIVE' && block.submit_action_id == null) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'active interaction requires submit_action_id', path: ['submit_action_id'] })
   } else if (block.state !== 'ACTIVE' && block.submit_action_id != null) {

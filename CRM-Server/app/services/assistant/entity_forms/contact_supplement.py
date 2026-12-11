@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from app.models.customer import Contact
-    from app.services.assistant.contracts import EntityFieldValue, EntityQuote
+    from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 _MAX_REPORTS_TO_OPTIONS = 50
 
@@ -60,7 +60,7 @@ def _load_target(ctx: FormContext) -> Contact | None:
 
 
 class ContactSupplementForm:
-    KIND = "contact_supplement"
+    KIND: EntityKind = "contact_supplement"
     LABEL = "联系人资料"
     TARGET_PREFIX = "contact"
     EXTRACT_KEYS: Mapping[str, str] = {

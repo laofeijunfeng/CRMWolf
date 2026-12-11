@@ -225,6 +225,103 @@ async def test_correction_of_a_field_that_cannot_change_here_is_refused(confirma
     assert session.query(AssistantAction).filter_by(action="correct_activity_draft").count() == 0
 
 
+async def _open_edit_form(session, factory, task):
+    waiting = load_waiting(task)
+    turn, _ = turns.accept_submit(
+        session, task=task, key="s07-open-edit",
+        input_data={"kind": "request_edit", "text": None, "choice": None},
+        action_id=waiting.action_id, expected_version=waiting.expected_version,
+    )
+    await turns.execute_turn(turn.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+    return load_waiting(task)
+
+
+def _defaults(waiting) -> dict[str, object]:
+    return {item["key"]: item.get("default_value") for item in waiting.form_fields}
+
+
+@pytest.mark.asyncio
+async def test_correction_on_the_edit_form_patches_only_that_field_and_writes_nothing(confirmation_db, monkeypatch):
+    """s07: chat during the edit form re-issues the form; the draft, score and card stay put."""
+    session, factory, _permissions = confirmation_db
+    task, _coordinator, gate, _original = await persisted_temporal_confirmation(confirmation_db, monkeypatch)
+    form = await _open_edit_form(session, factory, task)
+    before = task.version
+    draft_before = dict(task.draft_json)
+    fingerprint = load_authority(task).frozen_activity_command["fingerprint"]
+    gate_calls = len(gate.calls)
+
+    _service, reply = await _send_correction(session, monkeypatch, task=task, decision=correction_decision(task))
+    turn = _turn(session, reply)
+    await turns.execute_turn(turn.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+
+    patched = load_waiting(task)
+    assert session.get(AssistantTurn, turn.id).status == "SUCCEEDED"
+    assert patched.type == "CONFIRMATION_EDIT" and patched.form_revision == form.form_revision + 1
+    assert patched.action_id != form.action_id and task.version == before
+    old, new = _defaults(form), _defaults(patched)
+    patched_follow = new.pop("next_follow_time")
+    assert patched_follow == "2026-12-07" != old.pop("next_follow_time")
+    assert new == old
+    assert task.draft_json == draft_before and len(gate.calls) == gate_calls
+    assert load_authority(task).frozen_activity_command["fingerprint"] == fingerprint
+    assert session.query(CustomerActivity).count() == 0
+
+    # A submit racing the patch still holds the old form: refused, never merged.
+    with pytest.raises(turns.AssistantStateConflict, match="等待动作已过期"):
+        turns.accept_submit(
+            session, task=task, key="s07-stale-form",
+            input_data={"kind": "submit_form", "text": None, "choice": None,
+                        "values": old, "form_revision": form.form_revision},
+            action_id=form.action_id, expected_version=form.expected_version,
+        )
+    with pytest.raises(turns.AssistantStateConflict, match="表单已变化"):
+        turns.accept_submit(
+            session, task=task, key="s07-stale-revision",
+            input_data={"kind": "submit_form", "text": None, "choice": None,
+                        "values": old, "form_revision": form.form_revision},
+            action_id=patched.action_id, expected_version=patched.expected_version,
+        )
+
+    # Submitting the patched form is the one write path, and it lands the corrected value.
+    submit, _ = turns.accept_submit(
+        session, task=task, key="s07-submit",
+        input_data={"kind": "submit_form", "text": None, "choice": None,
+                    "values": {"next_follow_time": patched_follow}, "form_revision": patched.form_revision},
+        action_id=patched.action_id, expected_version=patched.expected_version,
+    )
+    await turns.execute_turn(submit.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+    assert load_waiting(task).type == "CONFIRMATION" and task.version == before + 1
+    assert load_authority(task).frozen_activity_command["next_follow_time"] == NEW_WAIT
+
+
+@pytest.mark.asyncio
+async def test_invalid_correction_on_the_edit_form_keeps_the_issued_form(confirmation_db, monkeypatch):
+    session, factory, _permissions = confirmation_db
+    task, _coordinator, _gate, _original = await persisted_temporal_confirmation(confirmation_db, monkeypatch)
+    form = await _open_edit_form(session, factory, task)
+
+    _service, reply = await _send_correction(
+        session, monkeypatch, task=task,
+        decision=correction_decision(task, field="summary", new_value=None, quote="摘要不要了"),
+        text="摘要不要了", key="s07-invalid",
+    )
+    turn = _turn(session, reply)
+    await turns.execute_turn(turn.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+
+    current = load_waiting(task)
+    assert current.action_id == form.action_id and current.form_revision == form.form_revision
+    assert _defaults(current) == _defaults(form)
+
+
 def test_same_day_occurrence_never_freezes_at_midnight(monkeypatch):
     """A same-day phrase ("今天"/"刚刚") means the report time, not 00:00."""
     from datetime import datetime

@@ -15,8 +15,10 @@ import {
   CRMQuerySpecSchema,
   QueryErrorSchema,
   RootContextSnapshotSchema,
+  RenderableAgentUIEnvelopeSchema,
   RootDecisionSchema
 } from '../agent-contracts'
+import { ConversationMessageSchema } from '../assistant-contracts'
 
 const fixturePath = resolve(
   process.cwd(),
@@ -124,6 +126,39 @@ describe('CRM Agent frozen contracts', () => {
 
     expect(envelope.schema_version).toBe('crm.agent.ui.v1')
     expect(envelope.blocks.map(block => block.type)).toEqual(['text', 'entity_list', 'pagination'])
+  })
+
+  it('degrades only the invalid block of a rendered envelope to a warning notice', () => {
+    const base = AgentUIEnvelopeSchema.parse(examples.agent_ui_envelope)
+    const [first, ...rest] = base.blocks
+    const withBroken = (...broken: unknown[]): unknown => ({ ...base, blocks: [first, ...broken, ...rest] })
+    const brokenText = { id: 'broken_text', type: 'text', format: 'markdown', text: '<script>x</script>' }
+    const brokenInteraction = { id: 'broken_interaction', type: 'interaction', interaction_type: 'teleport' }
+    const payload = withBroken(brokenText, brokenInteraction, { type: 'text', text: 'no id' })
+
+    expect(AgentUIEnvelopeSchema.safeParse(payload).success).toBe(false)
+    const rendered = RenderableAgentUIEnvelopeSchema.parse(payload)
+    expect(rendered.blocks.map(block => [block.id, block.type])).toEqual([
+      [first?.id, first?.type],
+      ['broken_text', 'notice'],
+      ['broken_interaction', 'notice'],
+      ['degraded_block_3', 'notice'],
+      ...rest.map(block => [block.id, block.type])
+    ])
+    expect(rendered.blocks[2]).toEqual({ id: 'broken_interaction', type: 'notice', tone: 'warning', text: '这部分内容暂时无法显示' })
+
+    expect(ConversationMessageSchema.parse({
+      id: 'msg_1', role: 'assistant', text: '', at: '2026-12-11T00:00:00+08:00',
+      task: null, boundary: null, outcome: null, ui: payload
+    }).ui?.blocks[1]?.type).toBe('notice')
+  })
+
+  it('keeps envelope-level rules after block degradation', () => {
+    const base = AgentUIEnvelopeSchema.parse(examples.agent_ui_envelope)
+    const broken = { id: 'dup', type: 'text', format: 'markdown', text: '<b>x</b>' }
+
+    expect(RenderableAgentUIEnvelopeSchema.safeParse({ ...base, blocks: [broken, broken] }).success).toBe(false)
+    expect(RenderableAgentUIEnvelopeSchema.safeParse({ ...base, schema_version: 'crm.agent.ui.v2' }).success).toBe(false)
   })
 
   it('parses delta and final Agent UI stream events', () => {

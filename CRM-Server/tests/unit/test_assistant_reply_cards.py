@@ -212,11 +212,11 @@ def test_waiting_attached_prose_projects_notice_without_id_collision() -> None:
     assert envelope is not None
     block_types = [block.type for block in envelope.blocks]
     assert "text" not in block_types
-    assert block_types == ["notice", "notice", "interaction"]
+    assert block_types == ["notice", "interaction"]
     assert envelope.blocks[0].id == "b_notice_reply_1"
     assert envelope.blocks[0].title == "需要补充信息"
-    assert envelope.blocks[1].id == "b_notice_1"
-    assert envelope.blocks[2].type == "interaction"
+    # Accepted facts ride on the interaction hint so the message keeps one display block.
+    assert envelope.blocks[1].hint == "已确认：正文：已整理"
 
 
 def test_strict_guard_raises_on_unmapped_standalone_and_waiting_replies() -> None:

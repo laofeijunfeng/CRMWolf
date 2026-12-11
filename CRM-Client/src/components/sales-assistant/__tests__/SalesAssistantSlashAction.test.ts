@@ -6,6 +6,7 @@ import type * as AssistantApiModule from '@/api/assistant'
 const openConversation = vi.hoisted(() => vi.fn())
 const conversationText = vi.hoisted(() => vi.fn())
 const pendingDrafts = vi.hoisted(() => vi.fn())
+const capabilities = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
@@ -13,6 +14,7 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
     openConversation,
     conversationText,
     pendingDrafts,
+    capabilities,
     getConversation: vi.fn(),
     resumeConversation: vi.fn(),
   },
@@ -22,7 +24,7 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
 import SalesAssistantChat from '../SalesAssistantChat.vue'
 import type { TeamResponse } from '@/api/team'
 import type { UserResponse } from '@/schemas/auth'
-import type { ConversationView } from '@/schemas/assistant-contracts'
+import type { AssistantCapabilities, ConversationView } from '@/schemas/assistant-contracts'
 import { useTeamStore } from '@/stores/team'
 import { useUserStore } from '@/stores/user'
 
@@ -42,6 +44,23 @@ const baseView = (overrides: Partial<ConversationView> = {}): ConversationView =
   messages: [],
   ...overrides,
 })
+
+type CapabilityAction = AssistantCapabilities['actions'][number]
+const ACTIONS: CapabilityAction[] = [
+  { kind: 'customer_activity', business_action: 'record_activity', label: '记跟进', description: '记录客户沟通、技术排查或会议跟进', keywords: ['跟进', '记录', 'activity', 'followup', 'jgj'] },
+  { kind: 'contact_create', business_action: 'create_contact', label: '新建联系人', description: '为客户新增联系人信息', keywords: ['联系人', '新建', 'contact', 'lxr'] },
+  { kind: 'contact_supplement', business_action: 'supplement_contact', label: '补充联系人', description: '为已有联系人补充电话、职位等资料', keywords: ['补充', '联系人', 'contact', 'supplement', 'bclxr'] },
+  { kind: 'invoice_title_create', business_action: 'create_invoice_title', label: '新建开票抬头', description: '登记客户开票抬头与税号', keywords: ['开票', '抬头', '发票', 'invoice', 'kp'] },
+  { kind: 'deployment_create', business_action: 'create_deployment', label: '新建部署信息', description: '记录客户环境或部署配置', keywords: ['部署', '环境', 'deployment', 'bs'] },
+  { kind: 'opportunity_create', business_action: 'create_opportunity', label: '新建商机', description: '为客户创建新的销售商机', keywords: ['商机', '机会', 'opportunity', 'sj'] },
+  { kind: 'customer_create', business_action: 'create_customer', label: '新建客户', description: '录入新客户档案', keywords: ['客户', '新建', 'customer', 'kh'] },
+]
+const capabilityList = (actions: CapabilityAction[], fingerprint = 'a'.repeat(64), teamId = 1): AssistantCapabilities => (
+  { team_id: teamId, fingerprint, actions }
+)
+const kinds = (w: VueWrapper): (string | undefined)[] => (
+  w.findAll('[data-assistant-slash-popover] [role="option"]').map((option) => option.attributes('data-assistant-slash-option'))
+)
 
 let wrapper: VueWrapper | undefined
 
@@ -64,6 +83,7 @@ describe('SalesAssistantChat / explicit action picker', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
+    capabilities.mockResolvedValue(capabilityList(ACTIONS))
     window.localStorage.clear()
   })
 
@@ -74,7 +94,7 @@ describe('SalesAssistantChat / explicit action picker', () => {
     window.localStorage.clear()
   })
 
-  it('opens all 7 actions from the / toolbar button and selects one as a removable chip', async () => {
+  it('opens the role-visible actions from the / toolbar button and selects one as a removable chip', async () => {
     const w = await mountChat()
     const trigger = w.find('[data-assistant-slash-trigger]')
     expect(trigger.exists()).toBe(true)
@@ -188,13 +208,55 @@ describe('SalesAssistantChat / explicit action picker', () => {
     vi.advanceTimersByTime(350)
 
     const stored = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? '{}') as Record<string, unknown>
-    expect(stored['explicitAction']).toBe('deployment_create')
+    expect(stored['explicitAction']).toEqual({ kind: 'deployment_create', fingerprint: 'a'.repeat(64) })
 
     w.unmount()
     wrapper = undefined
 
     const w2 = await mountChat()
     expect(w2.find('[data-assistant-slash-chip]').text()).toContain('新建部署信息')
+  })
+
+  it('drops a restored action once the role menu has changed, keeping the draft text', async () => {
+    window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      text: '穿山甲部署在专有云',
+      mentionedCustomer: null,
+      explicitAction: { kind: 'deployment_create', fingerprint: 'b'.repeat(64) },
+      updatedAt: '2026-12-11T08:00:00+08:00',
+    }))
+    const w = await mountChat()
+
+    expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
+    expect((w.find('textarea[aria-label="客户沟通内容"]').element as HTMLTextAreaElement).value).toBe('穿山甲部署在专有云')
+  })
+
+  it('clears the picked action on team switch and shows that team\'s menu', async () => {
+    const w = await mountChat()
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    await w.find('[data-assistant-slash-option="opportunity_create"]').trigger('mousedown')
+    expect(w.find('[data-assistant-slash-chip]').exists()).toBe(true)
+
+    const visitAction: CapabilityAction = { kind: 'visit_plan_create', business_action: 'create_visit_plan', label: '新建拜访计划', description: '安排客户拜访', keywords: ['拜访'] }
+    capabilities.mockResolvedValue(capabilityList([...ACTIONS.slice(0, 1), visitAction], 'c'.repeat(64), 2))
+    useTeamStore().currentTeam = { ...team, id: 2, code: 'OTHER' }
+    await flushPromises()
+
+    expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+    expect(kinds(w)).toEqual(['customer_activity', 'visit_plan_create'])
+    await w.find('[data-assistant-slash-option="visit_plan_create"]').trigger('mousedown')
+    await w.find('button[aria-label="发送"]').trigger('click')
+    await flushPromises()
+    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: '', explicit_action: 'visit_plan_create' }))
+  })
+
+  it('says the role has no actions when the server issues an empty menu', async () => {
+    capabilities.mockResolvedValue(capabilityList([]))
+    const w = await mountChat()
+    await w.find('[data-assistant-slash-trigger]').trigger('click')
+
+    expect(kinds(w)).toEqual([])
+    expect(w.find('[data-assistant-slash-empty]').text()).toBe('当前角色暂无可用的快捷操作')
   })
 
   it('disables / trigger when composer inputDisabled is true', async () => {
