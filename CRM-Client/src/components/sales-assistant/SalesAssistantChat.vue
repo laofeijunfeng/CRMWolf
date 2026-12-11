@@ -2273,19 +2273,23 @@ const isMobileProcessingPill = computed(() => (
 const mobilePillSpinning = computed(() => (
   sendingText.value || routing.value || processing.value.active || lostSend.value?.phase === 'checking' || autoResumingPending.value
 ))
-const isMobileComposerExpanded = computed(() => (
-  isMobileViewport.value
-  && mobileComposerExpanded.value
-  && !isMobileLockedPill.value
-  && !isMobileProcessingPill.value
-))
-const showMobileCollapsedPill = computed(() => isMobileViewport.value && !isMobileComposerExpanded.value)
 const hasComposerDraft = computed(() => (
   inputText.value.trim() !== ''
   || pendingAttachments.value.length > 0
   || selectedAction.value !== null
   || mentionedCustomer.value !== null
 ))
+// 移动端输入区四态：pill 空闲胶囊 / draft 有草稿胶囊 / sheet 展开大框 / locked 待办锁定或处理中的单行胶囊。
+// locked 优先于 sheet；离开 locked 时回到胶囊，不会自动重新展开。桌面端为 null。
+type MobileComposerState = 'pill' | 'draft' | 'sheet' | 'locked'
+const mobileComposerState = computed((): MobileComposerState | null => {
+  if (!isMobileViewport.value) return null
+  if (isMobileLockedPill.value || isMobileProcessingPill.value) return 'locked'
+  if (mobileComposerExpanded.value) return 'sheet'
+  return hasComposerDraft.value ? 'draft' : 'pill'
+})
+const isMobileComposerExpanded = computed(() => mobileComposerState.value === 'sheet')
+const showMobileCollapsedPill = computed(() => mobileComposerState.value !== null && mobileComposerState.value !== 'sheet')
 const mobileCollapsedPlaceholder = computed(() => (
   waiting.value === null ? '描述一次客户沟通，或输入指令…' : inputPlaceholder.value
 ))
@@ -3311,7 +3315,8 @@ void loadConversation()
     <div
       v-if="showMobileCollapsedPill && isMobileLockedPill"
       class="assistant-mobile-pill assistant-mobile-pill--locked"
-      data-assistant-mobile-pill="locked"
+      data-assistant-mobile-composer="locked"
+      data-assistant-mobile-lock="card"
     >
       <span class="assistant-mobile-pill__lock-icon" aria-hidden="true">
         <Lock class="size-icon-sm" />
@@ -3339,7 +3344,8 @@ void loadConversation()
     <div
       v-else-if="showMobileCollapsedPill && isMobileProcessingPill"
       class="assistant-mobile-pill assistant-mobile-pill--processing"
-      data-assistant-mobile-pill="processing"
+      data-assistant-mobile-composer="locked"
+      data-assistant-mobile-lock="processing"
     >
       <LoaderCircle
         v-if="mobilePillSpinning && !showProcessCard"
@@ -3379,7 +3385,7 @@ void loadConversation()
     <div
       v-else-if="showMobileCollapsedPill"
       class="assistant-mobile-pill"
-      :data-assistant-mobile-pill="hasComposerDraft ? 'draft' : 'idle'"
+      :data-assistant-mobile-composer="mobileComposerState"
     >
       <Tooltip>
         <TooltipTrigger as-child>
@@ -3441,6 +3447,7 @@ void loadConversation()
             'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
           }"
           :style="isMobileComposerExpanded ? { '--mobile-keyboard-inset': `${mobileKeyboardInset}px` } : undefined"
+          :data-assistant-mobile-composer="mobileComposerState ?? undefined"
         >
       <div
         v-if="isMobileComposerExpanded"
@@ -3840,8 +3847,8 @@ void loadConversation()
     display: flex;
     align-items: center;
     gap: $space-1;
-    height: 52px;
-    min-height: 52px;
+    height: calc(var(--touch-target) + 2 * $space-1);
+    min-height: calc(var(--touch-target) + 2 * $space-1);
     margin-top: 0;
     padding: $space-1;
     border-radius: 999px;

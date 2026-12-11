@@ -87,18 +87,18 @@ afterEach(() => {
   })
 })
 
-describe('SalesAssistantChat mobile two-state composer', () => {
+describe('SalesAssistantChat mobile composer states', () => {
   it('toggles collapsed pill and expanded sheet, syncs mobileBottomNavHidden, and preserves draft', async () => {
     const mounted = await mountChat()
     const headerStore = useHeaderStore()
 
-    expect(mounted.find('[data-assistant-mobile-pill="idle"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="pill"]').exists()).toBe(true)
     expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
     expect(headerStore.mobileBottomNavHidden).toBe(false)
 
     await mounted.get('[data-assistant-mobile-expand]').trigger('click')
     await flushPromises()
-    expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="sheet"]').exists()).toBe(true)
     expect(headerStore.mobileBottomNavHidden).toBe(true)
     expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
 
@@ -108,7 +108,7 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     await flushPromises()
 
     expect(headerStore.mobileBottomNavHidden).toBe(false)
-    expect(mounted.find('[data-assistant-mobile-pill="draft"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="draft"]').exists()).toBe(true)
     expect(mounted.get('[data-assistant-mobile-expand]').text()).toContain('[草稿]')
     expect(mounted.get('[data-assistant-mobile-expand]').text()).toContain('和星辰智造确认二期预算')
     expect((mounted.get('[data-assistant-mobile-send]').element as HTMLButtonElement).disabled).toBe(false)
@@ -130,13 +130,13 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     await mounted.get('input[type="file"]').trigger('change')
     await flushPromises()
 
-    expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="sheet"]').exists()).toBe(true)
     expect(document.activeElement).not.toBe(mounted.get('textarea').element)
 
     await mounted.get('[data-assistant-mobile-collapse]').trigger('click')
     await flushPromises()
 
-    expect(mounted.find('[data-assistant-mobile-pill="draft"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="draft"]').exists()).toBe(true)
     expect(mounted.get('[data-assistant-mobile-attachment-badge]').text()).toBe('1')
     expect((mounted.get('[data-assistant-mobile-send]').element as HTMLButtonElement).disabled).toBe(false)
   })
@@ -150,7 +150,7 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     })
 
     const mounted = await mountChat(lockedView)
-    expect(mounted.find('[data-assistant-mobile-pill="locked"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="card"]').exists()).toBe(true)
     expect(mounted.find('[data-assistant-mobile-expand]').exists()).toBe(false)
     expect(useHeaderStore().mobileBottomNavHidden).toBe(false)
   })
@@ -168,7 +168,7 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     await mounted.get('textarea').trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
-    expect(mounted.find('[data-assistant-mobile-pill="processing"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="processing"]').exists()).toBe(true)
     expect(headerStore.mobileBottomNavHidden).toBe(false)
   })
 
@@ -202,14 +202,14 @@ describe('SalesAssistantChat mobile two-state composer', () => {
     await flushPromises()
 
     expect(mounted.find('section[aria-label="执行过程"] .animate-spin').exists()).toBe(true)
-    const pill = mounted.get('[data-assistant-mobile-pill="processing"]')
+    const pill = mounted.get('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="processing"]')
     expect(pill.find('.animate-spin').exists()).toBe(false)
     expect(pill.get('[role="status"]').text()).not.toBe('')
   })
 
   it('keeps desktop composer expanded with no voice reserved button at >= 768px', async () => {
     const mounted = await mountChat(baseView(), false)
-    expect(mounted.find('[data-assistant-mobile-pill]').exists()).toBe(false)
+    expect(mounted.find('[data-assistant-mobile-composer]').exists()).toBe(false)
     expect(mounted.find('.assistant-composer').exists()).toBe(true)
     expect(mounted.find('.assistant-composer--mobile-sheet').exists()).toBe(false)
     expect(mounted.find('[data-assistant-voice-reserved]').exists()).toBe(false)
