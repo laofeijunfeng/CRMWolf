@@ -2243,3 +2243,49 @@ def test_pruned_ui_plan_keeps_only_structured_facts_behind_the_capability_prompt
     ]
     assert parts[0].text == BY_KIND["customer_create"].fallback_prompt
     assert "模型" not in envelope.metadata.accessibility_label
+
+
+def _opportunity_form(*fields: dict[str, object]) -> InteractionBlock:
+    waiting = TaskWaiting(
+        type="ENTITY_FORM", field="entity:opportunity_create", question_id="q_form", prompt="新建商机",
+        action_id="act_form", expected_version=1, form_revision=1, form_fields=list(fields),
+    )
+    message = _message("m1", "新建商机", _task(waiting=waiting))
+    return project_assistant_message(message, active_waiting=True, active_boundary=False).blocks[0]
+
+
+_BOUNDS = {"minimum": 0, "maximum": 100}
+_PROCUREMENT = {
+    "key": "procurement_method_id", "label": "采购方式", "field_type": "select", "required": False,
+    "options": [{"value": "1", "label": "招标"}],
+}
+_STAGE = {
+    "key": "stage_id", "label": "阶段", "field_type": "select", "required": False,
+    "depends_on_key": "procurement_method_id", "options": [{"value": "9", "label": "立项", "depends_on_value": "1"}],
+}
+
+
+def test_entity_form_folds_only_optional_registry_group_fields() -> None:
+    interaction = _opportunity_form(
+        {"key": "total_amount", "label": "金额", "field_type": "number", "required": True, **_BOUNDS},
+        {"key": "subscription_years", "label": "订阅年限", "field_type": "number", "required": False, **_BOUNDS},
+        {"key": "decision_maker_count", "label": "决策人数", "field_type": "number", "required": True, **_BOUNDS},
+        _PROCUREMENT,
+        _STAGE,
+    )
+    # A required Registry-group member stays visible; a folded child may sit under a visible parent.
+    assert {field.key: field.group for field in interaction.fields} == {
+        "total_amount": None, "subscription_years": "更多信息", "decision_maker_count": None,
+        "procurement_method_id": None, "stage_id": "更多信息",
+    }
+
+
+def test_entity_form_never_folds_a_parent_away_from_its_child(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from app.services.assistant import ui_projection
+    from app.services.assistant.capability_registry import ENTITIES, OPPORTUNITY_CREATE
+
+    entry = replace(ENTITIES[OPPORTUNITY_CREATE], field_groups=(("采购", ("procurement_method_id",)),))
+    monkeypatch.setattr(ui_projection, "ENTITIES", {**ENTITIES, OPPORTUNITY_CREATE: entry})
+    assert [field.group for field in _opportunity_form(_PROCUREMENT, _STAGE).fields] == [None, None]

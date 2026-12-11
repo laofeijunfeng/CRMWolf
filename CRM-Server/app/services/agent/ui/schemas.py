@@ -308,6 +308,7 @@ class InteractionField(AgentUIContractModel):
         "error_message": None,
         "suggestions": [],
         "read_only": False,
+        "group": None,
     }
     key: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_]*$")
     label: str = Field(min_length=1, max_length=200)
@@ -327,6 +328,8 @@ class InteractionField(AgentUIContractModel):
     # Server-offered one-tap values for a text field (e.g. 生产环境 / 测试环境); tapping only fills the field.
     suggestions: list[str] = Field(default_factory=list, max_length=8)
     read_only: bool = False
+    # Title of the fold an optional field renders under; folding is display-only, its value is still submitted.
+    group: str | None = Field(default=None, min_length=1, max_length=40)
 
     @model_validator(mode="after")
     def validate_field_constraints(self) -> Self:

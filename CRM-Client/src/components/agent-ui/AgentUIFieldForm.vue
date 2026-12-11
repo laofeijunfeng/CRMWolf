@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// 字段表单：只读字段就地展示，其余按 field_type 从渲染器注册表取控件
+// 字段表单：未分组字段按顺序平铺，服务端标了 group 的选填字段收进折叠组；折叠只影响展示，提交仍带全部字段。
+// 折叠组用同步 v-if 而非 Collapsible：Collapsible 的 Presence 要隔几个 tick 才挂载内容，提交校验时来不及展开后聚焦错误字段。
+import { ChevronRight } from 'lucide-vue-next'
 import { computed } from 'vue'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-
+import AgentUIFieldCell from './AgentUIFieldCell.vue'
 import { AGENT_UI_FIELD_RENDERERS, type AgentUIFieldBinding } from './agentUIFieldRenderers'
 import { useInjectedAgentInteraction } from './useAgentInteractionState'
 
@@ -13,10 +13,9 @@ const {
   block,
   booleanValue,
   controlsDisabled,
+  fieldGroupOpen,
   formColumns,
-  isWideField,
   numberValue,
-  readonly,
   selectedFieldValues,
   submit,
   textValue,
@@ -51,60 +50,64 @@ const fieldViews = computed(() => block.value.fields.map((field) => {
   })
   return { field, renderer, fieldProps }
 }))
+
+type FieldView = (typeof fieldViews.value)[number]
+
+const ungroupedViews = computed(() => fieldViews.value.filter(view => view.field.group == null))
+
+/** Folds in first-appearance order; one starts open when it already holds a value or a server error. */
+const fieldGroups = computed(() => {
+  const groups = new Map<string, FieldView[]>()
+  for (const view of fieldViews.value) {
+    const title = view.field.group
+    if (title == null) continue
+    const views = groups.get(title)
+    if (views === undefined) groups.set(title, [view])
+    else views.push(view)
+  }
+  return [...groups].map(([title, views]) => ({
+    title,
+    views,
+    open: fieldGroupOpen.value[title] ?? views.some(({ field }) => (
+      field.error_message != null ||
+      !(field.default_value === null || field.default_value === '' || field.default_value === false ||
+        (Array.isArray(field.default_value) && field.default_value.length === 0))
+    ))
+  }))
+})
+
+const gridClass = computed(() => ['grid gap-space-3', formColumns.value && 'sm:grid-cols-2 sm:items-start'])
 </script>
 
 <template>
-  <form class="grid gap-space-3" :class="formColumns && 'sm:grid-cols-2 sm:items-start'" novalidate @submit.prevent="submit">
-    <div
-      v-for="{ field, renderer, fieldProps } in fieldViews"
-      :key="field.key"
-      class="grid min-w-0 gap-space-2"
-      :class="formColumns && isWideField(field) && 'sm:col-span-2'"
-      data-agent-ui-field
-    >
-      <div
-        v-if="field.read_only"
-        class="grid gap-space-1.5"
-        data-agent-ui-readonly-field
-      >
-        <div class="flex items-center justify-between gap-space-2">
-          <span class="text-caption font-medium text-muted-foreground">{{ field.label }}</span>
-          <Badge variant="outline" class="text-caption font-normal text-muted-foreground">只读</Badge>
-        </div>
-        <div
-          class="rounded-md border border-border bg-muted/40 px-space-3 py-space-2 text-body text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]"
-          role="textbox"
-          aria-readonly="true"
-          :aria-label="field.label"
-        >{{ textValue(field) }}</div>
-      </div>
-      <component
-        :is="renderer.component"
-        v-else
-        v-bind="fieldProps"
-        @update:model-value="renderer.update(field, $event, binding)"
-      />
-      <div
-        v-if="!field.read_only && (field.field_type === 'text' || field.field_type === 'textarea') && field.suggestions.length > 0 && !readonly"
-        class="flex flex-wrap gap-space-2"
-        role="group"
-        :aria-label="`${field.label}候选`"
-        data-agent-ui-suggestions
-      >
-        <Button
-          v-for="suggestion in field.suggestions"
-          :key="suggestion"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="min-h-11"
-          :aria-pressed="textValue(field) === suggestion"
-          :disabled="controlsDisabled"
-          @click="updateTextValue(field, suggestion)"
-        >
-          {{ suggestion }}
-        </Button>
-      </div>
+  <form class="grid gap-space-3" novalidate @submit.prevent="submit">
+    <div v-if="ungroupedViews.length > 0" :class="gridClass">
+      <AgentUIFieldCell v-for="view in ungroupedViews" :key="view.field.key" v-bind="view" :binding="binding" />
     </div>
+    <section
+      v-for="(group, index) in fieldGroups"
+      :key="group.title"
+      class="grid gap-0 border-t border-hairline"
+      data-agent-ui-field-group
+    >
+      <button
+        type="button"
+        class="flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target w-full items-center gap-space-2 text-left text-caption text-muted-foreground transition-colors hover:text-foreground"
+        :aria-expanded="group.open"
+        :aria-controls="`${block.id}-fold-${index}`"
+        @click="fieldGroupOpen[group.title] = !group.open"
+      >
+        <ChevronRight
+          class="size-icon-sm shrink-0 transition-transform"
+          :class="group.open ? 'rotate-90' : ''"
+          aria-hidden="true"
+        />
+        <span class="min-w-0 truncate">{{ group.title }}</span>
+        <span class="ml-auto shrink-0 tabular-nums">{{ group.views.length }} 项</span>
+      </button>
+      <div v-if="group.open" :id="`${block.id}-fold-${index}`" :class="gridClass" class="pb-space-1">
+        <AgentUIFieldCell v-for="view in group.views" :key="view.field.key" v-bind="view" :binding="binding" />
+      </div>
+    </section>
   </form>
 </template>

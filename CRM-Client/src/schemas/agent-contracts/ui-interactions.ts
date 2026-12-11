@@ -34,6 +34,7 @@ export const InteractionFieldSchema = z.object({
   error_message: z.string().min(1).max(500).nullable().optional(),
   suggestions: z.array(z.string().min(1).max(200)).max(8).default([]),
   read_only: z.boolean().default(false),
+  group: z.string().min(1).max(40).nullable().optional(),
 }).strict().superRefine((field, context) => {
   if (field.min_length != null && field.max_length != null && field.min_length > field.max_length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'min_length cannot exceed max_length', path: ['min_length'] })

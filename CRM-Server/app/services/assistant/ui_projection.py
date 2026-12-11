@@ -1046,6 +1046,7 @@ def _form_interaction(
     allowed: frozenset[str]
     subject: EntityRef | None = None
     summary: str | None = None
+    field_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
     if waiting.type == "ENTITY_FORM":
         kind = (waiting.field or "").removeprefix("entity:")
         entry = ENTITIES.get(kind)
@@ -1056,6 +1057,7 @@ def _form_interaction(
         business_action = entry.business_action
         expected_field = waiting.field
         allowed = entry.form.FIELD_KEYS
+        field_groups = entry.field_groups
         entity_draft = message.task.draft.entity if message.task is not None else None
         if active and kind != CUSTOMER_CREATE and entity_draft is not None:
             subject = _receipt_entity(entity_draft.customer_public_id,
@@ -1079,6 +1081,8 @@ def _form_interaction(
             values = {option.value for option in parent.options}
             if any(option.depends_on_value not in values for option in field.options):
                 raise ValueError("unknown dependent option")
+    if field_groups:
+        fields = _fold_optional_fields(fields, field_groups)
     return InteractionBlock(
         id="b_interaction_1",
         type="interaction",
@@ -1094,6 +1098,20 @@ def _form_interaction(
         allow_cancel=active,
         submit_action_id=action_id if active else None,
     )
+
+
+def _fold_optional_fields(
+    fields: list[InteractionField], field_groups: tuple[tuple[str, tuple[str, ...]], ...],
+) -> list[InteractionField]:
+    """Tags optional fields with their Registry fold; required fields and parents split from a child never fold."""
+
+    titles = {key: title for title, keys in field_groups for key in keys}
+    group = {field.key: None if field.required else titles.get(field.key) for field in fields}
+    for field in fields:
+        # Dependencies are one level deep (checked above), so clearing a parent never strands another field.
+        if field.depends_on_key is not None and group[field.depends_on_key] != group[field.key]:
+            group[field.depends_on_key] = None
+    return [field.model_copy(update={"group": group[field.key]}) if group[field.key] else field for field in fields]
 
 
 def _waiting_interaction(

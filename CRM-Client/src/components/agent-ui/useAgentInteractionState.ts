@@ -75,6 +75,8 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   const cancelReasonsOpen = ref(false)
   const cancelReasonsRef = ref<HTMLElement | null>(null)
   const editedFieldErrors = ref<Record<string, boolean>>({})
+  /** Folds the user opened or closed, by group title; an untouched fold follows the field form's default. */
+  const fieldGroupOpen = ref<Record<string, boolean>>({})
   const formCarry = inject(FORM_CARRY_KEY, null)
   const releaseFormCarry = (): void => {
     if (formCarry !== null) formCarry.current = null
@@ -124,6 +126,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
       kept.includes(field) ? carried?.values[field.key] ?? null : field.default_value
     ]))
     editedFieldErrors.value = Object.fromEntries(kept.map(field => [field.key, true]))
+    fieldGroupOpen.value = {}
     validationAttempted.value = false
     manualDate.value = ''
     manualCustomer.value = ''
@@ -703,8 +706,12 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
       return
     }
 
-    const invalidField = props.block.fields.find(field => fieldError(field) !== null)
-    if (invalidField !== undefined) {
+    const invalidFields = props.block.fields.filter(field => fieldError(field) !== null)
+    if (invalidFields.length > 0) {
+      // A folded field can't take focus; open every fold that holds an error first.
+      for (const field of invalidFields) {
+        if (field.group != null) fieldGroupOpen.value[field.group] = true
+      }
       await focusFirstError()
       return
     }
@@ -745,6 +752,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     cancelReasonsOpen,
     cancelReasonsRef,
     editedFieldErrors,
+    fieldGroupOpen,
     availableFieldOptions,
     submittedChoiceValue,
     submittedChoiceOption,

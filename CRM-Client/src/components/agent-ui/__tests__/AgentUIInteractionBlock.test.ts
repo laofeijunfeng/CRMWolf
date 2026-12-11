@@ -1206,6 +1206,74 @@ it('renders boolean entity-form fields as a full-row checkbox without 是/否 te
   expect(wrapper.emitted('submit')).toEqual([['act_contact', { deployment_name: '生产环境', is_default: true }]])
 })
 
+const foldedContactBlock = (email: string | null): Extract<AgentUIBlock, { type: 'interaction' }> => InteractionBlockSchema.parse({
+  ...contactFormBlock(),
+  fields: [
+    { key: 'name', label: '姓名', field_type: 'text', required: true, default_value: '王总', min_length: 1, max_length: 50, options: [] },
+    { key: 'email', label: '邮箱', field_type: 'text', required: false, default_value: email, min_length: 0, max_length: 100, options: [], group: '联系方式' },
+    { key: 'authorized_users', label: '授权人数', field_type: 'number', required: false, default_value: null, minimum: 1, maximum: 100, options: [], group: '联系方式' },
+  ],
+})
+
+const groupTrigger = (wrapper: VueWrapper): ReturnType<VueWrapper['get']> => wrapper.get('[data-agent-ui-field-group] button')
+
+it('folds optional field groups and still submits their values', async () => {
+  const empty = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock(null) } })
+  expect(empty.findAll('[data-agent-ui-field]')).toHaveLength(1)
+  expect(groupTrigger(empty).text()).toContain('联系方式')
+  expect(groupTrigger(empty).attributes('aria-expanded')).toBe('false')
+
+  // A fold that already holds a value starts open; closing it hides the inputs, not the values.
+  const prefilled = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock('wang@example.com') } })
+  expect(prefilled.findAll('[data-agent-ui-field]')).toHaveLength(3)
+  await groupTrigger(prefilled).trigger('click')
+  expect(prefilled.findAll('[data-agent-ui-field]')).toHaveLength(1)
+  await prefilled.findAll('button').find(button => button.text() === '创建联系人')?.trigger('click')
+  expect(prefilled.emitted('submit')).toEqual([['act_contact', { name: '王总', email: 'wang@example.com', authorized_users: null }]])
+})
+
+it('opens a closed fold holding an invalid value and focuses that field on submit', async () => {
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block: foldedContactBlock(null) }, attachTo: document.body })
+  await groupTrigger(wrapper).trigger('click')
+  await wrapper.get('input#contact-authorized_users').setValue('500')
+  await groupTrigger(wrapper).trigger('click')
+  expect(wrapper.find('input#contact-authorized_users').exists()).toBe(false)
+
+  await wrapper.findAll('button').find(button => button.text() === '创建联系人')?.trigger('click')
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+  expect(wrapper.emitted('submit')).toBeUndefined()
+  expect(groupTrigger(wrapper).attributes('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(wrapper.get('input#contact-authorized_users').element)
+  wrapper.unmount()
+})
+
+it('offers number and date suggestions as chips while the inputs stay blank', async () => {
+  const block = InteractionBlockSchema.parse({
+    ...contactFormBlock(),
+    business_action: 'create_opportunity',
+    submit_label: '创建商机',
+    fields: [
+      { key: 'total_amount', label: '金额', field_type: 'number', required: true, default_value: null, minimum: 0, maximum: 1000000000, options: [], suggestions: ['500000'] },
+      { key: 'expected_closing_date', label: '预计签单', field_type: 'date', required: true, default_value: null, options: [], suggestions: ['2027-01-31', '2027-02-28'] },
+    ],
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  const amount = wrapper.get('input#contact-total_amount').element as HTMLInputElement
+  const closing = wrapper.get('input#contact-expected_closing_date').element as HTMLInputElement
+  expect([amount.value, closing.value]).toEqual(['', ''])
+  expect(wrapper.findAll('[data-agent-ui-suggestions]')).toHaveLength(2)
+
+  const chip = (text: string): ReturnType<VueWrapper['get']> | undefined => wrapper.findAll('[data-agent-ui-suggestions] button').find(button => button.text() === text)
+  await chip('500000')?.trigger('click')
+  await chip('2027-02-28')?.trigger('click')
+  expect([amount.value, closing.value]).toEqual(['500000', '2027-02-28'])
+  expect(chip('500000')?.attributes('aria-pressed')).toBe('true')
+  expect(chip('2027-01-31')?.attributes('aria-pressed')).toBe('false')
+  await wrapper.findAll('button').find(button => button.text() === '创建商机')?.trigger('click')
+  expect(wrapper.emitted('submit')).toEqual([['act_contact', { total_amount: 500000, expected_closing_date: '2027-02-28' }]])
+})
+
 it('collapses non-active entity forms into a single summary line without form chrome', () => {
   const submitted = mount(AgentUIInteractionBlock, {
     props: {
