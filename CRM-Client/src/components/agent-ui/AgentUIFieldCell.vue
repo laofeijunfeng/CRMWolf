@@ -72,7 +72,7 @@ const pickSuggestion = (suggestion: string): void => {
         type="button"
         variant="outline"
         size="sm"
-        class="min-h-11"
+        class="min-h-11 max-[767px]:min-h-touch-target"
         :aria-pressed="currentValue === suggestion"
         :disabled="controlsDisabled"
         @click="pickSuggestion(suggestion)"

@@ -104,7 +104,7 @@ const expandChoices = async (): Promise<void> => {
       type="button"
       variant="ghost"
       size="sm"
-      class="min-h-11 justify-self-start"
+      class="min-h-11 max-[767px]:min-h-touch-target justify-self-start"
       data-agent-ui-choice-expand
       @click="expandChoices"
     >
@@ -124,13 +124,13 @@ const expandChoices = async (): Promise<void> => {
           placeholder="输入已有客户名称，例如：光大证券股份有限公司"
           :disabled="controlsDisabled"
           :aria-describedby="entityCustomerTileOptions.length === 0 ? `${block.id}-manual-customer-hint` : undefined"
-          class="h-11 min-h-11 flex-1"
+          class="h-11 min-h-11 max-[767px]:min-h-touch-target flex-1"
           @update:model-value="manualCustomer = String($event)"
           @keydown.enter.prevent="submitManualCustomer"
         />
         <Button
           type="button"
-          class="min-h-11 shrink-0"
+          class="min-h-11 max-[767px]:min-h-touch-target shrink-0"
           :loading="submitting && selectedValues.length === 0"
           :disabled="controlsDisabled || manualCustomer.trim() === ''"
           @click="submitManualCustomer"
@@ -159,7 +159,7 @@ const expandChoices = async (): Promise<void> => {
       v-if="newCustomerOption !== null"
       type="button"
       variant="outline"
-      class="min-h-11 w-full"
+      class="min-h-11 max-[767px]:min-h-touch-target w-full"
       data-agent-ui-new-customer
       :loading="submitting && optionSelected(newCustomerOption.value)"
       :disabled="controlsDisabled || newCustomerOption.disabled"
