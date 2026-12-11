@@ -119,7 +119,7 @@ def test_ui_projection_preserves_markdown_in_activity_summary():
         score=85,
         score_reason="要点清晰",
     )
-    facts = _activity_facts(preview, editable=False)
+    facts = _activity_facts(preview, editable=False, revisable=False)
     summary_fact = next(item for item in facts if item.key == "summary")
     assert summary_fact.value == markdown_summary
 def test_retry_ai_processing_increments_revision_skips_stale_job_and_is_idempotent(db_session):

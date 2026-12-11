@@ -324,7 +324,7 @@ def test_assistant_meeting_confirmation_edit_and_ui_projection() -> None:
     assert changed is True
     assert "act_" not in str(edited_draft.content_json.get("activity_edit_summary", ""))
 
-    facts = _activity_facts(waiting.confirmation_payload.preview, editable=False)
+    facts = _activity_facts(waiting.confirmation_payload.preview, editable=False, revisable=False)
     summary_facts = [fact for fact in facts if fact.key == "summary"]
     participant_facts = [fact for fact in facts if fact.key == "participants"]
     assert "\n" in summary_facts[0].value
