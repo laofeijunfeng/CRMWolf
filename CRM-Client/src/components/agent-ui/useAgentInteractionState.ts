@@ -35,6 +35,19 @@ export interface AgentInteractionProps {
   reconciling?: boolean | undefined
 }
 
+/**
+ * 表单卡上用户手填的值，以及它们当时对照的默认值。聊天里改字段会重签一张新表单卡，
+ * 新卡据此合并：聊天改过的字段取新默认值，用户改过而聊天没碰的字段保留手填值。
+ */
+export interface FormCarry {
+  businessAction: string
+  defaults: Record<string, JsonValue>
+  values: Record<string, JsonValue>
+}
+
+/** 宿主按任务提供；换任务、提交或取消表单即作废。 */
+export const FORM_CARRY_KEY: InjectionKey<{ current: FormCarry | null }> = Symbol('agent-form-carry')
+
 export interface AgentInteractionEmit {
   (e: 'submit', actionId: string, values: JsonObject): void
   (e: 'open-entity', entityRef: EntityRef): void
@@ -62,6 +75,10 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   const cancelReasonsOpen = ref(false)
   const cancelReasonsRef = ref<HTMLElement | null>(null)
   const editedFieldErrors = ref<Record<string, boolean>>({})
+  const formCarry = inject(FORM_CARRY_KEY, null)
+  const releaseFormCarry = (): void => {
+    if (formCarry !== null) formCarry.current = null
+  }
 
   const availableFieldOptions = (field: InteractionField): InteractionField['options'] => {
     if (field.depends_on_key == null) return field.options
@@ -90,12 +107,23 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
       : props.block.options.find(option => option.value === value) ?? null
   })
 
-  /** Only a new card identity (or a new form revision) replaces what the user typed. */
+  /** A new card identity or re-issued form takes its defaults, except fields the user typed that the re-issue left alone. */
   const resetFieldValues = (): void => {
-    fieldValues.value = Object.fromEntries(
-      props.block.fields.map(field => [field.key, field.default_value])
-    )
-    editedFieldErrors.value = {}
+    const carry = formCarry?.current ?? null
+    const carried = carry !== null && props.block.state === 'ACTIVE' && props.block.interaction_type === 'form' &&
+      carry.businessAction === props.block.business_action
+      ? carry
+      : null
+    const kept = carried === null ? [] : props.block.fields.filter(field => (
+      field.key in carried.values &&
+      JSON.stringify(carried.defaults[field.key]) === JSON.stringify(field.default_value) &&
+      JSON.stringify(carried.values[field.key]) !== JSON.stringify(carried.defaults[field.key])
+    ))
+    fieldValues.value = Object.fromEntries(props.block.fields.map(field => [
+      field.key,
+      kept.includes(field) ? carried?.values[field.key] ?? null : field.default_value
+    ]))
+    editedFieldErrors.value = Object.fromEntries(kept.map(field => [field.key, true]))
     validationAttempted.value = false
     manualDate.value = ''
     manualCustomer.value = ''
@@ -118,7 +146,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   )
   // A retried submission reuses the same card; only its outcome marker changes.
   watch(() => [submittedChoiceValue.value, props.notice?.kind ?? null] as const, resetSelection)
-  // A re-issued form revision carries the submitted values as its new defaults.
+  // A re-issued form revision carries the submitted (or chat-corrected) values as its new defaults.
   watch(() => props.block.fields, resetFieldValues)
 
   watch(() => props.locked, (locked, previous) => {
@@ -519,6 +547,14 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
         changed.add(dependent.key)
       }
     }
+    const businessAction = props.block.business_action
+    if (formCarry !== null && props.block.interaction_type === 'form' && businessAction != null) {
+      formCarry.current = {
+        businessAction,
+        defaults: Object.fromEntries(props.block.fields.map(item => [item.key, item.default_value])),
+        values: { ...fieldValues.value }
+      }
+    }
   }
 
   const updateTextValue = (field: InteractionField, value: string | number | undefined): void => {
@@ -637,6 +673,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     const actionId = props.block.submit_action_id
     if (!canCancel.value || controlsDisabled.value || actionId === null) return
     submitting.value = true
+    releaseFormCarry()
     emit('submit', actionId, interactionCancelValues(props.block))
   }
 
@@ -644,6 +681,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     const actionId = props.block.submit_action_id
     if (!canDefer.value || controlsDisabled.value || actionId === null) return
     submitting.value = true
+    releaseFormCarry()
     emit('submit', actionId, { choice: 'defer' })
   }
 
@@ -682,6 +720,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
         .filter(field => !field.read_only)
         .map(field => [field.key, fieldValues.value[field.key] ?? null] as const)
     )
+    releaseFormCarry()
     emit('submit', actionId, editableValues)
   }
 

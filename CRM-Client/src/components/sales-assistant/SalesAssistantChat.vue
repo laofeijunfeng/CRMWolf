@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, provide, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ZodError } from 'zod'
 import AgentUIMessage from '@/components/agent-ui/AgentUIMessage.vue'
+import { FORM_CARRY_KEY, type FormCarry } from '@/components/agent-ui/useAgentInteractionState'
 import AgentUIBanner from '@/components/agent-ui/AgentUIBanner.vue'
 import AgentUIProcessBlock from '@/components/agent-ui/AgentUIProcessBlock.vue'
 import DataViewStatePanel from '@/components/crmwolf/DataViewStatePanel.vue'
@@ -65,6 +66,10 @@ const activePinia = getActivePinia()
 const userStore = activePinia !== undefined ? useUserStore(activePinia) : null
 const teamStore = activePinia !== undefined ? useTeamStore(activePinia) : null
 const task = shallowRef<AssistantTaskView | null>(null)
+// 聊天改写重签的表单沿用用户手填的值；换任务即作废。
+const formCarry: { current: FormCarry | null } = { current: null }
+provide(FORM_CARRY_KEY, formCarry)
+watch(() => task.value?.public_id, () => { formCarry.current = null })
 let disposed = false
 let navigationVersion = 0
 let viewRequestSequence = 0

@@ -51,7 +51,7 @@ from app.services.agent.ui.schemas import (
     TextBlock,
     TimelineBlock,
 )
-from app.services.assistant.activity_channel import CANONICAL_KINDS, kind_choice_candidates
+from app.services.assistant.activity_channel import CANONICAL_KINDS, crosses_activity_family, kind_choice_candidates
 from app.services.assistant.activity_edit import activity_edit_time
 from app.services.assistant.capability_registry import (
     BY_KIND,
@@ -1180,7 +1180,10 @@ def _confirmation(
     confirm_disabled = False
     if payload.kind == "activity_write":
         business_action = "confirm_activity_write"
-        facts = _activity_facts(payload.preview, editable=active)
+        # The inline kind edit echoes form_revision; a card issued without one only offers 「修改内容」.
+        facts = _activity_facts(
+            payload.preview, editable=active, revisable=active and waiting.form_revision is not None
+        )
         confirm_label = "确认写入"
         confirm_disabled = payload.preview.channel_status == "required"
     else:
@@ -1220,7 +1223,9 @@ def _confirmation(
     )
 
 
-def _activity_facts(preview: ActivityPreview, *, editable: bool) -> list[InteractionConfirmationFact]:
+def _activity_facts(
+    preview: ActivityPreview, *, editable: bool, revisable: bool
+) -> list[InteractionConfirmationFact]:
     facts: list[InteractionConfirmationFact] = []
     kind_label = _KIND_LABELS.get(preview.activity_kind or "", "") or "请选择本次活动的主渠道"
     _add_fact(facts, "customer", "客户", preview.customer_name, group="write")
@@ -1258,10 +1263,11 @@ def _activity_facts(preview: ActivityPreview, *, editable: bool) -> list[Interac
         if not editable and preview.activity_kind
         else ("已识别" if legacy_label in _LEGACY_ORIGINS else preview.channel_status_label)
     )
+    # Inline edits stay inside the meeting/follow-up family; crossing it is 「修改内容」 (rescored).
     options = [
         InteractionOption(value=kind, label=_KIND_LABELS[kind])
         for kind in preview.channel_options
-        if editable and kind in _KIND_LABELS
+        if revisable and kind in _KIND_LABELS and not crosses_activity_family(preview.activity_kind, kind)
     ]
     _add_fact(
         facts,

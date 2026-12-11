@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 from app.schemas.assistant import AssistantTaskView
 from app.schemas.assistant_conversation import ConversationBoundary, ConversationMessage
 from app.services.assistant.activity_channel import (
     FOLLOW_UP_KINDS,
+    MEETING_KINDS,
     kind_choice_candidates,
 )
 from app.services.assistant.contracts import (
@@ -22,6 +23,9 @@ from app.services.assistant.contracts import (
     TaskWaiting,
 )
 from app.services.assistant.ui_projection import _KIND_LABELS, finalize_assistant_ui, project_assistant_message
+
+if TYPE_CHECKING:
+    from app.services.agent.ui.schemas import InteractionBlock
 
 
 def _task(**overrides: object) -> AssistantTaskView:
@@ -81,6 +85,7 @@ def _confirmation(preview: ActivityPreview | None = None, **overrides: object) -
         "prompt": "确认后写入这条客户活动？",
         "action_id": "act_1",
         "expected_version": 1,
+        "form_revision": 1,
         "confirmation_payload": ActivityWriteConfirmation(kind="activity_write", preview=preview or _preview()),
     }
     payload.update(overrides)
@@ -1334,25 +1339,31 @@ def test_history_keeps_the_chosen_kind_submitted_and_read_only() -> None:
     assert interaction.submit_action_id is None
 
 
-def test_confirmation_names_the_chosen_kind_and_keeps_its_siblings_editable() -> None:
+def test_confirmation_names_the_chosen_kind_and_offers_only_its_family_inline() -> None:
+    """Meeting and follow-up content differ: crossing the family is 「修改内容」, never an inline kind tile."""
     preview = _preview(
         activity_kind="WECHAT_FOLLOW_UP",
         channel_status="recognized",
         channel_status_label="已选择",
         channel_source_text="你选择：微信跟进",
-        channel_options=list(FOLLOW_UP_KINDS),
+        channel_options=[*FOLLOW_UP_KINDS, *MEETING_KINDS],
     )
-    message = _message(
-        "m_confirm", "确认后写入这条客户活动？", _task(activity_kind="FOLLOW_UP", waiting=_confirmation(preview))
-    )
-    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
 
-    interaction = next(block for block in envelope.blocks if block.type == "interaction")
+    def project(waiting: TaskWaiting) -> InteractionBlock:
+        message = _message("m_confirm", "确认后写入这条客户活动？", _task(activity_kind="FOLLOW_UP", waiting=waiting))
+        envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+        return next(block for block in envelope.blocks if block.type == "interaction")
+
+    interaction = project(_confirmation(preview))
     fact = next(item for item in interaction.facts if item.key == "activity_kind")
     assert fact.value == "微信跟进"
     assert fact.status_label == "已选择"
     assert fact.source == "你选择：微信跟进"
     assert [option.value for option in fact.options] == list(FOLLOW_UP_KINDS)
+    assert interaction.secondary_action is not None and interaction.secondary_action.value == "request_edit"
+    # The inline edit echoes form_revision; a card issued without one cannot offer it.
+    legacy = project(_confirmation(preview, form_revision=None))
+    assert not next(item for item in legacy.facts if item.key == "activity_kind").options
 
 
 def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None:
@@ -1361,7 +1372,7 @@ def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None
         channel_status="required",
         channel_status_label="请选择类型",
         channel_source_text="原文没有写明渠道",
-        channel_options=list(FOLLOW_UP_KINDS),
+        channel_options=[*FOLLOW_UP_KINDS, *MEETING_KINDS],
     )
     message = _message(
         "m_required", "确认后写入这条客户活动？", _task(activity_kind=None, waiting=_confirmation(preview))
@@ -1371,7 +1382,9 @@ def test_required_kind_keeps_the_reason_when_the_text_names_no_channel() -> None
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
     fact = next(item for item in interaction.facts if item.key == "activity_kind")
     assert fact.source == "原文没有写明渠道"
-    assert [option.label for option in fact.options] == [_KIND_LABELS[kind] for kind in FOLLOW_UP_KINDS]
+    # No kind yet means no family to stay in: every issued kind is offered.
+    every_kind = (*FOLLOW_UP_KINDS, *MEETING_KINDS)
+    assert [option.label for option in fact.options] == [_KIND_LABELS[kind] for kind in every_kind]
 
 
 def test_verified_comparison_keeps_both_sources_and_score_with_full_details() -> None:

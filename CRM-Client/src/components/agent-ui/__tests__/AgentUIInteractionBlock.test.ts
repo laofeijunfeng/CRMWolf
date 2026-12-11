@@ -1,10 +1,11 @@
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import { Select, SelectContent, SelectItem } from '@/components/ui/select'
 import { InteractionBlockSchema, type AgentUIBlock } from '@/schemas/agent-contracts'
 
 import AgentUIInteractionBlock from '../AgentUIInteractionBlock.vue'
+import { FORM_CARRY_KEY, type FormCarry } from '../useAgentInteractionState'
 
 describe('AgentUIInteractionBlock', () => {
   it('renders the server-defined submit button label', () => {
@@ -1101,7 +1102,9 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
     ],
     selection_mode: 'single',
     submit_on_select: true,
-    submit_action_id: 'act_kind_confirm'
+    submit_action_id: 'act_kind_confirm',
+    secondary_action: { value: 'request_edit', label: '修改内容' },
+    form_revision: 2
   })
 
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
@@ -1116,9 +1119,17 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
   const revisions = wrapper.findAll('[role="radio"]')
   expect(revisions.map(button => button.text())).toEqual(['电话跟进', '微信跟进'])
   expect(revisions.map(button => button.attributes('aria-checked'))).toEqual(['false', 'true'])
+  // Crossing to a meeting kind is not a tile: the hint points at the one 「修改内容」 button.
+  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('修改内容')
+  expect(wrapper.findAll('button').filter(button => button.text() === '修改内容')).toHaveLength(1)
 
   await revisions[0]?.trigger('click')
   expect(wrapper.emitted('submit')?.[0]).toEqual(['act_kind_confirm', { revise_activity_kind: 'PHONE_FOLLOW_UP' }])
+  // Single-Flight: the frozen command is being re-signed, so 「确认写入」 cannot race it.
+  const confirm = wrapper.findAll('button').find(button => button.text().startsWith('确认写入'))
+  expect(confirm?.attributes('disabled')).toBeDefined()
+  await confirm?.trigger('click')
+  expect(wrapper.emitted('submit')).toHaveLength(1)
 })
 
 const contactFormBlock = (): ReturnType<typeof InteractionBlockSchema.parse> =>
@@ -1486,4 +1497,43 @@ it('labels the dual gate asks apart and keeps the stage off unrelated prompts', 
   expect(badge('next_action')).toBe('下一步行动')
   const stray = InteractionBlockSchema.safeParse({ ...followUpContentBlock, gate_stage: 'quality' })
   expect(stray.success ? [] : stray.error.issues.map(issue => issue.path)).toContainEqual(['gate_stage'])
+})
+
+it('keeps what the user typed when chat re-issues the edit form, except the field chat corrected', async () => {
+  const carry: { current: FormCarry | null } = { current: null }
+  const editForm = (actionId: string, defaults: Record<string, string>): ReturnType<typeof InteractionBlockSchema.parse> =>
+    InteractionBlockSchema.parse({
+      id: `b_${actionId}`,
+      type: 'interaction',
+      interaction_id: `ix_${actionId}`,
+      interaction_type: 'form',
+      business_action: 'edit_confirmation',
+      state: 'ACTIVE',
+      prompt: '修改活动内容',
+      allow_cancel: true,
+      fields: Object.entries(defaults).map(([key, value]) => ({ key, label: key, field_type: 'text', min_length: 0, max_length: 200, default_value: value })),
+      options: [],
+      submit_action_id: actionId
+    })
+  const mountForm = (block: ReturnType<typeof InteractionBlockSchema.parse>): VueWrapper =>
+    mount(AgentUIInteractionBlock, { props: { block }, global: { provide: { [FORM_CARRY_KEY]: carry } } })
+  const inputValues = (wrapper: VueWrapper): string[] =>
+    wrapper.findAll('input').map(input => (input.element as HTMLInputElement).value)
+  const issued = { next_action: '发报价', customer_commitment: '下周回复', location: '' }
+
+  const first = mountForm(editForm('act_r1', issued))
+  const [nextAction, commitment] = first.findAll('input')
+  await commitment?.setValue('周五前回复')
+  await nextAction?.setValue('发合同')
+  first.unmount()
+
+  // 聊天“下一步改成发方案”：服务端只改 next_action 的默认值重签表单。
+  const second = mountForm(editForm('act_r2', { ...issued, next_action: '发方案' }))
+  expect(inputValues(second)).toEqual(['发方案', '周五前回复', ''])
+  await second.findAll('button').find(button => button.text() === '提交')?.trigger('click')
+  expect(second.emitted('submit')).toEqual([['act_r2', { next_action: '发方案', customer_commitment: '周五前回复', location: '' }]])
+  second.unmount()
+
+  // Submitting ends the draft: the next form starts from what the server issued.
+  expect(inputValues(mountForm(editForm('act_r3', issued)))).toEqual(['发报价', '下周回复', ''])
 })

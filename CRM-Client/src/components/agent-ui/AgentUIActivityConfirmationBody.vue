@@ -29,6 +29,7 @@ const {
   activityTimeFact,
   basisOpen,
   block,
+  confirmationEdit,
   controlsDisabled,
   isActive,
   kindEditorOpen,
@@ -45,99 +46,113 @@ const {
 
 <template>
   <div class="grid min-w-0 gap-space-3 px-space-4 pb-space-4 pt-space-3">
-    <p
-      v-if="activityFact('customer')"
-      class="m-0 flex flex-wrap items-center gap-space-1 text-body"
-      data-activity-customer
+    <section class="grid min-w-0 gap-space-3" data-activity-group="write">
+      <p
+        v-if="activityFact('customer')"
+        class="m-0 flex flex-wrap items-center gap-space-1 text-body"
+        data-activity-customer
+      >
+        <b class="font-medium text-foreground">{{ activityFact('customer')?.value }}</b>
+        <span class="text-muted-foreground" aria-hidden="true">/</span>
+        <span class="text-muted-foreground">客户活动</span>
+      </p>
+      <div v-if="activityFact('summary')" data-activity-summary>
+        <ActivityMarkdownContent :content="activityFact('summary')?.value ?? ''" />
+      </div>
+      <dl
+        v-if="activityFact('next_action') || activityFact('customer_commitment') || activityFact('next_follow_time')"
+        class="m-0 grid gap-space-1 border-t border-hairline pt-space-3"
+        data-activity-meta
+      >
+        <div
+          v-if="activityFact('customer_commitment')"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="customer_commitment"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">客户承诺</dt>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('customer_commitment')?.value }}</dd>
+        </div>
+        <div
+          v-if="activityFact('next_action')"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="next_action"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">下一步</dt>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('next_action')?.value }}</dd>
+        </div>
+        <div
+          v-if="activityFact('next_follow_time')"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="next_follow_time"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">跟进时间</dt>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">
+            <span data-activity-time-value>{{ activityFact('next_follow_time')?.value }}</span><span v-if="activityTimeFact?.status_label" class="text-muted-foreground">（{{ activityTimeFact.status_label }}）</span>
+          </dd>
+        </div>
+      </dl>
+    </section>
+    <section
+      v-if="activityKindFact"
+      class="grid min-w-0 gap-space-2 rounded-md bg-muted p-space-3"
+      data-activity-group="activity_kind"
     >
-      <b class="font-medium text-foreground">{{ activityFact('customer')?.value }}</b>
-      <span class="text-muted-foreground" aria-hidden="true">/</span>
-      <span class="text-muted-foreground">客户活动</span>
-    </p>
-    <div v-if="activityFact('summary')" data-activity-summary>
-      <ActivityMarkdownContent :content="activityFact('summary')?.value ?? ''" />
-    </div>
-    <dl
-      v-if="activityFact('next_action') || activityFact('customer_commitment') || activityFact('next_follow_time') || activityKindFact"
-      class="m-0 grid gap-space-1 border-t border-hairline pt-space-3"
-      data-activity-meta
-    >
+      <dl class="m-0">
+        <div
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="activity_kind"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">活动类型</dt>
+          <dd class="m-0 min-w-0">
+            <div class="flex flex-wrap items-center gap-space-2">
+              <span class="text-body font-medium text-foreground">{{ activityKindFact.value }}</span>
+              <StatusBadge
+                v-if="activityKindFact.status_label && !activityHistory"
+                :status="activityKindFact.status_label"
+                type="agentFact"
+                size="small"
+              />
+              <Button
+                v-if="(activityKindFact.options?.length ?? 0) > 0 && activityKindFact.status_label !== '未识别 · 需要确认' && isActive"
+                type="button"
+                variant="link"
+                size="sm"
+                class="justify-start px-0"
+                @click="kindEditorOpen = !kindEditorOpen"
+              >
+                {{ kindEditorOpen ? '收起类型选项' : '修改活动类型' }}
+              </Button>
+            </div>
+            <p
+              v-if="activityKindFact.source && activityKindFact.status_label === '未识别 · 需要确认'"
+              class="m-0 text-caption text-muted-foreground"
+              data-agent-ui-kind-evidence
+            >{{ activityKindFact.source }}</p>
+          </dd>
+        </div>
+      </dl>
       <div
-        v-if="activityFact('customer_commitment')"
-        class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
-        data-activity-prop="customer_commitment"
+        v-if="kindOptionsVisible(activityKindFact)"
+        class="grid gap-space-2"
       >
-        <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">客户承诺</dt>
-        <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('customer_commitment')?.value }}</dd>
+        <span :id="`${block.id}-kind-editor`" class="text-caption font-medium text-foreground">选择活动类型</span>
+        <SegmentedChoiceControl
+          :model-value="kindTileValue(activityKindFact)"
+          :options="kindTileOptions(activityKindFact.options)"
+          :disabled="controlsDisabled"
+          :labelled-by="`${block.id}-kind-editor`"
+          :id-prefix="`${block.id}-kind`"
+          wrap
+          class="[--segmented-choice-columns:2] sm:[--segmented-choice-columns:3]"
+          @update:model-value="reviseActivityKind"
+        />
       </div>
-      <div
-        v-if="activityFact('next_action')"
-        class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
-        data-activity-prop="next_action"
-      >
-        <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">下一步</dt>
-        <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('next_action')?.value }}</dd>
-      </div>
-      <div
-        v-if="activityFact('next_follow_time')"
-        class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
-        data-activity-prop="next_follow_time"
-      >
-        <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">跟进时间</dt>
-        <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">
-          <span data-activity-time-value>{{ activityFact('next_follow_time')?.value }}</span><span v-if="activityTimeFact?.status_label" class="text-muted-foreground">（{{ activityTimeFact.status_label }}）</span>
-        </dd>
-      </div>
-      <div
-        v-if="activityKindFact"
-        class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
-        data-activity-prop="activity_kind"
-      >
-        <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">活动类型</dt>
-        <dd class="m-0 min-w-0">
-          <div class="flex flex-wrap items-center gap-space-2">
-            <span class="text-body font-medium text-foreground">{{ activityKindFact.value }}</span>
-            <StatusBadge
-              v-if="activityKindFact.status_label && !activityHistory"
-              :status="activityKindFact.status_label"
-              type="agentFact"
-              size="small"
-            />
-            <Button
-              v-if="(activityKindFact.options?.length ?? 0) > 0 && activityKindFact.status_label !== '未识别 · 需要确认' && isActive"
-              type="button"
-              variant="link"
-              size="sm"
-              class="justify-start px-0"
-              @click="kindEditorOpen = !kindEditorOpen"
-            >
-              {{ kindEditorOpen ? '收起类型选项' : '修改活动类型' }}
-            </Button>
-          </div>
-          <p
-            v-if="activityKindFact.source && activityKindFact.status_label === '未识别 · 需要确认'"
-            class="m-0 text-caption text-muted-foreground"
-            data-agent-ui-kind-evidence
-          >{{ activityKindFact.source }}</p>
-        </dd>
-      </div>
-    </dl>
-    <div
-      v-if="activityKindFact && kindOptionsVisible(activityKindFact)"
-      class="grid gap-space-2 rounded-md border border-border bg-background p-space-3"
-    >
-      <span :id="`${block.id}-kind-editor`" class="text-caption font-medium text-foreground">选择活动类型</span>
-      <SegmentedChoiceControl
-        :model-value="kindTileValue(activityKindFact)"
-        :options="kindTileOptions(activityKindFact.options)"
-        :disabled="controlsDisabled"
-        :labelled-by="`${block.id}-kind-editor`"
-        :id-prefix="`${block.id}-kind`"
-        wrap
-        class="[--segmented-choice-columns:2] sm:[--segmented-choice-columns:3]"
-        @update:model-value="reviseActivityKind"
-      />
-    </div>
+      <p
+        v-if="kindOptionsVisible(activityKindFact) && confirmationEdit && activityKindFact.status_label !== '未识别 · 需要确认'"
+        class="m-0 text-caption text-muted-foreground"
+        data-agent-ui-kind-family-hint
+      >会议和跟进之间换类型需要重新整理内容，请点下方“修改内容”。</p>
+    </section>
     <section v-if="activityChangeSummary" class="grid gap-space-1" data-activity-change>
       <p class="m-0 text-body text-foreground">{{ activityChangeSummary.value }}</p>
       <Button
@@ -156,6 +171,7 @@ const {
       v-model:open="basisOpen"
       class="grid gap-0 border-t border-hairline pt-space-1"
       data-activity-basis
+      data-activity-group="context"
     >
       <CollapsibleTrigger as-child>
         <button
