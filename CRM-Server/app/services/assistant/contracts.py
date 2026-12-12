@@ -23,6 +23,7 @@ WaitingType = Literal[
     "PROFILE_PROPOSALS",
 ]
 TemporalWaitingReason = Literal["DATE", "MONTH", "ROLE", "STATUS", "PRIMARY"]
+TemporalWaitingRole = Literal["SALES_FOLLOW_UP", "CUSTOMER_COMMITMENT"]
 Actor = Literal["MODEL", "USER", "SYSTEM"]
 TaskStatus = Literal["ACTIVE", "COMPLETED", "CANCELLED", "FAILED"]
 TurnStatus = Literal["PENDING", "RUNNING", "SUCCEEDED", "FAILED"]
@@ -387,6 +388,8 @@ class TemporalWaitingTarget(BaseModel):
     mention_id: str | None = Field(default=None, max_length=128)
     business_action_id: str | None = Field(default=None, max_length=128)
     reason: TemporalWaitingReason
+    # Which gated time the question dates; waits persisted before CRM-271 are sales follow-ups.
+    time_role: TemporalWaitingRole = "SALES_FOLLOW_UP"
 
 
 class TaskWaiting(BaseModel):

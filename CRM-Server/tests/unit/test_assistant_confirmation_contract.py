@@ -1413,7 +1413,7 @@ async def test_temporal_month_choice_does_not_use_the_generic_time_prompt(db):
     )
     assert outcome.reply.waiting is not None
     assert outcome.reply.waiting.field == "temporal_choice"
-    assert outcome.reply.message == "“30号”是指本月30号还是下月30号？"
+    assert outcome.reply.message == "下次跟进时间“30号”是指本月30号还是下月30号？"
     assert "具体日期和时间" not in outcome.reply.message
     assert outcome.task.authority_json.get("frozen_activity_command") is None
     with factory() as independent:
