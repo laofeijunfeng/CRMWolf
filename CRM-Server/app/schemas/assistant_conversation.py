@@ -142,6 +142,12 @@ class ConversationLink(ConversationModel):
     label: str = Field(min_length=1, max_length=40)
     customer_public_id: str | None = Field(default=None, min_length=1, max_length=64)
 
+class ConversationMessageMention(ConversationModel):
+    """Sent @ customer chip snapshot (name is None when legacy lookup cannot view the customer)."""
+
+    public_id: str = Field(min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+
 
 
 class ConversationMessage(ConversationModel):
@@ -158,6 +164,8 @@ class ConversationMessage(ConversationModel):
     links: list[ConversationLink] = Field(default_factory=list, max_length=4)
     attachments: list[ConversationMessageAttachment] = Field(default_factory=list, max_length=3)
     projection: ConversationProjection | None = None
+    explicit_action: TaskKind | None = None
+    mentioned_customer: ConversationMessageMention | None = None
     proposal_receipt: AcceptedProposalReceipt | None = Field(default=None, exclude=True)
     entity_receipt: EntityCreateReceipt | None = Field(default=None, exclude=True)
     # Read-model inputs. The Web UI uses ui.blocks, not these fields.

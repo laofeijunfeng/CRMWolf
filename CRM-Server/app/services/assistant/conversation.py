@@ -28,6 +28,7 @@ from app.schemas.assistant_conversation import (
     ConversationLink,
     ConversationMessage,
     ConversationMessageAttachment,
+    ConversationMessageMention,
     ConversationPaginationRequest,
     ConversationProjection,
     ConversationReply,
@@ -229,10 +230,13 @@ class ConversationService:
             raise crud.ConversationConflict("请先打开销售助手会话。")
         db.refresh(conversation)
         rows, older = crud.page(db, conversation, before=before)
-        messages = []
+        backfilled_customer_names = self._backfill_mentioned_customer_names(
+            db, team_id=conversation.team_id, user_id=conversation.user_id, rows=rows
+        )
+        messages: list[ConversationMessage] = []
         for row in rows:
             try:
-                messages.extend(self._messages(db, conversation, row))
+                entry_messages = self._messages(db, conversation, row)
             except SQLAlchemyError:
                 raise
             except Exception as exc:
@@ -243,7 +247,21 @@ class ConversationService:
                     row.public_id,
                     type(exc).__name__,
                 )
-                messages.extend(self._unavailable_messages(row))
+                entry_messages = self._unavailable_messages(row)
+            if backfilled_customer_names:
+                for msg in entry_messages:
+                    if (
+                        msg.role == "user"
+                        and msg.mentioned_customer is not None
+                        and msg.mentioned_customer.name is None
+                    ):
+                        resolved = backfilled_customer_names.get(msg.mentioned_customer.public_id)
+                        if resolved is not None:
+                            msg.mentioned_customer = ConversationMessageMention(
+                                public_id=msg.mentioned_customer.public_id,
+                                name=resolved,
+                            )
+            messages.extend(entry_messages)
         focused = crud.owned_task(db, conversation, conversation.focused_task_public_id)
         pending = (
             crud.owned_entry(db, conversation, conversation.pending_choice_id)
@@ -306,7 +324,9 @@ class ConversationService:
         at = row.created_time.isoformat()
         result: list[ConversationMessage] = []
         attachments = _message_attachments(row)
-        if row.user_text or attachments:
+        explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
+        mentioned_customer = _message_mentioned_customer(row)
+        if row.user_text or attachments or explicit_action is not None or mentioned_customer is not None:
             result.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -314,6 +334,8 @@ class ConversationService:
                     text=row.user_text,
                     at=at,
                     attachments=attachments,
+                    explicit_action=explicit_action,
+                    mentioned_customer=mentioned_customer,
                 )
             )
         owned = crud.owned_task(db, conversation, row.task_public_id)
@@ -507,7 +529,9 @@ class ConversationService:
         at = row.created_time.isoformat()
         messages: list[ConversationMessage] = []
         attachments = _message_attachments(row)
-        if row.user_text or attachments:
+        explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
+        mentioned_customer = _message_mentioned_customer(row)
+        if row.user_text or attachments or explicit_action is not None or mentioned_customer is not None:
             messages.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -515,6 +539,8 @@ class ConversationService:
                     text=row.user_text,
                     at=at,
                     attachments=attachments,
+                    explicit_action=explicit_action,
+                    mentioned_customer=mentioned_customer,
                 )
             )
         messages.append(
@@ -649,6 +675,23 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
+        if request.mentioned_customer_public_id and not (
+            isinstance(entry.command_json.get("mentioned_customer_name"), str)
+            and str(entry.command_json.get("mentioned_customer_name")).strip()
+        ):
+            mentioned = self._resolve_mentioned_customer(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                public_id=request.mentioned_customer_public_id,
+                require_write=False,
+            )
+            if mentioned is not None and mentioned.account_name and mentioned.account_name.strip():
+                entry.command_json = {
+                    **entry.command_json,
+                    "mentioned_customer_name": mentioned.account_name.strip(),
+                }
+                db.commit()
         return await self._process_root_entry(
             db, conversation, entry, lease_version=lease_version, authorization=authorization
         )
@@ -2058,6 +2101,50 @@ class ConversationService:
             return None
         return customer
 
+    @classmethod
+    def _backfill_mentioned_customer_names(
+        cls,
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+        rows: list[AssistantConversationEntry],
+    ) -> dict[str, str]:
+        """Batch-resolve readable customer names for legacy rows lacking a send-time snapshot."""
+        missing_ids: list[str] = []
+        seen: set[str] = set()
+        for row in rows:
+            raw_id = row.command_json.get("mentioned_customer_public_id")
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                continue
+            raw_name = row.command_json.get("mentioned_customer_name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                continue
+            public_id = raw_id.strip()
+            if public_id not in seen:
+                seen.add(public_id)
+                missing_ids.append(public_id)
+        if not missing_ids:
+            return {}
+        from app.models.customer import Customer
+
+        codes = cls._user_permission_codes(db, team_id=team_id, user_id=user_id)
+        customers = (
+            db.query(Customer)
+            .filter(Customer.team_id == team_id, Customer.public_id.in_(missing_ids))
+            .all()
+        )
+        resolved: dict[str, str] = {}
+        for customer in customers:
+            name = (customer.account_name or "").strip()
+            if not name:
+                continue
+            if cls._can_view_customer(
+                db, team_id=team_id, user_id=user_id, customer=customer, permission_codes=codes
+            ):
+                resolved[customer.public_id] = name
+        return resolved
+
     @staticmethod
     def _lookup_pagination_action(
         db: Session, conversation: AssistantConversation, action_id: str
@@ -2088,6 +2175,20 @@ def _stored_explicit_action(raw: object) -> TaskKind | None:
     if isinstance(raw, str) and raw in BY_KIND:
         return cast("TaskKind", raw)
     return None
+
+
+def _message_mentioned_customer(
+    row: AssistantConversationEntry,
+    backfilled_customer_names: dict[str, str] | None = None,
+) -> ConversationMessageMention | None:
+    raw_id = row.command_json.get("mentioned_customer_public_id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return None
+    public_id = raw_id.strip()
+    raw_name = row.command_json.get("mentioned_customer_name")
+    stored_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+    resolved_name = stored_name or (backfilled_customer_names.get(public_id) if backfilled_customer_names else None)
+    return ConversationMessageMention(public_id=public_id, name=resolved_name)
 
 
 def _explicit_action_decision(action: TaskKind) -> ConversationDecision:
