@@ -256,7 +256,12 @@
             "expired": false
           }
         ],
-        "projection": null
+        "projection": null,
+        "explicit_action": "customer_activity",
+        "mentioned_customer": {
+          "public_id": "cus-1",
+          "name": "杭州云栖科技"
+        }
       },
       {
         "id": "entry-2",
@@ -476,7 +481,9 @@
             "card_role": "CURRENT",
             "version": 1
           }
-        }
+        },
+        "explicit_action": null,
+        "mentioned_customer": null
       },
       {
         "id": "entry-3",
@@ -625,7 +632,9 @@
         "ui": null,
         "links": [],
         "attachments": [],
-        "projection": null
+        "projection": null,
+        "explicit_action": null,
+        "mentioned_customer": null
       }
     ],
     "older_cursor": 41

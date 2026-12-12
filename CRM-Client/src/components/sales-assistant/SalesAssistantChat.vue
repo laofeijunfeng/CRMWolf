@@ -30,7 +30,7 @@ import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
 import type {
   AssistantCapabilities, AssistantTaskView, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
-  ConversationLink, PendingEntityDraft
+  ConversationLink, ConversationMessageMention, PendingEntityDraft, TaskKind
 } from '@/schemas/assistant-contracts'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
 import { handOffAssistantTurn, reclaimAssistantTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
@@ -58,6 +58,8 @@ interface ChatEntry {
   links?: ConversationLink[] | undefined
   attachments?: ConversationMessageAttachment[] | undefined
   projection?: ConversationProjection | null | undefined
+  explicitAction?: string | null | undefined
+  mentionedCustomer?: ConversationMessageMention | null | undefined
 }
 
 const router = useRouter()
@@ -264,13 +266,32 @@ const inputPlaceholder = computed(() => {
   return '描述一次客户沟通，我来整理成跟进或会议纪要…'
 })
 
+const EXPLICIT_ACTION_LABELS: Record<TaskKind, string> = {
+  customer_activity: '记跟进',
+  contact_create: '新建联系人',
+  contact_supplement: '补充联系人',
+  invoice_title_create: '新建开票抬头',
+  deployment_create: '新建部署信息',
+  opportunity_create: '新建商机',
+  customer_create: '新建客户',
+}
+
+const explicitActionLabel = (kind: string): string => {
+  const fromCapabilities = capabilities.value?.actions.find((item) => item.kind === kind)?.label
+  return fromCapabilities ?? EXPLICIT_ACTION_LABELS[kind as TaskKind] ?? kind
+}
+
 const pushEntry = (
   role: 'user' | 'assistant',
   text: string,
   entryWaiting: TaskWaiting | null = null,
   replayed = false,
   attachments?: ConversationAttachmentRef[] | undefined,
-  animateEnter = role === 'assistant' && !replayed
+  animateEnter = role === 'assistant' && !replayed,
+  meta?: {
+    explicitAction?: string | null | undefined
+    mentionedCustomer?: ConversationMessageMention | null | undefined
+  }
 ): void => {
   seq.value += 1
   entries.value.push(shallowReactive<ChatEntry>({
@@ -278,6 +299,8 @@ const pushEntry = (
     ...(attachments !== undefined && attachments.length > 0
       ? { attachments: attachments.map((ref) => ({ ...ref, expired: false })) }
       : {}),
+    ...(meta?.explicitAction !== undefined ? { explicitAction: meta.explicitAction } : {}),
+    ...(meta?.mentionedCustomer !== undefined ? { mentionedCustomer: meta.mentionedCustomer } : {}),
   }))
   if (role === 'user') scrollToBottomForce()
   else scrollIfPinned()
@@ -1027,7 +1050,10 @@ const submitText = async (): Promise<void> => {
         }
       }
     }
-    pushEntry('user', displayText, null, false, uploadedAttachments)
+    pushEntry('user', text, null, false, uploadedAttachments, false, {
+      explicitAction: action?.kind ?? null,
+      mentionedCustomer: mentioned !== null ? { public_id: mentioned.public_id, name: mentioned.account_name } : null,
+    })
     inputText.value = ''
     mentionedCustomer.value = null
     selectedAction.value = null
@@ -2772,6 +2798,8 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       existing.links = message.links
       existing.attachments = message.attachments
       existing.projection = message.projection ?? null
+      existing.explicitAction = message.explicit_action ?? null
+      existing.mentionedCustomer = message.mentioned_customer ?? null
       return existing
     }
     const animateEnter = !isInitialLoad && !older && message.role === 'assistant' && message.outcome !== 'task_completed'
@@ -2782,6 +2810,8 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       ui: message.role === 'assistant' ? message.ui : null, links: message.links,
       attachments: message.attachments,
       projection: message.projection ?? null,
+      explicitAction: message.explicit_action ?? null,
+      mentionedCustomer: message.mentioned_customer ?? null,
     })
   })
   ensureAttachmentPreviews(mapped)
@@ -3037,6 +3067,43 @@ void loadConversation()
         <template v-for="(entry, index) in visibleEntries" :key="entry.id">
           <div v-if="entry.role === 'user'" data-turn-anchor class="flex justify-end" :class="entrySpacing(index)">
             <div class="grid max-w-[72%] gap-space-2 rounded-lg bg-secondary px-space-3 py-space-2 text-body text-secondary-foreground [overflow-wrap:anywhere] max-[767px]:max-w-[88%]">
+              <div
+                v-if="entry.explicitAction || entry.mentionedCustomer"
+                class="flex flex-wrap items-center gap-1.5"
+                data-assistant-user-chips
+              >
+                <span
+                  v-if="entry.explicitAction"
+                  class="inline-flex max-w-full cursor-default items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-caption leading-snug text-foreground"
+                  data-assistant-user-slash-chip
+                >
+                  <span class="shrink-0 font-semibold text-brand">/</span>
+                  <span class="truncate">{{ explicitActionLabel(entry.explicitAction) }}</span>
+                </span>
+                <template v-if="entry.mentionedCustomer">
+                  <Tooltip v-if="entry.mentionedCustomer.name">
+                    <TooltipTrigger as-child>
+                      <span
+                        class="inline-flex max-w-full cursor-default items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-caption leading-snug text-foreground"
+                        data-assistant-user-mention-chip
+                      >
+                        <span class="shrink-0 font-semibold text-brand">@</span>
+                        <span class="max-w-[160px] truncate max-[767px]:max-w-[150px]">{{ entry.mentionedCustomer.name }}</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{{ entry.mentionedCustomer.name }}</TooltipContent>
+                  </Tooltip>
+                  <span
+                    v-else
+                    class="inline-flex max-w-full cursor-default items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-caption leading-snug text-muted-foreground"
+                    data-assistant-user-mention-chip
+                    data-assistant-user-mention-degraded
+                  >
+                    <span class="shrink-0 font-semibold text-muted-foreground">@</span>
+                    <span>已关联客户</span>
+                  </span>
+                </template>
+              </div>
               <div v-if="entry.attachments && entry.attachments.length > 0" class="flex flex-wrap gap-space-2" data-assistant-user-attachments>
                 <template v-for="att in entry.attachments" :key="att.file_url">
                   <Tooltip v-if="attachmentPreviewUrls[att.file_url]">
