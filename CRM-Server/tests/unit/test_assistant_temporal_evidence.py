@@ -1861,12 +1861,20 @@ def test_vague_follow_up_blocks_with_a_role_labeled_prompt_until_dated() -> None
     assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 14), "DATE")
 
 
-def test_vague_commitment_blocks_and_its_answer_dates_only_the_commitment() -> None:
+@pytest.mark.parametrize(
+    "reading",
+    [
+        {"vague": True},
+        # Live drift: the model reads the open two-month range as the whole of March.
+        {"kind": "MONTH_SEGMENT", "month": 3, "segment": "WHOLE_MONTH"},
+    ],
+)
+def test_vague_commitment_blocks_and_its_answer_dates_only_the_commitment(reading: dict[str, object]) -> None:
     text = "客户预计今年三四月份以后采购。下周一再找张总确认方案。"
     draft = _minutes(
         text,
         [
-            _minutes_quote(text, "今年三四月份以后", "CUSTOMER_COMMITMENT", "c1", vague=True),
+            _minutes_quote(text, "今年三四月份以后", "CUSTOMER_COMMITMENT", "c1", **reading),
             _minutes_quote(text, "下周一", "SALES_FOLLOW_UP", "s1", week_offset=1, weekday=1),
         ],
         [
@@ -1887,6 +1895,39 @@ def test_vague_commitment_blocks_and_its_answer_dates_only_the_commitment() -> N
     [commitment] = draft.content_json["customer_commitments"]
     assert commitment["resolved_on"] == "2026-12-16"
     assert commitment["text"] == "客户预计下周三采购。"
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "reading"),
+    [
+        ("三天以后再联系客户确认方案。", "三天以后", {"day_offset": 3}),
+        ("三个月以后再联系客户确认方案。", "三个月以后", {"day_offset": 90}),
+        ("半月以后再联系客户确认方案。", "半月以后", {"day_offset": 15}),
+        # A month named after the weekday is not part of the follow-up time.
+        ("下周三三月份合同再联系客户确认方案。", "下周三", {"week_offset": 1, "weekday": 3}),
+    ],
+)
+def test_exact_follow_up_beside_month_words_does_not_block(text: str, raw: str, reading: dict[str, object]) -> None:
+    draft = _minutes(
+        text,
+        [_minutes_quote(text, raw, "SALES_FOLLOW_UP", "s1", **reading)],
+        [_minutes_action(text, "再联系客户确认方案", "s1", "SALES", "PLANNED", "我")],
+    )
+    assert temporal_waiting(draft) is None
+
+
+@pytest.mark.parametrize("raw", ["三月", "三月份", "三月份以后"])
+def test_open_start_month_commitment_blocks_however_the_model_quotes_it(raw: str) -> None:
+    text = "客户预计三月份以后采购。"
+    reading = {"kind": "MONTH_SEGMENT", "month": 3, "segment": "WHOLE_MONTH"}
+    draft = _minutes(
+        text,
+        [_minutes_quote(text, raw, "CUSTOMER_COMMITMENT", "c1", **reading)],
+        [_minutes_action(text, "客户预计三月份以后采购", "c1", "CUSTOMER", "COMMITTED", "客户")],
+    )
+    waiting = temporal_waiting(draft)
+    assert waiting is not None
+    assert waiting["time_role"] == "CUSTOMER_COMMITMENT"
 
 
 def test_next_action_without_a_time_does_not_block() -> None:

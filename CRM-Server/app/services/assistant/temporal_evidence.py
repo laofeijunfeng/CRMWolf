@@ -2001,6 +2001,13 @@ def sales_evidence_overlay(draft: TaskDraft) -> dict[str, object] | None:
     }
 
 
+# A two-month range inside the span (三四月, 3-4月) or a month with an open start (三月份以后) names no
+# unique time, whatever the model reads. Offsets and clock times (三天以后, 三个月以后, 三点以后) stay exact.
+_MONTH_RANGE = re.compile(r"[一二三四五六七八九]{2}月|十一二月|(?<!\d)\d{1,2}\s*[-~～至到]\s*\d{1,2}\s*月")
+_OPEN_MONTH = re.compile(r"(?<![个半])月份?(?:以后|之后)$")
+_OPEN_TAIL = re.compile(r"份?(?:以后|之后)?")
+
+
 def _resolve_span(
     found: FoundSpan,
     *,
@@ -2043,8 +2050,11 @@ def _resolve_span(
         communication_time=_is_just_now(found) or _meeting_context_time(segment_text, found),
     )
     before, after = segment_text[: found.start], segment_text[found.end :]
-    uncertain = re.search(r"(?:大概|大约|差不多|可能|也许)\s*$", before) or re.match(
-        r"\s*(?:左右|前后|大概|大约|可能|也许)", after
+    uncertain = (
+        re.search(r"(?:大概|大约|差不多|可能|也许)\s*$", before)
+        or re.match(r"\s*(?:左右|前后|大概|大约|可能|也许)", after)
+        or _MONTH_RANGE.search(found.raw_text)
+        or _OPEN_MONTH.search(found.raw_text + _OPEN_TAIL.match(after).group())
     )
     if uncertain:
         return base.model_copy(
