@@ -8,16 +8,20 @@ from datetime import datetime
 
 import pytest
 
+from app.services.assistant.action_evidence import SourceSegment
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.llm_contracts import ModelDraftAction, ModelTemporalMention
 from app.services.assistant.temporal_evidence import (
     ActionContractError,
     TemporalContractError,
+    apply_temporal_answer,
     apply_temporal_choice,
     attach_model_evidence,
     attach_source_evidence,
     find_time_spans,
+    project_draft,
     resolved_sales_follow_up,
+    temporal_answer_target,
     temporal_waiting,
     validate_temporal_quotes,
 )
@@ -868,7 +872,7 @@ def test_month_segment_with_clock_asks_for_a_date() -> None:
     waiting = temporal_waiting(draft)
     assert waiting is not None
     assert waiting["candidates"] == []
-    assert waiting["prompt"] == f"“{span.raw_text}”无法确定为唯一日期，请补充具体日期。"
+    assert waiting["prompt"] == f"下次跟进时间“{span.raw_text}”无法确定为唯一日期，请补充具体日期。"
     assert resolved_sales_follow_up(draft) == (None, "UNKNOWN")
 
 
@@ -1754,3 +1758,142 @@ def test_whole_source_quote_outside_every_record_fails_closed() -> None:
             scan_dates=False,
         )
     assert "temporal_evidence" not in draft.content_json
+
+
+# CRM-271: only the sales follow-up and an explicit customer commitment gate the card.
+MINUTES_ANCHOR = datetime(2026, 12, 10, 10, 0)
+SCENE = "客户产线分夜间和白天两班，我们要提供24小时响应。上周已经完成了现场调研。"
+
+
+def _minutes_quote(text: str, raw: str, role: str, ref: str = "", **extra: object) -> dict[str, object]:
+    start = text.index(raw)
+    return {
+        "raw_text": raw,
+        "quote_start": start,
+        "quote_end": start + len(raw),
+        "kind": "UNKNOWN",
+        "role": role,
+        "owner": "",
+        "action_ref": ref,
+        "confidence": 0.9,
+        **extra,
+    }
+
+
+def _minutes_action(text: str, quote: str, ref: str, owner_role: str, status: str, owner: str) -> dict[str, object]:
+    start = text.index(quote)
+    return {
+        "action_ref": ref,
+        "owner_role": owner_role,
+        "owner_text": owner,
+        "action_text": quote,
+        "evidence_quote": quote,
+        "quote_start": start,
+        "quote_end": start + len(quote),
+        "action_status": status,
+    }
+
+
+def _minutes(text: str, mentions: list[dict[str, object]], actions: list[dict[str, object]]) -> TaskDraft:
+    draft = TaskDraft(
+        content=DraftField(status="CANDIDATE", value=text),
+        content_json={"content": text},
+        source_segments=[text],
+        source_records=[SourceSegment(segment_id="s1", text=text, recorded_at=MINUTES_ANCHOR)],
+    )
+    attach_model_evidence(
+        draft, segment_id="s1", segment_text=text, anchor=MINUTES_ANCHOR, mentions=mentions, actions=actions
+    )
+    return draft
+
+
+def _answer(draft: TaskDraft, text: str) -> None:
+    segment_id = f"s{len(draft.source_records) + 1}"
+    draft.source_records.append(SourceSegment(segment_id=segment_id, text=text, recorded_at=MINUTES_ANCHOR))
+    draft.source_segments.append(text)
+    target = temporal_answer_target(draft)
+    assert target is not None
+    apply_temporal_answer(
+        draft,
+        target_id=target,
+        source_text="\n".join(record.text for record in draft.source_records),
+        answer_segment_id=segment_id,
+        mentions=[],
+        actions=[],
+    )
+    project_draft(draft)
+
+
+@pytest.mark.parametrize("scene_role", ["NON_BUSINESS_TIME", "OTHER", "SALES_FOLLOW_UP"])
+def test_scene_and_history_times_never_ask_a_date(scene_role: str) -> None:
+    text = SCENE + "下周一再找张总确认方案。"
+    draft = _minutes(
+        text,
+        [
+            *(_minutes_quote(text, raw, scene_role) for raw in ("夜间", "白天", "24小时")),
+            _minutes_quote(text, "上周", "COMPLETED_EVENT", week_offset=-1),
+            _minutes_quote(text, "下周一", "SALES_FOLLOW_UP", "s1", week_offset=1, weekday=1),
+        ],
+        [_minutes_action(text, "再找张总确认方案", "s1", "SALES", "PLANNED", "我")],
+    )
+    assert temporal_waiting(draft) is None
+    assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 14), "DATE")
+    assert draft.content.value == text
+
+
+def test_vague_follow_up_blocks_with_a_role_labeled_prompt_until_dated() -> None:
+    text = SCENE + "我们近期再联系客户确认方案。"
+    draft = _minutes(
+        text,
+        [
+            *(_minutes_quote(text, raw, "NON_BUSINESS_TIME") for raw in ("夜间", "白天", "24小时")),
+            _minutes_quote(text, "近期", "SALES_FOLLOW_UP", "s1", vague=True),
+        ],
+        [_minutes_action(text, "再联系客户确认方案", "s1", "SALES", "PLANNED", "我们")],
+    )
+    waiting = temporal_waiting(draft)
+    assert waiting is not None
+    assert waiting["time_role"] == "SALES_FOLLOW_UP"
+    assert waiting["prompt"] == "下次跟进时间“近期”无法确定为唯一日期，请补充具体日期。"
+    _answer(draft, "下周一")
+    assert temporal_waiting(draft) is None
+    assert draft.next_follow_time.status == "ACCEPTED"
+    assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 14), "DATE")
+
+
+def test_vague_commitment_blocks_and_its_answer_dates_only_the_commitment() -> None:
+    text = "客户预计今年三四月份以后采购。下周一再找张总确认方案。"
+    draft = _minutes(
+        text,
+        [
+            _minutes_quote(text, "今年三四月份以后", "CUSTOMER_COMMITMENT", "c1", vague=True),
+            _minutes_quote(text, "下周一", "SALES_FOLLOW_UP", "s1", week_offset=1, weekday=1),
+        ],
+        [
+            _minutes_action(text, "客户预计今年三四月份以后采购", "c1", "CUSTOMER", "COMMITTED", "客户"),
+            _minutes_action(text, "再找张总确认方案", "s1", "SALES", "PLANNED", "我"),
+        ],
+    )
+    waiting = temporal_waiting(draft)
+    assert waiting is not None
+    assert waiting["time_role"] == "CUSTOMER_COMMITMENT"
+    assert waiting["prompt"] == "客户承诺的“今年三四月份以后”无法确定为唯一日期，请补充具体日期。"
+    follow_time, next_action = draft.next_follow_time, draft.next_action
+    _answer(draft, "下周三")
+    assert temporal_waiting(draft) is None
+    assert draft.next_follow_time == follow_time
+    assert draft.next_action == next_action
+    assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 14), "DATE")
+    [commitment] = draft.content_json["customer_commitments"]
+    assert commitment["resolved_on"] == "2026-12-16"
+    assert commitment["text"] == "客户预计下周三采购。"
+
+
+def test_next_action_without_a_time_does_not_block() -> None:
+    text = SCENE + "后续我们继续推进方案。"
+    draft = _minutes(
+        text,
+        [_minutes_quote(text, raw, "NON_BUSINESS_TIME") for raw in ("夜间", "白天", "24小时")],
+        [_minutes_action(text, "继续推进方案", "s1", "SALES", "PLANNED", "我们")],
+    )
+    assert temporal_waiting(draft) is None

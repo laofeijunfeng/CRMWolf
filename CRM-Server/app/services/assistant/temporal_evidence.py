@@ -614,15 +614,17 @@ def _build_segment_evidence(
                 start += len(raw_quote) - len(raw_quote.lstrip())
                 end = start + len(quote)
                 owner_role = "CUSTOMER" if stored.role == "CUSTOMER_COMMITMENT" else "SALES"
+                # The action never repeats its own time phrase, even one the span scanner misses (近期).
+                action_source = _source_action_text(
+                    (segment_text[start : found.start] + segment_text[found.end : end]).strip()
+                )
                 action_id = "act_" + sha256(f"{segment_id}:{start}:{end}:{owner_role}".encode()).hexdigest()[:16]
                 linked = StoredAction(
                     action_id=action_id,
                     owner_role=owner_role,
                     owner_text=stored.owner or ("我" if owner_role == "SALES" else ""),
                     action_text=(
-                        _source_action_text(quote).removeprefix(stored.owner)
-                        if owner_role == "CUSTOMER"
-                        else _source_action_text(quote)
+                        action_source.removeprefix(stored.owner) if owner_role == "CUSTOMER" else action_source
                     ),
                     source_segment_id=segment_id,
                     evidence_quote=quote,
@@ -974,6 +976,8 @@ def apply_temporal_answer(
     ) or _action_for(target, bound)
     if target_action is None or target_action.state != "ACTIVE":
         raise TemporalContractError("temporal answer has no current action")
+    # A commitment answer dates only the customer's commitment, never the sales follow-up.
+    commitment_answer = target.role == "CUSTOMER_COMMITMENT"
     answer = next((record for record in records if record.segment_id == answer_segment_id), None)
     if answer is None:
         raise TemporalContractError("temporal answer has no source segment")
@@ -1254,11 +1258,12 @@ def apply_temporal_answer(
                 if item.state == "ACTIVE" and item.action_id == target_action.action_id:
                     item.state = "SUPERSEDED"
             replacement.correction_of = None
-            replacement.role = "SALES_FOLLOW_UP"
+            replacement.role = "CUSTOMER_COMMITMENT" if commitment_answer else "SALES_FOLLOW_UP"
             target_action.temporal_mention_id = replacement.mention_id
             target_action.revision += 1
             stored.extend(replacements)
-            draft.next_follow_time = DraftField(status="ACCEPTED", value=replacement.raw_text)
+            if not commitment_answer:
+                draft.next_follow_time = DraftField(status="ACCEPTED", value=replacement.raw_text)
         elif is_equivalent:
             stored.extend(replacements)
             replacement.state = "SUPERSEDED"
@@ -1276,7 +1281,8 @@ def apply_temporal_answer(
                         and item.ambiguity_reason == "DATE"
                     ):
                         item.state = "SUPERSEDED"
-                draft.next_follow_time = DraftField(status="ACCEPTED", value=target.raw_text)
+                if not commitment_answer:
+                    draft.next_follow_time = DraftField(status="ACCEPTED", value=target.raw_text)
         elif target.resolved_at is not None and not explicit_correction:
             # Two distinct dates are facts, not an implicit correction.
             target.resolution_status = "AMBIGUOUS"
@@ -1298,7 +1304,7 @@ def apply_temporal_answer(
             target_action.temporal_mention_id = replacement.mention_id
             target_action.revision += 1
             stored.extend(replacements)
-            if not pending_reason:
+            if not pending_reason and not commitment_answer:
                 draft.next_follow_time = DraftField(status="ACCEPTED", value=replacement.raw_text)
     else:
         gap = "UNRECOGNIZED"
@@ -1512,10 +1518,16 @@ def project_draft(draft: TaskDraft) -> None:
         action = _action_for(mention, actions)
         owner = mention.owner or (action.owner_text if action else "")
         verb = action.action_text if action else ""
+        if owner and verb.startswith(owner):
+            verb = verb.removeprefix(owner)
         if mention.raw_text and mention.raw_text in verb:
             text = _sentence(f"{owner}{verb}")
         else:
-            text = _sentence(f"{owner}预计{mention.raw_text}{verb}")
+            # An answered commitment replaces the action's original time phrase.
+            for prior in mentions:
+                if prior.action_id == mention.action_id and prior.raw_text:
+                    verb = verb.replace(prior.raw_text, "")
+            text = _sentence(f"{owner}预计{mention.raw_text}{verb.removeprefix('预计')}")
         commitments.append(
             {
                 "text": text,
@@ -1596,7 +1608,7 @@ def temporal_waiting(draft: TaskDraft) -> dict[str, object] | None:
         for item in mentions
         if item.role == "SALES_FOLLOW_UP"
         or item.ambiguity_reason in {"ROLE", "STATUS"}
-        or item.answer_gap == "DATE_CONFLICT"
+        or (item.answer_gap == "DATE_CONFLICT" and item.role != "CUSTOMER_COMMITMENT")
     ]
     unresolved_roles = [item for item in action_times if item.ambiguity_reason == "ROLE"]
     if unresolved_roles:
@@ -1645,59 +1657,9 @@ def temporal_waiting(draft: TaskDraft) -> dict[str, object] | None:
                 {"id": f"status:{unresolved_status.mention_id}:planned", "label": "计划今天联系"},
             ],
         }
-    ambiguous = next((item for item in action_times if item.resolution_status == "AMBIGUOUS" and item.candidates), None)
-    if ambiguous is not None:
-        day = ambiguous.day or 0
-        action = action_by_id.get(ambiguous.action_id or "")
-        return {
-            "reason": "MONTH",
-            "mention_id": ambiguous.mention_id,
-            "business_action_id": action.action_id if action else None,
-            "prompt": _month_prompt(ambiguous.raw_text, day),
-            "candidates": [
-                {"id": f"{ambiguous.mention_id}:{index}", "label": _month_label(index, day)}
-                for index, _value in enumerate(ambiguous.candidates)
-            ],
-        }
-    vague = next(
-        (
-            item
-            for item in action_times
-            if item.resolution_status in {"AMBIGUOUS", "UNRESOLVED"}
-            and not item.candidates
-            and (_date_answer_action(item, actions) is not None or item.answer_gap == "DATE_CONFLICT")
-        ),
-        None,
-    )
-    if vague is not None:
-        action = action_by_id.get(vague.action_id or "")
-        scoped = [item for item in mentions if item.action_id == vague.action_id]
-        latest = scoped[-1] if scoped else vague
-        gap = vague.answer_gap or ("INVALID_DATE" if vague.ambiguity_reason == "INVALID_DATE" else "DATE")
-        if vague.answer_gap == "INVALID_DATE":
-            prompt = f"已保留原有信息，但“{latest.raw_text}”不是有效日期，请补充这个动作的有效日期。"
-        elif gap == "MONTH":
-            prompt = f"已保留“{latest.raw_text}”，还缺少月份，请补充这个动作的完整年月日。"
-        elif gap == "UNRECOGNIZED":
-            prompt = f"已保留“{vague.raw_text}”及原有动作信息，但未识别到具体日期，请补充这个动作的日期。"
-        elif gap == "DATE_CONFLICT":
-            dates = list(
-                dict.fromkeys(item.resolved_at.date().isoformat() for item in scoped if item.resolved_at is not None)
-            )
-            labels = "、".join(dates)
-            prompt = f"已保留这个动作的日期{labels}，请确认采用哪一个日期；如需更正，请明确说明。"
-        elif vague.ambiguity_reason == "INVALID_DATE":
-            prompt = f"“{vague.raw_text}”不是有效日期，请补充具体日期。"
-        else:
-            prompt = f"“{vague.raw_text}”无法确定为唯一日期，请补充具体日期。"
-        return {
-            "reason": "DATE",
-            "mention_id": vague.mention_id,
-            "business_action_id": action.action_id if action else None,
-            "prompt": prompt,
-            "candidates": [],
-            "gap": gap,
-        }
+    sales_wait = _date_wait(action_times, mentions, actions, "SALES_FOLLOW_UP")
+    if sales_wait is not None:
+        return sales_wait
     sales = _primary_sales(mentions, actions, _primary_action_id(draft.content_json))
     if isinstance(sales, list):
         return {
@@ -1737,8 +1699,87 @@ def temporal_waiting(draft: TaskDraft) -> dict[str, object] | None:
                 "prompt": prompt,
                 "candidates": [],
                 "gap": "DATE",
+                "time_role": "SALES_FOLLOW_UP",
             }
-    return None
+    # A customer commitment is a recorded fact: it gates only once every sales
+    # question is settled, and only while its own date is not unique.
+    commitments = [
+        item
+        for item in mentions
+        if item.role == "CUSTOMER_COMMITMENT"
+        and item.ambiguity_reason not in {"ROLE", "STATUS"}
+        and item.resolution_status in {"AMBIGUOUS", "UNRESOLVED"}
+    ]
+    return _date_wait(commitments, mentions, actions, "CUSTOMER_COMMITMENT")
+
+
+def _date_wait(
+    times: list[StoredMention], mentions: list[StoredMention], actions: list[StoredAction], role: TimeRole
+) -> dict[str, object] | None:
+    """The month or date question for one gated role; every prompt names that role."""
+
+    label = "客户承诺的" if role == "CUSTOMER_COMMITMENT" else "下次跟进时间"
+    action_by_id = {item.action_id: item for item in actions}
+    ambiguous = next((item for item in times if item.resolution_status == "AMBIGUOUS" and item.candidates), None)
+    if ambiguous is not None:
+        day = ambiguous.day or 0
+        action = action_by_id.get(ambiguous.action_id or "")
+        return {
+            "reason": "MONTH",
+            "mention_id": ambiguous.mention_id,
+            "business_action_id": action.action_id if action else None,
+            "prompt": label + _month_prompt(ambiguous.raw_text, day),
+            "candidates": [
+                {"id": f"{ambiguous.mention_id}:{index}", "label": _month_label(index, day)}
+                for index, _value in enumerate(ambiguous.candidates)
+            ],
+            "time_role": role,
+        }
+    commitment = role == "CUSTOMER_COMMITMENT"
+    vague = next(
+        (
+            item
+            for item in times
+            if item.resolution_status in {"AMBIGUOUS", "UNRESOLVED"}
+            and not item.candidates
+            and (
+                (_action_for(item, actions) if commitment else _date_answer_action(item, actions)) is not None
+                or item.answer_gap == "DATE_CONFLICT"
+            )
+        ),
+        None,
+    )
+    if vague is None:
+        return None
+    action = action_by_id.get(vague.action_id or "")
+    scoped = [item for item in mentions if item.action_id == vague.action_id]
+    latest = scoped[-1] if scoped else vague
+    gap = vague.answer_gap or ("INVALID_DATE" if vague.ambiguity_reason == "INVALID_DATE" else "DATE")
+    if vague.answer_gap == "INVALID_DATE":
+        prompt = f"已保留原有信息，但{label}“{latest.raw_text}”不是有效日期，请补充这个动作的有效日期。"
+    elif gap == "MONTH":
+        prompt = f"已保留{label}“{latest.raw_text}”，还缺少月份，请补充这个动作的完整年月日。"
+    elif gap == "UNRECOGNIZED":
+        prompt = f"已保留{label}“{vague.raw_text}”及原有动作信息，但未识别到具体日期，请补充这个动作的日期。"
+    elif gap == "DATE_CONFLICT":
+        dates = list(
+            dict.fromkeys(item.resolved_at.date().isoformat() for item in scoped if item.resolved_at is not None)
+        )
+        labels = "、".join(dates)
+        prompt = f"已保留{label}日期{labels}，请确认采用哪一个日期；如需更正，请明确说明。"
+    elif vague.ambiguity_reason == "INVALID_DATE":
+        prompt = f"{label}“{vague.raw_text}”不是有效日期，请补充具体日期。"
+    else:
+        prompt = f"{label}“{vague.raw_text}”无法确定为唯一日期，请补充具体日期。"
+    return {
+        "reason": "DATE",
+        "mention_id": vague.mention_id,
+        "business_action_id": action.action_id if action else None,
+        "prompt": prompt,
+        "candidates": [],
+        "gap": gap,
+        "time_role": role,
+    }
 
 
 def _active_resolved_sales_mentions(mentions: list[StoredMention]) -> list[StoredMention]:
@@ -1982,6 +2023,7 @@ def _resolve_span(
         found,
         model_role,
         source_past=isinstance(resolved_at, datetime) and resolved_at <= anchor,
+        undated=not isinstance(resolved_at, datetime) and not resolved.get("candidates"),
     )
     owner = model_owner or _owner_from_clause(segment_text, found, role)
     base = StoredMention(
@@ -2504,9 +2546,20 @@ def _is_just_now(span: FoundSpan | StoredMention) -> bool:
     return span.kind == "RELATIVE_DAY" and span.raw_text.startswith(_JUST_NOW)
 
 
+# A bare day-part or duration names no day, so it can never date a business action.
+_SCENE_PERIOD = re.compile(
+    r"夜间|夜里|晚间|白天|日间|全天|全天候|整天|昼夜|(?:7\s*[x×*]\s*)?(?:\d+|[一二两三四五六七八九十]+)\s*个?(?:小时|钟头)"
+)
+
+
 def _bind_role(
-    text: str, found: FoundSpan, model_role: TimeRole, *, source_past: bool
+    text: str, found: FoundSpan, model_role: TimeRole, *, source_past: bool, undated: bool
 ) -> tuple[TimeRole, ActionStatus, str | None]:
+    non_business = model_role in {"COMPLETED_EVENT", "COMMUNICATION_TIME", "NON_BUSINESS_TIME"}
+    if _SCENE_PERIOD.fullmatch(re.sub(r"\s+", "", found.raw_text)) or (non_business and undated):
+        # A period, duration or history time (夜间/白天/24小时) the model classified as
+        # non-business is final: no source verb may promote it into the date gate.
+        return "OTHER", "COMPLETED", None
     clause = _clause(text, found.start)
     if _is_just_now(found):
         # The moment the reported event happened, never a time to follow up.
@@ -2515,7 +2568,7 @@ def _bind_role(
         return "OTHER", "COMPLETED", None
     # Completion is clause-local: a later sales plan must not revive this date.
     planned = re.search(r"计划|准备|打算|预计|承诺|将|下次|届时|到时|会|要", clause)
-    if model_role in {"COMPLETED_EVENT", "COMMUNICATION_TIME", "NON_BUSINESS_TIME"} and source_past and planned is None:
+    if non_business and source_past and planned is None:
         return "OTHER", "COMPLETED", None
     completed = re.search(
         r"已经|已(?:经)?(?:完成|发送|联系|确认|付款|支付|交付)|(?:完成|发送|联系|确认|付款|支付|交付)了", clause

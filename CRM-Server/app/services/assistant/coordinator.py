@@ -665,6 +665,7 @@ class AssistantCoordinator:
                     "mention_id": spec.get("mention_id"),
                     "business_action_id": spec.get("business_action_id"),
                     "reason": spec["reason"],
+                    "time_role": spec.get("time_role", "SALES_FOLLOW_UP"),
                 },
             )
             if not persist_waiting:

@@ -305,6 +305,32 @@ def test_temporal_role_waiting_uses_role_label_and_non_date_placeholder() -> Non
         assert interaction.state == "ACTIVE" and interaction.submit_action_id == f"wait_{reason}"
 
 
+def test_live_commitment_wait_labels_its_input_after_snapshot_round_trip() -> None:
+    waiting = TaskWaiting.model_validate(
+        {
+            "type": "FIELD",
+            "field": "next_follow_time",
+            "question_id": "q_commitment",
+            "prompt": "客户承诺的“今年三四月份以后”无法确定为唯一日期，请补充具体日期。",
+            "action_id": "wait_commitment",
+            "expected_version": 3,
+            "temporal_target": {"mention_id": "tm_commitment", "reason": "DATE", "time_role": "CUSTOMER_COMMITMENT"},
+        }
+    )
+    focused = _task(waiting=waiting, version=3)
+    # History rebuilds the message from a JSON snapshot, which drops the server-only temporal target.
+    snapshot = AssistantTaskView.model_validate(focused.model_dump(mode="json"))
+    assert snapshot.waiting is not None and snapshot.waiting.temporal_target is None
+    messages = [_message("m_commitment", waiting.prompt, snapshot)]
+
+    finalize_assistant_ui(messages, focused_task=focused, pending_choice=None)
+
+    assert messages[0].ui is not None
+    interaction = next(block for block in messages[0].ui.blocks if block.type == "interaction")
+    assert interaction.state == "ACTIVE" and interaction.fields[0].label == "客户承诺日期"
+    assert "temporal_target" not in messages[0].model_dump(mode="json")["task"]["waiting"]
+
+
 def test_historical_temporal_waiting_is_read_only_without_submit_action_id() -> None:
     old_waiting = TaskWaiting(
         type="FIELD",

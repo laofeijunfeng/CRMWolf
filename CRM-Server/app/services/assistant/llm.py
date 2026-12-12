@@ -80,7 +80,8 @@ STRUCTURE_ACTIVITY_PROMPT = """你是 CRM 销售助手的客户活动整理器�
   对应时间的 role 是 CUSTOMER_COMMITMENT 或 CUSTOMER_ACTION，不是销售下次跟进。
 - SALES_FOLLOW_UP 只用于明确的、未来由销售发起或负责的跟进时间。COMMUNICATION_TIME 仅用于录音、
   转写或记录元数据中的时间；COMPLETED_EVENT 仅用于已经完成的历史事件时间；
-  NON_BUSINESS_TIME 仅用于与业务无关的背景时间；这三类都不得标为 SALES_FOLLOW_UP。OTHER 仅用于无法判断、
+  NON_BUSINESS_TIME 仅用于与业务无关的背景时间（如「夜间」「白天」「24小时值守」这类时段、时长或场景描述）；
+  这三类都不得标为 SALES_FOLLOW_UP。OTHER 仅用于无法判断、
   但可能与业务有关的时间；不要用 OTHER 代替上述三类明确语义。
 - temporal_mentions 覆盖原文每一个时间表达，字段只有 raw_text、kind、
   role、owner、action_ref、confidence 以及下面的结构化字段（quote_start、quote_end 留 null）。

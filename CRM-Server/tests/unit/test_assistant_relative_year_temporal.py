@@ -400,7 +400,7 @@ def test_background_negation_earlier_in_clause_cannot_swallow_the_sales_time():
         [action(text, quote="我明年联系杨老师")],
     )
     assert temporal_waiting(draft)["reason"] == "DATE"
-    assert temporal_waiting(draft)["prompt"].startswith("“明年”")
+    assert temporal_waiting(draft)["prompt"].startswith("下次跟进时间“明年”")
     assert resolved_sales_follow_up(draft) == (None, "UNKNOWN")
 
 

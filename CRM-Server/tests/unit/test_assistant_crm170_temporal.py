@@ -229,7 +229,7 @@ def test_ac8_invalid_calendar_date_enters_invalid_date_wait() -> None:
     assert waiting is not None
     assert waiting["reason"] == "DATE"
     assert waiting["gap"] == "INVALID_DATE"
-    assert waiting["prompt"] == "“2 月 30 号”不是有效日期，请补充具体日期。"
+    assert waiting["prompt"] == "下次跟进时间“2 月 30 号”不是有效日期，请补充具体日期。"
     assert resolved_sales_follow_up(draft) == (None, "UNKNOWN")
 
 

@@ -189,6 +189,7 @@ def finalize_assistant_ui(
     _ensure_current_waiting(messages, focused_task)
     _normalize_task_completions(messages)
     live_id = _live_waiting_message_id(messages, focused_task)
+    _restore_live_temporal_target(messages, live_id, focused_task)
     submitted_kind = _resolved_activity_kind(focused_task)
     _project_coverage(messages, live_id)
     handled = _handled_forms(messages)
@@ -1649,11 +1650,12 @@ def _text_input(
     field_name = waiting.field or "answer"
     key = field_name if _FIELD_KEY_RE.fullmatch(field_name) else "answer"
     target = waiting.temporal_target
-    label = (
-        _TEMPORAL_LABELS.get(target.reason, "补充内容")
-        if target is not None
-        else _FIELD_LABELS.get(field_name, "补充内容")
-    )
+    if target is None:
+        label = _FIELD_LABELS.get(field_name, "补充内容")
+    elif target.time_role == "CUSTOMER_COMMITMENT" and target.reason in {"DATE", "MONTH"}:
+        label = "客户承诺日期"
+    else:
+        label = _TEMPORAL_LABELS.get(target.reason, "补充内容")
     placeholder = None
     if target is not None:
         placeholder = {
@@ -2186,6 +2188,21 @@ def _entity_form_summary(label: str, handled: HandledForm, *, kind: str = "") ->
         return f"稍后补充 · {action}"
     texts = [_clip(_plain(value), 80) for value in handled.values.values() if isinstance(value, str) and value.strip()]
     return " · ".join(["已提交", action, *texts[:2]])
+
+def _restore_live_temporal_target(
+    messages: list[ConversationMessage], live_id: str | None, focused_task: AssistantTaskView | None
+) -> None:
+    """Snapshots never persist the server-only temporal target; the live wait labels its input from it."""
+
+    if live_id is None or focused_task is None or focused_task.waiting is None:
+        return
+    target = focused_task.waiting.temporal_target
+    for message in messages:
+        if message.id == live_id and message.task is not None and message.task.waiting is not None:
+            waiting = message.task.waiting.model_copy(update={"temporal_target": target})
+            message.task = message.task.model_copy(update={"waiting": waiting})
+            return
+
 
 def _live_waiting_message_id(
     messages: list[ConversationMessage],
