@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.services.agent.query import CRMFilter, CRMQuerySpec, CRMSort
+from app.services.agent.query import CRMFilter, CRMMetric, CRMQuerySpec, CRMSort
 from app.services.agent.query.catalog import CRMQueryCatalog
 from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator
 from app.services.agent.tools.base import AgentToolContext
@@ -255,24 +255,66 @@ def test_policy_rejects_relation_traversal_instead_of_interpreting_dotted_fields
     assert raised.value.error.field == "contacts.name"
 
 
-def test_policy_rejects_metrics_and_grouping_until_catalog_declares_aggregate_support() -> None:
-    from app.services.agent.query import CRMMetric
-
-    metric_spec = CRMQuerySpec(
+def test_policy_accepts_a_registered_customer_aggregate_instead_of_rejecting_metrics() -> None:
+    spec = CRMQuerySpec(
         resource="customer",
-        projection=["public_id"],
+        projection=["industry", "customer_count"],
         metrics=[CRMMetric(key="customer_count", operator="count")],
-    )
-    grouped_spec = CRMQuerySpec(
-        resource="customer",
-        projection=["city"],
-        group_by=["city"],
+        group_by=["industry"],
     )
 
-    for spec in (metric_spec, grouped_spec):
-        with pytest.raises(QueryPolicyError) as raised:
-            QueryPolicyValidator().validate(spec, _context())
-        assert raised.value.error.code == "QUERY_UNSUPPORTED"
+    validated = QueryPolicyValidator().validate(spec, _context(permission_codes=frozenset({"customer:view:own"})))
+
+    assert validated == spec
+
+
+def test_customer_catalog_entry_is_derived_from_the_semantic_registry() -> None:
+    definition = CRMQueryCatalog().resolve("customer")
+
+    assert definition.team_scope_permission == "customer:view:all"
+    assert dict(definition.filterable_fields) == {
+        "public_id": frozenset({"eq"}),
+        "account_name": frozenset({"eq", "contains"}),
+        "city": frozenset({"eq", "in"}),
+        "industry": frozenset({"eq", "in", "not_in"}),
+        "status": frozenset({"eq", "in", "not_in"}),
+        "owner_id": frozenset({"eq", "in"}),
+        "acquisition_source": frozenset({"eq", "in"}),
+        "company_scale": frozenset({"eq", "in"}),
+        "created_time": frozenset({"gte", "lte", "between"}),
+        "keyword": frozenset({"contains"}),
+    }
+    assert definition.projection_fields == frozenset(
+        {
+            "public_id",
+            "account_name",
+            "city",
+            "industry",
+            "status",
+            "owner",
+            "owner_id",
+            "acquisition_source",
+            "company_scale",
+            "created_time",
+            "last_modified_time",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("resource", "team_permission"),
+    [
+        ("opportunity", "opportunity:view:all"),
+        ("contract", "contract:view:all"),
+        ("payment_plan", "payment:view:all"),
+        ("payment", "payment:view:all"),
+    ],
+)
+def test_theme_resources_are_registered_for_the_bi_compiler(resource: str, team_permission: str) -> None:
+    definition = CRMQueryCatalog().resolve(resource)  # type: ignore[arg-type]
+
+    assert definition.adapter_key == "bi_compiler"
+    assert definition.team_scope_permission == team_permission
 
 
 def test_policy_enforces_p0_single_tool_row_limit() -> None:

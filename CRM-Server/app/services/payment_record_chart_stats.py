@@ -8,6 +8,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from app.services.customer_analysis_rules import AMOUNT_BAND_SEGMENTS, LICENSE_TYPE_SEGMENTS, amount_band_key
 from app.utils.time import business_now
 
 PREVIEW_LIMIT = 5
@@ -15,14 +16,7 @@ BLANK_KEY = "blank"
 BLANK_LABEL = "未填写"
 CHART_KEYS = ("license_type", "purchase_type", "amount_band", "payment_month", "arr_ratio")
 
-_LICENSE_SEGMENTS = (("SUBSCRIPTION", "订阅"), ("PERPETUAL", "买断"))
 _PURCHASE_SEGMENTS = (("NEW", "新购"), ("RENEWAL", "续购"), ("EXPANSION", "增购"))
-_AMOUNT_SEGMENTS = (
-    ("under_100k", "10 万以下"),
-    ("100k_500k", "10–50 万"),
-    ("500k_1m", "50–100 万"),
-    ("over_1m", "100 万以上"),
-)
 _CARD_COPY = {
     "license_type": ("授权模式", "按回款金额看订阅和买断。没关联到的单独列出。"),
     "purchase_type": ("采购类型", "按回款金额看新购、续购、增购。没填的单独列出。"),
@@ -33,9 +27,6 @@ _CARD_COPY = {
         "和回款月份同一种面积加线。纵轴是占比。没有回款的月份也连过去，不写成 0%。只有买断落到 0%。",
     ),
 }
-_TEN_WAN = Decimal(100_000)
-_FIFTY_WAN = Decimal(500_000)
-_HUNDRED_WAN = Decimal(1_000_000)
 
 
 def _attr(row: object, name: str, default: object = None) -> object:
@@ -92,7 +83,7 @@ def _license_key(row: object) -> str:
     if contract is None:
         return BLANK_KEY
     key = _text(_attr(contract, "license_type"))
-    if key in {item[0] for item in _LICENSE_SEGMENTS}:
+    if key in {item[0] for item in LICENSE_TYPE_SEGMENTS}:
         return key
     return BLANK_KEY
 
@@ -109,14 +100,7 @@ def _purchase_key(row: object) -> str:
 
 
 def _amount_key(row: object) -> str:
-    amount = _amount(row)
-    if amount <= _TEN_WAN:
-        return "under_100k"
-    if amount <= _FIFTY_WAN:
-        return "100k_500k"
-    if amount <= _HUNDRED_WAN:
-        return "500k_1m"
-    return "over_1m"
+    return amount_band_key(_amount(row))
 
 
 def _payment_day(row: object) -> date | None:
@@ -194,11 +178,11 @@ def _bucket(key: str, label: str, rows: list[object], total_count: int, total_am
 
 def _segments(chart_key: str, months: list[str]) -> list[tuple[str, str]]:
     if chart_key == "license_type":
-        return [*_LICENSE_SEGMENTS, (BLANK_KEY, BLANK_LABEL)]
+        return [*LICENSE_TYPE_SEGMENTS, (BLANK_KEY, BLANK_LABEL)]
     if chart_key == "purchase_type":
         return [*_PURCHASE_SEGMENTS, (BLANK_KEY, BLANK_LABEL)]
     if chart_key == "amount_band":
-        return list(_AMOUNT_SEGMENTS)
+        return list(AMOUNT_BAND_SEGMENTS)
     return [(key, _month_label(key)) for key in months]
 
 

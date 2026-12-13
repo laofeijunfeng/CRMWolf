@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, Literal, Self, TypeAlias
+from datetime import date  # noqa: TC003 -- Pydantic resolves annotations at runtime.
+from decimal import Decimal  # noqa: TC003 -- Pydantic resolves annotations at runtime.
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from pydantic_core import core_schema
@@ -38,6 +40,15 @@ CRMFilterOperator: TypeAlias = Literal[
     "is_null",
 ]
 CRMMetricOperator: TypeAlias = Literal["count", "sum", "avg", "min", "max"]
+AnalyticsTimeGrain: TypeAlias = Literal["day", "week", "month", "quarter", "year"]
+AnalyticsComparePeriod: TypeAlias = Literal["mom", "yoy", "qoq", "previous_period"]
+AnalyticsChartHint: TypeAlias = Literal["bar", "line", "donut", "funnel", "auto"]
+AnalyticsValueFormat: TypeAlias = Literal["money", "number", "ratio"]
+AnalyticsComparisonKind: TypeAlias = Literal["previous_period", "year_over_year", "segment"]
+
+# ADR 0010: one aggregate covers at most a year, or two years for a monthly trend.
+MAX_ANALYTICS_SPAN_DAYS = 366
+MAX_MONTHLY_TREND_SPAN_DAYS = 730
 QueryWarningCode: TypeAlias = Literal[
     "RESULT_TRUNCATED",
     "PARTIAL_RESULT",
@@ -139,6 +150,19 @@ class CRMQuerySpec(QueryContractModel):
     scope: Literal["accessible", "mine", "team"] = "accessible"
     page_size: int = Field(default=50, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=2048)
+    time_grain: AnalyticsTimeGrain | None = None
+    time_field: str | None = Field(default=None, min_length=1, max_length=128)
+    compare_period: AnalyticsComparePeriod | None = None
+    top_n: int | None = Field(default=None, ge=1, le=50)
+    chart_hint: AnalyticsChartHint | None = None
+
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {
+        "time_grain": None,
+        "time_field": None,
+        "compare_period": None,
+        "top_n": None,
+        "chart_hint": None,
+    }
 
 
 class GroundedFact(QueryContractModel):
@@ -191,3 +215,118 @@ class CRMQueryResult(QueryContractModel):
     applied_sorts: list[CRMSort] = Field(default_factory=list, max_length=10)
     facts: list[GroundedFact] = Field(default_factory=list, max_length=200)
     warnings: list[QueryWarning] = Field(default_factory=list, max_length=20)
+
+
+class AggregateBucket(QueryContractModel):
+    """One server-computed aggregate point; ``display`` is the only text a UI may show."""
+
+    key: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    value: Decimal | None
+    display: str | None = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def display_only_for_present_values(self) -> Self:
+        if (self.value is None) != (self.display is None):
+            raise ValueError("display must be present exactly when value is present")
+        return self
+
+
+class AggregateSeries(QueryContractModel):
+    """One metric over the shared bucket axis, primary or compared."""
+
+    key: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    metric_key: str = Field(min_length=1, max_length=128)
+    value_format: AnalyticsValueFormat
+    role: Literal["primary", "comparison"]
+    comparison_kind: AnalyticsComparisonKind | None = None
+    buckets: list[AggregateBucket] = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def comparison_names_its_kind(self) -> Self:
+        if (self.role == "comparison") != (self.comparison_kind is not None):
+            raise ValueError("comparison_kind is required exactly for comparison series")
+        return self
+
+
+class ComparisonDelta(QueryContractModel):
+    """Server-computed change between the primary and a comparison series."""
+
+    metric_key: str = Field(min_length=1, max_length=128)
+    comparison_kind: AnalyticsComparisonKind
+    absolute: Decimal
+    absolute_display: str = Field(min_length=1, max_length=64)
+    # None when the compared value is zero: a ratio would be infinite.
+    ratio: Decimal | None
+    ratio_display: str | None = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def ratio_display_only_for_present_ratio(self) -> Self:
+        if (self.ratio is None) != (self.ratio_display is None):
+            raise ValueError("ratio_display must be present exactly when ratio is present")
+        return self
+
+
+class AnalyticsTimeWindow(QueryContractModel):
+    """Closed date range an aggregate was computed over."""
+
+    start: date
+    end: date
+    grain: AnalyticsTimeGrain
+    label: str = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def bounded_span(self) -> Self:
+        if self.end < self.start:
+            raise ValueError("time window end must not be before start")
+        limit = MAX_MONTHLY_TREND_SPAN_DAYS if self.grain == "month" else MAX_ANALYTICS_SPAN_DAYS
+        if (self.end - self.start).days > limit:
+            raise ValueError(f"time window exceeds {limit} days")
+        return self
+
+
+class VerifyRoute(QueryContractModel):
+    """Registered list route that reproduces the number with the same filters."""
+
+    name: str = Field(min_length=1, max_length=128)
+    query: dict[Annotated[str, Field(min_length=1, max_length=64)], Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict, max_length=20
+    )
+
+
+class ProvenanceMetadata(QueryContractModel):
+    """Where an aggregate came from: definition, window, scope and how to verify it."""
+
+    metric_definition: str = Field(min_length=1, max_length=500)
+    time_window: AnalyticsTimeWindow | None
+    scope_label: str = Field(min_length=1, max_length=200)
+    scope_clipped: bool
+    scope_clip_reason: str | None = Field(default=None, min_length=1, max_length=500)
+    verify_route: VerifyRoute
+
+    @model_validator(mode="after")
+    def clip_reason_only_when_clipped(self) -> Self:
+        if self.scope_clipped != (self.scope_clip_reason is not None):
+            raise ValueError("scope_clip_reason is required exactly when scope_clipped is true")
+        return self
+
+
+class CRMAnalyticsResult(QueryContractModel):
+    """Normalized aggregate output; every number carries a server-formatted display."""
+
+    query_id: str = Field(min_length=1, max_length=128)
+    resource: CRMResource
+    status: Literal["SUCCESS", "EMPTY"]
+    executed_query: CRMQuerySpec
+    series: list[AggregateSeries] = Field(max_length=10)
+    comparisons: list[ComparisonDelta] = Field(default_factory=list, max_length=20)
+    provenance: ProvenanceMetadata
+    warnings: list[QueryWarning] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def series_share_one_bucket_axis(self) -> Self:
+        axes = {tuple(bucket.key for bucket in series.buckets) for series in self.series}
+        if len(axes) > 1:
+            raise ValueError("all series must share the same ordered bucket keys")
+        return self

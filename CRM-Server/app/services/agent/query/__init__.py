@@ -60,7 +60,12 @@ _EXPORTS: dict[str, str] = {
     "CustomerContextReader": "app.services.agent.query.registry",
     "CustomerContextRequest": "app.services.agent.query.registry",
     "CustomerContextResult": "app.services.agent.query.registry",
+    "AggregateBucket": "app.services.agent.query.schemas",
+    "AggregateSeries": "app.services.agent.query.schemas",
+    "AnalyticsTimeWindow": "app.services.agent.query.schemas",
+    "CRMAnalyticsResult": "app.services.agent.query.schemas",
     "CRMFilter": "app.services.agent.query.schemas",
+    "ComparisonDelta": "app.services.agent.query.schemas",
     "CRMMetric": "app.services.agent.query.schemas",
     "CRMQueryResult": "app.services.agent.query.schemas",
     "CRMQuerySpec": "app.services.agent.query.schemas",
@@ -68,8 +73,10 @@ _EXPORTS: dict[str, str] = {
     "CRMSort": "app.services.agent.query.schemas",
     "EntityRef": "app.services.agent.query.schemas",
     "GroundedFact": "app.services.agent.query.schemas",
+    "ProvenanceMetadata": "app.services.agent.query.schemas",
     "QueryError": "app.services.agent.query.schemas",
     "QueryWarning": "app.services.agent.query.schemas",
+    "VerifyRoute": "app.services.agent.query.schemas",
 }
 
 __all__ = sorted(_EXPORTS)

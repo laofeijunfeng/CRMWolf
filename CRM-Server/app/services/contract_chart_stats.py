@@ -5,20 +5,14 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from app.services.customer_analysis_rules import AMOUNT_BAND_SEGMENTS, LICENSE_TYPE_SEGMENTS, amount_band_key
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 
-_LICENSE_SEGMENTS = (("SUBSCRIPTION", "订阅"), ("PERPETUAL", "买断"))
 _PURCHASE_SEGMENTS = (("NEW", "新购"), ("RENEWAL", "续购"), ("EXPANSION", "增购"), ("blank", "未填写"))
-_AMOUNT_SEGMENTS = (
-    ("under_100k", "10 万以下"),
-    ("100k_500k", "10–50 万"),
-    ("500k_1m", "50–100 万"),
-    ("over_1m", "100 万以上"),
-)
 _CARD_KEYS = ("license_type", "purchase_type", "amount_band", "signing_month")
 _CARD_COPY = {
     "license_type": ("授权模式", "订阅、买断按合同金额看占比。"),
@@ -96,14 +90,7 @@ def _purchase_key(row: object, purchase_types: dict[int, str | None]) -> str:
 
 
 def _amount_key(row: object) -> str:
-    amount = _amount(getattr(row, "total_amount", None))
-    if amount <= 100_000:
-        return "under_100k"
-    if amount <= 500_000:
-        return "100k_500k"
-    if amount <= 1_000_000:
-        return "500k_1m"
-    return "over_1m"
+    return amount_band_key(_amount(getattr(row, "total_amount", None)))
 
 
 def _signing_key(row: object, months: set[str], today: date) -> str:
@@ -246,11 +233,11 @@ def _bucket(
 
 def _segments(chart_key: str, today: date) -> list[tuple[str, str]]:
     if chart_key == "license_type":
-        return list(_LICENSE_SEGMENTS)
+        return list(LICENSE_TYPE_SEGMENTS)
     if chart_key == "purchase_type":
         return list(_PURCHASE_SEGMENTS)
     if chart_key == "amount_band":
-        return list(_AMOUNT_SEGMENTS)
+        return list(AMOUNT_BAND_SEGMENTS)
     if chart_key == "signing_month":
         return _signing_segments(today)
     raise ValueError("未知图表")

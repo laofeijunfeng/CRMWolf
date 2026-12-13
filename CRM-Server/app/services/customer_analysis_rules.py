@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING
+from decimal import Decimal
 
 from sqlalchemy import ColumnElement, and_
 
-if TYPE_CHECKING:
-    from decimal import Decimal
 from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus
 from app.models.opportunity import OpportunityStatus
@@ -21,6 +19,15 @@ WON_OPPORTUNITY = OpportunityStatus.WON.value
 LOST_OPPORTUNITY = OpportunityStatus.LOST.value
 YES = "YES"
 NO = "NO"
+LICENSE_TYPE_SEGMENTS = (("SUBSCRIPTION", "订阅"), ("PERPETUAL", "买断"))
+# 金额档: 单笔金额 (商机/合同/回款) 的分档; 上界含当档 (<=). 客户 LTV 档位是客户级合计, 规则不同.
+AMOUNT_BAND_SEGMENTS = (
+    ("under_100k", "10 万以下"),
+    ("100k_500k", "10–50 万"),  # noqa: RUF001
+    ("500k_1m", "50–100 万"),  # noqa: RUF001
+    ("over_1m", "100 万以上"),
+)
+AMOUNT_BAND_UPPER_BOUNDS = (Decimal(100_000), Decimal(500_000), Decimal(1_000_000))
 
 
 class PaymentHealth:
@@ -41,6 +48,13 @@ def valid_contract_clause() -> ColumnElement[bool]:
         Contract.deleted_at.is_(None),
         Contract.revoked_at.is_(None),
     )
+
+
+def amount_band_key(amount: Decimal) -> str:
+    for (key, _label), upper_bound in zip(AMOUNT_BAND_SEGMENTS, AMOUNT_BAND_UPPER_BOUNDS, strict=False):
+        if amount <= upper_bound:
+            return key
+    return AMOUNT_BAND_SEGMENTS[-1][0]
 
 
 def classify_payment_health(contract_count: int, pending: Decimal, overdue: Decimal) -> str:

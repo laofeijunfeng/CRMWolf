@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
 from app.services.agent.query import (
+    AggregateBucket,
+    AggregateSeries,
+    AnalyticsTimeWindow,
+    CRMAnalyticsResult,
     CRMFilter,
     CRMMetric,
     CRMQueryResult,
@@ -15,8 +21,10 @@ from app.services.agent.query import (
     CRMSort,
     EntityRef,
     GroundedFact,
+    ProvenanceMetadata,
     QueryError,
     QueryWarning,
+    VerifyRoute,
 )
 
 def test_query_contract_rejects_unknown_fields_and_invalid_limits() -> None:
@@ -105,3 +113,101 @@ def test_query_contracts_do_not_coerce_transport_scalars() -> None:
             }
         )
 
+
+
+def test_detail_query_wire_payload_omits_unused_analytics_extensions() -> None:
+    query = CRMQuerySpec(resource="customer", projection=["public_id"])
+
+    payload = query.model_dump(mode="json")
+
+    assert not {"time_grain", "time_field", "compare_period", "top_n", "chart_hint"} & payload.keys()
+
+
+@pytest.mark.parametrize("top_n", [0, 51])
+def test_analytics_top_n_is_bounded(top_n: int) -> None:
+    with pytest.raises(ValidationError):
+        CRMQuerySpec(resource="opportunity", projection=["status"], top_n=top_n)
+
+
+def test_aggregate_bucket_never_invents_a_display_for_a_missing_value() -> None:
+    assert AggregateBucket(key="none", label="无数据", value=None, display=None).display is None
+    with pytest.raises(ValidationError):
+        AggregateBucket(key="none", label="无数据", value=None, display="-")
+    with pytest.raises(ValidationError):
+        AggregateBucket(key="won", label="赢单", value=Decimal(1), display=None)
+
+
+@pytest.mark.parametrize(
+    ("grain", "end", "valid"),
+    [
+        ("month", date(2027, 12, 31), True),
+        ("month", date(2028, 1, 2), False),
+        ("day", date(2027, 1, 1), True),
+        ("day", date(2027, 1, 3), False),
+    ],
+)
+def test_analytics_time_window_span_depends_on_grain(grain: str, end: date, valid: bool) -> None:
+    def build() -> AnalyticsTimeWindow:
+        return AnalyticsTimeWindow(start=date(2026, 1, 1), end=end, grain=grain, label="统计期间")  # type: ignore[arg-type]
+
+    if valid:
+        assert build().end == end
+    else:
+        with pytest.raises(ValidationError):
+            build()
+
+
+def _provenance(*, clipped: bool, reason: str | None) -> ProvenanceMetadata:
+    return ProvenanceMetadata(
+        metric_definition="有效合同金额合计",
+        time_window=AnalyticsTimeWindow(start=date(2026, 1, 1), end=date(2026, 6, 30), grain="month", label="上半年"),
+        scope_label="我负责的合同",
+        scope_clipped=clipped,
+        scope_clip_reason=reason,
+        verify_route=VerifyRoute(name="Contracts", query={"status": "active"}),
+    )
+
+
+def test_provenance_requires_a_clip_reason_exactly_when_scope_was_clipped() -> None:
+    assert _provenance(clipped=True, reason="仅统计你有权查看的客户").scope_clip_reason
+    assert _provenance(clipped=False, reason=None).scope_clip_reason is None
+    for clipped, reason in ((True, None), (False, "多余说明")):
+        with pytest.raises(ValidationError):
+            _provenance(clipped=clipped, reason=reason)
+
+
+def _series(key: str, bucket_keys: list[str], **kwargs: object) -> AggregateSeries:
+    return AggregateSeries(
+        key=key,
+        label=key,
+        metric_key="contract_total_amount",
+        value_format="money",
+        buckets=[AggregateBucket(key=item, label=item, value=Decimal(1), display="¥1.00") for item in bucket_keys],
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def test_analytics_result_series_share_one_ordered_bucket_axis() -> None:
+    query = CRMQuerySpec(resource="contract", projection=["contract_total_amount"])
+    comparison = {"role": "comparison", "comparison_kind": "previous_period"}
+
+    def build(other: list[str]) -> CRMAnalyticsResult:
+        return CRMAnalyticsResult(
+            query_id="qry_1",
+            resource="contract",
+            status="SUCCESS",
+            executed_query=query,
+            series=[_series("current", ["a", "b"], role="primary"), _series("previous", other, **comparison)],
+            provenance=_provenance(clipped=False, reason=None),
+        )
+
+    assert len(build(["a", "b"]).series) == 2
+    with pytest.raises(ValidationError):
+        build(["b", "a"])
+
+
+def test_comparison_series_must_name_its_comparison_kind() -> None:
+    with pytest.raises(ValidationError):
+        _series("previous", ["a"], role="comparison")
+    with pytest.raises(ValidationError):
+        _series("current", ["a"], role="primary", comparison_kind="segment")

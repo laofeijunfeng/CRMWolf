@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from app.services.customer_analysis_rules import AMOUNT_BAND_SEGMENTS, LICENSE_TYPE_SEGMENTS, amount_band_key
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -14,13 +15,6 @@ if TYPE_CHECKING:
 
 _STATUS_SEGMENTS = (("0", "跟进中"), ("1", "已赢单"), ("2", "已输单"))
 _PURCHASE_SEGMENTS = (("NEW", "新购"), ("RENEWAL", "续购"), ("EXPANSION", "增购"))
-_LICENSE_SEGMENTS = (("SUBSCRIPTION", "订阅"), ("PERPETUAL", "买断"))
-_AMOUNT_SEGMENTS = (
-    ("under_100k", "10 万以下"),
-    ("100k_500k", "10–50 万"),
-    ("500k_1m", "50–100 万"),
-    ("over_1m", "100 万以上"),
-)
 _PROBABILITY_SEGMENTS = (("0-49", "0–49%"), ("50-79", "50–79%"), ("80-99", "80–99%"), ("100", "100%"))
 _CARD_KEYS = (
     "status",
@@ -185,14 +179,7 @@ def _status_key(row: object) -> str:
 
 
 def _amount_key(row: object) -> str:
-    amount = _amount(getattr(row, "total_amount", None))
-    if amount <= 100_000:
-        return "under_100k"
-    if amount <= 500_000:
-        return "100k_500k"
-    if amount <= 1_000_000:
-        return "500k_1m"
-    return "over_1m"
+    return amount_band_key(_amount(getattr(row, "total_amount", None)))
 
 
 def _probability_key(row: object) -> str:
@@ -290,9 +277,9 @@ def _segments(chart_key: str, rows: Sequence[object], today: date) -> list[tuple
     if chart_key == "purchase_type":
         return list(_PURCHASE_SEGMENTS)
     if chart_key == "license_type":
-        return list(_LICENSE_SEGMENTS)
+        return list(LICENSE_TYPE_SEGMENTS)
     if chart_key == "amount_band":
-        return list(_AMOUNT_SEGMENTS)
+        return list(AMOUNT_BAND_SEGMENTS)
     if chart_key == "product":
         return _product_segments(rows)
     if chart_key == "win_probability":
