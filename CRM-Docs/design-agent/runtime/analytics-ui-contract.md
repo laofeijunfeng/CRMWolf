@@ -1,0 +1,100 @@
+# 分析结果 UI 契约
+
+- **用途：**冻结 `/assistant` 只读分析结果在 `crm.agent.ui.v1` 中的字段、类型、长度与枚举。
+- **适用范围：**`ChartBlock`、`ProvenanceMetadata`、`AnalysisContextBlock`、`QueryRefinementAction`，以及 `MetricGroupBlock` / `TableBlock` 的口径字段。
+- **权威性：**本文件拥有上述字段契约；分路与载体见 [Agent UI 平台边界](agent-ui-platform.md)，底座不变量见 [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)。
+- **相关规范：**[交互编排策略](interaction-policy.md) · [权限边界](../governance/permission-boundary.md) · [颜色 Token](../../design-system/foundations/color-tokens.md)
+
+## 通用规则
+
+- [规则] 在 `crm.agent.ui.v1` 内追加，服务端模型 `extra="forbid", strict=True`，未列字段拒绝。新 block 同批进入服务端 `AgentUIBlock` 与客户端 `ui-blocks.ts`；`ChartBlock` 同时进入 `CompositePart`。客户端遇未知 block 继续 fail-closed。
+- [规则] 数值一律用 `AgentUIValue`（`number` 或 `money`，`money` 带 3 位 `currency`）。`display` 由服务端用 `Decimal` 算好，页面优先展示，不自行换算。
+- [规则] 表中「1–n」为字符串长度或数组条数的闭区间；「否」表示可为 `null`，「条件」按长度 / 枚举列所述。
+
+## ChartBlock（`type: "chart"`）
+
+| 字段 | 类型 | 长度 / 枚举 | 必填 |
+| --- | --- | --- | --- |
+| `id` | string | 1–128 | 是 |
+| `chart_type` | enum | `bar` \| `line` \| `donut` \| `funnel` | 是 |
+| `title` | string | 1–200 | 是 |
+| `unit` | string | 1–20 | 否 |
+| `series` | ChartSeries[] | 1–5；恰 1 条 `primary` 且居首；`donut` / `funnel` 只有这 1 条 | 是 |
+| `categories` | ChartCategory[] | `line` 以外必填：`bar` 1–50，`donut` 1–6，`funnel` 1–8；`line` 为 `null` | 条件 |
+| `points` | ChartPoint[] | 仅 `line` 必填，1–100；其余为 `null` | 条件 |
+| `drilldown_action_template` | DrilldownTemplate | 见下 | 否 |
+| `provenance` | ProvenanceMetadata | 见下 | 是 |
+
+- `donut` 超过 6 项时服务端合并为前 5 项 +「其他」；`bar` 取 TopN；`line` 超过 100 点时编译器放粗粒度。空结果不发 ChartBlock，改发 `info` NoticeBlock。
+- 系列颜色按 `series` 顺序取 `--chart-1..5`，数字用 `tabular-nums`，不另定色板。
+
+| 子结构字段 | 类型 | 长度 / 枚举 | 必填 |
+| --- | --- | --- | --- |
+| `series[].key` | string | 1–128，块内唯一 | 是 |
+| `series[].label` | string | 1–200 | 是 |
+| `series[].role` | enum | `primary` \| `comparison` | 是 |
+| `series[].comparison_kind` | enum | `previous_period`（上期）\| `year_over_year`（去年同期）\| `segment`（同期另一分组）；`primary` 为 `null`，`comparison` 必填 | 条件 |
+| `series[].values` | AgentUIValue[] | 与 `categories` 或 `points` 等长同序；缺数为 `value: null` | 是 |
+| `categories[].key` / `label` | string | 1–128（块内唯一）/ 1–200 | 是 |
+| `categories[].drilldown_action_id` | string | 1–128；仅在有 `drilldown_action_template` 时出现 | 否 |
+| `points[].key` / `label` | string | 该粒度区间起始日 `YYYY-MM-DD`（升序唯一）/ 1–50 | 是 |
+| `drilldown_action_template.label` | string | 1–200，如「查看该阶段商机」 | 是 |
+| `drilldown_action_template.dimension` | string | 1–128，被下钻的维度 key | 是 |
+
+`drilldown_action_id` 是服务端签发的修正动作 id，点击规则同 `QueryRefinementAction`。
+
+## ProvenanceMetadata
+
+`ChartBlock` 必填。`MetricGroupBlock`、`TableBlock` 追加可选 `provenance`：`BI_ANALYTICS` 产出时必填，`DETAIL_QUERY` 为 `null`。
+
+| 字段 | 类型 | 长度 / 枚举 | 必填 |
+| --- | --- | --- | --- |
+| `metric_definition` | string | 1–500，口径说明 | 是 |
+| `time_window.start` / `end` | string | `YYYY-MM-DD`，`end` 含当天且 ≥ `start`；跨度 ≤366 天，`line` ≤730 天 | 是 |
+| `time_window.grain` | enum | `day` \| `week` \| `month` \| `quarter` \| `year` | 是 |
+| `time_window.label` | string | 1–50，如「2026 年 11 月」 | 是 |
+| `scope_label` | string | 1–200，如「本团队 · 我负责的合同」 | 是 |
+| `scope_clipped` | boolean | — | 是 |
+| `scope_clip_reason` | string | 1–500；`scope_clipped=true` 时必填，否则 `null` | 条件 |
+| `verify_route.name` | string | 1–128，前端登记的列表路由名 | 是 |
+| `verify_route.query` | object<string, string> | 0–20 键；键 1–64，值 0–500 | 是 |
+
+- 裁剪时页面必须展示 `scope_clip_reason`。`verify_route` 打开的列表用同一模块 `:own` 谓词，必须复现该数字。
+- 客户端只为白名单路由名生成链接，未知名不显示核对入口。
+
+## AnalysisContextBlock（`type: "analysis_context"`）
+
+顶部上下文胶囊：只在本轮继承了上一轮条件时发出；每条消息至多 1 个，位于 `blocks` 首位，不进入 `CompositeBlock`。只列条件及来源，口径、范围与裁剪仍只由 `provenance` 承载。
+
+| 字段 | 类型 | 长度 / 枚举 | 必填 |
+| --- | --- | --- | --- |
+| `id` | string | 1–128 | 是 |
+| `context_id` | string | 1–128，服务端签发的不透明 id，绑定已存 `CRMQuerySpec` | 是 |
+| `subject` | string | 1–200，主题与指标 | 是 |
+| `items[].key` | string | 1–128；`items` 1–12 条 | 是 |
+| `items[].target` | enum | `filter` \| `dimension` \| `time_window` \| `metric` | 是 |
+| `items[].label` / `display` | string | 1–50 / 1–200 | 是 |
+| `items[].origin` | enum | `inherited` \| `current` | 是 |
+
+## QueryRefinementAction（`type: "query_refinement"`）
+
+| 字段 | 类型 | 长度 / 枚举 | 必填 |
+| --- | --- | --- | --- |
+| `action_id` / `label` | string | 1–128 / 1–200 | 是 |
+| `refinement_patch` | object \| null | `BI_ANALYTICS` 签发时必填；其余省略或 `null`，兼容既有 `{action_id, label, type}` | 条件 |
+| `refinement_patch.ops` | PatchOp[] | 1–8 | `refinement_patch` 非空时是 |
+| `ops[].op` | enum | `set` \| `remove` | 是 |
+| `ops[].target` | enum | `filter` \| `dimension` \| `time_window` \| `metric` | 是 |
+| `ops[].key` | string | 1–128 | 是 |
+| `ops[].display` | string | 1–200，修正后的取值；`remove` 为被移除的条件 | 是 |
+
+- `refinement_patch` 只供展示。服务端签发时存下完整修正并绑定 `action_id`、会话与 `context_id`；客户端只回传 `EntityActionInput{type: "entity_action", action_id}`，服务端不接受客户端补丁。
+- 修正动作放在 `suggested_actions`（与其它动作共享 ≤10），是次要动作而非主交互；含澄清 InteractionBlock 的消息不发修正动作。动作可用性由服务端裁决，失效时返回已分类错误。
+
+## 交付状态
+
+| 契约 | 已支持 | 仅公共基础设施 | `/assistant` 已接线 | 历史或未验证 | 本次改变 | 验证证据 |
+| --- | --- | --- | --- | --- | --- | --- |
+| ChartBlock / ProvenanceMetadata / AnalysisContextBlock | 否 | 否 | 否 | 未实现 | 冻结字段 | 文档检查 |
+| QueryRefinementAction | 仅 `type/action_id/label` | 是（schema 与 zod） | 否（宿主只处理 `retry`） | 未验证 | 冻结 `refinement_patch` | 文档检查 |
+| MetricGroupBlock / TableBlock | 是 | 是 | 否（查询只产出 Text / EntityList / Error） | 未验证 | 追加可选 `provenance` | 文档检查 |

@@ -1,0 +1,69 @@
+# ADR 0010：BI 语义层与权限最小交集
+
+- **状态：**已接受（CRM-275，史诗 CRM-274「/assistant 生产级 BI 可问答 Agent 底座」）
+- **日期：**2026-12-13
+- **范围：**`/assistant` 只读查询的分路（`DETAIL_QUERY` / `BI_ANALYTICS`）、`CRMQuerySpec`、主题注册表编译器、跨模块权限交集、查询资源防护与审计、`crm.agent.ui.v1` 分析类载体。写入主链路不变。
+
+## 背景
+
+- 查询链路是 `ConversationService._route` → `_handle_query` → `CRMQueryAgentExecutor` → `DefaultCRMQueryExecutor`，经既有 API 适配器做明细查询。只注册客户、联系人、客户活动、部署信息、跟进任务、已完成工作 6 类资源；商机、合同、回款计划、回款、发票、License 返回 `QUERY_UNSUPPORTED`，`metrics` / `group_by` 已在 `CRMQuerySpec` 声明但被拒绝（`app/services/agent/query/policy.py`），`CRMQuerySpec` 尚无 `time_window` 字段。
+- 经营口径分散：`app/services/customer_analysis_rules.py` 定义有效合同、商机状态与回款健康度；`customer_chart_stats.py`、`opportunity_chart_stats.py`、`contract_chart_stats.py`、`payment_record_chart_stats.py` 各自维护金额分桶并在内存中聚合页面图表。已有两处分歧：金额分桶客户侧 `<100k`、商机/合同/回款侧 `<=100k`；`valid_contract_clause()` 排除 DRAFT 与 REVOKED，合同图表页只排除 REVOKED（`app/api/contracts.py:1273`）。
+- 各模块 `:own` 谓词不同：客户为负责人或有效 `crm_customer_members`；商机、合同为负责人；回款计划为 `Contract.owner_id`；回款记录有三种（列表/图表 `Contract.creator_id`，统计汇总 `Contract.owner_id OR PaymentRecord.creator_id`，回款计划 `Contract.owner_id`）。权限码只有 `:view:own|all`（销售看板另有 `team`），没有部门级，也没有 `customer_activity:view:*`；客户活动读取继承客户可见性。
+- 数据库为 MySQL 8.0。写操作审计走 `OperationLogService.log`，查询没有审计。
+- 让模型写 SQL 或自己算数，服务端无法证明口径、租户隔离和权限，数字也对不上列表页。
+
+## 决策
+
+第 1–5 条是 BI 底座不变量，下游实现不得变通；第 6 条约定协议扩展方式。
+
+### 1. 声明式语义层，不做自由 Text-to-SQL
+
+- 模型只产出强类型 `CRMQuerySpec`，按 `lane` 判别：`DETAIL_QUERY` 沿用现有 API 适配器执行器；`BI_ANALYTICS` 启用 `metrics`、`group_by` 并新增 `time_window`，由确定性编译器按主题注册表（Theme Declaration）生成 SQL。
+- 编译器只接受注册表声明的主题、指标、维度、过滤器和关联路径：未声明返回 `QUERY_UNSUPPORTED`，组合非法返回 `QUERY_INVALID`。新增主题只增量注册 Theme Declaration，不改编译器，不在 prompt 中放 SQL。
+- 分路仍由 AI 结构化输出决定：`WRITE` → `WORKFLOW`，`DETAIL_QUERY` / `BI_ANALYTICS` → `QUERY`，需要澄清 → `CLARIFY`。不用正则或关键词做顶层路由（ADR 0002）。
+
+### 2. 单一口径源
+
+- 有效合同、商机状态、回款健康度与分桶常量只取 `customer_analysis_rules.py` 及 `*_chart_stats.py` 的规则部分（常量、条件子句、分桶）；BI 层不复制公式。
+- 聚合在 SQL 中完成，不复用 `*_chart_stats` 的内存聚合路径。
+- 背景中的两处分歧由下游子需求在口径源内收敛后再接入对应指标；BI 层不另定第三种口径。
+
+### 3. 零 LLM 算术
+
+- 汇总、均值、占比、同比/环比都由 SQL 聚合加服务端 `Decimal` 计算；服务端同时给出 `AgentUIValue.display`，页面优先显示它。
+- 模型只做意图结构化，以及基于服务端事实（Grounded Facts）的定性归因；`TextBlock` 不复述原始数字。
+
+### 4. 团队隔离与跨模块最小权限交集
+
+- 每条查询按登录上下文的 `team_id` 过滤，不接受模型或客户端提供的团队。
+- 每个模块使用自己列表页的 `:own` 谓词，保证 `verify_route` 打开的列表能复现同一数字。`customer_members` 只在本就使用它的模块（客户）生效，不统一改成「负责人或客户成员」。
+- 跨模块关联取各模块谓词的交集。例：`customer:view:all` + `payment:view:own` 时，回款一侧按回款 `:own` 裁剪。
+- 发生裁剪时 `ProvenanceMetadata.scope_clipped=true` 并给出 `scope_clip_reason`，页面必须展示；不得把裁剪后的结果说成全团队数据。所涉模块全无读权限时返回 `PERMISSION_DENIED`。
+
+### 5. 查询资源防护
+
+- 每条 SELECT 在 `START TRANSACTION READ ONLY` 内执行，并以 `MAX_EXECUTION_TIME(5000)`（优化器提示或会话变量）限时 5 秒。MySQL 8.0 没有 `statement_timeout`，此组合即等价于 PostgreSQL 的 `statement_timeout=5s`。
+- 时间跨度默认 ≤366 天，趋势 ≤730 天；分组基数 ≤100，TopN ≤50。超出时编译器先放粗时间粒度（周、月），仍超出返回 `QUERY_LIMIT_EXCEEDED`；超时返回 `UPSTREAM_TIMEOUT`。
+- 每次 BI 执行写一条结构化审计日志，沿用 `OperationLogService.log` 的字段形状（`event_type`、`event_action`、`resource_type`、`operator_id`、`team_id`），记录主题、指标、维度、时间窗、是否裁剪、行数、耗时与结果码，不记录结果数据。
+
+### 6. UI 协议封闭扩展
+
+- 在 `crm.agent.ui.v1` 内追加，不新开版本；服务端模型保持 `extra="forbid", strict=True`。新增 block 必须同批扩展服务端 `AgentUIBlock` 与客户端 `ui-blocks.ts`，允许组合的还要进入 `CompositePart`；未知 block 按 `ui-envelope.ts` 现有规则 fail-closed 降级。
+- 字段冻结见[分析结果 UI 契约](../../CRM-Docs/design-agent/runtime/analytics-ui-contract.md)，载体与分路见 [Agent UI 平台边界](../../CRM-Docs/design-agent/runtime/agent-ui-platform.md)。
+- `QueryRefinementAction` 只携带只读的 `refinement_patch` 描述；客户端只回传 `EntityActionInput{type, action_id}`，服务端执行与 `action_id` 绑定的已存修正，沿用分页重放先例，不信任客户端提交的补丁。
+
+## 结果与风险
+
+- 数字可复现、可核对；代价是每个新指标都要注册声明，表达力受注册表约束。
+- 本 ADR 只冻结契约，不改代码。服务端子需求按第 1–5 条实现，前端子需求按分析结果 UI 契约实现。
+- 回款记录 `:own` 有三种谓词。收敛前 BI 回款指标与 `verify_route` 必须指向同一列表页谓词；收敛属于后续工作。
+- 金额分桶与有效合同两处分歧未收敛前，相关指标不得上线。
+- `payment_record_chart_stats.py` 没有 `team_id` 参数，只能复用其规则，不能复用其聚合。
+- 客户端只处理 `retry` 动作（`SalesAssistantChat.vue` 约 1207 行），zod 中 `query_refinement` 只认 `{action_id, label, type}`；增加 `refinement_patch` 必须前后端同批发布。
+- 单独的只读数据库账号是后续加固项，不在本期。
+
+## 验证与回滚
+
+- 本次只有文档：运行 `CRM-Docs/scripts/check-doc-location.sh`，检查相对链接可达与 design-agent 单文件 ≤100 行。
+- 下游实现须证明：跨团队查询零泄漏；裁剪场景页面可见披露；同一筛选经 `verify_route` 列表复现数字；超时与超限返回对应错误码；展示数字全部来自服务端 `display`。
+- 回滚：撤回本 ADR 及相关文档。下游新增 block 落地后，前后端同批回滚。
