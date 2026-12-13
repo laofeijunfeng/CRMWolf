@@ -32,6 +32,9 @@ from app.services.agent.ui.schemas import (
     AgentUIBlock,
     AgentUIEnvelope,
     AgentUIMetadata,
+    AnalysisContextBlock,
+    AnalysisContextItem,
+    ChartBlock,
     CompositeBlock,
     EntityCardBlock,
     EntityListBlock,
@@ -102,6 +105,8 @@ _UNAVAILABLE = "这条结果暂时无法显示"
 _DEFAULT_VISIBLE_CANDIDATES = 10
 _UNKNOWN_TEXT = "客户活动写入结果待核对。请先刷新或查询结果，不要重复提交。"
 _BLOCK_ADAPTER: TypeAdapter[AgentUIBlock] = TypeAdapter(AgentUIBlock)
+_ACTION_ADAPTER: TypeAdapter[AgentUIAction] = TypeAdapter(AgentUIAction)
+_CONTEXT_ITEM_ADAPTER: TypeAdapter[AnalysisContextItem] = TypeAdapter(AnalysisContextItem)
 _PROCESS_STATUSES: frozenset[str] = frozenset(
     {"PENDING", "RUNNING", "COMPLETED", "WAITING", "FAILED", "CANCELLED", "SKIPPED"}
 )
@@ -617,8 +622,22 @@ def _project_message_blocks(
     lead: tuple[AgentUIBlock, ...] = (process,) if process is not None else ()
     query_projection = _query_ui_blocks(message)
     if query_projection is not None:
-        query_blocks, result_set_id = query_projection
-        return _envelope(message, (*lead, *_display_slot(query_blocks)), route="QUERY", result_set_id=result_set_id)
+        projected_blocks: list[AgentUIBlock] = []
+        if query_projection.context_block is not None:
+            projected_blocks.append(query_projection.context_block)
+        projected_blocks.extend(lead)
+        if query_projection.display_blocks:
+            projected_blocks.extend(_display_slot(query_projection.display_blocks))
+        if query_projection.interaction is not None:
+            projected_blocks.append(query_projection.interaction)
+        return _envelope(
+            message,
+            tuple(projected_blocks),
+            route=query_projection.route,
+            actions=query_projection.actions,
+            result_set_id=query_projection.result_set_id,
+            analysis_context_chips=query_projection.analysis_context_chips,
+        )
     prefix = (*lead, result) if result is not None else lead
     if message.outcome == "proposal_unavailable":
         text = _plain(message.text) or _UNAVAILABLE
@@ -732,7 +751,7 @@ def _planned_display(message: ConversationMessage) -> tuple[CompositePart, ...] 
         except (ValidationError, ValueError):
             pruned = True
             continue
-        if isinstance(block, (InteractionBlock, ProcessBlock)):
+        if isinstance(block, (InteractionBlock, ProcessBlock, AnalysisContextBlock)):
             pruned = True
             continue
         for part in block.blocks if isinstance(block, CompositeBlock) else (block,):
@@ -1980,13 +1999,26 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
     return ProcessBlock(id="b_process_1", type="process", title="处理过程", items=items)
 
 
-def _query_ui_blocks(message: ConversationMessage) -> tuple[tuple[CompositePart, ...], str | None] | None:
+class _QueryUIProjection(NamedTuple):
+    context_block: AnalysisContextBlock | None
+    display_blocks: tuple[CompositePart, ...]
+    interaction: InteractionBlock | None
+    actions: tuple[AgentUIAction, ...]
+    result_set_id: str | None
+    route: Literal["QUERY", "CLARIFY"]
+    analysis_context_chips: list[AnalysisContextItem] | None
+
+
+def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
     payload = message.query_ui
     if not isinstance(payload, dict):
         return None
     raw_blocks = payload.get("blocks")
     if not isinstance(raw_blocks, list) or not raw_blocks:
         return None
+    is_bi_clarify = payload.get("route") == "CLARIFY"
+    context_block: AnalysisContextBlock | None = None
+    interaction: InteractionBlock | None = None
     blocks: list[CompositePart] = []
     seen_ids: set[str] = {"b_process_1", "b_composite_1"}
     for item in raw_blocks:
@@ -1996,8 +2028,30 @@ def _query_ui_blocks(message: ConversationMessage) -> tuple[tuple[CompositePart,
             validated = _BLOCK_ADAPTER.validate_python(item)
         except (ValidationError, ValueError):
             continue
-        # A query answer is read-only: stored interaction, process or nested composite blocks never render.
-        if isinstance(validated, (InteractionBlock, ProcessBlock, CompositeBlock)):
+        if isinstance(validated, AnalysisContextBlock):
+            if context_block is None and validated.id not in seen_ids:
+                seen_ids.add(validated.id)
+                context_block = validated
+            continue
+        if isinstance(validated, InteractionBlock):
+            if is_bi_clarify and interaction is None and validated.id not in seen_ids:
+                seen_ids.add(validated.id)
+                if payload.get("clarification_frozen"):
+                    selected = payload.get("clarification_selected_value")
+                    if isinstance(selected, str) and selected.strip():
+                        validated = validated.model_copy(
+                            update={
+                                "state": "SUBMITTED",
+                                "submit_action_id": None,
+                                "submitted_values": {"value": selected},
+                            }
+                        )
+                    else:
+                        validated = validated.model_copy(update={"state": "READ_ONLY", "submit_action_id": None})
+                interaction = validated
+            continue
+        # A query answer is read-only: stored process or nested composite blocks never render.
+        if isinstance(validated, (ProcessBlock, CompositeBlock)):
             continue
         if validated.id in seen_ids:
             continue
@@ -2005,15 +2059,56 @@ def _query_ui_blocks(message: ConversationMessage) -> tuple[tuple[CompositePart,
         blocks.append(validated)
         if len(blocks) == 28:
             break
-    if not blocks:
+    if not blocks and interaction is None:
         return None
+
+    actions: list[AgentUIAction] = []
+    raw_actions = payload.get("suggested_actions")
+    if isinstance(raw_actions, list):
+        for raw_action in raw_actions:
+            if not isinstance(raw_action, dict):
+                continue
+            try:
+                actions.append(_ACTION_ADAPTER.validate_python(raw_action))
+            except (ValidationError, ValueError):
+                continue
+            if len(actions) == 5:
+                break
+
+    chips: list[AnalysisContextItem] | None = None
+    raw_chips = payload.get("analysis_context_chips")
+    if isinstance(raw_chips, list):
+        parsed_chips: list[AnalysisContextItem] = []
+        for raw_chip in raw_chips:
+            if not isinstance(raw_chip, dict):
+                continue
+            try:
+                parsed_chips.append(_CONTEXT_ITEM_ADAPTER.validate_python(raw_chip))
+            except (ValidationError, ValueError):
+                continue
+            if len(parsed_chips) == 12:
+                break
+        if parsed_chips:
+            chips = parsed_chips
+    elif context_block is not None:
+        chips = list(context_block.items)
+
     raw_result_set_id = payload.get("result_set_id")
     result_set_id = (
         _clip(raw_result_set_id.strip(), 128)
         if isinstance(raw_result_set_id, str) and raw_result_set_id.strip()
         else None
     )
-    return tuple(blocks), result_set_id
+    route: Literal["QUERY", "CLARIFY"] = "CLARIFY" if is_bi_clarify and interaction is not None else "QUERY"
+    return _QueryUIProjection(
+        context_block=context_block,
+        display_blocks=tuple(blocks),
+        interaction=interaction,
+        actions=tuple(actions),
+        result_set_id=result_set_id,
+        route=route,
+        analysis_context_chips=chips,
+    )
 
 
 def _envelope(
@@ -2024,6 +2119,7 @@ def _envelope(
     state: Literal["streaming", "final", "failed"] = "final",
     actions: tuple[AgentUIAction, ...] = (),
     result_set_id: str | None = None,
+    analysis_context_chips: list[AnalysisContextItem] | None = None,
 ) -> AgentUIEnvelope:
     _check_card_budget(blocks)
     label = _accessibility(blocks)
@@ -2040,6 +2136,7 @@ def _envelope(
             route=route,
             result_set_id=result_set_id,
             accessibility_label=label,
+            analysis_context_chips=analysis_context_chips,
         ),
     )
 
@@ -2244,7 +2341,7 @@ def _check_card_budget(blocks: tuple[AgentUIBlock, ...]) -> None:
     """Guardrail #4: one display block and one interaction per message; process is exempt."""
 
     interactions = sum(isinstance(block, InteractionBlock) for block in blocks)
-    displays = sum(not isinstance(block, (InteractionBlock, ProcessBlock)) for block in blocks)
+    displays = sum(not isinstance(block, (InteractionBlock, ProcessBlock, AnalysisContextBlock)) for block in blocks)
     if interactions > 1 or displays > 1:
         raise ValueError(f"card budget exceeded: {displays} display, {interactions} interaction blocks")
 
@@ -2289,8 +2386,10 @@ def _accessibility_parts(blocks: Sequence[object], parts: list[str]) -> None:
             parts.extend(item.title for item in block.items[:5])
         elif isinstance(block, PaginationBlock):
             parts.append(f"第 {block.range_start}-{block.range_end} 条")
-        elif isinstance(block, ProcessBlock):
+        elif isinstance(block, (ProcessBlock, ChartBlock)):
             parts.append(block.title)
+        elif isinstance(block, AnalysisContextBlock):
+            parts.append(block.subject)
 
 
 def _message_number(message_id: str) -> int:

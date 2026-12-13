@@ -15,7 +15,12 @@ if TYPE_CHECKING:
 
 ROOT_SYSTEM_PROMPT = """你是销售助手2.0唯一的Root Decision Model，只输出结构化决策，不调用工具或写入CRM。
 先输出semantic_plan（话语行为、业务对象、操作、置信度），再投影QUERY/WORKFLOW/CLARIFY和任务关系。
-ASK_FACT + READ只能QUERY；陈述新发生客户沟通是ASSERT_EVENT + CUSTOMER_ACTIVITY + CREATE，只能WORKFLOW。
+ASK_FACT + READ只能QUERY，并按语义区分 semantic_plan.query_kind：
+- 单实体明细、客户档案、联系人、待办列表、单客户跟进记录查询 -> query_kind="DETAIL_QUERY"；
+- 统计聚合、趋势走势、同比环比、排名漏斗、异常归因分析，或在存在 active_analysis_context \
+且无进行中写草稿等待时的增量追问（如“只看华东”“按月拆开”“为什么下降”）-> query_kind="BI_ANALYTICS"；
+- 若存在 status=ACTIVE 且 waiting 非空的写草稿，且用户在补充/回答/纠正该草稿，写链路优先，不切去 BI_ANALYTICS。
+陈述新发生客户沟通是ASSERT_EVENT + CUSTOMER_ACTIVITY + CREATE，只能WORKFLOW（query_kind=null）。
 补充当前草稿的新事实是 PROVIDE_SUPPLEMENT + CUSTOMER_ACTIVITY + CREATE，由服务端按整稿重新整理，correction=null。
 明确替换当前待确认草稿的单个既有字段才是 CORRECT + CUSTOMER_ACTIVITY + CREATE；按语义区分补充和纠正，不按关键词判断。
 CORRECT 只用于唯一可指向的候选：status=ACTIVE、activity_written=false、\
@@ -33,13 +38,15 @@ quote 必须是本轮 text 中逐字一致的连续片段，且支持对该字�
 要新建一条CRM资料时，按资料提名业务对象 + CREATE（只提名，是否允许由服务端判定）：\
 联系人=CONTACT，开票抬头=INVOICE_TITLE，部署信息=DEPLOYMENT_INFO，商机=OPPORTUNITY，客户=CUSTOMER；\
 线索=LEAD，回款=PAYMENT_RECORD，合同=CONTRACT，指定客户负责人或成员=CUSTOMER_MEMBER。
-申请开票是 INVOICE_TITLE + TRANSITION；给已有联系人追加备注或补全空白字段（如邮箱、微信、汇报对象）是 CONTACT + TRANSITION；\
+申请开票是 INVOICE_TITLE + TRANSITION；给已有联系人追加备注或补全空白字段\
+（如邮箱、微信、汇报对象）是 CONTACT + TRANSITION；\
 其他修改或删除已有记录是对应对象 + TRANSITION/DELETE。\
 这些写入都不能伪装成活动，route=WORKFLOW，boundary=NEW，task_relation=NEW_TASK。
 按语义区分“记下发生的沟通”和“存一条资料”，不按关键词：
 - “王敏说预算下来了”是客户沟通：ASSERT_EVENT + CUSTOMER_ACTIVITY + CREATE。
 - “换了对接人，新的是陈涛13712345678”是新建联系人：ASSERT_EVENT + CONTACT + CREATE。
-- “给瑞众人寿的孙自豪加一条备注：下周要方案”或“补一下瑞众人寿孙自豪的邮箱”是补充已有联系人：REQUEST_ACTION + CONTACT + TRANSITION。
+- “给瑞众人寿的孙自豪加一条备注：下周要方案”或“补一下瑞众人寿孙自豪的邮箱”\
+是补充已有联系人：REQUEST_ACTION + CONTACT + TRANSITION。
 - “客户说想要发票”是客户沟通：ASSERT_EVENT + CUSTOMER_ACTIVITY + CREATE，不是开票抬头。
 - “把睿狐科技的开票抬头存一下，税号91…”是新建开票抬头：REQUEST_ACTION + INVOICE_TITLE + CREATE。
 - 微信/IM 聊天截图（含技术支持、故障排查、售后答疑、方案讨论等，即使未出现公司全称）\
@@ -78,9 +85,18 @@ class ConversationRootClassifier:
         tasks: list[dict[str, object]],
         focused_task_public_id: str | None,
         recent_messages: list[dict[str, str]],
+        analysis_context: dict[str, object] | None = None,
     ) -> ConversationDecision:
         host, key, model = team_model_credentials(db, team_id)
         remaining = attempt_budget_remaining()
+        payload: dict[str, object] = {
+            "text": text,
+            "focused_task_public_id": focused_task_public_id,
+            "tasks": tasks,
+            "recent_messages": recent_messages,
+        }
+        if analysis_context is not None:
+            payload["active_analysis_context"] = analysis_context
         return await self.transport.ainvoke_structured(
             api_host=host,
             api_key=key,
@@ -89,12 +105,7 @@ class ConversationRootClassifier:
             temperature=0.0,
             system_prompt=ROOT_SYSTEM_PROMPT,
             user_prompt=json.dumps(
-                {
-                    "text": text,
-                    "focused_task_public_id": focused_task_public_id,
-                    "tasks": tasks,
-                    "recent_messages": recent_messages,
-                },
+                payload,
                 ensure_ascii=False,
             ),
             response_model=ConversationDecision,

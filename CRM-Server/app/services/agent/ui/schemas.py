@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from functools import cache
 from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 from uuid import UUID  # noqa: TC003
@@ -85,9 +86,22 @@ class OpenEntityAction(AgentUIActionBase):
     type: Literal["open_entity"]
 
 
-class QueryRefinementAction(AgentUIActionBase):
-    type: Literal["query_refinement"]
+class RefinementPatchOp(AgentUIContractModel):
+    op: Literal["set", "remove"]
+    target: Literal["filter", "dimension", "time_window", "metric"]
+    key: str = Field(min_length=1, max_length=128)
+    display: str = Field(min_length=1, max_length=200)
 
+
+class RefinementPatch(AgentUIContractModel):
+    ops: list[RefinementPatchOp] = Field(min_length=1, max_length=8)
+
+
+class QueryRefinementAction(AgentUIActionBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"refinement_patch": None}
+
+    type: Literal["query_refinement"]
+    refinement_patch: RefinementPatch | None = None
 
 class StartWorkflowAction(AgentUIActionBase):
     type: Literal["start_workflow"]
@@ -178,9 +192,11 @@ class TableColumn(AgentUIContractModel):
 
 
 class TableCell(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"entity_ref": None}
+
     column_key: str = Field(min_length=1, max_length=128)
     value: AgentUIValue
-
+    entity_ref: EntityRef | None = None
 
 class TableRow(AgentUIContractModel):
     id: str = Field(min_length=1, max_length=128)
@@ -194,12 +210,176 @@ class TableRow(AgentUIContractModel):
         return self
 
 
+def _parse_iso_date(value: str, field_name: str) -> date:
+    if len(value) != 10 or value[4] != "-" or value[7] != "-":
+        raise ValueError(f"{field_name} must be YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be a valid YYYY-MM-DD date") from exc
+
+
+class UIAnalyticsTimeWindow(AgentUIContractModel):
+    start: str = Field(min_length=10, max_length=10)
+    end: str = Field(min_length=10, max_length=10)
+    grain: Literal["day", "week", "month", "quarter", "year"]
+    label: str = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> Self:
+        start_date = _parse_iso_date(self.start, "time_window.start")
+        end_date = _parse_iso_date(self.end, "time_window.end")
+        if end_date < start_date:
+            raise ValueError("time_window.end must be >= time_window.start")
+        if (end_date - start_date).days > 730:
+            raise ValueError("time_window span exceeds 730 days")
+        return self
+
+
+class UIVerifyRoute(AgentUIContractModel):
+    name: str = Field(min_length=1, max_length=128)
+    query: dict[Annotated[str, Field(min_length=1, max_length=64)], Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict, max_length=20
+    )
+
+
+class UIProvenanceMetadata(AgentUIContractModel):
+    metric_definition: str = Field(min_length=1, max_length=500)
+    time_window: UIAnalyticsTimeWindow
+    scope_label: str = Field(min_length=1, max_length=200)
+    scope_clipped: bool
+    scope_clip_reason: str | None = Field(default=None, min_length=1, max_length=500)
+    verify_route: UIVerifyRoute
+
+    @model_validator(mode="after")
+    def validate_clip_reason(self) -> Self:
+        if self.scope_clipped != (self.scope_clip_reason is not None):
+            raise ValueError("scope_clip_reason is required exactly when scope_clipped is true")
+        return self
+
+
+class ChartSeries(AgentUIContractModel):
+    key: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    role: Literal["primary", "comparison"]
+    comparison_kind: Literal["previous_period", "year_over_year", "segment"] | None = None
+    values: list[AgentUIValue] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_role_and_comparison(self) -> Self:
+        if (self.role == "comparison") != (self.comparison_kind is not None):
+            raise ValueError("comparison_kind is required exactly for comparison series")
+        return self
+
+
+class ChartCategory(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"drilldown_action_id": None}
+
+    key: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    drilldown_action_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ChartPoint(AgentUIContractModel):
+    key: str = Field(min_length=10, max_length=10)
+    label: str = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_point_key(self) -> Self:
+        _parse_iso_date(self.key, "points[].key")
+        return self
+
+
+class DrilldownTemplate(AgentUIContractModel):
+    label: str = Field(min_length=1, max_length=200)
+    dimension: str = Field(min_length=1, max_length=128)
+
+
+class ChartBlock(AgentUIBlockBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {
+        "unit": None,
+        "drilldown_action_template": None,
+    }
+
+    type: Literal["chart"]
+    chart_type: Literal["bar", "line", "donut", "funnel"]
+    title: str = Field(min_length=1, max_length=200)
+    unit: str | None = Field(default=None, min_length=1, max_length=20)
+    series: list[ChartSeries] = Field(min_length=1, max_length=5)
+    categories: list[ChartCategory] | None = None
+    points: list[ChartPoint] | None = None
+    drilldown_action_template: DrilldownTemplate | None = None
+    provenance: UIProvenanceMetadata
+
+    @model_validator(mode="after")
+    def validate_chart_shape(self) -> Self:
+        primary_indices = [idx for idx, item in enumerate(self.series) if item.role == "primary"]
+        if primary_indices != [0]:
+            raise ValueError("chart series must have exactly one primary series at index 0")
+        if self.chart_type in {"donut", "funnel"} and len(self.series) != 1:
+            raise ValueError(f"{self.chart_type} chart must have exactly one series")
+        series_keys = [item.key for item in self.series]
+        if len(series_keys) != len(set(series_keys)):
+            raise ValueError("chart series keys must be unique")
+
+        start_date = _parse_iso_date(self.provenance.time_window.start, "provenance.time_window.start")
+        end_date = _parse_iso_date(self.provenance.time_window.end, "provenance.time_window.end")
+        max_span = 730 if self.chart_type == "line" else 366
+        if (end_date - start_date).days > max_span:
+            raise ValueError(f"{self.chart_type} chart provenance time_window exceeds {max_span} days")
+
+        if self.chart_type == "line":
+            if self.categories is not None:
+                raise ValueError("line chart must not include categories")
+            if not self.points or len(self.points) > 100:
+                raise ValueError("line chart requires 1 to 100 points")
+            point_dates = [_parse_iso_date(point.key, "points[].key") for point in self.points]
+            if any(point_dates[i] >= point_dates[i + 1] for i in range(len(point_dates) - 1)):
+                raise ValueError("line chart points must be strictly ascending and unique")
+            axis_len = len(self.points)
+        else:
+            if self.points is not None:
+                raise ValueError(f"{self.chart_type} chart must not include points")
+            max_categories = {"bar": 50, "donut": 6, "funnel": 8}[self.chart_type]
+            if not self.categories or len(self.categories) > max_categories:
+                raise ValueError(f"{self.chart_type} chart requires 1 to {max_categories} categories")
+            category_keys = [cat.key for cat in self.categories]
+            if len(category_keys) != len(set(category_keys)):
+                raise ValueError("chart category keys must be unique")
+            if self.drilldown_action_template is None and any(
+                cat.drilldown_action_id is not None for cat in self.categories
+            ):
+                raise ValueError("drilldown_action_id requires drilldown_action_template")
+            axis_len = len(self.categories)
+
+        if any(len(item.values) != axis_len for item in self.series):
+            raise ValueError("each chart series values length must match categories or points length")
+        return self
+
+
+class AnalysisContextItem(AgentUIContractModel):
+    key: str = Field(min_length=1, max_length=128)
+    target: Literal["filter", "dimension", "time_window", "metric"]
+    label: str = Field(min_length=1, max_length=50)
+    display: str = Field(min_length=1, max_length=200)
+    origin: Literal["inherited", "current"]
+
+
+class AnalysisContextBlock(AgentUIBlockBase):
+    type: Literal["analysis_context"]
+    context_id: str = Field(min_length=1, max_length=128)
+    subject: str = Field(min_length=1, max_length=200)
+    items: list[AnalysisContextItem] = Field(min_length=1, max_length=12)
+
+
 class TableBlock(AgentUIBlockBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"provenance": None}
+
     type: Literal["table"]
     columns: list[TableColumn] = Field(min_length=1, max_length=20)
     rows: list[TableRow] = Field(default_factory=list, max_length=100)
     caption: str | None = Field(default=None, max_length=200)
-
+    provenance: UIProvenanceMetadata | None = None
     @model_validator(mode="after")
     def validate_table_shape(self) -> Self:
         column_keys = [column.key for column in self.columns]
@@ -267,8 +447,11 @@ class AgentUIMetric(AgentUIContractModel):
 
 
 class MetricGroupBlock(AgentUIBlockBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"provenance": None}
+
     type: Literal["metric_group"]
     metrics: list[AgentUIMetric] = Field(min_length=1, max_length=12)
+    provenance: UIProvenanceMetadata | None = None
 
 
 class NoticeBlock(AgentUIBlockBase):
@@ -625,6 +808,7 @@ CompositePart: TypeAlias = Annotated[
     | TableBlock
     | TimelineBlock
     | MetricGroupBlock
+    | ChartBlock
     | NoticeBlock
     | ErrorBlock
     | ActionResultBlock
@@ -648,6 +832,8 @@ AgentUIBlock: TypeAlias = Annotated[
     | TimelineBlock
     | ProcessBlock
     | MetricGroupBlock
+    | ChartBlock
+    | AnalysisContextBlock
     | NoticeBlock
     | ErrorBlock
     | InteractionBlock
@@ -666,11 +852,13 @@ class TurnUIPlan(AgentUIContractModel):
 
 
 class AgentUIMetadata(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"analysis_context_chips": None}
+
     display: AgentUIMessageDisplay = "MESSAGE"
     route: Literal["QUERY", "WORKFLOW", "CLARIFY", "CHITCHAT"] | None = None
     result_set_id: str | None = Field(default=None, min_length=1, max_length=128)
     accessibility_label: str | None = Field(default=None, max_length=10000)
-
+    analysis_context_chips: list[AnalysisContextItem] | None = Field(default=None, max_length=12)
 
 class AgentUIEnvelope(AgentUIContractModel):
     schema_version: Literal["crm.agent.ui.v1"]
@@ -688,11 +876,13 @@ class AgentUIEnvelope(AgentUIContractModel):
         block_ids.extend(part.id for block in self.blocks if isinstance(block, CompositeBlock) for part in block.blocks)
         if len(block_ids) != len(set(block_ids)):
             raise ValueError("block ids must be unique within an envelope")
+        context_indices = [idx for idx, block in enumerate(self.blocks) if isinstance(block, AnalysisContextBlock)]
+        if len(context_indices) > 1 or (context_indices and context_indices[0] != 0):
+            raise ValueError("at most one analysis_context block is allowed and it must be first")
         action_ids = [action.action_id for action in self.suggested_actions]
         if len(action_ids) != len(set(action_ids)):
             raise ValueError("suggested action ids must be unique within an envelope")
         return self
-
 
 class AppendTextOperation(AgentUIContractModel):
     op: Literal["append_text"]

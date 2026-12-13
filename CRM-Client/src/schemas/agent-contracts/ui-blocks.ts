@@ -53,9 +53,136 @@ export const TableColumnSchema = z.object({
   align: z.enum(['left', 'center', 'right']).default('left')
 }).strict()
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function parseIsoDate(value: string): Date | null {
+  if (!ISO_DATE_RE.test(value)) return null
+  const [year, month, day] = value.split('-').map(Number)
+  if (year === undefined || month === undefined || day === undefined) return null
+  const parsed = new Date(Date.UTC(year, month - 1, day))
+  if (
+    parsed.getUTCFullYear() !== year
+    || parsed.getUTCMonth() !== month - 1
+    || parsed.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return parsed
+}
+
+export const UIAnalyticsTimeWindowSchema = z.object({
+  start: z.string().length(10),
+  end: z.string().length(10),
+  grain: z.enum(['day', 'week', 'month', 'quarter', 'year']),
+  label: z.string().min(1).max(50)
+}).strict().superRefine((window, context) => {
+  const start = parseIsoDate(window.start)
+  const end = parseIsoDate(window.end)
+  if (start === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'time_window.start must be YYYY-MM-DD', path: ['start'] })
+  }
+  if (end === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'time_window.end must be YYYY-MM-DD', path: ['end'] })
+  }
+  if (start !== null && end !== null) {
+    const diffDays = (end.getTime() - start.getTime()) / 86_400_000
+    if (diffDays < 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'time_window.end must be >= time_window.start', path: ['end'] })
+    } else if (diffDays > 730) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'time_window span exceeds 730 days', path: ['end'] })
+    }
+  }
+})
+
+export const UIVerifyRouteSchema = z.object({
+  name: z.string().min(1).max(128),
+  query: z.record(z.string().min(1).max(64), z.string().max(500)).default({})
+}).strict().superRefine((route, context) => {
+  if (Object.keys(route.query).length > 20) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'verify_route.query cannot exceed 20 keys', path: ['query'] })
+  }
+})
+
+export const UIProvenanceMetadataSchema = z.object({
+  metric_definition: z.string().min(1).max(500),
+  time_window: UIAnalyticsTimeWindowSchema,
+  scope_label: z.string().min(1).max(200),
+  scope_clipped: z.boolean(),
+  scope_clip_reason: z.string().min(1).max(500).nullable().optional(),
+  verify_route: UIVerifyRouteSchema
+}).strict().superRefine((prov, context) => {
+  const hasReason = prov.scope_clip_reason != null
+  if (prov.scope_clipped !== hasReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'scope_clip_reason is required exactly when scope_clipped is true', path: ['scope_clip_reason'] })
+  }
+})
+
+export const ChartSeriesSchema = z.object({
+  key: z.string().min(1).max(128),
+  label: z.string().min(1).max(200),
+  role: z.enum(['primary', 'comparison']),
+  comparison_kind: z.enum(['previous_period', 'year_over_year', 'segment']).nullable().optional(),
+  values: z.array(AgentUIValueSchema).min(1).max(100)
+}).strict().superRefine((series, context) => {
+  const hasKind = series.comparison_kind != null
+  if ((series.role === 'comparison') !== hasKind) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'comparison_kind is required exactly for comparison series', path: ['comparison_kind'] })
+  }
+})
+
+export const ChartCategorySchema = z.object({
+  key: z.string().min(1).max(128),
+  label: z.string().min(1).max(200),
+  drilldown_action_id: z.string().min(1).max(128).nullable().optional()
+}).strict()
+
+export const ChartPointSchema = z.object({
+  key: z.string().length(10),
+  label: z.string().min(1).max(50)
+}).strict().superRefine((point, context) => {
+  if (parseIsoDate(point.key) === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'points[].key must be YYYY-MM-DD', path: ['key'] })
+  }
+})
+
+export const DrilldownTemplateSchema = z.object({
+  label: z.string().min(1).max(200),
+  dimension: z.string().min(1).max(128)
+}).strict()
+
+const ChartBlockObjectSchema = z.object({
+  id: z.string().min(1).max(128),
+  type: z.literal('chart'),
+  chart_type: z.enum(['bar', 'line', 'donut', 'funnel']),
+  title: z.string().min(1).max(200),
+  unit: z.string().min(1).max(20).nullable().optional(),
+  series: z.array(ChartSeriesSchema).min(1).max(5),
+  categories: z.array(ChartCategorySchema).nullable().optional(),
+  points: z.array(ChartPointSchema).nullable().optional(),
+  drilldown_action_template: DrilldownTemplateSchema.nullable().optional(),
+  provenance: UIProvenanceMetadataSchema
+}).strict()
+
+export const AnalysisContextItemSchema = z.object({
+  key: z.string().min(1).max(128),
+  target: z.enum(['filter', 'dimension', 'time_window', 'metric']),
+  label: z.string().min(1).max(50),
+  display: z.string().min(1).max(200),
+  origin: z.enum(['inherited', 'current'])
+}).strict()
+
+const AnalysisContextBlockObjectSchema = z.object({
+  id: z.string().min(1).max(128),
+  type: z.literal('analysis_context'),
+  context_id: z.string().min(1).max(128),
+  subject: z.string().min(1).max(200),
+  items: z.array(AnalysisContextItemSchema).min(1).max(12)
+}).strict()
+
 export const TableCellSchema = z.object({
   column_key: z.string().min(1).max(128),
-  value: AgentUIValueSchema
+  value: AgentUIValueSchema,
+  entity_ref: EntityRefSchema.nullable().optional()
 }).strict()
 
 export const TableRowSchema = z.object({
@@ -73,7 +200,8 @@ const TableBlockObjectSchema = z.object({
   type: z.literal('table'),
   columns: z.array(TableColumnSchema).min(1).max(20),
   rows: z.array(TableRowSchema).max(100).default([]),
-  caption: z.string().max(200).nullable().optional()
+  caption: z.string().max(200).nullable().optional(),
+  provenance: UIProvenanceMetadataSchema.nullable().optional()
 }).strict()
 
 export const TimelineItemSchema = z.object({
@@ -115,7 +243,8 @@ export const AgentUIMetricSchema = z.object({
 const MetricGroupBlockObjectSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.literal('metric_group'),
-  metrics: z.array(AgentUIMetricSchema).min(1).max(12)
+  metrics: z.array(AgentUIMetricSchema).min(1).max(12),
+  provenance: UIProvenanceMetadataSchema.nullable().optional()
 }).strict()
 
 const NoticeBlockObjectSchema = z.object({
@@ -167,6 +296,7 @@ const CompositePartSchema = z.discriminatedUnion('type', [
   TableBlockObjectSchema,
   TimelineBlockObjectSchema,
   MetricGroupBlockObjectSchema,
+  ChartBlockObjectSchema,
   NoticeBlockObjectSchema,
   ErrorBlockObjectSchema,
   ActionResultBlockObjectSchema,
@@ -188,6 +318,8 @@ const RawAgentUIBlockSchema = z.discriminatedUnion('type', [
   TimelineBlockObjectSchema,
   ProcessBlockObjectSchema,
   MetricGroupBlockObjectSchema,
+  ChartBlockObjectSchema,
+  AnalysisContextBlockObjectSchema,
   NoticeBlockObjectSchema,
   ErrorBlockObjectSchema,
   InteractionBlockObjectSchema,
@@ -245,6 +377,65 @@ function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (stri
     }
     if (block.total != null && block.range_end > block.total) {
       issue('range_end cannot exceed total', 'range_end')
+    }
+  }
+  if (block.type === 'chart') {
+    const primaryIndices = block.series
+      .map((item, idx) => (item.role === 'primary' ? idx : -1))
+      .filter(idx => idx !== -1)
+    if (primaryIndices.length !== 1 || primaryIndices[0] !== 0) {
+      issue('chart series must have exactly one primary series at index 0', 'series')
+    }
+    if ((block.chart_type === 'donut' || block.chart_type === 'funnel') && block.series.length !== 1) {
+      issue(`${block.chart_type} chart must have exactly one series`, 'series')
+    }
+    const seriesKeys = block.series.map(item => item.key)
+    if (new Set(seriesKeys).size !== seriesKeys.length) {
+      issue('chart series keys must be unique', 'series')
+    }
+    const start = parseIsoDate(block.provenance.time_window.start)
+    const end = parseIsoDate(block.provenance.time_window.end)
+    const maxSpan = block.chart_type === 'line' ? 730 : 366
+    if (start !== null && end !== null && (end.getTime() - start.getTime()) / 86_400_000 > maxSpan) {
+      issue(`${block.chart_type} chart provenance time_window exceeds ${maxSpan} days`, 'provenance')
+    }
+    let axisLen = 0
+    if (block.chart_type === 'line') {
+      if (block.categories != null) {
+        issue('line chart must not include categories', 'categories')
+      }
+      if (!block.points || block.points.length === 0 || block.points.length > 100) {
+        issue('line chart requires 1 to 100 points', 'points')
+      } else {
+        const dates = block.points.map(point => parseIsoDate(point.key))
+        for (let i = 0; i < dates.length - 1; i++) {
+          if (dates[i] !== null && dates[i + 1] !== null && dates[i]!.getTime() >= dates[i + 1]!.getTime()) {
+            issue('line chart points must be strictly ascending and unique', 'points')
+            break
+          }
+        }
+        axisLen = block.points.length
+      }
+    } else {
+      if (block.points != null) {
+        issue(`${block.chart_type} chart must not include points`, 'points')
+      }
+      const maxCategories = block.chart_type === 'bar' ? 50 : block.chart_type === 'donut' ? 6 : 8
+      if (!block.categories || block.categories.length === 0 || block.categories.length > maxCategories) {
+        issue(`${block.chart_type} chart requires 1 to ${maxCategories} categories`, 'categories')
+      } else {
+        const categoryKeys = block.categories.map(cat => cat.key)
+        if (new Set(categoryKeys).size !== categoryKeys.length) {
+          issue('chart category keys must be unique', 'categories')
+        }
+        if (block.drilldown_action_template == null && block.categories.some(cat => cat.drilldown_action_id != null)) {
+          issue('drilldown_action_id requires drilldown_action_template', 'categories')
+        }
+        axisLen = block.categories.length
+      }
+    }
+    if (axisLen > 0 && block.series.some(item => item.values.length !== axisLen)) {
+      issue('each chart series values length must match categories or points length', 'series')
     }
   }
 

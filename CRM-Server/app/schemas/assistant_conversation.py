@@ -84,6 +84,18 @@ class ConversationPaginationRequest(ConversationModel):
     client_request_id: str = Field(min_length=8, max_length=128)
 
 
+class ConversationRefinementRequest(ConversationModel):
+    action_id: str = Field(min_length=1, max_length=128)
+    expected_version: int = Field(ge=0)
+    client_request_id: str = Field(min_length=8, max_length=128)
+
+
+class ConversationClarificationRequest(ConversationModel):
+    submit_action_id: str = Field(min_length=1, max_length=128)
+    value: str = Field(min_length=1, max_length=64)
+    expected_version: int = Field(ge=0)
+    client_request_id: str = Field(min_length=8, max_length=128)
+
 class ConversationChoiceRequest(ConversationModel):
     entry_id: str = Field(min_length=1, max_length=64)
     choice: Literal["CONTINUE", "NEW", "CANCEL"]
