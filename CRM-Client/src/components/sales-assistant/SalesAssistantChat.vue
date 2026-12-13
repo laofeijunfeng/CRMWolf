@@ -25,6 +25,7 @@ import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
 import { CONVERSATION_LOAD_POLICIES, LOGIN_EXPIRED_MESSAGE, classifyConversationLoadError, responseDetail, type ConversationLoadError } from '@/components/sales-assistant/conversationLoadError'
 import type { ProcessBlock, ProcessItemMeta, ProcessItemStatus } from '@/components/agent-ui/agentUIProcess'
 import type { FeedbackError } from '@/types/feedback'
+import type { VerifyRoute } from '@/types/agentUi'
 import type { EntityRef, JsonObject } from '@/schemas/agent-contracts/common'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
@@ -1410,6 +1411,41 @@ const handlePagination = async (actionId: string): Promise<void> => {
   if (result.outcome === 'accepted') scrollToBottomForce(true)
 }
 
+const handleRefinement = async (actionId: string): Promise<void> => {
+  if (disposed || busy.value || conversation.value === null || actionId.trim() === '') return
+  const fingerprint = `refinement:${actionId}`
+  const request = {
+    action_id: actionId,
+    expected_version: conversation.value.version,
+    client_request_id: requestKey(fingerprint),
+  }
+  const result = await dispatchConversation(() => assistantApi.conversationRefinement(request), '', {
+    key: request.client_request_id,
+    fingerprint,
+    cardNotice: false,
+    onNotSaved: () => undefined,
+  })
+  if (result.outcome === 'accepted') scrollToBottomForce(true)
+}
+
+const handleClarification = async (submitActionId: string, value: string): Promise<void> => {
+  if (disposed || busy.value || conversation.value === null || submitActionId.trim() === '' || value.trim() === '') return
+  const fingerprint = `clarification:${submitActionId}:${value}`
+  const request = {
+    submit_action_id: submitActionId,
+    value,
+    expected_version: conversation.value.version,
+    client_request_id: requestKey(fingerprint),
+  }
+  const result = await dispatchConversation(() => assistantApi.conversationClarification(request), '', {
+    key: request.client_request_id,
+    fingerprint,
+    cardNotice: false,
+    onNotSaved: () => undefined,
+  })
+  if (result.outcome === 'accepted') scrollToBottomForce(true)
+}
+
 const canStopGeneration = computed(() => (
   processingInFlight.value
   && task.value !== null
@@ -2486,6 +2522,13 @@ const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: Json
     if (choice === 'CONTINUE' || choice === 'NEW') void chooseBoundary(entry, choice)
     return
   }
+  if (block.business_action === 'bi_clarify') {
+    const choice = values['choice']
+    if (typeof choice === 'string' && choice.trim() !== '') {
+      void handleClarification(actionId, choice)
+    }
+    return
+  }
   const source = entry.waiting
   if (entry.replayed || source === null || task.value?.public_id !== entry.ownTask?.public_id
     || !isSameWait(source, task.value?.waiting)) return
@@ -2516,6 +2559,30 @@ const openAssistantEntity = (entity: EntityRef): void => {
 const openAssistantLink = (link: ConversationLink): void => {
   const target = assistantPageRoute(link)
   if (target !== null) void router?.push(target)
+}
+
+const hasChartDrilldownAction = (entry: ChatEntry, actionId: string): boolean => {
+  const ui = entry.ui
+  if (ui == null) return false
+  return flattenAgentUIBlocks(ui.blocks).some((block) => (
+    block.type === 'chart'
+    && (block.categories?.some((category) => category.drilldown_action_id === actionId) ?? false)
+  ))
+}
+
+const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
+  const action = entry.ui?.suggested_actions.find((item) => item.action_id === actionId)
+  if (action?.type === 'query_refinement' || hasChartDrilldownAction(entry, actionId)) {
+    void handleRefinement(actionId)
+    return
+  }
+  void retryRootFailure(entry, actionId)
+}
+
+const openVerifyRoute = (route: VerifyRoute): void => {
+  if (router == null) return
+  if (typeof router.hasRoute === 'function' && !router.hasRoute(route.name)) return
+  void router.push({ name: route.name, query: route.query })
 }
 
 const showExplicitNone = (entry: ChatEntry): boolean => {
@@ -2638,8 +2705,10 @@ const recomputeProjectionCoverage = (): void => {
       const current = task.value
       const isCurrent = block.business_action === 'assistant_boundary'
         ? entry.boundary != null && entry.boundary.entry_id === conversation.value?.pending_choice?.entry_id
-        : !entry.replayed && current?.status === 'ACTIVE' && current.public_id === entry.ownTask?.public_id
-          && entry.waiting != null && isSameWait(entry.waiting, current.waiting)
+        : block.business_action === 'bi_clarify'
+          ? entry === entries.value[entries.value.length - 1]
+          : !entry.replayed && current?.status === 'ACTIVE' && current.public_id === entry.ownTask?.public_id
+            && entry.waiting != null && isSameWait(entry.waiting, current.waiting)
       const disposition = current?.follow_up_disposition
       const isDisposition = block.business_action === 'settle_follow_up_disposition'
       if (!isCurrent || (isDisposition && (disposition?.status !== 'ACTIVE' || disposition.settling === true))) {
@@ -3157,10 +3226,11 @@ void loadConversation()
                 :unknown-commit="isEntryUnknownCommit(entry)"
                 :reconciling="reconcilePhase === 'checking'"
                 @interaction="(actionId, values) => onAssistantInteraction(entry, actionId, values)"
-                @action="(actionId) => { void retryRootFailure(entry, actionId) }"
+                @action="(actionId) => { onAssistantAction(entry, actionId) }"
                 @open-entity="openAssistantEntity"
                 @reconcile="manualReconcileCheck"
                 @paginate="handlePagination"
+                @verify-route="openVerifyRoute"
               />
               <div v-else class="rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
               <div v-if="(entry.links?.length ?? 0) > 0" class="flex flex-wrap gap-space-2" data-assistant-links>

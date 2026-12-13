@@ -53,6 +53,12 @@ export const assistantEntityDetailRoute = (ref: EntityRef): RouteLocationRaw | n
       return { name: 'CustomerTracking', query: { customerId, taskId: ref.public_id } }
     }
   }
+  if (ref.resource === 'contract') {
+    const contractId = parseAgentContractId(ref.public_id)
+    if (contractId !== null) {
+      return { name: 'Contracts', query: { contractId: String(contractId) } }
+    }
+  }
   return null
 }
 

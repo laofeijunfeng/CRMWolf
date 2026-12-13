@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import AgentUIActionBar from './AgentUIActionBar.vue'
+import AgentUIAnalysisContextBar from './AgentUIAnalysisContextBar.vue'
+import AgentUIChartBlock from './AgentUIChartBlock.vue'
 import AgentUIActionResultBlock from './AgentUIActionResultBlock.vue'
 import AgentUIEntityCardBlock from './AgentUIEntityCardBlock.vue'
 import AgentUIEntityListBlock from './AgentUIEntityListBlock.vue'
@@ -17,6 +19,7 @@ import AgentUITimelineBlock from './AgentUITimelineBlock.vue'
 import type { InteractionNotice } from './interactionNotice'
 import { flattenAgentUIBlocks } from '@/schemas/agent-contracts'
 import type { AgentUIBlock, AgentUIEnvelope, EntityRef, JsonObject } from '@/schemas/agent-contracts'
+import type { VerifyRoute } from '@/types/agentUi'
 
 type InteractionBlock = Extract<AgentUIBlock, { type: 'interaction' }>
 
@@ -39,6 +42,7 @@ const emit = defineEmits<{
   'open-entity': [entityRef: EntityRef]
   reconcile: []
   paginate: [actionId: string]
+  'verify-route': [route: VerifyRoute]
 }>()
 
 const forwardInteraction = (actionId: string, values: JsonObject): void => {
@@ -59,6 +63,8 @@ const isCompactTaskMessage = computed(() => (
   compactTaskBlocks.value.length > 0
   && compactTaskBlocks.value.length === blocks.value.length
 ))
+const hasAnalysisContextBlock = computed(() => blocks.value.some((block) => block.type === 'analysis_context'))
+const metadataAnalysisContextChips = computed(() => props.message.metadata.analysis_context_chips ?? [])
 </script>
 
 <template>
@@ -73,7 +79,12 @@ const isCompactTaskMessage = computed(() => (
       :locked-action-ids="lockedActionIds ?? EMPTY_ACTION_IDS"
       @submit="forwardInteraction"
     />
-    <template v-else v-for="block in blocks" :key="block.id">
+    <template v-else>
+      <AgentUIAnalysisContextBar
+        v-if="!hasAnalysisContextBlock && metadataAnalysisContextChips.length > 0"
+        :items="metadataAnalysisContextChips"
+      />
+      <template v-for="block in blocks" :key="block.id">
       <AgentUITextBlock v-if="block.type === 'text'" :block="block" />
       <AgentUIEntityListBlock
         v-else-if="block.type === 'entity_list'"
@@ -86,14 +97,37 @@ const isCompactTaskMessage = computed(() => (
         :disabled="disabled === true"
         @action="emit('action', $event)"
       />
-      <AgentUITableBlock v-else-if="block.type === 'table'" :block="block" />
+      <AgentUITableBlock
+        v-else-if="block.type === 'table'"
+        :block="block"
+        :disabled="disabled === true"
+        @open-entity="emit('open-entity', $event)"
+        @verify-route="emit('verify-route', $event)"
+      />
+      <AgentUIChartBlock
+        v-else-if="block.type === 'chart'"
+        :block="block"
+        :disabled="disabled === true"
+        @action="emit('action', $event)"
+        @verify-route="emit('verify-route', $event)"
+      />
+      <AgentUIAnalysisContextBar
+        v-else-if="block.type === 'analysis_context'"
+        :items="block.items"
+        :subject="block.subject"
+      />
       <AgentUITimelineBlock v-else-if="block.type === 'timeline'" :block="block" />
       <AgentUIProcessBlock
         v-else-if="block.type === 'process'"
         :block="block"
         :step-started-at="stepStartedAt"
       />
-      <AgentUIMetricGroupBlock v-else-if="block.type === 'metric_group'" :block="block" />
+      <AgentUIMetricGroupBlock
+        v-else-if="block.type === 'metric_group'"
+        :block="block"
+        :disabled="disabled === true"
+        @verify-route="emit('verify-route', $event)"
+      />
       <AgentUINoticeBlock v-else-if="block.type === 'notice'" :block="block" />
       <AgentUIErrorBlock v-else-if="block.type === 'error'" :block="block" />
       <AgentUIInteractionBlock
@@ -119,6 +153,7 @@ const isCompactTaskMessage = computed(() => (
         :disabled="disabled === true"
         @action="emit('paginate', $event)"
       />
+    </template>
     </template>
     <AgentUIActionBar
       :actions="message.suggested_actions"
