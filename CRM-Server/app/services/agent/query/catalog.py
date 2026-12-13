@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.services.agent.bi.semantic_registry import SemanticRegistry
     from app.services.agent.query.schemas import CRMFilterOperator, CRMResource
 
 
@@ -36,54 +39,25 @@ class CRMQueryResourceDefinition:
         return self.filterable_fields.get(field, frozenset())
 
 
-_CUSTOMER_FILTERS: Mapping[str, frozenset[CRMFilterOperator]] = MappingProxyType(
-    {
-        "public_id": frozenset({"eq"}),
-        "account_name": frozenset({"eq", "contains"}),
-        "city": frozenset({"eq", "in"}),
-        "industry": frozenset({"eq", "in", "not_in"}),
-        "status": frozenset({"eq", "in", "not_in"}),
-        "owner_id": frozenset({"eq", "in"}),
-        "acquisition_source": frozenset({"eq", "in"}),
-        "company_scale": frozenset({"eq", "in"}),
-        "created_time": frozenset({"gte", "lte", "between"}),
-        "keyword": frozenset({"contains"}),
-    }
-)
+def definitions_from_registry(registry: SemanticRegistry) -> dict[CRMResource, CRMQueryResourceDefinition]:
+    """Derive catalog entries from registered themes so each resource is declared once."""
 
-_CUSTOMER = CRMQueryResourceDefinition(
-    resource="customer",
-    adapter_key="customers_api",
-    default_projection=(
-        "public_id",
-        "account_name",
-        "city",
-        "industry",
-        "status",
-        "owner",
-    ),
-    projection_fields=frozenset(
-        {
-            "public_id",
-            "account_name",
-            "city",
-            "industry",
-            "status",
-            "owner",
-            "owner_id",
-            "acquisition_source",
-            "company_scale",
-            "created_time",
-            "last_modified_time",
-        }
-    ),
-    filterable_fields=_CUSTOMER_FILTERS,
-    sortable_fields=frozenset({"created_time", "last_modified_time", "account_name", "city", "status"}),
-    relations=frozenset({"contacts", "activities", "opportunities", "contracts", "payments", "invoices"}),
-    default_scope="accessible",
-    allowed_scopes=frozenset({"accessible", "mine", "team"}),
-    team_scope_permission="customer:view:all",
-)
+    return {
+        theme.key: CRMQueryResourceDefinition(
+            resource=theme.key,
+            adapter_key=theme.adapter_key,
+            default_projection=theme.query.default_projection,
+            projection_fields=theme.query.projection_fields,
+            filterable_fields=theme.query.filterable_fields,
+            sortable_fields=theme.query.sortable_fields,
+            relations=theme.query.relations,
+            default_scope=theme.query.default_scope,
+            allowed_scopes=theme.query.allowed_scopes,
+            team_scope_permission=theme.all_permission,
+        )
+        for theme in registry.themes()
+    }
+
 
 _CONTACT = CRMQueryResourceDefinition(
     resource="contact",
@@ -247,7 +221,7 @@ _COMPLETED_WORK = CRMQueryResourceDefinition(
 
 _DEFAULT_DEFINITIONS: Mapping[CRMResource, CRMQueryResourceDefinition] = MappingProxyType(
     {
-        "customer": _CUSTOMER,
+        **definitions_from_registry(DEFAULT_SEMANTIC_REGISTRY),
         "contact": _CONTACT,
         "customer_activity": _CUSTOMER_ACTIVITY,
         "deployment_info": _DEPLOYMENT_INFO,
@@ -255,7 +229,6 @@ _DEFAULT_DEFINITIONS: Mapping[CRMResource, CRMQueryResourceDefinition] = Mapping
         "completed_work": _COMPLETED_WORK,
     }
 )
-
 
 class CRMQueryCatalog:
     """Resolve resource capabilities without exposing transport implementation."""

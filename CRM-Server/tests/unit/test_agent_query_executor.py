@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.services.agent.query import CRMFilter, CRMQuerySpec, CRMSort
+from app.services.agent.query import CRMFilter, CRMMetric, CRMQuerySpec, CRMSort
 from app.services.agent.query.executor import CRMQueryExecutionError, DefaultCRMQueryExecutor
 from app.services.agent.tools.api_client import CRMAPIClientError
 from app.services.agent.tools.base import AgentToolContext
@@ -934,3 +934,28 @@ async def test_executor_expands_follow_up_tracking_time_range_for_authoritative_
         {"field": "tracking_time", "op": "after", "value": "2026-08-01T00:00:00"},
         {"field": "tracking_time", "op": "before", "value": "2026-08-22T00:00:00"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_executor_refuses_policy_valid_aggregates_until_the_bi_compiler_exists() -> None:
+    client = FakeAPIClient({"items": [], "total": 0})
+    spec = CRMQuerySpec(
+        resource="customer",
+        projection=["industry", "customer_count"],
+        metrics=[CRMMetric(key="customer_count", operator="count")],
+        group_by=["industry"],
+    )
+    context = AgentToolContext(
+        db=Mock(),
+        team_id=7,
+        user_id=42,
+        session_id=11,
+        authorization="Bearer signed-token",
+        permission_codes=frozenset({"customer:view:own"}),
+    )
+
+    with pytest.raises(CRMQueryExecutionError) as raised:
+        await DefaultCRMQueryExecutor(api_client=client).execute(spec, context)  # type: ignore[arg-type]
+
+    assert raised.value.error.code == "QUERY_UNSUPPORTED"
+    assert client.calls == []

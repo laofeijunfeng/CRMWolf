@@ -21,7 +21,7 @@ from app.services.agent.query.adapters import (
 )
 from app.services.agent.query.catalog import CRMQueryCatalog
 from app.services.agent.query.cursor import CRMQueryCursorError
-from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator
+from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator, is_analytics_spec
 from app.services.agent.query.schemas import CRMQueryResult, CRMQuerySpec, EntityRef, GroundedFact, QueryError
 from app.services.agent.tools.api_client import CRMAPIClientError, InternalCRMAPIClient
 
@@ -165,6 +165,15 @@ class DefaultCRMQueryExecutor:
     ) -> CRMQueryResult:
         try:
             validated = self._validator.validate(spec, context)
+            if is_analytics_spec(validated):
+                # Detail adapters would silently drop metrics; aggregates wait for the BI compiler.
+                raise CRMQueryExecutionError(
+                    QueryError(
+                        code="QUERY_UNSUPPORTED",
+                        message="aggregate query compiler is not available yet",
+                        retryable=False,
+                    )
+                )
             definition = self._catalog.resolve(validated.resource)
             adapter = self._adapters.get(definition.adapter_key)
             if adapter is None:
