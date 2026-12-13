@@ -1,9 +1,11 @@
 """Payment plan and payment record themes."""
+# ruff: noqa: RUF001
 
 from __future__ import annotations
 
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.services.agent.bi.semantic_registry import (
+    DerivedMetric,
     DimensionDefinition,
     JoinDefinition,
     MetricDefinition,
@@ -16,6 +18,8 @@ _PLAN_DIMENSIONS = (
     DimensionDefinition("status", "回款计划状态", "status"),
     DimensionDefinition("due_date", "计划回款日期", "due_date", kind="temporal"),
     DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
+    DimensionDefinition("contract", "合同", "contract_id", kind="entity", entity="contract"),
+    DimensionDefinition("payment_plan", "回款计划", "id", kind="entity", entity="payment_plan"),
 )
 
 PAYMENT_PLAN_THEME = ThemeDefinition(
@@ -34,11 +38,23 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
         MetricDefinition(
             "planned_amount_total", "计划回款金额", "sum", "money", "计划回款金额合计", field="planned_amount"
         ),
+        MetricDefinition(
+            "overdue_amount",
+            "逾期未回款金额",
+            "sum",
+            "money",
+            "有效合同下逾期回款计划的未核销金额合计（扣除已审批回款）",
+            field="planned_amount",
+            base_rule="overdue_plan",
+            measure="approved_unpaid",
+        ),
     ),
     joins=(
         JoinDefinition("contract", "many_to_one", "contract_id", "id"),
         JoinDefinition("payment", "one_to_many", "id", "payment_plan_id"),
     ),
+    public_id_column="id",
+    display_column="plan_number",
 )
 
 _RECORD_DIMENSIONS = (
@@ -75,6 +91,24 @@ PAYMENT_THEME = ThemeDefinition(
         MetricDefinition(
             "payment_avg_amount", "平均回款金额", "avg", "money", "实际回款金额平均值", field="actual_amount"
         ),
+        MetricDefinition(
+            "confirmed_payment_amount",
+            "已确认回款金额",
+            "sum",
+            "money",
+            "财务已确认入账的回款金额合计（与销售看板口径一致；个人范围按合同创建人过滤）",
+            field="actual_amount",
+            base_rule="confirmed_payment",
+        ),
     ),
     joins=(JoinDefinition("payment_plan", "many_to_one", "payment_plan_id", "id"),),
+    derived_metrics=(
+        DerivedMetric(
+            key="payment_rate",
+            label="回款率",
+            definition="已确认回款金额 / 看板合同金额（分母为 0 时返回空）",
+            numerator="confirmed_payment_amount",
+            denominator="dashboard_contract_amount",
+        ),
+    ),
 )

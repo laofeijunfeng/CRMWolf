@@ -1,4 +1,5 @@
 """Contract theme; every metric counts only valid contracts."""
+# ruff: noqa: RUF001
 
 from __future__ import annotations
 
@@ -32,6 +33,9 @@ _DIMENSIONS = (
     DimensionDefinition("effective_date", "生效日期", "effective_date", kind="temporal"),
     DimensionDefinition("expiry_date", "到期日期", "expiry_date", kind="temporal"),
     DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
+    DimensionDefinition("customer", "客户", "customer_id", kind="entity", entity="customer"),
+    DimensionDefinition("opportunity", "商机", "opportunity_id", kind="entity", entity="opportunity"),
+    DimensionDefinition("contract", "合同", "id", kind="entity", entity="contract"),
 )
 
 CONTRACT_THEME = ThemeDefinition(
@@ -76,10 +80,29 @@ CONTRACT_THEME = ThemeDefinition(
             field="total_amount",
             base_rule="valid_contract",
         ),
+        MetricDefinition(
+            "dashboard_contract_count",
+            "看板合同数",
+            "count",
+            "number",
+            "未作废且未删除合同数量（含草稿，与销售看板口径一致）",
+            base_rule="non_revoked_contract",
+        ),
+        MetricDefinition(
+            "dashboard_contract_amount",
+            "看板合同金额",
+            "sum",
+            "money",
+            "未作废且未删除合同金额合计（含草稿，与销售看板口径一致）",
+            field="total_amount",
+            base_rule="non_revoked_contract",
+        ),
     ),
     joins=(
         JoinDefinition("customer", "many_to_one", "customer_id", "id"),
         JoinDefinition("opportunity", "many_to_one", "opportunity_id", "id"),
         JoinDefinition("payment_plan", "one_to_many", "id", "contract_id"),
     ),
+    public_id_column="id",
+    display_column="contract_name",
 )

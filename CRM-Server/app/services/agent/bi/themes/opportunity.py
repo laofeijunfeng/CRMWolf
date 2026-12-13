@@ -32,6 +32,8 @@ _DIMENSIONS = (
     DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
     DimensionDefinition("expected_closing_date", "预计成交日期", "expected_closing_date", kind="temporal"),
     DimensionDefinition("actual_closing_date", "实际成交日期", "actual_closing_date", kind="temporal"),
+    DimensionDefinition("customer", "客户", "customer_id", kind="entity", entity="customer"),
+    DimensionDefinition("opportunity", "商机", "id", kind="entity", entity="opportunity"),
 )
 
 OPPORTUNITY_THEME = ThemeDefinition(
@@ -70,4 +72,6 @@ OPPORTUNITY_THEME = ThemeDefinition(
         JoinDefinition("customer", "many_to_one", "customer_id", "id"),
         JoinDefinition("contract", "one_to_many", "id", "opportunity_id"),
     ),
+    public_id_column="public_id",
+    display_column="opportunity_name",
 )
