@@ -391,9 +391,22 @@ def build_refinement_actions(
             )
         )
 
+    default_time_field = spec.time_field
+    if default_time_field is None and theme is not None:
+        temporal_keys = {d.key for d in theme.dimensions if d.kind == "temporal"}
+        default_time_field = next((f.field for f in spec.filters if f.field in temporal_keys), None)
+        if default_time_field is None:
+            default_time_field = next((d.key for d in theme.dimensions if d.kind == "temporal"), None)
+
     # 1. Offer previous-period comparison if none active and time window is closed.
-    if spec.compare_period is None and result.provenance.time_window is not None:
-        next_spec = spec.model_copy(update={"compare_period": "previous_period"})
+    if (
+        spec.compare_period is None
+        and result.provenance.time_window is not None
+        and default_time_field is not None
+    ):
+        next_spec = spec.model_copy(
+            update={"compare_period": "previous_period", "time_field": default_time_field}
+        )
         _add_suggested(
             "对比上一周期",
             next_spec,
@@ -401,14 +414,20 @@ def build_refinement_actions(
         )
 
     # 2. Offer monthly trend if not yet using a time_grain and theme has a temporal dimension.
-    if spec.time_grain is None and theme is not None and any(d.kind == "temporal" for d in theme.dimensions):
-        next_spec = spec.model_copy(update={"time_grain": "month", "group_by": [], "chart_hint": "line"})
+    if spec.time_grain is None and default_time_field is not None:
+        next_spec = spec.model_copy(
+            update={
+                "time_grain": "month",
+                "time_field": default_time_field,
+                "group_by": [],
+                "chart_hint": "line",
+            }
+        )
         _add_suggested(
             "按月看趋势",
             next_spec,
             [RefinementPatchOp(op="set", target="time_window", key="time_grain", display="按月趋势")],
         )
-
     # 3. Offer grouping by a category dimension if not grouped yet.
     if not spec.group_by and theme is not None:
         category_dim = next((d for d in theme.dimensions if d.kind == "category"), None)

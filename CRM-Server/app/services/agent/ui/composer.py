@@ -368,16 +368,16 @@ class AgentUIComposer:
                 return key
             except ValueError:
                 return None
-        if len(key) == 7 and key[4] == "-":
-            candidate = f"{key}-01"
+        if len(key) == 7 and key[4:6] == "-Q" and key[6] in {"1", "2", "3", "4"}:
+            month = (int(key[6]) - 1) * 3 + 1
+            candidate = f"{key[:4]}-{month:02d}-01"
             try:
                 date.fromisoformat(candidate)
                 return candidate
             except ValueError:
                 return None
-        if len(key) == 7 and key[4:6] == "-Q" and key[6] in {"1", "2", "3", "4"}:
-            month = (int(key[6]) - 1) * 3 + 1
-            candidate = f"{key[:4]}-{month:02d}-01"
+        if len(key) == 7 and key[4] == "-":
+            candidate = f"{key}-01"
             try:
                 date.fromisoformat(candidate)
                 return candidate
