@@ -266,6 +266,7 @@ class BIAnalyticsExecutor:
                     "event_action": "execute",
                     "resource_type": spec.resource,
                     "operator_id": context.user_id,
+                    "user_id": context.user_id,
                     "team_id": context.team_id,
                     "request_id": context.action_id or context.workflow_id or str(context.session_id),
                     "themes": themes,
