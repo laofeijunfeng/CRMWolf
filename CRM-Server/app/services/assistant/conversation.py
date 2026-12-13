@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import inspect
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from time import monotonic
 from typing import TYPE_CHECKING, Literal, Protocol, cast
@@ -20,6 +21,7 @@ from app.schemas.assistant_conversation import (
     ConversationAttachmentRef,
     ConversationBoundary,
     ConversationChoiceRequest,
+    ConversationClarificationRequest,
     ConversationCommandRequest,
     ConversationDecision,
     ConversationDispositionProjection,
@@ -31,6 +33,7 @@ from app.schemas.assistant_conversation import (
     ConversationMessageMention,
     ConversationPaginationRequest,
     ConversationProjection,
+    ConversationRefinementRequest,
     ConversationReply,
     ConversationRequestStatus,
     ConversationTextRequest,
@@ -105,6 +108,14 @@ if TYPE_CHECKING:
     from app.models.assistant import AssistantTask
     from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
     from app.models.customer import Customer
+    from app.services.agent.bi.orchestrator import (
+        AnalysisContextState,
+        BIAnalyticsOrchestrator,
+        BIOrchestrationResult,
+        IssuedClarificationRecord,
+        IssuedRefinementRecord,
+        StepCallback,
+    )
     from app.services.agent.orchestrator.query_executor import CRMQueryAgentExecutor
     from app.services.agent.query import CRMQueryAgentModelConfig
     from app.services.agent.query.executor import CRMQueryExecutor
@@ -178,6 +189,7 @@ class ConversationService:
         *,
         query_executor: CRMQueryAgentExecutor | None = None,
         query_spec_executor: CRMQueryExecutor | None = None,
+        bi_orchestrator: BIAnalyticsOrchestrator | None = None,
         vision_extractor: AttachmentVisionExtractor | None = None,
     ) -> None:
         self.classifier = classifier or ConversationRootClassifier()
@@ -185,6 +197,7 @@ class ConversationService:
         # this service at import time, before settings and model clients are needed.
         self._query_executor = query_executor
         self._query_spec_executor = query_spec_executor
+        self._bi_orchestrator = bi_orchestrator
         self.vision_extractor: AttachmentVisionExtractor = vision_extractor or OpenAIAttachmentVisionExtractor()
 
     # The shared Agent stack imports LangChain; only query paths may load it (X1 runtime isolation).
@@ -194,6 +207,12 @@ class ConversationService:
 
         return AgentUIComposer()
 
+    def _bi_orchestrator_instance(self) -> BIAnalyticsOrchestrator:
+        if self._bi_orchestrator is None:
+            from app.services.agent.bi.orchestrator import BIAnalyticsOrchestrator
+
+            self._bi_orchestrator = BIAnalyticsOrchestrator()
+        return self._bi_orchestrator
     def open(self, db: Session, *, team_id: int, user_id: int) -> ConversationView:
         conversation, created = crud.open_conversation(db, team_id=team_id, user_id=user_id)
         if created:
@@ -653,6 +672,7 @@ class ConversationService:
         user_id: int,
         request: ConversationTextRequest,
         authorization: str | None = None,
+        on_step: StepCallback | None = None,
     ) -> ConversationReply:
         conversation = self._conversation(db, team_id, user_id)
         raw = request.text.strip()
@@ -693,7 +713,7 @@ class ConversationService:
                 }
                 db.commit()
         return await self._process_root_entry(
-            db, conversation, entry, lease_version=lease_version, authorization=authorization
+            db, conversation, entry, lease_version=lease_version, authorization=authorization, on_step=on_step
         )
 
     async def retry_entry(
@@ -723,6 +743,7 @@ class ConversationService:
         *,
         lease_version: int,
         authorization: str | None,
+        on_step: StepCallback | None = None,
     ) -> ConversationReply:
         stored = entry.command_json.get("root_deadline")
         deadline = (
@@ -734,7 +755,7 @@ class ConversationService:
         token = bind_absolute_attempt_deadline(deadline)
         try:
             return await self._process_root_attempt(
-                db, conversation, entry, lease_version=lease_version, authorization=authorization
+                db, conversation, entry, lease_version=lease_version, authorization=authorization, on_step=on_step
             )
         finally:
             reset_attempt_deadline(token)
@@ -747,6 +768,7 @@ class ConversationService:
         *,
         lease_version: int,
         authorization: str | None,
+        on_step: StepCallback | None = None,
     ) -> ConversationReply:
         if entry.state == "ROUTING":
             remaining = attempt_budget_remaining()
@@ -832,7 +854,9 @@ class ConversationService:
             entry.command_json = {**entry.command_json, "route_candidate_ids": [task.public_id for task in tasks]}
             entry.state = "ROUTED"
             crud.save(db, conversation, entry, lease_version=lease_version)
-        return await self._route(db, conversation, entry, lease_version=lease_version, authorization=authorization)
+        return await self._route(
+            db, conversation, entry, lease_version=lease_version, authorization=authorization, on_step=on_step
+        )
 
     async def _classify_root(
         self,
@@ -856,15 +880,23 @@ class ConversationService:
         crud.save(db, conversation, entry, lease_version=lease_version)
         started = monotonic()
         try:
-            decision = await self.classifier.classify(
-                db,
-                team_id=conversation.team_id,
-                # Routing reads the opening; a long transcript is organized in segments later.
-                text=text[:SINGLE_CALL_LIMIT],
-                tasks=self._root_context(tasks),
-                focused_task_public_id=conversation.focused_task_public_id,
-                recent_messages=recent_messages,
+            has_active_write_waiting = any(load_waiting(task) is not None for task in tasks)
+            latest_bi_ctx = (
+                None if has_active_write_waiting else self._latest_analysis_context(db, conversation)
             )
+            classify_kwargs: dict[str, object] = {
+                "team_id": conversation.team_id,
+                # Routing reads the opening; a long transcript is organized in segments later.
+                "text": text[:SINGLE_CALL_LIMIT],
+                "tasks": self._root_context(tasks),
+                "focused_task_public_id": conversation.focused_task_public_id,
+                "recent_messages": recent_messages,
+            }
+            if "analysis_context" in inspect.signature(self.classifier.classify).parameters:
+                classify_kwargs["analysis_context"] = (
+                    latest_bi_ctx.to_router_summary() if latest_bi_ctx is not None else None
+                )
+            decision = await self.classifier.classify(db, **classify_kwargs)  # type: ignore[arg-type]
             remaining = attempt_budget_remaining()
             if remaining is not None and remaining <= 0:
                 raise AssistantLLMError("模型服务响应超时", code=AssistantFailureCode.UPSTREAM_TIMEOUT)
@@ -957,6 +989,7 @@ class ConversationService:
         *,
         lease_version: int,
         authorization: str | None,
+        on_step: StepCallback | None = None,
     ) -> ConversationReply:
         decision = ConversationDecision.model_validate(entry.decision_json)
         if entry.task_public_id and isinstance(entry.command_json.get("prepared_input"), dict):
@@ -1001,6 +1034,21 @@ class ConversationService:
                 links=verdict.links,
                 reply_category=verdict.reply_category,
             )
+        if verdict.route == "bi_analytics":
+            waiting_target = (
+                crud.owned_task(db, conversation, decision.target_task_public_id)
+                if decision.field_answer and decision.target_task_public_id
+                else None
+            )
+            if waiting_target is None or load_waiting(waiting_target) is None:
+                return await self._handle_bi_analytics(
+                    db,
+                    conversation,
+                    entry,
+                    lease_version=lease_version,
+                    authorization=authorization,
+                    on_step=on_step,
+                )
         if verdict.route == "query":
             return await self._handle_query(
                 db, conversation, entry, lease_version=lease_version, authorization=authorization
@@ -1811,6 +1859,219 @@ class ConversationService:
             process_status=None,
         )
 
+    async def refine(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+        request: ConversationRefinementRequest,
+        authorization: str | None = None,
+    ) -> ConversationReply:
+        """Deterministically execute a server-issued BI QueryRefinementAction without LLM calls."""
+
+        from app.services.agent.bi.orchestrator import validate_issued_refinement
+        from app.services.agent.tools.base import AgentToolContext
+
+        conversation = self._conversation(db, team_id, user_id)
+        source_entry, record = self._lookup_bi_refinement(db, conversation, request.action_id)
+        validated = validate_issued_refinement(
+            record,
+            conversation_id=conversation.id,
+            team_id=team_id,
+            user_id=user_id,
+        )
+        entry, execute, lease_version = crud.claim(
+            db,
+            conversation,
+            key=request.client_request_id,
+            payload={"operation": "bi_refinement", "action_id": request.action_id},
+            text=validated.label,
+            expected_version=request.expected_version,
+        )
+        if not execute:
+            return self._reply(db, conversation, entry)
+        if source_entry is not None:
+            raw_actions = source_entry.command_json.get("refinement_actions")
+            stored_actions = dict(raw_actions) if isinstance(raw_actions, dict) else {}
+            consumed_record = validated.model_copy(update={"consumed_at": datetime.now(UTC).isoformat()})
+            stored_actions[request.action_id] = consumed_record.model_dump(mode="json")
+            source_entry.command_json = {**source_entry.command_json, "refinement_actions": stored_actions}
+            db.commit()
+        try:
+            codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
+            tool_context = AgentToolContext(
+                db=db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                session_id=conversation.id,
+                authorization=authorization or "",
+                permission_codes=frozenset(codes),
+                deadline_at=monotonic() + self._query_budget_seconds(),
+            )
+            orchestration = await self._bi_orchestrator_instance().execute_spec(
+                spec=validated.target_spec,
+                tool_context=tool_context,
+                conversation_id=conversation.id,
+                previous_context=validated.base_context,
+            )
+        except Exception as exc:
+            return self._finish_query_failure(
+                db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
+            )
+        return self._finish_bi_orchestration(db, conversation, entry, orchestration, lease_version=lease_version)
+
+    async def clarify(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+        request: ConversationClarificationRequest,
+        authorization: str | None = None,
+    ) -> ConversationReply:
+        """Deterministically execute a user-selected S5 BI clarification option and freeze the card."""
+
+        from app.services.agent.bi.orchestrator import validate_issued_clarification
+        from app.services.agent.tools.base import AgentToolContext
+
+        conversation = self._conversation(db, team_id, user_id)
+        source_entry, record = self._lookup_bi_clarification(db, conversation, request.submit_action_id)
+        validated, option = validate_issued_clarification(
+            record,
+            value=request.value,
+            conversation_id=conversation.id,
+            team_id=team_id,
+            user_id=user_id,
+        )
+        entry, execute, lease_version = crud.claim(
+            db,
+            conversation,
+            key=request.client_request_id,
+            payload={
+                "operation": "bi_clarification",
+                "submit_action_id": request.submit_action_id,
+                "value": request.value,
+            },
+            text=option.label,
+            expected_version=request.expected_version,
+        )
+        if not execute:
+            return self._reply(db, conversation, entry)
+        if source_entry is not None:
+            consumed_record = validated.model_copy(
+                update={"consumed_at": datetime.now(UTC).isoformat(), "selected_value": option.value}
+            )
+            updated_cmd = {
+                **source_entry.command_json,
+                "bi_clarification": consumed_record.model_dump(mode="json"),
+            }
+            raw_query_ui = updated_cmd.get("query_ui")
+            if isinstance(raw_query_ui, dict):
+                updated_cmd["query_ui"] = {
+                    **raw_query_ui,
+                    "clarification_frozen": True,
+                    "clarification_selected_value": option.value,
+                }
+            source_entry.command_json = updated_cmd
+            db.commit()
+        try:
+            codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
+            tool_context = AgentToolContext(
+                db=db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                session_id=conversation.id,
+                authorization=authorization or "",
+                permission_codes=frozenset(codes),
+                deadline_at=monotonic() + self._query_budget_seconds(),
+            )
+            orchestration = await self._bi_orchestrator_instance().execute_spec(
+                spec=option.query_spec,
+                tool_context=tool_context,
+                conversation_id=conversation.id,
+                previous_context=validated.base_context,
+                locked_definitions={validated.ambiguity_key: option.locked_definition},
+            )
+        except Exception as exc:
+            return self._finish_query_failure(
+                db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
+            )
+        return self._finish_bi_orchestration(db, conversation, entry, orchestration, lease_version=lease_version)
+
+    async def _handle_bi_analytics(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        lease_version: int,
+        authorization: str | None,
+        on_step: StepCallback | None = None,
+    ) -> ConversationReply:
+        from app.services.agent.tools.base import AgentToolContext
+
+        previous_context = self._latest_analysis_context(db, conversation)
+        try:
+            codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
+            tool_context = AgentToolContext(
+                db=db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                session_id=conversation.id,
+                authorization=authorization or "",
+                permission_codes=frozenset(codes),
+                deadline_at=monotonic() + self._query_budget_seconds(),
+            )
+            orchestration = await self._bi_orchestrator_instance().handle_question(
+                text=_effective_text(entry),
+                tool_context=tool_context,
+                conversation_id=conversation.id,
+                previous_context=previous_context,
+                on_step=on_step,
+            )
+        except Exception as exc:
+            return self._finish_query_failure(
+                db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
+            )
+        return self._finish_bi_orchestration(db, conversation, entry, orchestration, lease_version=lease_version)
+
+    def _finish_bi_orchestration(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        orchestration: BIOrchestrationResult,
+        *,
+        lease_version: int,
+    ) -> ConversationReply:
+        composition = self._composer.compose_bi_result(orchestration)
+        query_ui_payload: dict[str, object] = {
+            "blocks": [block.model_dump(mode="json") for block in composition.body.blocks],
+            "suggested_actions": [action.model_dump(mode="json") for action in composition.body.suggested_actions],
+            "result_set_id": composition.body.metadata.result_set_id,
+            "route": composition.body.metadata.route,
+        }
+        if composition.body.metadata.analysis_context_chips is not None:
+            query_ui_payload["analysis_context_chips"] = [
+                chip.model_dump(mode="json") for chip in composition.body.metadata.analysis_context_chips
+            ]
+        update: dict[str, object] = {
+            "query_ui": query_ui_payload,
+            "process_steps": orchestration.process_steps,
+        }
+        if orchestration.analysis_context is not None:
+            update["analysis_context"] = orchestration.analysis_context.model_dump(mode="json")
+        if orchestration.issued_refinements:
+            update["refinement_actions"] = {
+                action_id: rec.model_dump(mode="json")
+                for action_id, rec in orchestration.issued_refinements.items()
+            }
+        if orchestration.issued_clarification is not None:
+            update["bi_clarification"] = orchestration.issued_clarification.model_dump(mode="json")
+        entry.command_json = {**entry.command_json, **update}
+        return self._finish_message(db, conversation, entry, composition.content, lease_version=lease_version)
+
     async def _handle_query(
         self,
         db: Session,
@@ -2169,6 +2430,89 @@ class ConversationService:
                 if isinstance(spec, dict):
                     return spec
         return None
+
+    @staticmethod
+    def _latest_analysis_context(
+        db: Session, conversation: AssistantConversation
+    ) -> AnalysisContextState | None:
+        from app.models.assistant_conversation import AssistantConversationEntry
+        from app.services.agent.bi.orchestrator import AnalysisContextState
+
+        rows = (
+            db.query(AssistantConversationEntry)
+            .filter_by(
+                conversation_id=conversation.id,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+            )
+            .order_by(AssistantConversationEntry.id.desc())
+            .limit(40)
+            .all()
+        )
+        for row in rows:
+            raw = row.command_json.get("analysis_context")
+            if isinstance(raw, dict):
+                try:
+                    return AnalysisContextState.model_validate(raw)
+                except ValidationError:
+                    continue
+        return None
+
+    @staticmethod
+    def _lookup_bi_refinement(
+        db: Session, conversation: AssistantConversation, action_id: str
+    ) -> tuple[AssistantConversationEntry | None, IssuedRefinementRecord | None]:
+        from app.models.assistant_conversation import AssistantConversationEntry
+        from app.services.agent.bi.orchestrator import IssuedRefinementRecord
+
+        rows = (
+            db.query(AssistantConversationEntry)
+            .filter_by(
+                conversation_id=conversation.id,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+            )
+            .order_by(AssistantConversationEntry.id.desc())
+            .limit(40)
+            .all()
+        )
+        for row in rows:
+            actions = row.command_json.get("refinement_actions")
+            if isinstance(actions, dict) and action_id in actions:
+                raw = actions.get(action_id)
+                if isinstance(raw, dict):
+                    try:
+                        return row, IssuedRefinementRecord.model_validate(raw)
+                    except ValidationError:
+                        return row, None
+        return None, None
+
+    @staticmethod
+    def _lookup_bi_clarification(
+        db: Session, conversation: AssistantConversation, submit_action_id: str
+    ) -> tuple[AssistantConversationEntry | None, IssuedClarificationRecord | None]:
+        from app.models.assistant_conversation import AssistantConversationEntry
+        from app.services.agent.bi.orchestrator import IssuedClarificationRecord
+
+        rows = (
+            db.query(AssistantConversationEntry)
+            .filter_by(
+                conversation_id=conversation.id,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+            )
+            .order_by(AssistantConversationEntry.id.desc())
+            .limit(40)
+            .all()
+        )
+        for row in rows:
+            raw = row.command_json.get("bi_clarification")
+            if isinstance(raw, dict) and raw.get("submit_action_id") == submit_action_id:
+                try:
+                    return row, IssuedClarificationRecord.model_validate(raw)
+                except ValidationError:
+                    return row, None
+        return None, None
 
 
 def _stored_explicit_action(raw: object) -> TaskKind | None:

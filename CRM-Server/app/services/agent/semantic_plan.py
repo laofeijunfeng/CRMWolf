@@ -65,6 +65,7 @@ QueryPlanTemporalKind: TypeAlias = Literal[
     "custom",
     "unspecified",
 ]
+QueryKind: TypeAlias = Literal["DETAIL_QUERY", "BI_ANALYTICS"]
 
 
 class AgentQueryTemporalPlan(BaseModel):
@@ -108,6 +109,7 @@ class AgentSemanticPlan(BaseModel):
     customer_reference: str | None = Field(default=None, max_length=255)
     activity_content: str | None = Field(default=None, max_length=20_000)
     query_target: str | None = Field(default=None, max_length=2_000)
+    query_kind: QueryKind | None = None
     # Query details are optional because older model outputs and write plans do
     # not need them.  When present, they let Query execute from the same Root
     # semantic intake instead of making a second provider call.
@@ -144,6 +146,12 @@ def semantic_plan_is_read(plan: object) -> bool:
 
     return getattr(plan, "speech_act", None) == "ASK_FACT" and getattr(plan, "operation", None) == "READ"
 
+
+
+def semantic_plan_is_bi_analytics(plan: object) -> bool:
+    """Return whether the structured plan explicitly requests BI analytics."""
+
+    return semantic_plan_is_read(plan) and getattr(plan, "query_kind", None) == "BI_ANALYTICS"
 
 def semantic_plan_is_write(plan: object) -> bool:
     """Return whether the structured plan represents a mutating user act."""

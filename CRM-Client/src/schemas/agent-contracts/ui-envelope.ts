@@ -1,13 +1,14 @@
 import { z } from 'zod'
 
 import { AgentUIActionSchema } from './ui-actions'
-import { AgentUIBlockSchema } from './ui-blocks'
+import { AgentUIBlockSchema, AnalysisContextItemSchema } from './ui-blocks'
 
 export const AgentUIMetadataSchema = z.object({
   display: z.enum(['MESSAGE', 'STATE_UPDATE']).default('MESSAGE'),
   route: z.enum(['QUERY', 'WORKFLOW', 'CLARIFY', 'CHITCHAT']).nullable().optional(),
   result_set_id: z.string().min(1).max(128).nullable().optional(),
-  accessibility_label: z.string().max(10000).nullable().optional()
+  accessibility_label: z.string().max(10000).nullable().optional(),
+  analysis_context_chips: z.array(AnalysisContextItemSchema).max(12).nullable().optional()
 }).strict()
 
 export const AgentUIEnvelopeSchema = z.object({
@@ -25,6 +26,12 @@ export const AgentUIEnvelopeSchema = z.object({
   ))
   if (new Set(blockIds).size !== blockIds.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'block ids must be unique within an envelope', path: ['blocks'] })
+  }
+  const contextIndices = envelope.blocks
+    .map((block, idx) => (block.type === 'analysis_context' ? idx : -1))
+    .filter(idx => idx !== -1)
+  if (contextIndices.length > 1 || (contextIndices.length === 1 && contextIndices[0] !== 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'at most one analysis_context block is allowed and it must be first', path: ['blocks'] })
   }
   const actionIds = envelope.suggested_actions.map(action => action.action_id)
   if (new Set(actionIds).size !== actionIds.length) {

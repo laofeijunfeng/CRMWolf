@@ -7,7 +7,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,11 +34,13 @@ from app.schemas.assistant import (
 from app.schemas.assistant_conversation import (
     AssistantAttachmentUploadResponse,
     ConversationChoiceRequest,
+    ConversationClarificationRequest,
     ConversationCommandRequest,
     ConversationEntryRetryRequest,
     ConversationFocusRequest,
     ConversationKindRequest,
     ConversationPaginationRequest,
+    ConversationRefinementRequest,
     ConversationReply,
     ConversationRequestStatus,
     ConversationTextRequest,
@@ -77,6 +79,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from app.models.user import User
+    from app.services.agent.bi.orchestrator import ProcessStepSnapshot
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -930,6 +933,140 @@ async def conversation_pagination(
             request=request,
             authorization=f"Bearer {credentials.credentials}",
         )
+    except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/conversation/messages/stream")
+async def conversation_text_stream(
+    request: ConversationTextRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> StreamingResponse:
+    """Submit a conversation message and stream ProcessBlock progress frames over SSE."""
+    from app.services.agent.ui.schemas import ProcessBlock, ProcessItem
+    from app.services.assistant.events import encode_sse
+
+    _require_owned_attachments(request, team_id=team_id, user_id=int(current_user.id))
+    queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue()
+
+    async def on_step(steps: list[ProcessStepSnapshot]) -> None:
+        if not steps:
+            return
+        block = ProcessBlock(
+            id="b_process_1",
+            type="process",
+            title="分析进度",
+            items=[
+                ProcessItem(
+                    key=step.key,
+                    title=step.title,
+                    status=step.status,
+                    description=step.description,
+                )
+                for step in steps[:20]
+            ],
+        )
+        await queue.put(("process", block.model_dump(mode="json")))
+
+    async def run_turn() -> None:
+        try:
+            reply = await _conversation_service.submit_text(
+                db,
+                team_id=team_id,
+                user_id=int(current_user.id),
+                request=request,
+                authorization=f"Bearer {credentials.credentials}",
+                on_step=on_step,
+            )
+            await queue.put(("reply", reply.model_dump(mode="json")))
+        except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
+            db.rollback()
+            await queue.put(("error", {"code": "CONFLICT", "message": str(exc)}))
+        except Exception:
+            db.rollback()
+            logger.exception("conversation_text_stream failed")
+            await queue.put(("error", {"code": "INTERNAL_ERROR", "message": "处理失败，请重试。"}))
+        finally:
+            await queue.put(None)
+
+    worker = asyncio.create_task(run_turn())
+
+    async def stream() -> AsyncIterator[str]:
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    return
+                event_name, payload = item
+                yield encode_sse(event_name, payload)
+        finally:
+            if not worker.done():
+                worker.cancel()
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
+
+
+@router.post("/conversation/refinement", response_model=ConversationReply)
+async def conversation_refinement(
+    request: ConversationRefinementRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> ConversationReply:
+    from app.services.agent.bi.orchestrator import BIActionValidationError
+
+    try:
+        return await _conversation_service.refine(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            request=request,
+            authorization=f"Bearer {credentials.credentials}",
+        )
+    except BIActionValidationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/conversation/clarification", response_model=ConversationReply)
+async def conversation_clarification(
+    request: ConversationClarificationRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> ConversationReply:
+    from app.services.agent.bi.orchestrator import BIActionValidationError
+
+    try:
+        return await _conversation_service.clarify(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            request=request,
+            authorization=f"Bearer {credentials.credentials}",
+        )
+    except BIActionValidationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc

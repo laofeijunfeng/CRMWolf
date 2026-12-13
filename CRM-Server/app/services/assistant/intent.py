@@ -74,7 +74,7 @@ QUERY_REFUSAL_MESSAGE = not_written(f"销售助手不做查询，查询请到客
 
 @dataclass(frozen=True)
 class IntentVerdict:
-    route: Literal["activity", "entity", "intent_question", "query", "refuse"]
+    route: Literal["activity", "entity", "intent_question", "query", "bi_analytics", "refuse"]
     task_kind: TaskKind = "customer_activity"
     message: str = ""
     links: tuple[ConversationLink, ...] = ()
@@ -112,6 +112,8 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments:
             return IntentVerdict(route="intent_question", task_kind="customer_activity")
         return _refuse(UNCLEAR_MESSAGE, reply_category="unclear_intent")
     if plan.speech_act == "ASK_FACT" and operation == "READ":
+        if plan.query_kind == "BI_ANALYTICS":
+            return IntentVerdict(route="bi_analytics")
         return IntentVerdict(route="query")
     if obj == "CUSTOMER_MEMBER":
         return _refuse("设置客户负责人或成员请到客户详情处理", _CUSTOMERS)

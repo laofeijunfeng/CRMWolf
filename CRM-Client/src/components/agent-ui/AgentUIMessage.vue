@@ -114,7 +114,7 @@ const isCompactTaskMessage = computed(() => (
         @open-entity="emit('open-entity', $event)"
       />
       <AgentUIPaginationBlock
-        v-else
+        v-else-if="block.type === 'pagination'"
         :block="block"
         :disabled="disabled === true"
         @action="emit('paginate', $event)"

@@ -61,7 +61,22 @@ const ActionBaseShape = {
 }
 
 export const OpenEntityActionSchema = z.object({ ...ActionBaseShape, type: z.literal('open_entity') }).strict()
-export const QueryRefinementActionSchema = z.object({ ...ActionBaseShape, type: z.literal('query_refinement') }).strict()
+export const RefinementPatchOpSchema = z.object({
+  op: z.enum(['set', 'remove']),
+  target: z.enum(['filter', 'dimension', 'time_window', 'metric']),
+  key: z.string().min(1).max(128),
+  display: z.string().min(1).max(200)
+}).strict()
+
+export const RefinementPatchSchema = z.object({
+  ops: z.array(RefinementPatchOpSchema).min(1).max(8)
+}).strict()
+
+export const QueryRefinementActionSchema = z.object({
+  ...ActionBaseShape,
+  type: z.literal('query_refinement'),
+  refinement_patch: RefinementPatchSchema.nullable().optional()
+}).strict()
 export const StartWorkflowActionSchema = z.object({ ...ActionBaseShape, type: z.literal('start_workflow') }).strict()
 export const SubmitInteractionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('submit_interaction') }).strict()
 export const RetryActionSchema = z.object({ ...ActionBaseShape, type: z.literal('retry') }).strict()
@@ -75,4 +90,6 @@ export const AgentUIActionSchema = z.discriminatedUnion('type', [
 ])
 
 export type AgentUIValue = z.infer<typeof AgentUIValueSchema>
+export type RefinementPatchOp = z.infer<typeof RefinementPatchOpSchema>
+export type RefinementPatch = z.infer<typeof RefinementPatchSchema>
 export type AgentUIAction = z.infer<typeof AgentUIActionSchema>
