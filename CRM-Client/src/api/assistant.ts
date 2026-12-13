@@ -398,6 +398,25 @@ export const assistantApi = {
     const payload: unknown = await request.post('/v1/assistant/conversation/pagination', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
+  async conversationRefinement(input: {
+    action_id: string
+    expected_version: number
+    client_request_id: string
+  }): Promise<ConversationReply> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.post('/v1/assistant/conversation/refinement', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
+    return ConversationReplySchema.parse(payload)
+  },
+  async conversationClarification(input: {
+    submit_action_id: string
+    value: string
+    expected_version: number
+    client_request_id: string
+  }): Promise<ConversationReply> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.post('/v1/assistant/conversation/clarification', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
+    return ConversationReplySchema.parse(payload)
+  },
   async retryConversationEntry(entryId: string, expectedVersion: number): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post(

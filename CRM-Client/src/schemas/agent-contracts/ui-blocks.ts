@@ -409,7 +409,9 @@ function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (stri
       } else {
         const dates = block.points.map(point => parseIsoDate(point.key))
         for (let i = 0; i < dates.length - 1; i++) {
-          if (dates[i] !== null && dates[i + 1] !== null && dates[i]!.getTime() >= dates[i + 1]!.getTime()) {
+          const current = dates[i]
+          const next = dates[i + 1]
+          if (current !== null && current !== undefined && next !== null && next !== undefined && current.getTime() >= next.getTime()) {
             issue('line chart points must be strictly ascending and unique', 'points')
             break
           }

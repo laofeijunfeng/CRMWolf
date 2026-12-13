@@ -33,6 +33,21 @@ describe('sales assistant receipt navigation', () => {
     })
   })
 
+  it('opens a contract entity using its numeric public id', () => {
+    expect(assistantEntityDetailRoute({
+      resource: 'contract',
+      public_id: '42',
+      display_name: '年度订阅合同',
+      ref_id: 'contract:42',
+    })).toEqual({ name: 'Contracts', query: { contractId: '42' } })
+    expect(assistantEntityDetailRoute({
+      resource: 'contract',
+      public_id: 'bad-id',
+      display_name: '异常合同',
+      ref_id: 'contract:bad',
+    })).toBeNull()
+  })
+
   it('does not infer a customer from a name, an approval ID, or a malformed public ID', () => {
     expect(assistantEntityDetailRoute({ ...customer, public_id: 'cus_wrong' })).toBeNull()
     expect(assistantEntityDetailRoute({ ...opportunity, display_name: customerId, attributes: { approval_id: 42 } })).toBeNull()
