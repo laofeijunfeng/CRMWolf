@@ -219,11 +219,14 @@ class CRMQueryResult(QueryContractModel):
 
 class AggregateBucket(QueryContractModel):
     """One server-computed aggregate point; ``display`` is the only text a UI may show."""
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"entity_ref": None}
+
 
     key: str = Field(min_length=1, max_length=128)
     label: str = Field(min_length=1, max_length=200)
     value: Decimal | None
     display: str | None = Field(min_length=1, max_length=64)
+    entity_ref: EntityRef | None = None
 
     @model_validator(mode="after")
     def display_only_for_present_values(self) -> Self:

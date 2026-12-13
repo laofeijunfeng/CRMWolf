@@ -70,4 +70,6 @@ CUSTOMER_THEME = ThemeDefinition(
         JoinDefinition("opportunity", "one_to_many", "id", "customer_id"),
         JoinDefinition("contract", "one_to_many", "id", "customer_id"),
     ),
+    public_id_column="public_id",
+    display_column="account_name",
 )

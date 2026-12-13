@@ -166,11 +166,11 @@ class DefaultCRMQueryExecutor:
         try:
             validated = self._validator.validate(spec, context)
             if is_analytics_spec(validated):
-                # Detail adapters would silently drop metrics; aggregates wait for the BI compiler.
+                # Detail adapters would silently drop metrics; aggregates are served by BIAnalyticsExecutor.
                 raise CRMQueryExecutionError(
                     QueryError(
                         code="QUERY_UNSUPPORTED",
-                        message="aggregate query compiler is not available yet",
+                        message="aggregate queries are served by BIAnalyticsExecutor (app.services.agent.bi.executor)",
                         retryable=False,
                     )
                 )

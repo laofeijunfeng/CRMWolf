@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from app.permissions.catalog import CATALOG_CODES
 
@@ -28,11 +28,17 @@ if TYPE_CHECKING:
         CRMResource,
     )
 
-DimensionKind: TypeAlias = Literal["category", "temporal"]
+DimensionKind: TypeAlias = Literal["category", "temporal", "entity"]
 JoinCardinality: TypeAlias = Literal["many_to_one", "one_to_many"]
 OwnPredicate: TypeAlias = Literal["owner_or_member", "owner", "contract_owner", "contract_creator"]
-MetricBaseRule: TypeAlias = Literal["valid_contract", "won_opportunity"]
-
+MetricBaseRule: TypeAlias = Literal[
+    "valid_contract",
+    "won_opportunity",
+    "non_revoked_contract",
+    "confirmed_payment",
+    "overdue_plan",
+]
+MetricMeasure: TypeAlias = Literal["approved_unpaid"]
 MAX_PATH_HOPS = 3
 _HIGH_CARDINALITY_KEYS = frozenset(
     {"name", "account_name", "public_id", "address", "notes", "remark", "description", "loss_reason"}
@@ -58,6 +64,7 @@ class DimensionDefinition:
     kind: DimensionKind = "category"
     segments: tuple[tuple[str, str], ...] = ()
     upper_bounds: tuple[Decimal, ...] = ()
+    entity: CRMResource | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,19 @@ class MetricDefinition:
     definition: str
     field: str | None = None
     base_rule: MetricBaseRule | None = None
+    measure: MetricMeasure | None = None
+
+
+@dataclass(frozen=True)
+class DerivedMetric:
+    """Ratio metric computed from a local numerator metric and a registered denominator metric."""
+
+    key: str
+    label: str
+    definition: str
+    numerator: str
+    denominator: str
+    value_format: AnalyticsValueFormat = "ratio"
 
 
 @dataclass(frozen=True)
@@ -97,19 +117,20 @@ class ThemeQueryFields:
 
     @classmethod
     def from_dimensions(cls, dimensions: tuple[DimensionDefinition, ...]) -> ThemeQueryFields:
-        """Fields for a theme with no detail adapter: its dimensions, nothing more."""
+        """Fields for a theme with no detail adapter: its non-entity dimensions, nothing more."""
 
-        keys = tuple(item.key for item in dimensions)
+        usable = tuple(item for item in dimensions if item.kind != "entity")
+        keys = tuple(item.key for item in usable)
         return cls(
             default_projection=keys,
             projection_fields=frozenset(keys),
             filterable_fields=MappingProxyType(
                 {
                     item.key: _TEMPORAL_OPERATORS if item.kind == "temporal" else _CATEGORY_OPERATORS
-                    for item in dimensions
+                    for item in usable
                 }
             ),
-            sortable_fields=frozenset(item.key for item in dimensions if item.kind == "temporal"),
+            sortable_fields=frozenset(item.key for item in usable if item.kind == "temporal"),
             relations=frozenset(),
         )
 
@@ -120,7 +141,7 @@ class ThemeDefinition:
 
     key: CRMResource
     label: str
-    model: type
+    model: type[Any]
     adapter_key: str
     own_permission: str
     all_permission: str
@@ -130,12 +151,17 @@ class ThemeDefinition:
     dimensions: tuple[DimensionDefinition, ...]
     metrics: tuple[MetricDefinition, ...]
     joins: tuple[JoinDefinition, ...] = ()
+    derived_metrics: tuple[DerivedMetric, ...] = ()
+    public_id_column: str = "id"
+    display_column: str | None = None
     _dimensions: Mapping[str, DimensionDefinition] = field(init=False, repr=False, compare=False)
     _metrics: Mapping[str, MetricDefinition] = field(init=False, repr=False, compare=False)
+    _derived: Mapping[str, DerivedMetric] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_dimensions", MappingProxyType({item.key: item for item in self.dimensions}))
         object.__setattr__(self, "_metrics", MappingProxyType({item.key: item for item in self.metrics}))
+        object.__setattr__(self, "_derived", MappingProxyType({item.key: item for item in self.derived_metrics}))
 
     def dimension(self, key: str) -> DimensionDefinition | None:
         return self._dimensions.get(key)
@@ -143,6 +169,8 @@ class ThemeDefinition:
     def metric(self, key: str) -> MetricDefinition | None:
         return self._metrics.get(key)
 
+    def derived_metric(self, key: str) -> DerivedMetric | None:
+        return self._derived.get(key)
     @property
     def temporal_fields(self) -> frozenset[str]:
         return frozenset(item.key for item in self.dimensions if item.kind == "temporal")
@@ -175,6 +203,9 @@ class SemanticRegistry:
 
     def get(self, key: str) -> ThemeDefinition | None:
         return self._themes.get(key)
+
+    def metric_owner(self, key: str) -> tuple[ThemeDefinition, MetricDefinition] | None:
+        return self._metric_owners.get(key)
 
     def resolve_path(self, origin: CRMResource, path: str) -> ResolvedPath | None:
         """Resolve ``<target_theme>.<field>`` along the unique shortest many_to_one path."""
@@ -212,12 +243,33 @@ class SemanticRegistry:
 
     def _check(self, themes: tuple[ThemeDefinition, ...]) -> None:
         metric_keys: set[str] = set()
+        owners: dict[str, tuple[ThemeDefinition, MetricDefinition]] = {}
         for theme in themes:
             self._check_theme(theme)
             for metric in theme.metrics:
                 if metric.key in metric_keys:
                     raise SemanticRegistryError(f"duplicate metric key: {metric.key}")
                 metric_keys.add(metric.key)
+                owners[metric.key] = (theme, metric)
+        for theme in themes:
+            for derived in theme.derived_metrics:
+                if derived.key in metric_keys:
+                    raise SemanticRegistryError(f"duplicate metric key: {derived.key}")
+                metric_keys.add(derived.key)
+                num_owner = owners.get(derived.numerator)
+                if num_owner is None:
+                    raise SemanticRegistryError(
+                        f"{theme.key}.{derived.key}: unknown numerator metric: {derived.numerator}"
+                    )
+                if num_owner[0].key != theme.key:
+                    raise SemanticRegistryError(
+                        f"{theme.key}.{derived.key}: numerator must belong to {theme.key}: {derived.numerator}"
+                    )
+                if derived.denominator not in owners:
+                    raise SemanticRegistryError(
+                        f"{theme.key}.{derived.key}: unknown denominator metric: {derived.denominator}"
+                    )
+        self._metric_owners: Mapping[str, tuple[ThemeDefinition, MetricDefinition]] = MappingProxyType(owners)
 
     def _check_theme(self, theme: ThemeDefinition) -> None:
         for code in (theme.own_permission, theme.all_permission):
@@ -227,6 +279,9 @@ class SemanticRegistry:
             raise SemanticRegistryError(f"{theme.key}: verify_route_name is required")
         if not theme.metrics:
             raise SemanticRegistryError(f"{theme.key}: at least one metric is required")
+        self._require_column(theme, theme.model, theme.public_id_column)
+        if theme.display_column is not None:
+            self._require_column(theme, theme.model, theme.display_column)
         query = theme.query
         if not set(query.default_projection) <= query.projection_fields:
             raise SemanticRegistryError(f"{theme.key}: default projection must be declared projection fields")
@@ -243,6 +298,8 @@ class SemanticRegistry:
         for metric in theme.metrics:
             if (metric.operator == "count") != (metric.field is None):
                 raise SemanticRegistryError(f"{theme.key}.{metric.key}: only count metrics omit field")
+            if metric.measure is not None and metric.operator != "sum":
+                raise SemanticRegistryError(f"{theme.key}.{metric.key}: custom measure requires sum operator")
             if metric.field is not None:
                 self._require_column(theme, theme.model, metric.field)
 
@@ -262,7 +319,22 @@ class SemanticRegistry:
             raise SemanticRegistryError(f"{theme.key}.{dimension.key}: bucket segments must be bounds + 1")
         if dimension.kind == "temporal" and dimension.segments:
             raise SemanticRegistryError(f"{theme.key}.{dimension.key}: temporal dimensions cannot be bucketed")
-
+        if dimension.kind == "entity":
+            if dimension.entity is None:
+                raise SemanticRegistryError(f"{theme.key}.{dimension.key}: entity dimension must declare target entity")
+            target = self._themes.get(dimension.entity)
+            if target is None:
+                raise SemanticRegistryError(
+                    f"{theme.key}.{dimension.key}: unknown entity target: {dimension.entity}"
+                )
+            if not target.display_column:
+                raise SemanticRegistryError(
+                    f"{theme.key}.{dimension.key}: entity target must declare display_column: {dimension.entity}"
+                )
+            if dimension.segments or dimension.upper_bounds:
+                raise SemanticRegistryError(f"{theme.key}.{dimension.key}: entity dimensions cannot be bucketed")
+        elif dimension.entity is not None:
+            raise SemanticRegistryError(f"{theme.key}.{dimension.key}: non-entity dimension must not set entity")
     @staticmethod
     def _require_column(theme: ThemeDefinition, model: type, column: str) -> None:
         if not hasattr(model, column):

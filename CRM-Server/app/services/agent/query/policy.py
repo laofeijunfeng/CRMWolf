@@ -153,7 +153,9 @@ class QueryPolicyValidator:
         if len(set(spec.group_by)) != len(spec.group_by):
             self._reject("QUERY_INVALID", "group_by dimensions must be unique")
         for field in spec.group_by:
-            self._require_dimension(dimensions, field)
+            _owner, dimension = self._require_dimension(dimensions, field)
+            if dimension.kind == "entity" and spec.top_n is None:
+                self._reject("QUERY_INVALID", f"entity group_by requires top_n: {field}", field=field)
 
         max_span_days = MAX_MONTHLY_TREND_SPAN_DAYS if spec.time_grain == "month" else MAX_ANALYTICS_SPAN_DAYS
         for condition in spec.filters:
@@ -184,6 +186,7 @@ class QueryPolicyValidator:
                     )
         self._validate_closed_ranges(spec, dimensions, max_span_days)
         self._validate_time_axis(spec, theme)
+        self._validate_derived_metrics(spec, theme, dimensions, context)
 
         output_fields = {*spec.group_by, *(metric.key for metric in spec.metrics)}
         if spec.time_grain is not None and spec.time_field is not None:
@@ -252,12 +255,68 @@ class QueryPolicyValidator:
         for metric in spec.metrics:
             registered = theme.metric(metric.key)
             if registered is None:
-                QueryPolicyValidator._reject("QUERY_INVALID", f"metric is not registered for {theme.key}: {metric.key}")
+                derived = theme.derived_metric(metric.key)
+                if derived is None:
+                    QueryPolicyValidator._reject(
+                        "QUERY_INVALID", f"metric is not registered for {theme.key}: {metric.key}"
+                    )
+                registered = theme.metric(derived.numerator)
+                assert registered is not None
             if (metric.operator, metric.field) != (registered.operator, registered.field):
                 QueryPolicyValidator._reject(
                     "QUERY_INVALID",
                     f"metric {metric.key} must be {registered.operator}({registered.field or '*'})",
                 )
+
+    def _validate_derived_metrics(
+        self,
+        spec: CRMQuerySpec,
+        theme: ThemeDefinition,
+        dimensions: dict[str, tuple[ThemeDefinition, DimensionDefinition]],
+        context: AgentToolContext,
+    ) -> None:
+        derived_list = [d for m in spec.metrics if (d := theme.derived_metric(m.key)) is not None]
+        if not derived_list:
+            return
+        if spec.group_by:
+            self._reject("QUERY_INVALID", "derived metrics cannot be combined with group_by", field="group_by")
+        temporal_filter_fields = {
+            c.field for c in spec.filters if dimensions[c.field][1].kind == "temporal"
+        }
+        if spec.time_field is not None:
+            window_field: str | None = spec.time_field
+        elif len(temporal_filter_fields) > 1:
+            self._reject("QUERY_INVALID", "derived metrics allow at most one temporal filter field")
+        else:
+            window_field = next(iter(temporal_filter_fields), None)
+        for condition in spec.filters:
+            if window_field is None or condition.field != window_field:
+                self._reject(
+                    "QUERY_INVALID",
+                    f"derived metrics only allow filters on the time window field: {condition.field}",
+                    field=condition.field,
+                )
+        for derived in derived_list:
+            owner = self._registry.metric_owner(derived.denominator)
+            if owner is None:
+                self._reject("QUERY_INVALID", f"unknown denominator metric: {derived.denominator}")
+            denom_theme = owner[0]
+            if not {denom_theme.own_permission, denom_theme.all_permission} & context.permission_codes:
+                self._reject(
+                    "PERMISSION_DENIED",
+                    f"derived metric {derived.key} requires {denom_theme.own_permission}",
+                )
+            if window_field is not None:
+                denom_dim = denom_theme.dimension(window_field)
+                if denom_dim is None or denom_dim.kind != "temporal":
+                    self._reject(
+                        "QUERY_INVALID",
+                        (
+                            f"derived metric {derived.key} denominator {denom_theme.key} "
+                            f"lacks temporal field: {window_field}"
+                        ),
+                        field=window_field,
+                    )
 
     @staticmethod
     def _validate_closed_ranges(
