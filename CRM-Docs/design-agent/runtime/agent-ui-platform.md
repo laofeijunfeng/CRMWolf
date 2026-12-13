@@ -1,10 +1,28 @@
 # CRM Agent UI 平台边界
 
+- **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
+- **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
+- **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结。
+- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)
+
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
 
 投影在读取对话时完成，不另写一份任务状态。一条助手消息只有一个需要回应的交互：
 
 写入确认前只说明将执行什么，不得声称已完成；确认后也必须以服务端权威回执为准。一条最终回复只能有一个主确认目标：需要确认活动时，不同时展示等待决策的后续建议。确认/取消和同一确认目标的次要编辑命令不构成多个主交互。
+
+## 能力分路
+
+分路由 AI 结构化输出决定，不用关键词或正则；写入等待开启时仍先处理该等待（见[交互编排策略](interaction-policy.md)）。
+
+| 分路 | `metadata.route` | 载体 |
+| --- | --- | --- |
+| `WRITE` | `WORKFLOW` | 下方写入表，确认与门禁规则不变 |
+| `DETAIL_QUERY` | `QUERY` | `TableBlock`，或既有 `EntityListBlock` + 分页 |
+| `BI_ANALYTICS` | `QUERY` | `MetricGroupBlock` / `ChartBlock` / `TableBlock`，均带 `provenance` |
+| 需要澄清 | `CLARIFY` | choice InteractionBlock |
+
+## 写入载体
 
 | 来源 | 可见块 |
 | --- | --- |
@@ -27,6 +45,21 @@ P1 投影约定（接入后适用，不作验收声明）：
 
 交互提交仍翻译成现有 assistant command / choice。时间消歧的手动日期仍走底部输入框和同一个等待。确认旁边的「修改内容」「改为线下 / 跟进」是次要命令，不是第二个交互块。
 
-不在这条页面上新做查询列表或后台异步任务列表。共享 block 的圆角和边框跟随 CRMWolf 面板，不改全局色板。
+## 查询与分析语义矩阵
+
+[规则] 接入后适用，不作验收声明；各载体接线状态见[分析结果 UI 契约](analytics-ui-contract.md)。一个语义只用一个载体；有结构化结果时 TextBlock 只写定性归因，不复述数字。
+
+| 语义 | 唯一载体 | 允许组合 | 主交互 | 状态层 | 动作归属 | 权威来源 | 验证方式 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KPI 数字 | MetricGroupBlock | 可与图表、明细同发 | 否 | Envelope | 修正动作在 `suggested_actions` | SQL 聚合 + 服务端 `Decimal` | 契约测试 + `verify_route` 复现 |
+| 趋势、分布、构成、漏斗 | ChartBlock | 可与 KPI、明细同发 | 否 | Envelope | 下钻 `drilldown_action_id` | 主题注册表编译器 | 契约测试 + 真实页面 |
+| 明细 | TableBlock，或 EntityListBlock + 分页 | 可与 KPI、图表同发 | 否 | Envelope | 分页重放已存查询 | 列表页同一 `:own` 谓词 | 列表页对照 |
+| 口径、周期、范围、裁剪 | `provenance`（随所属 block） | 不单独成块 | 否 | — | `verify_route` 核对 | 编译器 + 权限交集 | 裁剪披露用例 |
+| 继承的上下文 | AnalysisContextBlock | 至多 1 个，置顶 | 否 | Envelope | 无 | 已存 `CRMQuerySpec` | 多轮用例 |
+| 歧义澄清 | choice InteractionBlock，`submit_on_select=true` | 不与结果块、修正动作同发 | 是 | Interaction；历史 READ_ONLY | 服务端签发 `submit_action_id`，历史无 | 服务端候选 | 回放用例 |
+| 定性归因 | TextBlock | 随结果块，不复述数字 | 否 | Envelope | 无 | 模型基于服务端事实 | 评测 |
+| 查询失败 | ErrorBlock（`QUERY_*`、`PERMISSION_DENIED`、`UPSTREAM_TIMEOUT`） | 单独 | 否 | Envelope | `retryable` 只是布尔语义 | 服务端错误码 | 错误码用例 |
+
+本页可以展示只读的明细与分析结果，但不新做后台异步任务列表（ADR 0007）。共享 block 的圆角和边框跟随 CRMWolf 面板，不改全局色板；图表系列只用 `--chart-1..5`。
 
 命令权限、幂等和恢复见[销售助手命令契约](assistant-command-contract.md)。

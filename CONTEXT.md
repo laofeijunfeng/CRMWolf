@@ -44,6 +44,13 @@
 - 同一句内共用单一时间的多个 `SALES`/`PLANNED` 动作按原文顺序以「，并」合并为一个下一步并共享 mention；不同时间不合并，`PRIMARY` 选项追加「（YYYY-MM-DD）」。存在已解析销售跟进日期时，不得静默清空 `next_follow_time`，必须进入 `DATE` 追问。
 - 决策依据：`docs/adr/0006-assistant-temporal-model-structured.md`。无数据库迁移，兼容不含新增可选字段的历史草稿。
 
+## 销售助手 BI 只读分析（CRM-275）
+
+- `/assistant` 分为 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS` 三路，由 AI 结构化输出分路；写入链路不变，查询两路只读。
+- 模型只产出强类型 `CRMQuerySpec`，BI 由主题注册表编译器生成 SQL；口径只取 `customer_analysis_rules.py` 与 `*_chart_stats.py` 的规则，数字由 SQL 与服务端 `Decimal` 计算，模型不做算术。
+- 查询按 `team_id` 隔离，跨模块取各模块列表页 `:own` 谓词的交集；裁剪必须经 `provenance.scope_clipped` 披露。`crm.agent.ui.v1` 封闭追加 `ChartBlock`、`AnalysisContextBlock`、`provenance` 与 `refinement_patch`，字段见 `CRM-Docs/design-agent/runtime/analytics-ui-contract.md`。
+- 决策依据：`docs/adr/0010-bi-semantic-layer-and-scope-intersection.md`。本次仅文档契约，无代码与数据库迁移；新增 block 须前后端同批发布、同批回滚。
+
 ## 领域词汇
 
 - **客户活动（Customer Activity）**：客户下的跟进记录或会议纪要。本期只有“新增”和“删除”，没有修改操作。
@@ -74,7 +81,7 @@
 3. 活动写入、后台任务投影和商机建议彼此独立；后台失败不能回滚主活动。
 4. 低于 60 分的旧 Agent 活动不写入、不创建商机建议，只问一个最关键的补充问题；旧 Agent 与页面表单补充后重新解析完整用户语义。销售助手 2.0 按 ADR 0001 第 7 条局部合并并重评最终整稿。
 5. 客户未匹配时只说明“没有匹配客户”，不自动创建客户、不创建线索。销售助手新建客户只能由用户明确发起并提交表单（ADR 0005）。
-6. 本期范围止步于商机，不实现线索、回款、合同等后续业务。
+6. 写入范围止步于商机，不实现线索、回款、合同等后续业务的写入；客户、商机、合同、回款的只读明细与 BI 分析按 ADR 0010 执行。
 7. 活动删除不新增“删除评分”；后台任务保留证据并静默标记为跳过，不能继续写回。
 8. 线索历史与 `/assistant` 展示方式不变；客户详情「客户动态」按统一时间线展示；`/assistant` 商机交互由服务端投影，不使用旧重型弹窗，也不把补录中的表单视为写入结果。
 9. 旧活动修改、手工 process/evaluate、同步模式和旧处理 service 不作为长期兼容轨保留。
