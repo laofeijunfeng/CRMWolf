@@ -10,7 +10,7 @@
               <div class="flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-card">
                 <img src="/logo.png" alt="CRMWolf Logo" class="size-8 object-contain" />
               </div>
-              <div class="grid flex-1 text-left text-sm leading-tight">
+              <div class="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
                 <span class="truncate font-semibold">CRMWolf</span>
                 <span class="truncate text-xs text-muted-foreground">Sales CRM</span>
               </div>
