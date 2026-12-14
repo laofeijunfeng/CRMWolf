@@ -25,6 +25,7 @@ const licenseApplication = (status: LicenseApplicationResponse['status']): Licen
   customer_id: 'cus_1',
   deployment_info_id: null,
   contract_id: null,
+  opportunity_id: 'opp_1',
   authorized_users: 10,
   expiry_date: '2026-12-31',
   is_permanent: false,
@@ -49,17 +50,21 @@ const licenseApplication = (status: LicenseApplicationResponse['status']): Licen
 const ListCardStub = defineComponent({
   props: {
     title: { type: String, required: true },
-    items: { type: Array, required: true }
+    items: { type: Array, required: true },
+    emptyText: { type: String, default: '' }
   },
   setup(props, { slots }): () => VNode {
+    const items = props.items as DeploymentInfoResponse[]
     return () => h('section', { class: 'list-card-stub' }, [
       h('h3', props.title),
-      ...(props.items as DeploymentInfoResponse[]).map((item): VNode => h('div', { class: 'list-card-item-stub' }, [
-        slots['itemMain']?.({ item }),
-        slots['itemMeta']?.({ item }),
-        slots['itemBadges']?.({ item }),
-        slots['itemActions']?.({ item })
-      ]))
+      ...(items.length === 0
+        ? [h('p', { class: 'list-card-empty-stub' }, props.emptyText)]
+        : items.map((item): VNode => h('div', { class: 'list-card-item-stub' }, [
+            slots['itemMain']?.({ item }),
+            slots['itemMeta']?.({ item }),
+            slots['itemBadges']?.({ item }),
+            slots['itemActions']?.({ item })
+          ])))
     ])
   }
 })
@@ -158,5 +163,14 @@ describe('LicensePanel expiry display', () => {
     })
 
     expect(wrapper.text()).toContain('已过期')
+  })
+})
+
+describe('LicensePanel empty state', () => {
+  it('shows the opportunity-scoped sentence when the opportunity has no application', () => {
+    const wrapper = mountPanel({ licenseApplications: [] })
+
+    expect(wrapper.get('.list-card-empty-stub').text()).toBe('该商机暂无许可证申请')
+    expect(wrapper.findAll('.list-card-empty-stub')).toHaveLength(1)
   })
 })

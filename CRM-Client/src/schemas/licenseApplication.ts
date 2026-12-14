@@ -54,6 +54,7 @@ export const LicenseApplicationSchema = z.object({
   customer_id: z.string().min(1),
   deployment_info_id: z.number().int().nullable(),
   contract_id: z.number().int().nullable(),
+  opportunity_id: z.string().nullable(),
   product_public_id: OptionalNullableStringSchema,
   product_name: OptionalNullableStringSchema,
   authorized_users: z.number().int().positive('使用人数必须大于0'),

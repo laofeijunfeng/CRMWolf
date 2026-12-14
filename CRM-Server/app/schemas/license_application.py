@@ -97,6 +97,7 @@ class LicenseApplicationBase(BaseModel):
 class LicenseApplicationCreate(LicenseApplicationBase):
     """创建 License 申请请求模型"""
     contract_id: int | None = Field(None, description="关联合同ID\uff08正式版必填\uff09")
+    opportunity_id: str | None = Field(None, description="发起申请的商机对外ID")
     product_public_id: str | None = Field(None, description="申请产品对外ID\uff08正式版跟随合同对应商机的产品\uff09")
 
     @model_validator(mode='after')
@@ -108,6 +109,7 @@ class LicenseApplicationCreate(LicenseApplicationBase):
 class LicenseApplicationInternalCreate(LicenseApplicationCreate):
     """Internal License creation model using database foreign-key IDs."""
     customer_id: int = Field(..., description="关联客户内部ID")
+    opportunity_id: int | None = Field(None, description="发起申请的商机内部ID")
 
 
 class LicenseApplicationUpdate(BaseModel):
@@ -147,6 +149,7 @@ class LicenseApplicationResponse(BaseModel):
     customer_id: str = Field(..., description="关联客户对外ID")
     deployment_info_id: int | None = Field(None, description="关联部署信息ID")
     contract_id: int | None = Field(None, description="关联合同ID")
+    opportunity_id: str | None = Field(None, description="发起申请的商机对外ID")
     product_public_id: str | None = Field(None, description="申请产品对外ID\uff08产品删除后为空\uff09")
     product_name: str | None = Field(None, description="申请产品名称快照")
     expiry_date: date | None = Field(None, description="到期时间\uff08永久时为空\uff09")

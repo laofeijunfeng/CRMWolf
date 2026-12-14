@@ -434,8 +434,9 @@ async function fetchJourneyDetail(): Promise<boolean> {
       relatedContract.value = null
       paymentPlans.value = []
       invoiceApplications.value = []
+      licenseApplications.value = []
+      licenseApplicationsLoadError.value = false
       deployments.value = []
-      await fetchCustomerLicenseApplications()
       return true
     }
     opportunity.value = data
@@ -450,31 +451,6 @@ async function fetchJourneyDetail(): Promise<boolean> {
     return false
   } finally {
     loading.value = false
-  }
-}
-
-async function fetchCustomerLicenseApplications(): Promise<void> {
-  relationLoading.value = true
-  licenseApplications.value = []
-  licenseApplicationsLoadError.value = false
-  deployments.value = []
-  try {
-    const [licensesData, deploymentsData] = await Promise.all([
-      licenseApplicationApi.list(props.customerId).then(
-        (data) => ({ ok: true as const, data }),
-        (error: unknown) => ({ ok: false as const, error })
-      ),
-      deploymentApi.list(props.customerId).catch(() => [])
-    ])
-    if (licensesData.ok) {
-      licenseApplications.value = licensesData.data.filter(item => item.contract_id === null)
-    } else {
-      licenseApplicationsLoadError.value = true
-      handleApiError(licensesData.error, '获取许可证申请')
-    }
-    deployments.value = deploymentsData
-  } finally {
-    relationLoading.value = false
   }
 }
 
@@ -530,7 +506,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
           order_dir: 'desc'
         }).catch(() => ({ items: [], total: 0, page: 1, page_size: 100 }))
         : Promise.resolve({ items: [], total: 0, page: 1, page_size: 100 }),
-      licenseApplicationApi.list(opportunityData.customer_id).then(
+      licenseApplicationApi.list(opportunityData.customer_id, opportunityData.id).then(
         (data) => ({ ok: true as const, data }),
         (error: unknown) => ({ ok: false as const, error })
       ),
@@ -544,9 +520,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
     invoiceApplications.value = invoicesData.items ?? []
     if (licensesData.ok) {
       licenseApplicationsLoadError.value = false
-      licenseApplications.value = hasApprovedContract
-        ? licensesData.data.filter(item => item.contract_id === null || item.contract_id === contract.id)
-        : licensesData.data.filter(item => item.contract_id === null)
+      licenseApplications.value = licensesData.data
     } else {
       licenseApplicationsLoadError.value = true
       licenseApplications.value = []
@@ -1802,6 +1776,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     <LicenseApplicationFormDialog v-bind="elevated ? { elevated: true } : {}"
       v-if="opportunity !== null"
       :customer-id="opportunity.customer_id"
+      :opportunity-id="opportunity.id"
       :open="licenseApplicationDialogOpen"
       :deployments="deployments"
       :contracts="relatedContracts"

@@ -24,11 +24,13 @@ const licenseApplicationApi = {
     return LicenseApplicationSchema.parse(response)
   },
 
-  // 获取申请列表（别名）
-  async list(customerId: string): Promise<LicenseApplicationResponse[]> {
+  // 获取申请列表；传入商机时只返回该商机发起的申请
+  async list(customerId: string, opportunityId?: string): Promise<LicenseApplicationResponse[]> {
     // eslint-disable-next-line crmwolf/require-zod-schema
     const response = await request.get<LicenseApplicationResponse[]>('/v1/license-applications/', {
-      params: { customer_id: customerId }
+      params: opportunityId === undefined
+        ? { customer_id: customerId }
+        : { customer_id: customerId, opportunity_id: opportunityId }
     })
     return LicenseApplicationListSchema.parse(response)
   },
