@@ -9,7 +9,8 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { Card } from '@/components/ui/card'
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { CustomerRelationResponse, RelatedCustomerSummary } from '@/api/customer'
 import {
@@ -73,6 +74,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
     <div class="customer-relations-card__header">
       <div class="customer-relations-card__title-group">
         <h3 class="customer-relations-card__title">关联客户</h3>
+        <FieldHelpTip label="关联客户说明">可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联</FieldHelpTip>
         <span
           v-if="relations.length > 0"
           class="customer-relations-card__count"
@@ -98,9 +100,6 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
       <Empty v-else-if="relations.length === 0" density="compact" role="status">
         <EmptyHeader>
           <EmptyTitle>暂无关联客户</EmptyTitle>
-          <EmptyDescription>
-            可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联
-          </EmptyDescription>
         </EmptyHeader>
       </Empty>
 

@@ -9,6 +9,7 @@ import { Building2, Plus, Star, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import ListCard from '@/components/crmwolf/ListCard.vue'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import type { TradePartyResponse } from '@/api/customer'
 
