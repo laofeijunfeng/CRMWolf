@@ -195,7 +195,10 @@ const registerDefaultAmount = computed<number | null>(() => {
   if (plan === null) return null
   return plan.remaining_amount ?? plan.planned_amount ?? null
 })
-const registerDefaultPayerName = computed<string>(() => selectedConfirmPlan.value?.customer_name?.trim() ?? '')
+// 实际付款方默认取交易主体；未指定或看不到主体时回落客户名
+const registerDefaultPayerName = computed<string>(() =>
+  selectedConfirmPlan.value?.trade_party_name?.trim() ?? selectedConfirmPlan.value?.customer_name?.trim() ?? ''
+)
 
 // ==================== Methods ====================
 const fetchPaymentPlans = async (options?: { append?: boolean }): Promise<boolean> => {

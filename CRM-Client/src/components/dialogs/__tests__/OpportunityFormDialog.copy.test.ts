@@ -9,6 +9,7 @@ import { formatLocalDate } from '@/utils/format'
 const customerApi = vi.hoisted(() => ({
   getCustomers: vi.fn(),
   getCustomerDetail: vi.fn(),
+  getCustomerTradeParties: vi.fn(),
 }))
 
 const procurementApi = vi.hoisted(() => ({
@@ -108,6 +109,12 @@ vi.mock('@/components/crmwolf', () => {
     InputField: field('InputField'),
     SearchableSelectField: field('SearchableSelectField'),
     SelectField: field('SelectField'),
+    FieldHelpTip: defineComponent({
+      name: 'FieldHelpTip',
+      setup(_, { slots }): () => VNode {
+        return () => h('span', { 'data-field-help': '' }, slots['default']?.())
+      },
+    }),
     SegmentedChoiceControl: defineComponent({
       name: 'SegmentedChoiceControl',
       props: {
@@ -206,6 +213,7 @@ describe('OpportunityFormDialog copy mode', () => {
     vi.setSystemTime(new Date('2026-08-01T10:00:00.000Z'))
     vi.clearAllMocks()
     customerApi.getCustomers.mockResolvedValue({ items: [{ id: 'cus_42', account_name: '星辰科技' }] })
+    customerApi.getCustomerTradeParties.mockResolvedValue([])
     procurementApi.getProcurementMethodOptions.mockResolvedValue([{ id: 7, name: '直接采购', description: null }])
     productApi.list.mockResolvedValue([
       productResponse('prd_crm', 'CRM', [

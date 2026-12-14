@@ -99,6 +99,10 @@ class Opportunity(Base):
         BigInteger, ForeignKey('crm_customer_deal_journeys.id', ondelete='SET NULL'),
         nullable=True, comment="成交旅程ID\uff08系统自动关联\uff09",
     )
+    trade_party_customer_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey('crm_customers.id', ondelete='SET NULL'),
+        nullable=True, comment="交易主体客户ID\uff08创建时快照\uff1b空表示客户自己\uff09",
+    )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, comment="预计总金额")
     user_count: Mapped[int] = mapped_column(Integer, nullable=False, comment="采购用户数")
     unit_price: Mapped[Decimal] = mapped_column(
@@ -175,6 +179,7 @@ class Opportunity(Base):
         Index('idx_team_id', 'team_id'),
         Index('idx_opportunity_public_id', 'public_id'),
         Index('idx_opportunity_deal_journey_id', 'deal_journey_id'),
+        Index('idx_opportunity_trade_party', 'trade_party_customer_id'),
         {'comment': '商机表'}
     )
 

@@ -120,6 +120,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     confirmDiscardChanges.mockReset()
     vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([])
     vi.spyOn(customerApi, 'getCustomerRelations').mockResolvedValue([])
+    vi.spyOn(customerApi, 'getCustomerTradeParties').mockResolvedValue([])
     vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
     vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     vi.spyOn(deploymentApi, 'list').mockResolvedValue([])

@@ -99,6 +99,7 @@ def db_session():
                 current_win_probability INTEGER,
                 current_stage_entered_at DATETIME,
                 deal_journey_id INTEGER,
+                trade_party_customer_id INTEGER,
                 total_amount NUMERIC(12, 2) NOT NULL,
                 user_count INTEGER NOT NULL,
                 unit_price NUMERIC(10, 2) NOT NULL,

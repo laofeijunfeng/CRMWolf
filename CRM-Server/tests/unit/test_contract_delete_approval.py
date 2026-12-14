@@ -58,6 +58,7 @@ def db_session():
         Column('contract_name', String(255), nullable=False),
         Column('customer_id', BigInteger, nullable=False),
         Column('opportunity_id', BigInteger, nullable=False),
+        Column('trade_party_customer_id', BigInteger, nullable=True),
         Column('deal_journey_id', BigInteger, nullable=True),
         Column('signing_contact_id', BigInteger, nullable=False),
         Column('user_count', Integer, nullable=False),

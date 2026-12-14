@@ -481,6 +481,14 @@ class OpportunityCRUD:
         ).one_or_none()
         if customer is None:
             raise ValueError("客户不存在")
+        from app.services.trade_party import default_trade_party_id
+
+        # 交易主体在创建时快照: 未显式指定则取客户默认; 两者都没有即客户自己 (NULL)。
+        trade_party_customer_id: int | None = (
+            int(obj_in.trade_party_customer_id) if obj_in.trade_party_customer_id is not None else None
+        )
+        if trade_party_customer_id is None:
+            trade_party_customer_id = default_trade_party_id(db, team_id, int(customer.id))
 
         # 1. 确定采购方式
         if obj_in.procurement_method_id is not None:
@@ -508,6 +516,7 @@ class OpportunityCRUD:
             'opportunity_number': BusinessNumberGenerator.generate('OPP', db),
             'opportunity_name': self._build_opportunity_name(obj_in, customer),
             'customer_id': obj_in.customer_id,
+            'trade_party_customer_id': trade_party_customer_id,
             'procurement_method_id': procurement_method_id,
             'total_amount': obj_in.total_amount,
             'user_count': obj_in.user_count,

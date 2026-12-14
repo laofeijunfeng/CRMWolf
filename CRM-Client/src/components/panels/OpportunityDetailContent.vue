@@ -18,6 +18,7 @@ import {
   Clock,
   Copy,
   FileText,
+  Handshake,
   KeyRound,
   Layers,
   Pencil,
@@ -203,6 +204,12 @@ const displayCustomerName = computed(() =>
     opportunity.value?.customer_name
   )
 )
+
+/** 交易主体：未设置即客户自己；设置了但无权查看时只说明看不到，不显示名称。 */
+const displayTradePartyName = computed<string>(() => {
+  if (opportunity.value?.trade_party_hidden === true) return '无权查看'
+  return firstNonEmpty(opportunity.value?.trade_party_name, displayCustomerName.value)
+})
 
 const stageProgressText = computed(() => `${Math.round(stageWinProbability.value)}%`)
 
@@ -449,6 +456,7 @@ const opportunityMobileItems = computed<MobileAttributeItem[]>(() => {
   if (!opportunity.value) return []
   return [
     { key: 'customer', label: '客户名称', value: displayCustomerName.value, icon: Building2 },
+    { key: 'trade_party', label: '交易主体', value: displayTradePartyName.value, icon: Handshake },
     { key: 'product', label: '产品', value: formatOpportunityProductSummary(opportunity.value), icon: Box },
     {
       key: 'modules',
@@ -694,6 +702,17 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </RouterLink>
               <template v-else>{{ displayCustomerName }}</template>
             </template>
+            <template #item-trade_party>
+              <RouterLink
+                v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
+                :to="customerDetailRoute(opportunity.trade_party_customer_id)"
+                class="mobile-kv-row__link"
+                @click="emit('close')"
+              >
+                {{ opportunity.trade_party_name || '-' }}
+              </RouterLink>
+              <template v-else>{{ displayTradePartyName }}</template>
+            </template>
             <template #item-procurement>
               <Badge
                 v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
@@ -718,6 +737,18 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   {{ opportunity.customer_info?.account_name || '-' }}
                 </RouterLink>
                 <template v-else>{{ displayCustomerName }}</template>
+              </DetailSheetField>
+
+              <DetailSheetField label="交易主体" :icon="Handshake">
+                <RouterLink
+                  v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
+                  :to="customerDetailRoute(opportunity.trade_party_customer_id)"
+                  class="link-text"
+                  @click="emit('close')"
+                >
+                  {{ opportunity.trade_party_name || '-' }}
+                </RouterLink>
+                <template v-else>{{ displayTradePartyName }}</template>
               </DetailSheetField>
 
               <DetailSheetField

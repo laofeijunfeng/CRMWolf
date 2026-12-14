@@ -317,4 +317,4 @@ def get_business_journey_detail(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="业务旅程不存在")
-    return detail_response(db, team_id=team_id, row=row)
+    return detail_response(db, team_id=team_id, row=row, viewer_id=current_user.id)

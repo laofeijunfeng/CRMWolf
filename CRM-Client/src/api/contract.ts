@@ -47,6 +47,12 @@ export interface ContractListResponse {
   contract_number: string
   contract_name: string
   customer_id: string
+  /** 交易主体客户对外ID；未设置或无权查看时为 null */
+  trade_party_customer_id?: string | null
+  /** 已设置交易主体但当前用户无权查看该客户 */
+  trade_party_hidden?: boolean
+  /** 交易主体名称；未设置或无权查看时为 null */
+  trade_party_name?: string | null
   customer_name?: string
   opportunity_id: string | null
   opportunity_name?: string
@@ -113,6 +119,14 @@ export interface ContactBasicInfo {
   name: string
   mobile?: string
   position?: string | null
+}
+
+export interface ContractTradePartyBilling {
+  default_invoice_title: string | null
+  taxpayer_id: string | null
+  bank_name: string | null
+  bank_account: string | null
+  default_payer_name: string | null
 }
 
 export interface ContractChangeCreate {
@@ -184,6 +198,14 @@ export interface ContractResponse {
   contract_number: string
   contract_name: string
   customer_id: string
+  /** 交易主体客户对外ID；未设置或无权查看时为 null */
+  trade_party_customer_id?: string | null
+  /** 已设置交易主体但当前用户无权查看该客户 */
+  trade_party_hidden?: boolean
+  /** 交易主体名称；未设置或无权查看时为 null */
+  trade_party_name?: string | null
+  trade_party_info?: CustomerBasicInfo | null
+  trade_party_billing?: ContractTradePartyBilling | null
   opportunity_id: string | null
   signing_contact_id: number
   user_count: number
@@ -304,6 +326,9 @@ const ContractListItemSchema = z.object({
   contract_name: z.string(),
   customer_id: z.string(),
   customer_name: OptionalStringFromNullableSchema,
+  trade_party_customer_id: z.string().nullable().optional(),
+  trade_party_hidden: z.boolean().optional(),
+  trade_party_name: z.string().nullable().optional(),
   opportunity_id: z.string().nullable(),
   opportunity_name: OptionalStringFromNullableSchema,
   purchase_type: z.enum(['NEW', 'RENEWAL', 'EXPANSION']).nullable().optional(),
@@ -353,7 +378,15 @@ const ContractResponseSchema = ContractListItemSchema.extend({
     id: z.number(),
     name: z.string(),
     mobile: z.string()
-  })).optional()
+  })).optional(),
+  trade_party_info: CustomerBasicInfoSchema.nullable().optional(),
+  trade_party_billing: z.object({
+    default_invoice_title: z.string().nullable(),
+    taxpayer_id: z.string().nullable(),
+    bank_name: z.string().nullable(),
+    bank_account: z.string().nullable(),
+    default_payer_name: z.string().nullable()
+  }).nullable().optional()
 })
 
 const ContractDetailResponseSchema = ContractResponseSchema.extend({

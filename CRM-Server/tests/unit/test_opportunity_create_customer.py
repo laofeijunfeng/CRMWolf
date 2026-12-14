@@ -12,6 +12,7 @@ from sqlalchemy.schema import DropIndex
 
 from app.crud.opportunity import opportunity_crud
 from app.models.customer import Customer
+from app.models.customer_trade_party import CustomerTradeParty
 from app.models.opportunity import Opportunity
 from app.models.procurement import OpportunityStageSnapshot
 from app.models.team import Team
@@ -29,6 +30,7 @@ def _create_tables(engine) -> None:
         Team.__table__,
         Opportunity.__table__,
         OpportunityStageSnapshot.__table__,
+        CustomerTradeParty.__table__,
     ]
     previous_indexes: dict[str, object] = {}
     for table in tables:

@@ -1083,7 +1083,11 @@ class PaymentRecordCRUD:
                 "expansion_amount": composition["expansion"]["amount"],
             })
         if not record_data.get("actual_payer_name"):
-            customer = customer_crud.get_by_id(db, plan.contract.customer_id) if plan.contract else None
+            # 实际付款方默认取交易主体名称; 未指定主体时就是合同客户。
+            from app.services.trade_party import effective_trade_party_id
+
+            payer_customer_id = effective_trade_party_id(plan.contract) if plan.contract else None
+            customer = customer_crud.get_by_id(db, payer_customer_id, team_id) if payer_customer_id else None
             record_data["actual_payer_name"] = customer.account_name if customer else None
         commission_member_id = str(record_data.pop("commission_member_id"))
         commission_member = user_crud.get_by_id(db, int(commission_member_id))

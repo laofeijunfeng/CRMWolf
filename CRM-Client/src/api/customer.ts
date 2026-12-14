@@ -23,6 +23,9 @@ import {
   CustomerRelationResponseSchema,
   CustomerRelationListSchema,
   RelatedCustomerSummaryListSchema,
+  TradePartyCandidateListSchema,
+  TradePartyListSchema,
+  TradePartyResponseSchema,
 } from '@/schemas/customer'
 import type {
   CustomerChartBucketCustomers,
@@ -33,6 +36,8 @@ import type {
   CustomerRelationResponse,
   CustomerRelationType,
   RelatedCustomerSummary,
+  TradePartyCandidate,
+  TradePartyResponse,
 } from '@/schemas/customer'
 
 /**
@@ -528,6 +533,8 @@ export type {
   CustomerRelationResponse,
   CustomerRelationType,
   RelatedCustomerSummary,
+  TradePartyCandidate,
+  TradePartyResponse,
 }
 
 export interface CustomerRelationCreatePayload {
@@ -538,6 +545,11 @@ export interface CustomerRelationCreatePayload {
 
 export interface CustomerRelationUpdatePayload {
   remark?: string | null
+}
+
+export interface TradePartyCreatePayload {
+  trade_party_customer_id: string
+  is_default?: boolean
 }
 
 export interface CustomerCreatePrefill {
@@ -775,6 +787,45 @@ const customerApi = {
 
   deleteCustomerRelation: (customerId: string, relationId: number): Promise<{ message: string }> =>
     api.delete<{ message: string }>('/v1/customers/' + customerId + '/relations/' + relationId),
+
+  getCustomerTradeParties: (customerId: string): Promise<TradePartyResponse[]> =>
+    api.get<TradePartyResponse[]>(
+      '/v1/customers/' + customerId + '/trade-parties',
+      undefined,
+      TradePartyListSchema,
+    ),
+
+  searchTradePartyCandidates: (
+    customerId: string,
+    params?: { q?: string; limit?: number },
+  ): Promise<TradePartyCandidate[]> =>
+    api.get<TradePartyCandidate[]>(
+      '/v1/customers/' + customerId + '/trade-party-candidates',
+      { params },
+      TradePartyCandidateListSchema,
+    ),
+
+  addCustomerTradeParty: (
+    customerId: string,
+    data: TradePartyCreatePayload,
+  ): Promise<TradePartyResponse> =>
+    api.post<TradePartyResponse>(
+      '/v1/customers/' + customerId + '/trade-parties',
+      data,
+      undefined,
+      TradePartyResponseSchema,
+    ),
+
+  setDefaultTradeParty: (customerId: string, tradePartyId: number): Promise<TradePartyResponse> =>
+    api.patch<TradePartyResponse>(
+      '/v1/customers/' + customerId + '/trade-parties/' + tradePartyId + '/set-default',
+      undefined,
+      undefined,
+      TradePartyResponseSchema,
+    ),
+
+  removeCustomerTradeParty: (customerId: string, tradePartyId: number): Promise<{ message: string }> =>
+    api.delete<{ message: string }>('/v1/customers/' + customerId + '/trade-parties/' + tradePartyId),
 
   getIndustryOptions: (): Promise<CustomerIndustryOption[]> =>
     api.get<CustomerIndustryOption[]>('/v1/customers/industries'),

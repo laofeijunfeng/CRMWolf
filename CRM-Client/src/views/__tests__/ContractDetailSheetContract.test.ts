@@ -184,3 +184,49 @@ describe('contract change API boundary', () => {
     await expect(contractApi.createContractChange(11, { new_amount: '102000.00', reason: '客户扩容' })).rejects.toThrow()
   })
 })
+
+describe('trade party and billing card', () => {
+  it('shows the trade party beside the customer and the billing card from the trade party profile', async () => {
+    const wrapper = await renderDetail(contract({
+      trade_party_customer_id: 'cus_b',
+      trade_party_name: '云启信息技术有限公司',
+      trade_party_info: { id: 'cus_b', public_id: 'cus_b', account_name: '云启信息技术有限公司' },
+      trade_party_billing: {
+        default_invoice_title: '云启信息技术有限公司',
+        taxpayer_id: '91310115MA1K2X8Q3B',
+        bank_name: '招商银行上海张江支行',
+        bank_account: '1219 0786 3410 001',
+        default_payer_name: '云启信息技术有限公司',
+      },
+    }))
+
+    const text = wrapper.text()
+    expect(text).toContain('客户名称')
+    expect(text).toContain('交易主体')
+    expect(text.indexOf('交易主体')).toBeGreaterThan(text.indexOf('客户名称'))
+    expect(text.indexOf('交易主体')).toBeLessThan(text.indexOf('商机名称') === -1 ? Number.MAX_SAFE_INTEGER : text.indexOf('商机名称'))
+
+    const card = wrapper.get('[data-testid="contract-billing-card"]')
+    expect(card.text()).toContain('开票与回款')
+    for (const label of ['默认发票抬头', '纳税人识别号', '开户行', '开户账号', '默认付款方']) {
+      expect(card.text()).toContain(label)
+    }
+    for (const value of ['云启信息技术有限公司', '91310115MA1K2X8Q3B', '招商银行上海张江支行', '1219 0786 3410 001']) {
+      expect(card.text()).toContain(value)
+    }
+  })
+
+  it('falls back to the customer itself and hides the billing card without billing access', async () => {
+    const wrapper = await renderDetail(contract({ trade_party_customer_id: null, trade_party_name: null }))
+
+    const text = wrapper.text()
+    expect(text).toContain('交易主体')
+    expect(wrapper.find('[data-testid="contract-billing-card"]').exists()).toBe(false)
+  })
+
+  it('says the trade party is not viewable instead of leaking its name', async () => {
+    const wrapper = await renderDetail(contract({ trade_party_hidden: true, trade_party_name: null }))
+
+    expect(wrapper.text()).toContain('无权查看')
+  })
+})

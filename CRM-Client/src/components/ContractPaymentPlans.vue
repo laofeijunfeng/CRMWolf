@@ -63,6 +63,7 @@ interface ContractInfo {
   contract_number: string
   total_amount: number
   customer_info?: { account_name: string }
+  trade_party_name?: string
   effective_date?: string
   signing_date?: string
 }
@@ -156,7 +157,12 @@ const registerDefaultAmount = computed<number | null>(() => {
   return plan.remaining_amount ?? plan.planned_amount
 })
 const registerDefaultPayerName = computed<string>(() => {
-  return currentPlan.value?.customer_name?.trim() ?? props.contractInfo?.customer_info?.account_name?.trim() ?? ''
+  // 实际付款方默认取交易主体；未指定或看不到主体时回落客户名
+  return currentPlan.value?.trade_party_name?.trim()
+    ?? currentPlan.value?.customer_name?.trim()
+    ?? props.contractInfo?.trade_party_name?.trim()
+    ?? props.contractInfo?.customer_info?.account_name?.trim()
+    ?? ''
 })
 
 function mapStatus(status: PaymentPlanStatus): string {

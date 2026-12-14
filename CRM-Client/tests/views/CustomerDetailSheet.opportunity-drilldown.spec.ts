@@ -20,6 +20,7 @@ const customerApi = vi.hoisted(() => ({
   getCustomerDetail: vi.fn(),
   getCustomerMembers: vi.fn(),
   getCustomerRelations: vi.fn(),
+  getCustomerTradeParties: vi.fn(),
 }))
 const customerTimelineApi = vi.hoisted(() => ({ getCustomerTimeline: vi.fn() }))
 const dealJourneyApi = vi.hoisted(() => ({
@@ -378,6 +379,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
     deploymentApi.list.mockResolvedValue([])
     customerApi.getCustomerMembers.mockResolvedValue([])
     customerApi.getCustomerRelations.mockResolvedValue([])
+    customerApi.getCustomerTradeParties.mockResolvedValue([])
   })
 
 

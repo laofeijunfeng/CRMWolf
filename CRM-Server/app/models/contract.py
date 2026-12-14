@@ -58,6 +58,10 @@ class Contract(Base):
         nullable=True,
         comment="成交旅程ID\uff08系统自动关联\uff09",
     )
+    trade_party_customer_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey('crm_customers.id', ondelete='SET NULL'),
+        nullable=True, comment="交易主体客户ID\uff08创建时从商机继承\uff1b空表示客户自己\uff09",
+    )
     signing_contact_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey('crm_contacts.id', ondelete='SET NULL'), nullable=True, comment="客户签约人ID"
     )
@@ -130,8 +134,13 @@ class Contract(Base):
     approvals: Mapped[list["Approval"]] = relationship(
         "Approval", back_populates="contract", foreign_keys="[Approval.contract_id]"
     )
-    customer: Mapped["Customer"] = relationship("Customer", back_populates="contracts")
+    customer: Mapped["Customer"] = relationship(
+        "Customer", back_populates="contracts", foreign_keys="[Contract.customer_id]"
+    )
     opportunity: Mapped["Opportunity"] = relationship("Opportunity", back_populates="contracts")
+    trade_party: Mapped["Customer | None"] = relationship(
+        "Customer", foreign_keys=[trade_party_customer_id], viewonly=True
+    )
 
     __table_args__ = (
         Index('idx_contract_customer', 'customer_id'),
@@ -143,4 +152,5 @@ class Contract(Base):
         Index('idx_contract_payment_status', 'payment_status'),
         Index('idx_team_id', 'team_id'),
         Index('idx_contract_owner_id', 'owner_id'),
+        Index('idx_contract_trade_party', 'trade_party_customer_id'),
     )

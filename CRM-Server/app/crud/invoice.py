@@ -37,6 +37,7 @@ from app.schemas.invoice import (
     InvoiceTitleUpdate,
 )
 from app.services.business_number_generator import BusinessNumberGenerator
+from app.services.trade_party import effective_trade_party_id
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.dedupe_normalizer import normalize_taxpayer_id, taxpayer_dedupe_key
 from app.utils.time import business_now
@@ -457,8 +458,9 @@ class InvoiceApplicationCRUD:
         if not invoice_title:
             raise ValueError("开票抬头不存在")
         
-        if invoice_title.customer_id != contract.customer_id:
-            raise ValueError("开票抬头不属于该客户")
+        # 抬头必须属于交易主体(合同没指定主体时就是合同客户).
+        if int(invoice_title.customer_id) != effective_trade_party_id(contract):
+            raise ValueError("开票抬头不属于该交易主体")
         
         customer_id = int(contract.customer_id)
         # The lookups above are only a routing hint. MySQL RR can retain both an
@@ -487,8 +489,8 @@ class InvoiceApplicationCRUD:
             invoice_title = db.query(InvoiceTitle).filter_by(
                 id=obj_in.invoice_title_id, team_id=team_id,
             ).populate_existing().with_for_update().one_or_none()
-        if invoice_title is None or int(invoice_title.customer_id) != int(contract.customer_id):
-            raise ValueError("开票抬头不属于该客户")
+        if invoice_title is None or int(invoice_title.customer_id) != effective_trade_party_id(contract):
+            raise ValueError("开票抬头不属于该交易主体")
 
         application_number = self._generate_application_number(db)
         
@@ -547,8 +549,11 @@ class InvoiceApplicationCRUD:
             if not invoice_title:
                 raise ValueError("开票抬头不存在")
             
-            if invoice_title.customer_id != db_obj.customer_id:
-                raise ValueError("开票抬头不属于该客户")
+            if (
+                db_obj.contract is None
+                or int(invoice_title.customer_id) != effective_trade_party_id(db_obj.contract)
+            ):
+                raise ValueError("开票抬头不属于该交易主体")
             
             update_data.update({
                 'invoice_title_type': invoice_title.title_type,

@@ -146,7 +146,7 @@ class Customer(Base):
 
     contacts: Mapped[list[Contact]] = relationship("Contact", back_populates="customer", cascade="all, delete-orphan")
     contracts: Mapped[list[Contract]] = relationship(
-        "Contract", back_populates="customer", cascade="all, delete-orphan"
+        "Contract", back_populates="customer", cascade="all, delete-orphan", foreign_keys="[Contract.customer_id]"
     )
     deployment_infos: Mapped[list[DeploymentInfo]] = relationship(
         "DeploymentInfo", back_populates="customer", cascade="all, delete-orphan"

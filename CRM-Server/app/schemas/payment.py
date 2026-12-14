@@ -107,6 +107,9 @@ class PaymentPlanResponse(PaymentPlanBase):
     creator_id: str | None = Field(None, description="合同创建人ID")
     customer_id: str | None = Field(None, description="客户对外ID")
     customer_name: str | None = Field(None, description="客户名称")
+    trade_party_name: str | None = Field(
+        None, description="交易主体名称\uff08登记回款时作为默认付款方\uff1b未指定或无权查看时为空\uff09"
+    )
     opportunity_id: int | None = Field(None, description="商机ID")
     opportunity_name: str | None = Field(None, description="商机名称")
     owner_id: str | None = Field(None, description="负责人ID\uff08商机负责人\uff09")

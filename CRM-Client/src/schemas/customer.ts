@@ -542,3 +542,27 @@ export type CustomerRelationResponse = z.infer<typeof CustomerRelationResponseSc
 
 export const CustomerRelationListSchema = z.array(CustomerRelationResponseSchema)
 export const RelatedCustomerSummaryListSchema = z.array(RelatedCustomerSummarySchema)
+
+// ===== 客户交易主体 =====
+export const TradePartyResponseSchema = z.object({
+  id: z.number().int().positive(),
+  is_default: z.boolean(),
+  invoice_title_count: z.number().int().nonnegative(),
+  trade_party: RelatedCustomerSummarySchema,
+  created_time: z.string(),
+  updated_time: z.string()
+})
+
+export type TradePartyResponse = z.infer<typeof TradePartyResponseSchema>
+
+export const TradePartyListSchema = z.array(TradePartyResponseSchema)
+
+export const TradePartyCandidateSchema = z.object({
+  customer: RelatedCustomerSummarySchema,
+  invoice_title_count: z.number().int().nonnegative(),
+  relation_direction: CustomerRelationDirectionSchema.nullable()
+})
+
+export type TradePartyCandidate = z.infer<typeof TradePartyCandidateSchema>
+
+export const TradePartyCandidateListSchema = z.array(TradePartyCandidateSchema)
