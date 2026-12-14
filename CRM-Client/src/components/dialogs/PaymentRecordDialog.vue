@@ -724,7 +724,7 @@ watch(
               maxlength="200"
               placeholder="请输入实际付款方"
               :disabled="isSubmitting"
-              helper-text="默认使用客户名称，可按实际付款公司抬头修改。"
+              helper-text="默认取交易主体，可按实际付款公司修改。"
               :error="errors.actualPayerName"
             />
 

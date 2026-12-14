@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -18,6 +18,7 @@ from app.core.deps import (
     get_current_active_user,
     get_current_user_team,
     require_permission,
+    user_can_view_customer,
 )
 from app.core.list_export import (
     OPPORTUNITIES_LIST_EXPORT_CATALOG,
@@ -34,6 +35,7 @@ from app.core.list_query import (
 )
 from app.crud.customer import customer_crud
 from app.crud.deal_journey import deal_journey_crud
+from app.models.customer import Customer
 from app.crud.opportunity import opportunity_crud
 from app.models.opportunity import Opportunity
 from app.models.opportunity import OpportunityStatus
@@ -74,6 +76,7 @@ from app.services.opportunity_presenter import (
 from app.services.opportunity_presenter import (
     opportunity_detail_response,
 )
+from app.services.trade_party import trade_party_display_fields, trade_party_ids_of_customer
 
 from app.services.opportunity_presenter import (
     opportunity_product_payload as _opportunity_product_payload,
@@ -155,6 +158,36 @@ def _loss_unavailable_reason(
     return CONTRACT_LOSS_BLOCK_REASON
 
 
+def _resolve_trade_party_internal_id(
+    db: Session,
+    team_id: int,
+    current_user: User,
+    customer: Customer,
+    trade_party_public_id: str | None,
+    *,
+    extra_allowed_ids: set[int] | None = None,
+) -> int | None:
+    """请求里的交易主体对外ID换成内部ID; 未传或等于客户自己都是 None (即客户自己)。"""
+    if trade_party_public_id is None:
+        return None
+    if trade_party_public_id == customer.public_id:
+        return None
+    trade_party = customer_crud.get_by_public_id(db, trade_party_public_id, team_id)
+    if trade_party is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="交易主体客户不存在")
+    if not user_can_view_customer(db, team_id, int(trade_party.id), current_user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅支持选择自己有权限查看的客户")
+    allowed_ids = trade_party_ids_of_customer(db, team_id, int(customer.id))
+    if extra_allowed_ids:
+        allowed_ids |= extra_allowed_ids
+    if int(trade_party.id) not in allowed_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该客户不是此客户的交易主体\uff0c请先在客户详情里添加",
+        )
+    return int(trade_party.id)
+
+
 def _ensure_opportunity_not_pending(db: Session, opportunity: Opportunity, team_id: int | None) -> None:
     if _resolve_opportunity_approval_phase(db, opportunity, team_id) == ApprovalPhase.PENDING_REVIEW.value:
         raise HTTPException(
@@ -185,6 +218,9 @@ async def create_opportunity(
 ):
     customer = check_customer_view_permission(opportunity.customer_id, team_id, current_user, db)
     opportunity.customer_id = customer.id
+    opportunity.trade_party_customer_id = _resolve_trade_party_internal_id(  # type: ignore[assignment]
+        db, team_id, current_user, customer, opportunity.trade_party_customer_id
+    )
 
     from app.crud.user import user_crud
 
@@ -701,7 +737,7 @@ def get_available_opportunities_for_contract(
                     "avatar_url": creator.avatar_url
                 }
 
-        result.append(OpportunityListResponse(**{
+        opp_payload: dict[str, Any] = {
             "id": opp.public_id,
             "public_id": opp.public_id,
             "deal_journey_id": journey_public_ids.get(opp.deal_journey_id) if opp.deal_journey_id else None,
@@ -736,7 +772,9 @@ def get_available_opportunities_for_contract(
             "owner_info": owner_info,
             "creator_info": creator_info,
             "contract_unavailable_reason": _contract_unavailable_reason(db, opp, team_id),
-        }))
+            **trade_party_display_fields(db, team_id, opp.trade_party_customer_id, current_user.id),
+        }
+        result.append(OpportunityListResponse(**opp_payload))
 
     return result
 
@@ -860,7 +898,7 @@ def get_opportunity(
     db: Session = Depends(get_db)
 ):
     opportunity = check_opportunity_view_permission(opportunity_id, team_id, current_user, db)
-    return opportunity_detail_response(db, opportunity, team_id)
+    return opportunity_detail_response(db, opportunity, team_id, viewer_id=current_user.id)
 
 
 
@@ -923,6 +961,19 @@ async def update_opportunity(
     db: Session = Depends(get_db)
 ):
     _ensure_opportunity_not_pending(db, db_opportunity, db_opportunity.team_id)
+    if "trade_party_customer_id" in opportunity.model_fields_set:
+        # 只有客户端显式传了才改: null 表示改回客户自己, 当前值即使已不在卡片里也允许保留。
+        customer = customer_crud.get_by_id(db, db_opportunity.customer_id, db_opportunity.team_id)
+        if customer is not None:
+            current_trade_party_id = db_opportunity.trade_party_customer_id
+            opportunity.trade_party_customer_id = _resolve_trade_party_internal_id(  # type: ignore[assignment]
+                db,
+                db_opportunity.team_id,
+                current_user,
+                customer,
+                opportunity.trade_party_customer_id,
+                extra_allowed_ids={int(current_trade_party_id)} if current_trade_party_id is not None else None,
+            )
     try:
         updated_opportunity = opportunity_crud.update(
             db, db_opportunity, opportunity, operator_id=str(current_user.id),

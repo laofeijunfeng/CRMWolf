@@ -29,6 +29,7 @@ import { normalizePaginatedResponse } from '@/types/pagination'
 import InvoiceTypeSegmentedControl from '@/components/invoice/InvoiceTypeSegmentedControl.vue'
 import InvoiceTitleFormDialog from '@/components/dialogs/InvoiceTitleFormDialog.vue'
 import {
+  CopyableText,
   InputField,
   SearchableSelectField,
   SelectField,
@@ -138,7 +139,7 @@ const closeGuard = useDialogCloseGuard({
   emitOpen: (open) => emit('update:open', open),
 })
 const title = computed<string>(() => {
-  if (isCreateMode.value) return '申请发票'
+  if (isCreateMode.value) return '申请开票' // 设计稿 3/4 的弹窗标题
   return isRejectedEditMode.value ? '修改并重新提交发票申请' : '编辑发票申请'
 })
 const description = computed<string>(() => {
@@ -175,14 +176,43 @@ const selectedContract = computed<ContractListResponse | null>(() => {
 const selectedPaymentPlan = computed<PaymentPlanResponse | null>(() => {
   return paymentPlans.value.find(plan => String(plan.id) === form.paymentPlanId) ?? null
 })
+/** 抬头只能从交易主体名下的抬头里选；合同没指定主体时就是客户自己。 */
+const titleSourceCustomerId = computed<string | null>(() => {
+  // 已经选了合同就以合同为准；合同还没加载出来时先不拉抬头，避免先拉一遍客户自己的。
+  if (form.contractId.trim() !== '') {
+    const contract = selectedContract.value
+    if (contract === null) return null
+    if (contract.trade_party_hidden === true) return null
+    return contract.trade_party_customer_id ?? contract.customer_id
+  }
+  const customerId = form.customerId.trim()
+  return customerId === '' ? null : customerId
+})
+const titleSourceHidden = computed<boolean>(() => selectedContract.value?.trade_party_hidden === true)
+const titleSourceName = computed<string>(() => {
+  const contract = selectedContract.value
+  if (contract === null) return selectedCustomerName.value
+  if (titleSourceHidden.value) return '无权查看'
+  return contract.trade_party_name ?? selectedCustomerName.value
+})
+const NO_TRADE_PARTY_TITLE_ERROR = '该交易主体还没有开票抬头，请先添加。'
+const HIDDEN_TRADE_PARTY_TITLE_ERROR = '无权查看交易主体的开票抬头'
+/** 选了合同之后交易主体没有抬头：字段内给新增入口、字段下显示错误、提交被拦。 */
+const tradePartyTitleError = computed<string>(() => {
+  if (titleSourceHidden.value) return HIDDEN_TRADE_PARTY_TITLE_ERROR
+  if (selectedContract.value === null || loadingInvoiceTitles.value || form.invoiceTitleId.trim() !== '') return ''
+  return invoiceTitles.value.length === 0 ? NO_TRADE_PARTY_TITLE_ERROR : ''
+})
 const selectedInvoiceTitleSummaryItems = computed(() => {
   if (selectedInvoiceTitle.value === null) return []
-
+  const title = selectedInvoiceTitle.value
   return [
-    { label: '税号', value: selectedInvoiceTitle.value.taxpayer_id },
-    { label: '开户行', value: nullText(selectedInvoiceTitle.value.bank_name) },
-    { label: '银行账号', value: nullText(selectedInvoiceTitle.value.bank_account) },
-    { label: '地址电话', value: `${nullText(selectedInvoiceTitle.value.address)} / ${nullText(selectedInvoiceTitle.value.phone)}` },
+    { key: 'title', label: '开票抬头', value: title.title },
+    { key: 'taxpayer_id', label: '纳税人识别号', value: nullText(title.taxpayer_id) },
+    { key: 'bank_name', label: '开户行', value: nullText(title.bank_name) },
+    { key: 'bank_account', label: '开户账号', value: nullText(title.bank_account) },
+    { key: 'address', label: '开票地址', value: nullText(title.address) },
+    { key: 'phone', label: '电话', value: nullText(title.phone) },
   ]
 })
 
@@ -279,7 +309,7 @@ function validateForm(): boolean {
   }
 
   if (form.invoiceTitleId.trim() === '') {
-    errors.invoiceTitleId = '请选择发票抬头'
+    errors.invoiceTitleId = tradePartyTitleError.value !== '' ? tradePartyTitleError.value : '请选择发票抬头'
   }
 
   const amount = Number(form.invoiceAmount)
@@ -341,21 +371,47 @@ async function handleCustomerSearch(keyword: string | number): Promise<void> {
 
 async function fetchCustomerRelatedData(customerId: string): Promise<void> {
   loadingContracts.value = true
-  loadingInvoiceTitles.value = true
   try {
-    const [contractList, titleResponse] = await Promise.all([
-      contractApi.getCustomerContracts(customerId, { skip: 0, limit: 100 }),
-      invoiceApi.getInvoiceTitles(customerId),
-    ])
-    contracts.value = contractList
-    invoiceTitles.value = titleResponse.invoice_titles
+    contracts.value = await contractApi.getCustomerContracts(customerId, { skip: 0, limit: 100 })
   } catch (error: unknown) {
-    handleApiError(error, '获取客户开票数据')
+    handleApiError(error, '获取客户合同')
   } finally {
     loadingContracts.value = false
-    loadingInvoiceTitles.value = false
   }
 }
+
+let titleRequestGeneration = 0
+
+/** 抬头按交易主体拉取；主体对当前用户不可见时不拉，提交会被拦。 */
+async function fetchInvoiceTitles(sourceCustomerId: string | null): Promise<void> {
+  const generation = ++titleRequestGeneration
+  loadingInvoiceTitles.value = true
+  try {
+    if (sourceCustomerId === null) {
+      invoiceTitles.value = []
+      return
+    }
+    const titleResponse = await invoiceApi.getInvoiceTitles(sourceCustomerId)
+    if (generation !== titleRequestGeneration) return
+    invoiceTitles.value = titleResponse.invoice_titles
+  } catch (error: unknown) {
+    if (generation === titleRequestGeneration) handleApiError(error, '获取开票抬头')
+  } finally {
+    if (generation === titleRequestGeneration) loadingInvoiceTitles.value = false
+  }
+}
+
+watch(titleSourceCustomerId, (sourceId, previousSourceId) => {
+  if (
+    isCreateMode.value
+    && props.fixedInvoiceTitle === null
+    && previousSourceId !== undefined
+    && sourceId !== previousSourceId
+  ) {
+    form.invoiceTitleId = '' // 抬头换了归属，之前选的不再有效；父组件固定的抬头不动
+  }
+  void fetchInvoiceTitles(sourceId)
+}, { immediate: true })
 
 async function fetchPaymentPlans(contractId: number): Promise<void> {
   loadingPaymentPlans.value = true
@@ -425,7 +481,7 @@ function handlePaymentPlanChange(value: unknown): void {
 }
 
 function handleAddInvoiceTitle(): void {
-  if (!props.canCreateInvoiceTitle || submitting.value || form.customerId.trim() === '') return
+  if (!props.canCreateInvoiceTitle || submitting.value || titleSourceCustomerId.value === null || titleSourceHidden.value) return
   invoiceTitleDialogOpen.value = true
 }
 
@@ -655,11 +711,11 @@ watch(
             label="发票抬头"
             required
             :options="invoiceTitleOptions"
-            :placeholder="loadingInvoiceTitles ? '加载抬头中...' : '请选择发票抬头'"
-            :disabled="loadingInvoiceTitles || submitting || form.customerId === ''"
-            :add-action-label="canCreateInvoiceTitle && form.customerId !== '' ? '新增发票抬头' : ''"
+            :placeholder="titleSourceHidden ? '无权查看交易主体的开票抬头' : (loadingInvoiceTitles ? '加载抬头中...' : '请选择发票抬头')"
+            :disabled="loadingInvoiceTitles || submitting || titleSourceCustomerId === null"
+            :add-action-label="canCreateInvoiceTitle && titleSourceCustomerId !== null && !titleSourceHidden ? '新增发票抬头' : ''"
             :add-action-disabled="submitting"
-            :error="errors.invoiceTitleId"
+            :error="errors.invoiceTitleId !== '' ? errors.invoiceTitleId : tradePartyTitleError"
             @add="handleAddInvoiceTitle"
             @update:model-value="handleInvoiceTitleChange"
           />
@@ -704,10 +760,38 @@ watch(
           :disabled="submitting"
         />
 
-        <SelectionSummary
-          v-if="selectedInvoiceTitle !== null"
-          :items="selectedInvoiceTitleSummaryItems"
-        />
+        <div v-if="selectedInvoiceTitle !== null" data-testid="invoice-title-summary">
+          <div class="mb-space-2 flex items-center justify-between gap-space-3">
+            <span class="text-caption font-medium text-foreground">抬头信息</span>
+            <span class="text-caption text-muted-foreground truncate">{{ titleSourceName }}</span>
+          </div>
+          <SelectionSummary :items="selectedInvoiceTitleSummaryItems">
+            <template #value-title="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" :mono="false" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+            <template #value-taxpayer_id="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+            <template #value-bank_name="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" :mono="false" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+            <template #value-bank_account="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+            <template #value-address="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" :mono="false" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+            <template #value-phone="{ item }">
+              <CopyableText v-if="item.value !== '-'" :value="String(item.value)" :label="item.label" :mono="false" />
+              <template v-else>{{ item.value }}</template>
+            </template>
+          </SelectionSummary>
+        </div>
 
         <div v-if="isEditContextLoading" class="space-y-2 py-1" role="status" aria-busy="true" aria-label="正在加载原申请上下文">
           <Skeleton class="h-4 w-40" />
@@ -730,8 +814,8 @@ watch(
   </Dialog>
 
   <InvoiceTitleFormDialog
-    v-if="form.customerId !== ''"
-    :customer-id="form.customerId"
+    v-if="titleSourceCustomerId !== null"
+    :customer-id="titleSourceCustomerId"
     :open="invoiceTitleDialogOpen"
     @update:open="invoiceTitleDialogOpen = $event"
     @success="handleInvoiceTitleSuccess"

@@ -17,8 +17,10 @@ import {
   CalendarCheck,
   CalendarClock,
   Clock,
+  CreditCard,
   Download,
   FileText,
+  Handshake,
   Hash,
   KeyRound,
   Layers,
@@ -82,7 +84,7 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractPaymentPlans from '@/components/ContractPaymentPlans.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
-import { AmountText, DataViewStatePanel, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel, FieldHelpTip, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
   type MobileAttributeItem,
@@ -143,6 +145,7 @@ interface PaymentContractInfo {
   customer_info?: { account_name: string }
   effective_date?: string
   signing_date?: string
+  trade_party_name?: string
 }
 
 // ==================== State ====================
@@ -391,6 +394,17 @@ const downloadContractRevokeAttachment = async (revoke: ContractRevokeResponse):
   }
 }
 
+/** 交易主体：未指定即客户自己；指定了但无权查看时只说明看不到，不显示名称。 */
+const displayTradePartyName = computed<string>(() => {
+  const contract = contractInfo.value
+  if (contract === null) return '-'
+  if (contract.trade_party_hidden === true) return '无权查看'
+  const customerName = contract.customer_info?.account_name
+  return contract.trade_party_info?.account_name ?? (customerName !== undefined && customerName !== '' ? customerName : '-')
+})
+
+const BILLING_HELP = '开票与付款信息取自交易主体档案，修改请到该客户的发票抬头。'
+
 const paymentContractInfo = computed<PaymentContractInfo | undefined>(() => {
   const contract = contractInfo.value
   if (contract === null) return undefined
@@ -405,6 +419,10 @@ const paymentContractInfo = computed<PaymentContractInfo | undefined>(() => {
 
   if (contract.customer_info !== undefined && contract.customer_info !== null) {
     info.customer_info = contract.customer_info
+  }
+  const tradePartyName = contract.trade_party_info?.account_name
+  if (tradePartyName !== undefined && tradePartyName !== '') {
+    info.trade_party_name = tradePartyName
   }
 
   if (contract.effective_date !== null) {
@@ -737,6 +755,13 @@ const contractMobileItems = computed<MobileAttributeItem[]>(() => {
       wide: true
     },
     {
+      key: 'trade_party',
+      label: '交易主体',
+      value: displayTradePartyName.value,
+      icon: Handshake,
+      wide: true
+    },
+    {
       key: 'opportunity_name',
       label: '商机名称',
       value: formatText(contract.opportunity_info?.opportunity_name),
@@ -1005,6 +1030,12 @@ onBeforeUnmount((): void => {
                   :value="formatText(contractInfo.customer_info?.account_name)"
                 />
                 <DetailSheetField
+                  label="交易主体"
+                  :icon="Handshake"
+                  :value="displayTradePartyName"
+                  :muted="contractInfo.trade_party_hidden === true"
+                />
+                <DetailSheetField
                   label="商机名称"
                   :icon="Briefcase"
                   :value="formatText(contractInfo.opportunity_info?.opportunity_name)"
@@ -1059,6 +1090,54 @@ onBeforeUnmount((): void => {
                   :icon="Clock"
                   :value="formatDateTime(contractInfo.created_time)"
                   tabular
+                />
+              </DetailSheetFieldGrid>
+            </DetailSheetSectionCard>
+
+            <!-- 开票与回款：信息取自交易主体档案；没有抬头读取权限时后端不返回，卡片不展示 -->
+            <DetailSheetSectionCard
+              v-if="contractInfo.trade_party_billing"
+              class="info-card"
+              data-testid="contract-billing-card"
+            >
+              <template #header>
+                <h3 class="m-0 flex items-center gap-space-2 text-body font-semibold text-foreground">
+                  开票与回款
+                  <FieldHelpTip label="开票与回款说明">{{ BILLING_HELP }}</FieldHelpTip>
+                </h3>
+              </template>
+              <DetailSheetFieldGrid>
+                <DetailSheetField
+                  label="默认发票抬头"
+                  :icon="ReceiptText"
+                  :value="contractInfo.trade_party_billing.default_invoice_title"
+                  :muted="!contractInfo.trade_party_billing.default_invoice_title"
+                />
+                <DetailSheetField
+                  label="纳税人识别号"
+                  :icon="Hash"
+                  :value="contractInfo.trade_party_billing.taxpayer_id"
+                  mono
+                  :muted="!contractInfo.trade_party_billing.taxpayer_id"
+                />
+                <DetailSheetField
+                  label="开户行"
+                  :icon="Building2"
+                  :value="contractInfo.trade_party_billing.bank_name"
+                  :muted="!contractInfo.trade_party_billing.bank_name"
+                />
+                <DetailSheetField
+                  label="开户账号"
+                  :icon="CreditCard"
+                  :value="contractInfo.trade_party_billing.bank_account"
+                  mono
+                  :muted="!contractInfo.trade_party_billing.bank_account"
+                />
+                <DetailSheetField
+                  label="默认付款方"
+                  :icon="Wallet"
+                  :value="contractInfo.trade_party_billing.default_payer_name"
+                  :muted="!contractInfo.trade_party_billing.default_payer_name"
                 />
               </DetailSheetFieldGrid>
             </DetailSheetSectionCard>

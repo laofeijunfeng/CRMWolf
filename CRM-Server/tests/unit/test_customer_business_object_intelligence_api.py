@@ -60,6 +60,7 @@ def _opportunity() -> SimpleNamespace:
         opportunity_number="OPP-301",
         team_id=2,
         customer_id=101,
+        trade_party_customer_id=None,
         opportunity_name="企业版采购",
         approval_phase=ApprovalPhase.APPROVED.value,
         current_stage_name="POC",
@@ -334,7 +335,7 @@ async def test_create_contract_rejects_opportunity_that_cannot_create(
         contracts_api,
         "_get_opportunity_by_public_id_or_404",
         lambda db, opportunity_id, team_id: SimpleNamespace(
-            id=301, customer_id=101, status=status_value, approval_phase=approval_phase,
+            id=301, customer_id=101, trade_party_customer_id=None, status=status_value, approval_phase=approval_phase,
         ),
     )
     monkeypatch.setattr(
@@ -383,7 +384,7 @@ async def test_create_contract_resolves_public_ids_into_internal_create(monkeypa
         contracts_api,
         "_get_opportunity_by_public_id_or_404",
         lambda db, opportunity_id, team_id: SimpleNamespace(
-            id=301, customer_id=101, status=1, approval_phase="approved",
+            id=301, customer_id=101, trade_party_customer_id=None, status=1, approval_phase="approved",
         ),
     )
     monkeypatch.setattr(
@@ -452,7 +453,7 @@ async def test_create_contract_value_error_has_no_post_create_side_effect(monkey
         contracts_api,
         "_get_opportunity_by_public_id_or_404",
         lambda db, opportunity_id, team_id: SimpleNamespace(
-            id=301, customer_id=101, status=1, approval_phase="approved",
+            id=301, customer_id=101, trade_party_customer_id=None, status=1, approval_phase="approved",
         ),
     )
     monkeypatch.setattr(

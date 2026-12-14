@@ -258,6 +258,15 @@ class ContractResponse(BaseModel):
     contract_name: str = Field(..., description="合同名称")
     customer_id: str = Field(..., description="关联客户对外ID")
     opportunity_id: str | None = Field(None, description="关联商机对外ID\uff0c可为空")
+    trade_party_customer_id: str | None = Field(
+        None, description="交易主体客户对外ID\uff08创建时从商机继承\uff1b空表示客户自己\uff09"
+    )
+    trade_party_name: str | None = Field(
+        None, description="交易主体名称\uff08已设置且当前用户可见时返回\uff09"
+    )
+    trade_party_hidden: bool = Field(
+        False, description="已设置交易主体但当前用户无权查看该客户"
+    )
     signing_contact_id: int = Field(..., description="客户签约人ID")
     user_count: int = Field(..., description="采购用户数")
     total_amount: Decimal = Field(..., description="合同总金额\uff08元\uff09")
@@ -300,6 +309,18 @@ class ContractListResponse(ContractResponse):
     status_info: dict | None = Field(None, description="合同状态信息")
 
 
+class ContractTradePartyBilling(BaseModel):
+    """合同详情「开票与回款」卡片: 取自交易主体档案, 没有默认抬头时对应字段为空。"""
+
+    default_invoice_title: str | None = Field(None, description="交易主体的默认发票抬头")
+    taxpayer_id: str | None = Field(None, description="纳税人识别号")
+    bank_name: str | None = Field(None, description="开户行")
+    bank_account: str | None = Field(None, description="开户账号")
+    default_payer_name: str | None = Field(
+        None, description="默认付款方\uff08交易主体名称\uff1b未指定主体时为客户自己\uff09"
+    )
+
+
 class ContractDetailResponse(ContractResponse):
     customer_info: CustomerBasicInfo | None = Field(None, description="客户基本信息")
     opportunity_info: OpportunityBasicInfo | None = Field(None, description="商机基本信息")
@@ -316,6 +337,12 @@ class ContractDetailResponse(ContractResponse):
     pending_revoke: ContractRevokeResponse | None = None
     revoke_history: list[ContractRevokeResponse] = Field(default_factory=list)
     revoke_fulfillment_snapshot: ContractRevokeFulfillmentSnapshotResponse | None = None
+    trade_party_info: CustomerBasicInfo | None = Field(
+        None, description="交易主体基本信息\uff08无权查看时为空且 trade_party_hidden 为 true\uff09"
+    )
+    trade_party_billing: ContractTradePartyBilling | None = Field(
+        None, description="交易主体的默认开票抬头与默认付款方\uff08无抬头读取权限时为空\uff09"
+    )
 
 
 class MessageResponse(BaseModel):

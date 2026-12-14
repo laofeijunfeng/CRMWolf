@@ -128,7 +128,10 @@ const registerDefaultAmount = computed<number | null>(() => {
   if (paymentPlan.value === null) return null
   return paymentPlan.value.remaining_amount ?? paymentPlan.value.planned_amount ?? 0
 })
-const registerDefaultPayerName = computed<string>(() => paymentPlan.value?.customer_name?.trim() ?? '')
+const registerDefaultPayerName = computed<string>(() =>
+  // 实际付款方默认取交易主体；未指定或看不到主体时回落客户名
+  paymentPlan.value?.trade_party_name?.trim() ?? paymentPlan.value?.customer_name?.trim() ?? ''
+)
 
 const latestRecord = computed<PaymentRecordInfo | null>(() => {
   const records = paymentPlan.value?.payment_records ?? []

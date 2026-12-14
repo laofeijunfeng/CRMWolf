@@ -254,6 +254,7 @@ def detail_response(
     *,
     team_id: int,
     row: BusinessJourneyQueryRow,
+    viewer_id: int | None = None,
 ) -> BusinessJourneyDetailResponse:
     journey = customer_journey_response(
         row.journey,
@@ -270,6 +271,7 @@ def detail_response(
             team_id,
             journey_public_id=row.journey.public_id,
             customer=row.customer,
+            viewer_id=viewer_id,
         )
         if row.opportunity is not None
         else None

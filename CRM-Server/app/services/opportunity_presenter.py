@@ -264,9 +264,15 @@ def opportunity_detail_response(
     *,
     journey_public_id: str | None = None,
     customer=None,
+    viewer_id: int | None = None,
 ) -> OpportunityDetailResponse:
     if customer is None:
         customer = customer_crud.get_by_id(db, opportunity.customer_id, team_id)
+    from app.services.trade_party import trade_party_display_fields
+
+    trade_party_fields = trade_party_display_fields(
+        db, team_id, getattr(opportunity, "trade_party_customer_id", None), viewer_id
+    )
     owner_info = db.execute(
         text("SELECT id, name, avatar_url FROM users WHERE id = :owner_id"),
         {"owner_id": int(opportunity.owner_id)},
@@ -382,6 +388,7 @@ def opportunity_detail_response(
             "revoked_contract_number": revoked_contract_number,
         }
     )
+    payload.update(trade_party_fields)
     return OpportunityDetailResponse(**payload)
 
 

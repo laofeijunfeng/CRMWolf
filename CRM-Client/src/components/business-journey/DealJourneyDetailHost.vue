@@ -45,6 +45,9 @@ interface ContractOpportunityContext {
   user_count: number
   license_type: string
   subscription_years: number | null
+  trade_party_customer_id?: string | null
+  trade_party_name?: string | null
+  trade_party_hidden?: boolean
 }
 
 interface CreateContractPayload {
@@ -56,6 +59,9 @@ interface CreateContractPayload {
   userCount: number
   licenseType: string
   subscriptionYears: number | null
+  tradePartyCustomerId: string | null
+  tradePartyName: string | null
+  tradePartyHidden: boolean
 }
 
 interface JourneyContentExpose {
@@ -368,6 +374,9 @@ function handleCreateContract(payload: CreateContractPayload): void {
     user_count: payload.userCount,
     license_type: payload.licenseType,
     subscription_years: payload.subscriptionYears,
+    trade_party_customer_id: payload.tradePartyCustomerId,
+    trade_party_name: payload.tradePartyName,
+    trade_party_hidden: payload.tradePartyHidden,
   }
   contractDialogOpen.value = true
 }

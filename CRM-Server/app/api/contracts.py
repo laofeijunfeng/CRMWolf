@@ -1,9 +1,9 @@
 import logging
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -61,6 +61,7 @@ from app.schemas.contract import (
     ContractRevokeFulfillmentSnapshotResponse,
     ContractRevokeResponse,
     ContractStatusEnum,
+    ContractTradePartyBilling,
     ContractUpdate,
     MessageResponse,
     contract_change_response,
@@ -84,6 +85,7 @@ from app.services.contract_revoke import (
 )
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
+from app.services.trade_party import trade_party_display_fields
 from app.utils.public_id import is_opportunity_public_id
 
 if TYPE_CHECKING:
@@ -301,23 +303,59 @@ def _get_latest_official_license_info(db: Session, contract_id: int | None) -> _
     }
 
 
+def _trade_party_hidden_map(
+    db: Session, team_id: int, viewer_id: int | None, customer_ids: Iterable[int | None]
+) -> dict[int, bool]:
+    """查看人看不到作为交易主体的客户时, 合同响应里不给主体ID和名称; 没有查看人上下文时一律隐藏."""
+    from app.services.trade_party import trade_party_is_visible
+
+    hidden: dict[int, bool] = {}
+    for customer_id in customer_ids:
+        if customer_id is None or int(customer_id) in hidden:
+            continue
+        hidden[int(customer_id)] = (
+            viewer_id is None or not trade_party_is_visible(db, team_id, int(customer_id), viewer_id)
+        )
+    return hidden
+
+
+def _contract_trade_party_hidden(
+    db: Session, team_id: int, contract: Contract, viewer_id: int | None
+) -> bool:
+    if contract.trade_party_customer_id is None:
+        return False
+    return _trade_party_hidden_map(db, team_id, viewer_id, [contract.trade_party_customer_id])[
+        int(contract.trade_party_customer_id)
+    ]
+
+
 def _contract_response_base(
     db: Session,
     contract: Contract,
     *,
     customer_info: _CustomerInfo | None = None,
     opportunity_info: _OpportunityInfo | None = None,
+    trade_party_info: _CustomerInfo | None = None,
+    resolve_trade_party: bool = True,
+    trade_party_hidden: bool = False,
 ) -> dict[str, Any]:
     if customer_info is None:
         customer_info = _get_customer_basic_info(db, contract.customer_id)
     if opportunity_info is None:
         opportunity_info = _get_opportunity_list_info(db, contract.opportunity_id)
+    if resolve_trade_party:
+        trade_party_info = _get_customer_basic_info(db, contract.trade_party_customer_id)
+    if trade_party_hidden:
+        trade_party_info = None
     return {
         "id": contract.id,
         "contract_number": contract.contract_number,
         "contract_name": contract.contract_name,
         "customer_id": customer_info["id"] if customer_info else None,
         "opportunity_id": opportunity_info["id"] if opportunity_info else None,
+        "trade_party_customer_id": trade_party_info["id"] if trade_party_info else None,
+        "trade_party_name": trade_party_info["account_name"] if trade_party_info else None,
+        "trade_party_hidden": trade_party_hidden,
         "signing_contact_id": contract.signing_contact_id,
         "user_count": contract.user_count,
         "total_amount": float(contract.total_amount),
@@ -347,6 +385,8 @@ def _contract_list_response_dict(
     *,
     customer_info: _CustomerInfo | None = None,
     opportunity_info: _OpportunityInfo | None = None,
+    viewer_id: int | None = None,
+    trade_party_hidden: bool | None = None,
 ) -> dict[str, Any]:
     customer_info = customer_info if customer_info is not None else _get_customer_basic_info(db, contract.customer_id)
     opportunity_info = (
@@ -356,7 +396,10 @@ def _contract_list_response_dict(
     )
     latest_license = _get_latest_official_license_info(db, contract.id)
 
-    contract_dict = _contract_response_base(db, contract)
+    hidden = trade_party_hidden
+    if hidden is None:
+        hidden = _contract_trade_party_hidden(db, int(contract.team_id), contract, viewer_id)
+    contract_dict = _contract_response_base(db, contract, trade_party_hidden=hidden)
     contract_dict.update({
         "customer_name": customer_info["account_name"] if customer_info else None,
         "opportunity_name": opportunity_info["opportunity_name"] if opportunity_info else None,
@@ -379,6 +422,66 @@ def _contract_list_response_dict(
         "creator_info": _get_user_basic_info(db, contract.creator_id),
     })
     return contract_dict
+
+
+def _trade_party_detail_fields(
+    db: Session, team_id: int, contract: Contract, current_user: User, perm_codes: set[str]
+) -> dict[str, Any]:
+    """合同详情里的交易主体: 展示字段按查看人可见性给, 开票与付款信息按抬头读取权限给。"""
+    from app.api.invoices import _INVOICE_TITLE_READ_CODES
+    from app.crud.invoice import invoice_title_crud
+
+    fields = trade_party_display_fields(db, team_id, contract.trade_party_customer_id, current_user.id)
+    trade_party_customer = (
+        db.query(Customer).filter(Customer.id == contract.trade_party_customer_id, Customer.team_id == team_id).first()
+        if contract.trade_party_customer_id
+        else None
+    )
+    if fields["trade_party_hidden"]:
+        # 看不到主体就什么都不给: 不查它的默认抬头, 也不返回开票信息.
+        return {
+            "trade_party_customer_id": None,
+            "trade_party_name": None,
+            "trade_party_hidden": True,
+            "trade_party_info": None,
+            "trade_party_billing": None,
+        }
+    trade_party_info: _CustomerInfo | None = {
+        "id": trade_party_customer.public_id,
+        "public_id": trade_party_customer.public_id,
+        "account_name": trade_party_customer.account_name,
+    } if trade_party_customer else None
+
+    billing: ContractTradePartyBilling | None = None
+    # 默认付款方 = 交易主体名称; 未指定主体时就是客户自己。
+    payer = trade_party_customer or db.query(Customer).filter(Customer.id == contract.customer_id).first()
+    can_read_titles = bool(perm_codes & _INVOICE_TITLE_READ_CODES) or (
+        "customer:billing_edit:own" in perm_codes
+        and payer is not None
+        and str(payer.owner_id) == str(current_user.id)
+    )
+    if can_read_titles:
+        default_title = (
+            invoice_title_crud.get_default_title(db, int(contract.trade_party_customer_id), team_id)
+            if contract.trade_party_customer_id
+            else None
+        )
+        billing = ContractTradePartyBilling(
+            default_invoice_title=default_title.title if default_title else None,
+            taxpayer_id=default_title.taxpayer_id if default_title else None,
+            bank_name=default_title.bank_name if default_title else None,
+            bank_account=default_title.bank_account if default_title else None,
+            default_payer_name=payer.account_name if payer else None,
+        )
+    return {
+        "trade_party_customer_id": fields["trade_party_customer_id"],
+        "trade_party_name": (
+            trade_party_customer.account_name if trade_party_customer else None
+        ),
+        "trade_party_hidden": fields["trade_party_hidden"],
+        "trade_party_info": trade_party_info,
+        "trade_party_billing": billing,
+    }
 
 
 def _parse_contract_payload(contract_payload: str) -> ContractCreate:
@@ -470,10 +573,11 @@ async def create_contract(
             detail="联系人不存在"
         )
 
-    if contact.customer_id != customer.id:
+    # 签约人必须属于交易主体(商机没指定主体时就是客户自己).
+    if contact.customer_id != (opportunity.trade_party_customer_id or customer.id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="签约人不属于该客户"
+            detail="签约人不属于该交易主体"
         )
 
     if opportunity.customer_id != customer.id:
@@ -534,7 +638,9 @@ async def create_contract(
         approval = ApprovalService.submit_for_approval(db, db_contract.id)
         _queue_pending_approval_notification(db, approval, actor_id=str(current_user.id))
 
-        return ContractResponse(**_contract_response_base(db, db_contract))
+        return ContractResponse(**_contract_response_base(
+            db, db_contract, trade_party_hidden=_contract_trade_party_hidden(db, team_id, db_contract, current_user.id)
+        ))
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -640,10 +746,11 @@ async def create_contract_from_opportunity(
             detail="联系人不存在"
         )
 
-    if contact.customer_id != opportunity.customer_id:
+    # 签约人必须属于交易主体(商机没指定主体时就是商机关联的客户).
+    if contact.customer_id != (opportunity.trade_party_customer_id or opportunity.customer_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="签约人不属于该商机关联的客户"
+            detail="签约人不属于该交易主体"
         )
 
     try:
@@ -685,7 +792,9 @@ async def create_contract_from_opportunity(
         approval = ApprovalService.submit_for_approval(db, db_contract.id)
         _queue_pending_approval_notification(db, approval, actor_id=str(current_user.id))
 
-        return ContractResponse(**_contract_response_base(db, db_contract))
+        return ContractResponse(**_contract_response_base(
+            db, db_contract, trade_party_hidden=_contract_trade_party_hidden(db, team_id, db_contract, current_user.id)
+        ))
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -821,9 +930,16 @@ def get_contracts(
         sorts=parsed_sorts,
     ))
     
+    hidden_map = _trade_party_hidden_map(
+        db, team_id, current_user.id, [contract.trade_party_customer_id for contract in contracts]
+    )
     result = []
     for contract in contracts:
-        result.append(ContractListResponse(**_contract_list_response_dict(db, contract)))
+        result.append(ContractListResponse(**_contract_list_response_dict(
+            db,
+            contract,
+            trade_party_hidden=hidden_map.get(contract.trade_party_customer_id or 0, False),
+        )))
     
     page = skip // limit + 1
     total_pages = (total + limit - 1) // limit if total > 0 else 0
@@ -837,7 +953,7 @@ def get_contracts(
 
 
 def _build_contract_list_responses(
-    projection_db: Session, contracts: list[Contract], team_id: int,
+    projection_db: Session, contracts: list[Contract], team_id: int, viewer_id: int | None = None,
 ) -> list[ContractListResponse]:
     """Batch-project contract ORM rows into list responses with display info."""
     contract_ids = [c.id for c in contracts]
@@ -858,6 +974,18 @@ def _build_contract_list_responses(
             Opportunity.id.in_(opportunity_ids)
         ).all()
         opportunities = {o.id: o for o in opportunity_rows}
+    trade_party_ids = {c.trade_party_customer_id for c in contracts if c.trade_party_customer_id}
+    trade_parties = {}
+    if trade_party_ids:
+        trade_party_rows = projection_db.query(Customer).filter(
+            Customer.team_id == team_id, Customer.id.in_(trade_party_ids)
+        ).all()
+        trade_parties = {c.id: c for c in trade_party_rows}
+    trade_party_hidden = (
+        _trade_party_hidden_map(projection_db, team_id, viewer_id, trade_party_ids)
+        if trade_party_ids
+        else {}
+    )
 
     users_info = {}
     if user_ids:
@@ -898,11 +1026,22 @@ def _build_contract_list_responses(
             "opportunity_name": opportunity.opportunity_name,
             "purchase_type": opportunity.purchase_type,
         } if opportunity else None
+        trade_party_id = contract.trade_party_customer_id
+        trade_party = trade_parties.get(trade_party_id) if trade_party_id is not None else None
+        hidden = trade_party_hidden.get(trade_party_id, False) if trade_party_id is not None else False
+        trade_party_info: _CustomerInfo | None = {
+            "id": trade_party.public_id,
+            "public_id": trade_party.public_id,
+            "account_name": trade_party.account_name,
+        } if trade_party else None
         contract_dict = _contract_response_base(
             projection_db,
             contract,
             customer_info=customer_info,
             opportunity_info=opportunity_info,
+            trade_party_info=trade_party_info,
+            resolve_trade_party=False,
+            trade_party_hidden=hidden,
         )
         contract_dict.update({
             "customer_name": customer_info["account_name"] if customer_info else None,
@@ -1056,6 +1195,7 @@ def get_contract_by_opportunity(
         contract,
         customer_info=customer_info,
         opportunity_info=opportunity_info,
+        viewer_id=current_user.id,
     )
     return ContractListResponse(**contract_dict)
 
@@ -1493,6 +1633,7 @@ def get_contract(
     from app.crud.permission import permission_crud
 
     perm_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    contract_dict.update(_trade_party_detail_fields(db, team_id, contract, current_user, perm_codes))
     can_view_payment = (
         "payment:view:all" in perm_codes
         or ("payment:view:own" in perm_codes and contract.owner_id == str(current_user.id))
@@ -1600,6 +1741,9 @@ def get_customer_contracts(
         owner_id=owner_id,
     )
     
+    hidden_map = _trade_party_hidden_map(
+        db, team_id, current_user.id, [contract.trade_party_customer_id for contract in contracts]
+    )
     result = []
     for contract in contracts:
         customer_info: _CustomerInfo = {
@@ -1611,6 +1755,7 @@ def get_customer_contracts(
             db,
             contract,
             customer_info=customer_info,
+            trade_party_hidden=hidden_map.get(contract.trade_party_customer_id or 0, False),
         )))
     
     return result
@@ -1661,7 +1806,13 @@ async def update_contract(
             db_obj=contract,
             obj_in=contract_update
         )
-        return ContractResponse(**_contract_response_base(db, updated_contract))
+        return ContractResponse(**_contract_response_base(
+            db,
+            updated_contract,
+            trade_party_hidden=_contract_trade_party_hidden(
+                db, int(updated_contract.team_id), updated_contract, current_user.id
+            ),
+        ))
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

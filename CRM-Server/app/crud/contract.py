@@ -503,6 +503,8 @@ class ContractCRUD:
             raise ValueError("只能从赢单商机创建合同")
         if self.has_active_contract_for_opportunity(db, opportunity.id, team_id):
             raise ValueError("该商机已创建合同")
+        # 交易主体从商机快照继承, 合同生成后不再跟随商机变化。
+        contract_data['trade_party_customer_id'] = opportunity.trade_party_customer_id
         customer = db.query(Customer).filter(
             Customer.id == contract_data['customer_id'],
             Customer.team_id == team_id
@@ -606,6 +608,7 @@ class ContractCRUD:
             raise ValueError("商机关联的客户与合同客户不一致")
         if self.has_active_contract_for_opportunity(db, opportunity_id, team_id):
             raise ValueError("该商机已创建合同")
+        trade_party_customer_id = opportunity.trade_party_customer_id
         customer = db.query(Customer).filter(
             Customer.id == customer_id,
             Customer.team_id == team_id,
@@ -637,7 +640,8 @@ class ContractCRUD:
             status=ContractStatus.DRAFT,
             owner_id=owner_id,
             creator_id=creator_id,
-            deal_journey_id=opportunity.deal_journey_id
+            deal_journey_id=opportunity.deal_journey_id,
+            trade_party_customer_id=trade_party_customer_id,
         )
         
         db.add(db_obj)

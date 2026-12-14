@@ -8,6 +8,7 @@ import { LicenseType, OpportunityStatus, PurchaseType, type Opportunity } from '
 const customerApi = vi.hoisted(() => ({
   getCustomers: vi.fn(),
   getCustomerDetail: vi.fn(),
+  getCustomerTradeParties: vi.fn(),
 }))
 
 const procurementApi = vi.hoisted(() => ({
@@ -258,6 +259,7 @@ describe('OpportunityFormDialog product defaults', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     procurementApi.getProcurementMethodOptions.mockResolvedValue([])
+    customerApi.getCustomerTradeParties.mockResolvedValue([])
     productApi.list.mockResolvedValue([
       productResponse('prd_crm', 'CRM', [productModule('prm_crm_base', '基础版'), productModule('prm_crm_pro', '专业版', 'ADD_ON')]),
       productResponse('prd_oa', 'OA', [productModule('prm_oa_base', '基础版')]),

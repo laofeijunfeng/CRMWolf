@@ -115,6 +115,8 @@ export interface PaymentPlanResponse {
   contract_name?: string
   customer_id?: string | null
   customer_name?: string
+  /** 交易主体名称；登记回款时作为默认付款方。未设置或无权查看时为空 */
+  trade_party_name?: string | null
   opportunity_id?: number
   opportunity_name?: string
   creator_id?: string

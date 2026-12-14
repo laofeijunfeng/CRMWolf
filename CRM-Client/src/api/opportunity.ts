@@ -74,6 +74,12 @@ export interface Opportunity {
   opportunity_number: string
   opportunity_name: string
   customer_id: string
+  /** 交易主体客户对外ID；未设置或无权查看时为 null */
+  trade_party_customer_id?: string | null
+  /** 交易主体名称；未设置或无权查看时为 null */
+  trade_party_name?: string | null
+  /** 已设置交易主体但当前用户无权查看该客户 */
+  trade_party_hidden?: boolean
   customer_name?: string
   procurement_method_id: number | null
   procurement_method_info?: {
@@ -170,6 +176,8 @@ export interface SalesStageDetail {
 export interface OpportunityCreate {
   opportunity_name?: string
   customer_id: string
+  /** 交易主体客户对外ID；不传取客户默认主体，等于客户自己表示客户自己 */
+  trade_party_customer_id?: string | null
   total_amount: number
   user_count: number
   license_type: LicenseType
@@ -197,6 +205,8 @@ export interface OpportunityUpdate {
   procurement_stage_id?: number | null
   product_public_id?: string
   product_module_public_ids?: string[]
+  /** 交易主体客户对外ID；传 null 改回客户自己，不传保持不变 */
+  trade_party_customer_id?: string | null
 }
 
 export interface OpportunityMoveStageRequest {

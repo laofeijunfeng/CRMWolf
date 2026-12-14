@@ -26,6 +26,7 @@ from app.models.customer_relation import (
     CustomerRelationDirection,
     CustomerRelationType,
 )
+from app.models.customer_trade_party import CustomerTradeParty
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_cutover_run import CustomerActivityCutoverRun

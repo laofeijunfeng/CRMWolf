@@ -114,6 +114,9 @@ interface ContractOpportunityOption {
   license_type: string
   subscription_years: number | null
   contract_unavailable_reason?: string | null
+  trade_party_customer_id?: string | null
+  trade_party_name?: string | null
+  trade_party_hidden?: boolean
 }
 
 const NO_OPPORTUNITY_VALUE = '__contract_no_opportunity__'
@@ -187,6 +190,55 @@ const selectedOpportunity = computed<ContractOpportunityOption | null>(() => {
   if (opportunityId === '') return null
 
   return opportunities.value.find((opportunity) => opportunity.id === opportunityId) ?? null
+})
+
+/**
+ * 签署联系人的来源客户：商机或合同指定了交易主体时取交易主体的联系人，否则取合同客户；
+ * 主体对当前用户不可见时不加载联系人，提交会被「请选择签署联系人」拦下。
+ */
+const signingContactSource = computed<{ customerId: string | null; helperText: string }>(() => {
+  const contract = props.contract
+  if (isEdit.value && contract) {
+    if (contract.trade_party_hidden === true) {
+      return { customerId: null, helperText: '无权查看交易主体的联系人' }
+    }
+    const tradePartyId = contract.trade_party_customer_id ?? ''
+    if (tradePartyId !== '') {
+      const name = contract.trade_party_info?.account_name ?? ''
+      return { customerId: tradePartyId, helperText: `签约人从交易主体「${name}」的联系人中选择` }
+    }
+  } else {
+    const opportunity = selectedOpportunity.value
+    if (opportunity !== null) {
+      if (opportunity.trade_party_hidden === true) {
+        return { customerId: null, helperText: '无权查看交易主体的联系人' }
+      }
+      const tradePartyId = opportunity.trade_party_customer_id ?? ''
+      if (tradePartyId !== '') {
+        const name = opportunity.trade_party_name ?? ''
+        return { customerId: tradePartyId, helperText: `签约人从交易主体「${name}」的联系人中选择` }
+      }
+    }
+  }
+  const customerId = String(values.customer_id ?? '').trim()
+  return { customerId: customerId === '' ? null : customerId, helperText: '' }
+})
+
+let loadedContactsCustomerId: string | null = null
+
+async function loadSigningContacts(customerId: string | null): Promise<void> {
+  if (customerId === null) {
+    loadedContactsCustomerId = null
+    contacts.value = []
+    return
+  }
+  if (customerId === loadedContactsCustomerId) return
+  await fetchContacts(customerId)
+  loadedContactsCustomerId = customerId
+}
+
+watch(() => signingContactSource.value.customerId, (sourceId) => {
+  void loadSigningContacts(sourceId)
 })
 
 const selectedCustomerName = computed<string>(() => {
@@ -385,9 +437,14 @@ function handleOpportunityChange(value: unknown): void {
   const opportunityId = String(value ?? '')
   if (opportunityId === '' || opportunityId === NO_OPPORTUNITY_VALUE) return
 
+  const previousSourceId = signingContactSource.value.customerId
   const opportunity = opportunities.value.find((item) => item.id === opportunityId)
   if ((opportunity?.contract_unavailable_reason?.trim() ?? '') !== '') return
   setFieldValue('opportunity_id', opportunityId)
+  if (previousSourceId !== signingContactSource.value.customerId) {
+    // 主体换了，原来从客户里选的签约人不再有效
+    setFieldValue('signing_contact_id', undefined as unknown as number)
+  }
   if (opportunity !== undefined) {
     applyOpportunityDefaults(opportunity, { forceName: true })
   }
@@ -431,9 +488,8 @@ watch(() => props.open, async (newOpen) => {
         }
       }
 
-      // Fetch opportunities and contacts for this customer
+      // Fetch opportunities for this customer
       await fetchOpportunities(props.contract.customer_id)
-      await fetchContacts(props.contract.customer_id)
     } else {
       // Create mode: reset form
       const initialCustomerId = props.customerId === undefined ? '' : String(props.customerId)
@@ -458,7 +514,6 @@ watch(() => props.open, async (newOpen) => {
       if (props.customerLocked && props.customerId !== undefined) {
         setLockedCustomerOption()
         await fetchOpportunities(props.customerId)
-        await fetchContacts(props.customerId)
       } else if (props.customerId === undefined) {
         await fetchCustomers()
       } else {
@@ -467,7 +522,6 @@ watch(() => props.open, async (newOpen) => {
           const customerDetail: CustomerDetailResponse = await customerApi.getCustomerDetail(props.customerId)
           customers.value = [{ id: customerDetail.id, account_name: customerDetail.account_name }]
           await fetchOpportunities(props.customerId)
-          await fetchContacts(props.customerId)
 
           // Auto-fill contract name based on customer
           setFieldValue('contract_name', `${customerDetail.account_name}合同`)
@@ -502,7 +556,6 @@ watch(() => values.customer_id, async (newCustomerId) => {
 
     // Fetch dependent data
     await fetchOpportunities(customerId)
-    await fetchContacts(customerId)
   }
 })
 
@@ -681,7 +734,8 @@ function handleCancel(): void {
             required
             :options="contactSelectOptions"
             :placeholder="loadingContacts ? '加载联系人中...' : '请选择签署联系人'"
-            :disabled="loadingContacts"
+            :helper-text="signingContactSource.helperText"
+            :disabled="loadingContacts || signingContactSource.customerId === null"
             @update:model-value="handleChange"
           />
         </Field>

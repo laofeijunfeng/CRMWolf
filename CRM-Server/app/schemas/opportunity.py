@@ -130,6 +130,10 @@ class OpportunityBase(BaseModel):
 
 class OpportunityCreate(OpportunityBase):
     customer_id: str = Field(..., description="关联客户对外ID")
+    trade_party_customer_id: str | None = Field(
+        None,
+        description="交易主体客户对外ID\uff08须是该客户配置过的交易主体\uff1b不传或等于客户自己时取客户默认主体\uff09",
+    )
     procurement_method_id: int | None = Field(
         None,
         description="采购方式ID\uff08关联到 crm_procurement_methods 表\uff09\uff0c如果不指定则使用客户的默认采购方式",
@@ -172,6 +176,10 @@ class OpportunityUpdate(BaseModel):
         description="采购方式ID\uff08关联到 crm_procurement_methods 表\uff09",
     )
     owner_id: str | None = Field(None, description="负责人系统用户ID")
+    trade_party_customer_id: str | None = Field(
+        None,
+        description="交易主体客户对外ID\uff1b传 null 表示改回客户自己\uff0c不传保持不变",
+    )
     product_public_id: str | None = Field(None, min_length=1, description="关联产品对外ID")
     product_module_public_ids: list[str] | None = Field(None, description="关联产品模块对外ID列表")
 
@@ -289,6 +297,9 @@ class OpportunityResponse(BaseModel):
     version: int = Field(..., description="版本号\uff08乐观锁\uff0c防止并发修改冲突\uff09")
     current_stage_snapshot: CurrentStageSnapshotInfo | None = Field(None, description="当前阶段快照信息")
     loss_unavailable_reason: str | None = Field(None, description="已赢单但存在未删除合同时不可标记输单的原因")
+    trade_party_customer_id: str | None = Field(None, description="交易主体客户对外ID\uff08已设置且可见时返回\uff09")
+    trade_party_name: str | None = Field(None, description="交易主体名称\uff08已设置且当前用户可见时返回\uff09")
+    trade_party_hidden: bool = Field(False, description="已设置交易主体但当前用户无权查看该客户")
 
     model_config = ConfigDict(from_attributes=True)
 

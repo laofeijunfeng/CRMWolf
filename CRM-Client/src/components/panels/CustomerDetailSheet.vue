@@ -35,6 +35,7 @@ import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 import CustomerTimelinePanel from '@/components/panels/CustomerTimelinePanel.vue'
 import ContactsPanel from '@/components/panels/ContactsPanel.vue'
 import CustomerRelationsPanel from '@/components/panels/CustomerRelationsPanel.vue'
+import CustomerTradePartiesPanel from '@/components/panels/CustomerTradePartiesPanel.vue'
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
@@ -49,6 +50,8 @@ import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vu
 import InvoiceTitleFormDialog from '@/components/dialogs/InvoiceTitleFormDialog.vue'
 import DeploymentInfoFormDialog from '@/components/dialogs/DeploymentInfoFormDialog.vue'
 import CustomerRelationDialog from '@/components/dialogs/CustomerRelationDialog.vue'
+import CustomerTradePartyDialog from '@/components/dialogs/CustomerTradePartyDialog.vue'
+import type { TradePartyResponse } from '@/api/customer'
 
 import {
   AlertCircle,
@@ -161,6 +164,7 @@ const copySourceOpportunity = ref<Opportunity | null>(null)
 const invoiceTitleDialogOpen = ref(false)
 const deploymentDialogOpen = ref(false)
 const relationDialogOpen = ref(false)
+const tradePartyDialogOpen = ref(false)
 
 // ==================== Edit States ====================
 const editingContact = ref<ContactResponse | null>(null)
@@ -185,6 +189,7 @@ const invoiceTitles = ref<InvoiceTitleResponse[]>([])
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerMembers = ref<CustomerMemberResponse[]>([])
 const customerRelations = ref<CustomerRelationResponse[]>([])
+const customerTradeParties = ref<TradePartyResponse[]>([])
 const entityChangeNewEntities = computed(() => getEntityChangeNewEntityRelations(customerRelations.value))
 type CustomerDetailPanelKey =
   | 'followUps'
@@ -193,6 +198,7 @@ type CustomerDetailPanelKey =
   | 'deployments'
   | 'customerMembers'
   | 'customerRelations'
+  | 'customerTradeParties'
 const panelErrors = ref<Partial<Record<CustomerDetailPanelKey, FeedbackError | undefined>>>({})
 const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   followUps: false,
@@ -201,6 +207,7 @@ const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   deployments: false,
   customerMembers: false,
   customerRelations: false,
+  customerTradeParties: false,
 })
 const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'followUps',
@@ -209,6 +216,7 @@ const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'deployments',
   'customerMembers',
   'customerRelations',
+  'customerTradeParties',
 ]
 const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   followUps: 0,
@@ -217,6 +225,7 @@ const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   deployments: 0,
   customerMembers: 0,
   customerRelations: 0,
+  customerTradeParties: 0,
 }
 let latestLoadRequestId = 0
 let followUpPollingTimer: number | null = null
@@ -476,6 +485,7 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
   { id: 'opportunity', label: '商机', icon: Briefcase, featured: true, tone: 'success', visible: canCreateOpportunityForCustomer.value },
   { id: 'contact', label: '联系人', icon: Contact, tone: 'info', visible: canCreateContact.value },
   { id: 'relation', label: '关联客户', icon: Link2, tone: 'neutral', visible: canEditCurrentCustomer.value },
+  { id: 'trade-party', label: '交易主体', icon: Building2, tone: 'neutral', visible: canEditCurrentCustomer.value },
   { id: 'invoice-title', label: '发票抬头', icon: ReceiptText, tone: 'warning', visible: canViewInvoices.value && canCreateInvoiceTitle.value },
   { id: 'deployment', label: '部署信息', icon: Server, tone: 'success', visible: canCreateDeployment.value },
   { id: 'member', label: '团队成员', icon: UserPlus, tone: 'neutral', visible: canAddCustomerMember.value },
@@ -487,6 +497,7 @@ const handleMobileAddSelect = async (id: string): Promise<void> => {
     case 'opportunity': handleCreateOpportunity(); break
     case 'contact': handleCreateContact(); break
     case 'relation': handleCreateRelation(); break
+    case 'trade-party': handleCreateTradeParty(); break
     case 'invoice-title': handleCreateInvoiceTitle(); break
     case 'deployment': handleCreateDeployment(); break
     case 'member':
@@ -590,6 +601,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       deploymentsResult,
       customerMembersResult,
       customerRelationsResult,
+      customerTradePartiesResult,
     ] = await Promise.allSettled([
       customerApi.getCustomerDetail(customerId),
       timeline.fetchFirstPage(customerId),
@@ -600,6 +612,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       deploymentApi.list(customerId),
       customerApi.getCustomerMembers(customerId),
       customerApi.getCustomerRelations(customerId),
+      customerApi.getCustomerTradeParties(customerId),
     ])
 
     if (customerDetailResult.status === 'rejected') {
@@ -617,6 +630,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       deployments: deploymentsResult.status === 'fulfilled' && isCurrentPanelLoad('deployments'),
       customerMembers: customerMembersResult.status === 'fulfilled' && isCurrentPanelLoad('customerMembers'),
       customerRelations: customerRelationsResult.status === 'fulfilled' && isCurrentPanelLoad('customerRelations'),
+      customerTradeParties: customerTradePartiesResult.status === 'fulfilled' && isCurrentPanelLoad('customerTradeParties'),
     }
     const followUpsData = readPanel<CustomerTimelineFetchResult | null>(followUpsResult, 'followUps', '客户动态', null)
     const journeysData = readPanel(journeysResult, 'journeys', '业务旅程', journeys.value)
@@ -624,6 +638,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     const deploymentsData = readPanel(deploymentsResult, 'deployments', '部署信息', deployments.value)
     const customerMembersData = readPanel(customerMembersResult, 'customerMembers', '客户团队', customerMembers.value)
     const customerRelationsData = readPanel(customerRelationsResult, 'customerRelations', '关联客户', customerRelations.value)
+    const customerTradePartiesData = readPanel(customerTradePartiesResult, 'customerTradeParties', '交易主体', customerTradeParties.value)
     if (isCurrentPanelLoad('followUps') && followUpsData !== null) timeline.applyFirstPage(followUpsData, 'merge')
     if (isCurrentPanelLoad('journeys')) {
       journeys.value = journeysData
@@ -633,6 +648,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (isCurrentPanelLoad('deployments')) deployments.value = deploymentsData
     if (isCurrentPanelLoad('customerMembers')) customerMembers.value = customerMembersData
     if (isCurrentPanelLoad('customerRelations')) customerRelations.value = customerRelationsData
+    if (isCurrentPanelLoad('customerTradeParties')) customerTradeParties.value = customerTradePartiesData
     CUSTOMER_DETAIL_PANELS.forEach((panel) => {
       if (isCurrentPanelLoad(panel)) setPanelLoading(panel, false)
     })
@@ -687,6 +703,8 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
       return runPanelRequest(panel, '客户团队', () => customerApi.getCustomerMembers(customerId), (data) => { customerMembers.value = data })
     case 'customerRelations':
       return runPanelRequest(panel, '关联客户', () => customerApi.getCustomerRelations(customerId), (data) => { customerRelations.value = data })
+    case 'customerTradeParties':
+      return runPanelRequest(panel, '交易主体', () => customerApi.getCustomerTradeParties(customerId), (data) => { customerTradeParties.value = data })
   }
 }
 
@@ -752,6 +770,69 @@ const handleDeleteRelation = async (relation: CustomerRelationResponse): Promise
 }
 
 const handleViewRelatedCustomer = (targetCustomerId: string): void => {
+  if (isSourceMode.value) return
+  emit('view-customer', targetCustomerId)
+}
+
+// ==================== Trade Party handlers ====================
+const handleCreateTradeParty = (): void => {
+  if (!canEditCurrentCustomer.value) {
+    toast.error('你没有编辑该客户交易主体的权限')
+    return
+  }
+  tradePartyDialogOpen.value = true
+}
+
+const handleTradePartyDialogClose = (open: boolean): void => {
+  tradePartyDialogOpen.value = open
+}
+
+const handleTradePartySuccess = async (): Promise<void> => {
+  tradePartyDialogOpen.value = false
+  const refreshed = await retryPanel('customerTradeParties')
+  warnIfCustomerDetailRefreshFailed(refreshed, '交易主体更新')
+  emit('refresh')
+}
+
+const handleSetDefaultTradeParty = async (tradePartyId: number): Promise<void> => {
+  if (!canEditCurrentCustomer.value || props.customerId === null) {
+    toast.error('你没有设置默认交易主体的权限')
+    return
+  }
+  try {
+    await customerApi.setDefaultTradeParty(props.customerId, tradePartyId)
+    toast.success('已设为默认交易主体')
+    const refreshed = await retryPanel('customerTradeParties')
+    warnIfCustomerDetailRefreshFailed(refreshed, '默认交易主体设置')
+    emit('refresh')
+  } catch (error) {
+    handleApiError(error, '设置默认交易主体')
+  }
+}
+
+const handleRemoveTradeParty = async (tradeParty: TradePartyResponse): Promise<void> => {
+  if (!canEditCurrentCustomer.value || props.customerId === null) {
+    toast.error('你没有移除该客户交易主体的权限')
+    return
+  }
+  const confirmed = await confirmDialog(
+    `确定移除交易主体「${tradeParty.trade_party.account_name}」？已使用该主体的商机和合同不受影响。`,
+    '移除交易主体',
+    { variant: 'destructive', confirmText: '移除' },
+  )
+  if (!confirmed) return
+  try {
+    await customerApi.removeCustomerTradeParty(props.customerId, tradeParty.id)
+    toast.success('已移除交易主体')
+    const refreshed = await retryPanel('customerTradeParties')
+    warnIfCustomerDetailRefreshFailed(refreshed, '交易主体移除')
+    emit('refresh')
+  } catch (error) {
+    handleApiError(error, '移除交易主体')
+  }
+}
+
+const handleViewTradePartyCustomer = (targetCustomerId: string): void => {
   if (isSourceMode.value) return
   emit('view-customer', targetCustomerId)
 }
@@ -1118,6 +1199,7 @@ watch(() => props.visible, (visible): void => {
     invoiceTitles.value = []
     deployments.value = []
     customerRelations.value = []
+    customerTradeParties.value = []
     // Clear nested sheet states
     customerEditDialogOpen.value = false
     deploymentDialogOpen.value = false
@@ -1160,7 +1242,7 @@ onBeforeUnmount(() => {
 const isMobile = useMobileViewport()
 
 // 移动端 v5：「客户信息」中 0 条的子面板收口为一张「暂无」分组卡；桌面端不变
-type MobileEmptyPanelId = 'relation' | 'contact' | 'invoice-title' | 'deployment' | 'member'
+type MobileEmptyPanelId = 'relation' | 'trade-party' | 'contact' | 'invoice-title' | 'deployment' | 'member'
 interface MobileEmptyPanelRow {
   id: MobileEmptyPanelId
   label: string
@@ -1173,6 +1255,7 @@ const mobileEmptyPanelIds = computed<ReadonlySet<MobileEmptyPanelId>>(() => {
   const loads = panelLoading.value
   const errors = panelErrors.value
   if (!loads.customerRelations && !errors.customerRelations && customerRelations.value.length === 0) ids.add('relation')
+  if (!loads.customerTradeParties && !errors.customerTradeParties && customerTradeParties.value.length === 0) ids.add('trade-party')
   if (customer.value !== null && (customer.value.contacts ?? []).length === 0) ids.add('contact')
   if (canViewInvoices.value && !loads.invoiceTitles && !errors.invoiceTitles && invoiceTitles.value.length === 0) ids.add('invoice-title')
   if (!loads.deployments && !errors.deployments && deployments.value.length === 0) ids.add('deployment')
@@ -1186,6 +1269,7 @@ const mobileEmptyPanelRows = computed<MobileEmptyPanelRow[]>(() => {
   const rows: MobileEmptyPanelRow[] = [
     { id: 'contact', label: '联系人', creatable: writable && canCreateContact.value },
     { id: 'relation', label: '关联客户', creatable: writable && canEditCurrentCustomer.value },
+    { id: 'trade-party', label: '交易主体', creatable: writable && canEditCurrentCustomer.value },
     { id: 'invoice-title', label: '发票抬头', creatable: writable && canCreateInvoiceTitle.value },
     { id: 'deployment', label: '部署信息', creatable: writable && canCreateDeployment.value },
     { id: 'member', label: '团队成员', creatable: canAddCustomerMember.value },
@@ -1752,6 +1836,44 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 @view-customer="handleViewRelatedCustomer"
               />
 
+              <div
+                v-if="panelErrors.customerTradeParties"
+                class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
+              >
+                <ErrorState
+                  :variant="panelErrors.customerTradeParties.variant ?? 'error'"
+                  :title="panelErrors.customerTradeParties.title"
+                  :description="panelErrors.customerTradeParties.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerTradeParties.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerTradeParties')"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerTradePartiesPanel
+                v-else
+                v-show="!isMobileEmptyPanel('trade-party')"
+                :trade-parties="customerTradeParties"
+                :loading="panelLoading.customerTradeParties"
+                :show-add="!isSourceMode && canEditCurrentCustomer"
+                :can-set-default="!isSourceMode && canEditCurrentCustomer"
+                :can-remove="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @add="handleCreateTradeParty"
+                @set-default="handleSetDefaultTradeParty"
+                @remove="handleRemoveTradeParty"
+                @view-customer="handleViewTradePartyCustomer"
+              />
+
               <ContactsPanel
                 v-show="!isMobileEmptyPanel('contact')"
                 :customer-id="customerId ?? ''"
@@ -2117,6 +2239,15 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     :relation="editingRelation"
     @update:open="handleRelationDialogClose"
     @success="handleRelationSuccess"
+  />
+
+  <CustomerTradePartyDialog v-bind="elevated ? { elevated: true } : {}"
+    v-if="customerId !== null"
+    :customer-id="customerId"
+    :current-customer="customer"
+    :open="tradePartyDialogOpen"
+    @update:open="handleTradePartyDialogClose"
+    @success="handleTradePartySuccess"
   />
 </template>
 

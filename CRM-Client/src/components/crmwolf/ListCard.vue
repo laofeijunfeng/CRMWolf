@@ -127,6 +127,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
     <div v-if="density !== 'compact'" class="list-card-header">
       <div class="list-card-title-group">
         <h3 class="list-card-title">{{ title }}</h3>
+        <slot v-if="$slots['titleHelp']" name="titleHelp" />
         <span v-if="!isInitialLoading && items.length > 0" class="list-card-count" aria-hidden="true">{{ items.length }}</span>
       </div>
       <div v-if="$slots['headerActions']" class="list-card-actions">

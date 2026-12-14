@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   DateField,
+  FieldHelpTip,
   InputField,
   MultiSelect,
   SearchableSelectField,
@@ -27,16 +28,22 @@ import { handleApiError } from '@/utils/errorHandler'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import { opportunityApi, type Opportunity, type OpportunityCreate, type OpportunityUpdate, LicenseType, PurchaseType } from '@/api/opportunity'
 import procurementApi, { type ProcurementMethodOption } from '@/api/procurement'
-import customerApi, { type CustomerResponse, type CustomerDetailResponse } from '@/api/customer'
+import customerApi, {
+  type CustomerResponse,
+  type CustomerDetailResponse,
+  type TradePartyResponse,
+} from '@/api/customer'
 import productApi from '@/api/product'
 import type { ProductResponse } from '@/schemas/product'
 import { formatLocalDate } from '@/utils/format'
 import { EMPTY_CATALOG_MESSAGE } from '@/composables/useProductCatalog'
+import { confirmDialog } from '@/utils/confirmDialog'
 
 // Zod schema for form validation
 const schema = toTypedSchema(
   z.object({
     customer_id: z.string().min(1, '请选择客户'),
+    trade_party_customer_id: z.string().nullable(),
     product_public_id: z.string().min(1, '请选择产品'),
     product_module_public_ids: z.array(z.string().min(1)).min(1, '请至少选择一个产品模块'),
     total_amount: z.coerce.number().gt(0, '商机金额必须大于0'),
@@ -108,7 +115,8 @@ const { handleSubmit, resetForm, values, setFieldValue, errors, submitCount } = 
     subscription_years: 1,
     purchase_type: PurchaseType.NEW,
     expected_closing_date: getDefaultDate(),
-    procurement_method_id: null
+    procurement_method_id: null,
+    trade_party_customer_id: null,
   }
 })
 
@@ -124,6 +132,11 @@ const products = ref<ProductResponse[]>([])
 const loadingProducts = ref(false)
 const hasDisabledCatalogReset = ref(false)
 const copyResetDate = ref('')
+const tradeParties = ref<TradePartyResponse[]>([])
+const loadingTradeParties = ref(false)
+/** 用户是否单独改过交易主体；改过之后换客户要先确认 */
+const tradePartyTouched = ref(false)
+const tradePartyRequestGeneration = ref(0)
 
 // Computed property for dialog visibility
 const visible = computed({
@@ -293,6 +306,112 @@ const selectedCustomerName = computed<string>(() => {
   return ''
 })
 
+// ==================== 交易主体 ====================
+const TRADE_PARTY_HELP = '默认带出所属客户的默认交易主体；在这里修改只影响这一单。'
+
+interface TradePartyOption {
+  value: string
+  label: string
+}
+
+const selectedCustomerId = computed<string>(() => String(values.customer_id ?? ''))
+
+/** 编辑态里商机当前的主体即使已不在客户卡片上，也要仍然可选。 */
+const currentTradePartyOption = computed<TradePartyOption | null>(() => {
+  const opportunity = props.opportunity
+  if (opportunity === null) return null
+  const id = opportunity.trade_party_customer_id
+  if (id === undefined || id === null || id === '') return null
+  return { value: id, label: opportunity.trade_party_name ?? id }
+})
+
+const tradePartyOptions = computed<TradePartyOption[]>(() => {
+  const options: TradePartyOption[] = []
+  const customerId = selectedCustomerId.value
+  if (customerId !== '') {
+    const name = selectedCustomerName.value.trim()
+    options.push({ value: customerId, label: name !== '' ? name : '客户自己' })
+  }
+  const current = currentTradePartyOption.value
+  if (
+    current !== null
+    && current.value !== customerId
+    && !tradeParties.value.some(item => item.trade_party.id === current.value)
+  ) {
+    options.push(current)
+  }
+  for (const item of tradeParties.value) {
+    if (item.trade_party.id !== customerId) {
+      options.push({ value: item.trade_party.id, label: item.trade_party.account_name })
+    }
+  }
+  return options
+})
+
+/** 编辑态里主体对当前用户不可见：不展示选择器，也不提交这个字段。 */
+const tradePartyHidden = computed<boolean>(() => props.opportunity?.trade_party_hidden === true)
+
+async function fetchTradeParties(customerId: string): Promise<void> {
+  const generation = ++tradePartyRequestGeneration.value
+  loadingTradeParties.value = true
+  try {
+    const items = customerId === '' ? [] : await customerApi.getCustomerTradeParties(customerId)
+    if (generation !== tradePartyRequestGeneration.value) return
+    tradeParties.value = items
+  } catch (error) {
+    if (generation === tradePartyRequestGeneration.value) handleApiError(error, '获取交易主体')
+  } finally {
+    if (generation === tradePartyRequestGeneration.value) loadingTradeParties.value = false
+  }
+}
+
+function defaultTradePartyValue(customerId: string): string {
+  const defaultItem = tradeParties.value.find(item => item.is_default)
+  return defaultItem?.trade_party.id ?? customerId
+}
+
+/** 新建或复制时切换客户：没单独改过主体就按新客户默认重新带出；改过且新客户也能用则保留并先确认。 */
+async function applyCustomerChange(nextCustomerId: string): Promise<void> {
+  if (nextCustomerId === selectedCustomerId.value) return
+  const previousSelection = values.trade_party_customer_id ?? null
+  const previousOption = tradePartyOptions.value.find(option => option.value === previousSelection) ?? null
+  setFieldValue('customer_id', nextCustomerId)
+  tradeParties.value = []
+  setFieldValue('trade_party_customer_id', null)
+  await fetchTradeParties(nextCustomerId)
+  if (selectedCustomerId.value !== nextCustomerId) return
+  const canKeep = previousSelection !== null
+    && (previousSelection === nextCustomerId || tradeParties.value.some(item => item.trade_party.id === previousSelection))
+  const handPicked = tradePartyTouched.value && previousSelection !== null && previousOption !== null
+  if (handPicked && canKeep) {
+    const customerName = selectedCustomerName.value.trim() || '新客户'
+    const keep = await confirmDialog(
+      `所属客户已改为「${customerName}」，这一单仍使用你单独选择的交易主体「${previousOption.label}」。`,
+      '保留交易主体？',
+      { confirmText: '保留', cancelText: '用新客户默认' },
+    )
+    if (selectedCustomerId.value !== nextCustomerId) return
+    if (keep) {
+      setFieldValue('trade_party_customer_id', previousSelection)
+      return
+    }
+  } else if (handPicked) {
+    // 交易主体只能从新客户配置过的主体里选，原来手选的那个跟不过去，说明一声再回落默认。
+    toast.warning(`新客户没有配置交易主体「${previousOption.label}」，这一单将改用新客户的默认交易主体。`)
+  }
+  tradePartyTouched.value = false
+  setFieldValue('trade_party_customer_id', nextCustomerId === '' ? null : defaultTradePartyValue(nextCustomerId))
+}
+
+function handleCustomerChange(value: unknown): Promise<void> {
+  return applyCustomerChange(value === undefined || value === null ? '' : String(value))
+}
+
+function handleTradePartyChange(value: unknown): void {
+  tradePartyTouched.value = true
+  setFieldValue('trade_party_customer_id', value === undefined || value === null || value === '' ? null : String(value))
+}
+
 // Fetch procurement methods
 async function fetchProcurementMethods(): Promise<void> {
   loadingMethods.value = true
@@ -357,6 +476,8 @@ const initializeForm = async (): Promise<void> => {
   customerSearchKeyword.value = ''
   hasDisabledCatalogReset.value = false
   copyResetDate.value = ''
+  tradePartyTouched.value = false
+  tradeParties.value = []
   const productsPromise = fetchProducts()
   let loadedCustomerDetail: CustomerDetailResponse | null = null
 
@@ -489,6 +610,19 @@ const initializeForm = async (): Promise<void> => {
     }
   }
 
+  // 交易主体：编辑态沿用商机快照（主体不可见时不展示也不提交）；新建和复制按客户当前默认重新带出。
+  const activeCustomerId = String(values.customer_id ?? '')
+  if (isEdit.value && tradePartyHidden.value) {
+    setFieldValue('trade_party_customer_id', null)
+  } else {
+    await fetchTradeParties(activeCustomerId)
+    if (isEdit.value && props.opportunity !== null) {
+      setFieldValue('trade_party_customer_id', props.opportunity.trade_party_customer_id ?? activeCustomerId)
+    } else {
+      setFieldValue('trade_party_customer_id', activeCustomerId === '' ? null : defaultTradePartyValue(activeCustomerId))
+    }
+  }
+
   await productsPromise
   if (isEdit.value) {
     applyDefaultProductSelection()
@@ -571,6 +705,11 @@ const onSubmit = handleSubmit(async (formValues) => {
       expected_closing_date: formValues['expected_closing_date'],
       procurement_method_id: formValues['procurement_method_id'] ?? null
     }
+    // 选了客户自己就存成 null（= 客户自己）；主体对当前用户不可见时不改这个字段。
+    if (!tradePartyHidden.value) {
+      const tradePartyValue = formValues['trade_party_customer_id'] ?? null
+      data.trade_party_customer_id = tradePartyValue === formValues['customer_id'] ? null : tradePartyValue
+    }
 
     let entityId: string
     let operation: FormSuccessPayload['operation']
@@ -649,7 +788,7 @@ function handleCancel(): void {
 
       <form id="opportunity-form" class="space-y-4" @submit="onSubmit">
         <!-- Customer (required) -->
-        <Field v-slot="{ value, handleChange, errorMessage }" name="customer_id">
+        <Field v-slot="{ value, errorMessage }" name="customer_id">
           <InputField
             v-if="customerLocked === true"
             id="opportunity-customer-locked"
@@ -675,10 +814,37 @@ function handleCancel(): void {
             loading-text="加载中..."
             empty-text="暂无客户"
             :error="errorMessage ?? ''"
-            @update:model-value="handleChange"
+            @update:model-value="handleCustomerChange"
             @update:open="(open: boolean) => { if (open) fetchCustomers(customerSearchKeyword) }"
             @update:search-value="handleCustomerSearch"
           />
+        </Field>
+
+        <!-- 交易主体：默认带出客户默认，只影响这一单 -->
+        <InputField
+          v-if="tradePartyHidden"
+          id="opportunity-trade-party-hidden"
+          :model-value="'无权查看'"
+          label="交易主体"
+          readonly
+          control-class="bg-muted text-foreground"
+          aria-readonly="true"
+        />
+        <Field v-else v-slot="{ value, errorMessage }" name="trade_party_customer_id">
+          <SelectField
+            id="opportunity-trade-party"
+            :model-value="String(value ?? '')"
+            label="交易主体"
+            :options="tradePartyOptions"
+            :placeholder="loadingTradeParties ? '加载交易主体中...' : '请选择交易主体'"
+            :disabled="loadingTradeParties || selectedCustomerId === ''"
+            :error="errorMessage ?? ''"
+            @update:model-value="handleTradePartyChange"
+          >
+            <template #label-action>
+              <FieldHelpTip label="交易主体说明">{{ TRADE_PARTY_HELP }}</FieldHelpTip>
+            </template>
+          </SelectField>
         </Field>
 
         <div class="grid gap-1">

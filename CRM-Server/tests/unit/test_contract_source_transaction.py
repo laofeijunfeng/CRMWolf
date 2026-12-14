@@ -95,7 +95,7 @@ async def test_contract_file_second_transaction_preserves_source_and_team(
         monkeypatch.setattr(
             contracts_api, "_get_opportunity_by_public_id_or_404",
             lambda db, opportunity_id, team_id: SimpleNamespace(
-                id=301, customer_id=101, status=1, approval_phase="approved",
+                id=301, customer_id=101, trade_party_customer_id=None, status=1, approval_phase="approved",
             ),
         )
         monkeypatch.setattr(

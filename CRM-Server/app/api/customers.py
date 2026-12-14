@@ -375,6 +375,10 @@ def _contract_response_base(contract: Contract) -> dict[str, Any]:
         "contract_name": contract.contract_name,
         "customer_id": contract.customer.public_id,
         "opportunity_id": opportunity.public_id if opportunity else None,
+        "trade_party_customer_id": contract.trade_party.public_id if contract.trade_party else None,
+        "trade_party_name": (
+            contract.trade_party.account_name if contract.trade_party else None
+        ),
         "signing_contact_id": contract.signing_contact_id,
         "user_count": contract.user_count,
         "total_amount": contract.total_amount,
@@ -1030,7 +1034,10 @@ def get_customer_contracts(
         owner_id=owner_id,
     )
 
+    from app.core.deps import user_can_view_customer
+
     result = []
+    trade_party_hidden: dict[int, bool] = {}
     for contract in contracts:
         opportunity_info = None
         if contract.opportunity_id:
@@ -1047,6 +1054,17 @@ def get_customer_contracts(
                 }
 
         contract_dict = _contract_response_base(contract)
+        hidden = False
+        if contract.trade_party_customer_id is not None:
+            trade_party_id = int(contract.trade_party_customer_id)
+            if trade_party_id not in trade_party_hidden:
+                trade_party_hidden[trade_party_id] = not user_can_view_customer(
+                    db, team_id, trade_party_id, current_user.id
+                )
+            hidden = trade_party_hidden[trade_party_id]
+        if hidden:
+            contract_dict["trade_party_customer_id"] = None
+            contract_dict["trade_party_name"] = None
         contract_dict.update({
             "customer_info": {
                 "id": customer.public_id,
@@ -1057,6 +1075,7 @@ def get_customer_contracts(
             "owner_info": _get_user_basic_info(db, contract.owner_id),
             "creator_info": _get_user_basic_info(db, contract.creator_id),
             "status_info": _contract_status_info(contract.status),
+            "trade_party_hidden": hidden,
         })
 
         result.append(ContractListResponse(**contract_dict))
@@ -1140,7 +1159,8 @@ def get_customer_payment_plans(
             c.opportunity_id AS opportunity_id,
             o.opportunity_name AS opportunity_name,
             c.owner_id AS owner_id,
-            c.creator_id AS creator_id
+            c.creator_id AS creator_id,
+            c.trade_party_customer_id AS trade_party_customer_id
         FROM crm_contract_payment_plans p
         JOIN crm_contracts c ON p.contract_id = c.id
         LEFT JOIN crm_opportunities o ON c.opportunity_id = o.id
@@ -1152,6 +1172,20 @@ def get_customer_payment_plans(
     """)
 
     plans_result = db.execute(plans_query, plan_params).fetchall()
+    from app.services.trade_party import customer_names_by_id, trade_party_is_visible
+
+    trade_party_ids = {
+        int(row._mapping["trade_party_customer_id"])
+        for row in plans_result
+        if isinstance(row._mapping.get("trade_party_customer_id"), int)
+    }
+    trade_party_names = customer_names_by_id(db, team_id, trade_party_ids)
+    # 查看人看不到作为交易主体的客户时, 不回填它的名称.
+    trade_party_names = {
+        customer_id: name
+        for customer_id, name in trade_party_names.items()
+        if trade_party_is_visible(db, team_id, customer_id, current_user.id)
+    }
     
     plans = []
     for row in plans_result:
@@ -1182,6 +1216,10 @@ def get_customer_payment_plans(
         plan_dict['customer_id'] = customer.public_id
         plan_dict['customer_name'] = customer.account_name
         plan_dict['opportunity_name'] = plan_dict.get('opportunity_name')
+        trade_party_id = plan_dict.get('trade_party_customer_id')
+        plan_dict['trade_party_name'] = (
+            trade_party_names.get(trade_party_id) if isinstance(trade_party_id, int) else None
+        )
         plan_dict['status_name'] = status_map.get(plan_dict['status'], plan_dict['status'])
         
         if invoice_scope is None:

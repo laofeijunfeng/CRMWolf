@@ -226,6 +226,7 @@ def _payment_plan_response(plan: PaymentPlan, invoice_view: _InvoiceView) -> Pay
         "opportunity_name": opportunity.opportunity_name if opportunity else None,
         "owner_id": opportunity.owner_id if opportunity else (contract.owner_id if contract else None),
         "owner_name": getattr(plan, "owner_name", None),
+        "trade_party_name": getattr(plan, "trade_party_name", None),
         **_plan_invoice_fields(plan, invoice_view),
     })
 
@@ -307,6 +308,7 @@ class _PaymentPlanProjection(Protocol):
     opportunity_id: int | None
     opportunity_name: str | None
     owner_id: str | None
+    trade_party_name: str | None
 
 def _attach_payment_plan_owner_names(projection_db: Session, plans: list[PaymentPlan]) -> None:
     from app.models.user import User
@@ -334,6 +336,29 @@ def _attach_payment_plan_owner_names(projection_db: Session, plans: list[Payment
     for plan in plans:
         owner_id = owner_id_by_plan.get(plan.id)
         cast("_PaymentPlanProjection", plan).owner_name = owner_name_by_id.get(owner_id) if owner_id else None
+
+
+def _attach_payment_plan_trade_party_names(
+    projection_db: Session, plans: list[PaymentPlan], *, team_id: int, viewer_id: int
+) -> None:
+    """交易主体名称是展示投影: 登记回款的默认付款方取它; 查看人无权看到该客户时不给名称。"""
+    from app.services.trade_party import customer_names_by_id, trade_party_is_visible
+
+    trade_party_id_by_plan: dict[int, int] = {}
+    for plan in plans:
+        contract = getattr(plan, "contract", None)
+        trade_party_id = getattr(contract, "trade_party_customer_id", None) if contract is not None else None
+        if trade_party_id is not None:
+            trade_party_id_by_plan[plan.id] = int(trade_party_id)
+    names = customer_names_by_id(projection_db, team_id, trade_party_id_by_plan.values())
+    visible: dict[int, bool] = {}
+    for trade_party_id in trade_party_id_by_plan.values():
+        if trade_party_id not in visible:
+            visible[trade_party_id] = trade_party_is_visible(projection_db, team_id, trade_party_id, viewer_id)
+    for plan in plans:
+        trade_party_id = trade_party_id_by_plan.get(plan.id)
+        name = names.get(trade_party_id) if trade_party_id is not None and visible.get(trade_party_id) else None
+        cast("_PaymentPlanProjection", plan).trade_party_name = name
 
 
 def _payment_plan_export_row(plan: PaymentPlan) -> dict[str, object]:
@@ -872,6 +897,7 @@ async def create_payment_plans(
     try:
         plans = payment_plan_crud.batch_create(db, contract_id, plans_data.plans, str(current_user.id), team_id)
         invoice_view = _invoice_view(db, current_user, team_id)
+        _attach_payment_plan_trade_party_names(db, plans, team_id=team_id, viewer_id=current_user.id)
         return [_payment_plan_response(plan, invoice_view) for plan in plans]
     except ValueError as e:
         raise HTTPException(
@@ -939,6 +965,7 @@ def get_payment_plans(
             projection.owner_id = contract.owner_id
 
     invoice_view = _invoice_view(db, current_user, team_id)
+    _attach_payment_plan_trade_party_names(db, plans, team_id=team_id, viewer_id=current_user.id)
     return [_payment_plan_response(plan, invoice_view) for plan in plans]
 
 
@@ -1015,6 +1042,7 @@ def list_payment_plans(
         ))
 
         _attach_payment_plan_owner_names(db, plans)
+        _attach_payment_plan_trade_party_names(db, plans, team_id=team_id, viewer_id=current_user.id)
         invoice_view = _invoice_view(db, current_user, team_id)
 
         total_pages = (total + page_size - 1) // page_size if total > 0 else 0
@@ -1263,6 +1291,7 @@ def get_payment_plan_detail(
     contract_name = None
     creator_id = None
     customer_id = None
+    trade_party_name = None
     customer_name = None
     opportunity_id = None
     opportunity_name = None
@@ -1288,6 +1317,8 @@ def get_payment_plan_detail(
             opportunity = opportunity_crud.get_by_id(db, opportunity_id, team_id)
             if opportunity:
                 opportunity_name = opportunity.opportunity_name
+        _attach_payment_plan_trade_party_names(db, [plan], team_id=team_id, viewer_id=current_user.id)
+        trade_party_name = getattr(plan, "trade_party_name", None)
 
     # Task 8.2: 获取最新回款记录的审批信息
     latest_record = None
@@ -1350,6 +1381,7 @@ def get_payment_plan_detail(
         "creator_id": creator_id,
         "customer_id": customer_id,
         "customer_name": customer_name,
+        "trade_party_name": trade_party_name,
         "opportunity_id": opportunity_id,
         "opportunity_name": opportunity_name,
         "created_time": plan.created_time.isoformat(),

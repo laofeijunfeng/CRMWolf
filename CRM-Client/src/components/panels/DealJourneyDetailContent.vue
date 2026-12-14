@@ -136,6 +136,9 @@ const emit = defineEmits<{
     userCount: number
     licenseType: string
     subscriptionYears: number | null
+    tradePartyCustomerId: string | null
+    tradePartyName: string | null
+    tradePartyHidden: boolean
   }]
 }>()
 
@@ -375,6 +378,11 @@ const paymentRecordDefaultAmount = computed(() => {
   return Number(plan.remaining_amount ?? plan.planned_amount)
 })
 const paymentRecordDefaultPayerName = computed(() => {
+  // 实际付款方默认取交易主体；未指定或看不到主体时回落客户名
+  const planTradePartyName = selectedPaymentPlan.value?.trade_party_name?.trim()
+  if (planTradePartyName !== undefined && planTradePartyName !== '') {
+    return planTradePartyName
+  }
   const planCustomerName = selectedPaymentPlan.value?.customer_name?.trim()
   return planCustomerName !== undefined && planCustomerName !== ''
     ? planCustomerName
@@ -658,7 +666,11 @@ function handleCreateContract(): void {
     totalAmount: opportunity.value.total_amount,
     userCount: opportunity.value.user_count,
     licenseType: opportunity.value.license_type,
-    subscriptionYears: opportunity.value.subscription_years
+    subscriptionYears: opportunity.value.subscription_years,
+    // 合同的签约人按交易主体取联系人，和从客户列表选商机时用同一份主体信息
+    tradePartyCustomerId: opportunity.value.trade_party_customer_id ?? null,
+    tradePartyName: opportunity.value.trade_party_name ?? null,
+    tradePartyHidden: opportunity.value.trade_party_hidden === true
   })
 }
 
