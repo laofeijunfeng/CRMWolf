@@ -95,6 +95,7 @@ interface MountOptions {
   licenseType: 'TRIAL' | 'OFFICIAL'
   productPublicId?: string | null
   productName?: string | null
+  opportunityId?: string
 }
 
 const mounted: VueWrapper[] = []
@@ -115,6 +116,7 @@ const mountDialog = async (options: MountOptions): Promise<VueWrapper> => {
       defaultContractId: options.licenseType === 'OFFICIAL' ? contract.id : null,
       opportunityProductPublicId: options.productPublicId ?? null,
       opportunityProductName: options.productName ?? null,
+      opportunityId: options.opportunityId ?? null,
     },
     global: {
       plugins: [pinia],
@@ -176,6 +178,16 @@ describe('LicenseApplicationFormDialog product', () => {
       contract_id: contract.id,
       product_public_id: 'prd_apifox',
     }))
+  })
+
+  it('records the originating opportunity on submit', async () => {
+    vi.mocked(productApi.list).mockResolvedValue([product('prd_apifox', 'Apifox')])
+    vi.mocked(licenseApplicationApi.create).mockResolvedValue({ id: 1 } as never)
+
+    const wrapper = await mountDialog({ licenseType: 'TRIAL', productPublicId: 'prd_apifox', productName: 'Apifox', opportunityId: 'opp_1' })
+
+    await submit(wrapper)
+    expect(licenseApplicationApi.create).toHaveBeenCalledWith(expect.objectContaining({ opportunity_id: 'opp_1' }))
   })
 
   it('requires a product for OFFICIAL when the opportunity has none', async () => {

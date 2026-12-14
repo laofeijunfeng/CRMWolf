@@ -234,7 +234,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       v-if="showLicenseApplications"
       title="许可证申请"
       :items="licenseApplications"
-      empty-text="暂无许可证申请"
+      empty-text="该商机暂无许可证申请"
       :row-actions="licenseApplicationRowActions"
     >
       <template v-if="loadError" #empty>

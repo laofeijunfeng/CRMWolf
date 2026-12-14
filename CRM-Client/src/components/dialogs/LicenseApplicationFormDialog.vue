@@ -44,6 +44,8 @@ interface Props {
   defaultLicenseType?: LicenseType | null
   defaultContractId?: number | null
   fixedContractId?: number | null
+  /** 发起申请的商机对外ID；记录这条申请来自哪条商机 */
+  opportunityId?: string | null
   canCreateDeployment?: boolean
   /** 当前商机的产品，作为默认产品；正式版关联合同时锁定为该产品 */
   opportunityProductPublicId?: string | null
@@ -79,6 +81,7 @@ const props = withDefaults(defineProps<Props>(), {
   defaultLicenseType: null,
   defaultContractId: null,
   fixedContractId: null,
+  opportunityId: null,
   canCreateDeployment: false,
   opportunityProductPublicId: null,
   opportunityProductName: null,
@@ -324,6 +327,7 @@ async function handleSubmit(): Promise<void> {
 
   const payload: LicenseApplicationCreate = {
     customer_id: props.customerId,
+    opportunity_id: props.opportunityId ?? null,
     deployment_info_id: Number(form.deploymentId),
     license_type: form.licenseType,
     contract_id: form.licenseType === 'OFFICIAL' ? Number(form.contractId) : null,

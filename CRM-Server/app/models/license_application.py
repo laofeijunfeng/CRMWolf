@@ -49,6 +49,9 @@ class LicenseApplication(Base):
     contract_id = Column(
         BigInteger, ForeignKey('crm_contracts.id', ondelete='SET NULL'), nullable=True, comment="关联合同ID"
     )
+    opportunity_id = Column(
+        BigInteger, ForeignKey('crm_opportunities.id', ondelete='SET NULL'), nullable=True, comment="发起申请的商机ID"
+    )
     product_id = Column(
         BigInteger, ForeignKey('crm_products.id', ondelete='SET NULL'), nullable=True, comment="申请产品ID"
     )
@@ -106,12 +109,14 @@ class LicenseApplication(Base):
     customer = relationship("Customer", back_populates="license_applications")
     deployment_info = relationship("DeploymentInfo", back_populates="license_applications")
     contract = relationship("Contract", back_populates="license_applications")
+    opportunity = relationship("Opportunity")
     product = relationship("Product")
     approval = relationship("Approval", foreign_keys=[approval_id])
 
     __table_args__ = (
         Index('idx_license_customer_id', 'customer_id'),
         Index('idx_license_contract_id', 'contract_id'),
+        Index('idx_license_opportunity_id', 'opportunity_id'),
         Index('idx_license_product_id', 'product_id'),
         Index('idx_license_status', 'status'),
         Index('idx_license_approval_id', 'approval_id'),

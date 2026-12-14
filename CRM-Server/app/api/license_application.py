@@ -25,6 +25,7 @@ from app.crud.crud_license_application import (
     issue_license_application_full,
     update_license_application,
 )
+from app.crud.opportunity import opportunity_crud
 from app.models.license_application import LicenseApplication, LicenseApplicationStatus
 from app.schemas.license_application import (
     LicenseApplicationApprove,
@@ -60,6 +61,17 @@ def _export_filename(application: LicenseApplication) -> str:
     return f"私有化部署License-{safe_customer_name}_{current_date}.docx"
 
 
+def _resolve_opportunity_id(db: Session, public_id: str, team_id: int, customer_id: int) -> int:
+    """把发起申请的商机对外ID解析成内部ID, 商机必须属于同团队同客户"""
+    opportunity = opportunity_crud.get_by_public_id(db, public_id, team_id)
+    if opportunity is None or opportunity.customer_id != customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="商机不存在"
+        )
+    return int(opportunity.id)
+
+
 def _license_application_response(application: LicenseApplication) -> LicenseApplicationResponse:
     if not application.customer:
         raise HTTPException(
@@ -73,6 +85,7 @@ def _license_application_response(application: LicenseApplication) -> LicenseApp
         "customer_id": application.customer.public_id,
         "deployment_info_id": application.deployment_info_id,
         "contract_id": application.contract_id,
+        "opportunity_id": application.opportunity.public_id if application.opportunity else None,
         "product_public_id": application.product.public_id if application.product else None,
         "product_name": application.product_name,
         "expiry_date": application.expiry_date,
@@ -115,10 +128,16 @@ def create_application(
 ):
     """创建 License 申请\uff08草稿状态\uff09"""
     customer = check_customer_right(application.customer_id, team_id, current_user, db, "billing")
+    opportunity_pk = (
+        _resolve_opportunity_id(db, application.opportunity_id, team_id, customer.id)
+        if application.opportunity_id is not None
+        else None
+    )
     internal_application = LicenseApplicationInternalCreate(
         customer_id=customer.id,
         deployment_info_id=application.deployment_info_id,
         contract_id=application.contract_id,
+        opportunity_id=opportunity_pk,
         product_public_id=application.product_public_id,
         license_type=application.license_type,
         authorized_users=application.authorized_users,
@@ -139,13 +158,19 @@ def create_application(
 @router.get("/", response_model=list[LicenseApplicationResponse], summary="获取客户License申请列表")
 def list_applications(
     customer_id: str = Query(..., description="客户对外ID"),
+    opportunity_id: str | None = Query(None, description="发起申请的商机对外ID(传入时只返回该商机发起的申请)"),
     team_id: int = Depends(get_current_user_team),
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """获取客户的 License 申请列表"""
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    applications, _ = get_license_applications_by_customer(db, team_id, customer.id)
+    opportunity_pk = (
+        _resolve_opportunity_id(db, opportunity_id, team_id, customer.id)
+        if opportunity_id is not None
+        else None
+    )
+    applications, _ = get_license_applications_by_customer(db, team_id, customer.id, opportunity_id=opportunity_pk)
     return [_license_application_response(application) for application in applications]
 
 

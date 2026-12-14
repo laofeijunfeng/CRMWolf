@@ -17,6 +17,7 @@ function buildLicenseApplication(
     customer_id: '103',
     deployment_info_id: null,
     contract_id: null,
+    opportunity_id: null,
     authorized_users: 10,
     expiry_date: getDateAfterDays(14),
     is_permanent: false,
@@ -50,6 +51,7 @@ describe('LicenseApplicationSchema', () => {
       }),
       buildLicenseApplication({
         id: 12,
+        opportunity_id: 'opp_abc',
         application_number: 'LIC202608200001',
         expiry_date: getDateAfterDays(14)
       })
@@ -61,6 +63,7 @@ describe('LicenseApplicationSchema', () => {
       'LIC202607210001',
       'LIC202608200001'
     ])
+    expect(result.data.map((item) => item.opportunity_id)).toEqual([null, 'opp_abc'])
   })
 
   it('still rejects a non YYYY-MM-DD expiry date', () => {
@@ -75,6 +78,7 @@ describe('LicenseApplicationCreateSchema', () => {
     customer_id: '103',
     deployment_info_id: null,
     contract_id: null,
+    opportunity_id: null,
     product_public_id: 'prd_apifox',
     authorized_users: 10,
     expiry_date: getDateAfterDays(14),

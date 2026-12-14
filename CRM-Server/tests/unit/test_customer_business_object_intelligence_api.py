@@ -218,6 +218,7 @@ def _license_application() -> SimpleNamespace:
         customer=_customer(),
         deployment_info=_deployment_info(),
         contract=_contract(),
+        opportunity=None,
     )
 
 
@@ -635,6 +636,7 @@ def test_create_license_application_converts_public_customer_id_to_internal_sche
             customer_id="cus_101",
             deployment_info_id=901,
             contract_id=401,
+            opportunity_id=None,
             product_public_id="prd_1",
             license_type="OFFICIAL",
             authorized_users=80,
@@ -676,6 +678,7 @@ def test_create_license_application_value_error_returns_bad_request_without_enqu
                 customer_id="cus_101",
                 deployment_info_id=901,
                 contract_id=401,
+                opportunity_id=None,
                 product_public_id="prd_1",
                 license_type="OFFICIAL",
                 authorized_users=80,
@@ -690,6 +693,84 @@ def test_create_license_application_value_error_returns_bad_request_without_enqu
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "部署信息不存在或不属于该客户"
+
+
+def test_create_license_application_converts_public_opportunity_id_to_internal_schema(monkeypatch):
+    captured = []
+    application = _license_application()
+    application.opportunity = SimpleNamespace(id=301, public_id="opp_301", customer_id=101)
+
+    monkeypatch.setattr(
+        license_application_api,
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
+    )
+    monkeypatch.setattr(
+        license_application_api.opportunity_crud,
+        "get_by_public_id",
+        lambda db, public_id, team_id=None: application.opportunity,
+    )
+    monkeypatch.setattr(
+        license_application_api,
+        "create_license_application",
+        lambda db, team_id, obj_in, applicant_id: captured.append(obj_in) or application,
+    )
+
+    result = license_application_api.create_application(
+        _RequestData(
+            customer_id="cus_101",
+            opportunity_id="opp_301",
+            deployment_info_id=901,
+            contract_id=401,
+            product_public_id="prd_1",
+            license_type="OFFICIAL",
+            authorized_users=80,
+            expiry_date=date(2027, 8, 2),
+            is_permanent=False,
+            remark="正式授权",
+        ),
+        team_id=2,
+        current_user=SimpleNamespace(id=9),
+        db=object(),
+    )
+
+    assert captured[0].opportunity_id == 301
+    assert result.opportunity_id == "opp_301"
+
+
+def test_create_license_application_rejects_opportunity_of_another_customer(monkeypatch):
+    monkeypatch.setattr(
+        license_application_api,
+        "check_customer_right",
+        lambda customer_id, team_id, current_user, db, right: _customer(),
+    )
+    monkeypatch.setattr(
+        license_application_api.opportunity_crud,
+        "get_by_public_id",
+        lambda db, public_id, team_id=None: SimpleNamespace(id=301, public_id="opp_301", customer_id=999),
+    )
+
+    with pytest.raises(license_application_api.HTTPException) as exc_info:
+        license_application_api.create_application(
+            _RequestData(
+                customer_id="cus_101",
+                opportunity_id="opp_301",
+                deployment_info_id=901,
+                contract_id=401,
+                product_public_id="prd_1",
+                license_type="OFFICIAL",
+                authorized_users=80,
+                expiry_date=date(2027, 8, 2),
+                is_permanent=False,
+                remark="正式授权",
+            ),
+            team_id=2,
+            current_user=SimpleNamespace(id=9),
+            db=object(),
+        )
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "商机不存在"
 
 
 

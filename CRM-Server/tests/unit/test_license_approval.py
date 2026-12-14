@@ -550,6 +550,50 @@ def _create(db, customer, **overrides):
     return license_application_crud.create(db, 1, "test_user_001", LicenseApplicationInternalCreate(**fields))
 
 
+def _opportunity(db, customer, *, number: str) -> Opportunity:
+    opportunity = Opportunity(
+        team_id=1, opportunity_number=number, opportunity_name=number, customer_id=customer.id,
+        total_amount=100000, user_count=50, unit_price=2000, license_type="SUBSCRIPTION", purchase_type="NEW",
+        expected_closing_date=date(2026, 12, 1), owner_id="test_user_001", creator_id="test_user_001",
+    )
+    db.add(opportunity)
+    db.commit()
+    db.refresh(opportunity)
+    return opportunity
+
+
+def test_create_records_the_originating_opportunity_only_within_the_customer(db, test_customer, test_product):
+    own = _opportunity(db, test_customer, number="OPP-LIC-OWN")
+    other_customer = Customer(
+        team_id=1, account_name="别的客户", city="上海", creator_id="test_user_001", owner_id="test_user_001",
+    )
+    db.add(other_customer)
+    db.commit()
+    foreign = _opportunity(db, other_customer, number="OPP-LIC-OTHER")
+
+    application = _create(db, test_customer, product_public_id=test_product.public_id, opportunity_id=own.id)
+    assert application.opportunity_id == own.id
+
+    with pytest.raises(ValueError, match="商机不存在或不属于该客户"):
+        _create(db, test_customer, product_public_id=test_product.public_id, opportunity_id=foreign.id)
+
+
+def test_get_by_customer_filters_by_originating_opportunity(db, test_customer, test_product):
+    first = _opportunity(db, test_customer, number="OPP-LIC-A")
+    second = _opportunity(db, test_customer, number="OPP-LIC-B")
+    from_first = _create(db, test_customer, product_public_id=test_product.public_id, opportunity_id=first.id)
+    from_second = _create(db, test_customer, product_public_id=test_product.public_id, opportunity_id=second.id)
+    unowned = _create(db, test_customer, product_public_id=test_product.public_id)
+
+    rows, total = license_application_crud.get_by_customer(db, 1, test_customer.id, opportunity_id=first.id)
+
+    assert [row.id for row in rows] == [from_first.id]
+    assert total == 1
+    assert {row.id for row in license_application_crud.get_by_customer(db, 1, test_customer.id)[0]} == {
+        from_first.id, from_second.id, unowned.id,
+    }
+
+
 def test_official_license_follows_contract_opportunity_product_even_if_inactive(db, test_customer, test_product):
     contract_product = _product(db, code="IDP", name="IDP 平台", is_active=False)
     contract = _official_contract(db, test_customer, contract_product)

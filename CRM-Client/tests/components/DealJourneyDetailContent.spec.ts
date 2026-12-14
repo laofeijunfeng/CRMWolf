@@ -207,7 +207,14 @@ vi.mock('@/components/dialogs/InvoiceApplicationFormDialog.vue', () => ({
   default: defineComponent({ name: 'InvoiceApplicationFormDialog', setup: () => () => null }),
 }))
 vi.mock('@/components/dialogs/LicenseApplicationFormDialog.vue', () => ({
-  default: defineComponent({ name: 'LicenseApplicationFormDialog', setup: () => () => null }),
+  default: defineComponent({
+    name: 'LicenseApplicationFormDialog',
+    props: { opportunityId: String },
+    setup: (props) => () => h('div', {
+      'data-testid': 'journey-license-dialog',
+      'data-opportunity-id': props.opportunityId ?? '',
+    }),
+  }),
 }))
 const contractViewPayload = vi.hoisted(() => ({
   id: 31,
@@ -256,10 +263,14 @@ vi.mock('@/components/panels/InvoicesPanel.vue', () => ({
 vi.mock('@/components/panels/LicensePanel.vue', () => ({
   default: defineComponent({
     name: 'LicensePanel',
-    props: { customerId: String },
+    props: {
+      customerId: String,
+      licenseApplications: { type: Array, default: () => [] },
+    },
     setup: (props) => () => h('div', {
       'data-testid': 'journey-license-panel',
       'data-customer-id': props.customerId ?? '',
+      'data-license-count': String(props.licenseApplications.length),
     }, 'license'),
   }),
 }))
@@ -481,11 +492,24 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
 
     expect(opportunityApi.getOpportunity).not.toHaveBeenCalled()
     expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
-    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID)
+    expect(licenseApplicationApi.list).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('该旅程暂无主商机')
     expect(wrapper.find('[data-testid="journey-opportunity-actions"]').exists()).toBe(false)
     const licensePanel = wrapper.get('[data-testid="journey-license-panel"]')
     expect(licensePanel.attributes('data-customer-id')).toBe(CUSTOMER_PUBLIC_ID)
+  })
+
+  it('shows the applications the server returns for the primary opportunity', async () => {
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    licenseApplicationApi.list.mockResolvedValue([
+      { id: 7, application_number: 'LIC-7', status: 'ISSUED', contract_id: 999 },
+    ])
+
+    const wrapper = await mountDetail()
+
+    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID, OPPORTUNITY_PUBLIC_ID)
+    expect(wrapper.get('[data-testid="journey-license-panel"]').attributes('data-license-count')).toBe('1')
+    expect(wrapper.get('[data-testid="journey-license-dialog"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
   })
 
   it('emits the full contract row on view-contract instead of only the numeric id', async () => {

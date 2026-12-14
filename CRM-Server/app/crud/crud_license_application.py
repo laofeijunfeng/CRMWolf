@@ -162,6 +162,15 @@ class LicenseApplicationCRUD:
                 raise ValueError("已撤销的合同不能发起 License 申请")
             if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
                 raise ValueError("该合同存在审批中的撤销申请，审批结束前不能发起 License 申请")
+        # 验证发起商机存在(如果提供)
+        if obj_in.opportunity_id:
+            opportunity = db.query(Opportunity).filter(
+                Opportunity.id == obj_in.opportunity_id,
+                Opportunity.team_id == team_id,
+                Opportunity.customer_id == customer.id
+            ).first()
+            if not opportunity:
+                raise ValueError("商机不存在或不属于该客户")
 
         product = self._resolve_product(db, team_id, obj_in, contract)
 
@@ -175,6 +184,7 @@ class LicenseApplicationCRUD:
             customer_id=customer.id,
             deployment_info_id=obj_in.deployment_info_id,
             contract_id=obj_in.contract_id,
+            opportunity_id=obj_in.opportunity_id,
             product_id=product.id,
             product_name=product.name,
             expiry_date=obj_in.expiry_date,
@@ -263,7 +273,8 @@ class LicenseApplicationCRUD:
         team_id: int,
         customer_id: int,
         skip: int = 0,
-        limit: int = 100
+        limit: int = 100,
+        opportunity_id: int | None = None,
     ) -> tuple[list[LicenseApplication], int]:
         """
         获取客户的 License 申请列表
@@ -274,6 +285,7 @@ class LicenseApplicationCRUD:
             customer_id: 客户ID
             skip: 跳过记录数
             limit: 返回记录数上限
+            opportunity_id: 发起申请的商机ID(可选, 传入时只返回该商机发起的申请)
 
         Returns:
             Tuple[List[LicenseApplication], int]: 申请列表和总数
@@ -282,6 +294,8 @@ class LicenseApplicationCRUD:
             LicenseApplication.team_id == team_id,
             LicenseApplication.customer_id == customer_id
         )
+        if opportunity_id is not None:
+            query = query.filter(LicenseApplication.opportunity_id == opportunity_id)
 
         total = query.count()
         applications = query.order_by(
@@ -749,10 +763,11 @@ def get_license_applications_by_customer(
     team_id: int,
     customer_id: int,
     skip: int = 0,
-    limit: int = 100
+    limit: int = 100,
+    opportunity_id: int | None = None,
 ) -> tuple[list[LicenseApplication], int]:
     """获取客户的 License 申请列表"""
-    return license_application_crud.get_by_customer(db, team_id, customer_id, skip, limit)
+    return license_application_crud.get_by_customer(db, team_id, customer_id, skip, limit, opportunity_id)
 
 
 def get_license_applications(

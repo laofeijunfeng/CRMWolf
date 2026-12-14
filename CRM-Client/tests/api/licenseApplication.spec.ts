@@ -24,6 +24,7 @@ function buildLicenseApplicationResponse(overrides: Record<string, unknown> = {}
     customer_id: '103',
     deployment_info_id: null,
     contract_id: null,
+    opportunity_id: null,
     authorized_users: 10,
     expiry_date: getDateAfterDays(14),
     license_type: 'TRIAL',
@@ -74,5 +75,16 @@ describe('license application API', () => {
       'LIC202607210001',
       'LIC202608200001',
     ])
+  })
+
+  it('scopes the list to the originating opportunity when one is given', async () => {
+    requestMock.get.mockResolvedValue([buildLicenseApplicationResponse()])
+
+    const result = await licenseApplicationApi.list('103', 'opp_abc')
+
+    expect(requestMock.get).toHaveBeenCalledWith('/v1/license-applications/', {
+      params: { customer_id: '103', opportunity_id: 'opp_abc' },
+    })
+    expect(result).toHaveLength(1)
   })
 })
