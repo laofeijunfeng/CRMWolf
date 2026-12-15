@@ -62,7 +62,7 @@ CUSTOMER_THEME = ThemeDefinition(
         DimensionDefinition("company_scale", "公司规模", "company_scale"),
         DimensionDefinition("status", "客户状态", "status"),
         DimensionDefinition("acquisition_source", "客户来源", "source"),
-        DimensionDefinition("owner_id", "负责人", "owner_id"),
+        DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
         DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
     ),
     metrics=(MetricDefinition("customer_count", "客户数", "count", "number", "可见客户数量"),),

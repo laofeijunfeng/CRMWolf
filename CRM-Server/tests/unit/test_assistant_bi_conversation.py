@@ -25,6 +25,8 @@ from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.models.team import UserTeam
+from app.models.user import User
 from app.schemas.assistant_conversation import ConversationDecision, ConversationReply
 from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
 from app.services.agent.bi.executor import BIAnalyticsExecutor, run_readonly_statement
@@ -123,6 +125,8 @@ def bi_db(monkeypatch):
             Contract,
             PaymentPlan,
             PaymentRecord,
+            User,
+            UserTeam,
         )
     ]
     renamed = []
@@ -147,6 +151,9 @@ def bi_db(monkeypatch):
         ],
     )
     session = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    session.add(User(id=2, email="owner@example.com", name="王明"))
+    session.add(UserTeam(user_id=2, team_id=1))
+    session.flush()
     session.add(
         Customer(
             id=1,
@@ -376,11 +383,18 @@ def test_bi_missing_rate_is_disclosed_in_reply_and_replay(bi_client, monkeypatch
     for blocks in _reply_and_replay_blocks(client, "2026年第一季度的签约总额和按回款日期统计的回款率各是多少？"):
         values = _metric_values(blocks)
         assert values.get("contract_total_amount") == 180000.0
-        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款率" in b["text"] for b in blocks)
+        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款率" in _notice_text([b]) for b in blocks)
         assert set(values) == {"contract_total_amount"}
 
 def _metric_values(blocks):
     return {m["key"]: m["value"]["value"] for b in blocks if b["type"] == "metric_group" for m in b["metrics"]}
+
+
+def _notice_text(blocks):
+    """A notice's visible name and reason: the item name lives in the title."""
+    return "\n".join(
+        f"{b.get('title') or ''}\n{b['text']}" for b in blocks if b["type"] == "notice"
+    )
 
 
 def _q1_window(field):
@@ -506,8 +520,9 @@ def test_bi_only_an_independent_target_can_follow_query_local_limit(bi_client, m
     for blocks in _reply_and_replay_blocks(client, question):
         if recover:
             assert _metric_values(blocks) == {"confirmed_payment_amount": 90000.0}
-            notices = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
-            assert "上限" in notices and "签约" in notices and "合同数" in notices
+            notices = _notice_text(blocks)
+            assert "超出查询上限" in notices
+            assert "签约" in notices and "合同数" in notices
         else:
             assert _metric_values(blocks) == {}
             assert next(b for b in blocks if b["type"] == "error")["code"] == code
@@ -561,7 +576,7 @@ def test_bi_reopened_followup_keeps_both_date_bases_without_granting_access(bi_c
         assert all(
             [p["key"] for p in chart["points"]] == ["2026-01-01", "2026-02-01", "2026-03-01"] for chart in charts
         )
-        assert any(b["type"] == "notice" and "已确认回款金额" in b["text"] for b in blocks) is payment_revoked
+        assert any(b["type"] == "notice" and "已确认回款金额" in _notice_text([b]) for b in blocks) is payment_revoked
     extraction, planning = prompts
     assert extraction["confirmed_definitions"] == planning["active_analysis_context"]["locked_definitions"] == {}
     if payment_revoked:
@@ -663,7 +678,7 @@ def test_bi_explicit_date_axis_is_not_rewritten_for_ratio(bi_client, monkeypatch
         }],
     })
     for blocks in _reply_and_replay_blocks(client, "按回款日期看 2026 年一季度每月回款率及环比"):
-        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款日期" in b["text"] for b in blocks)
+        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款日期" in _notice_text([b]) for b in blocks)
         assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
 
 
@@ -713,7 +728,7 @@ def test_bi_optional_query_failure_preserves_main_and_is_not_retried(bi_client, 
     }, executor=Executor())
     for blocks in _reply_and_replay_blocks(client, "一季度签约总额、按创建时间的回款率和按回款日期的已确认金额"):
         assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
-        notices = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
+        notices = _notice_text(blocks)
         assert "回款率" in notices and "已确认回款金额" in notices
         assert not any(b["type"] == "error" for b in blocks)
     assert [resource for resource, _ in calls] == ["contract", "payment"]
@@ -772,7 +787,7 @@ def test_bi_denied_ratio_keeps_independently_answerable_payment_amount(bi_client
     }, prompts=prompts)
     for blocks in _reply_and_replay_blocks(client, "按创建日期看一季度已确认回款金额和回款率"):
         assert _metric_values(blocks) == {"confirmed_payment_amount": 90000.0}
-        assert any(b["type"] == "notice" and "回款率" in b["text"] for b in blocks)
+        assert any(b["type"] == "notice" and "回款率" in _notice_text([b]) for b in blocks)
     assert len(prompts) == 2
     for prompt in prompts:
         catalog = {theme["resource"]: theme for theme in prompt["semantic_catalog"]}
@@ -799,7 +814,10 @@ def test_bi_explicit_unsupported_group_order_is_not_replaced_by_metric_order(bi_
     })
     for blocks in _reply_and_replay_blocks(client, "按指定的负责人排序取第一位，查一季度合同金额"):
         assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
-        assert any(b["type"] == "notice" and "负责人" in b["text"] and "排序" in b["text"] for b in blocks)
+        assert any(
+            b["type"] == "notice" and "负责人" in _notice_text([b]) and "排序" in _notice_text([b])
+            for b in blocks
+        )
 
 
 @pytest.mark.parametrize("drift", [False, True], ids=["equivalent", "executed-axis-drift"])
@@ -830,7 +848,12 @@ def test_bi_equivalent_target_executes_once_and_rejects_actual_drift(bi_client, 
     for blocks in _reply_and_replay_blocks(client, "一季度签约日期范围内的生效合同金额"):
         if drift:
             assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
-            assert any(b["type"] == "notice" and "签约日期" in b["text"] for b in blocks)
+            # An unverifiable execution stays a limitation; it is not called an unanswerable request.
+            assert not any(b["type"] == "notice" and b.get("title", "").startswith("没有回答：") for b in blocks)
+            assert any(
+                b["type"] == "notice" and "签约日期" in b["text"] and "未能按所请求的口径提供" in b["text"]
+                for b in blocks
+            )
         else:
             assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
             assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
@@ -859,7 +882,7 @@ def test_bi_missing_result_does_not_retry_an_equivalent_merge(bi_client, monkeyp
     }, executor=Executor())
     for blocks in _reply_and_replay_blocks(client, "按签约日期看一季度合同金额和合同数"):
         assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
-        assert any(b["type"] == "notice" and "合同数" in b["text"] for b in blocks)
+        assert any(b["type"] == "notice" and "合同数" in _notice_text([b]) for b in blocks)
     assert [[metric.key for metric in spec.metrics] for spec in submitted] == [
         ["contract_total_amount", "contract_count"], ["contract_total_amount"],
     ]
@@ -1204,7 +1227,7 @@ def test_bi_display_cap_keeps_verified_chart_and_limitations(bi_client, monkeypa
         chart = next(block for block in blocks if block["type"] == "chart")
         assert chart["series"][0]["values"][0]["value"] == 180000.0
         assert chart["categories"][0]["drilldown_action_id"] == action_id
-        assert any(b["type"] == "notice" and "回款率" in b["text"] for b in blocks)
+        assert any(b["type"] == "notice" and "回款率" in _notice_text([b]) for b in blocks)
         assert "回款率" in message["text"] and "补充说明 27" not in message["text"]
     before = len(queries)
     refined = client.post("/api/v1/assistant/conversation/refinement", json={
@@ -1722,3 +1745,223 @@ def test_judge_intent_routes_moderate_confidence_bi_analytics_for_downstream_cla
         }
     )
     assert judge_intent(too_low.semantic_plan, too_low.confidence).route == "refuse"
+
+
+def test_bi_clarification_card_hides_prior_conditions_and_shows_range(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    previous_spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[_q1_window("signing_date")],
+        projection=["contract_total_amount"],
+    )
+    # First turn answers normally, establishing prior analysis context in the conversation.
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=previous_spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(previous_spec)],
+    })
+    for blocks in _reply_and_replay_blocks(client, "一季度签约总额是多少"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+    assert any(
+        b["type"] == "analysis_context" for b in _display_blocks(_open_conversation(client)["messages"][-1]["ui"])
+    )
+
+    clarify_out = BIPlannerOutput(
+        mode="clarify",
+        clarification=BIClarificationPlan(
+            ambiguity_key="performance",
+            title="确认业绩口径",
+            prompt="“业绩”有2种统计口径，请选择：",
+            options=[
+                BIClarificationOption(
+                    value="signed_amount", label="有效合同签约额", description="按已签约合同总金额",
+                    locked_definition="有效合同签约额",
+                    query_spec=CRMQuerySpec(
+                        resource="contract",
+                        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+                        filters=[CRMFilter(field="signing_date", operator="between",
+                                           value=["2026-03-01", "2026-03-31"])],
+                        projection=["contract_total_amount"],
+                    ),
+                ),
+                BIClarificationOption(
+                    value="paid_amount", label="已确认回款额", description="按实际已确认回款",
+                    locked_definition="已确认回款额",
+                    query_spec=CRMQuerySpec(
+                        resource="payment",
+                        metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
+                        filters=[CRMFilter(field="payment_date", operator="between",
+                                           value=["2026-03-01", "2026-03-31"])],
+                        projection=["confirmed_payment_amount"],
+                    ),
+                ),
+            ],
+        ),
+    )
+    _install_bi_transport(monkeypatch, clarify_out, {"purpose": "clarify", "targets": []})
+    reply, replay = _reply_and_replay_messages(client, "看看本月业绩", request_id="req_clarify_hidden_ctx_turn")
+    for message in (reply, replay):
+        blocks = _display_blocks(message["ui"])
+        assert not any(block["type"] == "analysis_context" for block in blocks)
+        assert not message["ui"]["metadata"].get("analysis_context_chips")
+        card = next(block for block in blocks if block["type"] == "interaction")
+        assert card["state"] == "ACTIVE"
+        assert card["hint"] == (
+            "单选，点击即查。时间范围 2026-03-01~03-31；上一轮的筛选条件不会带入本次查询。"
+        )
+        assert [opt["label"] for opt in card["options"]] == ["有效合同签约额", "已确认回款额"]
+        assert "已沿用上轮筛选" not in json.dumps(message["ui"], ensure_ascii=False)
+
+    # Selecting an option still answers directly and freezes the card on reopen.
+    current = _open_conversation(client)
+    active = next(
+        block for message in current["messages"] if message.get("ui")
+        for block in _display_blocks(message["ui"])
+        if block["type"] == "interaction" and block["state"] == "ACTIVE"
+    )
+    submit = client.post("/api/v1/assistant/conversation/clarification", json={
+        "client_request_id": "req_clarify_hidden_ctx", "expected_version": current["version"],
+        "submit_action_id": active["submit_action_id"], "value": "paid_amount",
+    })
+    assert submit.status_code == 200
+    reopened = _open_conversation(client)
+    frozen = next(
+        block for message in reopened["messages"] if message.get("ui")
+        for block in _display_blocks(message["ui"])
+        if block["type"] == "interaction"
+    )
+    assert frozen["state"] == "SUBMITTED" and frozen["submit_action_id"] is None
+    result_blocks = _display_blocks(reopened["messages"][-1]["ui"])
+    assert _metric_values(result_blocks) == {"confirmed_payment_amount": 90000.0}
+
+
+def test_bi_unregistered_item_notice_reply_and_replay(bi_client, monkeypatch):
+    client, _db = bi_client
+    signing = _contract_spec()
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report",
+        "targets": [
+            {"metric_keys": ["contract_total_amount"], "filters": signing.filters},
+            {"metric_keys": ["大合同金额占比", "contract_total_amount"], "filters": signing.filters},
+        ],
+        "unresolved": [{"phrase": "大合同金额占比", "reason": "unregistered_metric"}],
+    })
+    for blocks in _reply_and_replay_blocks(client, "本季度合同总额和大合同金额占比"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+        notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
+        assert notice["title"] == "没有回答：大合同金额占比"
+        assert notice["text"] == "没有登记这个指标。"
+        # The answered metric's card precedes the unanswered notice.
+        types = [b["type"] for b in blocks]
+        assert types.index("metric_group") < blocks.index(notice)
+
+
+def test_bi_permission_denied_target_is_named_without_numbers(bi_client, monkeypatch):
+    client, _db = bi_client
+    signing = _contract_spec()
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kw: [SimpleNamespace(code="contract:view:all")],
+    )
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report",
+        "targets": [
+            {"metric_keys": ["contract_total_amount"], "filters": signing.filters},
+            {"metric_keys": ["confirmed_payment_amount"], "filters": [_q1_window("payment_date")]},
+        ],
+    })
+    for blocks in _reply_and_replay_blocks(client, "一季度签约总额和已确认回款金额"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+        notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
+        assert "已确认回款金额" in notice["title"]
+        assert notice["text"] == "没有查看权限。"
+        assert not any(b.get("tone") == "warning" and b["type"] == "notice" and "回款" in b.get("text", "")
+                       for b in blocks)
+
+
+def test_bi_person_group_renders_member_name_in_reply_and_replay(bi_client, monkeypatch):
+    client, db = bi_client
+    db.add(Contract(
+        id=12, team_id=1, customer_id=1, opportunity_id=10, contract_number="HT-2026-12",
+        contract_name="阿尔法增购", total_amount=Decimal("60000"), total_paid_amount=Decimal("0"),
+        status=ContractStatus.EFFECTIVE, signing_date=date(2026, 3, 20), user_count=5,
+        license_type="standard", standard_unit_price=Decimal("12000"), owner_id="99", creator_id="99",
+        created_time=datetime(2026, 3, 20, 10, 0, 0),
+    ))
+    db.commit()
+    spec = _contract_spec().model_copy(update={
+        "projection": ["signing_date", "contract_total_amount"],
+        "group_by": ["owner_id"], "top_n": 10, "time_field": "signing_date", "time_grain": "month",
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    })
+    for blocks in _reply_and_replay_blocks(client, "近三个月签约金额按月趋势，并按负责人拆分"):
+        table = next(b for b in blocks if b["type"] == "table")
+        labels = {col["key"]: col["label"] for col in table["columns"]}
+        assert set(labels.values()) >= {"王明 · 合同金额", "未知成员 · 合同金额"}
+        assert not any(label.startswith(("2 ·", "99 ·")) for label in labels.values())
+        assert "王明" in json.dumps(blocks, ensure_ascii=False)
+
+
+def test_bi_clarification_option_denied_after_issue_names_unanswered_item(bi_client, monkeypatch):
+    client, _db = bi_client
+    _seed_receipt(_db)
+    clarify_out = BIPlannerOutput(
+        mode="clarify",
+        clarification=BIClarificationPlan(
+            ambiguity_key="performance",
+            title="确认业绩口径",
+            prompt="请选择业绩口径：",
+            options=[
+                BIClarificationOption(
+                    value="contract_amount", label="合同签约金额", locked_definition="合同签约金额",
+                    query_spec=_contract_spec(),
+                ),
+                BIClarificationOption(
+                    value="paid_amount", label="已确认回款金额", locked_definition="已确认回款金额",
+                    query_spec=_confirmed_receipt_spec(),
+                ),
+            ],
+        ),
+    )
+    _install_bi_transport(monkeypatch, clarify_out, {"purpose": "clarify", "targets": []})
+    reply, _ = _reply_and_replay_messages(client, "看看本月业绩", request_id="req_clarify_revoke_issue")
+    card = next(b for b in _display_blocks(reply["ui"]) if b["type"] == "interaction")
+    assert card["state"] == "ACTIVE"
+
+    # Permission is revoked after the card was issued; selection must not leak any number.
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kw: [SimpleNamespace(code="contract:view:all")],
+    )
+    current = _open_conversation(client)
+    submit = client.post("/api/v1/assistant/conversation/clarification", json={
+        "client_request_id": "req_clarify_revoke_submit", "expected_version": current["version"],
+        "submit_action_id": card["submit_action_id"], "value": "paid_amount",
+    })
+    assert submit.status_code == 200
+    reply_msg = submit.json()["conversation"]["messages"][-1]
+    blocks = _display_blocks(reply_msg["ui"])
+    assert _metric_values(blocks) == {}
+    notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
+    assert "已确认回款金额" in notice["title"]
+    assert notice["text"] == "没有查看权限。"
+    reopened = _open_conversation(client)
+    assert reopened["messages"][-1]["ui"] == reply_msg["ui"]
+
+
+def test_bi_unregistered_only_request_replies_with_named_notice_and_no_numbers(bi_client, monkeypatch):
+    client, _db = bi_client
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=_contract_spec()), {
+        "purpose": "report",
+        "targets": [{"metric_keys": ["大合同金额占比"], "filters": [_q1_window("signing_date")]}],
+    })
+    for message in _reply_and_replay_messages(client, "本季度大合同金额占比多少", request_id="req_unregistered_only"):
+        blocks = _display_blocks(message["ui"])
+        assert not any(b["type"] in {"metric_group", "chart", "table"} for b in blocks)
+        notice = next(b for b in blocks if b["type"] == "notice")
+        assert notice["title"] == "没有回答：大合同金额占比"
+        assert notice["text"] == "没有登记这个指标。"
+        assert "没有回答：大合同金额占比" in message["text"]
+        assert "合同总额" not in message["text"] and "180000" not in message["text"]

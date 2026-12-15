@@ -73,6 +73,10 @@ function optionId(value: string): string {
   return segmentedChoiceOptionId(controlIdPrefix.value, value)
 }
 
+function hintId(value: string): string {
+  return `${optionId(value)}-description`
+}
+
 function optionDisabled(option: SegmentOption): boolean {
   return isDisabled.value || option.disabled === true
 }
@@ -123,12 +127,14 @@ function toggleOption(value: unknown): void {
           <RadioGroupItem
             :id="optionId(option.value)"
             :value="option.value"
+            :aria-label="option.label"
+            :aria-describedby="option.description ? hintId(option.value) : undefined"
             :disabled="optionDisabled(option)"
             class="segmented-choice__option"
             :class="optionClasses(option)"
           >
             <span class="segmented-choice__label">{{ option.label }}</span>
-            <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
+            <span v-if="option.description" :id="hintId(option.value)" class="segmented-choice__hint">{{ option.description }}</span>
           </RadioGroupItem>
         </TooltipTrigger>
         <TooltipContent>{{ option.label }}</TooltipContent>
@@ -150,12 +156,14 @@ function toggleOption(value: unknown): void {
           <CheckboxRoot
             :id="optionId(option.value)"
             :value="option.value"
+            :aria-label="option.label"
+            :aria-describedby="option.description ? hintId(option.value) : undefined"
             :disabled="optionDisabled(option)"
             class="segmented-choice__option"
             :class="optionClasses(option)"
           >
             <span class="segmented-choice__label">{{ option.label }}</span>
-            <span v-if="option.description" class="segmented-choice__hint">{{ option.description }}</span>
+            <span v-if="option.description" :id="hintId(option.value)" class="segmented-choice__hint">{{ option.description }}</span>
           </CheckboxRoot>
         </TooltipTrigger>
         <TooltipContent>{{ option.label }}</TooltipContent>

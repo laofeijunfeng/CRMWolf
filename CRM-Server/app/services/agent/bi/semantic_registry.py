@@ -65,6 +65,8 @@ class DimensionDefinition:
     segments: tuple[tuple[str, str], ...] = ()
     upper_bounds: tuple[Decimal, ...] = ()
     entity: CRMResource | None = None
+    # The column stores a team member's user id; the compiler resolves names inside the team.
+    person: bool = False
 
 
 @dataclass(frozen=True)
@@ -335,6 +337,12 @@ class SemanticRegistry:
                 raise SemanticRegistryError(f"{theme.key}.{dimension.key}: entity dimensions cannot be bucketed")
         elif dimension.entity is not None:
             raise SemanticRegistryError(f"{theme.key}.{dimension.key}: non-entity dimension must not set entity")
+        if dimension.person and (
+            dimension.kind != "category" or dimension.segments or dimension.upper_bounds or dimension.entity
+        ):
+            raise SemanticRegistryError(
+                f"{theme.key}.{dimension.key}: person dimensions must be plain category dimensions"
+            )
     @staticmethod
     def _require_column(theme: ThemeDefinition, model: type, column: str) -> None:
         if not hasattr(model, column):

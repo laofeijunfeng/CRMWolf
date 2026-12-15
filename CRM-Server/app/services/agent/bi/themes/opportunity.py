@@ -21,7 +21,7 @@ _DIMENSIONS = (
     DimensionDefinition("purchase_type", "购买类型", "purchase_type"),
     DimensionDefinition("license_type", "授权类型", "license_type", segments=LICENSE_TYPE_SEGMENTS),
     DimensionDefinition("current_stage_name", "当前阶段", "current_stage_name"),
-    DimensionDefinition("owner_id", "负责人", "owner_id"),
+    DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
     DimensionDefinition(
         "amount_band",
         "商机金额段",

@@ -39,6 +39,40 @@ describe('SegmentedChoiceControl', () => {
     expect(multiple.emitted('update:modelValue')).toEqual([[['A', 'B']]])
   })
 
+  it('names each option by its label, never by the internal value', () => {
+    const single = mount(SegmentedChoiceControl, {
+      props: {
+        modelValue: '',
+        options: [
+          { value: 'signed_amount', label: '有效合同签约额', description: '按已签约合同金额' },
+          { value: 'paid_amount', label: '已确认回款额' },
+        ],
+      },
+    })
+    expect(single.findAll('[role="radio"]').map((option) => option.attributes('aria-label')))
+      .toEqual(['有效合同签约额', '已确认回款额'])
+
+    const multiple = mount(SegmentedChoiceControl, {
+      props: {
+        multiple: true,
+        modelValue: [],
+        options: [{ value: 'signed_amount', label: '有效合同签约额' }],
+      },
+    })
+    expect(multiple.get('[role="checkbox"]').attributes('aria-label')).toBe('有效合同签约额')
+
+    // The description (which can carry the server time range) stays reachable for assistive tech.
+    const described = mount(SegmentedChoiceControl, {
+      props: {
+        modelValue: '',
+        options: [{ value: 'signed_amount', label: '有效合同签约额', description: '时间范围 2026-01-01~03-31' }],
+      },
+    })
+    const radio = described.get('[role="radio"]')
+    expect(radio.attributes('aria-describedby')).toBe(described.get('.segmented-choice__hint').attributes('id'))
+    expect(described.get('.segmented-choice__hint').text()).toBe('时间范围 2026-01-01~03-31')
+  })
+
   it('names each group once above its options', () => {
     const wrapper = mount(SegmentedChoiceControl, {
       props: {

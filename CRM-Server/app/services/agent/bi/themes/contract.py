@@ -21,7 +21,7 @@ _DIMENSIONS = (
     DimensionDefinition("status", "合同状态", "status"),
     DimensionDefinition("payment_status", "回款状态", "payment_status"),
     DimensionDefinition("license_type", "授权类型", "license_type", segments=LICENSE_TYPE_SEGMENTS),
-    DimensionDefinition("owner_id", "负责人", "owner_id"),
+    DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
     DimensionDefinition(
         "amount_band",
         "合同金额段",

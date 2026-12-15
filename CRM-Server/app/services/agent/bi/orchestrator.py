@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
@@ -104,6 +104,30 @@ _GRAIN_LABELS: dict[str, str] = {
 
 _INTERNAL_ID_RE = re.compile(r"\b(?:eref_[a-zA-Z0-9_]+|cust_[a-zA-Z0-9_]+|opp_[a-zA-Z0-9_]+|cnt_[a-zA-Z0-9_]+)\b")
 
+UnansweredReason = Literal["unregistered_metric", "unclear_condition", "permission_denied", "query_limit"]
+UNANSWERED_REASON_TEXT: dict[UnansweredReason, str] = {
+    "unregistered_metric": "没有登记这个指标。",
+    "unclear_condition": "条件不明确，请补充要查询的口径。",
+    "permission_denied": "没有查看权限。",
+    "query_limit": "超出查询上限，本次未返回该项结果。",
+}
+
+
+@dataclass(frozen=True)
+class UnansweredItem:
+    """One requested item the server could not answer, with its classified reason."""
+
+    item: str
+    reason: UnansweredReason
+
+    @property
+    def reason_text(self) -> str:
+        return UNANSWERED_REASON_TEXT[self.reason]
+
+    @property
+    def title(self) -> str:
+        return f"没有回答：{self.item}"[:200]
+
 
 class BIContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -151,7 +175,8 @@ class BIClarificationOption(BIContractModel):
 
 class BIClarificationPlan(BIContractModel):
     ambiguity_key: str = Field(min_length=1, max_length=64)
-    title: str = Field(min_length=1, max_length=200)
+    # Optional and unused: the card hint is server-authored, but models may still emit a title.
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     prompt: str = Field(min_length=1, max_length=2000)
     options: list[BIClarificationOption] = Field(min_length=2, max_length=5)
 
@@ -262,6 +287,52 @@ class BIOrchestrationResult:
     attribution_entities: CRMAnalyticsResult | None = None
     limitations: tuple[str, ...] = ()
     process_steps: list[dict[str, object]] = field(default_factory=list)
+    unanswered: tuple[UnansweredItem, ...] = ()
+
+
+_ClarifyRange = tuple[date, date]
+
+
+def _format_range(rng: _ClarifyRange) -> str:
+    start, end = rng
+    return f"{start.isoformat()}~{end.strftime('%m-%d')}" if start.year == end.year else (
+        f"{start.isoformat()}~{end.isoformat()}"
+    )
+
+
+def _clarification_hint(ranges: Sequence[_ClarifyRange | None], *, carries_conditions: bool) -> str:
+    """State the time window the chosen option will actually execute over."""
+    present = [rng for rng in ranges if rng is not None]
+    if present and len(present) == len(ranges) and len(set(present)) == 1:
+        rule = f"时间范围 {_format_range(present[0])}；"
+    elif present:
+        rule = "各口径的时间范围见选项说明；"
+    else:
+        rule = ""
+    tail = "选项说明中列出的条件即全部查询条件。" if carries_conditions else "上一轮的筛选条件不会带入本次查询。"
+    return f"单选，点击即查。{rule}{tail}"
+
+
+def _clarification_description(
+    option: BIClarificationOption,
+    rng: _ClarifyRange | None,
+    *,
+    per_option: bool,
+    conditions: Sequence[str] = (),
+) -> str | None:
+    suffixes: list[str] = []
+    if conditions:
+        suffixes.append(f"含条件：{'、'.join(conditions)}")
+    if rng is not None and per_option:
+        suffixes.append(f"时间范围 {_format_range(rng)}")
+    if not suffixes:
+        return option.description
+    suffix = "；".join(suffixes)
+    text = option.description
+    if not text:
+        return suffix
+    # The server-written suffix is the disclosure; reserve room instead of truncating it away.
+    return f"{text[:300 - len(suffix) - 1]}；{suffix}"
 
 
 def _format_filter_display(flt: CRMFilter) -> str:
@@ -529,6 +600,30 @@ def sanitize_bi_query_spec(
             "cursor": None,
         }
     )
+
+
+def _card_covers(phrase: str, card_text: str) -> bool:
+    """Whether the card itself resolves the nominated item.
+
+    The extractor copies the user's words (「本月业绩」) while the card names the concept
+    (「业绩」), so a plain substring test fails. The card covers the phrase when it names the
+    phrase or at least half of it (the concept, not a leftover fragment such as 「大合同」
+    inside 「大合同金额占比」).
+    """
+    if phrase in card_text:
+        return True
+    minimum = max(2, (len(phrase) + 1) // 2)
+    return any(phrase[start:start + size] in card_text
+               for size in range(len(phrase), minimum - 1, -1)
+               for start in range(0, len(phrase) - size + 1))
+
+
+def _policy_unanswered_reason(code: str) -> UnansweredReason:
+    if code == "PERMISSION_DENIED":
+        return "permission_denied"
+    if code == "QUERY_LIMIT_EXCEEDED":
+        return "query_limit"
+    return "unclear_condition"
 
 
 def _validate_exact_spec(
@@ -799,7 +894,11 @@ def _theme_catalog_prompt(registry: SemanticRegistry, permission_codes: frozense
 BI_REQUEST_SYSTEM_PROMPT = """你独立提取 CRM 用户的 BI 问题要求，只输出 BIRequest JSON。不要规划查询、计算、归因或回答。
 1. 从 original_question 提取所有指标（含比率和份额）、时间范围、日期口径、对比方式、分组、筛选、权限范围和排序要求。
 metric_keys 只能用 semantic_catalog 的注册键。合用同一组条件的指标可放同一目标；日期口径或其他条件不同时拆开。
-未知指标、无法确定的口径或未能放进 targets 的要求放在 unresolved，不得换成其他指标。无充分依据时不要猜测筛选或口径。
+未知指标、无法确定的口径或未能放进 targets 的要求放在 unresolved，每项给出 phrase（用户原话中的那一段，逐字复制）
+和 reason：没有登记的指标用 unregistered_metric，其余用 unclear_condition。不得换成其他指标。
+用户问的是一个目录里没有的派生概念（占比、比例、分数、健康度等）时，把整个概念放进 unresolved，
+不要只取出其中的名词生成 target（例如「大合同金额占比」不能拆成「合同金额」，「客户健康度分数」不能拆成「回款金额」）。
+无充分依据时不要猜测筛选或口径。
 2. 明示条件优先，即使语义目录不支持该组合也要保留：例如按回款日期的回款率，不得改成按创建时间或已回款金额。
 时间趋势或对比使用指定日期字段的闭区间；相对日期基于 today。本月对比上月用 mom；上一等长周期才用 previous_period。
 用户未指定日期字段时，用该指标登记的业务日期；衍生指标如未指定则用目录支持的共有日期。
@@ -1174,12 +1273,19 @@ class BIAnalyticsOrchestrator:
                 raise
             logger.info("BI planner output invalid; answering the extracted request")
             plan, planner_failure = None, exc
-        targets, unregistered = requested_specs(request, self._registry)
+        prior_specs = [
+            spec for spec in (
+                previous_context.spec if previous_context is not None else None,
+                previous_context.supplemental_spec if previous_context is not None else None,
+            ) if spec is not None
+        ]
+        targets, unregistered = requested_specs(request, self._registry, prior=prior_specs)
         limitations: list[str] = []
-        if request.unresolved or unregistered:
-            named = "、".join(dict.fromkeys(part for part in request.unresolved if part in question))
-            prefix = f"暂未能确定「{named}」的登记口径。" if named else "部分要求没有可用的登记口径或条件尚不明确。"
-            limitations.append(f"{prefix}请补充要查询的指标或口径。")
+        unanswered, unnamed = self._named_unanswered(
+            request, question=question, unregistered=unregistered, targets=targets,
+        )
+        if unnamed:
+            limitations.append("部分要求没有可用的登记口径或条件尚不明确。请补充要查询的指标或口径。")
 
         if (
             plan is not None and plan.clarification is not None
@@ -1187,13 +1293,22 @@ class BIAnalyticsOrchestrator:
         ):
             options = self._sanitize_clarification_options(plan.clarification.options, tool_context)
             if len(options) >= 2:
+                # The card resolves the ambiguity it names; an item it never mentions stays unanswered.
+                card_text = "\n".join([
+                    plan.clarification.prompt,
+                    *(f"{opt.label}\n{opt.description or ''}\n{opt.locked_definition}" for opt in options),
+                ])
+                unresolved_by_card = tuple(
+                    item for item in unanswered
+                    if not _card_covers(item.item, card_text)
+                )
                 return replace(self._build_clarification(
                     plan.clarification.model_copy(update={"options": options}),
                     previous_context=previous_context,
                     conversation_id=conversation_id,
                     team_id=tool_context.team_id,
                     user_id=tool_context.user_id,
-                ), limitations=tuple(limitations))
+                ), limitations=tuple(limitations), unanswered=unresolved_by_card)
             if options:
                 only = options[0].query_spec
                 description = describe_request(only, [m.key for m in only.metrics], self._registry)
@@ -1202,10 +1317,10 @@ class BIAnalyticsOrchestrator:
                 limitations.append("当前没有可执行的候选口径。请明确要查询的指标和范围；尚未执行查询。")
             return BIOrchestrationResult(kind="clarification", limitations=tuple(limitations))
         if request.purpose == "clarify":
+            # The card itself resolves the ambiguity; the nominated phrase is not an unanswered item.
             return BIOrchestrationResult(
                 kind="clarification", limitations=(*limitations, "请先确认分析口径；尚未执行查询。"),
             )
-
         with_customer_context = request.purpose in {"attribution", "customer_context"}
         comparative = request.purpose == "attribution" or any(target.compare_period for target in targets)
         steps = _customer_context_steps(comparative) if with_customer_context else []
@@ -1214,7 +1329,7 @@ class BIAnalyticsOrchestrator:
         try:
             main, supplemental, executions = await self._answer_targets(
                 plan.query_spec if plan is not None and plan.mode != "clarify" else None,
-                targets, tool_context, limitations,
+                targets, tool_context, limitations, unanswered,
             )
         except CRMQueryExecutionError:
             if steps and on_step is not None:
@@ -1225,7 +1340,7 @@ class BIAnalyticsOrchestrator:
         if main is None:
             if planner_failure is not None:
                 raise planner_failure
-            if not limitations:
+            if not limitations and not unanswered:
                 limitations.append("未能确定可查询的登记指标和口径；请补充需要的分析条件。")
             result = BIOrchestrationResult(kind="analytics")
         else:
@@ -1236,7 +1351,9 @@ class BIAnalyticsOrchestrator:
                 previous_context=previous_context,
                 supplemental=supplemental,
             )
-        result = replace(result, supplemental_result=supplemental, limitations=tuple(limitations))
+        result = replace(
+            result, supplemental_result=supplemental, limitations=tuple(limitations), unanswered=tuple(unanswered),
+        )
         if with_customer_context:
             return await self._add_customer_context(
                 result, question=question, comparative=comparative, allow_rank=executions < 2,
@@ -1244,12 +1361,73 @@ class BIAnalyticsOrchestrator:
             )
         return result
 
-    def _prepare_exact_spec(self, spec: CRMQuerySpec, context: AgentToolContext) -> CRMQuerySpec | None:
+    def _prepare_exact_spec_with_reason(
+        self, spec: CRMQuerySpec, context: AgentToolContext,
+    ) -> tuple[CRMQuerySpec | None, UnansweredReason | None]:
         try:
-            return _validate_exact_spec(spec, self._registry, context)
+            return _validate_exact_spec(spec, self._registry, context), None
         except QueryPolicyError as exc:
             logger.info("BI answer target rejected: resource=%s code=%s", spec.resource, exc.error.code)
-            return None
+            return None, _policy_unanswered_reason(exc.error.code)
+
+    def _prepare_exact_spec(self, spec: CRMQuerySpec, context: AgentToolContext) -> CRMQuerySpec | None:
+        return self._prepare_exact_spec_with_reason(spec, context)[0]
+
+    def _named_unanswered(
+        self,
+        request: BIRequest,
+        *,
+        question: str,
+        unregistered: list[str],
+        targets: list[CRMQuerySpec],
+    ) -> tuple[list[UnansweredItem], bool]:
+        """Name unresolved requirements from the user's own words, classified by the server.
+
+        Returns the named items and whether any requirement stayed unnamed (so the caller can
+        still disclose it as a generic limitation instead of dropping it silently).
+        """
+        items: list[UnansweredItem] = []
+        seen: set[str] = set()
+        unnamed = False
+        answered_texts = [
+            describe_request(target, [metric.key for metric in target.metrics], self._registry)
+            for target in targets
+        ]
+        answered_measures = [text.split("（", 1)[0] for text in answered_texts]
+
+        def add(item: str, reason: UnansweredReason) -> None:
+            name = item.strip()[:120]
+            if not name or name in seen:
+                return
+            seen.add(name)
+            items.append(UnansweredItem(item=name, reason=reason))
+
+        candidates: list[tuple[str, UnansweredReason]] = []
+        for entry in request.unresolved:
+            phrase = entry.phrase.strip()
+            if not phrase or phrase not in question:
+                unnamed = True
+                continue
+            if any(phrase in text for text in answered_texts) or any(m in phrase for m in answered_measures):
+                continue
+            # The server decides: a phrase that is itself an unregistered key is unregistered,
+            # a missing nomination is an unclear condition; permission and limits never come from the model.
+            reason: UnansweredReason = (
+                "unregistered_metric" if phrase in unregistered else (entry.reason or "unclear_condition")
+            )
+            candidates.append((phrase, reason))
+        # A shorter fragment of another named item adds no information.
+        for phrase, reason in candidates:
+            if any(other != phrase and phrase in other for other, _ in candidates):
+                continue
+            add(phrase, reason)
+        for key in unregistered:
+            # Only the user's own wording names an item; an internal key is never displayed.
+            if key in question:
+                add(key, "unregistered_metric")
+            else:
+                unnamed = True
+        return items, unnamed
 
     def _exposed_context(
         self, context: AnalysisContextState | None, tool_context: AgentToolContext,
@@ -1276,10 +1454,16 @@ class BIAnalyticsOrchestrator:
         targets: list[CRMQuerySpec],
         context: AgentToolContext,
         limitations: list[str],
+        unanswered: list[UnansweredItem],
     ) -> tuple[CRMAnalyticsResult | None, CRMAnalyticsResult | None, int]:
         results: list[CRMAnalyticsResult] = []
         submitted: list[CRMQuerySpec] = []
         covered: list[CRMQuerySpec] = []
+        rejected: dict[tuple[int, str], UnansweredReason] = {}
+        limited_keys: set[str] = set()
+        unverified_keys: set[str] = set()
+        service_failed = False
+        budget_exhausted = False
 
         def missing(spec: CRMQuerySpec) -> list[CRMMetric]:
             answered = {
@@ -1293,9 +1477,11 @@ class BIAnalyticsOrchestrator:
                 return None
             return prepared
 
-        def limited(spec: CRMQuerySpec) -> str:
-            description = describe_request(spec, [m.key for m in spec.metrics], self._registry)
-            return f"{description}超过查询上限，本次未返回该项结果；未放宽上限或重复提交。"
+        def rejection_reason(spec: CRMQuerySpec) -> UnansweredReason | None:
+            if any(_same_query(spec, attempted, self._registry) for attempted in submitted):
+                return None
+            _, reason = self._prepare_exact_spec_with_reason(spec, context)
+            return reason
 
         def best_pending() -> CRMQuerySpec | None:
             # The planner's narrowed candidate leads, so independent obligations that can share
@@ -1324,6 +1510,10 @@ class BIAnalyticsOrchestrator:
                     if not same_axes(target, narrowed, self._registry):
                         continue
                     if (spec := approved(narrowed)) is None:
+                        reason = rejection_reason(narrowed)
+                        if reason is not None:
+                            for metric in subset:
+                                rejected.setdefault((id(target), metric.key), reason)
                         continue
                     proposals.append(spec)
                     if subset is metrics:
@@ -1347,6 +1537,7 @@ class BIAnalyticsOrchestrator:
         while len(submitted) < 2 and (candidate := best_pending()) is not None:
             if results and _model_budget(context.deadline_at) <= 0:
                 limitations.append("本次查询时间已用尽，未执行补充查询。")
+                budget_exhausted = True
                 break
             submitted.append(candidate)
             try:
@@ -1357,24 +1548,54 @@ class BIAnalyticsOrchestrator:
                     # The limited query keeps its slot and cap; only different validated work may
                     # use what remains of this request.
                     failure = failure or exc
-                    limitations.append(limited(candidate))
+                    limited_keys.update(metric.key for metric in candidate.metrics)
                     if results:
                         break
                     continue
                 if not results:
                     raise
                 if exc.error.code in {"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE", "QUERY_EXECUTION_FAILED"}:
+                    # A service failure is disclosed as a limitation, not as an unanswerable request.
+                    service_failed = True
                     limitations.append("补充查询未在本次请求内完成，已保留查到的结果。")
                 break
             if result is not None:
                 results.append(result)
                 covered.append(_coverage_spec(result, candidate))
+            else:
+                # The executor returned something the server cannot align with the submitted spec.
+                unverified_keys.update(metric.key for metric in candidate.metrics)
         if failure is not None and not results:
             raise failure
+
+        def classify(target: CRMQuerySpec, metrics: list[CRMMetric]) -> UnansweredReason:
+            reasons = [rejected.get((id(target), metric.key)) for metric in metrics]
+            if "permission_denied" in reasons:
+                return "permission_denied"
+            if "query_limit" in reasons:
+                return "query_limit"
+            if any(reason is not None for reason in reasons):
+                return next(reason for reason in reasons if reason is not None)
+            if any(metric.key in limited_keys for metric in metrics):
+                return "query_limit"
+            if budget_exhausted or len(submitted) >= 2 or failure is not None:
+                return "query_limit"
+            return "unclear_condition"
+
         for target in targets:
-            if metrics := missing(target):
-                description = describe_request(target, [metric.key for metric in metrics], self._registry)
+            pending = missing(target)
+            if not pending:
+                continue
+            description = describe_request(target, [metric.key for metric in pending], self._registry)
+            reasons = [rejected.get((id(target), metric.key)) for metric in pending]
+            if any(reason is not None for reason in reasons):
+                unanswered.append(UnansweredItem(item=description, reason=classify(target, pending)))
+                continue
+            if service_failed or any(metric.key in unverified_keys for metric in pending):
+                # Unverifiable executions and service failures are limitations, not unanswerable requests.
                 limitations.append(f"未能按所请求的口径提供{description}；未用其他口径代替。")
+                continue
+            unanswered.append(UnansweredItem(item=description, reason=classify(target, pending)))
         return (results[0] if results else None, results[1] if len(results) == 2 else None, len(submitted))
 
     async def _execute_aligned(
@@ -1447,14 +1668,24 @@ class BIAnalyticsOrchestrator:
         locked_definitions: dict[str, str] | None = None,
     ) -> BIOrchestrationResult:
         """Execute only the exact server-issued choice, without model calls or a fallback."""
+        description = describe_request(spec, [m.key for m in spec.metrics], self._registry)
         try:
             prepared = _validate_exact_spec(spec, self._registry, tool_context)
         except QueryPolicyError as exc:
-            raise CRMQueryExecutionError(exc.error) from exc
+            reason = _policy_unanswered_reason(exc.error.code)
+            return BIOrchestrationResult(
+                kind="analytics", unanswered=(UnansweredItem(item=description, reason=reason),),
+            )
         limitations: list[str] = []
-        analytics_result = await self._execute_aligned(prepared, tool_context, limitations)
+        try:
+            analytics_result = await self._execute_aligned(prepared, tool_context, limitations)
+        except CRMQueryExecutionError as exc:
+            if exc.error.code == "QUERY_LIMIT_EXCEEDED":
+                return BIOrchestrationResult(
+                    kind="analytics", unanswered=(UnansweredItem(item=description, reason="query_limit"),),
+                )
+            raise
         if analytics_result is None:
-            description = describe_request(spec, [m.key for m in spec.metrics], self._registry)
             limitations.append(f"未能核对所选口径的执行结果：{description}；未用其他口径代替。")
             return BIOrchestrationResult(kind="analytics", limitations=tuple(limitations))
         return replace(self._result_with_actions(
@@ -1502,6 +1733,38 @@ class BIAnalyticsOrchestrator:
             ],
         )
 
+    def _clarification_ranges(self, options: list[BIClarificationOption]) -> list[_ClarifyRange | None]:
+        """Derive each option's closed execution window from its sanitized spec."""
+        compiler = AggregateCompiler(self._registry)
+        ranges: list[_ClarifyRange | None] = []
+        for option in options:
+            theme = self._registry.get(option.query_spec.resource)
+            try:
+                window = compiler._extract_window(theme, option.query_spec) if theme is not None else None
+            except QueryPolicyError:
+                window = None
+            end = window.end_inclusive_date if window is not None else None
+            if window is None or window.start is None or end is None or not window.is_closed:
+                ranges.append(None)
+                continue
+            ranges.append((window.start.date(), end))
+        return ranges
+
+    def _inherited_conditions(self, option: BIClarificationOption, previous: AnalysisContextState | None) -> list[str]:
+        """Name the prior predicates an option really carries, so the hint never contradicts the spec."""
+        if previous is None:
+            return []
+        inherited: list[str] = []
+        prior_specs = [spec for spec in (previous.spec, previous.supplemental_spec) if spec is not None]
+        for flt in option.query_spec.filters:
+            dim = _resolve_dimension(self._registry, option.query_spec.resource, flt.field)
+            if dim is not None and dim[1].kind == "temporal":
+                continue  # the time range is disclosed separately
+            if any(flt in prior.filters for prior in prior_specs):
+                label = dim[1].label if dim is not None else flt.field
+                inherited.append(f"{label}={_format_filter_display(flt)}")
+        return inherited
+
     def _build_clarification(
         self,
         clarification: BIClarificationPlan,
@@ -1513,6 +1776,15 @@ class BIAnalyticsOrchestrator:
     ) -> BIOrchestrationResult:
         submit_action_id = f"clarify_{uuid4().hex[:16]}"
         expires_at = (datetime.now(UTC) + timedelta(seconds=CLARIFICATION_TTL_SECONDS)).isoformat()
+        ranges = self._clarification_ranges(clarification.options)
+        conditions = [self._inherited_conditions(opt, previous_context) for opt in clarification.options]
+        hint = _clarification_hint(ranges, carries_conditions=any(conditions))
+        present = {rng for rng in ranges if rng is not None}
+        per_option = len(present) > 1 or (bool(present) and None in ranges)
+        descriptions = [
+            _clarification_description(opt, rng, per_option=per_option, conditions=conditions[idx])
+            for idx, (opt, rng) in enumerate(zip(clarification.options, ranges, strict=True))
+        ]
         interaction = InteractionBlock(
             id="b_interaction_1",
             type="interaction",
@@ -1521,14 +1793,10 @@ class BIAnalyticsOrchestrator:
             business_action="bi_clarify",
             state="ACTIVE",
             prompt=clarification.prompt,
-            hint=clarification.title,
+            hint=hint,
             options=[
-                InteractionOption(
-                    value=opt.value,
-                    label=opt.label,
-                    description=opt.description,
-                )
-                for opt in clarification.options
+                InteractionOption(value=opt.value, label=opt.label, description=descriptions[idx])
+                for idx, opt in enumerate(clarification.options)
             ],
             selection_mode="single",
             min_selections=1,
@@ -1536,12 +1804,16 @@ class BIAnalyticsOrchestrator:
             submit_on_select=True,
             submit_action_id=submit_action_id,
         )
+        issued_options = [
+            opt.model_copy(update={"description": descriptions[idx]})
+            for idx, opt in enumerate(clarification.options)
+        ]
         record = IssuedClarificationRecord(
             submit_action_id=submit_action_id,
             ambiguity_key=clarification.ambiguity_key,
-            title=clarification.title,
+            title=hint,
             prompt=clarification.prompt,
-            options=clarification.options,
+            options=issued_options,
             base_context=previous_context,
             expires_at=expires_at,
             consumed_at=None,
@@ -1552,7 +1824,6 @@ class BIAnalyticsOrchestrator:
         )
         return BIOrchestrationResult(
             kind="clarification",
-            analysis_context=previous_context,
             interaction_block=interaction,
             issued_clarification=record,
             process_steps=[

@@ -30,6 +30,7 @@ from app.services.agent.bi.orchestrator import (
     BIOrchestrationResult,
     BIPlannerOutput,
     ProcessStepSnapshot,
+    _clarification_description,
     build_analysis_context,
     read_authorized_customer_activities,
     sanitize_attribution_text,
@@ -822,3 +823,381 @@ def test_sanitize_bi_query_spec_adds_top_n_for_entity_group_by_and_clears_orphan
     assert repaired.time_field is None
     assert repaired.projection == ["contract.customer", "confirmed_payment_amount"]
     QueryPolicyValidator().validate(repaired, _ctx(db))
+
+
+def _clarify_plan(title: str = "确认业绩口径") -> BIPlannerOutput:
+    q1 = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        projection=["contract_total_amount"],
+    )
+    payment = CRMQuerySpec(
+        resource="payment",
+        metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
+        filters=[CRMFilter(field="payment_date", operator="between", value=["2026-02-01", "2026-02-28"])],
+        projection=["confirmed_payment_amount"],
+    )
+    return BIPlannerOutput(
+        mode="clarify",
+        clarification=BIClarificationPlan(
+            ambiguity_key="performance",
+            title=title,
+            prompt="“业绩”可按不同业务口径统计，请选择您要查看的口径：",
+            options=[
+                BIClarificationOption(
+                    value="contract_amount", label="合同签约金额", description="按已签约合同总金额统计",
+                    locked_definition="合同签约金额", query_spec=q1,
+                ),
+                BIClarificationOption(
+                    value="paid_amount", label="已确认回款金额", description="按实际已确认回款统计",
+                    locked_definition="已确认回款金额", query_spec=payment,
+                ),
+            ],
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_s5_clarification_drops_prior_context_and_states_time_range():
+    db = _make_session()
+    _seed_bi_data(db)
+    previous = build_analysis_context(
+        CRMQuerySpec(
+            resource="payment",
+            metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+            filters=[CRMFilter(field="payment_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+            projection=["contract_total_amount"],
+        ),
+    )
+    orchestrator = BIAnalyticsOrchestrator(planner=_FakePlanner(_clarify_plan()))
+    result = await orchestrator.handle_question(
+        text="看看本季度业绩", tool_context=_ctx(db), conversation_id=105,
+        previous_context=previous,
+    )
+    assert result.kind == "clarification"
+    assert result.analysis_context is None
+    assert result.interaction_block is not None and result.issued_clarification is not None
+    assert result.issued_clarification.base_context == previous
+
+    composed = AgentUIComposer().compose_bi_result(result)
+    assert not any(isinstance(b, AnalysisContextBlock) for b in composed.body.blocks)
+    assert composed.body.metadata.analysis_context_chips is None
+    card = next(b for b in composed.body.blocks if isinstance(b, InteractionBlock))
+    assert card.hint == (
+        "单选，点击即查。各口径的时间范围见选项说明；上一轮的筛选条件不会带入本次查询。"
+    )
+    assert [opt.description for opt in card.options] == [
+        "按已签约合同总金额统计；时间范围 2026-01-01~03-31",
+        "按实际已确认回款统计；时间范围 2026-02-01~02-28",
+    ]
+    assert result.issued_clarification.title == card.hint
+    # The authenticated card survives the wire audit unchanged.
+    from app.services.agent.ui._bi_evidence import authenticated_bi_clarification
+
+    assert authenticated_bi_clarification(result) == card.model_dump(mode="json")
+
+
+@pytest.mark.asyncio
+async def test_s5_clarification_shares_one_time_range_in_hint():
+    db = _make_session()
+    _seed_bi_data(db)
+    plan = _clarify_plan()
+    assert plan.clarification is not None
+    q1 = plan.clarification.options[0].query_spec
+    other = plan.clarification.options[1].model_copy(update={
+        "query_spec": q1.model_copy(update={"resource": "contract"}),
+    })
+    plan = BIPlannerOutput(
+        mode="clarify",
+        clarification=plan.clarification.model_copy(update={"options": [plan.clarification.options[0], other]}),
+    )
+    result = await BIAnalyticsOrchestrator(planner=_FakePlanner(plan)).handle_question(
+        text="看看本季度业绩", tool_context=_ctx(db), conversation_id=106,
+    )
+    assert result.interaction_block is not None
+    assert result.interaction_block.hint == (
+        "单选，点击即查。时间范围 2026-01-01~03-31；上一轮的筛选条件不会带入本次查询。"
+    )
+    assert [opt.description for opt in result.interaction_block.options] == [
+        "按已签约合同总金额统计", "按实际已确认回款统计",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unregistered_metric_target_fails_closed_and_names_item():
+    db = _make_session()
+    _seed_bi_data(db)
+    plan = BIPlannerOutput(
+        mode="query",
+        query_spec=CRMQuerySpec(
+            resource="contract",
+            metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+            filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+            projection=["contract_total_amount"],
+        ),
+    )
+    request = BIRequest(
+        purpose="report",
+        targets=[BIRequestTarget(
+            metric_keys=["大合同金额占比", "contract_total_amount"],
+            filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        )],
+        unresolved=[{"phrase": "大合同金额占比", "reason": "unregistered_metric"}],
+    )
+    orchestrator = BIAnalyticsOrchestrator(planner=_FakePlanner(plan, request=request))
+    result = await orchestrator.handle_question(
+        text="本季度大合同金额占比多少", tool_context=_ctx(db), conversation_id=107,
+    )
+    assert result.analytics_result is None
+    assert [(item.item, item.reason) for item in result.unanswered] == [
+        ("大合同金额占比", "unregistered_metric"),
+    ]
+    composed = AgentUIComposer().compose_bi_result(result)
+    assert not any(isinstance(b, MetricGroupBlock) for b in composed.body.blocks)
+    notice = next(b for b in composed.body.blocks if isinstance(b, NoticeBlock))
+    assert notice.title == "没有回答：大合同金额占比"
+    assert notice.text == "没有登记这个指标。"
+    assert "没有回答：大合同金额占比" in composed.content
+    # A forged or altered notice is withheld by the wire audit.
+    from app.services.agent.ui._bi_evidence import audit_bi_blocks
+
+    forged = [notice.model_dump(mode="json")]
+    forged[0]["title"] = "没有回答：合同总额"
+    retained, limitations = audit_bi_blocks(result, forged)
+    # The forged block is replaced by the server-rebuilt one, never displayed as sent.
+    trusted = [block for block in retained if block["id"].startswith("b_notice_bi_unanswered_")]
+    assert [block["title"] for block in trusted] == ["没有回答：大合同金额占比"]
+    assert "没有回答：合同总额" not in str(retained)
+    assert "部分展示数据无法与对应查询结果核对，已不予展示。" in limitations
+
+
+@pytest.mark.asyncio
+async def test_unresolved_phrase_must_come_from_the_question_and_skip_answered_items():
+    db = _make_session()
+    _seed_bi_data(db)
+    spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        projection=["contract_total_amount"],
+    )
+    request = BIRequest(
+        purpose="report",
+        targets=[BIRequestTarget.from_spec(spec)],
+        unresolved=[
+            {"phrase": "客户健康度分数", "reason": "unregistered_metric"},
+            {"phrase": "健康度", "reason": "unregistered_metric"},
+            {"phrase": "合同金额", "reason": "unclear_condition"},
+        ],
+    )
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=spec), request=request),
+    ).handle_question(
+        text="本季度合同金额和客户健康度分数", tool_context=_ctx(db), conversation_id=108,
+    )
+    assert result.analytics_result is not None
+    # Only the unmet item survives: not an invented phrase, not the answered metric description.
+    assert [(item.item, item.reason) for item in result.unanswered] == [
+        ("客户健康度分数", "unregistered_metric"),
+    ]
+    assert result.limitations == ()
+
+
+@pytest.mark.asyncio
+async def test_unnamed_unregistered_target_still_disclosed_as_limitation():
+    db = _make_session()
+    _seed_bi_data(db)
+    spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        projection=["contract_total_amount"],
+    )
+    request = BIRequest(
+        purpose="report",
+        targets=[
+            BIRequestTarget.from_spec(spec),
+            BIRequestTarget(
+                metric_keys=["big_contract_ratio", "contract_total_amount"],
+                filters=spec.filters,
+            ),
+        ],
+        unresolved=[{"phrase": "客户流失率", "reason": "unregistered_metric"}],
+    )
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=spec), request=request),
+    ).handle_question(
+        text="本季度合同金额、大合同占比和客户流失率", tool_context=_ctx(db), conversation_id=109,
+    )
+    assert result.analytics_result is not None
+    assert [item.item for item in result.unanswered] == ["客户流失率"]
+    # The dropped-but-unnamed target cannot disappear silently.
+    assert any("部分要求没有可用的登记口径" in text for text in result.limitations)
+
+
+@pytest.mark.asyncio
+async def test_answered_measure_double_listed_in_unresolved_is_not_reported_unanswered():
+    db = _make_session()
+    _seed_bi_data(db)
+    spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        projection=["contract_total_amount"],
+    )
+    request = BIRequest(
+        purpose="report",
+        targets=[BIRequestTarget.from_spec(spec)],
+        unresolved=[{"phrase": "一季度合同金额", "reason": "unclear_condition"}],
+    )
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=spec), request=request),
+    ).handle_question(
+        text="一季度合同金额是多少", tool_context=_ctx(db), conversation_id=110,
+    )
+    assert result.analytics_result is not None
+    assert result.unanswered == ()
+    # A phrase that only repeats an answered measure is not an unmet requirement.
+    assert not any("部分要求没有可用的登记口径" in text for text in result.limitations)
+
+
+def test_clarification_description_reserves_room_for_the_time_range():
+    long_option = BIClarificationOption(
+        value="signed", label="有效合同签约额", description="说明" * 150, locked_definition="有效合同签约额",
+        query_spec=CRMQuerySpec(
+            resource="contract",
+            metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+            projection=["contract_total_amount"],
+        ),
+    )
+    text = _clarification_description(long_option, (date(2026, 1, 1), date(2026, 3, 31)), per_option=True)
+    assert text is not None and len(text) <= 300
+    assert text.endswith("时间范围 2026-01-01~03-31")
+    assert _clarification_description(long_option, None, per_option=True) == "说明" * 150
+
+
+@pytest.mark.asyncio
+async def test_clarification_hint_discloses_filters_inherited_from_prior_context():
+    db = _make_session()
+    _seed_bi_data(db)
+    prior_spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[
+            CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-03-31"]),
+            CRMFilter(field="status", operator="eq", value=ContractStatus.EFFECTIVE),
+        ],
+        projection=["contract_total_amount"],
+    )
+    previous = build_analysis_context(prior_spec)
+    inherited = _clarify_plan().clarification
+    assert inherited is not None
+    option = inherited.options[0].model_copy(update={"query_spec": prior_spec})
+    plan = BIPlannerOutput(
+        mode="clarify",
+        clarification=inherited.model_copy(update={"options": [option, inherited.options[1]]}),
+    )
+    result = await BIAnalyticsOrchestrator(planner=_FakePlanner(plan)).handle_question(
+        text="看看本季度业绩", tool_context=_ctx(db), conversation_id=111, previous_context=previous,
+    )
+    card = result.interaction_block
+    assert card is not None
+    assert card.hint.endswith("选项说明中列出的条件即全部查询条件。")
+    assert "上一轮的筛选条件不会带入本次查询" not in card.hint
+    assert "含条件：合同状态=EFFECTIVE" in (card.options[0].description or "")
+    assert "含条件" not in (card.options[1].description or "")
+
+
+@pytest.mark.asyncio
+async def test_prior_round_query_is_not_answered_alongside_an_unmet_requirement():
+    db = _make_session()
+    _seed_bi_data(db)
+    prior_spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-10-01", "2026-12-15"])],
+        group_by=["amount_band"], projection=["amount_band", "contract_total_amount"],
+    )
+    previous = build_analysis_context(prior_spec)
+    request = BIRequest(
+        purpose="report",
+        targets=[BIRequestTarget.from_spec(prior_spec)],
+        unresolved=[{"phrase": "大合同金额占比", "reason": "unregistered_metric"}],
+    )
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=prior_spec), request=request),
+    ).handle_question(
+        text="本季度大合同金额占比多少", tool_context=_ctx(db), conversation_id=112, previous_context=previous,
+    )
+    # The prior round's amount-band query is not this question's obligation; no number is shown.
+    assert result.analytics_result is None and result.supplemental_result is None
+    assert result.kind == "analytics"
+    assert [(item.item, item.reason) for item in result.unanswered] == [
+        ("大合同金额占比", "unregistered_metric"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_explicit_followup_still_inherits_the_prior_query():
+    db = _make_session()
+    _seed_bi_data(db)
+    prior_spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-10-01", "2026-12-15"])],
+        group_by=["amount_band"], projection=["amount_band", "contract_total_amount"],
+    )
+    previous = build_analysis_context(prior_spec)
+    monthly = prior_spec.model_copy(update={"time_grain": "month", "time_field": "signing_date"})
+    request = BIRequest(purpose="report", targets=[BIRequestTarget.from_spec(monthly)])
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=monthly), request=request),
+    ).handle_question(
+        text="把这个再按月看", tool_context=_ctx(db), conversation_id=113, previous_context=previous,
+    )
+    assert result.analytics_result is not None
+    assert result.unanswered == ()
+
+
+@pytest.mark.asyncio
+async def test_clarification_keeps_unregistered_items_the_card_does_not_name():
+    db = _make_session()
+    _seed_bi_data(db)
+    plan = _clarify_plan()
+    assert plan.clarification is not None
+    request = BIRequest(
+        purpose="clarify",
+        targets=[],
+        unresolved=[
+            {"phrase": "大合同金额占比", "reason": "unregistered_metric"},
+            {"phrase": "大合同", "reason": "unclear_condition"},
+        ],
+    )
+    result = await BIAnalyticsOrchestrator(planner=_FakePlanner(plan, request=request)).handle_question(
+        text="本季度大合同金额占比多少", tool_context=_ctx(db), conversation_id=114,
+    )
+    card = result.interaction_block
+    assert card is not None
+    # The card asks about the ambiguous 「大合同」 but never mentions the unregistered share.
+    assert "大合同金额占比" not in "\n".join([card.prompt, *(o.label or "" for o in card.options)])
+    assert [(item.item, item.reason) for item in result.unanswered] == [
+        ("大合同金额占比", "unregistered_metric"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_clarification_that_names_the_item_reports_nothing_unanswered():
+    db = _make_session()
+    _seed_bi_data(db)
+    plan = _clarify_plan(title="确认业绩口径")
+    request = BIRequest(
+        purpose="clarify",
+        targets=[],
+        unresolved=[{"phrase": "业绩", "reason": "unregistered_metric"}],
+    )
+    result = await BIAnalyticsOrchestrator(planner=_FakePlanner(plan, request=request)).handle_question(
+        text="看看本月业绩", tool_context=_ctx(db), conversation_id=115,
+    )
+    assert result.interaction_block is not None
+    assert result.unanswered == ()
