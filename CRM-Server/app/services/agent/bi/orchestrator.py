@@ -1,13 +1,15 @@
 """BI Analytics orchestration: planning, AnalysisContext, S5 clarification, S3 attribution, and refinements."""
-# ruff: noqa: RUF001 -- Chinese user-facing copy uses native punctuation.
+# ruff: noqa: RUF001 -- Chinese prompts and user-facing copy use native punctuation.
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from time import monotonic
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
@@ -17,15 +19,32 @@ from sqlalchemy import and_, or_, select
 from app.core.deps import view_scope_from_codes
 from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
-from app.services.agent.bi.executor import BIAnalyticsExecutor
+from app.services.agent.bi.answer_contract import (
+    BIRequest,
+    _resolve_dimension,
+    _trend_group_cap,
+    describe_request,
+    requested_specs,
+    same_axes,
+    series_demand,
+    supports_sort,
+    time_basis,
+)
+from app.services.agent.bi.compiler import MAX_BUCKETS, MAX_SERIES, AggregateCompiler, coarsen_grain
+from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, BIAnalyticsExecutor, run_readonly_statement
+from app.services.agent.bi.scope_guard import apply_theme_scope, resolve_scope
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
+from app.services.agent.query.executor import CRMQueryExecutionError
+from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator
 from app.services.agent.query.schemas import (
     AnalyticsComparePeriod,
     CRMAnalyticsResult,
     CRMFilter,
+    CRMMetric,
     CRMQuerySpec,
     CRMResource,
     EntityRef,
+    QueryError,
 )
 from app.services.agent.ui.schemas import (
     AnalysisContextBlock,
@@ -38,13 +57,21 @@ from app.services.agent.ui.schemas import (
     RefinementPatchOp,
 )
 from app.services.assistant.failure_contract import ATTEMPT_DEADLINE_SECONDS, attempt_budget_remaining
-from app.services.assistant.model_transport import AssistantModelTransport, team_model_credentials, team_output_mode
+from app.services.assistant.model_transport import (
+    AssistantFailureCode,
+    AssistantLLMError,
+    AssistantModelTransport,
+    team_model_credentials,
+    team_output_mode,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from app.services.agent.bi.semantic_registry import SemanticRegistry
+    from app.services.agent.bi.semantic_registry import DimensionDefinition, SemanticRegistry, ThemeDefinition
     from app.services.agent.tools.base import AgentToolContext
+
+logger = logging.getLogger(__name__)
 
 REFINEMENT_TTL_SECONDS = 30 * 60
 CLARIFICATION_TTL_SECONDS = 30 * 60
@@ -89,6 +116,8 @@ class AnalysisContextState(BIContractModel):
     subject: str = Field(min_length=1, max_length=200)
     resource: CRMResource
     spec: CRMQuerySpec
+    # The aligned supplemental execution of the same turn, when any; history, not consent.
+    supplemental_spec: CRMQuerySpec | None = None
     locked_definitions: dict[str, str] = Field(default_factory=dict)
     items: list[AnalysisContextItem] = Field(min_length=1, max_length=12)
     updated_at: str = Field(min_length=1, max_length=64)
@@ -221,6 +250,7 @@ StepCallback = Callable[[list[ProcessStepSnapshot]], Awaitable[None]]
 class BIOrchestrationResult:
     kind: Literal["analytics", "clarification"]
     analytics_result: CRMAnalyticsResult | None = None
+    supplemental_result: CRMAnalyticsResult | None = None
     analysis_context: AnalysisContextState | None = None
     suggested_actions: list[QueryRefinementAction] = field(default_factory=list)
     issued_refinements: dict[str, IssuedRefinementRecord] = field(default_factory=dict)
@@ -230,6 +260,7 @@ class BIOrchestrationResult:
     issued_clarification: IssuedClarificationRecord | None = None
     attribution_text: str | None = None
     attribution_entities: CRMAnalyticsResult | None = None
+    limitations: tuple[str, ...] = ()
     process_steps: list[dict[str, object]] = field(default_factory=list)
 
 
@@ -248,6 +279,7 @@ def build_analysis_context(
     *,
     previous: AnalysisContextState | None = None,
     locked_definitions: dict[str, str] | None = None,
+    supplemental: CRMQuerySpec | None = None,
     registry: SemanticRegistry = DEFAULT_SEMANTIC_REGISTRY,
     now: datetime | None = None,
 ) -> AnalysisContextState:
@@ -330,10 +362,201 @@ def build_analysis_context(
         subject=subject,
         resource=spec.resource,
         spec=spec,
+        supplemental_spec=supplemental,
         locked_definitions=merged_locked,
         items=items,
         updated_at=timestamp,
     )
+
+
+def _has_closed_range(filters: list[CRMFilter], field: str) -> bool:
+    operators = {flt.operator for flt in filters if flt.field == field}
+    return "between" in operators or {"gte", "lte"} <= operators
+
+
+def _shared_derived_temporal_fields(
+    spec_metrics: list[CRMMetric],
+    theme: ThemeDefinition,
+    registry: SemanticRegistry,
+) -> frozenset[str] | None:
+    derived_list = [d for m in spec_metrics if (d := theme.derived_metric(m.key)) is not None]
+    if not derived_list:
+        return None
+    allowed = set(theme.temporal_fields)
+    for derived in derived_list:
+        owner = registry.metric_owner(derived.denominator)
+        if owner is not None:
+            allowed &= set(owner[0].temporal_fields)
+    return frozenset(allowed)
+
+
+def sanitize_bi_query_spec(
+    spec: CRMQuerySpec,
+    *,
+    registry: SemanticRegistry = DEFAULT_SEMANTIC_REGISTRY,
+) -> CRMQuerySpec:
+    """Deterministically repair minor planner/refinement contract drift before policy validation."""
+
+    theme = registry.get(spec.resource)
+    if theme is None:
+        return spec
+
+    metrics: list[CRMMetric] = []
+    seen_metric_keys: set[str] = set()
+    for metric in spec.metrics:
+        if metric.key in seen_metric_keys:
+            continue
+        seen_metric_keys.add(metric.key)
+        registered = theme.metric(metric.key)
+        if registered is None:
+            derived = theme.derived_metric(metric.key)
+            if derived is not None:
+                registered = theme.metric(derived.numerator)
+        if registered is not None and (metric.operator, metric.field) != (registered.operator, registered.field):
+            metrics.append(CRMMetric(key=metric.key, operator=registered.operator, field=registered.field))
+        else:
+            metrics.append(metric)
+
+    group_by = list(dict.fromkeys(spec.group_by))
+    filters = list(spec.filters)
+    time_grain = spec.time_grain
+    compare_period = spec.compare_period
+    time_field = spec.time_field
+    top_n = spec.top_n
+
+    allowed_derived_temporal = _shared_derived_temporal_fields(metrics, theme, registry)
+    if allowed_derived_temporal is not None:
+        group_by = []
+        target_tf: str | None = None
+        if time_field in allowed_derived_temporal:
+            target_tf = time_field
+        elif "created_time" in allowed_derived_temporal:
+            target_tf = "created_time"
+        elif allowed_derived_temporal:
+            target_tf = sorted(allowed_derived_temporal)[0]
+
+        if target_tf is not None:
+            remapped_filters: list[CRMFilter] = []
+            for flt in filters:
+                dim = theme.dimension(flt.field)
+                if dim is not None and dim.kind == "temporal":
+                    remapped_filters.append(
+                        flt
+                        if flt.field == target_tf
+                        else CRMFilter(field=target_tf, operator=flt.operator, value=flt.value)
+                    )
+            filters = remapped_filters
+            if time_field is not None:
+                time_field = target_tf
+
+    if time_grain is None and compare_period is None:
+        time_field = None
+    else:
+        if time_field is None or time_field not in theme.temporal_fields:
+            time_field = next(
+                (
+                    flt.field
+                    for flt in filters
+                    if flt.field in theme.temporal_fields and _has_closed_range(filters, flt.field)
+                ),
+                None,
+            ) or next((flt.field for flt in filters if flt.field in theme.temporal_fields), None)
+        if time_field is not None and not _has_closed_range(filters, time_field):
+            alt_tf = next(
+                (
+                    flt.field
+                    for flt in filters
+                    if flt.field in theme.temporal_fields
+                    and (allowed_derived_temporal is None or flt.field in allowed_derived_temporal)
+                    and _has_closed_range(filters, flt.field)
+                ),
+                None,
+            )
+            if alt_tf is not None:
+                time_field = alt_tf
+            else:
+                time_grain = None
+                compare_period = None
+                time_field = None
+        elif time_field is None:
+            time_grain = None
+            compare_period = None
+
+    if not group_by:
+        top_n = None
+    else:
+        has_entity_group = False
+        for field in group_by:
+            dim = theme.dimension(field)
+            if dim is None and "." in field:
+                resolved = registry.resolve_path(theme.key, field)
+                if resolved is not None:
+                    dim = resolved.target.dimension(resolved.field)
+            if dim is not None and dim.kind == "entity":
+                has_entity_group = True
+                break
+        if has_entity_group and top_n is None:
+            top_n = 10
+
+    output_fields: set[str] = {*group_by, *(m.key for m in metrics)}
+    if time_grain is not None and time_field is not None:
+        output_fields.add(time_field)
+
+    projection = [field for field in dict.fromkeys(spec.projection) if field in output_fields]
+    if not projection:
+        default_projection: list[str] = [*group_by]
+        if time_grain is not None and time_field is not None and time_field not in default_projection:
+            default_projection.append(time_field)
+        for m in metrics:
+            if m.key not in default_projection:
+                default_projection.append(m.key)
+        projection = default_projection or list(spec.projection)
+
+    sorts = [s for s in spec.sorts if s.field in output_fields]
+
+    return spec.model_copy(
+        update={
+            "metrics": metrics,
+            "group_by": group_by,
+            "filters": filters,
+            "projection": projection,
+            "sorts": sorts,
+            "time_grain": time_grain,
+            "compare_period": compare_period,
+            "time_field": time_field,
+            "top_n": top_n,
+            "page_size": min(spec.page_size, 50),
+            "cursor": None,
+        }
+    )
+
+
+def _validate_exact_spec(
+    spec: CRMQuerySpec, registry: SemanticRegistry, context: AgentToolContext | None,
+) -> CRMQuerySpec:
+    """Allow representation repairs, not replacements of requested query meaning."""
+    if not spec.metrics or not supports_sort(spec):
+        raise QueryPolicyError(QueryError(
+            code="QUERY_UNSUPPORTED", message="unsupported aggregate metrics or ordering", retryable=False,
+        ))
+    if series_demand(spec) > MAX_SERIES:
+        raise QueryPolicyError(QueryError(
+            code="QUERY_LIMIT_EXCEEDED", message=f"query exceeds maximum {MAX_SERIES} series", retryable=False,
+        ))
+    prepared = sanitize_bi_query_spec(spec, registry=registry)
+    if not same_axes(spec, prepared, registry):
+        raise QueryPolicyError(QueryError(
+            code="QUERY_UNSUPPORTED", message="query preparation changes requested aggregate axes", retryable=False,
+        ))
+    if context is None:
+        return prepared
+    validated = QueryPolicyValidator(registry=registry).validate(prepared, context)
+    if (not same_axes(prepared, validated, registry)
+            or validated.metrics != prepared.metrics or validated.projection != prepared.projection):
+        raise QueryPolicyError(QueryError(
+            code="QUERY_UNSUPPORTED", message="query validation changes requested aggregate meaning", retryable=False,
+        ))
+    return validated
 
 
 def build_refinement_actions(
@@ -344,6 +567,7 @@ def build_refinement_actions(
     team_id: int,
     user_id: int,
     registry: SemanticRegistry = DEFAULT_SEMANTIC_REGISTRY,
+    tool_context: AgentToolContext | None = None,
     now: datetime | None = None,
 ) -> tuple[
     list[QueryRefinementAction],
@@ -357,18 +581,24 @@ def build_refinement_actions(
     theme = registry.get(spec.resource)
     current_time = now or datetime.now(UTC)
     expires_at = (current_time + timedelta(seconds=REFINEMENT_TTL_SECONDS)).isoformat()
+    has_derived_metric = theme is not None and any(theme.derived_metric(m.key) is not None for m in spec.metrics)
 
     suggested: list[QueryRefinementAction] = []
     issued: dict[str, IssuedRefinementRecord] = {}
 
-    def _register(label: str, next_spec: CRMQuerySpec, ops: list[RefinementPatchOp]) -> str:
+    def _register(label: str, next_spec: CRMQuerySpec, ops: list[RefinementPatchOp]) -> str | None:
+        try:
+            sanitized = _validate_exact_spec(next_spec, registry, tool_context)
+        except QueryPolicyError as exc:
+            logger.info("BI refinement withheld: resource=%s code=%s", next_spec.resource, exc.error.code)
+            return None
         action_id = f"ref_{uuid4().hex[:16]}"
         patch = RefinementPatch(ops=ops)
         issued[action_id] = IssuedRefinementRecord(
             action_id=action_id,
             label=label,
             base_context=context,
-            target_spec=next_spec,
+            target_spec=sanitized,
             refinement_patch=patch,
             expires_at=expires_at,
             consumed_at=None,
@@ -382,6 +612,8 @@ def build_refinement_actions(
         if len(suggested) >= MAX_SUGGESTED_REFINEMENTS:
             return
         action_id = _register(label, next_spec, ops)
+        if action_id is None:
+            return
         suggested.append(
             QueryRefinementAction(
                 action_id=action_id,
@@ -390,13 +622,7 @@ def build_refinement_actions(
                 refinement_patch=RefinementPatch(ops=ops),
             )
         )
-
-    default_time_field = spec.time_field
-    if default_time_field is None and theme is not None:
-        temporal_keys = {d.key for d in theme.dimensions if d.kind == "temporal"}
-        default_time_field = next((f.field for f in spec.filters if f.field in temporal_keys), None)
-        if default_time_field is None:
-            default_time_field = next((d.key for d in theme.dimensions if d.kind == "temporal"), None)
+    default_time_field = time_basis(spec, registry)
 
     # 1. Offer previous-period comparison if none active and time window is closed.
     if (
@@ -407,19 +633,24 @@ def build_refinement_actions(
         next_spec = spec.model_copy(
             update={"compare_period": "previous_period", "time_field": default_time_field}
         )
-        _add_suggested(
-            "对比上一周期",
-            next_spec,
-            [RefinementPatchOp(op="set", target="time_window", key="compare_period", display="对比上一周期")],
-        )
+        if _trend_group_cap(next_spec, registry) == _trend_group_cap(spec, registry):
+            _add_suggested(
+                "对比上一周期",
+                next_spec,
+                [RefinementPatchOp(op="set", target="time_window", key="compare_period", display="对比上一周期")],
+            )
 
     # 2. Offer monthly trend if not yet using a time_grain and theme has a temporal dimension.
-    if spec.time_grain is None and default_time_field is not None:
+    if (
+        spec.time_grain is None
+        and not spec.group_by
+        and default_time_field is not None
+        and _has_closed_range(spec.filters, default_time_field)
+    ):
         next_spec = spec.model_copy(
             update={
                 "time_grain": "month",
                 "time_field": default_time_field,
-                "group_by": [],
                 "chart_hint": "line",
             }
         )
@@ -428,12 +659,15 @@ def build_refinement_actions(
             next_spec,
             [RefinementPatchOp(op="set", target="time_window", key="time_grain", display="按月趋势")],
         )
-    # 3. Offer grouping by a category dimension if not grouped yet.
-    if not spec.group_by and theme is not None:
+    # 3. Offer grouping by a category dimension if not grouped yet and no derived metric is active.
+    if not spec.group_by and not has_derived_metric and theme is not None:
         category_dim = next((d for d in theme.dimensions if d.kind == "category"), None)
         if category_dim is not None:
             next_spec = spec.model_copy(
-                update={"group_by": [category_dim.key], "time_grain": None, "chart_hint": "bar"}
+                update={
+                    "group_by": [category_dim.key],
+                    "chart_hint": "line" if spec.time_grain is not None else "bar",
+                }
             )
             _add_suggested(
                 f"按{category_dim.label}拆分",
@@ -447,7 +681,6 @@ def build_refinement_actions(
                     )
                 ],
             )
-
     # 4. Offer removing a non-temporal filter if present.
     if theme is not None:
         for flt in spec.filters:
@@ -473,42 +706,59 @@ def build_refinement_actions(
         and len(spec.group_by) == 1
         and result.series
     ):
-        grouped_dim = theme.dimension(spec.group_by[0])
+        group_field = spec.group_by[0]
+        grouped_dim = theme.dimension(group_field)
+        if grouped_dim is None and "." in group_field:
+            resolved_group = registry.resolve_path(theme.key, group_field)
+            if resolved_group is not None:
+                grouped_dim = resolved_group.target.dimension(resolved_group.field)
         entity_dim = next((d for d in theme.dimensions if d.kind == "entity"), None)
         if grouped_dim is not None and grouped_dim.kind == "category" and entity_dim is not None:
+            top_n = spec.top_n or 10
             drilldown_template = DrilldownTemplate(
-                label=f"查看该{grouped_dim.label}下的{entity_dim.label}明细",
+                label=f"查看该{grouped_dim.label}下前 {top_n} 个{entity_dim.label}",
                 dimension=entity_dim.key,
             )
             primary = result.series[0]
             for bucket in primary.buckets:
                 if not bucket.key or bucket.key == "__null__":
                     continue
-                filtered = [item for item in spec.filters if item.field != grouped_dim.key]
-                filtered.append(CRMFilter(field=grouped_dim.key, operator="eq", value=bucket.key))
+                filtered = [*spec.filters, CRMFilter(field=group_field, operator="eq", value=bucket.key)]
                 next_spec = spec.model_copy(
                     update={
                         "filters": filtered,
                         "group_by": [entity_dim.key],
+                        "top_n": top_n,
                         "chart_hint": "auto",
                     }
                 )
                 action_id = _register(
-                    f"下钻 {bucket.label}",
+                    f"下钻 {bucket.label} · 前 {top_n} 个{entity_dim.label}",
                     next_spec,
                     [
-                        RefinementPatchOp(op="set", target="filter", key=grouped_dim.key, display=bucket.label),
+                        RefinementPatchOp(op="set", target="filter", key=group_field, display=bucket.label),
                         RefinementPatchOp(op="set", target="dimension", key=entity_dim.key, display=entity_dim.label),
                     ],
                 )
-                drilldown_action_ids[bucket.key] = action_id
-
+                if action_id is not None:
+                    drilldown_action_ids[bucket.key] = action_id
     return suggested, issued, drilldown_action_ids, drilldown_template
 
 
-def _theme_catalog_prompt(registry: SemanticRegistry) -> list[dict[str, object]]:
+def _theme_catalog_prompt(registry: SemanticRegistry, permission_codes: frozenset[str]) -> list[dict[str, object]]:
+    themes = {
+        theme.key: theme for theme in registry.themes()
+        if {theme.own_permission, theme.all_permission} & permission_codes
+    }
     catalog: list[dict[str, object]] = []
-    for theme in registry.themes():
+    for theme in themes.values():
+        dimensions = [(d.key, d) for d in theme.dimensions]
+        for related in themes.values():
+            for dim in related.dimensions:
+                key = f"{related.key}.{dim.key}"
+                path = registry.resolve_path(theme.key, key)
+                if path is not None and all(hop in themes for hop in path.hops):
+                    dimensions.append((key, dim))
         catalog.append(
             {
                 "resource": theme.key,
@@ -523,16 +773,42 @@ def _theme_catalog_prompt(registry: SemanticRegistry) -> list[dict[str, object]]
                     for m in theme.metrics
                 ],
                 "derived_metrics": [
-                    {"key": d.key, "label": d.label, "definition": d.definition}
+                    {
+                        "key": d.key,
+                        "label": d.label,
+                        "operator": num.operator,
+                        "field": num.field,
+                        "definition": d.definition,
+                        "allowed_time_fields": sorted(theme.temporal_fields & denom_owner[0].temporal_fields),
+                        "group_by_allowed": False,
+                    }
                     for d in theme.derived_metrics
+                    if (num := theme.metric(d.numerator)) is not None
+                    for denom_owner in (registry.metric_owner(d.denominator),)
+                    if denom_owner is not None and denom_owner[0].key in themes
                 ],
                 "dimensions": [
-                    {"key": d.key, "label": d.label, "kind": d.kind}
-                    for d in theme.dimensions
+                    {"key": key, "label": d.label, "kind": d.kind}
+                    for key, d in dimensions if d.entity is None or d.entity in themes
                 ],
             }
         )
     return catalog
+
+
+BI_REQUEST_SYSTEM_PROMPT = """你独立提取 CRM 用户的 BI 问题要求，只输出 BIRequest JSON。不要规划查询、计算、归因或回答。
+1. 从 original_question 提取所有指标（含比率和份额）、时间范围、日期口径、对比方式、分组、筛选、权限范围和排序要求。
+metric_keys 只能用 semantic_catalog 的注册键。合用同一组条件的指标可放同一目标；日期口径或其他条件不同时拆开。
+未知指标、无法确定的口径或未能放进 targets 的要求放在 unresolved，不得换成其他指标。无充分依据时不要猜测筛选或口径。
+2. 明示条件优先，即使语义目录不支持该组合也要保留：例如按回款日期的回款率，不得改成按创建时间或已回款金额。
+时间趋势或对比使用指定日期字段的闭区间；相对日期基于 today。本月对比上月用 mom；上一等长周期才用 previous_period。
+用户未指定日期字段时，用该指标登记的业务日期；衍生指标如未指定则用目录支持的共有日期。
+3. prior_execution 是上一轮实际执行的查询列表（主查询，可能还有一项补充查询），各自有自己的日期口径。
+只在明确续问时继承其中未被本轮修改的条件，不得合并两项或互换日期字段。上次执行过不代表用户确认过；
+只有 confirmed_definitions 是已确认口径。
+范围默认为 accessible；必须按要求保留 team 或 mine。明示前 N 项要保留 top_n 和排序指标、方向。
+4. 请求解释变化、原因或客户贡献时用 attribution（即使没写对比方式）；保留定量目标。仅请求跟进记录反映的当前客户背景，
+且不问原因或贡献时用 customer_context。口径歧义必须由用户决定时用 clarify，否则用 report。"""
 
 
 BI_PLANNER_SYSTEM_PROMPT = """你是 CRMWolf 的 BI 分析规划器，只输出结构化 JSON（BIPlannerOutput），\
@@ -541,34 +817,35 @@ BI_PLANNER_SYSTEM_PROMPT = """你是 CRMWolf 的 BI 分析规划器，只输出�
 active_analysis_context（上一轮已生效的分析条件与 locked_definitions）。
 
 规划规则：
-1. 只能使用 semantic_catalog 中已注册的 resource、metrics（operator 和 field 必须与目录完全一致，\
-衍生指标 operator 填 "sum" 且 field 填 null）、dimensions。
+1. 只能使用 semantic_catalog 中已注册的 resource、metrics（operator 和 field 必须与目录完全一致；\
+衍生指标同样严格填写目录中给出的 operator 和 field，不得将 sum 指标的 field 填为 null；\
+衍生指标不可与 group_by 组合，且时间筛选与 time_field 必须在其 allowed_time_fields 内）、dimensions。
 2. 多轮增量追问：当存在 active_analysis_context 且用户是增量收窄/拆分/切换对比（如“只看华东”\
 “按月拆开”“对比上月”），继承 active_analysis_context.spec 的其余条件，只改本轮变化的部分。
+若还有 active_analysis_context.supplemental_spec（同轮补充查询），两项各自继承自己的条件与日期口径，\
+不要合并或互换日期字段。
 3. S5 歧义澄清（mode="clarify"）：
-   - 当用户提问包含口径不明确的业务概念（例如“业绩”未说明是合同金额/已确认回款/赢单商机金额；\
-“大单”未说明金额阈值；“最近”未说明近7天/近30天/本季度）且 active_analysis_context.locked_definitions \
-中尚未锁定该口径，用户本轮也未明确指定口径时：
-   - 必须输出 mode="clarify"，给出 2~4 个具体选项（clarification.options），每个选项提供清晰的 \
-label、description、locked_definition 以及完整合法的 CRMQuerySpec。
-   - 若 active_analysis_context.locked_definitions 已锁定该口径或用户已明确指定，不得再次澄清，\
+   - 仅当用户提问包含口径确实不明确的业务概念（例如“业绩”未说明是合同金额/已确认回款/赢单商机金额；\
+“大单”未说明金额阈值）且 active_analysis_context.locked_definitions 中尚未锁定该口径、\
+用户本轮也未明确指定口径时，输出 mode="clarify"，给出 2~4 个具体选项（clarification.options），\
+每个选项提供清晰的 label、description、locked_definition 以及完整合法的 CRMQuerySpec。
+   - 若 active_analysis_context.locked_definitions 已锁定该口径，或用户已明确具体指标/主题\
+（例如“今年回款趋势”默认使用 confirmed_payment_amount 或 payment_amount_total），不得过度澄清，\
 直接输出 mode="query" 或 mode="attribution"。
 4. S3 异常归因（mode="attribution"）：
-   - 当用户追问原因/归因（如“为什么下降”“下滑原因是什么”“哪些客户拖慢了回款”），输出 mode="attribution"，\
-query_spec 给出主指标查询（若涉及变化原因，优先带 compare_period="previous_period" 或按月趋势），\
-并填写 attribution_focus。
-5. 其他常规聚合查询（KPI、趋势、对比、分组排名、漏斗、占比）输出 mode="query" 及合法 query_spec\
-（注意 projection 至少包含 1 个字段，如 ["id"]）。
+   - 当用户追问原因/归因（如“为什么下降”“下滑原因是什么”“哪些客户影响了回款”），直接输出 mode="attribution"，\
+不要因为“近期/最近”而退回 clarify；未指定具体起止日期时默认取基于 today 的近 60 天闭区间。\
+query_spec 给出主指标查询（优先带 compare_period="previous_period" 或按月趋势），并填写 attribution_focus。
+5. 合法 CRMQuerySpec 约束：
+   - projection 只能包含 group_by、metrics 的 key，以及（当 time_grain 非空时）time_field，严禁填写 ["id"]。
+   - 仅当 time_grain 或 compare_period 非空时才可填写 time_field，且此时 filters 必须包含该 time_field 的闭区间\
+（between 或 gte+lte）；两者均为空时 time_field 必须为 null。
+   - 仅当 group_by 非空时才可填写 top_n；当 group_by 包含 kind="entity" 维度时必须填写 top_n（如 10）。
 6. 所有日期筛选使用 YYYY-MM-DD 格式，时间跨度不超过 366 天（按月趋势不超过 730 天）。"""
 
-
-BI_ATTRIBUTION_SYSTEM_PROMPT = """你是 CRMWolf 的业务归因分析助手。
-根据提供的定量异常摘要与真实客户跟进记录（customer_activities），生成一段简洁、客观的中文定性归因结论。
-严格遵守以下规则：
-1. 单一语义载体原则：KPI 金额、数量和环比数字已由图表和表格展示，正文中不要机械复述原始 KPI 数字或逐条抄写报表数值。
-2. 严禁编造任何未在 customer_activities 中出现的客户名、事件或内部 ID（禁止出现 eref_/cust_/opp_/cnt_ 等标识）。
-3. 仅提炼跟进记录中反映的真实业务原因（如预算审批延迟、技术评审阻塞、关键决策人变更、交付验收延期等）。
-4. 若没有查到相关客户跟进记录，如实说明当前权限范围内暂无可用于归因的客户跟进记录，不要臆测。"""
+BI_ATTRIBUTION_SYSTEM_PROMPT = """你整理 CRM 当前客户跟进背景，不解释指标变化或客户贡献，只输出 BIAttributionSummary。
+仅概括 customer_activities 中已有的客户名与事实，例如记录的待办或阻塞事项。不要把记录解释成任何指标变化的原因。
+不复述图表数值，不编造事件，不输出内部 ID（eref_/cust_/opp_/cnt_ 等）。资料不够时说明原因，不做推断。"""
 
 
 def sanitize_attribution_text(text: str) -> str:
@@ -578,11 +855,54 @@ def sanitize_attribution_text(text: str) -> str:
     return cleaned or "当前权限范围内暂无可用于定性归因的客户跟进记录。"
 
 
+def _model_budget(deadline_at: float | None) -> float:
+    remaining = attempt_budget_remaining()
+    limit = ATTEMPT_DEADLINE_SECONDS if remaining is None else remaining
+    return limit if deadline_at is None else min(limit, deadline_at - monotonic())
+
+
 class BIPlanner:
     """Structured LLM planner for BI analytics queries, S5 clarifications, and S3 attribution."""
 
     def __init__(self, transport: AssistantModelTransport | None = None) -> None:
         self._transport = transport or AssistantModelTransport()
+
+    async def extract_request(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        text: str,
+        previous_context: AnalysisContextState | None,
+        permission_codes: frozenset[str],
+        registry: SemanticRegistry = DEFAULT_SEMANTIC_REGISTRY,
+        deadline_at: float | None = None,
+    ) -> BIRequest:
+        host, key, model = team_model_credentials(db, team_id)
+        payload: dict[str, object] = {
+            "today": date.today().isoformat(),
+            "original_question": text,
+            "semantic_catalog": _theme_catalog_prompt(registry, permission_codes),
+        }
+        if previous_context is not None:
+            payload["prior_execution"] = [
+                spec.model_dump(mode="json")
+                for spec in (previous_context.spec, previous_context.supplemental_spec) if spec is not None
+            ]
+            payload["confirmed_definitions"] = previous_context.locked_definitions
+        return await self._transport.ainvoke_structured(
+            api_host=host,
+            api_key=key,
+            model=model,
+            output_mode=team_output_mode(db, team_id),
+            temperature=0.0,
+            system_prompt=BI_REQUEST_SYSTEM_PROMPT,
+            user_prompt=json.dumps(payload, ensure_ascii=False),
+            response_model=BIRequest,
+            error_prefix="识别数据分析要求",
+            timeout_seconds=_model_budget(deadline_at),
+            stage="classify",
+        )
 
     async def plan(
         self,
@@ -591,14 +911,15 @@ class BIPlanner:
         team_id: int,
         text: str,
         previous_context: AnalysisContextState | None,
+        permission_codes: frozenset[str],
         registry: SemanticRegistry = DEFAULT_SEMANTIC_REGISTRY,
+        deadline_at: float | None = None,
     ) -> BIPlannerOutput:
         host, key, model = team_model_credentials(db, team_id)
-        remaining = attempt_budget_remaining()
         payload: dict[str, object] = {
             "today": date.today().isoformat(),
             "user_question": text,
-            "semantic_catalog": _theme_catalog_prompt(registry),
+            "semantic_catalog": _theme_catalog_prompt(registry, permission_codes),
         }
         if previous_context is not None:
             payload["active_analysis_context"] = previous_context.model_dump(mode="json")
@@ -612,7 +933,7 @@ class BIPlanner:
             user_prompt=json.dumps(payload, ensure_ascii=False),
             response_model=BIPlannerOutput,
             error_prefix="规划数据分析查询",
-            timeout_seconds=ATTEMPT_DEADLINE_SECONDS if remaining is None else remaining,
+            timeout_seconds=_model_budget(deadline_at),
             stage="bi_plan",
         )
 
@@ -631,11 +952,11 @@ class BIAttributionSynthesizer:
         question: str,
         focus: str | None,
         activities: list[AttributionActivityEvidence],
+        deadline_at: float | None = None,
     ) -> str:
         if not activities:
-            return "当前权限范围内暂无关联异常客户的近期跟进记录，暂无法给出定性归因。"
+            return "当前权限范围内暂无相关客户的跟进记录。"
         host, key, model = team_model_credentials(db, team_id)
-        remaining = attempt_budget_remaining()
         payload = {
             "question": question,
             "focus": focus,
@@ -659,7 +980,7 @@ class BIAttributionSynthesizer:
             user_prompt=json.dumps(payload, ensure_ascii=False),
             response_model=BIAttributionSummary,
             error_prefix="生成归因结论",
-            timeout_seconds=ATTEMPT_DEADLINE_SECONDS if remaining is None else remaining,
+            timeout_seconds=_model_budget(deadline_at),
             stage="bi_attribution",
         )
         return sanitize_attribution_text(result.summary)
@@ -733,6 +1054,80 @@ def read_authorized_customer_activities(
     return evidence
 
 
+def _coverage_spec(result: CRMAnalyticsResult, submitted: CRMQuerySpec) -> CRMQuerySpec:
+    """Use the requested grain for coverage only after verifying compiler coarsening."""
+    actual = result.executed_query
+    return actual if actual.time_grain == submitted.time_grain else actual.model_copy(
+        update={"time_grain": submitted.time_grain},
+    )
+
+
+def _same_query(left: CRMQuerySpec, right: CRMQuerySpec, registry: SemanticRegistry) -> bool:
+    # Projection and chart hints do not change the aggregate SQL. Ranking order is in same_axes.
+    return same_axes(left, right, registry) and {m.key: m for m in left.metrics} == {m.key: m for m in right.metrics}
+
+
+def _without_unverified_categorical_comparison(
+    result: CRMAnalyticsResult, registry: SemanticRegistry, limitations: list[str],
+) -> CRMAnalyticsResult:
+    spec = result.executed_query
+    resolved = _resolve_dimension(registry, spec.resource, spec.group_by[0]) if len(spec.group_by) == 1 else None
+    owner, dim = resolved if resolved is not None else (None, None)
+    if dim is not None and (
+        # A CASE expression with registered bounds is exhaustive; labels alone do not prove a bound.
+        (dim.upper_bounds and len(dim.segments) <= min(spec.top_n or MAX_BUCKETS, MAX_BUCKETS))
+        # The compiler filters and groups on one expression and shifts only the window, so a
+        # typed equality on it leaves the prior period at most that single group.
+        or (dim.kind != "temporal" and _equality_bounds_single_group(spec, owner, dim))
+    ):
+        return result
+
+    # The compiler independently caps both periods but does not return prior truncation. A
+    # numeric value other than the compiler's missing-group default proves a prior observation.
+    operators = {metric.key: metric.operator for metric in spec.metrics}
+    series = []
+    for item in result.series:
+        if item.role == "primary":
+            series.append(item)
+            continue
+        buckets = [
+            bucket.model_copy(update={"value": None, "display": None})
+            if bucket.value == 0 and operators.get(item.metric_key) in {"sum", "count"} else bucket
+            for bucket in item.buckets
+        ]
+        if any(bucket.value is not None for bucket in buckets):
+            series.append(item.model_copy(update={"buckets": buckets}))
+    limitations.append("无法核实上期分组是否完整；仅展示可确认的分组数值，不展示分组合计变化。")
+    return result.model_copy(update={"series": series, "comparisons": []})
+
+
+def _equality_bounds_single_group(
+    spec: CRMQuerySpec, owner: ThemeDefinition, dim: DimensionDefinition,
+) -> bool:
+    """Only a type-compatible equality on the grouped expression proves at most one group."""
+
+    try:
+        python_type = getattr(owner.model, dim.column).type.python_type
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        return False
+    for flt in spec.filters:
+        values = flt.value if flt.operator == "in" else [flt.value]
+        if flt.operator not in {"eq", "in"} or flt.field != spec.group_by[0] or not isinstance(values, list):
+            continue
+        if len(values) == 1 and isinstance(values[0], python_type) and not isinstance(values[0], bool):
+            return True
+    return False
+
+
+def _customer_context_steps(comparative: bool) -> list[ProcessStepSnapshot]:
+    return [
+        ProcessStepSnapshot("quant_primary", "查询核心指标与周期对比" if comparative else "查询核心指标", "RUNNING"),
+        ProcessStepSnapshot("quant_drilldown", "核查客户对比证据" if comparative else "查询相关客户", "PENDING"),
+        ProcessStepSnapshot("qual_activities", "关联客户跟进记录", "PENDING"),
+        ProcessStepSnapshot("synthesize", "整理客户跟进背景", "PENDING"),
+    ]
+
+
 class BIAnalyticsOrchestrator:
     """End-to-end BI analytics orchestrator for /assistant."""
 
@@ -755,43 +1150,292 @@ class BIAnalyticsOrchestrator:
         text: str,
         tool_context: AgentToolContext,
         conversation_id: int,
+        original_text: str | None = None,
         previous_context: AnalysisContextState | None = None,
         on_step: StepCallback | None = None,
     ) -> BIOrchestrationResult:
-        plan = await self._planner.plan(
-            tool_context.db,
-            team_id=tool_context.team_id,
-            text=text,
-            previous_context=previous_context,
-            registry=self._registry,
-        )
-        if plan.mode == "clarify" and plan.clarification is not None:
-            return self._build_clarification(
-                plan.clarification,
-                previous_context=previous_context,
-                conversation_id=conversation_id,
-                team_id=tool_context.team_id,
-                user_id=tool_context.user_id,
+        question = text if original_text is None else original_text
+        model_context = {
+            "team_id": tool_context.team_id,
+            "previous_context": self._exposed_context(previous_context, tool_context),
+            "permission_codes": tool_context.permission_codes,
+            "registry": self._registry, "deadline_at": tool_context.deadline_at,
+        }
+        request = await self._planner.extract_request(tool_context.db, text=question, **model_context)
+        plan: BIPlannerOutput | None
+        planner_failure: AssistantLLMError | None = None
+        try:
+            plan = await self._planner.plan(tool_context.db, text=text, **model_context)
+        except AssistantLLMError as exc:
+            # The planner only narrows or splits; an independently extracted report remains the
+            # obligation set, so a malformed plan must not discard executable work.
+            if (exc.code is not AssistantFailureCode.MODEL_OUTPUT_INVALID
+                    or request.purpose != "report" or _model_budget(tool_context.deadline_at) <= 0):
+                raise
+            logger.info("BI planner output invalid; answering the extracted request")
+            plan, planner_failure = None, exc
+        targets, unregistered = requested_specs(request, self._registry)
+        limitations: list[str] = []
+        if request.unresolved or unregistered:
+            named = "、".join(dict.fromkeys(part for part in request.unresolved if part in question))
+            prefix = f"暂未能确定「{named}」的登记口径。" if named else "部分要求没有可用的登记口径或条件尚不明确。"
+            limitations.append(f"{prefix}请补充要查询的指标或口径。")
+
+        if (
+            plan is not None and plan.clarification is not None
+            and plan.mode == "clarify" and request.purpose == "clarify"
+        ):
+            options = self._sanitize_clarification_options(plan.clarification.options, tool_context)
+            if len(options) >= 2:
+                return replace(self._build_clarification(
+                    plan.clarification.model_copy(update={"options": options}),
+                    previous_context=previous_context,
+                    conversation_id=conversation_id,
+                    team_id=tool_context.team_id,
+                    user_id=tool_context.user_id,
+                ), limitations=tuple(limitations))
+            if options:
+                only = options[0].query_spec
+                description = describe_request(only, [m.key for m in only.metrics], self._registry)
+                limitations.append(f"目前只有「{description}」可查询。请确认是否按此口径查询；尚未执行查询。")
+            else:
+                limitations.append("当前没有可执行的候选口径。请明确要查询的指标和范围；尚未执行查询。")
+            return BIOrchestrationResult(kind="clarification", limitations=tuple(limitations))
+        if request.purpose == "clarify":
+            return BIOrchestrationResult(
+                kind="clarification", limitations=(*limitations, "请先确认分析口径；尚未执行查询。"),
             )
 
-        assert plan.query_spec is not None
-        if plan.mode == "attribution":
-            return await self._run_attribution(
-                text=text,
-                focus=plan.attribution_focus,
-                spec=plan.query_spec,
+        with_customer_context = request.purpose in {"attribution", "customer_context"}
+        comparative = request.purpose == "attribution" or any(target.compare_period for target in targets)
+        steps = _customer_context_steps(comparative) if with_customer_context else []
+        if steps and on_step is not None:
+            await on_step(list(steps))
+        try:
+            main, supplemental, executions = await self._answer_targets(
+                plan.query_spec if plan is not None and plan.mode != "clarify" else None,
+                targets, tool_context, limitations,
+            )
+        except CRMQueryExecutionError:
+            if steps and on_step is not None:
+                await on_step([
+                    replace(step, status="FAILED" if i == 0 else "SKIPPED") for i, step in enumerate(steps)
+                ])
+            raise
+        if main is None:
+            if planner_failure is not None:
+                raise planner_failure
+            if not limitations:
+                limitations.append("未能确定可查询的登记指标和口径；请补充需要的分析条件。")
+            result = BIOrchestrationResult(kind="analytics")
+        else:
+            result = self._result_with_actions(
+                main,
                 tool_context=tool_context,
                 conversation_id=conversation_id,
                 previous_context=previous_context,
-                on_step=on_step,
+                supplemental=supplemental,
             )
+        result = replace(result, supplemental_result=supplemental, limitations=tuple(limitations))
+        if with_customer_context:
+            return await self._add_customer_context(
+                result, question=question, comparative=comparative, allow_rank=executions < 2,
+                steps=steps, tool_context=tool_context, on_step=on_step,
+            )
+        return result
 
-        return await self.execute_spec(
-            spec=plan.query_spec,
-            tool_context=tool_context,
-            conversation_id=conversation_id,
-            previous_context=previous_context,
-        )
+    def _prepare_exact_spec(self, spec: CRMQuerySpec, context: AgentToolContext) -> CRMQuerySpec | None:
+        try:
+            return _validate_exact_spec(spec, self._registry, context)
+        except QueryPolicyError as exc:
+            logger.info("BI answer target rejected: resource=%s code=%s", spec.resource, exc.error.code)
+            return None
+
+    def _exposed_context(
+        self, context: AnalysisContextState | None, tool_context: AgentToolContext,
+    ) -> AnalysisContextState | None:
+        """Prior execution reaches inference only while it stays authorized; it is never consent.
+
+        When the primary execution is no longer authorized, nothing is exposed even if the
+        supplemental still is: the context's items describe the primary, so inheriting from it
+        would misstate the analysis. The turn then starts without prior conditions.
+        """
+
+        if context is None or self._prepare_exact_spec(context.spec, tool_context) is None:
+            return None
+        if (
+            context.supplemental_spec is not None
+            and self._prepare_exact_spec(context.supplemental_spec, tool_context) is None
+        ):
+            return context.model_copy(update={"supplemental_spec": None})
+        return context
+
+    async def _answer_targets(
+        self,
+        planned: CRMQuerySpec | None,
+        targets: list[CRMQuerySpec],
+        context: AgentToolContext,
+        limitations: list[str],
+    ) -> tuple[CRMAnalyticsResult | None, CRMAnalyticsResult | None, int]:
+        results: list[CRMAnalyticsResult] = []
+        submitted: list[CRMQuerySpec] = []
+        covered: list[CRMQuerySpec] = []
+
+        def missing(spec: CRMQuerySpec) -> list[CRMMetric]:
+            answered = {
+                metric.key for done in covered if same_axes(spec, done, self._registry) for metric in done.metrics
+            }
+            return [metric for metric in spec.metrics if metric.key not in answered]
+
+        def approved(spec: CRMQuerySpec) -> CRMQuerySpec | None:
+            prepared = self._prepare_exact_spec(spec, context)
+            if prepared is None or any(_same_query(prepared, attempted, self._registry) for attempted in submitted):
+                return None
+            return prepared
+
+        def limited(spec: CRMQuerySpec) -> str:
+            description = describe_request(spec, [m.key for m in spec.metrics], self._registry)
+            return f"{description}超过查询上限，本次未返回该项结果；未放宽上限或重复提交。"
+
+        def best_pending() -> CRMQuerySpec | None:
+            # The planner's narrowed candidate leads, so independent obligations that can share
+            # one legal submission merge before either slot is spent. Splitting a target must
+            # preserve its axes (including rank and the effective group cap).
+            proposals: list[CRMQuerySpec] = []
+            if planned is not None and planned.metrics:
+                keys = {
+                    metric.key for target in targets if same_axes(planned, target, self._registry)
+                    for metric in target.metrics
+                }
+                pending = {metric.key for metric in missing(planned)}
+                selected = [metric for metric in planned.metrics if metric.key in keys and metric.key in pending]
+                narrowed = planned.model_copy(update={"metrics": selected})
+                if (
+                    selected and same_axes(planned, narrowed, self._registry)
+                    and (spec := approved(narrowed)) is not None
+                ):
+                    proposals.append(spec)
+            for target in targets:
+                metrics = missing(target)
+                if not metrics:
+                    continue
+                for subset in (metrics, *([metric] for metric in metrics if len(metrics) > 1)):
+                    narrowed = target.model_copy(update={"metrics": subset, "projection": [m.key for m in subset]})
+                    if not same_axes(target, narrowed, self._registry):
+                        continue
+                    if (spec := approved(narrowed)) is None:
+                        continue
+                    proposals.append(spec)
+                    if subset is metrics:
+                        break
+            candidate = None
+            for spec in proposals:
+                if candidate is None:
+                    candidate = spec
+                    continue
+                if not same_axes(candidate, spec, self._registry):
+                    continue
+                metrics_by_key = {m.key: m for m in (*candidate.metrics, *spec.metrics)}
+                merged = candidate.model_copy(update={
+                    "metrics": list(metrics_by_key.values()), "projection": list(metrics_by_key),
+                })
+                if same_axes(candidate, merged, self._registry) and (prepared := approved(merged)) is not None:
+                    candidate = prepared
+            return candidate
+
+        failure: CRMQueryExecutionError | None = None
+        while len(submitted) < 2 and (candidate := best_pending()) is not None:
+            if results and _model_budget(context.deadline_at) <= 0:
+                limitations.append("本次查询时间已用尽，未执行补充查询。")
+                break
+            submitted.append(candidate)
+            try:
+                result = await self._execute_aligned(candidate, context, limitations)
+            except CRMQueryExecutionError as exc:
+                logger.info("BI answer submission failed: resource=%s code=%s", candidate.resource, exc.error.code)
+                if exc.error.code == "QUERY_LIMIT_EXCEEDED":
+                    # The limited query keeps its slot and cap; only different validated work may
+                    # use what remains of this request.
+                    failure = failure or exc
+                    limitations.append(limited(candidate))
+                    if results:
+                        break
+                    continue
+                if not results:
+                    raise
+                if exc.error.code in {"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE", "QUERY_EXECUTION_FAILED"}:
+                    limitations.append("补充查询未在本次请求内完成，已保留查到的结果。")
+                break
+            if result is not None:
+                results.append(result)
+                covered.append(_coverage_spec(result, candidate))
+        if failure is not None and not results:
+            raise failure
+        for target in targets:
+            if metrics := missing(target):
+                description = describe_request(target, [metric.key for metric in metrics], self._registry)
+                limitations.append(f"未能按所请求的口径提供{description}；未用其他口径代替。")
+        return (results[0] if results else None, results[1] if len(results) == 2 else None, len(submitted))
+
+    async def _execute_aligned(
+        self, spec: CRMQuerySpec, context: AgentToolContext, limitations: list[str],
+    ) -> CRMAnalyticsResult | None:
+        result = await self._executor.execute(spec, context)
+        actual = result.executed_query
+        # The compiler may coarsen a bounded trend, but no other change to axes is authorized.
+        if actual.time_grain != spec.time_grain:
+            if spec.time_grain is None or spec.time_field is None:
+                return None
+            compiler = AggregateCompiler(self._registry)
+            theme = self._registry.get(spec.resource)
+            assert theme is not None
+            window = compiler._extract_window(theme, spec)
+            if window is None or window.start is None or window.end_exclusive is None:
+                return None
+            if actual.time_grain != coarsen_grain(spec.time_grain, window.start, window.end_exclusive):
+                return None
+        if (
+            result.resource != spec.resource or not actual.metrics
+            or len({metric.key for metric in actual.metrics}) != len(actual.metrics)
+            or any(metric not in spec.metrics for metric in actual.metrics)
+            or actual.projection != spec.projection
+            or not same_axes(spec, _coverage_spec(result, spec), self._registry)
+        ):
+            logger.warning("BI answer execution did not match the submitted spec: resource=%s", spec.resource)
+            return None
+        if actual.time_grain != spec.time_grain:
+            assert actual.time_grain is not None
+            description = describe_request(spec, [metric.key for metric in actual.metrics], self._registry)
+            limitations.append(f"{description}超过时间分桶上限，已改为{_GRAIN_LABELS[actual.time_grain]}展示。")
+        if any(warning.code == "RESULT_TRUNCATED" for warning in result.warnings):
+            description = describe_request(spec, [metric.key for metric in actual.metrics], self._registry)
+            limitations.append(f"{description}的分组结果已截断，仅展示查询返回的分组。")
+        if result.provenance.scope_clipped:
+            description = describe_request(spec, [metric.key for metric in actual.metrics], self._registry)
+            reason = result.provenance.scope_clip_reason or "数据范围受权限限制，仅展示可见部分"
+            limitations.append(f"{description}：{reason}。")
+        if actual.group_by and actual.compare_period:
+            if actual.time_grain is not None:
+                limitations.append("分组趋势的对比仅覆盖本期返回的分组，不代表上期全部分组。")
+            else:
+                result = _without_unverified_categorical_comparison(result, self._registry, limitations)
+        return result
+
+    def _sanitize_clarification_options(
+        self,
+        options: list[BIClarificationOption],
+        tool_context: AgentToolContext,
+    ) -> list[BIClarificationOption]:
+        valid: list[BIClarificationOption] = []
+        seen: set[str] = set()
+        for opt in options:
+            if opt.value in seen:
+                continue
+            prepared = self._prepare_exact_spec(opt.query_spec, tool_context)
+            if prepared is not None:
+                seen.add(opt.value)
+                valid.append(opt.model_copy(update={"query_spec": prepared}))
+        return valid
 
     async def execute_spec(
         self,
@@ -802,13 +1446,37 @@ class BIAnalyticsOrchestrator:
         previous_context: AnalysisContextState | None = None,
         locked_definitions: dict[str, str] | None = None,
     ) -> BIOrchestrationResult:
-        """Deterministically execute a validated CRMQuerySpec (S1/S2/S4, refinements, clarification)."""
+        """Execute only the exact server-issued choice, without model calls or a fallback."""
+        try:
+            prepared = _validate_exact_spec(spec, self._registry, tool_context)
+        except QueryPolicyError as exc:
+            raise CRMQueryExecutionError(exc.error) from exc
+        limitations: list[str] = []
+        analytics_result = await self._execute_aligned(prepared, tool_context, limitations)
+        if analytics_result is None:
+            description = describe_request(spec, [m.key for m in spec.metrics], self._registry)
+            limitations.append(f"未能核对所选口径的执行结果：{description}；未用其他口径代替。")
+            return BIOrchestrationResult(kind="analytics", limitations=tuple(limitations))
+        return replace(self._result_with_actions(
+            analytics_result, tool_context=tool_context, conversation_id=conversation_id,
+            previous_context=previous_context, locked_definitions=locked_definitions,
+        ), limitations=tuple(limitations))
 
-        analytics_result = await self._executor.execute(spec, tool_context)
+    def _result_with_actions(
+        self,
+        analytics_result: CRMAnalyticsResult,
+        *,
+        tool_context: AgentToolContext,
+        conversation_id: int,
+        previous_context: AnalysisContextState | None,
+        locked_definitions: dict[str, str] | None = None,
+        supplemental: CRMAnalyticsResult | None = None,
+    ) -> BIOrchestrationResult:
         next_context = build_analysis_context(
             analytics_result.executed_query,
             previous=previous_context,
             locked_definitions=locked_definitions,
+            supplemental=supplemental.executed_query if supplemental is not None else None,
             registry=self._registry,
         )
         suggested, issued, drilldown_ids, drilldown_template = build_refinement_actions(
@@ -818,6 +1486,7 @@ class BIAnalyticsOrchestrator:
             team_id=tool_context.team_id,
             user_id=tool_context.user_id,
             registry=self._registry,
+            tool_context=tool_context,
         )
         return BIOrchestrationResult(
             kind="analytics",
@@ -892,112 +1561,165 @@ class BIAnalyticsOrchestrator:
             ],
         )
 
-    async def _run_attribution(
+    async def _add_customer_context(
         self,
+        result: BIOrchestrationResult,
         *,
-        text: str,
-        focus: str | None,
-        spec: CRMQuerySpec,
+        question: str,
+        comparative: bool,
+        allow_rank: bool,
+        steps: list[ProcessStepSnapshot],
         tool_context: AgentToolContext,
-        conversation_id: int,
-        previous_context: AnalysisContextState | None,
         on_step: StepCallback | None,
     ) -> BIOrchestrationResult:
-        steps = [
-            ProcessStepSnapshot(key="quant_primary", title="查询核心指标与周期对比", status="RUNNING"),
-            ProcessStepSnapshot(key="quant_drilldown", title="定位异常贡献客户", status="PENDING"),
-            ProcessStepSnapshot(key="qual_activities", title="关联客户跟进记录", status="PENDING"),
-            ProcessStepSnapshot(key="synthesize", title="生成定性归因结论", status="PENDING"),
-        ]
-
-        async def _emit() -> None:
+        async def emit() -> None:
             if on_step is not None:
                 await on_step(list(steps))
 
-        await _emit()
-        primary_result = await self._executor.execute(spec, tool_context)
-        steps[0] = ProcessStepSnapshot(key="quant_primary", title="查询核心指标与周期对比", status="COMPLETED")
-        steps[1] = ProcessStepSnapshot(key="quant_drilldown", title="定位异常贡献客户", status="RUNNING")
-        await _emit()
+        main = result.analytics_result
+        limitations = list(result.limitations)
+        steps[0] = replace(steps[0], status="COMPLETED" if main is not None else "SKIPPED")
+        steps[1] = replace(steps[1], status="SKIPPED")
+        steps[2] = replace(steps[2], status="SKIPPED")
+        steps[3] = replace(steps[3], status="SKIPPED")
+        rank = None
+        from app.services.agent.ui._bi_evidence import main_occupies_rank_slot
 
-        entity_result: CRMAnalyticsResult | None = None
-        customer_refs: list[EntityRef] = []
+        refs = [] if comparative or main is None else _ranked_customer_refs(main)
+        if (
+            not refs and allow_rank and main is not None
+            and main.status == "SUCCESS" and _model_budget(tool_context.deadline_at) > 0
+            and not main_occupies_rank_slot(main)
+            and (candidate := self._customer_rank_spec(main.executed_query)) is not None
+            and not _same_query(candidate, main.executed_query, self._registry)
+        ):
+            steps[1] = replace(steps[1], status="RUNNING")
+            await emit()
+            try:
+                if (approved := self._prepare_exact_spec(candidate, tool_context)) is None:
+                    steps[1] = replace(steps[1], status="FAILED", description="未能按授权口径查询客户。")
+                else:
+                    rank = await self._execute_aligned(approved, tool_context, limitations)
+                    if rank is not None and rank.status == "SUCCESS" and not self._rank_is_visible(rank, tool_context):
+                        rank = None
+                        limitations.append("无法核实所有客户均在可见范围内，未展示本期客户排名。")
+                    status = "FAILED" if rank is None else "SKIPPED" if comparative else "COMPLETED"
+                    steps[1] = replace(steps[1], status=status)
+            except CRMQueryExecutionError as exc:
+                logger.info("BI customer rank unavailable: code=%s", exc.error.code)
+                rank = None
+                limitations.append("未能按当前权限和查询条件核实客户排名。")
+                steps[1] = replace(steps[1], status="FAILED", description="未能完成客户查询。")
+
+        text = None
+        if comparative:
+            # The executor does not return aligned customer facts for both periods and, for
+            # ratios, both components. A current-period rank is never evidence of contribution.
+            message = "缺少与对比口径一致的两期客户数据，无法判断客户贡献或变化原因。"
+            if rank is not None and rank.status == "SUCCESS":
+                message += "本期客户排名仅供参考，不代表对指标变化的贡献。"
+            limitations.append(message)
+        else:
+            if rank is not None:
+                refs = _ranked_customer_refs(rank)
+            if refs and _model_budget(tool_context.deadline_at) > 0:
+                steps[2] = replace(steps[2], status="RUNNING")
+                await emit()
+                activities = read_authorized_customer_activities(
+                    tool_context.db,
+                    team_id=tool_context.team_id,
+                    user_id=tool_context.user_id,
+                    permission_codes=tool_context.permission_codes,
+                    customer_refs=refs,
+                )
+                steps[2] = replace(steps[2], status="COMPLETED")
+                if activities and _model_budget(tool_context.deadline_at) > 0:
+                    steps[3] = replace(steps[3], status="RUNNING")
+                    await emit()
+                    try:
+                        text = await self._synthesizer.synthesize(
+                            tool_context.db, team_id=tool_context.team_id, question=question,
+                            focus=None, activities=activities, deadline_at=tool_context.deadline_at,
+                        )
+                    except AssistantLLMError as exc:
+                        logger.info("BI customer context synthesis failed: code=%s", exc.code)
+                        steps[3] = replace(steps[3], status="FAILED")
+                    else:
+                        steps[3] = replace(steps[3], status="COMPLETED")
+            if not text:
+                limitations.append("未能提供客户跟进背景；仅保留可核对的查询结果。")
+
+        await emit()
+        return replace(
+            result, attribution_entities=rank, attribution_text=text,
+            limitations=tuple(limitations), process_steps=[step.to_dict() for step in steps],
+        )
+
+    def _rank_is_visible(self, result: CRMAnalyticsResult, context: AgentToolContext) -> bool:
+        spec = result.executed_query
+        base = self._registry.get(spec.resource)
+        theme = self._registry.get("customer")
+        if base is None or theme is None:
+            return False
+        # Check every row that could be published, not the capped activity lookup list.
+        labels: dict[str, str] = {}
+        for series in result.series:
+            for bucket in series.buckets:
+                ref = bucket.entity_ref
+                if (ref is None or ref.resource != "customer"
+                        or bucket.key != ref.public_id or bucket.label != ref.display_name):
+                    return False
+                if labels.setdefault(ref.public_id, ref.display_name) != ref.display_name:
+                    return False
+        budget_ms = min(DEFAULT_QUERY_BUDGET_MS, int(_model_budget(context.deadline_at) * 1000))
+        if not labels or budget_ms <= 0:
+            return False
+        involved = AggregateCompiler(self._registry).involved_themes(spec)
+        scope = resolve_scope(context, base, (*involved, theme), spec.scope)
+        stmt = select(Customer.public_id, Customer.account_name).where(
+            Customer.public_id.in_(sorted(labels)), apply_theme_scope(theme, scope),
+        )
+        rows = run_readonly_statement(context.db, stmt, budget_ms=budget_ms)
+        scoped_labels = {str(key): str(name if name is not None else key)[:200] for key, name in rows}
+        return labels == scoped_labels
+
+    def _customer_rank_spec(self, spec: CRMQuerySpec) -> CRMQuerySpec | None:
         theme = self._registry.get(spec.resource)
-        customer_dim = theme.dimension("customer") if theme is not None else None
-        if customer_dim is not None and customer_dim.kind == "entity":
-            drill_spec = spec.model_copy(
-                update={
-                    "group_by": ["customer"],
-                    "time_grain": None,
-                    "compare_period": None,
-                    "top_n": MAX_ATTRIBUTION_CUSTOMERS,
-                    "chart_hint": "auto",
-                }
-            )
-            entity_result = await self._executor.execute(drill_spec, tool_context)
-            if entity_result.series:
-                for bucket in entity_result.series[0].buckets:
-                    if bucket.entity_ref is not None and bucket.entity_ref.resource == "customer":
-                        customer_refs.append(bucket.entity_ref)
-                    if len(customer_refs) >= MAX_ATTRIBUTION_CUSTOMERS:
-                        break
-        elif primary_result.series:
-            for bucket in primary_result.series[0].buckets:
-                if bucket.entity_ref is not None and bucket.entity_ref.resource == "customer":
-                    customer_refs.append(bucket.entity_ref)
-                if len(customer_refs) >= MAX_ATTRIBUTION_CUSTOMERS:
-                    break
+        if theme is None:
+            return None
+        if (dim := theme.dimension("customer")) is not None and dim.entity == "customer":
+            group = "customer"
+        elif self._registry.resolve_path(spec.resource, "contract.customer") is not None:
+            group = "contract.customer"
+        else:
+            return None
 
-        steps[1] = ProcessStepSnapshot(key="quant_drilldown", title="定位异常贡献客户", status="COMPLETED")
-        steps[2] = ProcessStepSnapshot(key="qual_activities", title="关联客户跟进记录", status="RUNNING")
-        await _emit()
+        # No ranking without the same current-period predicates and date basis.
+        metric = spec.metrics[0]
+        if (derived := theme.derived_metric(metric.key)) is not None and (num := theme.metric(derived.numerator)):
+            metric = CRMMetric(key=num.key, operator=num.operator, field=num.field)
+        candidate = spec.model_copy(update={
+            "group_by": [group], "metrics": [metric], "projection": [group, metric.key],
+            "time_grain": None, "compare_period": None, "time_field": None,
+            "sorts": [], "top_n": MAX_ATTRIBUTION_CUSTOMERS, "chart_hint": "auto",
+        })
+        return candidate if time_basis(candidate, self._registry) == time_basis(spec, self._registry) else None
 
-        activities = read_authorized_customer_activities(
-            tool_context.db,
-            team_id=tool_context.team_id,
-            user_id=tool_context.user_id,
-            permission_codes=tool_context.permission_codes,
-            customer_refs=customer_refs,
-        )
-        steps[2] = ProcessStepSnapshot(key="qual_activities", title="关联客户跟进记录", status="COMPLETED")
-        steps[3] = ProcessStepSnapshot(key="synthesize", title="生成定性归因结论", status="RUNNING")
-        await _emit()
 
-        attribution_text = await self._synthesizer.synthesize(
-            tool_context.db,
-            team_id=tool_context.team_id,
-            question=text,
-            focus=focus,
-            activities=activities,
-        )
-        steps[3] = ProcessStepSnapshot(key="synthesize", title="生成定性归因结论", status="COMPLETED")
-        await _emit()
-
-        next_context = build_analysis_context(
-            primary_result.executed_query,
-            previous=previous_context,
-            registry=self._registry,
-        )
-        suggested, issued, drilldown_ids, drilldown_template = build_refinement_actions(
-            primary_result,
-            next_context,
-            conversation_id=conversation_id,
-            team_id=tool_context.team_id,
-            user_id=tool_context.user_id,
-            registry=self._registry,
-        )
-        return BIOrchestrationResult(
-            kind="analytics",
-            analytics_result=primary_result,
-            analysis_context=next_context,
-            suggested_actions=suggested,
-            issued_refinements=issued,
-            drilldown_action_ids=drilldown_ids,
-            drilldown_template=drilldown_template,
-            attribution_text=attribution_text,
-            attribution_entities=entity_result,
-            process_steps=[step.to_dict() for step in steps],
-        )
+def _ranked_customer_refs(result: CRMAnalyticsResult) -> list[EntityRef]:
+    if result.status != "SUCCESS":
+        return []
+    refs: dict[str, EntityRef] = {}
+    for series in result.series:
+        if series.role != "primary":
+            continue
+        for bucket in series.buckets:
+            ref = bucket.entity_ref
+            if ref is not None and ref.resource == "customer":
+                refs.setdefault(ref.public_id, ref)
+                if len(refs) == MAX_ATTRIBUTION_CUSTOMERS:
+                    return list(refs.values())
+    return list(refs.values())
 
 
 def validate_issued_refinement(

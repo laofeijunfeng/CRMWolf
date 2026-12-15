@@ -19,12 +19,15 @@ from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
-from app.models.payment import PaymentPlan, PaymentRecord
+from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
+from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.bi.orchestrator import (
     BIActionValidationError,
     BIAnalyticsOrchestrator,
     BIClarificationOption,
     BIClarificationPlan,
+    BIOrchestrationResult,
     BIPlannerOutput,
     ProcessStepSnapshot,
     build_analysis_context,
@@ -33,11 +36,18 @@ from app.services.agent.bi.orchestrator import (
     validate_issued_clarification,
     validate_issued_refinement,
 )
+from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.schemas import (
+    AggregateBucket,
+    AggregateSeries,
+    CRMAnalyticsResult,
     CRMFilter,
     CRMMetric,
     CRMQuerySpec,
     EntityRef,
+    ProvenanceMetadata,
+    QueryError,
+    VerifyRoute,
 )
 from app.services.agent.tools.base import AgentToolContext
 from app.services.agent.ui.composer import AgentUIComposer
@@ -46,6 +56,7 @@ from app.services.agent.ui.schemas import (
     ChartBlock,
     InteractionBlock,
     MetricGroupBlock,
+    NoticeBlock,
     TableBlock,
     TextBlock,
 )
@@ -211,9 +222,20 @@ def _seed_bi_data(db: Session) -> tuple[Customer, Customer]:
 
 
 class _FakePlanner:
-    def __init__(self, output: BIPlannerOutput) -> None:
+    def __init__(self, output: BIPlannerOutput, *, request: BIRequest | None = None) -> None:
+        if request is None:
+            if output.mode == "attribution":
+                raise ValueError("Attribution fixtures require an explicit BI request purpose")
+            request = BIRequest(
+                purpose="clarify" if output.mode == "clarify" else "report",
+                targets=[BIRequestTarget.from_spec(output.query_spec)] if output.query_spec is not None else [],
+            )
+        self._request = request
         self._output = output
         self.calls: int = 0
+
+    async def extract_request(self, db: Session, **kwargs) -> BIRequest:
+        return self._request
 
     async def plan(self, db: Session, **kwargs) -> BIPlannerOutput:
         self.calls += 1
@@ -224,6 +246,7 @@ class _FakeSynthesizer:
     def __init__(self, text: str) -> None:
         self._text = text
         self.received_activities: list[AttributionActivityEvidence] = []
+        self.calls = 0
 
     async def synthesize(
         self,
@@ -233,7 +256,9 @@ class _FakeSynthesizer:
         question: str,
         focus: str | None,
         activities: list[AttributionActivityEvidence],
+        deadline_at: float | None = None,
     ) -> str:
+        self.calls += 1
         self.received_activities = list(activities)
         return sanitize_attribution_text(self._text)
 
@@ -339,6 +364,104 @@ async def test_s2_trend_line_chart_and_entity_table_projection():
     assert any(cell.entity_ref is not None for row in tables[0].rows for cell in row.cells)
 
 
+def _payment_series(
+    key: str, metric_key: str, label: str, role: str, value_format: str, values: list[Decimal], comparison_kind=None
+) -> AggregateSeries:
+    return AggregateSeries(
+        key=key,
+        label=label,
+        metric_key=metric_key,
+        value_format=value_format,
+        role=role,
+        comparison_kind=comparison_kind,
+        buckets=[
+            AggregateBucket(key=month, label=month, value=value, display=f"{value}")
+            for month, value in zip(["2026-01", "2026-02", "2026-03"], values, strict=True)
+        ],
+    )
+
+
+def _payment_result(metrics: list[CRMMetric], series: list[AggregateSeries]) -> BIOrchestrationResult:
+    return BIOrchestrationResult(
+        kind="analytics",
+        analytics_result=CRMAnalyticsResult(
+            query_id="q_payment",
+            resource="payment",
+            status="SUCCESS",
+            executed_query=CRMQuerySpec(
+                resource="payment",
+                projection=[metric.key for metric in metrics],
+                metrics=metrics,
+                filters=[CRMFilter(field="created_time", operator="between", value=["2026-01-01", "2026-03-31"])],
+                time_grain="month",
+                compare_period="previous_period",
+            ),
+            series=series,
+            provenance=ProvenanceMetadata(
+                metric_definition="test",
+                time_window=None,
+                scope_label="团队全部数据",
+                scope_clipped=False,
+                verify_route=VerifyRoute(name="Payments"),
+            ),
+        ),
+    )
+
+
+def test_s3_ratio_and_amount_metrics_are_tabulated_not_plotted_on_one_axis():
+    composer = AgentUIComposer()
+    rate_metric = CRMMetric(key="payment_rate", operator="sum", field="actual_amount")
+    amount_metric = CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")
+    rate = _payment_series(
+        "payment_rate", "payment_rate", "回款率", "primary", "ratio", [Decimal("0.5"), Decimal("0.6"), Decimal("0.4")]
+    )
+    amount = _payment_series(
+        "confirmed_payment_amount",
+        "confirmed_payment_amount",
+        "已确认回款金额",
+        "primary",
+        "money",
+        [Decimal(100), Decimal(120), Decimal(80)],
+    )
+    rate_cmp = _payment_series(
+        "payment_rate__previous_period",
+        "payment_rate",
+        "回款率（对比）",
+        "comparison",
+        "ratio",
+        [Decimal("0.7"), Decimal("0.5"), Decimal("0.6")],
+        "previous_period",
+    )
+    amount_cmp = _payment_series(
+        "confirmed_payment_amount__previous_period",
+        "confirmed_payment_amount",
+        "已确认回款金额（对比）",
+        "comparison",
+        "money",
+        [Decimal(90), Decimal(110), Decimal(70)],
+        "previous_period",
+    )
+
+    # A ratio and an amount cannot share one y axis: every series is tabulated instead.
+    mixed_ui = composer.compose_bi_result(
+        _payment_result([rate_metric, amount_metric], [rate, amount, rate_cmp, amount_cmp])
+    )
+    assert not any(isinstance(b, ChartBlock) for b in mixed_ui.body.blocks)
+    table = next(b for b in mixed_ui.body.blocks if isinstance(b, TableBlock))
+    assert [column.label for column in table.columns] == [
+        "分组",
+        "回款率",
+        "已确认回款金额",
+        "回款率（对比）",
+        "已确认回款金额（对比）",
+    ]
+    assert len(table.rows) == 3
+
+    single_ui = composer.compose_bi_result(_payment_result([rate_metric], [rate, rate_cmp]))
+    chart = next(b for b in single_ui.body.blocks if isinstance(b, ChartBlock))
+    assert [series.key for series in chart.series] == ["payment_rate", "payment_rate__previous_period"]
+
+
 @pytest.mark.asyncio
 async def test_s3_attribution_permission_scoping_sanitization_and_process_steps():
     db = _make_session()
@@ -368,7 +491,7 @@ async def test_s3_attribution_permission_scoping_sanitization_and_process_steps(
     )
     assert none_evidence == []
 
-    # Run full S3 attribution with on_step callback and internal-ID sanitization
+    # Noncomparative customer context still uses authorized evidence and sanitizes synthesis.
     spec = CRMQuerySpec(
         resource="contract",
         metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
@@ -378,9 +501,12 @@ async def test_s3_attribution_permission_scoping_sanitization_and_process_steps(
         ],
         projection=["contract_total_amount"],
     )
-    synth = _FakeSynthesizer("阿尔法科技（cust_alpha / eref_123）因财务审批延迟导致签约节奏放缓。")
+    synth = _FakeSynthesizer("阿尔法科技（cust_alpha / eref_123）的跟进记录显示财务审批延迟。")
     orchestrator = BIAnalyticsOrchestrator(
-        planner=_FakePlanner(BIPlannerOutput(mode="attribution", query_spec=spec, attribution_focus="签约下滑原因")),
+        planner=_FakePlanner(
+            BIPlannerOutput(mode="attribution", query_spec=spec, attribution_focus="合同跟进背景"),
+            request=BIRequest(purpose="customer_context", targets=[BIRequestTarget.from_spec(spec)]),
+        ),
         synthesizer=synth,
     )
     emitted: list[list[ProcessStepSnapshot]] = []
@@ -389,7 +515,7 @@ async def test_s3_attribution_permission_scoping_sanitization_and_process_steps(
         emitted.append(steps)
 
     result = await orchestrator.handle_question(
-        text="为什么最近合同金额下降了",
+        text="结合客户跟进记录，说明最近合同的签约背景",
         tool_context=_ctx(db),
         conversation_id=103,
         on_step=_on_step,
@@ -400,11 +526,150 @@ async def test_s3_attribution_permission_scoping_sanitization_and_process_steps(
     assert result.attribution_text is not None
     assert "cust_alpha" not in result.attribution_text
     assert "eref_123" not in result.attribution_text
-    assert len(synth.received_activities) == 2
+    assert synth.calls == 1
+    assert {e.customer_ref.public_id: e.summary for e in synth.received_activities} == {
+        "cust_alpha": "客户财务表示二期预算审批延迟到下月。",
+        "cust_beta": "贝塔制造技术评审阻塞，待补充安全合规文档。",
+    }
 
     composed = AgentUIComposer().compose_bi_result(result)
     assert any(isinstance(b, TableBlock) for b in composed.body.blocks)
     assert any(isinstance(b, TextBlock) and "审批延迟" in b.text for b in composed.body.blocks)
+
+
+@pytest.mark.asyncio
+async def test_s3_comparative_request_blocks_synthesis_when_planner_omits_comparison(monkeypatch):
+    db = _make_session()
+    _seed_bi_data(db)
+    spec = CRMQuerySpec(
+        resource="contract",
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        projection=["contract_total_amount"],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-03-01", "2026-03-31"])],
+    )
+    request = BIRequest(
+        purpose="attribution",
+        targets=[
+            BIRequestTarget(
+                metric_keys=["contract_total_amount"],
+                filters=spec.filters,
+                time_field="signing_date",
+                compare_period="mom",
+            ),
+        ],
+    )
+
+    def unexpected_activity_read(*args, **kwargs):
+        pytest.fail("An unaligned customer breakdown must not trigger activity reads")
+
+    monkeypatch.setattr(
+        "app.services.agent.bi.orchestrator.read_authorized_customer_activities",
+        unexpected_activity_read,
+    )
+    synth = _FakeSynthesizer("客户财务审批推迟导致签约下降。")
+    result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(BIPlannerOutput(mode="query", query_spec=spec), request=request),
+        synthesizer=synth,
+    ).handle_question(
+        text="三月合同金额为什么比二月下降，哪些客户有贡献？",
+        tool_context=_ctx(db),
+        conversation_id=103,
+    )
+
+    assert result.kind == "analytics"
+    assert synth.calls == 0
+    assert result.attribution_text is None
+    blocks = AgentUIComposer().compose_bi_result(result).body.blocks
+    assert any(isinstance(b, NoticeBlock) and b.tone == "warning" and "贡献" in b.text for b in blocks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reject_drilldown", [False, True], ids=["current-rank-only", "drilldown-rejected"])
+async def test_comparative_rate_does_not_attribute_customer_contribution(reject_drilldown, monkeypatch):
+    db = _make_session()
+    _seed_bi_data(db)
+    for i, (contract_id, owner, paid_at, amount) in enumerate([
+        (101, "42", date(2026, 2, 18), "300000"),
+        (102, "99", date(2026, 3, 18), "180000"),
+    ], start=1):
+        db.add(PaymentPlan(
+            id=i, team_id=7, contract_id=contract_id, plan_number=f"PP-{i}", stage_name="首期",
+            planned_amount=Decimal(amount), due_date=paid_at, status=PaymentPlanStatus.COMPLETED,
+        ))
+        db.flush()
+        db.add(PaymentRecord(
+            id=i, team_id=7, payment_plan_id=i, actual_amount=Decimal(amount), payment_date=paid_at,
+            confirmation_status=PaymentConfirmationStatus.CONFIRMED, record_number=f"PR-{i}",
+            creator_id=owner, created_time=datetime.combine(paid_at, datetime.min.time()),
+        ))
+    db.commit()
+    spec = CRMQuerySpec(
+        resource="payment",
+        metrics=[CRMMetric(key="payment_rate", operator="sum", field="actual_amount")],
+        projection=["payment_rate"],
+        filters=[CRMFilter(field="created_time", operator="between", value=["2026-03-01", "2026-03-31"])],
+        time_field="created_time",
+        time_grain="month",
+        compare_period="mom",
+    )
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, query, context):
+            if query.group_by and reject_drilldown:
+                raise CRMQueryExecutionError(QueryError(
+                    code="PERMISSION_DENIED", message="customer drilldown not authorized", retryable=False,
+                ))
+            return await super().execute(query, context)
+
+    activity_reads = []
+    original_read = read_authorized_customer_activities
+
+    def record_activity_read(*args, **kwargs):
+        activity_reads.append(kwargs)
+        return original_read(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "app.services.agent.bi.orchestrator.read_authorized_customer_activities", record_activity_read,
+    )
+    synth = _FakeSynthesizer("贝塔制造的预算审批导致回款率下降。")
+    orchestrator = BIAnalyticsOrchestrator(
+        planner=_FakePlanner(
+            BIPlannerOutput(mode="attribution", query_spec=spec),
+            request=BIRequest(purpose="attribution", targets=[BIRequestTarget.from_spec(spec)]),
+        ),
+        executor=Executor(),
+        synthesizer=synth,
+    )
+    emitted = []
+
+    async def on_step(steps):
+        emitted.append(steps)
+
+    result = await orchestrator.handle_question(
+        text="按创建时间看三月回款率为什么比二月低，哪些客户有贡献？",
+        tool_context=_ctx(db), conversation_id=107, on_step=on_step,
+    )
+    blocks = AgentUIComposer().compose_bi_result(result).body.blocks
+    chart = next(b for b in blocks if isinstance(b, ChartBlock))
+    assert [(s.key, s.values[0].value) for s in chart.series] == [
+        ("payment_rate", 1.2), ("payment_rate__mom", 1.5),
+    ]
+    rank = next((b for b in blocks if isinstance(b, TableBlock)), None)
+    if reject_drilldown:
+        assert rank is None
+    else:
+        assert rank is not None
+        assert [col.key for col in rank.columns] == ["dim", "confirmed_payment_amount"]
+        assert [(row.cells[0].entity_ref.public_id, row.cells[1].value.value) for row in rank.rows] == [
+            ("cust_beta", 180000.0),
+        ]
+    assert any(isinstance(b, NoticeBlock) and b.tone == "warning" and "贡献" in b.text for b in blocks)
+    assert not any(isinstance(b, TextBlock) and "预算审批" in b.text for b in blocks)
+    assert synth.calls == 0 and activity_reads == []
+    expected_status = "FAILED" if reject_drilldown else "SKIPPED"
+    assert next(s for s in result.process_steps if s["key"] == "quant_drilldown")["status"] == expected_status
+    assert next(s for s in emitted[-1] if s.key == "quant_drilldown").status == expected_status
+    assert not any(s.key == "quant_drilldown" and s.status == "COMPLETED" for batch in emitted for s in batch)
 
 
 def test_s4_analysis_context_inheritance_and_s5_clarification_validation():
@@ -440,9 +705,9 @@ async def test_s5_clarification_interaction_block_and_validation():
     )
     opt_b_spec = CRMQuerySpec(
         resource="payment",
-        metrics=[CRMMetric(key="paid_amount", operator="sum", field="amount")],
+        metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
         filters=[CRMFilter(field="payment_date", operator="gte", value="2026-01-01")],
-        projection=["paid_amount"],
+        projection=["confirmed_payment_amount"],
     )
     clarify_plan = BIPlannerOutput(
         mode="clarify",
@@ -500,3 +765,60 @@ async def test_s5_clarification_interaction_block_and_validation():
     with pytest.raises(BIActionValidationError) as bad_val:
         validate_issued_clarification(record, value="unknown", conversation_id=104, team_id=7, user_id=42)
     assert bad_val.value.code == "ACTION_INVALID"
+
+
+def test_theme_catalog_prompt_exposes_derived_metric_numerator_fields():
+    from app.services.agent.bi.orchestrator import _theme_catalog_prompt
+    from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
+
+    catalog = _theme_catalog_prompt(DEFAULT_SEMANTIC_REGISTRY, frozenset({"contract:view:all", "payment:view:all"}))
+    payment_theme = next(item for item in catalog if item["resource"] == "payment")
+    payment_rate = next(item for item in payment_theme["derived_metrics"] if item["key"] == "payment_rate")
+    assert payment_rate["operator"] == "sum"
+    assert payment_rate["field"] == "actual_amount"
+    assert payment_rate["group_by_allowed"] is False
+    assert "created_time" in payment_rate["allowed_time_fields"]
+
+
+def test_sanitize_bi_query_spec_repairs_derived_metric_and_projection_drift():
+    from app.services.agent.bi.orchestrator import sanitize_bi_query_spec
+    from app.services.agent.query.policy import QueryPolicyValidator
+
+    db = _make_session()
+    drifted = CRMQuerySpec(
+        resource="payment",
+        metrics=[CRMMetric(key="payment_rate", operator="count", field=None)],
+        filters=[CRMFilter(field="payment_date", operator="between", value=["2026-10-16", "2026-12-14"])],
+        group_by=["contract.customer"],
+        projection=["id"],
+        time_field="payment_date",
+        compare_period="previous_period",
+    )
+    repaired = sanitize_bi_query_spec(drifted)
+    assert repaired.metrics[0].operator == "sum"
+    assert repaired.metrics[0].field == "actual_amount"
+    assert repaired.group_by == []
+    assert repaired.time_field == "created_time"
+    assert repaired.filters[0].field == "created_time"
+    assert repaired.projection == ["payment_rate"]
+    QueryPolicyValidator().validate(repaired, _ctx(db))
+
+
+def test_sanitize_bi_query_spec_adds_top_n_for_entity_group_by_and_clears_orphan_time_field():
+    from app.services.agent.bi.orchestrator import sanitize_bi_query_spec
+    from app.services.agent.query.policy import QueryPolicyValidator
+
+    db = _make_session()
+    drifted = CRMQuerySpec(
+        resource="payment",
+        metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
+        filters=[CRMFilter(field="payment_date", operator="between", value=["2026-01-01", "2026-12-14"])],
+        group_by=["contract.customer"],
+        projection=["id"],
+        time_field="payment_date",
+    )
+    repaired = sanitize_bi_query_spec(drifted)
+    assert repaired.top_n == 10
+    assert repaired.time_field is None
+    assert repaired.projection == ["contract.customer", "confirmed_payment_amount"]
+    QueryPolicyValidator().validate(repaired, _ctx(db))

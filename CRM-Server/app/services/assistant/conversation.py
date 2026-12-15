@@ -121,6 +121,7 @@ if TYPE_CHECKING:
     from app.services.agent.query.executor import CRMQueryExecutor
     from app.services.agent.query.schemas import CRMQueryResult
     from app.services.agent.ui.composer import AgentUIComposer, AgentUIComposition
+    from app.services.agent.ui.schemas import AgentUIEnvelope
     from app.services.assistant.contracts import TaskWaiting
 
 class RootClassifier(Protocol):
@@ -2025,6 +2026,7 @@ class ConversationService:
             )
             orchestration = await self._bi_orchestrator_instance().handle_question(
                 text=_effective_text(entry),
+                original_text=entry.user_text,
                 tool_context=tool_context,
                 conversation_id=conversation.id,
                 previous_context=previous_context,
@@ -2045,32 +2047,102 @@ class ConversationService:
         *,
         lease_version: int,
     ) -> ConversationReply:
+        from app.services.agent.ui._bi_evidence import (
+            audit_bi_blocks,
+            authenticated_bi_clarification,
+            authenticated_bi_suggestions,
+            bi_plain_content,
+            prioritized_bi_blocks,
+            selected_bi_blocks,
+        )
+        from app.services.agent.ui.schemas import ChartBlock, InteractionBlock
+        from app.services.assistant.ui_projection import project_assistant_message
+
         composition = self._composer.compose_bi_result(orchestration)
+        serialized_blocks = [block.model_dump(mode="json") for block in composition.body.blocks]
+        blocks, audit_limitations = audit_bi_blocks(orchestration, serialized_blocks)
+        clarification = authenticated_bi_clarification(orchestration)
+        blocks = [block for block in blocks if block.get("type") != "interaction" or block == clarification]
+        limitations = (*orchestration.limitations, *audit_limitations)
         query_ui_payload: dict[str, object] = {
-            "blocks": [block.model_dump(mode="json") for block in composition.body.blocks],
-            "suggested_actions": [action.model_dump(mode="json") for action in composition.body.suggested_actions],
+            "blocks": prioritized_bi_blocks(blocks, limitations),
+            "suggested_actions": authenticated_bi_suggestions(orchestration, composition.body.suggested_actions),
             "result_set_id": composition.body.metadata.result_set_id,
-            "route": composition.body.metadata.route,
+            "route": "CLARIFY" if clarification is not None and clarification in blocks else "QUERY",
         }
         if composition.body.metadata.analysis_context_chips is not None:
             query_ui_payload["analysis_context_chips"] = [
                 chip.model_dump(mode="json") for chip in composition.body.metadata.analysis_context_chips
             ]
+
+        def project() -> AgentUIEnvelope | None:
+            message = ConversationMessage(
+                id=f"{entry.public_id}:reply", role="assistant", text=bi_plain_content(blocks),
+                at=entry.created_time.isoformat(), query_ui=query_ui_payload, process_steps=orchestration.process_steps,
+            )
+            envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
+            return envelope if envelope is not None and envelope.metadata.route in {"QUERY", "CLARIFY"} else None
+
+        # Apply the same limits and envelope validation as immediate rendering and replay.
+        selected = project()
+        blocks = [block.model_dump(mode="json") for block in selected_bi_blocks(selected)]
+        active_clarification = clarification is not None and clarification in blocks
+        if orchestration.interaction_block is not None and not active_clarification:
+            limitations += ("口径选择未能展示，请重新说明要查询的口径；尚未执行查询。",)
+        blocks, projected_limitations = audit_bi_blocks(orchestration, blocks)
+        limitations += projected_limitations
+        if selected is None and not limitations:
+            limitations = ("未能展示可核对的分析结果。",)
+        query_ui_payload.update(
+            blocks=prioritized_bi_blocks(blocks, limitations),
+            suggested_actions=[action.model_dump(mode="json") for action in selected.suggested_actions]
+            if selected else [],
+            route="CLARIFY" if active_clarification else "QUERY",
+        )
+        final = project()
+        if final is None:
+            return self._finish_query_failure(
+                db, conversation, entry, ValueError("BI answer envelope could not be projected"),
+                lease_version=lease_version, process_status="FAILED",
+            )
+        retained = selected_bi_blocks(final)
+        blocks = [block.model_dump(mode="json") for block in retained]
+        query_ui_payload.update(
+            blocks=blocks,
+            suggested_actions=[action.model_dump(mode="json") for action in final.suggested_actions],
+            result_set_id=final.metadata.result_set_id,
+            route=final.metadata.route,
+        )
+        # An explicit empty list preserves the validated absence of chips without triggering replay fallback.
+        query_ui_payload["analysis_context_chips"] = [
+            chip.model_dump(mode="json") for chip in final.metadata.analysis_context_chips or ()
+        ]
+        retained_ids = {action.action_id for action in final.suggested_actions}
+        retained_ids.update(
+            category.drilldown_action_id
+            for block in retained if isinstance(block, ChartBlock)
+            for category in block.categories or () if category.drilldown_action_id is not None
+        )
         update: dict[str, object] = {
             "query_ui": query_ui_payload,
             "process_steps": orchestration.process_steps,
         }
         if orchestration.analysis_context is not None:
             update["analysis_context"] = orchestration.analysis_context.model_dump(mode="json")
-        if orchestration.issued_refinements:
-            update["refinement_actions"] = {
-                action_id: rec.model_dump(mode="json")
-                for action_id, rec in orchestration.issued_refinements.items()
-            }
-        if orchestration.issued_clarification is not None:
+        update["refinement_actions"] = {
+            action_id: rec.model_dump(mode="json")
+            for action_id, rec in orchestration.issued_refinements.items() if action_id in retained_ids
+        }
+        if orchestration.issued_clarification is not None and any(
+            isinstance(block, InteractionBlock) and block.state == "ACTIVE" and wire == clarification
+            for block, wire in zip(retained, blocks, strict=True)
+        ):
             update["bi_clarification"] = orchestration.issued_clarification.model_dump(mode="json")
-        entry.command_json = {**entry.command_json, **update}
-        return self._finish_message(db, conversation, entry, composition.content, lease_version=lease_version)
+        command = {**entry.command_json, **update}
+        if "bi_clarification" not in update:
+            command.pop("bi_clarification", None)
+        entry.command_json = command
+        return self._finish_message(db, conversation, entry, bi_plain_content(blocks), lease_version=lease_version)
 
     async def _handle_query(
         self,
@@ -2272,6 +2344,14 @@ class ConversationService:
         error = query_execution_error(exc)
         if error.code == "QUERY_EXECUTION_FAILED":
             logger.exception("assistant query failed: entry=%s", entry.public_id, exc_info=exc)
+        else:
+            logger.warning(
+                "assistant query rejected: entry=%s code=%s message=%s cause=%s",
+                entry.public_id,
+                error.code,
+                error.message,
+                exc,
+            )
         return self._finish_query(
             db,
             conversation,

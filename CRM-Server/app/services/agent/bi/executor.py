@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from app.services.agent.bi.compiler import AggregateCompiler, AggregateWindow
+from app.services.agent.bi.compiler import AggregateCompiler, AggregateWindow, _comparison_kind, _composite_key
 from app.services.agent.bi.scope_guard import ScopeResolution, resolve_scope
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
 from app.services.agent.query.executor import CRMQueryExecutionError
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from sqlalchemy.sql import Select
 
     from app.services.agent.bi.semantic_registry import SemanticRegistry, ThemeDefinition
+    from app.services.agent.query.schemas import AggregateSeries, AnalyticsComparePeriod
     from app.services.agent.tools.base import AgentToolContext
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,63 @@ def run_readonly_statement(
                 conn.rollback()
     except SQLAlchemyError as exc:
         raise _map_db_error(exc) from exc
+
+
+def _series_shape(series: Sequence[AggregateSeries]) -> tuple[tuple[str | None, ...], ...]:
+    return tuple(
+        (
+            item.key, item.metric_key, item.role, item.comparison_kind, item.value_format,
+            tuple(bucket.key for bucket in item.buckets),
+        )
+        for item in series
+    )
+
+
+def bind_comparison_series(result: CRMAnalyticsResult, period: AnalyticsComparePeriod | None) -> None:
+    """Bind current/prior series identities while the compiler's emission order is intact.
+
+    Both halves leave the compiler in the same ranked-group-then-metric order, but a hashed
+    composite key hides that order from every later reader. Recoverable keys must agree with
+    the positional pairing, or nothing is bound.
+    """
+
+    series = result.series
+    split = sum(item.role == "primary" for item in series)
+    if (
+        period is None or not split or split + split != len(series)
+        or any(item.role != "primary" for item in series[:split])
+        or len({item.key for item in series}) != len(series)
+    ):
+        return
+    kind = _comparison_kind(period)
+    pairs: list[tuple[str, str]] = []
+    for current, prior in zip(series[:split], series[split:], strict=True):
+        metric = current.metric_key
+        if (
+            prior.metric_key != metric or prior.value_format != current.value_format
+            or prior.comparison_kind != kind
+        ):
+            return
+        if current.key.startswith(f"{metric}|"):
+            agrees = _composite_key([metric, current.key[len(metric) + 1:], period]) == prior.key
+        else:
+            # A prior key is always longer than its current key, so a hashed current implies a
+            # hashed prior; grouped trends emit no other key family.
+            agrees = current.key.startswith("h_") and prior.key.startswith("h_")
+        if not agrees:
+            return
+        pairs.append((current.key, prior.key))
+    result._comparison_pairs = tuple(pairs)
+    result._series_shape = _series_shape(series)
+
+
+def bound_comparison_pairs(result: CRMAnalyticsResult) -> tuple[tuple[str, str], ...] | None:
+    """Return the bound pairs only while the series keep their complete compiler shape."""
+
+    pairs = result._comparison_pairs
+    if pairs is None or result._series_shape != _series_shape(result.series):
+        return None
+    return pairs
 
 
 def _build_provenance(
@@ -244,7 +302,7 @@ class BIAnalyticsExecutor:
                 compiled.actual_grain,
                 compiled.window,
             )
-            return CRMAnalyticsResult(
+            result = CRMAnalyticsResult(
                 query_id=f"qry_{uuid4().hex}",
                 resource=validated.resource,
                 status="EMPTY" if compiled.empty else "SUCCESS",
@@ -254,6 +312,8 @@ class BIAnalyticsExecutor:
                 provenance=provenance,
                 warnings=compiled.warnings,
             )
+            bind_comparison_series(result, validated.compare_period)
+            return result
         except CRMQueryExecutionError as exc:
             error_code = exc.error.code
             raise
