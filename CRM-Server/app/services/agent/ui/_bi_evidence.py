@@ -74,6 +74,23 @@ def warning_notices(messages: tuple[str, ...]) -> list[NoticeBlock]:
     return notices
 
 
+_UNANSWERED_ID_PREFIX = "b_notice_bi_unanswered_"
+
+
+def unanswered_notices(orchestration: BIOrchestrationResult) -> list[NoticeBlock]:
+    """One trusted notice per unanswered item, rebuilt from the orchestration, never from the model."""
+    return [
+        NoticeBlock(
+            id=f"{_UNANSWERED_ID_PREFIX}{index}",
+            type="notice",
+            tone="warning",
+            title=item.title,
+            text=item.reason_text,
+        )
+        for index, item in enumerate(orchestration.unanswered, start=1)
+    ]
+
+
 def prioritized_bi_blocks(blocks: list[_Block], limitations: tuple[str, ...]) -> list[_Block]:
     """Keep interaction and evidence ahead of optional prose under the query projector's budget."""
     leading, display, prose = [], [], []
@@ -129,8 +146,11 @@ def bi_plain_content(blocks: list[_Block]) -> str:
         kind = block.get("type")
         if kind in ("notice", "text"):
             text = block.get("text")
+            title, block_id = block.get("title"), block.get("id")
             if isinstance(text, str):
-                lines.append(project_agent_markdown_to_plain_text(text) if block.get("format") == "markdown" else text)
+                body = project_agent_markdown_to_plain_text(text) if block.get("format") == "markdown" else text
+                names_item = isinstance(block_id, str) and block_id.startswith(_UNANSWERED_ID_PREFIX)
+                lines.append(f"{title}。{body}" if names_item and isinstance(title, str) and title else body)
         elif kind == "interaction" and isinstance(prompt := block.get("prompt"), str):
             lines.append(project_agent_markdown_to_plain_text(prompt))
         elif kind == "metric_group":
@@ -673,6 +693,10 @@ def audit_bi_blocks(
             notice = None
         if notice is not None:
             expected_notices[notice.id] = notice.model_dump(mode="json")
+
+    # Unanswered items are server-owned: only the exact rebuilt block may survive the wire.
+    for notice in unanswered_notices(orchestration):
+        expected_notices[notice.id] = notice.model_dump(mode="json")
 
     seen_slots: set[_Slot] = set()
     seen_ids: set[str] = set()

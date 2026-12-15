@@ -16,6 +16,8 @@ from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.models.team import UserTeam
+from app.models.user import User
 from app.services.agent.bi.formatting import format_display
 from app.services.agent.bi.scope_guard import ScopeResolution, apply_theme_scope
 from app.services.agent.query.executor import CRMQueryExecutionError
@@ -37,7 +39,7 @@ from app.services.agent.query.schemas import (
 from app.services.customer_analysis_rules import valid_contract_clause
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from sqlalchemy.sql import ColumnElement, Subquery
 
@@ -57,6 +59,7 @@ MAX_SERIES = 10
 MAX_FETCH_ROWS = 20_000
 _NULL_BUCKET: tuple[str, str] = ("__null__", "未设置")
 _TOTAL_BUCKET: tuple[str, str] = ("total", "合计")
+PERSON_NAME_PLACEHOLDER = "未知成员"
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,7 +318,63 @@ def _make_bucket(
     )
 
 
-def _normalize_dim_value(raw: object, dim: DimensionDefinition) -> tuple[str, str]:
+class _PersonNameIndex:
+    """Per-compile cache that maps person dimension keys to team member names.
+
+    Labels are presentation only: keys, series keys and drilldown filters keep the
+    stored user id so numbers and grouping stay identical. A failed lookup degrades
+    to the placeholder instead of failing the aggregate.
+    """
+
+    def __init__(self, runner: Callable[[Any], Sequence[Any]], team_id: int) -> None:
+        self._runner = runner
+        self._team_id = team_id
+        self._names: dict[str, str] = {}
+
+    def resolve(self, keys: Sequence[str]) -> dict[str, str]:
+        pending = [key for key in dict.fromkeys(keys) if key != _NULL_BUCKET[0] and key not in self._names]
+        if pending:
+            self._load(pending)
+        resolved = {key: self._names[key] for key in keys if key in self._names}
+        # Two unresolved members must stay distinguishable in the table and the chart.
+        repeated = [key for key, label in resolved.items() if label == PERSON_NAME_PLACEHOLDER]
+        for index, key in enumerate(repeated[1:], start=2):
+            resolved[key] = f"{PERSON_NAME_PLACEHOLDER}（{index}）"
+        return resolved
+
+    def _load(self, keys: Sequence[str]) -> None:
+        ids: dict[int, list[str]] = {}
+        for key in keys:
+            try:
+                ids.setdefault(int(key), []).append(key)
+            except ValueError:
+                continue
+        for key in keys:
+            self._names[key] = PERSON_NAME_PLACEHOLDER
+        if not ids:
+            return
+        stmt = (
+            select(User.id, User.name)
+            .join(UserTeam, UserTeam.user_id == User.id)
+            .where(UserTeam.team_id == self._team_id, User.id.in_(sorted(ids)))
+        )
+        try:
+            rows = self._runner(stmt)
+            for row in rows:
+                name = str(row[1]).strip() if row[1] is not None else ""
+                if not name:
+                    continue
+                for key in ids.get(int(row[0]), ()):
+                    self._names[key] = name[:200]
+        except Exception:  # label enrichment must never fail the aggregate
+            return
+
+
+def _normalize_dim_value(
+    raw: object,
+    dim: DimensionDefinition,
+    person_names: Mapping[str, str] | None = None,
+) -> tuple[str, str]:
     if raw is None:
         return _NULL_BUCKET
     unwrapped = getattr(raw, "value", raw)
@@ -323,7 +382,26 @@ def _normalize_dim_value(raw: object, dim: DimensionDefinition) -> tuple[str, st
     if dim.segments:
         label_map = dict(dim.segments)
         return key, label_map.get(key, key)
+    if dim.person and person_names is not None:
+        return key, person_names.get(key, PERSON_NAME_PLACEHOLDER)
     return key, key
+
+
+def _person_label_maps(
+    group_resolved: Sequence[_ResolvedField],
+    rows: Sequence[Any],
+    names: _PersonNameIndex | None,
+) -> list[dict[str, str]]:
+    """Resolve display names for every person dimension among the grouped rows."""
+    maps: list[dict[str, str]] = [{} for _ in group_resolved]
+    if names is None:
+        return maps
+    for idx, resolved in enumerate(group_resolved):
+        if not resolved.dimension.person:
+            continue
+        keys = [_normalize_dim_value(row[idx], resolved.dimension)[0] for row in rows]
+        maps[idx] = names.resolve(keys)
+    return maps
 
 
 def _base_rule_clause(rule: MetricBaseRule | None) -> ColumnElement[bool] | None:
@@ -428,6 +506,7 @@ class AggregateCompiler:
         resolved_metrics = self._resolve_metrics(base_theme, spec)
         window = self._extract_window(base_theme, spec)
         warnings: list[QueryWarning] = []
+        names = _PersonNameIndex(runner, scope.team_id)
 
         if spec.time_grain is not None and spec.time_field is not None:
             return self._run_time_axis(
@@ -437,6 +516,7 @@ class AggregateCompiler:
                 scope=scope,
                 window=window,
                 warnings=warnings,
+                names=names,
                 runner=runner,
             )
         return self._run_categorical_or_total(
@@ -446,6 +526,7 @@ class AggregateCompiler:
             scope=scope,
             window=window,
             warnings=warnings,
+            names=names,
             runner=runner,
         )
 
@@ -780,6 +861,7 @@ class AggregateCompiler:
         scope: ScopeResolution,
         window: AggregateWindow | None,
         warnings: list[QueryWarning],
+        names: _PersonNameIndex,
         runner: Callable[[Any], Sequence[Any]],
     ) -> CompiledAggregate:
         assert spec.time_grain is not None and spec.time_field is not None
@@ -887,7 +969,7 @@ class AggregateCompiler:
         group_cap = min(spec.top_n, max_groups) if spec.top_n is not None else max_groups
 
         cur_grouped, cur_group_totals, group_labels, raw_rows = self._execute_time_grouped(
-            spec, base_theme, resolved_metrics, scope, window, actual_grain, runner
+            spec, base_theme, resolved_metrics, scope, window, actual_grain, runner, names
         )
         sort_alias = (
             spec.sorts[0].field
@@ -948,7 +1030,7 @@ class AggregateCompiler:
             prev_end = (prev_window.end_exclusive - timedelta(microseconds=1)).date()
             prev_time_buckets = _iter_time_buckets(prev_window.start.date(), prev_end, actual_grain)
             prev_grouped, prev_group_totals, _, _ = self._execute_time_grouped(
-                spec, base_theme, resolved_metrics, scope, prev_window, actual_grain, runner
+                spec, base_theme, resolved_metrics, scope, prev_window, actual_grain, runner, None
             )
             comp_kind = _comparison_kind(spec.compare_period)
             for g_key in ranked_groups:
@@ -1100,6 +1182,7 @@ class AggregateCompiler:
         window: AggregateWindow,
         grain: AnalyticsTimeGrain,
         runner: Callable[[Any], Sequence[Any]],
+        names: _PersonNameIndex | None,
     ) -> tuple[
         dict[str, dict[str, dict[str, _MetricAcc]]],
         dict[str, dict[str, Decimal | None]],
@@ -1145,6 +1228,7 @@ class AggregateCompiler:
             )
 
         n_groups = len(group_resolved)
+        person_maps = _person_label_maps(group_resolved, rows, names)
         grouped: dict[str, dict[str, dict[str, _MetricAcc]]] = {}
         group_total_accs: dict[str, dict[str, _MetricAcc]] = {}
         group_labels: dict[str, str] = {}
@@ -1153,7 +1237,7 @@ class AggregateCompiler:
             parts_key: list[str] = []
             parts_label: list[str] = []
             for idx, r in enumerate(group_resolved):
-                k, lbl = _normalize_dim_value(row[idx], r.dimension)
+                k, lbl = _normalize_dim_value(row[idx], r.dimension, person_maps[idx])
                 parts_key.append(k)
                 parts_label.append(lbl)
             g_key = _composite_key(parts_key)
@@ -1190,6 +1274,7 @@ class AggregateCompiler:
         scope: ScopeResolution,
         window: AggregateWindow | None,
         warnings: list[QueryWarning],
+        names: _PersonNameIndex,
         runner: Callable[[Any], Sequence[Any]],
     ) -> CompiledAggregate:
         multiplier = 2 if spec.compare_period else 1
@@ -1259,7 +1344,7 @@ class AggregateCompiler:
 
         # Categorical / entity group_by without time axis.
         bucket_keys, bucket_labels, bucket_entity_refs, cur_by_bucket, cur_totals, raw_rows, truncated = (
-            self._execute_categorical(spec, base_theme, resolved_metrics, scope, window, runner)
+            self._execute_categorical(spec, base_theme, resolved_metrics, scope, window, runner, names)
         )
         if truncated:
             cap = min(spec.top_n, MAX_BUCKETS) if spec.top_n is not None else MAX_BUCKETS
@@ -1303,7 +1388,7 @@ class AggregateCompiler:
                 )
             prev_window = shift_window(window, spec.compare_period)
             _, _, _, prev_by_bucket, prev_totals, _, _ = self._execute_categorical(
-                spec, base_theme, resolved_metrics, scope, prev_window, runner
+                spec, base_theme, resolved_metrics, scope, prev_window, runner, None
             )
             comp_kind = _comparison_kind(spec.compare_period)
             for rm in resolved_metrics:
@@ -1407,6 +1492,7 @@ class AggregateCompiler:
         scope: ScopeResolution,
         window: AggregateWindow | None,
         runner: Callable[[Any], Sequence[Any]],
+        names: _PersonNameIndex | None,
     ) -> tuple[
         list[str],
         dict[str, str],
@@ -1473,6 +1559,7 @@ class AggregateCompiler:
             raw_ids = {int(row[entity_dim_idx]) for row in rows if row[entity_dim_idx] is not None}
             entity_map = self._load_entity_refs(entity_target, raw_ids, scope, runner)
 
+        person_maps = _person_label_maps(group_resolved, rows, names)
         bucket_keys: list[str] = []
         bucket_labels: dict[str, str] = {}
         bucket_entity_refs: dict[str, EntityRef] = {}
@@ -1491,7 +1578,7 @@ class AggregateCompiler:
                     parts_key.append(ref.public_id)
                     parts_label.append(ref.display_name)
                 else:
-                    k, lbl = _normalize_dim_value(raw_val, r.dimension)
+                    k, lbl = _normalize_dim_value(raw_val, r.dimension, person_maps[idx])
                     parts_key.append(k)
                     parts_label.append(lbl)
             b_key = _composite_key(parts_key)

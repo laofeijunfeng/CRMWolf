@@ -37,6 +37,7 @@ from app.services.agent.ui._bi_evidence import (
     scalar_deltas,
     scope_notice,
     ui_provenance,
+    unanswered_notices,
     unique_series,
     warning_notices,
 )
@@ -240,6 +241,8 @@ class AgentUIComposer:
                     and not any(notice.text in text for text in orchestration.limitations)):
                 blocks.append(notice)
 
+        # Requested items the server did not answer stay separate from the answered result.
+        blocks.extend(unanswered_notices(orchestration))
         blocks.extend(warning_notices(orchestration.limitations))
         content = bi_plain_content([block.model_dump(mode="json") for block in blocks])
         return AgentUIComposition(
@@ -289,11 +292,9 @@ class AgentUIComposer:
         interaction = orchestration.interaction_block
         if interaction is None:
             return self.compose_bi_result(orchestration)
-        blocks: list[AgentUIBlock] = []
-        chips = list(orchestration.analysis_context.items) if orchestration.analysis_context is not None else None
-        if orchestration.analysis_context is not None:
-            blocks.append(orchestration.analysis_context.to_block())
-        blocks.append(interaction)
+        # The card executes each option's own spec, so prior-round conditions are not shown.
+        blocks: list[AgentUIBlock] = [interaction]
+        blocks.extend(unanswered_notices(orchestration))
         blocks.extend(warning_notices(orchestration.limitations))
         content = bi_plain_content([block.model_dump(mode="json") for block in blocks])
         return AgentUIComposition(
@@ -305,7 +306,7 @@ class AgentUIComposer:
                 metadata=AgentUIMetadata(
                     route="CLARIFY",
                     accessibility_label=content[:10000],
-                    analysis_context_chips=chips,
+                    analysis_context_chips=None,
                 ),
             ),
         )

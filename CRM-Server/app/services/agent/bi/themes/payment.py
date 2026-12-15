@@ -59,7 +59,7 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
 
 _RECORD_DIMENSIONS = (
     DimensionDefinition("confirmation_status", "确认状态", "confirmation_status"),
-    DimensionDefinition("creator_id", "登记人", "creator_id"),
+    DimensionDefinition("creator_id", "登记人", "creator_id", person=True),
     DimensionDefinition(
         "amount_band",
         "回款金额段",

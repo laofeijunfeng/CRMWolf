@@ -1,4 +1,5 @@
 """Unit tests for the deterministic BI SQLAlchemy aggregate compiler."""
+# ruff: noqa: RUF001 -- Chinese user-facing labels use native punctuation.
 
 from __future__ import annotations
 
@@ -18,9 +19,12 @@ from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer, CustomerMember
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.models.team import UserTeam
+from app.models.user import User
 from app.services.agent.bi.compiler import (
     AggregateCompiler,
     AggregateWindow,
+    _composite_key,
     bucket_key,
     coarsen_grain,
     shift_window,
@@ -55,6 +59,8 @@ def _make_session() -> Session:
         Contract.__table__,
         PaymentPlan.__table__,
         PaymentRecord.__table__,
+        User.__table__,
+        UserTeam.__table__,
     ):
         with engine.begin() as conn:
             conn.execute(CreateTable(table))
@@ -438,3 +444,171 @@ def test_top_n_with_time_axis_caps_series_groups_with_truncation_warning() -> No
     assert "Industry-4" in res.series[0].label
     assert "Industry-3" in res.series[1].label
     assert any(w.code == "RESULT_TRUNCATED" for w in res.warnings)
+
+
+def _seed_person_contracts(db: Session) -> None:
+    db.add_all([
+        User(id=42, email="wangming@example.com", name="王明"),
+        User(id=99, email="liuxue@example.com", name="李雪"),
+        User(id=7, email="chen@example.com", name="陈涛"),
+        UserTeam(user_id=42, team_id=7),
+        UserTeam(user_id=7, team_id=7),
+        # Same id belongs to another team only; it must not resolve inside team 7.
+        UserTeam(user_id=99, team_id=8),
+    ])
+    db.add(Customer(
+        id=1, team_id=7, public_id="cus_1", account_name="Acme", city="上海", industry="软件",
+        owner_id="42", creator_id="42",
+    ))
+    db.add(Customer(
+        id=2, team_id=7, public_id="cus_2", account_name="Beta", city="北京", industry="制造",
+        owner_id=None, creator_id="2",
+    ))
+    db.flush()
+    rows = [
+        (11, "2", Decimal("100"), date(2026, 1, 10)),
+        (12, "7", Decimal("200"), date(2026, 1, 20)),
+        (13, "99", Decimal("300"), date(2026, 2, 5)),
+        (14, "42", Decimal("400"), date(2026, 2, 15)),
+    ]
+    for idx, owner, amount, signed in rows:
+        db.add(Contract(
+            id=idx, team_id=7, customer_id=1, opportunity_id=idx, contract_number=f"HT-{idx}",
+            contract_name=f"合同 {idx}", total_amount=amount, total_paid_amount=Decimal("0"),
+            status=ContractStatus.EFFECTIVE, signing_date=signed, user_count=1, license_type="standard",
+            standard_unit_price=amount, owner_id=owner, creator_id=owner,
+            created_time=datetime.combine(signed, datetime.min.time()),
+        ))
+    db.commit()
+
+
+def test_person_dimension_labels_show_team_member_names_and_keep_keys() -> None:
+    db = _make_session()
+    _seed_person_contracts(db)
+
+    spec = CRMQuerySpec(
+        resource="contract",
+        projection=["signing_date", "contract_total_amount"],
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-02-28"])],
+        group_by=["owner_id"], top_n=10, time_field="signing_date", time_grain="month",
+    )
+    res = _run_spec(db, spec)
+    # Series keys keep the stored ids; labels show names or the placeholder.
+    by_label = {series.label: [(b.key, b.value) for b in series.buckets] for series in res.series}
+    # Two unresolved members stay distinguishable from each other.
+    assert set(by_label) == {
+        "王明 · 合同金额", "陈涛 · 合同金额", "未知成员 · 合同金额", "未知成员（2） · 合同金额",
+    }
+    assert by_label["王明 · 合同金额"] == [("2026-01", Decimal(0)), ("2026-02", Decimal("400.00"))]
+    assert by_label["陈涛 · 合同金额"] == [("2026-01", Decimal("200.00")), ("2026-02", Decimal(0))]
+    assert sorted(sum(value for _, value in buckets) for buckets in by_label.values()) == [
+        Decimal("100.00"), Decimal("200.00"), Decimal("300.00"), Decimal("400.00"),
+    ]
+    # The keyed series id still encodes the stored owner id, not the display name.
+    assert {series.key for series in res.series} == {
+        _composite_key(["contract_total_amount", key]) for key in ("42", "2", "7", "99")
+    }
+
+
+def test_person_dimension_categorical_labels_and_unset_bucket() -> None:
+    db = _make_session()
+    _seed_person_contracts(db)
+
+    contract_spec = CRMQuerySpec(
+        resource="contract",
+        projection=["owner_id", "contract_total_amount"],
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        group_by=["owner_id"],
+        sorts=[CRMSort(field="contract_total_amount", direction="desc")],
+        top_n=10,
+    )
+    res = _run_spec(db, contract_spec)
+    assert [(b.key, b.label, b.value) for b in res.series[0].buckets] == [
+        ("42", "王明", Decimal("400.00")),
+        ("99", "未知成员", Decimal("300.00")),
+        ("7", "陈涛", Decimal("200.00")),
+        ("2", "未知成员（2）", Decimal("100.00")),
+    ]
+
+    # A person dimension can be combined with others; unset stays 未设置, never a member id.
+    customer_spec = CRMQuerySpec(
+        resource="customer",
+        projection=["owner_id", "customer_count"],
+        metrics=[CRMMetric(key="customer_count", operator="count")],
+        group_by=["owner_id"],
+    )
+    cust_res = _run_spec(db, customer_spec)
+    assert {(b.key, b.label) for b in cust_res.series[0].buckets} == {
+        ("42", "王明"),
+        ("__null__", "未设置"),
+    }
+
+
+def test_person_name_lookup_is_scoped_and_failure_degrades_to_placeholder() -> None:
+    db = _make_session()
+    _seed_person_contracts(db)
+
+    seen: list[str] = []
+
+    def runner(stmt):
+        seen.append(str(stmt))
+        return db.execute(stmt).all()
+
+    ctx = _ctx(db)
+    compiler = AggregateCompiler(DEFAULT_SEMANTIC_REGISTRY)
+    spec = CRMQuerySpec(
+        resource="contract",
+        projection=["owner_id", "contract_total_amount"],
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        group_by=["owner_id"], top_n=10,
+    )
+    base = DEFAULT_SEMANTIC_REGISTRY.get("contract")
+    scope = resolve_scope(ctx, base, compiler.involved_themes(spec), spec.scope)
+
+    # Compare period reuses one cached name lookup instead of querying twice.
+    compare_spec = spec.model_copy(update={
+        "filters": [CRMFilter(field="signing_date", operator="between", value=["2026-01-01", "2026-02-28"])],
+        "time_field": "signing_date", "time_grain": "month", "compare_period": "previous_period",
+    })
+    compiler.run(compare_spec, scope, runner)
+    person_queries = [sql for sql in seen if "JOIN user_teams" in sql]
+    assert len(person_queries) == 1
+    assert "user_teams.team_id = :team_id_1" in person_queries[0] or "user_teams.team_id = ?" in person_queries[0]
+
+    # A failed name lookup must not fail the aggregate.
+    def failing_runner(stmt):
+        if "users" in str(stmt):
+            raise RuntimeError("name lookup unavailable")
+        return db.execute(stmt).all()
+
+    failed = compiler.run(spec, scope, failing_runner)
+    assert {b.key: b.value for b in failed.series[0].buckets} == {
+        "42": Decimal("400.00"), "7": Decimal("200.00"), "99": Decimal("300.00"), "2": Decimal("100.00"),
+    }
+    # Every unresolved member degrades to a numbered placeholder; the raw id is never shown.
+    labels = [b.label for b in failed.series[0].buckets]
+    assert all(label.startswith("未知成员") for label in labels) and len(set(labels)) == 4
+
+
+def test_no_person_dimension_adds_no_name_query() -> None:
+    db = _make_session()
+    _seed_person_contracts(db)
+    seen: list[str] = []
+
+    def runner(stmt):
+        seen.append(str(stmt))
+        return db.execute(stmt).all()
+
+    ctx = _ctx(db)
+    compiler = AggregateCompiler(DEFAULT_SEMANTIC_REGISTRY)
+    spec = CRMQuerySpec(
+        resource="contract",
+        projection=["status", "contract_total_amount"],
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        group_by=["status"],
+    )
+    base = DEFAULT_SEMANTIC_REGISTRY.get("contract")
+    scope = resolve_scope(ctx, base, compiler.involved_themes(spec), spec.scope)
+    compiler.run(spec, scope, runner)
+    assert not any("user_teams" in sql for sql in seen)

@@ -403,4 +403,89 @@ describe('AgentUIMessage BI envelope', () => {
     await wrapper.get('[data-provenance-verify]').trigger('click')
     expect(wrapper.emitted('verify-route')).toHaveLength(1)
   })
+
+  it('renders a clarification card without prior-round chips and with the server hint', () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 102,
+      turn_id: 'acm_bi_2:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [{
+        id: 'b_interaction_1',
+        type: 'interaction',
+        interaction_id: 'clarify_1',
+        interaction_type: 'choice',
+        business_action: 'bi_clarify',
+        state: 'ACTIVE',
+        prompt: '「业绩」有3种统计口径，请选择',
+        hint: '单选，点击即查。时间范围 2026-12-01~12-15；上一轮的筛选条件不会带入本次查询。',
+        selection_mode: 'single',
+        min_selections: 1,
+        max_selections: 1,
+        submit_on_select: true,
+        submit_action_id: 'clarify_1',
+        fields: [],
+        facts: [],
+        disposition_items: [],
+        allow_cancel: false,
+        submit_label: '提交',
+        options: [
+          { value: 'signed_amount', label: '有效合同签约额', description: '已签约合同金额合计', disabled: false },
+          { value: 'paid_amount', label: '已确认回款额', description: '已确认回款金额合计', disabled: false },
+        ],
+      }],
+      suggested_actions: [],
+      metadata: {
+        display: 'MESSAGE',
+        route: 'CLARIFY',
+        accessibility_label: '「业绩」有3种统计口径，请选择',
+      },
+    }
+
+    const wrapper = mount(AgentUIMessage, { props: { message } })
+    expect(wrapper.find('[data-agent-ui-analysis-context]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已沿用上轮筛选')
+    expect(wrapper.get('[data-agent-ui-choice-hint]').text()).toBe(
+      '单选，点击即查。时间范围 2026-12-01~12-15；上一轮的筛选条件不会带入本次查询。',
+    )
+    const radios = wrapper.findAll('[role="radio"]')
+    expect(radios.map((radio) => radio.attributes('aria-label'))).toEqual(['有效合同签约额', '已确认回款额'])
+  })
+
+  it('renders an unanswered notice after the answered result with its named title', () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 103,
+      turn_id: 'acm_bi_3:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [
+        {
+          id: 'b_metric_group_1',
+          type: 'metric_group',
+          metrics: [{
+            key: 'contract_total_amount',
+            label: '合同金额',
+            value: { kind: 'money', value: 8624000, display: '¥862.4万' },
+          }],
+        },
+        {
+          id: 'b_notice_bi_unanswered_1',
+          type: 'notice',
+          tone: 'warning',
+          title: '没有回答：客户健康度分数',
+          text: '没有登记这个指标。',
+        },
+      ],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '合同金额' },
+    }
+
+    const wrapper = mount(AgentUIMessage, { props: { message } })
+    const html = wrapper.html()
+    expect(html.indexOf('合同金额')).toBeLessThan(html.indexOf('没有回答：客户健康度分数'))
+    expect(wrapper.get('[data-agent-ui-notice="titled"]').attributes('aria-label')).toBe('没有回答：客户健康度分数')
+    expect(wrapper.text()).toContain('没有登记这个指标。')
+  })
 })

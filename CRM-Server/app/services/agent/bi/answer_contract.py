@@ -24,6 +24,8 @@ from app.services.agent.query.schemas import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from app.services.agent.bi.semantic_registry import DimensionDefinition, SemanticRegistry, ThemeDefinition
 
 
@@ -50,12 +52,21 @@ class BIRequestTarget(BaseModel):
         )
 
 
+class BIRequestUnresolved(BaseModel):
+    """A requirement the extractor could not map; the server verifies and classifies it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phrase: str = Field(min_length=1, max_length=120)
+    reason: Literal["unregistered_metric", "unclear_condition"] | None = None
+
+
 class BIRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     purpose: Literal["report", "clarify", "attribution", "customer_context"]
     targets: list[BIRequestTarget] = Field(max_length=6)
-    unresolved: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=6)
+    unresolved: list[BIRequestUnresolved] = Field(default_factory=list, max_length=6)
 
 
 def _resolve_dimension(
@@ -214,12 +225,21 @@ def same_axes(left: CRMQuerySpec, right: CRMQuerySpec, registry: SemanticRegistr
     )
 
 
-def requested_specs(request: BIRequest, registry: SemanticRegistry) -> tuple[list[CRMQuerySpec], bool]:
-    """Keep independent obligations, binding their metrics to registered owners before any merge."""
+def requested_specs(
+    request: BIRequest, registry: SemanticRegistry, *, prior: Sequence[CRMQuerySpec] = (),
+) -> tuple[list[CRMQuerySpec], list[str]]:
+    """Keep independent obligations, binding their metrics to registered owners before any merge.
+
+    A target that names an unregistered metric is dropped whole: executing its registered
+    siblings would answer a different question under the same label. When the question also
+    carries an unmet requirement, a target that only repeats a prior execution is not an
+    obligation of this question and is dropped too, so no unrelated number is presented.
+    """
     specs: list[CRMQuerySpec] = []
-    unregistered = False
+    unregistered: list[str] = []
     for target in request.targets:
         by_resource: dict[CRMResource, list[CRMMetric]] = defaultdict(list)
+        unknown = False
         for key in dict.fromkeys(target.metric_keys):
             owner = registry.metric_owner(key)
             if owner is None:
@@ -229,16 +249,28 @@ def requested_specs(request: BIRequest, registry: SemanticRegistry) -> tuple[lis
                         owner = (theme, num)
                         break
             if owner is None:
-                unregistered = True
+                unknown = True
+                unregistered.append(key)
                 continue
             theme, metric = owner
             by_resource[theme.key].append(CRMMetric(key=key, field=metric.field, operator=metric.operator))
+        if unknown:
+            continue
         for resource, metrics in by_resource.items():
-            specs.append(CRMQuerySpec(
+            spec = CRMQuerySpec(
                 resource=resource, metrics=metrics, projection=[m.key for m in metrics],
                 **target.model_dump(exclude={"metric_keys"}, mode="python", round_trip=True),
-            ))
-    return specs, unregistered
+            )
+            if request.unresolved and any(
+                same_axes(spec, done, registry) and _same_metrics(spec, done) for done in prior
+            ):
+                continue
+            specs.append(spec)
+    return specs, list(dict.fromkeys(unregistered))
+
+
+def _same_metrics(left: CRMQuerySpec, right: CRMQuerySpec) -> bool:
+    return {m.key: m for m in left.metrics} == {m.key: m for m in right.metrics}
 
 
 _GRAIN_LABELS = {"day": "按天", "week": "按周", "month": "按月", "quarter": "按季度", "year": "按年"}
