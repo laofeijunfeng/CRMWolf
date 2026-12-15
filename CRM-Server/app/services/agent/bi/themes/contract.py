@@ -105,4 +105,5 @@ CONTRACT_THEME = ThemeDefinition(
     ),
     public_id_column="id",
     display_column="contract_name",
+    business_date="signing_date",
 )

@@ -72,4 +72,5 @@ CUSTOMER_THEME = ThemeDefinition(
     ),
     public_id_column="public_id",
     display_column="account_name",
+    business_date="created_time",
 )

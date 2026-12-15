@@ -432,6 +432,10 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     if (collapsedCustomerName.value !== null && !title.includes(collapsedCustomerName.value)) {
       parts.push(collapsedCustomerName.value)
     }
+    // 过期的口径选择卡只读折叠后说清楚下一步；候选不再算已确认。
+    if (props.block.state === 'EXPIRED' && props.block.business_action === 'bi_clarify') {
+      parts.push('请重新说明口径')
+    }
     return parts.join(' · ')
   })
   const collapsedIconSuccess = computed(() => (

@@ -74,4 +74,5 @@ OPPORTUNITY_THEME = ThemeDefinition(
     ),
     public_id_column="public_id",
     display_column="opportunity_name",
+    business_date="actual_closing_date",
 )

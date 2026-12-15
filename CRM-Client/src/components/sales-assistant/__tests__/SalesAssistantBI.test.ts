@@ -245,4 +245,82 @@ describe('SalesAssistantChat BI interactions', () => {
       expected_version: 5,
     }))
   })
+
+  it('marks a clarify card expired on ACTION_EXPIRED without the generic session banner', async () => {
+    const initial = makeView(makeBiClarifyEnvelope())
+    openConversation.mockResolvedValue(initial)
+    // What the server projects after the refresh: the card is history, no longer a choice.
+    const refreshed = makeBiClarifyEnvelope()
+    const card = refreshed.blocks[0]
+    if (card === undefined || card.type !== 'interaction') throw new Error('fixture must hold the clarify card')
+    const expiredCard = {
+      ...card, state: 'EXPIRED' as const, submit_action_id: null, submit_on_select: false,
+      options: card.options.map((option) => ({ ...option, disabled: true })),
+    }
+    getConversation.mockResolvedValue({
+      ...initial, version: 6,
+      messages: [initial.messages[0], { ...initial.messages[1], ui: { ...refreshed, blocks: [expiredCard] } }],
+    })
+    conversationClarification.mockRejectedValue(Object.assign(new Error('conflict'), {
+      isAxiosError: true,
+      response: { status: 409, data: { detail: { code: 'ACTION_EXPIRED', message: '该口径选择已过期，请重新提问。' } } },
+    }))
+
+    const wrapper = mount(SalesAssistantChat, { global: { stubs: chartGlobalStubs } })
+    await flushPromises()
+
+    const choiceBtn = wrapper.findAll('button').find((button) => button.text().includes('实际回款额'))
+    expect(choiceBtn).toBeDefined()
+    await choiceBtn?.trigger('click')
+    await flushPromises()
+
+    expect(conversationClarification).toHaveBeenCalledTimes(1)
+    const text = wrapper.text()
+    expect(text).toContain('请重新说明口径')
+    expect(text).toContain('已过期')
+    expect(text).not.toContain('会话已更新')
+  })
+
+  it('runs a notice follow-up through conversationRefinement', async () => {
+    const followUpEnvelope: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 23,
+      turn_id: 'acm_1:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [{
+        id: 'b_notice_bi_status_1',
+        type: 'notice',
+        tone: 'warning',
+        title: '这项没有回答：大合同金额占比',
+        text: '没有登记「大合同金额占比」这个指标或它的计算规则，所以没有给出数字。',
+        actions: [{
+          type: 'query_refinement',
+          action_id: 'ref_follow_1',
+          label: '合同金额按合同金额段',
+          refinement_patch: { ops: [{ op: 'set', target: 'metric', key: 'contract_total_amount', display: '合同金额按合同金额段' }] },
+        }],
+      }],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '这项没有回答：大合同金额占比' },
+    }
+    const initial = makeView(followUpEnvelope)
+    openConversation.mockResolvedValue(initial)
+    conversationRefinement.mockResolvedValue({ conversation: { ...initial, version: 6 }, submission: null })
+
+    const wrapper = mount(SalesAssistantChat, { global: { stubs: chartGlobalStubs } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('可以改问：')
+    const followUpBtn = wrapper.findAll('button').find((button) => button.text() === '合同金额按合同金额段')
+    expect(followUpBtn).toBeDefined()
+    await followUpBtn?.trigger('click')
+    await flushPromises()
+
+    expect(conversationRefinement).toHaveBeenCalledTimes(1)
+    expect(conversationRefinement).toHaveBeenCalledWith(expect.objectContaining({
+      action_id: 'ref_follow_1',
+      expected_version: 5,
+    }))
+  })
 })

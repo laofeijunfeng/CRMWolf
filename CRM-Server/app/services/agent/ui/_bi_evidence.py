@@ -25,7 +25,7 @@ from app.services.agent.ui.schemas import (
 )
 
 if TYPE_CHECKING:
-    from app.services.agent.bi.orchestrator import BIOrchestrationResult
+    from app.services.agent.bi.orchestrator import BIOrchestrationResult, UnansweredItem
     from app.services.agent.query.schemas import AggregateBucket, AggregateSeries, ComparisonDelta, CRMAnalyticsResult
     from app.services.agent.ui.schemas import AgentUIAction, AgentUIEnvelope, DrilldownTemplate
 
@@ -75,10 +75,48 @@ def warning_notices(messages: tuple[str, ...]) -> list[NoticeBlock]:
 
 
 _UNANSWERED_ID_PREFIX = "b_notice_bi_unanswered_"
+_STATUS_ID = "b_notice_bi_status_1"
+
+
+def _merged_single_item(orchestration: BIOrchestrationResult) -> UnansweredItem | None:
+    """The one requested item, when nothing was answered and nothing stayed unnamed."""
+
+    status = orchestration.answer_status
+    if status is None or status.answered or status.unnamed or status.total != 1 or len(orchestration.unanswered) != 1:
+        return None
+    return orchestration.unanswered[0]
+
+
+def answer_status_notice(orchestration: BIOrchestrationResult) -> NoticeBlock | None:
+    """The server-owned answer status: what was answered, what was not, and why (CRM-286)."""
+
+    status = orchestration.answer_status
+    if status is None:
+        return None
+    merged = _merged_single_item(orchestration)
+    if merged is not None:
+        return NoticeBlock(
+            id=_STATUS_ID, type="notice", tone="warning",
+            title=f"这项没有回答：{merged.item}"[:200], text=merged.reason_text, actions=list(merged.actions),
+        )
+    names = "、".join(f"「{item.item.split('（', 1)[0]}」" for item in orchestration.unanswered)
+    text = ""
+    if names:
+        text += f"没有回答的是{names}，原因见下方。"
+    if status.unnamed:
+        text += f"还有 {status.unnamed} 项没有说明确切口径，请补充要查询的指标或口径。"
+    return NoticeBlock(
+        id=_STATUS_ID, type="notice", tone="warning" if status.answered == 0 else "info",
+        title=f"已回答 {status.answered} 项，{status.unanswered + status.unnamed} 项没有回答",
+        text=text or "请补充要查询的指标或口径。",
+    )
 
 
 def unanswered_notices(orchestration: BIOrchestrationResult) -> list[NoticeBlock]:
     """One trusted notice per unanswered item, rebuilt from the orchestration, never from the model."""
+
+    if _merged_single_item(orchestration) is not None:
+        return []  # the single item is the answer status itself
     return [
         NoticeBlock(
             id=f"{_UNANSWERED_ID_PREFIX}{index}",
@@ -86,23 +124,64 @@ def unanswered_notices(orchestration: BIOrchestrationResult) -> list[NoticeBlock
             tone="warning",
             title=item.title,
             text=item.reason_text,
+            actions=list(item.actions),
         )
         for index, item in enumerate(orchestration.unanswered, start=1)
     ]
 
 
+def answer_notices(orchestration: BIOrchestrationResult) -> list[NoticeBlock]:
+    """Status first, then one notice per unanswered item; beside a card only the items, never a summary."""
+
+    status = answer_status_notice(orchestration)
+    if status is not None and orchestration.answer_status is not None and orchestration.answer_status.waiting:
+        status = None
+    return [*( [status] if status is not None else [] ), *unanswered_notices(orchestration)]
+
+
+def notice_action_ids(blocks: list[_Block]) -> set[str]:
+    """Action ids issued inside notices; the host persists exactly these refinement records."""
+
+    ids: set[str] = set()
+    for block in blocks:
+        for action in _items(block.get("actions")) if block.get("type") == "notice" else []:
+            action_id = action.get("action_id")
+            if isinstance(action_id, str):
+                ids.add(action_id)
+    return ids
+
+
 def prioritized_bi_blocks(blocks: list[_Block], limitations: tuple[str, ...]) -> list[_Block]:
-    """Keep interaction and evidence ahead of optional prose under the query projector's budget."""
-    leading, display, prose = [], [], []
+    """Keep interaction and evidence ahead of optional prose under the query projector's budget.
+
+    Order: context/card, answer status, result blocks, unanswered items, limitations, prose.
+    """
+
+    leading: list[_Block] = []
+    display: list[_Block] = []
+    unanswered: list[_Block] = []
+    prose: list[_Block] = []
+    status: _Block | None = None
     for block in blocks:
         kind = block.get("type")
-        target = leading if kind in ("analysis_context", "interaction") else prose if kind == "text" else display
-        target.append(block)
-    return [*leading, *display, *(notice.model_dump(mode="json") for notice in warning_notices(limitations)), *prose]
+        block_id = block.get("id")
+        if block_id == _STATUS_ID:
+            status = block
+        elif kind in ("analysis_context", "interaction"):
+            leading.append(block)
+        elif kind == "text":
+            prose.append(block)
+        elif isinstance(block_id, str) and block_id.startswith(_UNANSWERED_ID_PREFIX):
+            unanswered.append(block)
+        else:
+            display.append(block)
+    return [*leading, *([status] if status is not None else []), *display, *unanswered,
+            *(notice.model_dump(mode="json") for notice in warning_notices(limitations)), *prose]
 
 
 def selected_bi_blocks(envelope: AgentUIEnvelope | None) -> list[AgentUIBlock]:
     """Flatten the validated display for replay; persist the process trace separately."""
+
     if envelope is None:
         return []
     leading: list[AgentUIBlock] = []
@@ -149,7 +228,7 @@ def bi_plain_content(blocks: list[_Block]) -> str:
             title, block_id = block.get("title"), block.get("id")
             if isinstance(text, str):
                 body = project_agent_markdown_to_plain_text(text) if block.get("format") == "markdown" else text
-                names_item = isinstance(block_id, str) and block_id.startswith(_UNANSWERED_ID_PREFIX)
+                names_item = isinstance(block_id, str) and block_id.startswith((_UNANSWERED_ID_PREFIX, _STATUS_ID))
                 lines.append(f"{title}。{body}" if names_item and isinstance(title, str) and title else body)
         elif kind == "interaction" and isinstance(prompt := block.get("prompt"), str):
             lines.append(project_agent_markdown_to_plain_text(prompt))
@@ -694,8 +773,8 @@ def audit_bi_blocks(
         if notice is not None:
             expected_notices[notice.id] = notice.model_dump(mode="json")
 
-    # Unanswered items are server-owned: only the exact rebuilt block may survive the wire.
-    for notice in unanswered_notices(orchestration):
+    # The answer status and unanswered items are server-owned: only the exact rebuilt block may survive the wire.
+    for notice in answer_notices(orchestration):
         expected_notices[notice.id] = notice.model_dump(mode="json")
 
     seen_slots: set[_Slot] = set()
@@ -781,7 +860,8 @@ def drilldown_action_id(
     record = orchestration.issued_refinements.get(action_id) if action_id is not None else None
     if (
         record is None or record.action_id != action_id or record.consumed_at is not None
-        or record.base_context.spec != spec or record.target_spec.resource != result.resource
+        or record.base_context is None or record.base_context.spec != spec
+        or record.target_spec.resource != result.resource
         or (orchestration.analysis_context is not None and record.base_context != orchestration.analysis_context)
         or record.target_spec.group_by != [template.dimension]
         or not any(

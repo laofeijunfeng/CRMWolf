@@ -128,7 +128,12 @@ const metadataAnalysisContextChips = computed(() => props.message.metadata.analy
         :disabled="disabled === true"
         @verify-route="emit('verify-route', $event)"
       />
-      <AgentUINoticeBlock v-else-if="block.type === 'notice'" :block="block" />
+      <AgentUINoticeBlock
+        v-else-if="block.type === 'notice'"
+        :block="block"
+        :disabled="disabled === true"
+        @action="emit('action', $event)"
+      />
       <AgentUIErrorBlock v-else-if="block.type === 'error'" :block="block" />
       <AgentUIInteractionBlock
         v-else-if="block.type === 'interaction'"

@@ -111,6 +111,7 @@ if TYPE_CHECKING:
     from app.services.agent.bi.orchestrator import (
         AnalysisContextState,
         BIAnalyticsOrchestrator,
+        BIClarificationOption,
         BIOrchestrationResult,
         IssuedClarificationRecord,
         IssuedRefinementRecord,
@@ -181,6 +182,8 @@ def _effective_text(entry: AssistantConversationEntry) -> str:
 
 _QUERY_PROCESS_TITLES = (("route", "理解查询意图"), ("query", "查询 CRM 数据"))
 _UNVIEWABLE_MENTION_MESSAGE = "未找到该客户或你暂无查看权限，请确认客户名称后重新查询。"
+# A selected BI option whose query hit a transient failure keeps the choice and offers a query-only retry.
+_CLARIFICATION_RETRYABLE_CODES = frozenset({"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE", "QUERY_EXECUTION_FAILED"})
 
 
 class ConversationService:
@@ -731,6 +734,11 @@ class ConversationService:
         entry = crud.owned_entry(db, conversation, entry_id)
         if entry is None:
             raise crud.ConversationConflict("会话状态已变化，请刷新后重试。")
+        if entry.command_json.get("operation") == "bi_clarification":
+            lease_version = crud.claim_clarification_retry(db, conversation, entry, expected_version=expected_version)
+            return await self._rerun_clarification(
+                db, conversation, entry, lease_version=lease_version, authorization=authorization
+            )
         lease_version = crud.claim_root_retry(db, conversation, entry, expected_version=expected_version)
         return await self._process_root_entry(
             db, conversation, entry, lease_version=lease_version, authorization=authorization
@@ -1933,8 +1941,7 @@ class ConversationService:
     ) -> ConversationReply:
         """Deterministically execute a user-selected S5 BI clarification option and freeze the card."""
 
-        from app.services.agent.bi.orchestrator import validate_issued_clarification
-        from app.services.agent.tools.base import AgentToolContext
+        from app.services.agent.bi.orchestrator import BIActionValidationError, validate_issued_clarification
 
         conversation = self._conversation(db, team_id, user_id)
         source_entry, record = self._lookup_bi_clarification(db, conversation, request.submit_action_id)
@@ -1945,6 +1952,9 @@ class ConversationService:
             team_id=team_id,
             user_id=user_id,
         )
+        # A card the user moved past is history (read-only in the projection); its candidates are not consent.
+        if source_entry is not None and crud.latest_replied_entry(db, conversation) not in (None, source_entry):
+            raise BIActionValidationError("ACTION_EXPIRED", "该口径选择已过期，请重新提问。")
         entry, execute, lease_version = crud.claim(
             db,
             conversation,
@@ -1976,6 +1986,27 @@ class ConversationService:
                 }
             source_entry.command_json = updated_cmd
             db.commit()
+        return await self._execute_clarification(
+            db, conversation, entry, record=validated, option=option,
+            lease_version=lease_version, authorization=authorization,
+        )
+
+    async def _execute_clarification(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        record: IssuedClarificationRecord,
+        option: BIClarificationOption,
+        lease_version: int,
+        authorization: str | None,
+    ) -> ConversationReply:
+        """Run exactly the selected option: no model call, no new card, even on a retry."""
+
+        from app.services.agent.query.executor import CRMQueryExecutionError
+        from app.services.agent.tools.base import AgentToolContext
+
         try:
             codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
             tool_context = AgentToolContext(
@@ -1991,14 +2022,82 @@ class ConversationService:
                 spec=option.query_spec,
                 tool_context=tool_context,
                 conversation_id=conversation.id,
-                previous_context=validated.base_context,
-                locked_definitions={validated.ambiguity_key: option.locked_definition},
+                previous_context=record.base_context,
+                locked_definitions={record.ambiguity_key: option.locked_definition},
+            )
+        except CRMQueryExecutionError as exc:
+            if exc.error.code in _CLARIFICATION_RETRYABLE_CODES:
+                return self._finish_clarification_retryable(
+                    db, conversation, entry, label=option.label, lease_version=lease_version,
+                )
+            return self._finish_query_failure(
+                db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
             )
         except Exception as exc:
             return self._finish_query_failure(
                 db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
             )
         return self._finish_bi_orchestration(db, conversation, entry, orchestration, lease_version=lease_version)
+
+    def _finish_clarification_retryable(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        label: str,
+        lease_version: int,
+    ) -> ConversationReply:
+        """The selection stands (the card stays 已选); only the query can be retried, without a new card."""
+
+        composition = self._composer.compose_bi_clarification_failure(label=label, entry_id=entry.public_id)
+        entry.command_json = {
+            **entry.command_json,
+            "query_ui": {
+                "blocks": [block.model_dump(mode="json") for block in composition.body.blocks],
+                "suggested_actions": [action.model_dump(mode="json") for action in composition.body.suggested_actions],
+                "route": "QUERY",
+            },
+            "process_steps": [
+                {"key": "route", "title": "识别数据分析意图", "status": "COMPLETED"},
+                {"key": "bi_execute", "title": "执行所选口径查询", "status": "FAILED"},
+            ],
+            "clarification_retryable": True,
+        }
+        return self._finish_message(db, conversation, entry, composition.content, lease_version=lease_version)
+
+    async def _rerun_clarification(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        lease_version: int,
+        authorization: str | None,
+    ) -> ConversationReply:
+        """Retry of a clarification result: the already-consumed choice is re-executed, never re-asked."""
+
+        submit_action_id = entry.command_json.get("submit_action_id")
+        value = entry.command_json.get("value")
+        record = (
+            self._lookup_bi_clarification(db, conversation, submit_action_id)[1]
+            if isinstance(submit_action_id, str) else None
+        )
+        option = (
+            next((item for item in record.options if item.value == value), None)
+            if record is not None and isinstance(value, str) else None
+        )
+        if record is None or option is None:
+            # The issued record is gone: the choice cannot be rebuilt, so this is not retryable anymore.
+            entry.command_json = {k: v for k, v in entry.command_json.items() if k != "clarification_retryable"}
+            return self._finish_query_failure(
+                db, conversation, entry, ValueError("所选口径的记录已不存在"), lease_version=lease_version,
+                process_status="FAILED",
+            )
+        return await self._execute_clarification(
+            db, conversation, entry, record=record, option=option,
+            lease_version=lease_version, authorization=authorization,
+        )
 
     async def _handle_bi_analytics(
         self,
@@ -2052,6 +2151,7 @@ class ConversationService:
             authenticated_bi_clarification,
             authenticated_bi_suggestions,
             bi_plain_content,
+            notice_action_ids,
             prioritized_bi_blocks,
             selected_bi_blocks,
         )
@@ -2123,6 +2223,8 @@ class ConversationService:
             for block in retained if isinstance(block, ChartBlock)
             for category in block.categories or () if category.drilldown_action_id is not None
         )
+        # Follow-ups rendered inside notices are executable only through their stored records.
+        retained_ids.update(notice_action_ids(blocks))
         update: dict[str, object] = {
             "query_ui": query_ui_payload,
             "process_steps": orchestration.process_steps,
@@ -2138,9 +2240,13 @@ class ConversationService:
             for block, wire in zip(retained, blocks, strict=True)
         ):
             update["bi_clarification"] = orchestration.issued_clarification.model_dump(mode="json")
+            # The server projects the card as EXPIRED once this passes (CRM-286); replay needs no client clock.
+            query_ui_payload["clarification_expires_at"] = orchestration.issued_clarification.expires_at
         command = {**entry.command_json, **update}
         if "bi_clarification" not in update:
             command.pop("bi_clarification", None)
+        # A finished (re)run is no longer a retryable clarification failure.
+        command.pop("clarification_retryable", None)
         entry.command_json = command
         return self._finish_message(db, conversation, entry, bi_plain_content(blocks), lease_version=lease_version)
 

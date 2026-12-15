@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     )
 
 from app.services.agent.ui._bi_evidence import (
+    answer_notices,
     bi_block_id,
     bi_plain_content,
     bucket_to_ui_value,
@@ -37,7 +38,6 @@ from app.services.agent.ui._bi_evidence import (
     scalar_deltas,
     scope_notice,
     ui_provenance,
-    unanswered_notices,
     unique_series,
     warning_notices,
 )
@@ -61,6 +61,8 @@ from app.services.agent.ui.schemas import (
     EntityListItem,
     ErrorBlock,
     MetricGroupBlock,
+    NoticeBlock,
+    RetryAction,
     TableBlock,
     TableCell,
     TableColumn,
@@ -187,6 +189,24 @@ class AgentUIComposer:
             ),
         )
 
+    def compose_bi_clarification_failure(self, *, label: str, entry_id: str) -> AgentUIComposition:
+        """A selected option whose query did not finish: the choice stands, only the query can be retried."""
+
+        notice = NoticeBlock(
+            id="b_notice_bi_retry_1", type="notice", tone="warning", title="查询没完成 · 可以重试",
+            text=f"「{label}」这次没有查到结果。重试只重跑这项查询，不会再让你选口径。",  # noqa: RUF001
+        )
+        content = bi_plain_content([notice.model_dump(mode="json")])
+        return AgentUIComposition(
+            content=content,
+            body=AgentUIMessageBody(
+                state="final",
+                blocks=[notice],
+                suggested_actions=[RetryAction(type="retry", action_id=f"retry:{entry_id}", label="重试")],
+                metadata=AgentUIMetadata(route="QUERY", accessibility_label=content),
+            ),
+        )
+
     def compose_bi_result(self, orchestration: BIOrchestrationResult) -> AgentUIComposition:
         """Deterministically project a BIAnalyticsOrchestrator result into crm.agent.ui.v1 blocks."""
 
@@ -242,7 +262,7 @@ class AgentUIComposer:
                 blocks.append(notice)
 
         # Requested items the server did not answer stay separate from the answered result.
-        blocks.extend(unanswered_notices(orchestration))
+        blocks.extend(answer_notices(orchestration))
         blocks.extend(warning_notices(orchestration.limitations))
         content = bi_plain_content([block.model_dump(mode="json") for block in blocks])
         return AgentUIComposition(
@@ -294,7 +314,7 @@ class AgentUIComposer:
             return self.compose_bi_result(orchestration)
         # The card executes each option's own spec, so prior-round conditions are not shown.
         blocks: list[AgentUIBlock] = [interaction]
-        blocks.extend(unanswered_notices(orchestration))
+        blocks.extend(answer_notices(orchestration))
         blocks.extend(warning_notices(orchestration.limitations))
         content = bi_plain_content([block.model_dump(mode="json") for block in blocks])
         return AgentUIComposition(

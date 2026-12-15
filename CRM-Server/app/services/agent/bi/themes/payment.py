@@ -55,6 +55,7 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
     ),
     public_id_column="id",
     display_column="plan_number",
+    business_date="due_date",
 )
 
 _RECORD_DIMENSIONS = (
@@ -102,6 +103,7 @@ PAYMENT_THEME = ThemeDefinition(
         ),
     ),
     joins=(JoinDefinition("payment_plan", "many_to_one", "payment_plan_id", "id"),),
+    business_date="payment_date",
     derived_metrics=(
         DerivedMetric(
             key="payment_rate",

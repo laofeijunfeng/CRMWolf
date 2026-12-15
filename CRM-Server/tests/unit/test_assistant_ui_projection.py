@@ -2095,8 +2095,12 @@ def test_finalize_assistant_ui_enforces_at_most_one_active_interaction_across_co
     assert len(active_blocks) == 1
     assert active_blocks[0].submit_action_id == "act_second"
     first_interaction = next(block for block in m1.ui.blocks if block.type == "interaction")
-    assert first_interaction.state == "RESOLVED"
+    assert first_interaction.state == "READ_ONLY"
     assert first_interaction.submit_action_id is None
+    # A demoted card must still satisfy the closed wire contract (the client rejects unknown states).
+    from app.services.agent.ui.schemas import AgentUIEnvelope
+
+    AgentUIEnvelope.model_validate(m1.ui.model_dump(mode="json"))
 
 def test_activity_written_replays_candidate_customer_name_when_activity_already_committed() -> None:
     """Historical tasks settled before customer promotion still show full customer name on replay."""

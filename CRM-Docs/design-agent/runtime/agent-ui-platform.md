@@ -2,7 +2,7 @@
 
 - **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
 - **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
-- **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结。
+- **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结，澄清卡、回答状态与改问入口由[分析澄清契约](analytics-clarification-contract.md)冻结。
 - **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)
 
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
@@ -56,7 +56,10 @@ P1 投影约定（接入后适用，不作验收声明）：
 | 明细 | TableBlock，或 EntityListBlock + 分页 | 可与 KPI、图表同发 | 否 | Envelope | 分页重放已存查询 | 列表页同一 `:own` 谓词 | 列表页对照 |
 | 口径、周期、范围、裁剪 | `provenance`（随所属 block） | 不单独成块 | 否 | — | `verify_route` 核对 | 编译器 + 权限交集 | 裁剪披露用例 |
 | 继承的上下文 | AnalysisContextBlock | 至多 1 个，置顶 | 否 | Envelope | 无 | 已存 `CRMQuerySpec` | 多轮用例 |
-| 歧义澄清 | choice InteractionBlock，`submit_on_select=true` | 不与结果块、修正动作同发 | 是 | Interaction；历史 READ_ONLY | 服务端签发 `submit_action_id`，历史无 | 服务端候选 | 回放用例 |
+| 歧义澄清 | choice InteractionBlock，`submit_on_select=true`，`business_action="bi_clarify"` | 不与结果块、修正动作同发 | 是 | Interaction：ACTIVE → SUBMITTED / EXPIRED / READ_ONLY 由服务端投影 | 服务端签发 `submit_action_id`，历史无；候选来自歧义词登记 | 回放用例 + 真实页面双模型 |
+| 回答状态 | NoticeBlock `b_notice_bi_status_1` | 在结果块之前，可与没回答项同发 | 否 | Envelope | 无 | 服务端按请求项计数 | 部分回答用例 |
+| 改问入口 | NoticeBlock.`actions`（`query_refinement`） | 只随没回答项；澄清卡所在消息不带 | 否 | Envelope | 服务端存查询，客户端只回传 `action_id` | 登记候选 / 确定性放宽 | 点击即查用例 |
+| 选中后查询失败 | NoticeBlock「查询没完成 · 可以重试」+ `retry` 动作 | 单独；卡保持已选 | 否 | Envelope | `POST /conversation/entries/{id}/retry` 重跑已存选项 | 已消费的 `IssuedClarificationRecord` | 重跑不再出卡用例 |
 | 定性归因 | TextBlock | 随结果块，不复述数字 | 否 | Envelope | 无 | 模型基于服务端事实 | 评测 |
 | 查询失败 | ErrorBlock（`QUERY_*`、`PERMISSION_DENIED`、`UPSTREAM_TIMEOUT`） | 单独 | 否 | Envelope | `retryable` 只是布尔语义 | 服务端错误码 | 错误码用例 |
 

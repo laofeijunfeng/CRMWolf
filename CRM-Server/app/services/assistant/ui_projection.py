@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -1925,7 +1925,8 @@ def _demote_interaction(block: InteractionBlock) -> InteractionBlock:
         return block
     return block.model_copy(
         update={
-            "state": "RESOLVED",
+            # READ_ONLY is the schema's history state; the client folds it into a one-line summary.
+            "state": "READ_ONLY",
             "submit_action_id": None,
             "secondary_action": None,
             "cancel_reasons": [],
@@ -1934,20 +1935,30 @@ def _demote_interaction(block: InteractionBlock) -> InteractionBlock:
 
 
 def _enforce_conversation_single_active_interaction(messages: list[ConversationMessage]) -> None:
-    """Central post-projection invariant: at most 1 ACTIVE InteractionBlock across the conversation."""
+    """Central post-projection invariant: at most 1 ACTIVE InteractionBlock across the conversation.
+
+    A BI clarify card is additionally READ_ONLY once it is no longer the latest assistant message:
+    the user moved on without choosing, so its candidates are history, never consent.
+    """
 
     active_refs: list[tuple[ConversationMessage, int]] = []
-    for message in messages:
+    demote_by_msg: dict[str, set[int]] = {}
+    latest_assistant = max(
+        (index for index, message in enumerate(messages) if message.role == "assistant"), default=None,
+    )
+    for message_index, message in enumerate(messages):
         if message.ui is None:
             continue
         for index, block in enumerate(message.ui.blocks):
-            if isinstance(block, InteractionBlock) and block.state == "ACTIVE":
+            if not isinstance(block, InteractionBlock) or block.state != "ACTIVE":
+                continue
+            if block.business_action == "bi_clarify" and message_index != latest_assistant:
+                demote_by_msg.setdefault(message.id, set()).add(index)
+            else:
                 active_refs.append((message, index))
-    if len(active_refs) <= 1:
-        return
-    demote_by_msg: dict[str, set[int]] = {}
-    for message, index in active_refs[:-1]:
-        demote_by_msg.setdefault(message.id, set()).add(index)
+    if len(active_refs) > 1:
+        for message, index in active_refs[:-1]:
+            demote_by_msg.setdefault(message.id, set()).add(index)
     for message in messages:
         indices = demote_by_msg.get(message.id)
         if not indices or message.ui is None:
@@ -1957,6 +1968,20 @@ def _enforce_conversation_single_active_interaction(messages: list[ConversationM
             for idx, block in enumerate(message.ui.blocks)
         ]
         message.ui = message.ui.model_copy(update={"blocks": updated_blocks})
+
+
+def _clarification_expired(raw: object) -> bool:
+    """Server clock decides expiry: an unselected card older than its issued TTL is no longer a choice."""
+
+    if not isinstance(raw, str):
+        return False
+    try:
+        expires_at = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return datetime.now(UTC) > expires_at
 
 
 def _process_block(message: ConversationMessage) -> ProcessBlock | None:
@@ -2043,11 +2068,14 @@ def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
                             update={
                                 "state": "SUBMITTED",
                                 "submit_action_id": None,
-                                "submitted_values": {"value": selected},
+                                # Same key as every choice card: the client folds it into 已选「…」.
+                                "submitted_values": {"choice": selected},
                             }
                         )
                     else:
                         validated = validated.model_copy(update={"state": "READ_ONLY", "submit_action_id": None})
+                elif _clarification_expired(payload.get("clarification_expires_at")):
+                    validated = validated.model_copy(update={"state": "EXPIRED", "submit_action_id": None})
                 interaction = validated
             continue
         # A query answer is read-only: stored process or nested composite blocks never render.

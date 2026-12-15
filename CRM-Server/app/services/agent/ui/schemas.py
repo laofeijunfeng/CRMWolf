@@ -455,13 +455,15 @@ class MetricGroupBlock(AgentUIBlockBase):
 
 
 class NoticeBlock(AgentUIBlockBase):
-    _omit_unused_extensions: ClassVar[dict[str, object]] = {"code": None}
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"code": None, "actions": []}
 
     type: Literal["notice"]
     tone: Literal["info", "success", "warning"]
     title: str | None = Field(default=None, max_length=200)
     text: str = Field(min_length=1, max_length=10000)
     code: Literal["PROPOSAL_UNAVAILABLE"] | None = None
+    # Server-issued read-only follow-ups rendered under the notice (BI 改问); never a main interaction.
+    actions: list[QueryRefinementAction] = Field(default_factory=list, max_length=3)
 
 
 class ErrorBlock(AgentUIBlockBase):
