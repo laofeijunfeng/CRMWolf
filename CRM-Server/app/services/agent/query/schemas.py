@@ -6,7 +6,7 @@ from datetime import date  # noqa: TC003 -- Pydantic resolves annotations at run
 from decimal import Decimal  # noqa: TC003 -- Pydantic resolves annotations at runtime.
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PrivateAttr, model_validator
 from pydantic_core import core_schema
 
 if TYPE_CHECKING:
@@ -326,6 +326,9 @@ class CRMAnalyticsResult(QueryContractModel):
     comparisons: list[ComparisonDelta] = Field(default_factory=list, max_length=20)
     provenance: ProvenanceMetadata
     warnings: list[QueryWarning] = Field(default_factory=list, max_length=20)
+    # Compiler identities bound by the executor at its trusted boundary; never serialized.
+    _series_shape: tuple[tuple[str | None, ...], ...] | None = PrivateAttr(default=None)
+    _comparison_pairs: tuple[tuple[str, str], ...] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def series_share_one_bucket_axis(self) -> Self:

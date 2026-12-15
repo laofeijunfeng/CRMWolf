@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -33,8 +34,10 @@ from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
 from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.bi.orchestrator import (
+    MAX_ACTIVITIES_PER_CUSTOMER,
     MAX_ATTRIBUTION_CUSTOMERS,
     BIActionValidationError,
     BIAnalyticsOrchestrator,
@@ -710,8 +713,19 @@ def _validate_ui_envelope(composition_body: AgentUIMessageBody) -> AgentUIMessag
 
 
 class _FakePlanner:
-    def __init__(self, output: BIPlannerOutput) -> None:
+    def __init__(self, output: BIPlannerOutput, *, request: BIRequest | None = None) -> None:
+        if request is None:
+            if output.mode == "attribution":
+                raise ValueError("Attribution fixtures require an explicit BI request purpose")
+            request = BIRequest(
+                purpose="clarify" if output.mode == "clarify" else "report",
+                targets=[BIRequestTarget.from_spec(output.query_spec)] if output.query_spec is not None else [],
+            )
+        self._request = request
         self._output = output
+
+    async def extract_request(self, db: Session, **kwargs: Any) -> BIRequest:
+        return self._request
 
     async def plan(self, db: Session, **kwargs: Any) -> BIPlannerOutput:
         return self._output
@@ -721,6 +735,7 @@ class _FakeSynthesizer:
     def __init__(self, text: str) -> None:
         self._text = text
         self.received_activities: list[AttributionActivityEvidence] = []
+        self.calls = 0
 
     async def synthesize(
         self,
@@ -730,7 +745,9 @@ class _FakeSynthesizer:
         question: str,
         focus: str | None,
         activities: list[AttributionActivityEvidence],
+        deadline_at: float | None = None,
     ) -> str:
+        self.calls += 1
         self.received_activities = list(activities)
         return sanitize_attribution_text(self._text)
 
@@ -1253,7 +1270,14 @@ async def test_golden_cat2_comparison_and_trends(
     if grain is not None:
         assert any(isinstance(b, ChartBlock) for b in validated_body.blocks)
     else:
-        assert any(isinstance(b, MetricGroupBlock) for b in validated_body.blocks)
+        # A scalar comparison renders as one table with current and prior columns keyed by series.
+        cells = {
+            cell.column_key: cell.value.value
+            for block in validated_body.blocks if isinstance(block, TableBlock)
+            for row in block.rows for cell in row.cells
+        }
+        assert cells[metric_key] == res.series[0].buckets[0].value
+        assert cells[f"{metric_key}__{compare}"] == res.series[1].buckets[0].value
 
 
 # =============================================================================
@@ -1330,8 +1354,10 @@ async def test_golden_cat3_multi_turn_and_drilldown() -> None:
     _validate_ui_envelope(composer.compose_bi_result(turn3).body)
 
     # G32: Click ranking bar / segment drilldown via issued refinement
-    assert turn1.issued_refinements
-    drill_action_id = next(iter(turn1.issued_refinements.keys()))
+    chart1 = next(b for b in body1.blocks if isinstance(b, ChartBlock))
+    assert chart1.categories is not None
+    drill_action_id = next(c.drilldown_action_id for c in chart1.categories if c.key == "SUBSCRIPTION")
+    assert drill_action_id is not None
     drill_record = turn1.issued_refinements[drill_action_id]
     validated_drill = validate_issued_refinement(drill_record, conversation_id=2001, team_id=7, user_id=42)
     turn4 = await BIAnalyticsOrchestrator().execute_spec(
@@ -1341,7 +1367,12 @@ async def test_golden_cat3_multi_turn_and_drilldown() -> None:
         previous_context=turn1.analysis_context,
     )
     assert turn4.analytics_result is not None
-    _validate_ui_envelope(composer.compose_bi_result(turn4).body)
+    assert {b.entity_ref.public_id: b.value for b in turn4.analytics_result.series[0].buckets if b.entity_ref} == {
+        "cus_alpha": Decimal("100000"),
+        "cus_beta": Decimal("200000"),
+    }
+    body4 = _validate_ui_envelope(composer.compose_bi_result(turn4).body)
+    assert any(isinstance(b, TableBlock) for b in body4.blocks)
 
     # G33: Switch grouping dimension (license_type -> customer.industry)
     switch_dim_spec = base_spec.model_copy(
@@ -1404,35 +1435,58 @@ async def test_golden_cat3_multi_turn_and_drilldown() -> None:
 
 @pytest.mark.asyncio
 async def test_golden_cat4_attribution_s3() -> None:
-    """Execute G38..G42 verifying ProcessBlock, customer_activity linkage, sanitization, and scoping."""
+    """Execute G38..G42: comparison limits, grounded context, sanitization, scoping, and evidence caps."""
     assert len(GOLDEN_CASE_REGISTRY["attribution_s3"]) == 5
     db = _make_session()
     _seed_golden_dataset(db)
     composer = AgentUIComposer()
 
-    # G38: Payment drop attribution with ProcessBlock + customer_activity + TextBlock
+    # G38: Both periods have real rates, but a decline does not establish customer contribution.
     pay_spec = CRMQuerySpec(
         resource="payment",
-        projection=["confirmed_payment_amount"],
-        metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
-        filters=[CRMFilter(field="payment_date", operator="between", value=["2026-01-01", "2026-03-31"])],
+        projection=["payment_rate"],
+        metrics=[CRMMetric(key="payment_rate", operator="sum", field="actual_amount")],
+        filters=[CRMFilter(field="created_time", operator="between", value=["2026-02-01", "2026-02-28"])],
+        time_field="created_time",
+        time_grain="month",
+        compare_period="mom",
     )
     synth1 = _FakeSynthesizer("阿尔法科技财务审批延期导致首期尾款延后，贝塔制造已全额回款。")
     orch1 = BIAnalyticsOrchestrator(
         planner=_FakePlanner(
-            BIPlannerOutput(mode="attribution", query_spec=pay_spec, attribution_focus="回款延期原因")
+            BIPlannerOutput(mode="attribution", query_spec=pay_spec, attribution_focus="回款率下降原因"),
+            request=BIRequest(purpose="attribution", targets=[BIRequestTarget.from_spec(pay_spec)]),
         ),
         synthesizer=synth1,
     )
-    res1 = await orch1.handle_question(text="为什么Q1回款率偏低", tool_context=_ctx(db), conversation_id=3001)
+    res1 = await orch1.handle_question(
+        text="按创建时间看，为什么二月回款率比一月低，哪些客户有贡献？",
+        tool_context=_ctx(db),
+        conversation_id=3001,
+    )
     assert res1.kind == "analytics"
-    assert len(res1.process_steps) >= 2
-    assert all(step["status"] == "COMPLETED" for step in res1.process_steps)
-    assert res1.attribution_text is not None
+    assert res1.analytics_result is not None
+    # The sales-dashboard denominator includes the draft contract but excludes revoked/deleted contracts.
+    rate = Decimal("150000") / Decimal("1299999")
+    assert [(s.key, s.buckets[0].value) for s in res1.analytics_result.series] == [
+        ("payment_rate", rate),
+        ("payment_rate__mom", Decimal("0.8")),
+    ]
+    statuses = {step["key"]: step["status"] for step in res1.process_steps}
+    assert statuses["quant_primary"] == "COMPLETED"
+    assert statuses["quant_drilldown"] == "SKIPPED"
+    assert res1.attribution_text is None
+    assert synth1.calls == 0
     body1 = _validate_ui_envelope(composer.compose_bi_result(res1).body)
-    assert any(isinstance(b, TextBlock) for b in body1.blocks)
+    chart = next(b for b in body1.blocks if isinstance(b, ChartBlock))
+    assert [(s.key, s.values[0].value) for s in chart.series] == [
+        ("payment_rate", float(rate)),
+        ("payment_rate__mom", 0.8),
+    ]
+    assert any(isinstance(b, NoticeBlock) and b.tone == "warning" and "贡献" in b.text for b in body1.blocks)
+    assert not any(isinstance(b, TextBlock) and "财务审批延期" in b.text for b in body1.blocks)
 
-    # G39: High-value stalled opportunity attribution
+    # G39: A noncomparative stalled opportunity can include authorized customer context.
     opp_spec = CRMQuerySpec(
         resource="opportunity",
         projection=["opportunity_total_amount"],
@@ -1442,13 +1496,21 @@ async def test_golden_cat4_attribution_s3() -> None:
     synth2 = _FakeSynthesizer("贝塔制造二期商机等待法务合规评审，建议本周推进安全文档签署。")
     orch2 = BIAnalyticsOrchestrator(
         planner=_FakePlanner(
-            BIPlannerOutput(mode="attribution", query_spec=opp_spec, attribution_focus="高金额商机停滞")
+            BIPlannerOutput(mode="attribution", query_spec=opp_spec, attribution_focus="高金额商机停滞"),
+            request=BIRequest(purpose="customer_context", targets=[BIRequestTarget.from_spec(opp_spec)]),
         ),
         synthesizer=synth2,
     )
-    res2 = await orch2.handle_question(text="为什么高金额商机停滞", tool_context=_ctx(db), conversation_id=3002)
+    res2 = await orch2.handle_question(
+        text="结合客户跟进记录，说明高金额商机的停滞背景",
+        tool_context=_ctx(db),
+        conversation_id=3002,
+    )
     assert res2.attribution_text is not None
     assert "法务合规评审" in res2.attribution_text
+    assert [(e.customer_ref.public_id, e.summary) for e in synth2.received_activities] == [
+        ("cus_beta", "贝塔制造二期商机等待法务合规评审，商务条款已基本达成一致。"),
+    ]
     _validate_ui_envelope(composer.compose_bi_result(res2).body)
 
     # G40: Fabricated / raw internal IDs must be stripped by sanitize_attribution_text
@@ -1457,34 +1519,94 @@ async def test_golden_cat4_attribution_s3() -> None:
     for forbidden in ("eref_999", "cust_alpha", "opp_12", "cnt_20"):
         assert forbidden not in sanitized
 
-    # G41: Own-only user attribution NEVER reads unauthorized customer (c3) or cross-team (c5) activities
-    synth_own = _FakeSynthesizer("仅基于已授权客户的跟进记录进行归因。")
-    orch_own = BIAnalyticsOrchestrator(
-        planner=_FakePlanner(
-            BIPlannerOutput(
-                mode="attribution",
-                query_spec=CRMQuerySpec(
-                    resource="contract",
-                    projection=["contract_total_amount"],
-                    metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
-                ),
-                attribution_focus="客户回款归因",
-            )
-        ),
-        synthesizer=synth_own,
+    # G41: Use all contract access in both team-7 cases so only customer scope differs.
+    db.add(
+        CustomerActivity(
+            id=54,
+            team_id=8,
+            customer_id=1,
+            creator_id="42",
+            owner_id="42",
+            activity_kind="FOLLOW_UP",
+            occurred_at=datetime(2026, 3, 21, 10),
+            source_content="跨团队活动不能出现在本团队客户的跟进背景里。",
+        )
     )
-    await orch_own.handle_question(
-        text="分析我的客户合同情况",
-        tool_context=_ctx(db, permissions=OWN_BI_PERMISSIONS),
-        conversation_id=3003,
+    db.commit()
+    scope_spec = CRMQuerySpec(
+        resource="contract",
+        projection=["contract_total_amount"],
+        metrics=[CRMMetric(key="contract_total_amount", operator="sum", field="total_amount")],
+        filters=[CRMFilter(field="customer.status", operator="eq", value="ACTIVE")],
     )
-    seen_customer_names = {a.customer_ref.display_name for a in synth_own.received_activities}
-    assert "伽马金融" not in seen_customer_names
-    assert "跨租户机密客户" not in seen_customer_names
+    alpha = ("cus_alpha", "阿尔法科技财务审批延期两周，预计月底完成尾款支付。")
+    beta = ("cus_beta", "贝塔制造二期商机等待法务合规评审，商务条款已基本达成一致。")
+    gamma = ("cus_gamma", "伽马金融机密预算调整，仅负责人可见。")
+    secret = ("cus_secret", "跨租户绝对禁止泄露的跟进记录。")
+    own_customers = (ALL_BI_PERMISSIONS - {"customer:view:all"}) | {"customer:view:own"}
+    for team_id, permissions, expected in (
+        (7, own_customers, [alpha, beta]),
+        (7, ALL_BI_PERMISSIONS, [alpha, beta, gamma]),
+        (8, ALL_BI_PERMISSIONS, [secret]),
+    ):
+        synth_scope = _FakeSynthesizer("仅基于已授权客户的跟进记录说明合同背景。")
+        scope_result = await BIAnalyticsOrchestrator(
+            planner=_FakePlanner(
+                BIPlannerOutput(mode="attribution", query_spec=scope_spec, attribution_focus="合同跟进背景"),
+                request=BIRequest(purpose="customer_context", targets=[BIRequestTarget.from_spec(scope_spec)]),
+            ),
+            synthesizer=synth_scope,
+        ).handle_question(
+            text="结合客户跟进记录，说明可见客户的合同背景",
+            tool_context=_ctx(db, permissions=permissions, team_id=team_id),
+            conversation_id=3003,
+        )
+        assert scope_result.attribution_text is not None
+        assert sorted((a.customer_ref.public_id, a.summary) for a in synth_scope.received_activities) == expected
 
-    # G42: Attribution customer cap respected (<= MAX_ATTRIBUTION_CUSTOMERS)
-    distinct_customers = {a.customer_ref.display_name for a in synth1.received_activities}
-    assert len(distinct_customers) <= MAX_ATTRIBUTION_CUSTOMERS
+    # G42: Four ranked customers have activities; Alpha alone exceeds the per-customer cap.
+    db.add(
+        CustomerActivity(
+            id=55,
+            team_id=7,
+            customer_id=4,
+            creator_id="42",
+            owner_id="42",
+            activity_kind="FOLLOW_UP",
+            occurred_at=datetime(2026, 3, 20, 10),
+            source_content="德尔塔合同跟进。",
+        )
+    )
+    db.add_all(
+        CustomerActivity(
+            id=60 + i,
+            team_id=7,
+            customer_id=1,
+            creator_id="42",
+            owner_id="42",
+            activity_kind="FOLLOW_UP",
+            occurred_at=datetime(2026, 3, 21) + timedelta(days=i),
+            source_content=f"阿尔法合同跟进 {i}",
+        )
+        for i in range(MAX_ACTIVITIES_PER_CUSTOMER + 1)
+    )
+    db.commit()
+    cap_spec = scope_spec.model_copy(update={"filters": []})
+    synth_cap = _FakeSynthesizer("结合近期跟进记录说明合同背景。")
+    cap_result = await BIAnalyticsOrchestrator(
+        planner=_FakePlanner(
+            BIPlannerOutput(mode="attribution", query_spec=cap_spec, attribution_focus="合同跟进背景"),
+            request=BIRequest(purpose="customer_context", targets=[BIRequestTarget.from_spec(cap_spec)]),
+        ),
+        synthesizer=synth_cap,
+    ).handle_question(text="结合客户跟进记录，说明团队合同背景", tool_context=_ctx(db), conversation_id=3004)
+    assert cap_result.attribution_text is not None
+    counts = Counter(a.customer_ref.public_id for a in synth_cap.received_activities)
+    assert counts == {"cus_alpha": MAX_ACTIVITIES_PER_CUSTOMER, "cus_beta": 1, "cus_delta": 1}
+    assert len(counts) == MAX_ATTRIBUTION_CUSTOMERS
+    assert [a.summary for a in synth_cap.received_activities if a.customer_ref.public_id == "cus_alpha"] == [
+        f"阿尔法合同跟进 {i}" for i in range(MAX_ACTIVITIES_PER_CUSTOMER, 0, -1)
+    ]
 
 
 # =============================================================================

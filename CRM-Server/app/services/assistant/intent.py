@@ -106,6 +106,13 @@ def judge_intent(plan: AgentSemanticPlan, confidence: float, *, has_attachments:
     obj, operation = plan.business_object, plan.operation
     entity_kind: TaskKind | None = entity_kind_for(obj, operation)
     if sure < CONFIDENT:
+        if (
+            plan.speech_act == "ASK_FACT"
+            and operation == "READ"
+            and plan.query_kind == "BI_ANALYTICS"
+            and sure >= INTENT_QUESTION_FLOOR
+        ):
+            return IntentVerdict(route="bi_analytics")
         if entity_kind is not None and plan.speech_act in _WRITE_ACTS and sure >= INTENT_QUESTION_FLOOR:
             return IntentVerdict(route="intent_question", task_kind=entity_kind)
         if has_attachments:

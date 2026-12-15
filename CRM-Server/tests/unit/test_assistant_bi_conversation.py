@@ -24,17 +24,25 @@ from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
-from app.models.payment import PaymentPlan, PaymentRecord
-from app.schemas.assistant_conversation import ConversationDecision
+from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.schemas.assistant_conversation import ConversationDecision, ConversationReply
+from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
+from app.services.agent.bi.executor import BIAnalyticsExecutor, run_readonly_statement
 from app.services.agent.bi.orchestrator import (
     BIAnalyticsOrchestrator,
     BIClarificationOption,
     BIClarificationPlan,
+    BIPlanner,
     BIPlannerOutput,
 )
-from app.services.agent.query.schemas import CRMFilter, CRMMetric, CRMQuerySpec
+from app.services.agent.query.executor import CRMQueryExecutionError
+from app.services.agent.query.schemas import CRMFilter, CRMMetric, CRMQuerySpec, QueryError
 from app.services.agent.semantic_plan import AgentSemanticPlan
+from app.services.agent.ui.schemas import ProcessBlock
 from app.services.assistant.conversation import ConversationService
+from app.services.assistant.failure_contract import AssistantFailureCode
+from app.services.assistant.model_transport import AssistantLLMError
+from app.services.file_storage import FileStorageService
 
 
 @compiles(BigInteger, "sqlite")
@@ -51,17 +59,27 @@ class _StaticClassifier:
 
 
 class _SequencePlanner:
-    def __init__(self, outputs: list[BIPlannerOutput]) -> None:
-        self._outputs = list(outputs)
-        self.calls: int = 0
+    def __init__(self, outputs: list[BIPlannerOutput], *, requests: list[BIRequest]) -> None:
+        self._outputs = outputs
+        self._requests = requests
+        self.plan_calls = 0
+        self.extract_calls = 0
 
     async def plan(self, _db, **_kwargs) -> BIPlannerOutput:
-        self.calls += 1
-        return self._outputs[min(self.calls - 1, len(self._outputs) - 1)]
+        self.plan_calls += 1
+        return self._outputs[min(self.plan_calls - 1, len(self._outputs) - 1)]
+
+    async def extract_request(self, _db, **_kwargs) -> BIRequest:
+        self.extract_calls += 1
+        return self._requests[min(self.extract_calls - 1, len(self._requests) - 1)]
 
 
 class _FakeSynthesizer:
+    def __init__(self) -> None:
+        self.calls = 0
+
     async def synthesize(self, _db, **_kwargs) -> str:
+        self.calls += 1
         return "主要受阿尔法科技预算审批延迟影响。"
 
 
@@ -218,16 +236,29 @@ def _contract_spec() -> CRMQuerySpec:
         projection=["contract_total_amount"],
     )
 
-def _open_version(client: TestClient) -> int:
+
+def _signing_report_request() -> BIRequest:
+    return BIRequest(purpose="report", targets=[BIRequestTarget(
+        metric_keys=["contract_total_amount"],
+        filters=[_q1_window("signing_date")],
+    )])
+
+
+def _open_conversation(client: TestClient) -> dict:
     opened = client.post("/api/v1/assistant/conversation/open")
     assert opened.status_code == 200
-    return int(opened.json()["version"])
+    return opened.json()
 
+
+def _open_version(client: TestClient) -> int:
+    return int(_open_conversation(client)["version"])
 
 
 def test_bi_route_refinement_replay_and_409_guards(bi_client):
     client, _db = bi_client
-    planner = _SequencePlanner([BIPlannerOutput(mode="query", query_spec=_contract_spec())])
+    planner = _SequencePlanner(
+        [BIPlannerOutput(mode="query", query_spec=_contract_spec())], requests=[_signing_report_request()],
+    )
     orchestrator = BIAnalyticsOrchestrator(planner=planner)
     api._conversation_service = ConversationService(
         classifier=_StaticClassifier(_bi_decision()),
@@ -242,7 +273,7 @@ def test_bi_route_refinement_replay_and_409_guards(bi_client):
     assert resp.status_code == 200
     body = resp.json()
     version = body["conversation"]["version"]
-    assert planner.calls == 1
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
     assistant_msgs = [m for m in body["conversation"]["messages"] if m["role"] == "assistant"]
     ui = assistant_msgs[-1]["ui"]
     assert ui["schema_version"] == "crm.agent.ui.v1"
@@ -250,14 +281,17 @@ def test_bi_route_refinement_replay_and_409_guards(bi_client):
     assert len(refinements) >= 1
     action_id = refinements[0]["action_id"]
 
-    # Deterministic refinement replay must NOT call the planner LLM again
+    # Submitting the server-issued refinement executes without either model stage.
     ref_resp = client.post(
         "/api/v1/assistant/conversation/refinement",
         json={"client_request_id": "req_bi_ref_1", "expected_version": version, "action_id": action_id},
     )
     assert ref_resp.status_code == 200
-    version = ref_resp.json()["conversation"]["version"]
-    assert planner.calls == 1
+    refined = ref_resp.json()["conversation"]
+    version = refined["version"]
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+    refined_ui = refined["messages"][-1]["ui"]
+    assert any(b["type"] in {"chart", "metric_group", "table"} for b in _display_blocks(refined_ui))
 
     # Re-submitting the same consumed action_id returns HTTP 409 ACTION_ALREADY_CONSUMED
     dup_resp = client.post(
@@ -274,10 +308,1142 @@ def test_bi_route_refinement_replay_and_409_guards(bi_client):
     )
     assert bad_resp.status_code == 409
     assert bad_resp.json()["detail"]["code"] == "ACTION_INVALID"
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+
+
+def _install_bi_transport(monkeypatch, plan, request, *, executor=None, prompts=None):
+    class Transport:
+        async def ainvoke_structured(self, *, response_model, user_prompt, **_kwargs):
+            prompt = json.loads(user_prompt) if prompts is not None or callable(request) else None
+            if prompts is not None:
+                prompts.append(prompt)
+            output = plan if response_model is BIPlannerOutput else request
+            if isinstance(output, AssistantLLMError):
+                raise output
+            if response_model is BIPlannerOutput:
+                return output
+            return response_model.model_validate(output(prompt) if callable(output) else output)
+
+    planner_module = "app.services.agent.bi.orchestrator"
+    monkeypatch.setattr(f"{planner_module}.team_model_credentials", lambda *_: ("unused", "unused", "unused"))
+    monkeypatch.setattr(f"{planner_module}.team_output_mode", lambda *_: "json_object")
+    api._conversation_service = ConversationService(
+        classifier=_StaticClassifier(_bi_decision()),
+        bi_orchestrator=BIAnalyticsOrchestrator(planner=BIPlanner(transport=Transport()), executor=executor),
+    )
+
+
+def _display_blocks(ui):
+    return [part for block in ui["blocks"] for part in (block["blocks"] if block["type"] == "composite" else [block])]
+
+
+def _reply_and_replay_messages(client, text, *, version=None, request_id="req_coverage"):
+    response = client.post(
+        "/api/v1/assistant/conversation/messages",
+        json={
+            "client_request_id": request_id,
+            "expected_version": _open_version(client) if version is None else version,
+            "text": text,
+        },
+    )
+    assert response.status_code == 200
+    reply = [m for m in response.json()["conversation"]["messages"] if m["role"] == "assistant"][-1]
+    replay = next(m for m in _open_conversation(client)["messages"] if m["id"] == reply["id"])
+    return reply, replay
+
+
+def _reply_and_replay_blocks(client, text, **kwargs):
+    for message in _reply_and_replay_messages(client, text, **kwargs):
+        assert message["ui"]["schema_version"] == "crm.agent.ui.v1"
+        yield _display_blocks(message["ui"])
+
+
+def test_bi_missing_rate_is_disclosed_in_reply_and_replay(bi_client, monkeypatch):
+    client, _db = bi_client
+    signing = _contract_spec()
+    plan = signing.model_copy(update={"metrics": [
+        *signing.metrics, CRMMetric(key="contract_paid_amount", operator="sum", field="total_paid_amount"),
+    ]})
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=plan), {
+        "purpose": "report",
+        "targets": [
+            {"metric_keys": ["contract_total_amount"], "filters": signing.filters},
+            {"metric_keys": ["payment_rate"], "filters": [
+                {"field": "payment_date", "operator": "between", "value": ["2026-01-01", "2026-03-31"]},
+            ]},
+        ],
+    })
+    for blocks in _reply_and_replay_blocks(client, "2026年第一季度的签约总额和按回款日期统计的回款率各是多少？"):
+        values = _metric_values(blocks)
+        assert values.get("contract_total_amount") == 180000.0
+        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款率" in b["text"] for b in blocks)
+        assert set(values) == {"contract_total_amount"}
+
+def _metric_values(blocks):
+    return {m["key"]: m["value"]["value"] for b in blocks if b["type"] == "metric_group" for m in b["metrics"]}
+
+
+def _q1_window(field):
+    return CRMFilter(field=field, operator="between", value=["2026-01-01", "2026-03-31"])
+
+
+def _seed_receipt(db):
+    db.add(PaymentPlan(
+        id=31, team_id=1, contract_id=11, plan_number="PP-31", stage_name="首期",
+        planned_amount=Decimal("180000"), due_date=date(2026, 3, 20), status=PaymentPlanStatus.PARTIAL,
+    ))
+    db.flush()
+    db.add(PaymentRecord(
+        id=41, team_id=1, payment_plan_id=31, record_number="PR-41", creator_id="2",
+        actual_amount=Decimal("90000"), payment_date=date(2026, 3, 20),
+        created_time=datetime(2026, 3, 20, 10), confirmation_status=PaymentConfirmationStatus.CONFIRMED,
+    ))
+    db.commit()
+
+
+def _confirmed_receipt_spec():
+    key = "confirmed_payment_amount"
+    return CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key=key, operator="sum", field="actual_amount")],
+        projection=[key], filters=[_q1_window("payment_date")],
+    )
+
+
+@pytest.mark.parametrize("failure", ["planner-output", "extractor-output", "planner-timeout", "needs-choice", "denied"])
+def test_bi_invalid_plan_recovery_requires_executable_report(bi_client, monkeypatch, failure):
+    client, db = bi_client
+    report = _signing_report_request()
+    code = (
+        AssistantFailureCode.UPSTREAM_TIMEOUT if failure == "planner-timeout"
+        else AssistantFailureCode.MODEL_OUTPUT_INVALID
+    )
+    error = AssistantLLMError("structured inference failed", code=code)
+    plan = error
+    if failure == "extractor-output":
+        report = error
+        plan = BIPlannerOutput(mode="query", query_spec=_contract_spec())
+    elif failure == "needs-choice":
+        report = report.model_copy(update={"purpose": "clarify"})
+    elif failure == "denied":
+        monkeypatch.setattr("app.crud.permission.permission_crud.get_user_permissions", lambda *_args, **_kw: [])
+    statements = []
+
+    def runner(stmt, budget_ms):
+        statements.append(stmt)
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    _install_bi_transport(monkeypatch, plan, report, executor=BIAnalyticsExecutor(runner=runner))
+    for blocks in _reply_and_replay_blocks(client, "一季度签约总额是多少？"):
+        if failure == "planner-output":
+            assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+            assert not any(b["type"] == "error" for b in blocks)
+        else:
+            assert _metric_values(blocks) == {}
+            assert any(b["type"] == "error" for b in blocks)
+    assert len(statements) == (1 if failure == "planner-output" else 0)
+
+
+def test_bi_merges_compatible_measures_before_using_either_slot(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    signing = _contract_spec()
+    receipts = _confirmed_receipt_spec()
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            calls.append((spec, context.deadline_at))
+            return await super().execute(spec, context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report", "targets": [
+            BIRequestTarget.from_spec(signing), {"metric_keys": ["contract_count"], "filters": signing.filters},
+            BIRequestTarget.from_spec(receipts),
+        ],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "一季度签约的合同总额、合同数及按回款日期的已确认回款金额"):
+        assert _metric_values(blocks) == {
+            "contract_total_amount": 180000.0, "contract_count": 1.0, "confirmed_payment_amount": 90000.0,
+        }
+        assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
+    assert [[m.key for m in spec.metrics] for spec, _ in calls] == [
+        ["contract_total_amount", "contract_count"], ["confirmed_payment_amount"],
+    ]
+    assert calls[0][1] == calls[1][1]
+
+
+@pytest.mark.parametrize("first", ["planned-limit", "derived-limit", "isolated-limit", "upstream-timeout"])
+def test_bi_only_an_independent_target_can_follow_query_local_limit(bi_client, monkeypatch, first):
+    client, db = bi_client
+    _seed_receipt(db)
+    signing = _contract_spec()
+    trend = signing.model_copy(update={
+        "group_by": ["owner_id"], "top_n": 1, "time_field": "signing_date", "time_grain": "month",
+    })
+    receipts = _confirmed_receipt_spec()
+    code = "UPSTREAM_TIMEOUT" if first == "upstream-timeout" else "QUERY_LIMIT_EXCEEDED"
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            calls.append((spec, context.deadline_at))
+            if spec.time_grain == "month":
+                raise CRMQueryExecutionError(QueryError(code=code, message="query boundary", retryable=False))
+            return await super().execute(spec, context)
+
+    targets = [BIRequestTarget.from_spec(trend)]
+    if first != "isolated-limit":
+        targets.extend([BIRequestTarget.from_spec(receipts), {
+            "metric_keys": ["contract_count"], "filters": signing.filters,
+        }])
+    _install_bi_transport(monkeypatch, BIPlannerOutput(
+        mode="query", query_spec=signing if first == "derived-limit" else trend,
+    ), {"purpose": "report", "targets": targets}, executor=Executor())
+    question = "一季度签约金额按月、按负责人查首位"
+    if len(targets) > 1:
+        question += "，另查按回款日期的已确认回款金额和签约合同数"
+    recover = first in {"planned-limit", "derived-limit"}
+    for blocks in _reply_and_replay_blocks(client, question):
+        if recover:
+            assert _metric_values(blocks) == {"confirmed_payment_amount": 90000.0}
+            notices = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
+            assert "上限" in notices and "签约" in notices and "合同数" in notices
+        else:
+            assert _metric_values(blocks) == {}
+            assert next(b for b in blocks if b["type"] == "error")["code"] == code
+    assert [spec.resource for spec, _ in calls] == (["contract", "payment"] if recover else ["contract"])
+    assert calls[0][0].top_n == 1
+    assert all(deadline == calls[0][1] for _, deadline in calls)
+
+
+@pytest.mark.parametrize("payment_revoked", [False, True], ids=["two-date-bases", "permission-changed"])
+def test_bi_reopened_followup_keeps_both_date_bases_without_granting_access(bi_client, monkeypatch, payment_revoked):
+    client, db = bi_client
+    _seed_receipt(db)
+    signing = _contract_spec()
+    receipts = _confirmed_receipt_spec()
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(s) for s in (signing, receipts)],
+    })
+    for blocks in _reply_and_replay_blocks(client, "一季度签约合同总额和按回款日期的已确认回款金额"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0, "confirmed_payment_amount": 90000.0}
+    if payment_revoked:
+        monkeypatch.setattr("app.crud.permission.permission_crud.get_user_permissions", lambda *_args, **_kw: [
+            SimpleNamespace(code="contract:view:all"),
+        ])
+
+    def monthly(spec):
+        return spec.model_copy(update={"time_grain": "month", "time_field": spec.filters[0].field})
+
+    def extract_followup(prompt):
+        history = prompt["prior_execution"]
+        if isinstance(history, dict):
+            history = [history]
+        specs = [CRMQuerySpec.model_validate(item) for item in history]
+        if payment_revoked:
+            # A model can still propose a now-forbidden target; history cannot authorize it.
+            specs = [signing, receipts]
+        return {"purpose": "report", "targets": [BIRequestTarget.from_spec(monthly(spec)) for spec in specs]}
+
+    prompts = []
+    _install_bi_transport(
+        monkeypatch, BIPlannerOutput(mode="query", query_spec=monthly(signing)), extract_followup, prompts=prompts,
+    )
+    expected = {("signing_date", "contract_total_amount"): 180000.0}
+    if not payment_revoked:
+        expected["payment_date", "confirmed_payment_amount"] = 90000.0
+    for blocks in _reply_and_replay_blocks(client, "把这两项都按月看", request_id="req_monthly_followup"):
+        charts = [b for b in blocks if b["type"] == "chart"]
+        assert {
+            (chart["provenance"]["verify_route"]["query"]["time_field"], series["key"]): series["values"][-1]["value"]
+            for chart in charts for series in chart["series"]
+        } == expected
+        assert all(
+            [p["key"] for p in chart["points"]] == ["2026-01-01", "2026-02-01", "2026-03-01"] for chart in charts
+        )
+        assert any(b["type"] == "notice" and "已确认回款金额" in b["text"] for b in blocks) is payment_revoked
+    extraction, planning = prompts
+    assert extraction["confirmed_definitions"] == planning["active_analysis_context"]["locked_definitions"] == {}
+    if payment_revoked:
+        assert "confirmed_payment_amount" not in json.dumps(extraction["prior_execution"])
+        assert "confirmed_payment_amount" not in json.dumps(planning["active_analysis_context"])
+
+
+def test_bi_confirmed_payment_status_split_keeps_monthly_amounts_on_reopen(bi_client):
+    client, db = bi_client
+    _seed_receipt(db)
+    # Registration and payment fall in different periods; the April payment must not leak into Q1.
+    for record_id, paid, created, status, amount in (
+        (42, date(2026, 2, 20), datetime(2026, 4, 1), PaymentConfirmationStatus.PENDING, 12000),
+        (43, date(2026, 2, 25), datetime(2026, 4, 2), PaymentConfirmationStatus.CONFIRMED, 4000),
+        (44, date(2026, 4, 2), datetime(2026, 3, 29), PaymentConfirmationStatus.PENDING, 7000),
+    ):
+        db.add(PaymentRecord(
+            id=record_id, team_id=1, payment_plan_id=31, record_number=f"PR-{record_id}", creator_id="2",
+            actual_amount=Decimal(amount), payment_date=paid, created_time=created, confirmation_status=status,
+        ))
+    db.commit()
+    metric = "payment_amount_total"
+    spec = CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key=metric, operator="sum", field="actual_amount")],
+        projection=[metric], filters=[_q1_window("payment_date")], time_field="payment_date", time_grain="month",
+    )
+    planner = _SequencePlanner(
+        [BIPlannerOutput(mode="query", query_spec=spec)],
+        requests=[BIRequest(purpose="report", targets=[BIRequestTarget.from_spec(spec)])],
+    )
+    executions = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, query, context):
+            result = await super().execute(query, context)
+            executions.append(result.executed_query)
+            return result
+
+    api._conversation_service = ConversationService(
+        classifier=_StaticClassifier(_bi_decision()),
+        bi_orchestrator=BIAnalyticsOrchestrator(planner=planner, executor=Executor()),
+    )
+    response = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_monthly_payment", "expected_version": _open_version(client),
+        "text": "按月拆开看今年回款趋势",
+    })
+    assert response.status_code == 200
+    conversation = response.json()["conversation"]
+    ui = conversation["messages"][-1]["ui"]
+    chart = next(b for b in _display_blocks(ui) if b["type"] == "chart")
+    assert [point["key"] for point in chart["points"]] == ["2026-01-01", "2026-02-01", "2026-03-01"]
+    assert [v["value"] for v in chart["series"][0]["values"]] == [0.0, 16000.0, 90000.0]
+    split = next(a for a in ui["suggested_actions"] if a["label"] == "按确认状态拆分")
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+
+    response = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_payment_status_split", "expected_version": conversation["version"],
+        "action_id": split["action_id"],
+    })
+    assert response.status_code == 200
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+    initial, executed = executions
+    assert initial.group_by == []
+    assert executed.group_by == ["confirmation_status"]
+    assert executed.time_field == "payment_date" and executed.time_grain == "month"
+    assert executed.filters == initial.filters
+
+    reply = response.json()["conversation"]["messages"][-1]
+    replay = next(m for m in _open_conversation(client)["messages"] if m["id"] == reply["id"])
+    for message in (reply, replay):
+        blocks = _display_blocks(message["ui"])
+        table = next(b for b in blocks if b["type"] == "table")
+        assert table["provenance"]["time_window"] == chart["provenance"]["time_window"]
+        assert table["provenance"]["verify_route"]["query"]["time_field"] == "payment_date"
+        assert "确认状态" in next(c["label"] for c in table["columns"] if c["key"] == "dim")
+        assert [
+            {cell["column_key"]: cell["value"]["value"] for cell in row["cells"]} for row in table["rows"]
+        ] == [
+            {"dim": label, f"{metric}|CONFIRMED": confirmed, f"{metric}|PENDING": pending}
+            for label, confirmed, pending in [("2026-01", 0.0, 0.0), ("2026-02", 4000.0, 12000.0),
+                                               ("2026-03", 90000.0, 0.0)]
+        ]
+        assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
+
+
+
+def test_bi_explicit_date_axis_is_not_rewritten_for_ratio(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    spec = CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key="payment_rate", operator="sum", field="actual_amount")],
+        filters=[_q1_window("payment_date")], projection=["payment_rate"],
+        time_field="payment_date", time_grain="month", compare_period="mom",
+    )
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [{
+            "metric_keys": ["payment_rate"], "filters": spec.filters,
+            "time_field": "payment_date", "time_grain": "month", "compare_period": "mom",
+        }],
+    })
+    for blocks in _reply_and_replay_blocks(client, "按回款日期看 2026 年一季度每月回款率及环比"):
+        assert any(b["type"] == "notice" and b["tone"] == "warning" and "回款日期" in b["text"] for b in blocks)
+        assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
+
+
+def test_bi_compatible_rate_is_supplemented_with_separate_registered_query(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    signing = _contract_spec()
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            calls.append((spec.resource, context))
+            return await super().execute(spec, context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report", "targets": [
+            {"metric_keys": ["contract_total_amount"], "filters": [_q1_window("signing_date")]},
+            {"metric_keys": ["payment_rate"], "filters": [_q1_window("created_time")]},
+        ],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "2026年一季度签约总额，以及按创建时间统计的回款率"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0, "payment_rate": 0.5}
+        assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
+    assert [resource for resource, _ in calls] == ["contract", "payment"]
+    assert calls[0][1] is calls[1][1]
+
+
+def test_bi_optional_query_failure_preserves_main_and_is_not_retried(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    signing = _contract_spec()
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            calls.append((spec.resource, context))
+            if spec.resource == "payment":
+                raise CRMQueryExecutionError(QueryError(code="UPSTREAM_TIMEOUT", message="timeout", retryable=True))
+            return await super().execute(spec, context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=signing), {
+        "purpose": "report", "targets": [
+            _signing_report_request().targets[0],
+            {"metric_keys": ["payment_rate"], "filters": [_q1_window("created_time")]},
+            {"metric_keys": ["confirmed_payment_amount"], "filters": [_q1_window("payment_date")]},
+        ],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "一季度签约总额、按创建时间的回款率和按回款日期的已确认金额"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+        notices = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
+        assert "回款率" in notices and "已确认回款金额" in notices
+        assert not any(b["type"] == "error" for b in blocks)
+    assert [resource for resource, _ in calls] == ["contract", "payment"]
+    assert calls[0][1] is calls[1][1]
+
+
+def test_bi_independent_comparisons_survive_combined_series_limit(bi_client, monkeypatch):
+    client, _db = bi_client
+    groups = [
+        [CRMMetric(key="contract_total_amount", operator="sum", field="total_amount"),
+         CRMMetric(key="contract_count", operator="count"),
+         CRMMetric(key="contract_avg_amount", operator="avg", field="total_amount")],
+        [CRMMetric(key="contract_paid_amount", operator="sum", field="total_paid_amount"),
+         CRMMetric(key="dashboard_contract_amount", operator="sum", field="total_amount"),
+         CRMMetric(key="dashboard_contract_count", operator="count")],
+    ]
+    specs = [_contract_spec().model_copy(update={
+        "metrics": metrics, "projection": [m.key for m in metrics], "compare_period": "mom",
+        "time_field": "signing_date",
+    }) for metrics in groups]
+    oversized_plan = specs[0].model_copy(update={
+        "metrics": [*groups[0], *groups[1]], "projection": [m.key for group in groups for m in group],
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=oversized_plan), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec) for spec in specs],
+    })
+    expected = {
+        "contract_total_amount": 180000.0, "contract_count": 1.0, "contract_avg_amount": 180000.0,
+        "contract_paid_amount": 60000.0, "dashboard_contract_amount": 180000.0, "dashboard_contract_count": 1.0,
+    }
+    for blocks in _reply_and_replay_blocks(client, "按签约日期看一季度的合同金额、合同数等六项口径并环比"):
+        tables = [b for b in blocks if b["type"] == "table"]
+        assert len(tables) == 2
+        values = {c["column_key"]: c["value"]["value"] for b in tables for c in b["rows"][0]["cells"]}
+        assert {key: values[key] for key in expected} == expected
+        assert all(f"{key}__mom" in values for key in expected)
+        assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
+
+
+def test_bi_denied_ratio_keeps_independently_answerable_payment_amount(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [SimpleNamespace(code="payment:view:all")],
+    )
+    window = [_q1_window("created_time")]
+    keys = ["confirmed_payment_amount", "payment_rate"]
+    plan = CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key=key, operator="sum", field="actual_amount") for key in keys],
+        filters=window, projection=keys,
+    )
+    prompts = []
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=plan), {
+        "purpose": "report", "targets": [{"metric_keys": keys, "filters": window}],
+    }, prompts=prompts)
+    for blocks in _reply_and_replay_blocks(client, "按创建日期看一季度已确认回款金额和回款率"):
+        assert _metric_values(blocks) == {"confirmed_payment_amount": 90000.0}
+        assert any(b["type"] == "notice" and "回款率" in b["text"] for b in blocks)
+    assert len(prompts) == 2
+    for prompt in prompts:
+        catalog = {theme["resource"]: theme for theme in prompt["semantic_catalog"]}
+        assert set(catalog) == {"payment", "payment_plan"}
+        assert not catalog["payment"]["derived_metrics"]
+        assert not any(d["key"].startswith("contract.") for d in catalog["payment_plan"]["dimensions"])
+
+
+@pytest.mark.parametrize("sorts", [
+    [{"field": "owner_id", "direction": "asc"}],
+    [{"field": "contract_total_amount", "direction": "desc"}, {"field": "owner_id", "direction": "desc"}],
+], ids=["group-key", "secondary-sort"])
+def test_bi_explicit_unsupported_group_order_is_not_replaced_by_metric_order(bi_client, monkeypatch, sorts):
+    client, _db = bi_client
+    spec = CRMQuerySpec.model_validate({
+        **_contract_spec().model_dump(), "group_by": ["owner_id"], "top_n": 1,
+        "sorts": sorts,
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [{
+            "metric_keys": ["contract_total_amount"], "filters": spec.filters,
+            "group_by": spec.group_by, "top_n": 1, "sorts": spec.sorts,
+        }],
+    })
+    for blocks in _reply_and_replay_blocks(client, "按指定的负责人排序取第一位，查一季度合同金额"):
+        assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
+        assert any(b["type"] == "notice" and "负责人" in b["text"] and "排序" in b["text"] for b in blocks)
+
+
+@pytest.mark.parametrize("drift", [False, True], ids=["equivalent", "executed-axis-drift"])
+def test_bi_equivalent_target_executes_once_and_rejects_actual_drift(bi_client, monkeypatch, drift):
+    client, _db = bi_client
+    plan = _contract_spec().model_copy(update={"filters": [
+        *_contract_spec().filters, CRMFilter(field="status", operator="eq", value=ContractStatus.EFFECTIVE),
+    ]})
+    target = BIRequestTarget(metric_keys=["contract_total_amount"], filters=[
+        _q1_window("signing_date"), CRMFilter(field="status", operator="in", value=[ContractStatus.EFFECTIVE]),
+    ])
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            calls.append(spec)
+            if not drift:
+                return await super().execute(spec, context)
+            # Real query with the wrong date field; the result is still nonempty.
+            return await super().execute(spec.model_copy(update={"filters": [
+                flt.model_copy(update={"field": "created_time"}) if flt.field == "signing_date" else flt
+                for flt in spec.filters
+            ]}), context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=plan), {
+        "purpose": "report", "targets": [target],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "一季度签约日期范围内的生效合同金额"):
+        if drift:
+            assert not any(b["type"] in {"chart", "metric_group", "table"} for b in blocks)
+            assert any(b["type"] == "notice" and "签约日期" in b["text"] for b in blocks)
+        else:
+            assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+            assert not any(b["type"] == "notice" and b["tone"] == "warning" for b in blocks)
+    assert len(calls) == 1
+    assert next(f.operator for f in calls[0].filters if f.field == "status") == "eq"
+
+
+def test_bi_missing_result_does_not_retry_an_equivalent_merge(bi_client, monkeypatch):
+    client, _db = bi_client
+    spec = _contract_spec()
+    count = CRMMetric(key="contract_count", operator="count", field=None)
+    plan = spec.model_copy(update={"metrics": [*spec.metrics, count], "projection": [spec.metrics[0].key, count.key]})
+    submitted = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, candidate, context):
+            submitted.append(candidate)
+            if len(submitted) == 1:
+                candidate = candidate.model_copy(update={"filters": [
+                    flt.model_copy(update={"field": "created_time"}) for flt in candidate.filters
+                ]})
+            return await super().execute(candidate, context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=plan), {
+        "purpose": "report", "targets": [{"metric_keys": [m.key], "filters": spec.filters} for m in plan.metrics],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "按签约日期看一季度合同金额和合同数"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+        assert any(b["type"] == "notice" and "合同数" in b["text"] for b in blocks)
+    assert [[metric.key for metric in spec.metrics] for spec in submitted] == [
+        ["contract_total_amount", "contract_count"], ["contract_total_amount"],
+    ]
+
+
+@pytest.mark.parametrize("case", ["sum", "avg", "trend", "trend_avg"])
+def test_bi_prior_numeric_values_survive_missing_current_observations(bi_client, monkeypatch, case):
+    client, _db = bi_client
+    metric = (
+        CRMMetric(key="contract_avg_amount", operator="avg", field="total_amount")
+        if case in {"avg", "trend_avg"} else _contract_spec().metrics[0]
+    )
+    spec = _contract_spec().model_copy(update={
+        "metrics": [metric], "projection": [metric.key],
+        "filters": [CRMFilter(field="signing_date", operator="between", value=["2026-04-01", "2026-04-30"])],
+        "time_field": "signing_date", "time_grain": "month" if case.startswith("trend") else None,
+        "compare_period": "mom",
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [{
+            "metric_keys": [metric.key], "filters": spec.filters,
+            "time_field": "signing_date", "time_grain": spec.time_grain, "compare_period": "mom",
+        }],
+    })
+    reply, replay = _reply_and_replay_messages(client, "按签约日期对比四月和三月的合同金额")
+    assert reply["ui"] == replay["ui"] and reply["text"] == replay["text"]
+    for message in (reply, replay):
+        blocks = _display_blocks(message["ui"])
+        if case == "trend":
+            assert any(b["type"] == "notice" and "本期" in b["title"] for b in blocks)
+            chart = next(b for b in blocks if b["type"] == "chart")
+            prior = next(series for series in chart["series"] if series["role"] == "comparison")
+            assert chart["points"][0]["key"] == "2026-04-01"
+            assert chart["series"][0]["values"][0]["value"] == 0.0
+            assert prior["values"][0]["value"] == 180000.0
+        elif case == "trend_avg":
+            assert any(b["type"] == "notice" and "本期" in b["title"] for b in blocks)
+            assert not any(b["type"] == "chart" for b in blocks)  # Renderer would plot null at zero.
+            table = next(b for b in blocks if b["type"] == "table")
+            [row] = table["rows"]
+            cells = {cell["column_key"]: cell["value"]["value"] for cell in row["cells"]}
+            assert cells == {"dim": "2026-04", metric.key: None, f"{metric.key}__mom": 180000.0}
+        else:
+            table = next(b for b in blocks if b["type"] == "table")
+            cells = {cell["column_key"]: cell["value"] for cell in table["rows"][0]["cells"]}
+            assert cells[f"{metric.key}__mom"]["value"] == 180000.0
+            assert not any(b["type"] == "notice" and "本期暂无" in b["title"] for b in blocks)
+            if case == "avg":
+                assert cells[metric.key]["value"] is None
+                assert f"delta__{metric.key}" not in cells
+            else:
+                assert cells[metric.key]["value"] == 0.0
+                assert cells[f"delta__{metric.key}"]["display"] == "-100.0%"
+            labels = {col["key"]: col["label"] for col in table["columns"]}
+            for key, cell in cells.items():
+                if key != "dim":
+                    assert f"{labels[key]}：{cell['display'] or '暂无可计算值'}" in message["text"]
+        assert not any(b["type"] == "notice" and "未能" in b["text"] for b in blocks)
+
+
+@pytest.mark.parametrize("resource", ["contract", "payment"], ids=["local", "dotted"])
+def test_bi_current_rank_never_exposes_customers_outside_customer_scope(bi_client, monkeypatch, resource):
+    client, db = bi_client
+    if resource == "payment":
+        _seed_receipt(db)
+    db.get(Customer, 1).owner_id = "99"
+    db.commit()
+    grants = {f"{resource}:view:all", "contract:view:all", "customer:view:own"}
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [SimpleNamespace(code=code) for code in grants],
+    )
+    spec = _contract_spec() if resource == "contract" else CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key="confirmed_payment_amount", operator="sum", field="actual_amount")],
+        projection=["confirmed_payment_amount"], filters=[_q1_window("payment_date")],
+    )
+    returned_ranks = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, query, context):
+            result = await super().execute(query, context)
+            if query.group_by:
+                returned_ranks.append(result)
+            return result
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "attribution", "targets": [BIRequestTarget.from_spec(spec)],
+    }, executor=Executor())
+    amount = 180000.0 if resource == "contract" else 90000.0
+    prompt = "一季度签约总额和客户贡献" if resource == "contract" else "一季度已确认回款金额和客户贡献"
+    for blocks in _reply_and_replay_blocks(client, prompt):
+        assert _metric_values(blocks) == {spec.metrics[0].key: amount}
+        rendered = json.dumps(blocks, ensure_ascii=False)
+        assert "阿尔法科技" not in rendered and "cust_alpha" not in rendered
+        assert not any(b["type"] == "table" for b in blocks)
+        assert any(b["type"] == "notice" and "贡献" in b["text"] for b in blocks)
+        steps = next(b["items"] for b in blocks if b["type"] == "process")
+        assert {step["key"]: step["status"] for step in steps} == {
+            "quant_primary": "COMPLETED", "quant_drilldown": "FAILED",
+            "qual_activities": "SKIPPED", "synthesize": "SKIPPED",
+        }
+    [rank] = returned_ranks
+    assert rank.executed_query.group_by == ["customer" if resource == "contract" else "contract.customer"]
+    assert any(bucket.entity_ref and bucket.entity_ref.public_id == "cust_alpha"
+               for series in rank.series for bucket in series.buckets)
+
+
+def test_bi_customer_table_answer_never_runs_a_rank_that_cannot_be_shown(bi_client, monkeypatch):
+    client, _db = bi_client
+    spec = CRMQuerySpec(
+        resource="contract", metrics=[CRMMetric(key="contract_paid_amount", operator="sum", field="total_paid_amount")],
+        projection=["customer", "contract_paid_amount"], group_by=["customer"], time_field="signing_date",
+        compare_period="previous_period", filters=[_q1_window("signing_date")],
+    )
+    calls = []
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, query, context):
+            calls.append(query)
+            return await super().execute(query, context)
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "attribution", "targets": [BIRequestTarget.from_spec(spec)],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "一季度各客户的已回款金额为什么变化？哪些客户影响了回款？"):
+        notices = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
+        assert any(b["type"] == "table" for b in blocks)
+        assert "缺少与对比口径一致的两期客户数据" in notices
+        # The customer table occupies the display slot; a hidden rank must not spend a query or
+        # leave its own truncation notice behind.
+        assert "仅供参考" not in notices and "已截断" not in notices
+    assert [(query.group_by, query.compare_period) for query in calls] == [(["customer"], "previous_period")]
+
+
+def test_bi_omitted_chart_series_is_disclosed_after_serialization(bi_client, monkeypatch):
+    from app.services.agent.ui.composer import AgentUIComposer
+    from app.services.agent.ui.schemas import ChartBlock
+
+    client, _db = bi_client
+    spec = _contract_spec().model_copy(update={
+        "projection": ["contract_total_amount", "signing_date"],
+        "time_field": "signing_date", "time_grain": "month", "compare_period": "mom",
+    })
+    compose = AgentUIComposer.compose_bi_result
+
+    def without_prior(self, orchestration):
+        composition = compose(self, orchestration)
+        composition.body.blocks = [
+            block.model_copy(update={"series": [series for series in block.series if series.role != "comparison"]})
+            if isinstance(block, ChartBlock) else block
+            for block in composition.body.blocks
+        ]
+        return composition
+
+    monkeypatch.setattr(AgentUIComposer, "compose_bi_result", without_prior)
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    })
+    for blocks in _reply_and_replay_blocks(client, "看 2026 年一季度每月签约金额及环比"):
+        chart = next(b for b in blocks if b["type"] == "chart")
+        assert [s["key"] for s in chart["series"]] == ["contract_total_amount"]
+        assert chart["points"][-1]["key"] == "2026-03-01"
+        assert chart["series"][0]["values"][-1]["value"] == 180000.0
+        assert any(b["type"] == "notice" and "合同金额的部分对比数据未能展示" in b["text"] for b in blocks)
+
+
+@pytest.mark.parametrize("grouped", [False, True], ids=["same-unit", "grouped"])
+def test_bi_comparative_trends_keep_all_primary_and_prior_cells(bi_client, monkeypatch, grouped):
+    client, _db = bi_client
+    measures = ["contract_total_amount", "contract_paid_amount"]
+    spec = _contract_spec().model_copy(update={
+        "metrics": [
+            CRMMetric(key=measures[0], operator="sum", field="total_amount"),
+            CRMMetric(key=measures[1], operator="sum", field="total_paid_amount"),
+        ],
+        "projection": measures, "group_by": ["owner_id"] if grouped else [],
+        "time_field": "signing_date", "time_grain": "month", "compare_period": "mom",
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    })
+    for blocks in _reply_and_replay_blocks(client, "一季度每月签约金额、合同已回款金额及环比"):
+        table = next(b for b in blocks if b["type"] == "table")
+        march = {c["column_key"]: c["value"]["value"] for c in table["rows"][-1]["cells"]}
+        if grouped:
+            assert {k: v for k, v in march.items() if k != "dim"} == {
+                f"{measures[0]}|2": 180000.0, f"{measures[0]}|2|mom": 0.0,
+                f"{measures[1]}|2": 60000.0, f"{measures[1]}|2|mom": 0.0,
+            }
+            assert any(b["type"] == "notice" and "仅覆盖本期返回的分组" in b["text"] for b in blocks)
+        else:
+            assert {k: v for k, v in march.items() if k != "dim"} == {
+                measures[0]: 180000.0, f"{measures[0]}__mom": 0.0,
+                measures[1]: 60000.0, f"{measures[1]}__mom": 0.0,
+            }
+        assert not any(b["type"] == "notice" and "未能展示" in b["text"] for b in blocks)
+
+
+@pytest.mark.parametrize("executor_output", ["complete", "missing-prior", "reordered-priors"])
+def test_bi_long_group_keys_keep_only_provable_prior_series(bi_client, monkeypatch, executor_output):
+    client, db = bi_client
+    city = "X" * 22
+    db.get(Customer, 1).city = city
+    # The compiler keeps the group token but hashes both keys of a long stage; the short stage
+    # stays recoverable, so one result mixes both key families.
+    for i, stage, month, amount in (
+        (1, "A" * 90, 3, 300), (2, "A" * 90, 2, 120),
+        (3, "B" * 90, 3, 200), (4, "B" * 90, 2, 80),
+        (5, "C", 3, 50), (6, "C", 2, 20),
+    ):
+        db.add(Opportunity(
+            team_id=1, customer_id=1, opportunity_number=f"TEST-TREND-{i}", opportunity_name=f"商机 {i}",
+            current_stage_name=stage, total_amount=Decimal(amount), user_count=1, unit_price=Decimal(amount),
+            license_type="SUBSCRIPTION", purchase_type="NEW", expected_closing_date=date(2026, month, 10),
+            owner_id="2", creator_id="2", created_time=datetime(2026, month, 10, 10),
+        ))
+    db.commit()
+    metric = "opportunity_total_amount"
+    spec = CRMQuerySpec(
+        resource="opportunity", projection=[metric],
+        metrics=[CRMMetric(key=metric, operator="sum", field="total_amount")],
+        group_by=["current_stage_name", "customer.city"], time_field="created_time", time_grain="month",
+        compare_period="mom", filters=[CRMFilter(field="created_time", operator="between",
+                                                  value=["2026-03-01", "2026-03-31"])],
+    )
+
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, spec, context):
+            result = await super().execute(spec, context)
+            assert len(result.series) == 6 and sum(s.key.startswith("h_") for s in result.series) == 4
+            if executor_output == "missing-prior":
+                return result.model_copy(update={"series": result.series[:-1]})
+            if executor_output == "reordered-priors":
+                return result.model_copy(update={"series": [*result.series[:3], *reversed(result.series[3:])]})
+            return result
+
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    }, executor=Executor())
+    for blocks in _reply_and_replay_blocks(client, "按当前阶段和客户城市拆分三月商机金额，按月并环比"):
+        table = next(b for b in blocks if b["type"] == "table")
+        labels = {col["key"]: col["label"] for col in table["columns"] if col["key"] != "dim"}
+        values = {labels[c["column_key"]]: c["value"]["value"] for c in table["rows"][0]["cells"]
+                  if c["column_key"] in labels}
+        a, b = f"{'A' * 90} / {city} · 商机金额", f"{'B' * 90} / {city} · 商机金额"
+        c = f"C / {city} · 商机金额"
+        expected = {a: 300.0, b: 200.0, c: 50.0}
+        if executor_output == "complete":
+            expected.update({f"{a}（对比）": 120.0, f"{b}（对比）": 80.0, f"{c}（对比）": 20.0})
+        elif executor_output == "reordered-priors":
+            # Order no longer proves the hashed pairs; a recoverable key still proves its own.
+            expected[f"{c}（对比）"] = 20.0
+        assert values == expected
+        assert any(b["type"] == "notice" and "部分对比数据未能展示" in b["text"] for b in blocks) is (
+            executor_output != "complete"
+        )
+
+
+def test_bi_serialized_wrong_category_action_is_withheld_without_losing_result(bi_client, monkeypatch):
+    from app.services.agent.ui.composer import AgentUIComposer
+    from app.services.agent.ui.schemas import ChartBlock
+
+    client, db = bi_client
+    spec = _contract_spec().model_copy(update={"group_by": ["status"]})
+    compose = AgentUIComposer.compose_bi_result
+    removed = []
+    queries = []
+
+    def runner(stmt, budget_ms):
+        queries.append(stmt)
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    def replace_action(self, orchestration):
+        composition = compose(self, orchestration)
+        chart = next(b for b in composition.body.blocks if isinstance(b, ChartBlock))
+        [category] = chart.categories
+        removed.append(orchestration.drilldown_action_ids[category.key])
+        chart.categories = [category.model_copy(update={"drilldown_action_id": "ref_wrong_category"})]
+        return composition
+
+    monkeypatch.setattr(AgentUIComposer, "compose_bi_result", replace_action)
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    }, executor=BIAnalyticsExecutor(runner=runner))
+    for blocks in _reply_and_replay_blocks(client, "一季度签约金额按状态拆分"):
+        chart = next(b for b in blocks if b["type"] == "chart")
+        assert chart["series"][0]["values"][0]["value"] == 180000.0
+        assert chart["categories"][0].get("drilldown_action_id") is None
+        assert chart.get("drilldown_action_template") is None
+    before = len(queries)
+    response = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_removed_drilldown", "expected_version": _open_version(client),
+        "action_id": removed[0],
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "ACTION_INVALID"
+    assert before > 0 and len(queries) == before
+
+
+def test_bi_display_cap_keeps_verified_chart_and_limitations(bi_client, monkeypatch):
+    from app.services.agent.ui.composer import AgentUIComposer
+    from app.services.agent.ui.schemas import TextBlock
+
+    client, db = bi_client
+    spec = _contract_spec().model_copy(update={"group_by": ["status"]})
+    compose = AgentUIComposer.compose_bi_result
+    issued_ids = set()
+    prompts = []
+    queries = []
+
+    def runner(stmt, budget_ms):
+        queries.append(stmt)
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    def overfilled_composition(self, orchestration):
+        composition = compose(self, orchestration)
+        issued_ids.update(orchestration.drilldown_action_ids.values())
+        parts = [TextBlock(id=f"b_extra_{i}", type="text", format="plain", text=f"补充说明 {i}") for i in range(28)]
+        return composition.__class__(
+            body=composition.body.model_copy(update={"blocks": [*parts, *composition.body.blocks]}),
+            content=composition.content,
+        )
+
+    monkeypatch.setattr(AgentUIComposer, "compose_bi_result", overfilled_composition)
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec), {
+            "metric_keys": ["payment_rate"], "filters": [_q1_window("payment_date").model_dump(mode="json")],
+        }],
+    }, executor=BIAnalyticsExecutor(runner=runner), prompts=prompts)
+    response = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_cap_chart", "expected_version": _open_version(client),
+        "text": "一季度签约金额按状态拆分，同时看按回款日期的回款率",
+    })
+    assert response.status_code == 200
+    reply = response.json()["conversation"]["messages"][-1]
+    reopened = next(message for message in _open_conversation(client)["messages"] if message["id"] == reply["id"])
+    assert reply["ui"] == reopened["ui"]
+    assert reply["text"] == reopened["text"]
+    [action_id] = issued_ids
+    for message in (reply, reopened):
+        blocks = _display_blocks(message["ui"])
+        chart = next(block for block in blocks if block["type"] == "chart")
+        assert chart["series"][0]["values"][0]["value"] == 180000.0
+        assert chart["categories"][0]["drilldown_action_id"] == action_id
+        assert any(b["type"] == "notice" and "回款率" in b["text"] for b in blocks)
+        assert "回款率" in message["text"] and "补充说明 27" not in message["text"]
+    before = len(queries)
+    refined = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_visible_drilldown", "expected_version": _open_version(client), "action_id": action_id,
+    })
+    assert refined.status_code == 200
+    assert len(prompts) == 2
+    # An entity drilldown can also resolve labels with a separate read-only SELECT.
+    assert sum("GROUP BY" in stmt.compile().string for stmt in queries[before:]) == 1
+
+
+def test_bi_only_projected_suggestions_are_executable(bi_client, monkeypatch):
+    from app.services.agent.bi import orchestrator as bi
+
+    client, db = bi_client
+    build_actions = bi.build_refinement_actions
+    offered_ids = []
+    prompts = []
+    queries = []
+
+    def runner(stmt, budget_ms):
+        queries.append(stmt)
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    def issue_more_actions(*args, **kwargs):
+        suggested, issued, drilldowns, template = build_actions(*args, **kwargs)
+        first = suggested[0]
+        record = issued[first.action_id]
+        for i in range(6 - len(suggested)):
+            action_id = f"{first.action_id}_{i}"
+            suggested.append(first.model_copy(update={"action_id": action_id}))
+            issued[action_id] = record.model_copy(update={"action_id": action_id})
+        offered_ids[:] = [action.action_id for action in suggested]
+        return [first, *suggested], issued, drilldowns, template
+
+    monkeypatch.setattr(bi, "build_refinement_actions", issue_more_actions)
+    _install_bi_transport(
+        monkeypatch, BIPlannerOutput(mode="query", query_spec=_contract_spec()),
+        _signing_report_request().model_dump(mode="json"), executor=BIAnalyticsExecutor(runner=runner), prompts=prompts,
+    )
+    response = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_cap_suggestions", "expected_version": _open_version(client), "text": "一季度签约金额",
+    })
+    assert response.status_code == 200
+    reply = response.json()["conversation"]["messages"][-1]
+    reopened = next(message for message in _open_conversation(client)["messages"] if message["id"] == reply["id"])
+    for message in (reply, reopened):
+        assert [a["action_id"] for a in message["ui"]["suggested_actions"]] == offered_ids[:5]
+        assert _metric_values(_display_blocks(message["ui"])) == {"contract_total_amount": 180000.0}
+        metadata = message["ui"]["metadata"]
+        assert isinstance(metadata["analysis_context_chips"], list)
+    before = len(queries)
+    omitted = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_omitted_suggestion", "expected_version": _open_version(client),
+        "action_id": offered_ids[5],
+    })
+    assert omitted.status_code == 409
+    assert omitted.json()["detail"]["code"] == "ACTION_INVALID"
+    assert len(queries) == before and len(prompts) == 2
+
+
+def test_bi_many_disclosures_survive_with_metrics_in_reply_and_reopen(bi_client, monkeypatch):
+    from app.services.agent.ui import _bi_evidence
+
+    client, _db = bi_client
+    audit = _bi_evidence.audit_bi_blocks
+    limitations = tuple(f"测试限制 {number:02d}：" + "说明" * 600 for number in range(40))
+
+    def with_many_limitations(result, blocks):
+        retained, notices = audit(result, blocks)
+        return retained, (*notices, *limitations, limitations[0])
+
+    monkeypatch.setattr(_bi_evidence, "audit_bi_blocks", with_many_limitations)
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=_contract_spec()),
+                          _signing_report_request())
+    for blocks in _reply_and_replay_blocks(client, "一季度签约金额"):
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+        text = "\n".join(b["text"] for b in blocks if b["type"] == "notice")
+        assert all(text.count(limitation) == 1 for limitation in limitations)
+
+
+@pytest.mark.parametrize("via_refinement", [False, True], ids=["text", "confirmed-action"])
+def test_bi_top_category_comparison_does_not_treat_hidden_prior_group_as_zero(bi_client, monkeypatch, via_refinement):
+    client, db = bi_client
+    original = db.get(Contract, 11)
+    for contract_id, signed, owner_id, amount in ((12, date(2026, 2, 10), "2", 100),
+                                                  (13, date(2026, 2, 11), "7", 200)):
+        db.add(Contract(
+            id=contract_id, team_id=1, customer_id=1, opportunity_id=10,
+            contract_number=f"HT-{contract_id}", contract_name=f"测试合同{contract_id}", user_count=1,
+            total_amount=Decimal(amount), status=ContractStatus.EFFECTIVE,
+            license_type=original.license_type, standard_unit_price=original.standard_unit_price,
+            signing_date=signed, created_time=datetime.combine(signed, datetime.min.time()),
+            owner_id=owner_id, creator_id=original.creator_id,
+        ))
+    db.commit()
+    spec = _contract_spec().model_copy(update={
+        "group_by": ["owner_id"], "top_n": 1, "time_field": "signing_date",
+        "compare_period": None if via_refinement else "previous_period",
+        "filters": [CRMFilter(field="signing_date", operator="between", value=["2026-03-01", "2026-03-31"])],
+    })
+    prompts = []
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    }, prompts=prompts)
+    question = "按签约日期看三月排名第一的负责人的合同金额"
+    if via_refinement:
+        initial = client.post("/api/v1/assistant/conversation/messages", json={
+            "client_request_id": "req_top_owner", "expected_version": _open_version(client), "text": question,
+        })
+        assert initial.status_code == 200
+        conversation = initial.json()["conversation"]
+        compare = next(a for a in conversation["messages"][-1]["ui"]["suggested_actions"]
+                       if a["label"] == "对比上一周期")
+        response = client.post("/api/v1/assistant/conversation/refinement", json={
+            "client_request_id": "req_top_owner_compare", "expected_version": conversation["version"],
+            "action_id": compare["action_id"],
+        })
+        assert response.status_code == 200
+        reply = response.json()["conversation"]["messages"][-1]
+        reopen = next(m for m in _open_conversation(client)["messages"] if m["id"] == reply["id"])
+        displays = (_display_blocks(message["ui"]) for message in (reply, reopen))
+    else:
+        displays = _reply_and_replay_blocks(client, f"{question}，并对比上一周期")
+    for blocks in displays:
+        chart = next(b for b in blocks if b["type"] == "chart")
+        assert chart["series"][0]["values"][0]["value"] == 180000.0
+        assert [s["role"] for s in chart["series"]] == ["primary"]
+        assert any(b["type"] == "notice" and "上期分组" in b["text"] for b in blocks)
+    assert len(prompts) == 2
+
+
+@pytest.mark.parametrize("owner", ["2", 2], ids=["typed-equality", "coerced-equality"])
+def test_bi_categorical_prior_zero_requires_a_proven_group_bound(bi_client, monkeypatch, owner):
+    client, _db = bi_client
+    key = "contract_count"
+    spec = _contract_spec().model_copy(update={
+        "metrics": [CRMMetric(key=key, operator="count")], "projection": [key],
+        "group_by": ["owner_id"], "top_n": 1, "time_field": "signing_date", "compare_period": "previous_period",
+        "filters": [
+            CRMFilter(field="signing_date", operator="between", value=["2026-03-01", "2026-03-31"]),
+            CRMFilter(field="owner_id", operator="eq", value=owner),
+        ],
+    })
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=spec), {
+        "purpose": "report", "targets": [BIRequestTarget.from_spec(spec)],
+    })
+    proves_bound = isinstance(owner, str)
+    for blocks in _reply_and_replay_blocks(client, "指定负责人三月签约合同数，并对比上一周期"):
+        chart = next(b for b in blocks if b["type"] == "chart")
+        expected = [("primary", 1.0), ("comparison", 0.0)] if proves_bound else [("primary", 1.0)]
+        assert [(s["role"], s["values"][0]["value"]) for s in chart["series"]] == expected
+        assert any(b["type"] == "notice" and "上期分组" in b["text"] for b in blocks) is not proves_bound
+
+
+def test_bi_single_legal_clarification_option_does_not_execute(bi_client, monkeypatch):
+    client, db = bi_client
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [SimpleNamespace(code="contract:view:all")],
+    )
+    blocked = CRMQuerySpec(
+        resource="payment_plan", metrics=[CRMMetric(key="overdue_amount", operator="sum", field="planned_amount")],
+        projection=["overdue_amount"],
+    )
+    plan = BIPlannerOutput(mode="clarify", clarification=BIClarificationPlan(
+        ambiguity_key="performance", title="确认业绩口径", prompt="要查询哪种业绩？", options=[
+            BIClarificationOption(
+                value="signed", label="合同签约金额", locked_definition="合同签约金额", query_spec=_contract_spec(),
+            ),
+            BIClarificationOption(value="overdue", label="逾期金额", locked_definition="逾期金额", query_spec=blocked),
+        ],
+    ))
+    queries = []
+
+    def runner(stmt, budget_ms):
+        queries.append(stmt)
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    _install_bi_transport(
+        monkeypatch, plan, {"purpose": "clarify", "targets": []}, executor=BIAnalyticsExecutor(runner=runner),
+    )
+    for blocks in _reply_and_replay_blocks(client, "看看 2026 年一季度的业绩"):
+        notice = next(b for b in blocks if b["type"] == "notice" and "尚未执行查询" in b["text"])
+        assert "确认" in notice["text"]
+        assert "合同金额" in notice["text"] and "签约日期" in notice["text"]
+        assert "逾期金额" not in notice["text"]
+        assert not any(b["type"] in {"chart", "metric_group", "table", "interaction"} for b in blocks)
+    assert queries == []
+
+def test_bi_original_question_wins_over_attachment_text_in_reply_and_replay(bi_client, monkeypatch, tmp_path):
+    client, _db = bi_client
+    attachment_text = "截图里的指标是合同数量。"
+    count_target = BIRequestTarget(metric_keys=["contract_count"], filters=[_q1_window("signing_date")])
+    count_spec = CRMQuerySpec(
+        resource="contract", metrics=[CRMMetric(key="contract_count", operator="count")],
+        projection=["contract_count"], filters=[_q1_window("signing_date")],
+    )
+
+    class Planner(_SequencePlanner):
+        async def extract_request(self, db, *, text, **kwargs):
+            if attachment_text in text:
+                return BIRequest(purpose="report", targets=[count_target])
+            return await super().extract_request(db, text=text, **kwargs)
+
+    class Vision:
+        async def extract(self, _db, **_kwargs):
+            return attachment_text
+
+    monkeypatch.setattr(api, "file_storage_service", FileStorageService(base_dir=str(tmp_path)))
+    api._conversation_service = ConversationService(
+        classifier=_StaticClassifier(_bi_decision()),
+        bi_orchestrator=BIAnalyticsOrchestrator(planner=Planner(
+            [BIPlannerOutput(mode="query", query_spec=count_spec)], requests=[_signing_report_request()],
+        )),
+        vision_extractor=Vision(),
+    )
+    upload = client.post(
+        "/api/v1/assistant/attachments", files={"file": ("report.png", b"\x89PNG\r\n\x1a\n" + bytes(32), "image/png")},
+    )
+    assert upload.status_code == 200
+    response = client.post(
+        "/api/v1/assistant/conversation/messages",
+        json={
+            "client_request_id": "req_bi_attachment",
+            "expected_version": _open_version(client),
+            "text": "2026年一季度签约总金额是多少？",
+            "attachments": [upload.json()],
+        },
+    )
+    assert response.status_code == 200
+    for conversation in (response.json()["conversation"], _open_conversation(client)):
+        blocks = _display_blocks(conversation["messages"][-1]["ui"])
+        assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+
 
 
 def test_bi_s5_clarification_submission_freezes_card(bi_client):
-    client, _db = bi_client
+    client, db = bi_client
     clarify_out = BIPlannerOutput(
         mode="clarify",
         clarification=BIClarificationPlan(
@@ -310,7 +1476,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
             ],
         ),
     )
-    planner = _SequencePlanner([clarify_out])
+    planner = _SequencePlanner([clarify_out], requests=[BIRequest(purpose="clarify", targets=[])])
     api._conversation_service = ConversationService(
         classifier=_StaticClassifier(_bi_decision()),
         bi_orchestrator=BIAnalyticsOrchestrator(planner=planner),
@@ -322,6 +1488,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
         json={"client_request_id": "req_clarify_1", "expected_version": version, "text": "看看一季度业绩"},
     )
     assert resp1.status_code == 200
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
     version = resp1.json()["conversation"]["version"]
     msg1 = [m for m in resp1.json()["conversation"]["messages"] if m["role"] == "assistant"][-1]
     interaction = next(b for b in msg1["ui"]["blocks"] if b["type"] == "interaction")
@@ -329,7 +1496,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
     submit_action_id = interaction["submit_action_id"]
     assert submit_action_id
 
-    # Submit clarification deterministically (no second planner call)
+    # Submit the clarification without either model stage.
     resp2 = client.post(
         "/api/v1/assistant/conversation/clarification",
         json={
@@ -340,8 +1507,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
         },
     )
     assert resp2.status_code == 200
-    version = resp2.json()["conversation"]["version"]
-    assert planner.calls == 1
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
     assistant_msgs = [m for m in resp2.json()["conversation"]["messages"] if m["role"] == "assistant"]
     assert len(assistant_msgs) == 2
 
@@ -353,6 +1519,14 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
 
     # Second assistant message has the analytics result
     assert any(b["type"] == "metric_group" for b in assistant_msgs[1]["ui"]["blocks"])
+
+    replay = _open_conversation(client)
+    version = replay["version"]
+    stored_msg = next(m for m in replay["messages"] if m["id"] == msg1["id"])
+    stored_interaction = next(b for b in stored_msg["ui"]["blocks"] if b["type"] == "interaction")
+    assert stored_interaction["state"] == "SUBMITTED"
+    assert stored_interaction["submit_action_id"] is None
+    assert stored_interaction["submitted_values"] == {"value": "contract_amount"}
 
     # Re-submitting the same clarification returns HTTP 409 ACTION_ALREADY_CONSUMED
     resp3 = client.post(
@@ -367,22 +1541,103 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
     assert resp3.status_code == 409
     assert resp3.json()["detail"]["code"] == "ACTION_ALREADY_CONSUMED"
 
-
-def test_bi_sse_stream_emits_process_blocks_and_final_reply(bi_client):
-    client, _db = bi_client
-    planner = _SequencePlanner(
-        [BIPlannerOutput(mode="attribution", query_spec=_contract_spec(), attribution_focus="签约下滑原因")]
+    unknown = client.post(
+        "/api/v1/assistant/conversation/clarification",
+        json={
+            "client_request_id": "req_clarify_unknown",
+            "expected_version": _open_version(client),
+            "submit_action_id": "clarify_nonexistent",
+            "value": "contract_amount",
+        },
     )
+    assert unknown.status_code == 409
+    assert unknown.json()["detail"]["code"] == "ACTION_INVALID"
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+
+    pending = client.post(
+        "/api/v1/assistant/conversation/messages",
+        json={
+            "client_request_id": "req_clarify_unselected",
+            "expected_version": _open_version(client),
+            "text": "再看看一季度业绩",
+        },
+    )
+    assert pending.status_code == 200
+    pending_msg = pending.json()["conversation"]["messages"][-1]
+    pending_interaction = next(b for b in pending_msg["ui"]["blocks"] if b["type"] == "interaction")
+    assert pending_interaction["state"] == "ACTIVE"
+    assert pending_interaction["submit_action_id"]
+
+    # Seed the historical unselected state; there is no unselected-freeze endpoint.
+    entry = db.query(AssistantConversationEntry).filter_by(client_request_id="req_clarify_unselected").one()
+    entry.command_json = {
+        **entry.command_json,
+        "query_ui": {**entry.command_json["query_ui"], "clarification_frozen": True},
+    }
+    db.commit()
+
+    replay = _open_conversation(client)
+    stored_msg = next(m for m in replay["messages"] if m["id"] == pending_msg["id"])
+    stored_interaction = next(b for b in stored_msg["ui"]["blocks"] if b["type"] == "interaction")
+    assert stored_interaction["state"] == "READ_ONLY"
+    assert stored_interaction["submit_action_id"] is None
+    assert not stored_interaction["submitted_values"]
+    assert (planner.plan_calls, planner.extract_calls) == (2, 2)
+
+
+@pytest.mark.parametrize("reject_drilldown", [False, True], ids=["rank-only", "drilldown-rejected"])
+def test_bi_sse_stream_emits_process_blocks_and_final_reply(bi_client, monkeypatch, reject_drilldown):
+    client, db = bi_client
+    # March already has a signed contract; give its comparison period real data too.
+    db.add(Contract(
+        team_id=1, customer_id=1, opportunity_id=10, contract_number="HT-2026-02",
+        contract_name="阿尔法二月合同", total_amount=Decimal("240000"), status=ContractStatus.EFFECTIVE,
+        signing_date=date(2026, 2, 10), user_count=10, license_type="standard",
+        standard_unit_price=Decimal("24000"), owner_id="2", creator_id="2",
+    ))
+    db.commit()
+    march = CRMFilter(field="signing_date", operator="between", value=["2026-03-01", "2026-03-31"])
+    spec = _contract_spec().model_copy(update={
+        "filters": [march], "time_field": "signing_date", "time_grain": "month", "compare_period": "mom",
+    })
+    request = BIRequest(purpose="attribution", targets=[BIRequestTarget(
+        metric_keys=["contract_total_amount"], filters=[march],
+        time_field="signing_date", time_grain="month", compare_period="mom",
+    )])
+    planner = _SequencePlanner(
+        [BIPlannerOutput(mode="query", query_spec=spec)], requests=[request],
+    )
+    class Executor(BIAnalyticsExecutor):
+        async def execute(self, query, context):
+            if reject_drilldown and query.group_by:
+                raise CRMQueryExecutionError(QueryError(
+                    code="PERMISSION_DENIED", message="customer drilldown not authorized", retryable=False,
+                ))
+            return await super().execute(query, context)
+
+    activity_reads = []
+
+    def record_activity_read(*_args, **kwargs):
+        activity_reads.append(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        "app.services.agent.bi.orchestrator.read_authorized_customer_activities", record_activity_read,
+    )
+    synthesizer = _FakeSynthesizer()
     api._conversation_service = ConversationService(
         classifier=_StaticClassifier(_bi_decision()),
-        bi_orchestrator=BIAnalyticsOrchestrator(planner=planner, synthesizer=_FakeSynthesizer()),
+        bi_orchestrator=BIAnalyticsOrchestrator(planner=planner, executor=Executor(), synthesizer=synthesizer),
     )
 
     version = _open_version(client)
     with client.stream(
         "POST",
         "/api/v1/assistant/conversation/messages/stream",
-        json={"client_request_id": "req_sse_001", "expected_version": version, "text": "为什么合同金额下降了"},
+        json={
+            "client_request_id": "req_sse_001", "expected_version": version,
+            "text": "按签约日期看，2026年3月签约总额为什么比2月低，哪些客户有贡献？",
+        },
     ) as resp:
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
@@ -397,9 +1652,73 @@ def test_bi_sse_stream_emits_process_blocks_and_final_reply(bi_client):
             events.append((current_event, json.loads(line.removeprefix("data: "))))
             current_event = None
 
-    process_events = [payload for name, payload in events if name == "process"]
-    reply_events = [payload for name, payload in events if name == "reply"]
+    assert events and events[-1][0] == "reply"
+    assert all(name == "process" for name, _ in events[:-1])
+    process_events = [ProcessBlock.model_validate(payload) for _, payload in events[:-1]]
     assert len(process_events) >= 2
-    assert all(ev["type"] == "process" for ev in process_events)
-    assert len(reply_events) == 1
-    assert reply_events[0]["conversation"]["messages"][-1]["ui"]["schema_version"] == "crm.agent.ui.v1"
+    reply = ConversationReply.model_validate(events[-1][1])
+    assert reply.conversation.version > version
+    message = reply.conversation.messages[-1]
+    assert message.role == "assistant" and message.ui is not None
+    assert message.ui.schema_version == "crm.agent.ui.v1"
+    assert message.ui.state == "final" and message.ui.metadata.route == "QUERY"
+
+    streamed_statuses = [{item.key: item.status for item in block.items} for block in process_events]
+    expected_statuses = {
+        "quant_primary": "COMPLETED",
+        "quant_drilldown": "FAILED" if reject_drilldown else "SKIPPED",
+        "qual_activities": "SKIPPED",
+        "synthesize": "SKIPPED",
+    }
+    assert streamed_statuses[-1] == expected_statuses
+    for statuses in streamed_statuses:
+        assert statuses.get("quant_drilldown") != "COMPLETED"
+        for key in ("qual_activities", "synthesize"):
+            assert statuses[key] in {"PENDING", "SKIPPED"}
+    assert activity_reads == []
+    assert synthesizer.calls == 0
+
+    entry = db.query(AssistantConversationEntry).filter_by(client_request_id="req_sse_001").one()
+    assert {step["key"]: step["status"] for step in entry.command_json["process_steps"]} == expected_statuses
+
+    replay = _open_conversation(client)
+    stored_msg = next(m for m in replay["messages"] if m["id"] == message.id)
+    for ui in (events[-1][1]["conversation"]["messages"][-1]["ui"], stored_msg["ui"]):
+        blocks = _display_blocks(ui)
+        process = next(b for b in blocks if b["type"] == "process")
+        assert {item["key"]: item["status"] for item in process["items"]} == expected_statuses
+        chart = next(b for b in blocks if b["type"] == "chart")
+        assert [point["key"] for point in chart["points"]] == ["2026-03-01"]
+        assert [(series["key"], series["values"][0]["value"]) for series in chart["series"]] == [
+            ("contract_total_amount", 180000.0), ("contract_total_amount__mom", 240000.0),
+        ]
+        assert any(b["type"] == "notice" and b["tone"] == "warning" and "贡献" in b["text"] for b in blocks)
+        rank = next((b for b in blocks if b["type"] == "table"), None)
+        if reject_drilldown:
+            assert rank is None
+        else:
+            assert rank is not None
+            assert [col["key"] for col in rank["columns"]] == ["dim", "contract_total_amount"]
+            assert [(row["cells"][0]["entity_ref"]["public_id"], row["cells"][1]["value"]["value"])
+                    for row in rank["rows"]] == [("cust_alpha", 180000.0)]
+
+
+def test_judge_intent_routes_moderate_confidence_bi_analytics_for_downstream_clarification():
+    from app.services.assistant.intent import judge_intent
+
+    moderate = _bi_decision().model_copy(
+        update={
+            "confidence": 0.65,
+            "semantic_plan": _bi_decision().semantic_plan.model_copy(update={"confidence": 0.65}),
+        }
+    )
+    verdict = judge_intent(moderate.semantic_plan, moderate.confidence)
+    assert verdict.route == "bi_analytics"
+
+    too_low = _bi_decision().model_copy(
+        update={
+            "confidence": 0.4,
+            "semantic_plan": _bi_decision().semantic_plan.model_copy(update={"confidence": 0.4}),
+        }
+    )
+    assert judge_intent(too_low.semantic_plan, too_low.confidence).route == "refuse"
