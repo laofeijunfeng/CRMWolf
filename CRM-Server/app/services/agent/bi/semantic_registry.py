@@ -156,6 +156,8 @@ class ThemeDefinition:
     derived_metrics: tuple[DerivedMetric, ...] = ()
     public_id_column: str = "id"
     display_column: str | None = None
+    # The date a relative period binds to when the question names no date field (CRM-286).
+    business_date: str | None = None
     _dimensions: Mapping[str, DimensionDefinition] = field(init=False, repr=False, compare=False)
     _metrics: Mapping[str, MetricDefinition] = field(init=False, repr=False, compare=False)
     _derived: Mapping[str, DerivedMetric] = field(init=False, repr=False, compare=False)
@@ -164,6 +166,10 @@ class ThemeDefinition:
         object.__setattr__(self, "_dimensions", MappingProxyType({item.key: item for item in self.dimensions}))
         object.__setattr__(self, "_metrics", MappingProxyType({item.key: item for item in self.metrics}))
         object.__setattr__(self, "_derived", MappingProxyType({item.key: item for item in self.derived_metrics}))
+        if self.business_date is not None:
+            business_dimension = self._dimensions.get(self.business_date)
+            if business_dimension is None or business_dimension.kind != "temporal":
+                raise SemanticRegistryError(f"{self.key}: business_date must be a temporal dimension")
 
     def dimension(self, key: str) -> DimensionDefinition | None:
         return self._dimensions.get(key)

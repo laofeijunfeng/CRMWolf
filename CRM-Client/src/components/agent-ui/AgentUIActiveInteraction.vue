@@ -177,7 +177,7 @@ const {
         tone="neutral"
         :icon="Info"
         role="status"
-        title="已在别处处理，已刷新"
+        :title="block.business_action === 'bi_clarify' ? '这个口径选择已过期，请重新说明口径' : '已在别处处理，已刷新'"
         data-agent-ui-card-notice="expired"
       />
 

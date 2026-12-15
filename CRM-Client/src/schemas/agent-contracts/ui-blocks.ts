@@ -1,7 +1,12 @@
 import { z } from 'zod'
 
 import { CRMResourceSchema, EntityRefSchema } from './common'
-import { AgentErrorCodeSchema, AgentUIActionSchema, AgentUIValueSchema } from './ui-actions'
+import {
+  AgentErrorCodeSchema,
+  AgentUIActionSchema,
+  AgentUIValueSchema,
+  QueryRefinementActionSchema
+} from './ui-actions'
 import { InteractionBlockObjectSchema, validateInteractionBlock } from './ui-interactions'
 import { containsRawHtml, restrictedMarkdownError } from './markdown'
 
@@ -253,7 +258,9 @@ const NoticeBlockObjectSchema = z.object({
   tone: z.enum(['info', 'success', 'warning']),
   code: z.literal('PROPOSAL_UNAVAILABLE').nullable().optional(),
   title: z.string().max(200).nullable().optional(),
-  text: z.string().min(1).max(10000)
+  text: z.string().min(1).max(10000),
+  /** 服务端签发的只读改问入口（BI 没回答项）；只是次要动作，不是主交互。 */
+  actions: z.array(QueryRefinementActionSchema).max(3).optional()
 }).strict()
 
 const ErrorBlockObjectSchema = z.object({

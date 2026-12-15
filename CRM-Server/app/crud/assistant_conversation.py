@@ -188,6 +188,25 @@ def page(
     return list(reversed(rows[:limit])), rows[limit - 1].id if len(rows) > limit else None
 
 
+def latest_replied_entry(
+    db: Session, conversation: AssistantConversation
+) -> AssistantConversationEntry | None:
+    """The newest entry with an assistant reply; a BI clarify card is only answerable while it is this one."""
+
+    return (
+        db.query(AssistantConversationEntry)
+        .filter(
+            AssistantConversationEntry.conversation_id == conversation.id,
+            AssistantConversationEntry.team_id == conversation.team_id,
+            AssistantConversationEntry.user_id == conversation.user_id,
+            AssistantConversationEntry.state == "READY",
+            AssistantConversationEntry.reply_text.isnot(None),
+        )
+        .order_by(AssistantConversationEntry.id.desc())
+        .first()
+    )
+
+
 def claim(
     db: Session,
     conversation: AssistantConversation,
@@ -399,6 +418,59 @@ def claim_root_retry(
     db.commit()
     db.refresh(conversation)
     db.refresh(entry)
+    return conversation.version
+
+
+def claim_clarification_retry(
+    db: Session,
+    conversation: AssistantConversation,
+    entry: AssistantConversationEntry,
+    *,
+    expected_version: int,
+) -> int:
+    """Re-run one owned, retryable BI clarification result: same entry, no model call, no new card."""
+
+    now = business_now()
+    command = entry.command_json if isinstance(entry.command_json, dict) else {}
+    eligible = (
+        entry.conversation_id == conversation.id
+        and entry.team_id == conversation.team_id
+        and entry.user_id == conversation.user_id
+        and entry.state == "READY"
+        and command.get("operation") == "bi_clarification"
+        and command.get("clarification_retryable") is True
+        and conversation.pending_choice_id is None
+        and conversation.busy_entry_id is None
+        and (conversation.lease_expires_at is None or conversation.lease_expires_at <= now)
+    )
+    if not eligible:
+        raise ConversationConflict("会话状态已变化，请刷新后重试。")
+    changed = db.execute(
+        update(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation.id,
+            AssistantConversation.team_id == conversation.team_id,
+            AssistantConversation.user_id == conversation.user_id,
+            AssistantConversation.version == expected_version,
+            AssistantConversation.busy_entry_id.is_(None),
+            AssistantConversation.pending_choice_id.is_(None),
+            or_(
+                AssistantConversation.lease_expires_at.is_(None),
+                AssistantConversation.lease_expires_at <= now,
+            ),
+        )
+        .values(
+            version=AssistantConversation.version + 1,
+            busy_entry_id=entry.public_id,
+            lease_expires_at=now + timedelta(seconds=120),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        db.rollback()
+        raise ConversationConflict("会话状态已变化，请刷新后重试。")
+    db.commit()
+    db.refresh(conversation)
     return conversation.version
 
 

@@ -1383,7 +1383,7 @@ def test_bi_categorical_prior_zero_requires_a_proven_group_bound(bi_client, monk
         assert any(b["type"] == "notice" and "上期分组" in b["text"] for b in blocks) is not proves_bound
 
 
-def test_bi_single_legal_clarification_option_does_not_execute(bi_client, monkeypatch):
+def test_bi_single_legal_clarification_option_is_not_a_card_but_a_named_item_with_a_way_forward(bi_client, monkeypatch):
     client, db = bi_client
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions",
@@ -1411,12 +1411,19 @@ def test_bi_single_legal_clarification_option_does_not_execute(bi_client, monkey
         monkeypatch, plan, {"purpose": "clarify", "targets": []}, executor=BIAnalyticsExecutor(runner=runner),
     )
     for blocks in _reply_and_replay_blocks(client, "看看 2026 年一季度的业绩"):
-        notice = next(b for b in blocks if b["type"] == "notice" and "尚未执行查询" in b["text"])
-        assert "确认" in notice["text"]
-        assert "合同金额" in notice["text"] and "签约日期" in notice["text"]
-        assert "逾期金额" not in notice["text"]
+        text = json.dumps(blocks, ensure_ascii=False)
+        # One executable candidate is not a choice: no card and no option-less "please confirm" sentence.
         assert not any(b["type"] in {"chart", "metric_group", "table", "interaction"} for b in blocks)
+        assert "尚未执行查询" not in text and "目前只有" not in text and "请先确认分析口径" not in text
+        notice = next(b for b in blocks if b["type"] == "notice")
+        assert notice["title"].endswith("看看 2026 年一季度的业绩")
+        assert "有几种统计口径" in notice["text"]
+        # The executable candidate is offered, plus a server-derived sibling so there are two ways forward;
+        # the blocked one never appears.
+        assert [action["label"] for action in notice["actions"]] == ["合同签约金额", "合同金额按合同金额段"]
+        assert "逾期金额" not in text
     assert queries == []
+
 
 def test_bi_original_question_wins_over_attachment_text_in_reply_and_replay(bi_client, monkeypatch, tmp_path):
     client, _db = bi_client
@@ -1538,7 +1545,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
     frozen_interaction = next(b for b in assistant_msgs[0]["ui"]["blocks"] if b["type"] == "interaction")
     assert frozen_interaction["state"] == "SUBMITTED"
     assert frozen_interaction["submit_action_id"] is None
-    assert frozen_interaction["submitted_values"] == {"value": "contract_amount"}
+    assert frozen_interaction["submitted_values"] == {"choice": "contract_amount"}
 
     # Second assistant message has the analytics result
     assert any(b["type"] == "metric_group" for b in assistant_msgs[1]["ui"]["blocks"])
@@ -1549,7 +1556,7 @@ def test_bi_s5_clarification_submission_freezes_card(bi_client):
     stored_interaction = next(b for b in stored_msg["ui"]["blocks"] if b["type"] == "interaction")
     assert stored_interaction["state"] == "SUBMITTED"
     assert stored_interaction["submit_action_id"] is None
-    assert stored_interaction["submitted_values"] == {"value": "contract_amount"}
+    assert stored_interaction["submitted_values"] == {"choice": "contract_amount"}
 
     # Re-submitting the same clarification returns HTTP 409 ACTION_ALREADY_CONSUMED
     resp3 = client.post(
@@ -1850,7 +1857,7 @@ def test_bi_unregistered_item_notice_reply_and_replay(bi_client, monkeypatch):
         assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
         notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
         assert notice["title"] == "没有回答：大合同金额占比"
-        assert notice["text"] == "没有登记这个指标。"
+        assert notice["text"] == "没有登记「大合同金额占比」这个指标或它的计算规则，所以没有给出数字。"
         # The answered metric's card precedes the unanswered notice.
         types = [b["type"] for b in blocks]
         assert types.index("metric_group") < blocks.index(notice)
@@ -1874,9 +1881,13 @@ def test_bi_permission_denied_target_is_named_without_numbers(bi_client, monkeyp
         assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
         notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
         assert "已确认回款金额" in notice["title"]
-        assert notice["text"] == "没有查看权限。"
-        assert not any(b.get("tone") == "warning" and b["type"] == "notice" and "回款" in b.get("text", "")
-                       for b in blocks)
+        assert notice["text"] == "没有「已确认回款金额」的查看权限。"
+        # The denied item is named once; no other warning mentions it (no scope-clip disclosure leaks).
+        assert not any(
+            b.get("tone") == "warning" and b["type"] == "notice" and "回款" in b.get("text", "")
+            and not str(b.get("id", "")).startswith(("b_notice_bi_unanswered_", "b_notice_bi_status_"))
+            for b in blocks
+        )
 
 
 def test_bi_person_group_renders_member_name_in_reply_and_replay(bi_client, monkeypatch):
@@ -1946,7 +1957,7 @@ def test_bi_clarification_option_denied_after_issue_names_unanswered_item(bi_cli
     assert _metric_values(blocks) == {}
     notice = next(b for b in blocks if b["type"] == "notice" and b.get("title", "").startswith("没有回答："))
     assert "已确认回款金额" in notice["title"]
-    assert notice["text"] == "没有查看权限。"
+    assert notice["text"] == "没有「已确认回款金额」的查看权限。"
     reopened = _open_conversation(client)
     assert reopened["messages"][-1]["ui"] == reply_msg["ui"]
 
@@ -1961,7 +1972,180 @@ def test_bi_unregistered_only_request_replies_with_named_notice_and_no_numbers(b
         blocks = _display_blocks(message["ui"])
         assert not any(b["type"] in {"metric_group", "chart", "table"} for b in blocks)
         notice = next(b for b in blocks if b["type"] == "notice")
-        assert notice["title"] == "没有回答：大合同金额占比"
-        assert notice["text"] == "没有登记这个指标。"
+        assert notice["title"] == "这项没有回答：大合同金额占比"
+        assert notice["text"] == "没有登记「大合同金额占比」这个指标或它的计算规则，所以没有给出数字。"
         assert "没有回答：大合同金额占比" in message["text"]
         assert "合同总额" not in message["text"] and "180000" not in message["text"]
+
+
+def _two_option_card():
+    count_spec = CRMQuerySpec(
+        resource="contract", metrics=[CRMMetric(key="contract_count", operator="count", field=None)],
+        filters=[
+            CRMFilter(field="signing_date", operator="gte", value="2026-01-01"),
+            CRMFilter(field="signing_date", operator="lte", value="2026-03-31"),
+        ],
+        projection=["contract_count"],
+    )
+    return BIPlannerOutput(mode="clarify", clarification=BIClarificationPlan(
+        ambiguity_key="performance", title="确认业绩口径", prompt="请选择业绩口径：", options=[
+            BIClarificationOption(
+                value="contract_amount", label="合同签约金额", locked_definition="合同签约金额",
+                query_spec=_contract_spec(),
+            ),
+            BIClarificationOption(
+                value="contract_count", label="合同数量", locked_definition="合同数量", query_spec=count_spec,
+            ),
+        ],
+    ))
+
+
+def test_bi_unselected_card_is_read_only_once_superseded_and_expires_by_ttl(bi_client):
+    client, db = bi_client
+    planner = _SequencePlanner(
+        [_two_option_card(), BIPlannerOutput(mode="query", query_spec=_contract_spec())],
+        requests=[BIRequest(purpose="report", targets=[]), _signing_report_request()],
+    )
+    api._conversation_service = ConversationService(
+        classifier=_StaticClassifier(_bi_decision()), bi_orchestrator=BIAnalyticsOrchestrator(planner=planner),
+    )
+    resp1 = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_card_ttl_1", "expected_version": _open_version(client), "text": "看看一季度业绩",
+    })
+    assert resp1.status_code == 200
+    card_msg = [m for m in resp1.json()["conversation"]["messages"] if m["role"] == "assistant"][-1]
+    card = next(b for b in card_msg["ui"]["blocks"] if b["type"] == "interaction")
+    assert card["state"] == "ACTIVE"
+    stored = db.query(AssistantConversationEntry).filter_by(client_request_id="req_card_ttl_1").one()
+    # The expiry the projection reads is the one the record was issued with.
+    assert (
+        stored.command_json["query_ui"]["clarification_expires_at"]
+        == stored.command_json["bi_clarification"]["expires_at"]
+    )
+
+    # The user asks something else without choosing: the old card folds to read-only on the server.
+    resp2 = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_card_ttl_2", "expected_version": _open_version(client),
+        "text": "再看看一季度合同金额",
+    })
+    assert resp2.status_code == 200
+    for messages in (
+        [m for m in resp2.json()["conversation"]["messages"] if m["role"] == "assistant"],
+        [m for m in _open_conversation(client)["messages"] if m["role"] == "assistant"],
+    ):
+        old_card = next(b for b in messages[0]["ui"]["blocks"] if b["type"] == "interaction")
+        assert old_card["state"] == "READ_ONLY" and old_card["submit_action_id"] is None
+    # The candidates were never consent: a crafted submit on the superseded card is refused.
+    stale = client.post("/api/v1/assistant/conversation/clarification", json={
+        "client_request_id": "req_card_ttl_stale", "expected_version": _open_version(client),
+        "submit_action_id": card["submit_action_id"], "value": "contract_amount",
+    })
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "ACTION_EXPIRED"
+
+    # Past its TTL, an unselected card is projected as EXPIRED and cannot be chosen anymore.
+    stored.command_json = {
+        **stored.command_json,
+        "query_ui": {**stored.command_json["query_ui"], "clarification_expires_at": "2026-01-01T00:00:00+00:00"},
+        "bi_clarification": {
+            **stored.command_json["bi_clarification"], "expires_at": "2026-01-01T00:00:00+00:00",
+        },
+    }
+    db.commit()
+    replay = next(m for m in _open_conversation(client)["messages"] if m["id"] == card_msg["id"])
+    expired = next(b for b in replay["ui"]["blocks"] if b["type"] == "interaction")
+    assert expired["state"] == "EXPIRED" and expired["submit_action_id"] is None
+
+
+def test_bi_clarification_transient_failure_keeps_the_choice_and_retries_without_a_new_card(bi_client):
+    client, db = bi_client
+    _seed_receipt(db)
+    planner = _SequencePlanner([_two_option_card()], requests=[BIRequest(purpose="report", targets=[])])
+    fail = {"now": True}
+
+    def runner(stmt, budget_ms):
+        if fail["now"]:
+            raise CRMQueryExecutionError(QueryError(code="UPSTREAM_TIMEOUT", message="查询超时", retryable=True))
+        return run_readonly_statement(db, stmt, budget_ms=budget_ms)
+
+    api._conversation_service = ConversationService(
+        classifier=_StaticClassifier(_bi_decision()),
+        bi_orchestrator=BIAnalyticsOrchestrator(planner=planner, executor=BIAnalyticsExecutor(runner=runner)),
+    )
+    resp1 = client.post("/api/v1/assistant/conversation/messages", json={
+        "client_request_id": "req_card_retry_1", "expected_version": _open_version(client), "text": "看看一季度业绩",
+    })
+    card = next(b for b in resp1.json()["conversation"]["messages"][-1]["ui"]["blocks"] if b["type"] == "interaction")
+    resp2 = client.post("/api/v1/assistant/conversation/clarification", json={
+        "client_request_id": "req_card_retry_2", "expected_version": _open_version(client),
+        "submit_action_id": card["submit_action_id"], "value": "contract_amount",
+    })
+    assert resp2.status_code == 200
+    assistant_msgs = [m for m in resp2.json()["conversation"]["messages"] if m["role"] == "assistant"]
+    frozen = next(b for b in assistant_msgs[0]["ui"]["blocks"] if b["type"] == "interaction")
+    assert frozen["state"] == "SUBMITTED" and frozen["submitted_values"] == {"choice": "contract_amount"}
+    failed = assistant_msgs[-1]
+    blocks = _display_blocks(failed["ui"])
+    notice = next(b for b in blocks if b["type"] == "notice")
+    assert notice["title"] == "查询没完成 · 可以重试"
+    assert not any(b["type"] in {"interaction", "metric_group", "chart", "table"} for b in blocks)
+    retry = next(a for a in failed["ui"]["suggested_actions"] if a["type"] == "retry")
+    entry_id = failed["id"].removesuffix(":reply")
+    assert retry["action_id"] == f"retry:{entry_id}"
+    stored = db.query(AssistantConversationEntry).filter_by(public_id=entry_id).one()
+    assert stored.command_json["clarification_retryable"] is True
+
+    # The retry re-runs only the stored choice: no model stage, no new card.
+    fail["now"] = False
+    resp3 = client.post(
+        f"/api/v1/assistant/conversation/entries/{entry_id}/retry",
+        json={"expected_version": _open_version(client)},
+    )
+    assert resp3.status_code == 200
+    assert (planner.plan_calls, planner.extract_calls) == (1, 1)
+    blocks = _display_blocks(resp3.json()["conversation"]["messages"][-1]["ui"])
+    assert _metric_values(blocks) == {"contract_total_amount": 180000.0}
+    assert not any(b["type"] == "interaction" for b in blocks)
+    db.refresh(stored)
+    assert "clarification_retryable" not in stored.command_json
+    # A finished result is not retryable again.
+    again = client.post(
+        f"/api/v1/assistant/conversation/entries/{entry_id}/retry",
+        json={"expected_version": _open_version(client)},
+    )
+    assert again.status_code == 409
+
+
+def test_bi_notice_follow_up_runs_through_the_refinement_endpoint(bi_client, monkeypatch):
+    client, _db = bi_client
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="query", query_spec=_contract_spec()), {
+        "purpose": "report",
+        "targets": [],
+        "unresolved": [{
+            "phrase": "大合同金额占比", "reason": "unregistered_metric",
+            # No period: the seeded contract was signed in March, outside any current quarter.
+            "follow_ups": [
+                {"metric_keys": ["contract_total_amount"], "group_by": ["amount_band"]},
+                {"metric_keys": ["contract_count"], "group_by": ["amount_band"]},
+            ],
+        }],
+    })
+    reply, replay = _reply_and_replay_messages(client, "本季度大合同金额占比多少", request_id="req_followups")
+    for blocks in (_display_blocks(reply["ui"]), _display_blocks(replay["ui"])):
+        status = next(b for b in blocks if b["id"] == "b_notice_bi_status_1")
+        assert status["title"] == "这项没有回答：大合同金额占比"
+        assert [action["label"] for action in status["actions"]] == ["合同金额按合同金额段", "合同数按合同金额段"]
+        assert all(action["type"] == "query_refinement" for action in status["actions"])
+        assert not any(b["type"] in {"metric_group", "chart", "table"} for b in blocks)
+    action_id = status["actions"][0]["action_id"]
+    run = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_followups_run", "expected_version": _open_version(client), "action_id": action_id,
+    })
+    assert run.status_code == 200
+    blocks = _display_blocks(run.json()["conversation"]["messages"][-1]["ui"])
+    assert any(b["type"] in {"chart", "table"} for b in blocks)
+    # One entry per follow-up; a second click is already consumed.
+    dup = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_followups_again", "expected_version": _open_version(client),
+        "action_id": action_id,
+    })
+    assert dup.status_code == 409 and dup.json()["detail"]["code"] == "ACTION_ALREADY_CONSUMED"

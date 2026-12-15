@@ -51,6 +51,14 @@
 - 查询按 `team_id` 隔离，跨模块取各模块列表页 `:own` 谓词的交集；裁剪必须经 `provenance.scope_clipped` 披露。`crm.agent.ui.v1` 封闭追加 `ChartBlock`、`AnalysisContextBlock`、`provenance` 与 `refinement_patch`，字段见 `CRM-Docs/design-agent/runtime/analytics-ui-contract.md`。
 - 决策依据：`docs/adr/0010-bi-semantic-layer-and-scope-intersection.md`。本次仅文档契约，无代码与数据库迁移；新增 block 须前后端同批发布、同批回滚。
 
+## 销售助手口径澄清（CRM-286）
+
+- 口径歧义是服务端事实：歧义词在 `app/services/agent/bi/ambiguity_registry.py` 登记（首批「业绩」「健康度」），模型只在结构化输出里提名命中哪个登记项，选项文案、定义与查询条件由服务端生成；是否澄清仍由模型提名决定，不用关键词触发。
+- 相对时间由服务端换算：模型输出 `period{unit, offset, length}`，不计算日期；服务端按业务时区取一次「今天」并绑定到业务日期，同一轮所有指标共用一个窗口。
+- 回答状态由服务端给出：已答 / 未答按请求项计数，没回答项的原因取固定类别，改问入口是服务端签发的 `query_refinement`；没有选项的「请确认口径」文字回复取消，候选不足按「没有回答」处理；服务端已给出改问入口的未登记概念不被模型提名的卡覆盖，入口不足 2 个时服务端按登记指标补足。
+- 澄清卡是可恢复的等待状态：选中即执行已存选项、不调模型、不重新出卡；30 分钟未选投影为 `EXPIRED`，用户已问下一句则投影为 `READ_ONLY`，两种情况提交都返回 `ACTION_EXPIRED`；选中后查询瞬时失败只重跑已存选项。
+- 决策依据：`docs/adr/0010-bi-semantic-layer-and-scope-intersection.md` 附录与 `CRM-Docs/design-agent/runtime/analytics-clarification-contract.md`。无数据库迁移；`NoticeBlock.actions` 前后端同批发布、同批回滚。
+
 ## 领域词汇
 
 - **客户活动（Customer Activity）**：客户下的跟进记录或会议纪要。本期只有“新增”和“删除”，没有修改操作。

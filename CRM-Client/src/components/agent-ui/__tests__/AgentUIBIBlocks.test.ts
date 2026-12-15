@@ -488,4 +488,149 @@ describe('AgentUIMessage BI envelope', () => {
     expect(wrapper.get('[data-agent-ui-notice="titled"]').attributes('aria-label')).toBe('没有回答：客户健康度分数')
     expect(wrapper.text()).toContain('没有登记这个指标。')
   })
+
+  it('renders server-issued follow-ups under the answer status and forwards their action id', async () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 104,
+      turn_id: 'acm_bi_4:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [
+        {
+          id: 'b_metric_group_1',
+          type: 'metric_group',
+          metrics: [{ key: 'contract_total_amount', label: '合同金额', value: { kind: 'money', value: 8624000, display: '¥862.4万' } }],
+        },
+        {
+          id: 'b_notice_bi_status_1',
+          type: 'notice',
+          tone: 'info',
+          title: '已回答 1 项，1 项没有回答',
+          text: '没有回答的是「客户健康度分数」，原因见下方。',
+        },
+        {
+          id: 'b_notice_bi_unanswered_1',
+          type: 'notice',
+          tone: 'warning',
+          title: '没有回答：客户健康度分数',
+          text: '没有登记「客户健康度分数」这个指标或它的计算规则，所以没有给出数字。',
+          actions: [
+            { type: 'query_refinement', action_id: 'ref_status', label: '客户状态分布' },
+            { type: 'query_refinement', action_id: 'ref_paid', label: '已确认回款额' },
+          ],
+        },
+      ],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '已回答 1 项，1 项没有回答' },
+    }
+
+    const wrapper = mount(AgentUIMessage, { props: { message } })
+    const html = wrapper.html()
+    // Status first, then the answered metric, then the unanswered item with its way forward.
+    expect(html.indexOf('已回答 1 项')).toBeLessThan(html.indexOf('合同金额'))
+    expect(html.indexOf('合同金额')).toBeLessThan(html.indexOf('没有回答：客户健康度分数'))
+    const followUps = wrapper.get('[data-agent-ui-notice-actions]')
+    expect(followUps.text()).toContain('可以改问：')
+    const buttons = followUps.findAll('button').map((button) => button.text())
+    expect(buttons).toEqual(['客户状态分布', '已确认回款额'])
+    await followUps.findAll('button')[1]?.trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['ref_paid']])
+  })
+
+  it('disables notice follow-ups with the rest of the message', () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 105,
+      turn_id: 'acm_bi_5:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [{
+        id: 'b_notice_bi_status_1',
+        type: 'notice',
+        tone: 'warning',
+        title: '这项没有回答：大合同金额占比',
+        text: '没有登记「大合同金额占比」这个指标或它的计算规则，所以没有给出数字。',
+        actions: [{ type: 'query_refinement', action_id: 'ref_band', label: '合同金额按合同金额段' }],
+      }],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '这项没有回答：大合同金额占比' },
+    }
+    const wrapper = mount(AgentUIMessage, { props: { message, disabled: true } })
+    expect(wrapper.get('[data-agent-ui-notice-actions] button').attributes('disabled')).toBeDefined()
+  })
+
+  it('folds an expired clarify card into a read-only line that says what to do next', () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 106,
+      turn_id: 'acm_bi_6:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [{
+        id: 'b_interaction_1',
+        type: 'interaction',
+        interaction_id: 'clarify_9',
+        interaction_type: 'choice',
+        business_action: 'bi_clarify',
+        state: 'EXPIRED',
+        prompt: '「业绩」有 3 种统计口径，请选择',
+        submit_action_id: null,
+        selection_mode: 'single',
+        min_selections: 1,
+        max_selections: 1,
+        fields: [],
+        facts: [],
+        disposition_items: [],
+        allow_cancel: false,
+        submit_label: '提交',
+        options: [{ value: 'signed_amount', label: '有效合同签约额', disabled: true }],
+      }],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'CLARIFY', accessibility_label: '「业绩」有 3 种统计口径，请选择' },
+    }
+    const wrapper = mount(AgentUIMessage, { props: { message } })
+    expect(wrapper.find('[role="radio"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('「业绩」有 3 种统计口径，请选择 · 请重新说明口径')
+    expect(wrapper.text()).toContain('已过期')
+  })
+
+  it('folds a selected clarify card into a read-only line naming the chosen option', () => {
+    const message: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 107,
+      turn_id: 'acm_bi_7:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [{
+        id: 'b_interaction_1',
+        type: 'interaction',
+        interaction_id: 'clarify_10',
+        interaction_type: 'choice',
+        business_action: 'bi_clarify',
+        state: 'SUBMITTED',
+        prompt: '「业绩」有 3 种统计口径，请选择',
+        submit_action_id: null,
+        selection_mode: 'single',
+        min_selections: 1,
+        max_selections: 1,
+        fields: [],
+        facts: [],
+        disposition_items: [],
+        allow_cancel: false,
+        submit_label: '提交',
+        submitted_values: { choice: 'confirmed_payment_amount' },
+        options: [
+          { value: 'contract_signed_amount', label: '有效合同签约额', disabled: false },
+          { value: 'confirmed_payment_amount', label: '已确认回款额', disabled: false },
+        ],
+      }],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'CLARIFY', accessibility_label: '「业绩」有 3 种统计口径，请选择' },
+    }
+    const wrapper = mount(AgentUIMessage, { props: { message } })
+    expect(wrapper.find('[role="radio"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('「业绩」有 3 种统计口径，请选择 · 已选「已确认回款额」')
+    expect(wrapper.text()).toContain('已处理')
+  })
 })

@@ -208,6 +208,8 @@ interface LostSend {
   onNotSaved: () => void
   /** The server confirmed it landed after the response was lost. */
   onAccepted?: (() => void) | undefined
+  /** A classified 409 (e.g. ACTION_EXPIRED) the caller explains on its own card; true suppresses the generic banner. */
+  onRejected?: ((error: unknown) => boolean) | undefined
 }
 type KeyedSend = Omit<LostSend, 'phase'>
 interface CommandDispatch {
@@ -1326,10 +1328,11 @@ const dispatchConversation = async (
       // A rejected command must not stay replayable or look still in progress.
       resultPending.value = false
       if (failure === 'conflict') {
+        const explained = keyed?.onRejected?.(error) === true
         await refreshConversation()
         if (disposed || navigation !== navigationVersion) return { outcome: 'conflict', detail: conflictDetail(error) }
         if (conversation.value?.has_pending_request !== true) restoreUnacceptedText()
-        historyError.value = SESSION_UPDATED_MESSAGE
+        if (!explained) historyError.value = SESSION_UPDATED_MESSAGE
       } else {
         restoreUnacceptedText()
         historyError.value = failure === 'auth' ? LOGIN_EXPIRED_MESSAGE : REJECTED_SUBMIT_MESSAGE
@@ -1428,6 +1431,16 @@ const handleRefinement = async (actionId: string): Promise<void> => {
   if (result.outcome === 'accepted') scrollToBottomForce(true)
 }
 
+/** The 409 codes the clarification endpoint returns for a card that can no longer be chosen. */
+const rejectionCode = (error: unknown): string => {
+  if (!isAxiosError(error)) return ''
+  const data: unknown = error.response?.data
+  const detail: unknown = data !== null && typeof data === 'object' && 'detail' in data ? data.detail : null
+  return detail !== null && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string'
+    ? detail.code
+    : ''
+}
+
 const handleClarification = async (submitActionId: string, value: string): Promise<void> => {
   if (disposed || busy.value || conversation.value === null || submitActionId.trim() === '' || value.trim() === '') return
   const fingerprint = `clarification:${submitActionId}:${value}`
@@ -1442,6 +1455,11 @@ const handleClarification = async (submitActionId: string, value: string): Promi
     fingerprint,
     cardNotice: false,
     onNotSaved: () => undefined,
+    onRejected: (error) => {
+      // The server already folded the card (EXPIRED / SUBMITTED after refresh); only the card speaks.
+      if (rejectionCode(error) === 'ACTION_EXPIRED') interactionNotices.value[submitActionId] = { kind: 'expired' }
+      return ['ACTION_EXPIRED', 'ACTION_ALREADY_CONSUMED'].includes(rejectionCode(error))
+    },
   })
   if (result.outcome === 'accepted') scrollToBottomForce(true)
 }
@@ -2561,18 +2579,21 @@ const openAssistantLink = (link: ConversationLink): void => {
   if (target !== null) void router?.push(target)
 }
 
-const hasChartDrilldownAction = (entry: ChatEntry, actionId: string): boolean => {
+/** A server-issued action rendered inside a block (notice follow-up, chart drilldown), not the bottom bar. */
+const inlineRefinementAction = (entry: ChatEntry, actionId: string): boolean => {
   const ui = entry.ui
   if (ui == null) return false
   return flattenAgentUIBlocks(ui.blocks).some((block) => (
-    block.type === 'chart'
-    && (block.categories?.some((category) => category.drilldown_action_id === actionId) ?? false)
+    (block.type === 'chart'
+      && (block.categories?.some((category) => category.drilldown_action_id === actionId) ?? false))
+    || (block.type === 'notice'
+      && (block.actions?.some((action) => action.action_id === actionId && action.type === 'query_refinement') ?? false))
   ))
 }
 
 const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
   const action = entry.ui?.suggested_actions.find((item) => item.action_id === actionId)
-  if (action?.type === 'query_refinement' || hasChartDrilldownAction(entry, actionId)) {
+  if (action?.type === 'query_refinement' || inlineRefinementAction(entry, actionId)) {
     void handleRefinement(actionId)
     return
   }

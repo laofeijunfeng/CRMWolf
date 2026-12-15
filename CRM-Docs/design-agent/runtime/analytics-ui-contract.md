@@ -1,7 +1,7 @@
 # 分析结果 UI 契约
 
 - **用途：**冻结 `/assistant` 只读分析结果在 `crm.agent.ui.v1` 中的字段、类型、长度与枚举。
-- **适用范围：**`ChartBlock`、`ProvenanceMetadata`、`AnalysisContextBlock`、`QueryRefinementAction`，以及 `MetricGroupBlock` / `TableBlock` 的口径字段。
+- **适用范围：**`ChartBlock`、`ProvenanceMetadata`、`AnalysisContextBlock`、`QueryRefinementAction`，以及 `MetricGroupBlock` / `TableBlock` 的口径字段。澄清卡生命周期、`NoticeBlock.actions` 与回答状态见[分析澄清契约](analytics-clarification-contract.md)。
 - **权威性：**本文件拥有上述字段契约；分路与载体见 [Agent UI 平台边界](agent-ui-platform.md)，底座不变量见 [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)。
 - **相关规范：**[交互编排策略](interaction-policy.md) · [权限边界](../governance/permission-boundary.md) · [颜色 Token](../../design-system/foundations/color-tokens.md)
 
@@ -93,8 +93,8 @@
 
 ## 交付状态
 
-| 契约 | 已支持 | 仅公共基础设施 | `/assistant` 已接线 | 历史或未验证 | 本次改变 | 验证证据 |
-| --- | --- | --- | --- | --- | --- | --- |
-| ChartBlock / ProvenanceMetadata / AnalysisContextBlock | 否 | 否 | 否 | 未实现 | 冻结字段 | 文档检查 |
-| QueryRefinementAction | 仅 `type/action_id/label` | 是（schema 与 zod） | 否（宿主只处理 `retry`） | 未验证 | 冻结 `refinement_patch` | 文档检查 |
-| MetricGroupBlock / TableBlock | 是 | 是 | 否（查询只产出 Text / EntityList / Error） | 未验证 | 追加可选 `provenance` | 文档检查 |
+| 契约 | 已支持 | `/assistant` 已接线 | 验证证据 |
+| --- | --- | --- | --- |
+| ChartBlock / ProvenanceMetadata / AnalysisContextBlock | 是 | 是 | 单测 + 真实页面 |
+| QueryRefinementAction（含 `refinement_patch`） | 是 | 是 | 单测 + 回放用例 |
+| MetricGroupBlock / TableBlock（含 `provenance`） | 是 | 是 | 单测 + `verify_route` 复现 |
