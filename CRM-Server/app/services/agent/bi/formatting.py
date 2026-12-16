@@ -26,5 +26,14 @@ def format_display(value: Decimal, value_format: AnalyticsValueFormat) -> str:
     return f"{_sign(rounded)}{abs(rounded):.1f}%"
 
 
+def format_point_display(value: Decimal) -> str:
+    """A ratio difference in percentage points with an explicit sign, e.g. ``+2.4pt`` / ``-4.7pt``."""
+
+    rounded = (value * 100).quantize(_TENTH, rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        return f"{abs(rounded):.1f}pt"
+    return f"{'-' if rounded < 0 else '+'}{abs(rounded):.1f}pt"
+
+
 def _sign(rounded: Decimal) -> str:
     return "-" if rounded < 0 else ""

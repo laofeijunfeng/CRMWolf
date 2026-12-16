@@ -27,6 +27,7 @@ from app.services.agent.bi.ambiguity_registry import (
 from app.services.agent.bi.answer_contract import (
     BIRequest,
     BIRequestTarget,
+    _dimension,
     _resolve_dimension,
     _trend_group_cap,
     bind_period,
@@ -37,6 +38,18 @@ from app.services.agent.bi.answer_contract import (
     supports_sort,
     target_specs,
     time_basis,
+)
+from app.services.agent.bi.attribution_evidence import (
+    NO_ACTIVITY_TEXT,
+    OVERDUE_RESOURCE,
+    ROUTE_STEP,
+    SKIPPED_STEP,
+    SKIPPED_STEP_DESCRIPTION,
+    STEP_TITLES,
+    PaymentRateEvidence,
+    follow_up_specs,
+    latest_activity_text,
+    payment_rate_evidence,
 )
 from app.services.agent.bi.compiler import MAX_BUCKETS, MAX_SERIES, AggregateCompiler, coarsen_grain
 from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, BIAnalyticsExecutor, run_readonly_statement
@@ -160,6 +173,8 @@ class AnswerStatus:
     unanswered: int
     unnamed: int = 0
     waiting: bool = False
+    # The server-owned evidence pack answered: the status says data is given, causes are not judged.
+    evidence: bool = False
 
     @property
     def total(self) -> int:
@@ -317,6 +332,9 @@ class ProcessStepSnapshot:
 
 
 StepCallback = Callable[[list[ProcessStepSnapshot]], Awaitable[None]]
+SubmitCallback = Callable[
+    [CRMQuerySpec, Literal["RUNNING", "COMPLETED", "FAILED"], str | None], Awaitable[None]
+]
 
 
 @dataclass(frozen=True)
@@ -337,6 +355,10 @@ class BIOrchestrationResult:
     process_steps: list[dict[str, object]] = field(default_factory=list)
     unanswered: tuple[UnansweredItem, ...] = ()
     answer_status: AnswerStatus | None = None
+    # Set only by the payment-rate evidence path (CRM-287); drives table shape, captions and audit.
+    evidence: PaymentRateEvidence | None = None
+    # Per-entity factual notes (customer public id -> text) shown as a table column; never a cause.
+    row_notes: dict[str, str] = field(default_factory=dict)
 
 
 _ClarifyRange = tuple[date, date]
@@ -450,7 +472,7 @@ def build_analysis_context(
         _add("metric", metric.key, "指标", display)
 
     for flt in spec.filters:
-        dim = theme.dimension(flt.field) if theme is not None else None
+        dim = _dimension(registry, spec.resource, flt.field)
         if dim is not None and dim.kind == "temporal":
             _add("time_window", flt.field, dim.label, _format_filter_display(flt))
         else:
@@ -469,7 +491,8 @@ def build_analysis_context(
         )
 
     for dim_key in spec.group_by:
-        dim = theme.dimension(dim_key) if theme is not None else None
+        # A dotted path (contract.owner_id) names a dimension on a joined theme; show its label, not its key.
+        dim = _dimension(registry, spec.resource, dim_key)
         _add("dimension", dim_key, "分组维度", dim.label if dim is not None else dim_key)
 
     if not items:
@@ -1472,6 +1495,24 @@ class BIAnalyticsOrchestrator:
             "registry": self._registry, "deadline_at": tool_context.deadline_at,
         }
         request = await self._planner.extract_request(tool_context.db, text=question, **model_context)
+        turn_period = request.period or next(
+            (target.period for target in request.targets if target.period is not None), None,
+        )
+        prior_specs = [
+            spec for spec in (
+                previous_context.spec if previous_context is not None else None,
+                previous_context.supplemental_spec if previous_context is not None else None,
+            ) if spec is not None
+        ]
+        targets, unregistered = requested_specs(request, self._registry, prior=prior_specs, today=today)
+        scope = request.targets[0].scope if request.targets else "accessible"
+        evidence = payment_rate_evidence(request, targets, registry=self._registry, today=today, scope=scope)
+        if evidence is not None:
+            # The pack replaces the model's obligations and needs no plan: a cause is never judged,
+            # the two registered facts are always given (CRM-287).
+            return await self._answer_evidence(
+                evidence, tool_context, conversation_id=conversation_id, on_step=on_step,
+            )
         plan: BIPlannerOutput | None
         planner_failure: AssistantLLMError | None = None
         try:
@@ -1484,20 +1525,10 @@ class BIAnalyticsOrchestrator:
                 raise
             logger.info("BI planner output invalid; answering the extracted request")
             plan, planner_failure = None, exc
-        turn_period = request.period or next(
-            (target.period for target in request.targets if target.period is not None), None,
-        )
         if plan is not None and plan.query_spec is not None:
             plan = plan.model_copy(update={
                 "query_spec": bind_period(plan.query_spec, plan.period or turn_period, self._registry, today=today),
             })
-        prior_specs = [
-            spec for spec in (
-                previous_context.spec if previous_context is not None else None,
-                previous_context.supplemental_spec if previous_context is not None else None,
-            ) if spec is not None
-        ]
-        targets, unregistered = requested_specs(request, self._registry, prior=prior_specs, today=today)
         limitations: list[str] = []
         issued: dict[str, IssuedRefinementRecord] = {}
         unanswered, unnamed, issued_unanswered = self._named_unanswered(
@@ -1505,7 +1536,6 @@ class BIAnalyticsOrchestrator:
             turn_period=turn_period, today=today, conversation_id=conversation_id, tool_context=tool_context,
         )
         issued.update(issued_unanswered)
-        scope = request.targets[0].scope if request.targets else "accessible"
         nomination = self._registry_nomination(
             request, question=question, previous_context=previous_context, targets=targets,
             turn_period=turn_period, today=today, scope=scope,
@@ -1662,6 +1692,113 @@ class BIAnalyticsOrchestrator:
             )
         return result
 
+    async def _answer_evidence(
+        self,
+        evidence: PaymentRateEvidence,
+        tool_context: AgentToolContext,
+        *,
+        conversation_id: int,
+        on_step: StepCallback | None,
+    ) -> BIOrchestrationResult:
+        """Answer a payment-rate attribution question with the server-owned evidence pack (CRM-287).
+
+        Two registered queries replace the model's obligations: the monthly rate against the previous
+        month, then the customers holding the largest overdue unpaid amounts. The cause is never judged;
+        the last process step says so instead of reading activities or calling a model.
+        """
+
+        steps = [
+            ProcessStepSnapshot(
+                key, title,
+                "COMPLETED" if key == ROUTE_STEP else "SKIPPED" if key == SKIPPED_STEP else "PENDING",
+                SKIPPED_STEP_DESCRIPTION if key == SKIPPED_STEP else None,
+            )
+            for key, title in STEP_TITLES
+        ]
+        step_index = {key: index for index, (key, _) in enumerate(STEP_TITLES)}
+
+        async def emit() -> None:
+            if on_step is not None:
+                await on_step(list(steps))
+
+        async def on_submit(
+            spec: CRMQuerySpec, status: Literal["RUNNING", "COMPLETED", "FAILED"], description: str | None,
+        ) -> None:
+            index = step_index[evidence.step_for(spec)]
+            steps[index] = replace(steps[index], status=status, description=description)
+            await emit()
+
+        await emit()
+        limitations: list[str] = []
+        unanswered: list[UnansweredItem] = []
+        issued: dict[str, IssuedRefinementRecord] = {}
+        try:
+            main, supplemental, _executions, issued_targets = await self._answer_targets(
+                None, [evidence.trend_spec, evidence.overdue_spec], tool_context, limitations, unanswered,
+                conversation_id=conversation_id, on_submit=on_submit,
+            )
+        except CRMQueryExecutionError:
+            # Only a failed first submission raises: the second never ran.
+            for index in (1, 2):
+                if steps[index].status in ("PENDING", "RUNNING"):
+                    steps[index] = replace(steps[index], status="FAILED" if index == 1 else "SKIPPED")
+            await emit()
+            raise
+        issued.update(issued_targets)
+        for index in (1, 2):
+            if steps[index].status in ("PENDING", "RUNNING"):  # rejected before any submission
+                steps[index] = replace(steps[index], status="FAILED")
+        await emit()
+        result = (
+            BIOrchestrationResult(kind="analytics")
+            if main is None
+            else self._result_with_actions(
+                main, tool_context=tool_context, conversation_id=conversation_id,
+                previous_context=None, supplemental=supplemental,
+            )
+        )
+        follow_ups: list[QueryRefinementAction] = []
+        if result.analysis_context is not None:
+            follow_ups, issued_follow_ups = self._issue_follow_ups(
+                [
+                    (label, spec, [RefinementPatchOp(op="set", target="dimension", key=group, display=label)])
+                    for label, group, spec in follow_up_specs(evidence)
+                ],
+                conversation_id=conversation_id, tool_context=tool_context, base_context=result.analysis_context,
+            )
+            issued.update(issued_follow_ups)
+        overdue = next(
+            (
+                item for item in (main, supplemental)
+                if item is not None and item.resource == OVERDUE_RESOURCE and item.status == "SUCCESS"
+            ),
+            None,
+        )
+        row_notes = self._latest_activity_notes(overdue, tool_context) if overdue is not None else {}
+        answered = sum(item is not None for item in (main, supplemental))
+        status = AnswerStatus(answered=answered, unanswered=_count_items(unanswered), evidence=answered > 0)
+        return replace(
+            result, supplemental_result=supplemental, limitations=tuple(limitations), unanswered=tuple(unanswered),
+            issued_refinements={**result.issued_refinements, **issued},
+            suggested_actions=[*result.suggested_actions, *follow_ups],
+            answer_status=status, evidence=evidence, row_notes=row_notes,
+            process_steps=[step.to_dict() for step in steps],
+        )
+
+    @staticmethod
+    def _latest_activity_notes(overdue: CRMAnalyticsResult, tool_context: AgentToolContext) -> dict[str, str]:
+        """One factual line per listed customer: the date and summary of their latest activity."""
+
+        refs = _ranked_customer_refs(overdue)
+        notes = {ref.public_id: NO_ACTIVITY_TEXT for ref in refs}
+        for activity in read_authorized_customer_activities(
+            tool_context.db, team_id=tool_context.team_id, user_id=tool_context.user_id,
+            permission_codes=tool_context.permission_codes, customer_refs=refs, limit_per_customer=1,
+        ):
+            # One activity per customer; a customer whose latest activity has no text keeps the placeholder.
+            notes[activity.customer_ref.public_id] = latest_activity_text(activity.activity_date, activity.summary)
+        return notes
+
     def _registry_nomination(
         self,
         request: BIRequest,
@@ -1742,6 +1879,8 @@ class BIAnalyticsOrchestrator:
         *,
         conversation_id: int,
         tool_context: AgentToolContext,
+        # Bound context lets the host render the entry in the bottom action bar, not only in notices.
+        base_context: AnalysisContextState | None = None,
     ) -> tuple[list[QueryRefinementAction], dict[str, IssuedRefinementRecord]]:
         """Issue up to three executable follow-ups as server-stored refinements; invalid ones never appear.
 
@@ -1773,7 +1912,7 @@ class BIAnalyticsOrchestrator:
                 action_id = f"ref_{uuid4().hex[:16]}"
                 patch = RefinementPatch(ops=ops)
                 issued[action_id] = IssuedRefinementRecord(
-                    action_id=action_id, label=label, base_context=None, target_spec=prepared,
+                    action_id=action_id, label=label, base_context=base_context, target_spec=prepared,
                     refinement_patch=patch, expires_at=expires_at, consumed_at=None,
                     conversation_id=conversation_id, team_id=tool_context.team_id, user_id=tool_context.user_id,
                 )
@@ -1921,6 +2060,8 @@ class BIAnalyticsOrchestrator:
         unanswered: list[UnansweredItem],
         *,
         conversation_id: int,
+        # Reports each submission's lifecycle so a caller can narrate its own process steps.
+        on_submit: SubmitCallback | None = None,
     ) -> tuple[CRMAnalyticsResult | None, CRMAnalyticsResult | None, int, dict[str, IssuedRefinementRecord]]:
         results: list[CRMAnalyticsResult] = []
         submitted: list[CRMQuerySpec] = []
@@ -2006,15 +2147,21 @@ class BIAnalyticsOrchestrator:
                 budget_exhausted = True
                 break
             submitted.append(candidate)
+            outcome: Literal["COMPLETED", "FAILED"] = "COMPLETED"
+            if on_submit is not None:
+                await on_submit(candidate, "RUNNING", None)
             try:
                 result = await self._execute_aligned(candidate, context, limitations)
             except CRMQueryExecutionError as exc:
+                outcome = "FAILED"
                 logger.info("BI answer submission failed: resource=%s code=%s", candidate.resource, exc.error.code)
                 if exc.error.code == "QUERY_LIMIT_EXCEEDED":
                     # The limited query keeps its slot and cap; only different validated work may
                     # use what remains of this request.
                     failure = failure or exc
                     limited_keys.update(metric.key for metric in candidate.metrics)
+                    if on_submit is not None:
+                        await on_submit(candidate, outcome, "超出查询上限，本次没有返回。")
                     if results:
                         break
                     continue
@@ -2024,6 +2171,8 @@ class BIAnalyticsOrchestrator:
                     # A service failure is disclosed as a limitation, not as an unanswerable request.
                     service_failed = True
                     limitations.append("补充查询未在本次请求内完成，已保留查到的结果。")
+                if on_submit is not None:
+                    await on_submit(candidate, outcome, "查询没有完成，本次没有返回。")
                 break
             if result is not None:
                 results.append(result)
@@ -2031,6 +2180,11 @@ class BIAnalyticsOrchestrator:
             else:
                 # The executor returned something the server cannot align with the submitted spec.
                 unverified_keys.update(metric.key for metric in candidate.metrics)
+                outcome = "FAILED"
+            if on_submit is not None:
+                await on_submit(
+                    candidate, outcome, None if result is not None else "未能核对查询结果，本次没有返回。",
+                )
         if failure is not None and not results:
             raise failure
 

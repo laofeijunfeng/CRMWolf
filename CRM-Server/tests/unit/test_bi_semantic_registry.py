@@ -148,8 +148,8 @@ def test_dotted_path_longer_than_three_hops_does_not_resolve() -> None:
             id="duplicate-metric-across-themes",
         ),
         pytest.param(
-            [_theme("customer", metrics=(MetricDefinition("n", "数量", "count", "number", "条数", field="amount"),))],
-            id="count-with-field",
+            [_theme("customer", metrics=(MetricDefinition("n", "数量", "count", "number", "去重", field="no_such"),))],
+            id="count-with-unknown-column",
         ),
         pytest.param(
             [_theme("customer", metrics=(MetricDefinition("s", "合计", "sum", "money", "合计"),))],

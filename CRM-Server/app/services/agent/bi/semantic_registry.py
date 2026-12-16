@@ -71,7 +71,11 @@ class DimensionDefinition:
 
 @dataclass(frozen=True)
 class MetricDefinition:
-    """One registered aggregate; specs must match operator and field exactly."""
+    """One registered aggregate; specs must match operator and field exactly.
+
+    A ``count`` without ``field`` counts rows; with ``field`` it counts that column's distinct
+    values (a deduplicated entity count), which a time axis may never bucket.
+    """
 
     key: str
     label: str
@@ -304,8 +308,8 @@ class SemanticRegistry:
         if len({item.key for item in theme.metrics}) != len(theme.metrics):
             raise SemanticRegistryError(f"{theme.key}: duplicate metric key")
         for metric in theme.metrics:
-            if (metric.operator == "count") != (metric.field is None):
-                raise SemanticRegistryError(f"{theme.key}.{metric.key}: only count metrics omit field")
+            if metric.operator != "count" and metric.field is None:
+                raise SemanticRegistryError(f"{theme.key}.{metric.key}: value aggregates require a field")
             if metric.measure is not None and metric.operator != "sum":
                 raise SemanticRegistryError(f"{theme.key}.{metric.key}: custom measure requires sum operator")
             if metric.field is not None:

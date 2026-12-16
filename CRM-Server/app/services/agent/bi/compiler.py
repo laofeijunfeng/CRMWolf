@@ -763,7 +763,9 @@ class AggregateCompiler:
             val_expr = pk
 
         if metric.operator == "count":
-            inner = case((rule, pk), else_=None) if rule is not None else pk
+            # A count with a field counts that column's distinct values; otherwise it counts rows.
+            counted = val_expr if metric.field else pk
+            inner = case((rule, counted), else_=None) if rule is not None else counted
             return [func.count(func.distinct(inner))]
         if metric.operator == "sum":
             inner = case((rule, val_expr), else_=None) if rule is not None else val_expr
