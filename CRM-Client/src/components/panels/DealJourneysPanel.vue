@@ -11,12 +11,7 @@ import { Button } from '@/components/ui/button'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import type { DealJourney } from '@/api/dealJourney'
-
-const PURCHASE_TYPE_LABELS: Record<string, string> = {
-  NEW: '新购',
-  RENEWAL: '续购',
-  EXPANSION: '增购'
-}
+import { dealJourneyPurchaseTypeLabel } from '@/utils/dealJourney'
 
 interface Props {
   customerId: string
@@ -50,11 +45,6 @@ const handleView = (journey: DealJourney): void => {
 
 const handleCopy = (journey: DealJourney): void => {
   emit('copy', journey)
-}
-
-const purchaseTypeLabel = (purchaseType: string | null): string | null => {
-  if (purchaseType === null) return null
-  return PURCHASE_TYPE_LABELS[purchaseType] ?? null
 }
 
 watch(
@@ -96,8 +86,8 @@ watch(
         <span>{{ item.current_board_stage_label }}</span>
         <span> · </span>
         <AmountText :value="item.amount" size="sm" tone="primary" />
-        <span v-if="purchaseTypeLabel(item.purchase_type) !== null">
-          · {{ purchaseTypeLabel(item.purchase_type) }}
+        <span v-if="dealJourneyPurchaseTypeLabel(item.purchase_type) !== null">
+          · {{ dealJourneyPurchaseTypeLabel(item.purchase_type) }}
         </span>
       </template>
 

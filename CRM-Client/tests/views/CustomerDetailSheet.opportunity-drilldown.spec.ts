@@ -25,6 +25,7 @@ const customerApi = vi.hoisted(() => ({
 const customerTimelineApi = vi.hoisted(() => ({ getCustomerTimeline: vi.fn() }))
 const dealJourneyApi = vi.hoisted(() => ({
   listByCustomer: vi.fn(),
+  listTradePartyByCustomer: vi.fn(),
   getByCustomer: vi.fn(),
 }))
 const invoiceApi = vi.hoisted(() => ({ getInvoiceTitles: vi.fn() }))
@@ -374,6 +375,7 @@ describe('CustomerDetailSheet journey drilldown', () => {
       status_band: null,
     })
     dealJourneyApi.listByCustomer.mockResolvedValue([journeyFixture()])
+    dealJourneyApi.listTradePartyByCustomer.mockResolvedValue([])
     dealJourneyApi.getByCustomer.mockResolvedValue(journeyFixture())
     invoiceApi.getInvoiceTitles.mockResolvedValue({ invoice_titles: [] })
     deploymentApi.list.mockResolvedValue([])
