@@ -19,10 +19,12 @@ from app.core import deps
 from app.core.database import Base
 from app.models.contract import Contract
 from app.models.customer_activity import CustomerActivity
+from app.models.customer_license import CustomerLicense
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct, CustomerStatus
 from app.models.deal_journey import CustomerDealJourney
 from app.models.deployment import DeploymentInfo
 from app.models.lead import Lead, LeadProduct, LeadSource, LeadStatus
+from app.models.license_application import LicenseApplication
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
@@ -54,6 +56,8 @@ def db_session():
         LeadProduct.__table__,
         CustomerActivity.__table__,
         DeploymentInfo.__table__,
+        LicenseApplication.__table__,
+        CustomerLicense.__table__,
         FollowUpTask.__table__,
         Opportunity.__table__,
         Contract.__table__,

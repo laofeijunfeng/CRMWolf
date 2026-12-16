@@ -10,6 +10,7 @@ import { postListExport, type ListExportPayload } from '@/api/listExport'
 import type { PaginatedResponse } from '@/types/pagination'
 import { logger } from '@/utils/logger'
 import type { AcquisitionSourceInfo } from '@/schemas/acquisition-source'
+import type { CustomerDetailLicenseItem, CustomerLicenseItem } from '@/utils/licenseStatus'
 import {
   ConvertResponseSchema,
   CustomerResponseSchema,
@@ -167,6 +168,8 @@ export interface CustomerCreate {
   license_expiry_date?: string | null
   license_is_permanent?: boolean | null
   license_authorized_users?: number | null
+  /** 手填授权的产品 */
+  license_product_public_id?: string | null
   primary_contact?: ContactCreate | null
 }
 
@@ -184,6 +187,8 @@ export interface CustomerUpdate {
   license_expiry_date?: string | null
   license_is_permanent?: boolean | null
   license_authorized_users?: number | null
+  /** 手填授权的产品；不传表示沿用当前手填授权的产品 */
+  license_product_public_id?: string | null
   product_public_id?: string | null
 }
 
@@ -292,6 +297,10 @@ export interface CustomerResponse extends CustomerAnalysisFields {
   primary_contact_name?: string | null
   primary_contact_mobile?: string | null
   products?: { public_id: string; name: string }[]
+  /** 每个产品的当前授权，后端已按紧急度排好序 */
+  licenses?: CustomerLicenseItem[] | CustomerDetailLicenseItem[]
+  /** 全部产品名，按产品固定顺序 */
+  product_names?: string[]
   derived_status?: string | null
   derived_status_label?: string | null
   derived_stage_hint?: string | null
@@ -358,6 +367,10 @@ export interface CustomerDetailResponse extends CustomerAnalysisFields {
   product_public_id?: string | null
   product_name?: string | null
   products?: { public_id: string; name: string }[]
+  /** 每个产品的当前授权，后端已按紧急度排好序 */
+  licenses?: CustomerDetailLicenseItem[]
+  /** 全部产品名，按产品固定顺序 */
+  product_names?: string[]
 }
 
 export interface ContactCreate {

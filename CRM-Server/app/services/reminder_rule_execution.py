@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -14,10 +15,12 @@ from app.models.approval import Approval
 from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
+from app.models.customer_license import CustomerLicense
 from app.models.deal_journey import CustomerDealJourney, CustomerDealJourneyEvent, DealJourneyEventType
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan
+from app.models.product import Product
 from app.models.reminder_rule import ReminderRule
 from app.models.reminder_rule_run import ReminderRuleRun
 from app.models.sales_commitment import FollowUpTask
@@ -253,8 +256,41 @@ async def _execute_journey_rule(db: Session, rule: ReminderRule, payload: dict, 
     return sent
 
 
+def _customer_license_items(
+    db: Session, team_id: int
+) -> list[tuple[Any, CustomerLicense | None, str, bool]]:
+    """客户对象按当前授权逐条展开: 每个有到期日的授权一条, 每个客户最早到期的那条沿用旧的去重键."""
+    rows = (
+        db.query(Customer, CustomerLicense, Product.name)
+        .join(CustomerLicense, CustomerLicense.customer_id == Customer.id)
+        .outerjoin(Product, Product.id == CustomerLicense.product_id)
+        .filter(
+            Customer.team_id == team_id,
+            CustomerLicense.team_id == team_id,
+            CustomerLicense.is_permanent.is_(False),
+            CustomerLicense.expiry_date.isnot(None),
+        )
+        .order_by(Customer.id.asc(), CustomerLicense.expiry_date.asc(), CustomerLicense.id.asc())
+        .all()
+    )
+    seen_customers: set[int] = set()
+    items: list[tuple[Any, CustomerLicense | None, str, bool]] = []
+    for customer, license_row, product_name in rows:
+        customer_id = int(customer.id)
+        items.append((customer, license_row, str(product_name or ""), customer_id not in seen_customers))
+        seen_customers.add(customer_id)
+    return items
+
+
 def _v2_values(
-    db: Session, rule: ReminderRule, obj: object, needed: set[str], now: datetime
+    db: Session,
+    rule: ReminderRule,
+    obj: object,
+    needed: set[str],
+    now: datetime,
+    *,
+    license_row: CustomerLicense | None = None,
+    product_name: str = "",
 ) -> tuple[dict[str, object], dict[str, str]] | None:
     kind = str(rule.object_type)
     team = int(rule.team_id)
@@ -344,6 +380,10 @@ def _v2_values(
             recipient_values["当前阶段"] = str(obj.current_stage_name or "")
         if kind == "customer" and "last_activity_at" in needed:
             values["last_activity_at"] = _latest_activity_at(db, team, int(obj.id))
+    if kind == "customer" and license_row is not None:
+        values["license_expiry_date"] = license_row.expiry_date
+        recipient_values["产品名称"] = product_name or "未指定产品"
+        recipient_values["到期日期"] = license_row.expiry_date.isoformat() if license_row.expiry_date else ""
     for field in needed & V2_DATE_FIELDS[kind].keys():
         if field not in values:
             values[field] = getattr(obj, field)
@@ -363,8 +403,14 @@ async def _execute_v2_rule(db: Session, rule: ReminderRule, payload: dict, now: 
     conditions = payload["conditions"]
     needed = {condition["field"] for condition in conditions}
     sent = 0
-    for obj in db.query(V2_MODELS[kind]).filter(V2_MODELS[kind].team_id == rule.team_id).all():
-        resolved = _v2_values(db, rule, obj, needed, now)
+    items: list[tuple[Any, CustomerLicense | None, str, bool]] = [
+        (obj, None, "", False)
+        for obj in db.query(V2_MODELS[kind]).filter(V2_MODELS[kind].team_id == rule.team_id).all()
+    ]
+    if kind == "customer" and "license_expiry_date" in needed:
+        items = _customer_license_items(db, int(rule.team_id))
+    for obj, license_row, product_name, legacy_key in items:
+        resolved = _v2_values(db, rule, obj, needed, now, license_row=license_row, product_name=product_name)
         if resolved is None:
             continue
         values, message_values = resolved
@@ -388,7 +434,8 @@ async def _execute_v2_rule(db: Session, rule: ReminderRule, payload: dict, now: 
                         if operator == "older_than_days"
                         else (anchor_date - now.date()).days <= expected
                     )
-                    anchors.append((field, actual.isoformat()))
+                    key_suffix = "" if license_row is None or legacy_key else f":license{license_row.id}"
+                    anchors.append((f"{field}{key_suffix}", actual.isoformat()))
                     if field == "last_effective_event_at":
                         message_values["静默天数"] = str((now.date() - anchor_date).days)
                     message_values["天数"] = str((now.date() - anchor_date).days)
@@ -425,6 +472,11 @@ async def _execute_v2_rule(db: Session, rule: ReminderRule, payload: dict, now: 
             continue
         title = _render(str(payload.get("message_title") or rule.name), message_values)
         content = _render(str(payload["message_template"]), message_values)
+        if license_row is not None and "{产品名称}" not in str(payload["message_template"]):
+            content = (
+                f"{content}\n产品\uff1a{message_values.get('产品名称', '')}"
+                f" \u00b7 到期\uff1a{message_values.get('到期日期', '')}"
+            )
         successful = False
         for user_id in pending:
             receipt = await _deliver(deliver, int(rule.team_id), [user_id], title, content)

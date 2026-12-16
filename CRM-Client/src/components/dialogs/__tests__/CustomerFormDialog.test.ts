@@ -205,6 +205,19 @@ const customerDetail: CustomerDetailResponse = {
   products: [{ public_id: 'prd_crm', name: 'CRM' }],
 }
 
+/** CRM-298：客户唯一的手填授权行，表单里的授权块编辑的就是它。 */
+const manualLicense = {
+  source: 'MANUAL',
+  license_type: 'OFFICIAL',
+  is_permanent: false,
+  expiry_date: '2027-01-01',
+  authorized_users: 50,
+  issued_on: null,
+  application_count: 0,
+  product_public_id: 'prd_crm',
+  product_name: 'CRM',
+}
+
 describe('CustomerFormDialog edit initialization', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -665,21 +678,25 @@ describe('CustomerFormDialog progressive edit sections', () => {
     const vm = wrapper.vm as unknown as {
       licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
       licenseExpiryDateValue: string | null
+      licenseProductValue: string
       setValues: (values: Record<string, unknown>) => void
       onSubmit: (event: Event) => Promise<void>
     }
     vm.licenseTypeValue = 'TRIAL'
     vm.licenseExpiryDateValue = '2026-12-31'
+    vm.licenseProductValue = 'prd_crm'
     vm.setValues({ account_name: '更新客户' })
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
     expect(updateLicense).not.toHaveBeenCalled()
+    // CRM-298：手填授权记在产品名下，所以新建的手填授权要带上产品
     expect(updateCustomer).toHaveBeenCalledWith('customer-1', {
       expected_version: 3,
       account_name: '更新客户',
       license_type: 'TRIAL',
       license_expiry_date: '2026-12-31',
       license_is_permanent: false,
+      license_product_public_id: 'prd_crm',
     })
     expect(wrapper.emitted('refresh')).toBeUndefined()
     expect(wrapper.emitted('success')).toHaveLength(1)
@@ -697,10 +714,12 @@ describe('CustomerFormDialog progressive edit sections', () => {
       licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
       licenseExpiryDateValue: string | null
       licenseIsPermanentValue: boolean
+      licenseProductValue: string
       handleLicenseTypeChange: (value: string) => void
       handleLicensePermanentChange: (value: boolean) => void
       onSubmit: (event: Event) => Promise<void>
     }
+    vm.licenseProductValue = 'prd_crm'
     vm.handleLicenseTypeChange('OFFICIAL')
     vm.licenseExpiryDateValue = '2026-12-31'
     vm.handleLicensePermanentChange(true)
@@ -718,6 +737,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
       license_type: 'OFFICIAL',
       license_expiry_date: null,
       license_is_permanent: true,
+      license_product_public_id: 'prd_crm',
     })
     wrapper.unmount()
   })
@@ -797,6 +817,47 @@ describe('CustomerFormDialog progressive edit sections', () => {
     wrapper.unmount()
   })
 
+  it('blocks a changed hand-typed license that has no product', async () => {
+    vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
+    vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
+    const updateCustomer = vi.spyOn(customerApi, 'updateCustomer')
+    const wrapper = mountEdit()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
+      licenseExpiryDateValue: string | null
+      onSubmit: (event: Event) => Promise<void>
+    }
+    vm.licenseTypeValue = 'TRIAL'
+    vm.licenseExpiryDateValue = '2026-12-31'
+    await vm.onSubmit(new Event('submit'))
+    await flushPromises()
+    expect(updateCustomer).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="customer-license-product-error"]').text()).toBe('手填授权需要选择产品')
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('lets an untouched legacy license without a product save other fields', async () => {
+    vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
+    vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
+    const updateCustomer = vi.spyOn(customerApi, 'updateCustomer').mockResolvedValue({ ...customerDetail, account_name: '更新客户', version: 4 })
+    const wrapper = mountEdit({
+      ...customerDetail,
+      licenses: [{ ...manualLicense, license_type: 'TRIAL' as const, expiry_date: '2026-12-31', product_public_id: null, product_name: null }],
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      setValues: (values: Record<string, unknown>) => void
+      onSubmit: (event: Event) => Promise<void>
+    }
+    vm.setValues({ account_name: '更新客户' })
+    await vm.onSubmit(new Event('submit'))
+    await flushPromises()
+    expect(updateCustomer).toHaveBeenCalledWith('customer-1', { expected_version: 3, account_name: '更新客户' })
+    wrapper.unmount()
+  })
+
   it('counts authorized users in the more-information total', async () => {
     vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
     vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
@@ -832,6 +893,8 @@ describe('CustomerFormDialog progressive edit sections', () => {
       company_scale: '1-50人',
       source_info: { public_id: 'source-1', name: '来源', is_active: true },
       license_authorized_users: 50,
+      // CRM-298：表单里的授权块编辑的是手填授权行
+      licenses: [manualLicense],
     })
     await flushPromises()
     const vm = wrapper.vm as unknown as {
@@ -866,6 +929,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
       license_type: 'TRIAL',
       license_expiry_date: '2026-12-31',
       license_authorized_users: 50,
+      licenses: [manualLicense],
     })
     await flushPromises()
     const vm = wrapper.vm as unknown as {
@@ -904,7 +968,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
     wrapper.unmount()
   })
 
-  it('creates a customer with only an authorized user count', async () => {
+  it('rejects an authorized user count without a license on create', async () => {
     vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
     vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
     const createCustomer = vi.spyOn(customerApi, 'createCustomer').mockResolvedValue({
@@ -917,6 +981,7 @@ describe('CustomerFormDialog progressive edit sections', () => {
     const vm = wrapper.vm as unknown as {
       setValues: (values: Record<string, unknown>) => void
       licenseAuthorizedUsersValue: string
+      errors: Record<string, string | undefined>
       onSubmit: (event: Event) => Promise<void>
     }
     vm.setValues({
@@ -934,13 +999,10 @@ describe('CustomerFormDialog progressive edit sections', () => {
     vm.licenseAuthorizedUsersValue = '50'
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
-    expect(createCustomer).toHaveBeenCalledWith(expect.objectContaining({
-      account_name: '新客户',
-      license_authorized_users: 50,
-    }))
-    const payload = createCustomer.mock.calls[0]?.[0]
-    expect(payload?.license_type).toBeUndefined()
-    expect(payload?.license_expiry_date).toBeUndefined()
+    // CRM-298：授权人数依附于手填授权，只填人数没有可记录的对象
+    expect(createCustomer).not.toHaveBeenCalled()
+    expect(vm.errors['license_authorized_users']).toBe('手填授权需要先填写授权类型和到期日')
+    expect(wrapper.emitted('update:open')).toBeUndefined()
     wrapper.unmount()
   })
 
@@ -1028,10 +1090,12 @@ describe('CustomerFormDialog recovery and close guards', () => {
     const vm = wrapper.vm as unknown as {
       licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
       licenseExpiryDateValue: string | null
+      licenseProductValue: string
       onSubmit: (event: Event) => Promise<void>
     }
     vm.licenseTypeValue = 'OFFICIAL'
     vm.licenseExpiryDateValue = '2026-12-31'
+    vm.licenseProductValue = 'prd_crm'
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
 
@@ -1041,6 +1105,7 @@ describe('CustomerFormDialog recovery and close guards', () => {
       license_type: 'OFFICIAL',
       license_expiry_date: '2026-12-31',
       license_is_permanent: false,
+      license_product_public_id: 'prd_crm',
     })
     expect(wrapper.props('open')).toBe(true)
     expect(wrapper.get('#customer-license-type').attributes('modelvalue')).toBe('OFFICIAL')
@@ -1066,11 +1131,13 @@ describe('CustomerFormDialog recovery and close guards', () => {
     const vm = wrapper.vm as unknown as {
       licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
       licenseExpiryDateValue: string | null
+      licenseProductValue: string
       onSubmit: (event: Event) => Promise<void>
       loadedVersion: number | null
     }
     vm.licenseTypeValue = 'OFFICIAL'
     vm.licenseExpiryDateValue = '2026-12-31'
+    vm.licenseProductValue = 'prd_crm'
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
     expect(wrapper.text()).toContain('其他人可能已经修改了该对象')
@@ -1085,12 +1152,14 @@ describe('CustomerFormDialog recovery and close guards', () => {
 
     vm.licenseTypeValue = 'OFFICIAL'
     vm.licenseExpiryDateValue = '2026-12-31'
+    vm.licenseProductValue = 'prd_crm'
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === '保留当前输入并继续编辑')?.trigger('click')
     await flushPromises()
     expect(vm.licenseTypeValue).toBe('OFFICIAL')
     expect(vm.licenseExpiryDateValue).toBe('2026-12-31')
+    expect(vm.licenseProductValue).toBe('prd_crm')
     expect(vm.loadedVersion).toBe(11)
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
@@ -1100,6 +1169,7 @@ describe('CustomerFormDialog recovery and close guards', () => {
       license_type: 'OFFICIAL',
       license_expiry_date: '2026-12-31',
       license_is_permanent: false,
+      license_product_public_id: 'prd_crm',
     })
     wrapper.unmount()
   })
@@ -1129,10 +1199,12 @@ describe('CustomerFormDialog recovery and close guards', () => {
     const vm = wrapper.vm as unknown as {
       licenseTypeValue: 'TRIAL' | 'OFFICIAL' | null
       licenseExpiryDateValue: string | null
+      licenseProductValue: string
       onSubmit: (event: Event) => Promise<void>
     }
     vm.licenseTypeValue = 'OFFICIAL'
     vm.licenseExpiryDateValue = '2026-12-31'
+    vm.licenseProductValue = 'prd_crm'
     await vm.onSubmit(new Event('submit'))
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === '保留当前输入并继续编辑')?.trigger('click')
@@ -1264,7 +1336,7 @@ describe('CustomerFormDialog recovery and close guards', () => {
     await flushPromises()
     await wrapper.get('#customer-more-info-trigger').trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain('此处只更新客户授权汇总信息，不创建 License 申请、不发起审批，也不修改正式 License 记录。')
+    expect(wrapper.text()).toContain('手填的授权记在这个产品名下，不创建 License 申请、不发起审批，也不修改正式 License 记录。')
     wrapper.unmount()
   })
 

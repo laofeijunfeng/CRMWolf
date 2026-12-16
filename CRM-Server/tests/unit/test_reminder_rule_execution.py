@@ -8,7 +8,11 @@ from sqlalchemy.pool import StaticPool
 from app.core.database import Base
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
+from app.models.customer_license import CustomerLicense
+from app.models.deployment import DeploymentInfo
+from app.models.license_application import LicenseApplication
 from app.models.opportunity import Opportunity
+from app.models.product import Product
 from app.models.reminder_rule import ReminderRule
 from app.models.reminder_rule_run import ReminderRuleRun
 from app.models.role import Role
@@ -31,8 +35,13 @@ def _session():
         UserTeam.__table__,
         Role.__table__,
         UserRole.__table__,
-        Customer.__table__, CustomerProduct.__table__,
+        Customer.__table__,
+        CustomerProduct.__table__,
         CustomerMember.__table__,
+        Product.__table__,
+        DeploymentInfo.__table__,
+        LicenseApplication.__table__,
+        CustomerLicense.__table__,
         Opportunity.__table__,
         CustomerActivity.__table__,
         FollowUpTask.__table__,
@@ -328,15 +337,79 @@ def test_v2_deadline_at_earliest_date_handles_maximum_day_offset():
     now = datetime(2026, 9, 23, 9, 30)
     db.add(User(id=7, email="owner@example.com", name="负责人", status=UserStatus.ACTIVE))
     db.add(UserTeam(user_id=7, team_id=101))
-    db.add(Customer(
-        id=1, team_id=101, account_name="客户", city="上海", owner_id="7", creator_id="7", license_expiry_date=date.min
-    ))
+    db.add(Customer(id=1, team_id=101, account_name="客户", city="上海", owner_id="7", creator_id="7"))
+    # CRM-298: 到期提醒按每个产品的授权行触发, 不再读客户汇总列。
+    db.add(
+        CustomerLicense(team_id=101, customer_id=1, license_type="OFFICIAL", expiry_date=date.min, source="APPLICATION")
+    )
     _v2_rule(db, "customer", [{"field": "license_expiry_date", "operator": "due_in_days", "value": 36500}])
-    assert asyncio.run(
-        execute_due_reminder_rules(db, now=now, deliver=lambda *_args: {"sent": 1, "skipped": 0})
-    ).sent_count == 1
+    assert (
+        asyncio.run(
+            execute_due_reminder_rules(db, now=now, deliver=lambda *_args: {"sent": 1, "skipped": 0})
+        ).sent_count
+        == 1
+    )
 
 
+def test_v2_customer_license_reminder_is_sent_once_per_product_license():
+    import asyncio
+    from datetime import date
+
+    db = _session()
+    now = datetime(2026, 9, 23, 9, 30)
+    db.add(User(id=7, email="owner@example.com", name="负责人", status=UserStatus.ACTIVE))
+    db.add(UserTeam(user_id=7, team_id=101))
+    db.add(Product(id=1, team_id=101, code="A", name="协同办公", created_by="7"))
+    db.add(Product(id=2, team_id=101, code="B", name="数据平台", created_by="7"))
+    db.add(Customer(id=1, team_id=101, account_name="云启", city="上海", owner_id="7", creator_id="7"))
+    db.add(
+        CustomerLicense(
+            id=1,
+            team_id=101,
+            customer_id=1,
+            product_id=1,
+            license_type="TRIAL",
+            expiry_date=date(2026, 9, 28),
+            source="APPLICATION",
+        )
+    )
+    db.add(
+        CustomerLicense(
+            id=2,
+            team_id=101,
+            customer_id=1,
+            product_id=2,
+            license_type="OFFICIAL",
+            expiry_date=date(2026, 10, 8),
+            source="APPLICATION",
+        )
+    )
+    db.add(
+        CustomerLicense(
+            id=3,
+            team_id=101,
+            customer_id=1,
+            product_id=2,
+            license_type="OFFICIAL",
+            is_permanent=True,
+            source="MANUAL",
+        )
+    )
+    _v2_rule(db, "customer", [{"field": "license_expiry_date", "operator": "due_in_days", "value": 30}])
+    delivered = []
+
+    async def deliver(*args):
+        delivered.append(args)
+        return {"sent": 1, "skipped": 0}
+
+    result = asyncio.run(execute_due_reminder_rules(db, now=now, deliver=deliver))
+
+    assert result.sent_count == 2  # 同一客户两个产品到期 -> 两条; 永久授权不提醒
+    contents = sorted(str(args[-1]) for args in delivered)
+    assert "\u4ea7\u54c1\uff1a\u534f\u540c\u529e\u516c \u00b7 \u5230\u671f\uff1a2026-09-28" in contents[0]
+    assert "\u4ea7\u54c1\uff1a\u6570\u636e\u5e73\u53f0 \u00b7 \u5230\u671f\uff1a2026-10-08" in contents[1]
+    # 同一窗口不重复发
+    assert asyncio.run(execute_due_reminder_rules(db, now=now, deliver=deliver)).sent_count == 0
 
 
 def test_v2_rejects_overflowing_day_conditions_and_keeps_scanning():

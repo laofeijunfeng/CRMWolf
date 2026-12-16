@@ -273,6 +273,7 @@ class CustomerCreate(CustomerBase):
     license_expiry_date: date | None = Field(None, description="客户 License 最晚到期时间")
     license_is_permanent: bool | None = Field(None, description="客户 License 是否永久\uff08仅正式\uff09")
     license_authorized_users: int | None = Field(None, description="客户 License 授权人数")
+    license_product_public_id: str | None = Field(None, description="手填授权的产品对外ID")
     owner_id: str | None = Field(None, description="负责人系统用户ID\uff0c不传则默认为创建人")
     default_procurement_method_id: int | None = Field(None, description="默认采购方式ID")
     primary_contact: ContactCreate | None = Field(None, description="创建客户时同步创建的主联系人")
@@ -330,6 +331,7 @@ class CustomerUpdate(BaseModel):
     license_expiry_date: date | None = Field(None, description="客户 License 最晚到期时间")
     license_is_permanent: bool | None = Field(None, description="客户 License 是否永久\uff08仅正式\uff09")
     license_authorized_users: int | None = Field(None, description="客户 License 授权人数")
+    license_product_public_id: str | None = Field(None, description="手填授权的产品对外ID")
     product_public_id: str | None = Field(None, description="意向产品对外ID")
 
     @field_validator('account_name')
@@ -366,6 +368,7 @@ class CustomerLicenseSnapshotUpdate(BaseModel):
     license_type: Literal["TRIAL", "OFFICIAL"] | None = None
     license_expiry_date: date | None = None
     license_is_permanent: bool | None = None
+    license_product_public_id: str | None = Field(None, description="手填授权的产品对外ID")
 
     @model_validator(mode="after")
     def normalize_license_pair(self) -> Self:
@@ -547,8 +550,38 @@ class CustomerAnalysisFieldsMixin(BaseModel):
     has_decision_maker: str | None = Field(None, description="是否有决策人(YES/NO)")
 
 
+class CustomerRenewalOpportunity(BaseModel):
+    id: str = Field(..., description="在途续费商机对外ID")
+    name: str = Field(..., description="在途续费商机名称")
+    stage_name: str | None = Field(None, description="在途续费商机当前阶段")
+
+
+class CustomerLicenseItem(BaseModel):
+    """客户一个产品的当前授权卡片字段; product_public_id 为空表示未指定产品."""
+
+    product_public_id: str | None = Field(None, description="产品对外ID, 为空表示未指定产品")
+    product_name: str | None = Field(None, description="产品名称")
+    license_type: str | None = Field(None, description="授权类型 TRIAL/OFFICIAL, 为空表示还没有授权")
+    is_permanent: bool = Field(False, description="是否永久")
+    expiry_date: date | None = Field(None, description="到期日")
+    authorized_users: int | None = Field(None, description="授权人数")
+    issued_on: date | None = Field(None, description="签发日, 手填授权为空")
+    source: str | None = Field(None, description="来源 APPLICATION 签发 / MANUAL 手填")
+    application_count: int = Field(0, description="该产品的 License 申请数")
+
+
+class CustomerDetailLicenseItem(CustomerLicenseItem):
+    deployment_name: str | None = Field(None, description="所在部署")
+    product_is_active: bool = Field(True, description="产品是否启用")
+    renewal_opportunity: CustomerRenewalOpportunity | None = Field(None, description="在途续费商机")
+
+
 class CustomerListResponse(CustomerResponse, CustomerAnalysisFieldsMixin):
     industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息")
+    licenses: list[CustomerLicenseItem] = Field(
+        default_factory=list, description="每个产品的当前授权, 按紧急度排序"
+    )
+    product_names: list[str] = Field(default_factory=list, description="全部产品名, 按产品固定顺序")
     owner_info: OwnerInfo | None = Field(None, description="负责人信息")
     collaborator_infos: list[OwnerInfo] = Field(default_factory=list, description="协作者信息")
     creator_info: OwnerInfo | None = Field(None, description="创建人信息")
@@ -625,6 +658,10 @@ class CustomerDetailResponse(CustomerAnalysisFieldsMixin):
     product_public_id: str | None = Field(None, description="意向产品对外ID")
     product_name: str | None = Field(None, description="意向产品名称")
     products: list[ProductIntentRef] = Field(default_factory=list, description="意向产品列表")
+    licenses: list[CustomerDetailLicenseItem] = Field(
+        default_factory=list, description="每个产品的当前授权, 按紧急度排序"
+    )
+    product_names: list[str] = Field(default_factory=list, description="全部产品名, 按产品固定顺序")
     derived_status: str | None = Field(
         None,
         description=(

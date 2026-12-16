@@ -50,6 +50,13 @@ const makeCustomer = (overrides: Record<string, unknown> = {}): CustomerDetailRe
   ...overrides,
 } as unknown as CustomerDetailResponse)
 
+/** 相对今天的到期日，和后端的「剩余天数」口径一致。 */
+const isoDateFromToday = (offsetDays: number): string => {
+  const date = new Date()
+  date.setDate(date.getDate() + offsetDays)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 const passthroughStub = (name: string): Component =>
   defineComponent({
     name,
@@ -204,6 +211,18 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
         has_overdue_followup: 'YES',
         overdue_payment_amount: 120000,
         days_until_license_expiry: -5,
+        license_expiry_date: isoDateFromToday(-5),
+        licenses: [{
+          source: 'APPLICATION',
+          license_type: 'OFFICIAL',
+          is_permanent: false,
+          expiry_date: isoDateFromToday(-5),
+          authorized_users: 120,
+          issued_on: isoDateFromToday(-370),
+          application_count: 1,
+          product_public_id: 'prd_dp',
+          product_name: '数据平台',
+        }],
         contact_count: 3,
         has_decision_maker: 'NO',
       }),
@@ -238,7 +257,8 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     // 4. license_relationship primary (expired -> danger) & secondary (missing decision maker -> warning)
     const licensePrimary = wrapper.find('[data-testid="customer-analysis-risk-tip-license_relationship-primary"]')
     expect(licensePrimary.exists()).toBe(true)
-    expect(licensePrimary.attributes('aria-label')).toBe('授权已过期 5 天')
+    // CRM-298：提示写明是哪个产品
+    expect(licensePrimary.attributes('aria-label')).toBe('数据平台 授权已过期 5 天')
     expect(
       wrapper.find('[data-testid="customer-analysis-cell-license_relationship"] .customer-analysis-summary__primary').attributes('data-tone'),
     ).toBe('danger')
@@ -255,7 +275,20 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValueOnce(
       makeCustomer({
         days_since_last_touchpoint: null,
+        license_type: 'TRIAL',
         days_until_license_expiry: 10,
+        license_expiry_date: isoDateFromToday(10),
+        licenses: [{
+          source: 'APPLICATION',
+          license_type: 'TRIAL',
+          is_permanent: false,
+          expiry_date: isoDateFromToday(10),
+          authorized_users: 10,
+          issued_on: isoDateFromToday(-20),
+          application_count: 1,
+          product_public_id: 'prd_office',
+          product_name: '协同办公',
+        }],
       }),
     )
 
@@ -264,7 +297,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
 
     expect(wrapper.find('[data-testid="customer-analysis-risk-tip-touchpoint-primary"]').attributes('aria-label')).toBe('从未触达')
     const licensePrimary = wrapper.find('[data-testid="customer-analysis-risk-tip-license_relationship-primary"]')
-    expect(licensePrimary.attributes('aria-label')).toBe('授权剩 10 天到期')
+    expect(licensePrimary.attributes('aria-label')).toBe('协同办公 试用授权剩 10 天到期')
     expect(
       wrapper.find('[data-testid="customer-analysis-cell-license_relationship"] .customer-analysis-summary__primary').attributes('data-tone'),
     ).toBe('warning')

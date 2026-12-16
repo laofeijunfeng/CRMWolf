@@ -1,31 +1,38 @@
 """License 申请审批流程测试"""
-import pytest
 from datetime import date
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.types import BigInteger
 
-from app.core.database import Base
-from app.crud.approval import approval_flow_crud, approval_crud
-from app.crud import crud_license_application as license_crud_module
-from app.crud.crud_license_application import license_application_crud
 from app.constants.business_types import BusinessType
-from app.models.approval import Approval, ApprovalRecord, ApprovalFlow, ApprovalNode, ApprovalParticipant
+from app.core.database import Base
+from app.crud import crud_license_application as license_crud_module
+from app.crud.approval import approval_crud, approval_flow_crud
+from app.crud.crud_license_application import license_application_crud
+from app.models.approval import (
+    Approval,
+    ApprovalFlow,
+    ApprovalNode,
+    ApprovalParticipant,
+    ApprovalRecord,
+    ApprovalStatus,
+)
+from app.models.contract import Contract
 from app.models.customer import Customer
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
-from app.models.contract import Contract
+from app.models.customer_license import CustomerLicense
+from app.models.deployment import DeploymentInfo
+from app.models.license_application import LicenseApplication, LicenseApplicationStatus
 from app.models.opportunity import Opportunity
 from app.models.product import Product, ProductModule
-from app.models.license_application import LicenseApplicationStatus
-from app.models.license_application import LicenseApplication
-from app.models.approval import ApprovalStatus
 from app.models.role import Role
 from app.models.user import User, UserStatus
 from app.models.user_role import UserRole
-from app.schemas.license_application import LicenseApplicationApproveFull, LicenseApplicationInternalCreate
 from app.schemas.approval import ApprovalFlowCreate, ApprovalNodeCreate
+from app.schemas.license_application import LicenseApplicationApproveFull, LicenseApplicationInternalCreate
 from app.services.approval_adapter import get_adapter
 
 
@@ -42,6 +49,8 @@ def db():
         CustomerLegacySourceProgress.__table__,
         Product.__table__,
         ProductModule.__table__,
+        DeploymentInfo.__table__,
+        CustomerLicense.__table__,
         Opportunity.__table__,
         Contract.__table__,
         LicenseApplication.__table__,
@@ -357,70 +366,52 @@ def test_license_approval_flow_visible_in_approval_center(
     assert found_approval.status == ApprovalStatus.PENDING
 
 
-def test_license_info_advances_with_newer_snapshot_only(db, test_customer):
-    application = LicenseApplication(
+def _issued(number, customer, product, *, license_type, users, expiry, permanent=False):
+    return LicenseApplication(
         team_id=1,
-        application_number="LIC-SNAPSHOT-1",
-        customer_id=test_customer.id,
-        expiry_date=date(2027, 12, 31),
-        license_type="OFFICIAL",
-        authorized_users=10,
-        applicant_id="tester",
-    )
-    db.add(application)
-    db.commit()
-
-    license_application_crud.update_customer_license_info(db, 1, application)
-    db.refresh(test_customer)
-    assert (test_customer.license_expiry_date, test_customer.license_type) == (date(2027, 12, 31), "OFFICIAL")
-    progress = db.query(CustomerLegacySourceProgress).filter_by(team_id=1, customer_id=test_customer.id).one()
-    assert progress.eligible_revision == 1
-
-    license_application_crud.update_customer_license_info(db, 1, application)
-    older = LicenseApplication(
-        team_id=1,
-        application_number="LIC-SNAPSHOT-OLDER",
-        customer_id=test_customer.id,
-        expiry_date=date(2026, 12, 31),
-        license_type="TRIAL",
-        authorized_users=10,
-        applicant_id="tester",
-    )
-    license_application_crud.update_customer_license_info(db, 1, older)
-    db.refresh(progress)
-    db.refresh(test_customer)
-    assert progress.eligible_revision == 1
-    assert (test_customer.license_expiry_date, test_customer.license_type) == (date(2027, 12, 31), "OFFICIAL")
-
-
-def test_permanent_issued_license_wins_over_later_dated_license(db, test_customer):
-    permanent = LicenseApplication(
-        team_id=1,
-        application_number="LIC-PERMANENT",
-        customer_id=test_customer.id,
-        expiry_date=None,
-        is_permanent=True,
-        license_type="OFFICIAL",
-        authorized_users=50,
+        application_number=number,
+        customer_id=customer.id,
+        product_id=product.id,
+        expiry_date=expiry,
+        is_permanent=permanent,
+        license_type=license_type,
+        authorized_users=users,
         applicant_id="tester",
         status=LicenseApplicationStatus.ISSUED,
     )
-    db.add(permanent)
+
+
+def test_summary_never_regresses_when_a_less_urgent_license_is_resynced(db, test_customer):
+    """CRM-298: 客户汇总跟最紧急的一条, 重新同步另一条更晚到期的授权不会把它盖回去."""
+    product_a = _product(db, code="PA", name="产品 A")
+    product_b = _product(db, code="PB", name="产品 B")
+    later = _issued("LIC-LATER", test_customer, product_a, license_type="OFFICIAL", users=20, expiry=date(2028, 12, 31))
+    sooner = _issued("LIC-SOONER", test_customer, product_b, license_type="TRIAL", users=5, expiry=date(2027, 12, 31))
+    db.add_all([later, sooner])
+    db.commit()
+
+    license_application_crud.update_customer_license_info(db, 1, later)
+    assert (test_customer.license_expiry_date, test_customer.license_type) == (date(2028, 12, 31), "OFFICIAL")
+
+    license_application_crud.update_customer_license_info(db, 1, sooner)
+    assert (test_customer.license_expiry_date, test_customer.license_type) == (date(2027, 12, 31), "TRIAL")
+
+    license_application_crud.update_customer_license_info(db, 1, later)
+    assert (test_customer.license_expiry_date, test_customer.license_type) == (date(2027, 12, 31), "TRIAL")
+
+
+def test_sooner_dated_license_represents_customer_over_permanent_one(db, test_customer):
+    """CRM-298: 产品 A 永久、产品 B 有到期日, 客户汇总跟 B 而不是永久那条."""
+    product_a = _product(db, code="PA", name="产品 A")
+    product_b = _product(db, code="PB", name="产品 B")
+    permanent = _issued(
+        "LIC-PERMANENT", test_customer, product_a, license_type="OFFICIAL", users=50, expiry=None, permanent=True
+    )
+    dated = _issued("LIC-DATED", test_customer, product_b, license_type="OFFICIAL", users=10, expiry=date(2099, 12, 31))
+    db.add_all([permanent, dated])
     db.commit()
     license_application_crud.update_customer_license_info(db, 1, permanent)
 
-    dated = LicenseApplication(
-        team_id=1,
-        application_number="LIC-DATED-LATER",
-        customer_id=test_customer.id,
-        expiry_date=date(2099, 12, 31),
-        license_type="OFFICIAL",
-        authorized_users=10,
-        applicant_id="tester",
-        status=LicenseApplicationStatus.ISSUED,
-    )
-    db.add(dated)
-    db.commit()
     license_application_crud.update_customer_license_info(db, 1, dated)
 
     db.refresh(test_customer)
@@ -429,7 +420,7 @@ def test_permanent_issued_license_wins_over_later_dated_license(db, test_custome
         test_customer.license_authorized_users,
         test_customer.license_expiry_date,
         test_customer.license_is_permanent,
-    ) == ("OFFICIAL", 50, None, True)
+    ) == ("OFFICIAL", 10, date(2099, 12, 31), False)
 
 
 def test_license_info_rejects_cross_team_application(db, test_customer):

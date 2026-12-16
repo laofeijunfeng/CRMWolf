@@ -16,8 +16,10 @@ from app.core.list_query.engine import apply_filters, apply_sorts
 from app.models.contract import Contract
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct, CustomerStatus
 from app.models.customer_activity import CustomerActivity
+from app.models.customer_license import CustomerLicense
 from app.models.deal_journey import CustomerDealJourney
 from app.models.deployment import DeploymentInfo
+from app.models.license_application import LicenseApplication
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
@@ -44,6 +46,8 @@ def db(tmp_path: Path):
         Product.__table__,
         Customer.__table__,
         CustomerProduct.__table__,
+        CustomerLicense.__table__,
+        LicenseApplication.__table__,
         CustomerMember.__table__,
         Contact.__table__,
         CustomerDealJourney.__table__,

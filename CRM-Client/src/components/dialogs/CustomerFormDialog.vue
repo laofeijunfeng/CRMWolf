@@ -123,6 +123,69 @@ const licenseIsPermanentValue = ref(false)
 const licenseIsPermanentBaseline = ref(false)
 const licenseAuthorizedUsersValue = ref('')
 const licenseAuthorizedUsersBaseline = ref('')
+/** 手填授权的产品：新建或改动手填授权时必填 */
+const licenseProductValue = ref('')
+const licenseProductBaseline = ref('')
+const licenseProductError = ref('')
+const LICENSE_PRODUCT_REQUIRED = '手填授权需要选择产品'
+const LICENSE_USERS_REQUIRE_LICENSE = '手填授权需要先填写授权类型和到期日'
+
+interface LicenseFormSource {
+  license_type: string | null
+  license_expiry_date: string | null
+  license_is_permanent?: boolean
+  license_authorized_users?: number | null
+  licenses?: CustomerDetailResponse['licenses']
+}
+
+/** 表单里的授权块编辑的是客户唯一的手填授权行；没有手填行时为空。旧响应没有 licenses 时退回客户汇总列。 */
+function manualLicenseOf(customer: LicenseFormSource): LicenseFormSource & { license_product_public_id: string | null } {
+  if (customer.licenses === undefined) {
+    return { ...customer, license_product_public_id: null }
+  }
+  const manual = customer.licenses.find((license) => license.source === 'MANUAL' && license.license_type != null)
+  if (manual === undefined) {
+    return { license_type: null, license_expiry_date: null, license_is_permanent: false, license_authorized_users: null, license_product_public_id: null }
+  }
+  return {
+    license_type: manual.license_type ?? null,
+    license_expiry_date: manual.expiry_date ?? null,
+    license_is_permanent: manual.is_permanent === true,
+    license_authorized_users: manual.authorized_users ?? null,
+    license_product_public_id: manual.product_public_id ?? null,
+  }
+}
+
+function licenseBlockHasValue(): boolean {
+  return licenseTypeValue.value !== null || licenseExpiryDateValue.value !== null || licenseIsPermanentValue.value
+}
+
+function licenseBlockDirty(): boolean {
+  return licenseTypeValue.value !== licenseTypeBaseline.value
+    || licenseExpiryDateValue.value !== licenseExpiryDateBaseline.value
+    || licenseIsPermanentValue.value !== licenseIsPermanentBaseline.value
+    || trimmedAuthorizedUsers(licenseAuthorizedUsersValue.value) !== trimmedAuthorizedUsers(licenseAuthorizedUsersBaseline.value)
+    || licenseProductValue.value !== licenseProductBaseline.value
+}
+
+/** 不选产品不能保存手填授权；只在授权栏被改动时要求，没动的历史未指定产品授权不拦别的保存。 */
+function validateLicenseProduct(): string {
+  if (licenseBlockHasValue() && licenseProductValue.value === '' && (props.mode === 'create' || licenseBlockDirty())) {
+    return LICENSE_PRODUCT_REQUIRED
+  }
+  return ''
+}
+
+function handleLicenseProductChange(value: string): void {
+  licenseProductValue.value = value
+  if (value !== '') licenseProductError.value = ''
+}
+
+function syncLicenseProductFromSource(customer: LicenseFormSource): void {
+  const manual = manualLicenseOf(customer)
+  licenseProductValue.value = manual.license_product_public_id ?? ''
+  licenseProductBaseline.value = licenseProductValue.value
+}
 const isDirty = ref(false)
 const applyingFormValues = ref(false)
 const writeSubmitting = computed(() => submitting.value)
@@ -159,6 +222,7 @@ const fieldLabels: Record<string, string> = {
   license_expiry_date: '授权到期日',
   license_is_permanent: '永久授权',
   license_authorized_users: '授权人数',
+  license_product_public_id: '授权产品',
 }
 const contactFields = new Set(['contact_name', 'contact_mobile', 'contact_position', 'contact_gender'])
 const progressiveFields = new Set(['industry', 'license_type', 'license_expiry_date', 'license_is_permanent', 'license_authorized_users'])
@@ -270,6 +334,7 @@ function emptyEditableSnapshot(): CustomerEditableSnapshot {
     license_expiry_date: null,
     license_is_permanent: false,
     license_authorized_users: null,
+    license_product_public_id: null,
   }
 }
 function editableLicenseType(value: string | null): 'TRIAL' | 'OFFICIAL' | null {
@@ -324,7 +389,9 @@ function buildEditableSnapshot(customer: {
   license_expiry_date: string | null
   license_is_permanent?: boolean
   license_authorized_users?: number | null
+  licenses?: CustomerDetailResponse['licenses']
 }): CustomerEditableSnapshot {
+  const manual = manualLicenseOf(customer)
   return {
     account_name: customer.account_name,
     city: customer.city,
@@ -334,10 +401,11 @@ function buildEditableSnapshot(customer: {
     product_public_id: productPublicIdFromIntent(customer) || null,
     default_procurement_method_id: customer.default_procurement_method_id,
     industry: customer.industry,
-    license_type: editableLicenseType(customer.license_type),
-    license_expiry_date: customer.license_expiry_date,
-    license_is_permanent: customer.license_is_permanent ?? false,
-    license_authorized_users: customer.license_authorized_users ?? null,
+    license_type: editableLicenseType(manual.license_type),
+    license_expiry_date: manual.license_expiry_date,
+    license_is_permanent: manual.license_is_permanent ?? false,
+    license_authorized_users: manual.license_authorized_users ?? null,
+    license_product_public_id: manual.license_product_public_id,
   }
 }
 function buildCurrentSnapshot(editData: CustomerEditForm): CustomerEditableSnapshot {
@@ -354,6 +422,7 @@ function buildCurrentSnapshot(editData: CustomerEditForm): CustomerEditableSnaps
     license_expiry_date: licenseExpiryDateValue.value,
     license_is_permanent: licenseIsPermanentValue.value,
     license_authorized_users: currentAuthorizedUsers(),
+    license_product_public_id: licenseProductValue.value === '' ? null : licenseProductValue.value,
   }
 }
 function mergeCustomerProfileValues(latest: CustomerDetailResponse): CustomerEditFormValues {
@@ -388,25 +457,23 @@ function handleLicensePermanentChange(value: boolean): void {
   licenseIsPermanentValue.value = value
   licenseExpiryDateValue.value = null
 }
-function applyMoreInformationFromCustomer(customer: {
+function applyMoreInformationFromCustomer(customer: LicenseFormSource & {
   industry: string | null
   industry_info?: CustomerDetailResponse['industry_info']
-  license_type: string | null
-  license_expiry_date: string | null
-  license_is_permanent?: boolean
-  license_authorized_users?: number | null
 }): void {
+  const manual = manualLicenseOf(customer)
   industryValue.value = customer.industry ?? ''
   industryBaseline.value = customer.industry ?? ''
   retainedIndustryInfo.value = customer.industry_info ?? null
-  licenseTypeValue.value = editableLicenseType(customer.license_type)
-  licenseExpiryDateValue.value = customer.license_expiry_date
+  licenseTypeValue.value = editableLicenseType(manual.license_type)
+  licenseExpiryDateValue.value = manual.license_expiry_date
   licenseTypeBaseline.value = licenseTypeValue.value
   licenseExpiryDateBaseline.value = licenseExpiryDateValue.value
-  licenseIsPermanentValue.value = customer.license_is_permanent ?? false
+  licenseIsPermanentValue.value = manual.license_is_permanent ?? false
   licenseIsPermanentBaseline.value = licenseIsPermanentValue.value
-  licenseAuthorizedUsersValue.value = formatAuthorizedUsers(customer.license_authorized_users)
+  licenseAuthorizedUsersValue.value = formatAuthorizedUsers(manual.license_authorized_users)
   licenseAuthorizedUsersBaseline.value = licenseAuthorizedUsersValue.value
+  syncLicenseProductFromSource(customer)
 }
 function resetCreateMoreInformation(): void {
   industryValue.value = ''
@@ -420,6 +487,9 @@ function resetCreateMoreInformation(): void {
   licenseIsPermanentBaseline.value = false
   licenseAuthorizedUsersValue.value = ''
   licenseAuthorizedUsersBaseline.value = ''
+  licenseProductValue.value = ''
+  licenseProductBaseline.value = ''
+  licenseProductError.value = ''
   profileBaseline.value = emptyEditableSnapshot()
   loadedVersion.value = null
 }
@@ -536,21 +606,26 @@ async function refreshConflict(preserveInput: boolean): Promise<void> {
     const previousAuthorizedUsers = licenseAuthorizedUsersValue.value
     const mergedValues = mergeCustomerProfileValues(latest)
     const latestBaseline = buildEditableSnapshot(latest)
-    const latestLicenseType = editableLicenseType(latest.license_type)
+    const latestManual = manualLicenseOf(latest)
+    const latestLicenseType = editableLicenseType(latestManual.license_type)
 
     ensureOption(latest.source_info)
     profileBaseline.value = latestBaseline
     industryBaseline.value = normalizeIndustryValue(latest.industry) ?? ''
     industryValue.value = preservedIndustry ? industryValue.value : latest.industry ?? ''
     retainedIndustryInfo.value = latest.industry_info ?? null
+    const previousLicenseProduct = licenseProductValue.value
+    const preservedLicenseProduct = previousLicenseProduct !== licenseProductBaseline.value
     licenseTypeBaseline.value = latestLicenseType
-    licenseExpiryDateBaseline.value = latest.license_expiry_date
-    licenseIsPermanentBaseline.value = latest.license_is_permanent
+    licenseExpiryDateBaseline.value = latestManual.license_expiry_date ?? null
+    licenseIsPermanentBaseline.value = latestManual.license_is_permanent ?? false
     licenseTypeValue.value = preservedLicenseSnapshot ? previousLicenseType : latestLicenseType
-    licenseExpiryDateValue.value = preservedLicenseSnapshot ? previousLicenseExpiryDate : latest.license_expiry_date
-    licenseIsPermanentValue.value = preservedLicenseSnapshot ? previousLicenseIsPermanent : latest.license_is_permanent
-    licenseAuthorizedUsersBaseline.value = formatAuthorizedUsers(latest.license_authorized_users)
+    licenseExpiryDateValue.value = preservedLicenseSnapshot ? previousLicenseExpiryDate : latestManual.license_expiry_date ?? null
+    licenseIsPermanentValue.value = preservedLicenseSnapshot ? previousLicenseIsPermanent : latestManual.license_is_permanent ?? false
+    licenseAuthorizedUsersBaseline.value = formatAuthorizedUsers(latestManual.license_authorized_users)
     licenseAuthorizedUsersValue.value = preservedAuthorizedUsers ? previousAuthorizedUsers : licenseAuthorizedUsersBaseline.value
+    licenseProductBaseline.value = latestManual.license_product_public_id ?? ''
+    licenseProductValue.value = preservedLicenseProduct ? previousLicenseProduct : licenseProductBaseline.value
 
     applyingFormValues.value = true
     setValues(mergedValues as unknown as CustomerForm | CustomerCreateForm, false)
@@ -564,7 +639,8 @@ async function refreshConflict(preserveInput: boolean): Promise<void> {
       || licenseExpiryDateValue.value !== licenseExpiryDateBaseline.value
       || licenseIsPermanentValue.value !== licenseIsPermanentBaseline.value
     const mergedAuthorizedUsersDirty = trimmedAuthorizedUsers(licenseAuthorizedUsersValue.value) !== trimmedAuthorizedUsers(licenseAuthorizedUsersBaseline.value)
-    isDirty.value = mergedProfileDirty || mergedIndustryDirty || mergedLicenseDirty || mergedAuthorizedUsersDirty
+    const mergedLicenseProductDirty = licenseProductValue.value !== licenseProductBaseline.value
+    isDirty.value = mergedProfileDirty || mergedIndustryDirty || mergedLicenseDirty || mergedAuthorizedUsersDirty || mergedLicenseProductDirty
   } catch (error) {
     submitError.value = toFeedbackError(error, '客户最新版本')
     handleApiError(error, '获取客户最新版本')
@@ -585,6 +661,8 @@ function applySuccessfulWriteBaselines(customer: CustomerResponse): void {
   licenseIsPermanentBaseline.value = licenseIsPermanentValue.value
   licenseAuthorizedUsersValue.value = formatAuthorizedUsers(customer.license_authorized_users)
   licenseAuthorizedUsersBaseline.value = licenseAuthorizedUsersValue.value
+  licenseProductValue.value = ''
+  licenseProductBaseline.value = ''
   isDirty.value = false
 }
 function syncMoreInfoFormValues(): void {
@@ -601,6 +679,16 @@ function emitSuccessfulClose(entityId: string, operation: 'create' | 'update'): 
   emit('success', { entityType: 'customer', entityId, operation, outcome: 'success', stateSyncRequested: true })
 }
 const submitForm = handleSubmit(async (formValues): Promise<void> => {
+  licenseProductError.value = validateLicenseProduct()
+  if (licenseProductError.value !== '') {
+    document.getElementById('customer-license-product')?.scrollIntoView?.({ block: 'center' })
+    return
+  }
+  // 授权人数依附于手填授权：只填人数、没有授权类型和到期日时没有可记录的对象。
+  if (!licenseBlockHasValue() && trimmedAuthorizedUsers(licenseAuthorizedUsersValue.value) !== '' && licenseBlockDirty()) {
+    setFieldError('license_authorized_users', LICENSE_USERS_REQUIRE_LICENSE)
+    return
+  }
   submitting.value = true
   try {
     if (props.mode === 'create') {
@@ -634,6 +722,7 @@ const submitForm = handleSubmit(async (formValues): Promise<void> => {
       }
       const createAuthorizedUsers = parseAuthorizedUsers(licenseAuthorizedUsersValue.value)
       if (typeof createAuthorizedUsers === 'number') createPayload.license_authorized_users = createAuthorizedUsers
+      if (createPayload.license_type !== undefined) createPayload.license_product_public_id = licenseProductValue.value
       const createdCustomer = await customerApi.createCustomer(createPayload)
       toast.success('客户创建成功')
       emitSuccessfulClose(createdCustomer.id, 'create')
@@ -914,6 +1003,18 @@ function handleCancel(): void { closeGuard.requestClose() }
               <Button type="button" variant="outline" size="sm" class="ml-2" @click="fetchIndustryHierarchy">重试</Button>
             </div>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div class="grid gap-space-1 sm:col-span-2">
+                <ProductIntentPicker
+                  :model-value="licenseProductValue"
+                  id-prefix="customer-license-product"
+                  label="授权产品"
+                  :required="licenseBlockHasValue()"
+                  :invalid="licenseProductError !== ''"
+                  :disabled="writeSubmitting"
+                  @update:model-value="handleLicenseProductChange"
+                />
+                <p v-if="licenseProductError !== ''" id="customer-license-product-error" class="m-0 text-caption font-medium text-tone-danger" role="alert" data-testid="customer-license-product-error">{{ licenseProductError }}</p>
+              </div>
               <IndustryHierarchySelectField
                 id="customer-industry"
                 v-model="industryValue"
@@ -972,7 +1073,7 @@ function handleCancel(): void { closeGuard.requestClose() }
                 @update:model-value="licenseAuthorizedUsersValue = String($event ?? '')"
               />
             </div>
-            <p class="text-xs leading-relaxed text-muted-foreground">此处只更新客户授权汇总信息，不创建 License 申请、不发起审批，也不修改正式 License 记录。</p>
+            <p class="text-xs leading-relaxed text-muted-foreground">手填的授权记在这个产品名下，不创建 License 申请、不发起审批，也不修改正式 License 记录。</p>
             <p class="customer-license-status text-sm"><span class="font-medium">授权状态：</span><StatusBadge type="licenseStatus" :status="licenseDisplayStatus({ license_type: licenseTypeValue, license_expiry_date: licenseExpiryDateValue, license_is_permanent: licenseIsPermanentValue })" /></p>
           </div>
         </FormCollapsibleSection>

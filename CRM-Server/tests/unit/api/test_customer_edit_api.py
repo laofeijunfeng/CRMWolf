@@ -933,10 +933,17 @@ def _patch_create_dependencies(monkeypatch, *, industry=None, industries=None, l
 def test_create_persists_status_license_and_industry_code(monkeypatch):
     db = MagicMock()
     added = []
+    manual_writes = []
     db.add.side_effect = lambda obj: added.append(obj)
     _patch_create_dependencies(
         monkeypatch,
         industry=SimpleNamespace(code="internet_saas", name="互联网SaaS", is_active=1),
+    )
+    # CRM-298: 手填授权落到授权行, 不再直接写客户表的汇总列。
+    monkeypatch.setattr(
+        customer_crud,
+        "_write_manual_license",
+        lambda db_session, team_id, customer, obj_in: manual_writes.append((team_id, customer, obj_in)),
     )
 
     customer_crud.create(
@@ -948,6 +955,7 @@ def test_create_persists_status_license_and_industry_code(monkeypatch):
             status=1,
             license_type="TRIAL",
             license_expiry_date=date(2026, 12, 31),
+            license_product_public_id="prd_license",
             product_public_id="prd_test",
         ),
         creator_id="9",
@@ -957,9 +965,14 @@ def test_create_persists_status_license_and_industry_code(monkeypatch):
 
     created = added[0]
     assert created.status == 1
-    assert created.license_type == "TRIAL"
-    assert created.license_expiry_date == date(2026, 12, 31)
     assert created.industry == "internet_saas"
+    assert [team_id for team_id, _customer, _obj_in in manual_writes] == [8]
+    written = manual_writes[0][2]
+    assert (written.license_type, written.license_expiry_date, written.license_product_public_id) == (
+        "TRIAL",
+        date(2026, 12, 31),
+        "prd_license",
+    )
     db.commit.assert_called_once()
     db.refresh.assert_called_once_with(created)
     db.flush.assert_called_once()

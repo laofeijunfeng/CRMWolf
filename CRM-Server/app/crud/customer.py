@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -31,6 +32,7 @@ from app.crud.product_intent import (
 )
 from app.models.contract import Contract
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
+from app.models.customer_license import CustomerLicense
 from app.models.lead import Lead, LeadProduct, LeadStatus
 from app.models.opportunity import Opportunity
 from app.models.product import Product
@@ -43,9 +45,60 @@ from app.schemas.customer import (
     normalize_customer_license_pair,
 )
 from app.services.acquisition_source_service import get_by_id, resolve_source_for_entity_write
+from app.services.customer_license import (
+    LICENSE_PRODUCT_REQUIRED_MESSAGE,
+    load_manual_license,
+    write_manual_license,
+)
 from app.utils.dedupe_normalizer import mobile_dedupe_key, normalize_mobile
 from app.utils.name_normalizer import build_customer_name_dedupe_key
 from app.utils.time import business_now
+
+# 客户表单里手填授权的输入字段与审计字段 (CRM-298)
+LICENSE_INPUT_FIELDS = (
+    "license_type",
+    "license_expiry_date",
+    "license_is_permanent",
+    "license_authorized_users",
+    "license_product_public_id",
+)
+LICENSE_AUDIT_FIELDS = LICENSE_INPUT_FIELDS
+LICENSE_USERS_REQUIRE_LICENSE_MESSAGE = "手填授权需要先填写授权类型和到期日"
+
+
+@dataclass(frozen=True)
+class ManualLicenseChange:
+    license_type: str | None
+    is_permanent: bool
+    expiry_date: date | None
+    authorized_users: int | None
+    users_provided: bool
+    product_id: int | None
+    before: dict[str, Any]
+    after: dict[str, Any]
+
+
+def _manual_license_audit(db: Session, manual: CustomerLicense | None) -> dict[str, Any]:
+    """手填授权行的审计视图: 没有手填行时等同于一组空值。"""
+    if manual is None:
+        return {
+            "license_type": None,
+            "license_expiry_date": None,
+            "license_is_permanent": False,
+            "license_authorized_users": None,
+            "license_product_public_id": None,
+        }
+    product_public_id = None
+    if manual.product_id is not None:
+        with db.no_autoflush:
+            product_public_id = db.query(Product.public_id).filter(Product.id == manual.product_id).scalar()
+    return {
+        "license_type": manual.license_type,
+        "license_expiry_date": None if manual.is_permanent else manual.expiry_date,
+        "license_is_permanent": bool(manual.is_permanent),
+        "license_authorized_users": manual.authorized_users,
+        "license_product_public_id": product_public_id,
+    }
 
 
 def _locked_source_customer(db: Session, *, team_id: int, customer_id: int) -> Customer:
@@ -379,7 +432,14 @@ class CustomerCRUD:
         product_crud.lock_catalog_team(db, team_id)
         product = self._resolve_product_for_write(db, team_id, obj_in.product_public_id)
         customer_data = obj_in.model_dump(
-            exclude={"primary_contact", "source_public_id", "source", "product_public_id"}
+            exclude={
+                "primary_contact",
+                "source_public_id",
+                "source",
+                "product_public_id",
+                "license_product_public_id",
+                *LICENSE_INPUT_FIELDS,
+            }
         )
         source_row = resolve_source_for_entity_write(
             db,
@@ -410,6 +470,7 @@ class CustomerCRUD:
             owner_fk="customer_id",
             product=product,
         )
+        self._write_manual_license(db, team_id, db_obj, obj_in)
         if commit:
             db.commit()
             db.refresh(db_obj)
@@ -434,6 +495,108 @@ class CustomerCRUD:
         )
 
         return db_obj
+
+    def _resolve_license_product(self, db: Session, team_id: int, product_public_id: str | None) -> Product:
+        """手填授权的产品必须是本团队启用中的产品。"""
+        if product_public_id is None or not str(product_public_id).strip():
+            raise ValueError(LICENSE_PRODUCT_REQUIRED_MESSAGE)
+        return self._resolve_product_for_write(db, team_id, product_public_id)
+
+    def _write_manual_license(self, db: Session, team_id: int, customer: Customer, obj_in: CustomerCreate) -> None:
+        if obj_in.license_type is None:
+            if obj_in.license_authorized_users is not None and "license_authorized_users" in obj_in.model_fields_set:
+                raise ValueError(LICENSE_USERS_REQUIRE_LICENSE_MESSAGE)
+            return
+        product = self._resolve_license_product(db, team_id, obj_in.license_product_public_id)
+        write_manual_license(
+            db,
+            team_id,
+            customer,
+            license_type=obj_in.license_type,
+            is_permanent=bool(obj_in.license_is_permanent),
+            expiry_date=obj_in.license_expiry_date,
+            authorized_users=obj_in.license_authorized_users,
+            users_provided=True,
+            product_id=product.id,
+            today=business_now().date(),
+        )
+
+    def _resolve_manual_license_change(
+        self,
+        db: Session,
+        locked_customer: Customer,
+        obj_in: CustomerUpdate,
+    ) -> ManualLicenseChange | None:
+        """以手填授权行为基准合并请求里的授权字段, 只计算不落库。"""
+        fields_set = obj_in.model_fields_set
+        if not any(field in fields_set for field in LICENSE_INPUT_FIELDS):
+            return None
+        team_id = int(locked_customer.team_id)
+        manual = load_manual_license(db, team_id, int(locked_customer.id))
+        before = _manual_license_audit(db, manual)
+        license_type = obj_in.license_type if "license_type" in fields_set else before["license_type"]
+        license_expiry_date = (
+            obj_in.license_expiry_date if "license_expiry_date" in fields_set else before["license_expiry_date"]
+        )
+        if "license_is_permanent" in fields_set:
+            license_is_permanent = bool(obj_in.license_is_permanent)
+        elif "license_expiry_date" in fields_set and obj_in.license_expiry_date is not None:
+            # An explicit date means the License is no longer permanent.
+            license_is_permanent = False
+        else:
+            license_is_permanent = bool(before["license_is_permanent"])
+        license_type, license_expiry_date, license_is_permanent = normalize_customer_license_pair(
+            license_type, license_expiry_date, license_is_permanent
+        )
+        users_provided = "license_authorized_users" in fields_set
+        if license_type is None and users_provided and obj_in.license_authorized_users is not None and manual is None:
+            raise ValueError(LICENSE_USERS_REQUIRE_LICENSE_MESSAGE)
+        authorized_users = obj_in.license_authorized_users if users_provided else before["license_authorized_users"]
+        product_id: int | None
+        product_public_id: str | None
+        if "license_product_public_id" in fields_set:
+            resolved = (
+                None
+                if obj_in.license_product_public_id is None
+                else self._resolve_license_product(db, team_id, obj_in.license_product_public_id)
+            )
+            product_id = resolved.id if resolved is not None else None
+            product_public_id = resolved.public_id if resolved is not None else None
+        else:
+            product_id = manual.product_id if manual is not None else None
+            product_public_id = before["license_product_public_id"]
+        after = {
+            "license_type": license_type,
+            "license_expiry_date": license_expiry_date,
+            "license_is_permanent": license_is_permanent,
+            "license_authorized_users": authorized_users,
+            "license_product_public_id": product_public_id,
+        }
+        return ManualLicenseChange(
+            license_type=license_type,
+            is_permanent=license_is_permanent,
+            expiry_date=license_expiry_date,
+            authorized_users=authorized_users,
+            users_provided=users_provided,
+            product_id=product_id,
+            before=before,
+            after=after,
+        )
+
+    @staticmethod
+    def _apply_manual_license_change(db: Session, locked_customer: Customer, change: ManualLicenseChange) -> None:
+        write_manual_license(
+            db,
+            int(locked_customer.team_id),
+            locked_customer,
+            license_type=change.license_type,
+            is_permanent=change.is_permanent,
+            expiry_date=change.expiry_date,
+            authorized_users=change.authorized_users,
+            users_provided=change.users_provided,
+            product_id=change.product_id,
+            today=business_now().date(),
+        )
 
     def update_with_audit(
         self,
@@ -479,30 +642,7 @@ class CustomerCRUD:
                 raise ValueError("仅允许更新跟进中或已成交客户的状态")
             proposed["status"] = obj_in.status
 
-        license_fields = ("license_type", "license_expiry_date", "license_is_permanent")
-        if any(field in fields_set for field in license_fields):
-            license_type = obj_in.license_type if "license_type" in fields_set else locked_customer.license_type
-            license_expiry_date = (
-                obj_in.license_expiry_date
-                if "license_expiry_date" in fields_set
-                else locked_customer.license_expiry_date
-            )
-            if "license_is_permanent" in fields_set:
-                license_is_permanent = bool(obj_in.license_is_permanent)
-            elif "license_expiry_date" in fields_set and obj_in.license_expiry_date is not None:
-                # An explicit date means the License is no longer permanent.
-                license_is_permanent = False
-            else:
-                license_is_permanent = bool(locked_customer.license_is_permanent)
-            license_type, license_expiry_date, license_is_permanent = normalize_customer_license_pair(
-                license_type, license_expiry_date, license_is_permanent
-            )
-            proposed["license_type"] = license_type
-            proposed["license_expiry_date"] = license_expiry_date
-            proposed["license_is_permanent"] = license_is_permanent
-
-        if "license_authorized_users" in fields_set:
-            proposed["license_authorized_users"] = obj_in.license_authorized_users
+        license_change = self._resolve_manual_license_change(db, locked_customer, obj_in)
 
         current_source_row = None
         next_source_row = None
@@ -544,10 +684,7 @@ class CustomerCRUD:
             "default_procurement_method_id",
             "industry",
             "status",
-            "license_type",
-            "license_expiry_date",
-            "license_is_permanent",
-            "license_authorized_users",
+            *LICENSE_AUDIT_FIELDS,
             "product_public_id",
         )
 
@@ -556,6 +693,8 @@ class CustomerCRUD:
                 return getattr(current_source_row, "public_id", None)
             if field == "product_public_id":
                 return current_product_public_id
+            if license_change is not None and field in license_change.before:
+                return license_change.before[field]
             return getattr(locked_customer, field)
 
         def _next_audit_value(field: str) -> Any:
@@ -565,13 +704,15 @@ class CustomerCRUD:
                 return next_product_public_id
             if field in proposed:
                 return proposed[field]
+            if license_change is not None and field in license_change.after:
+                return license_change.after[field]
             return getattr(locked_customer, field)
 
         def _field_was_requested(field: str) -> bool:
             if field == "source_public_id":
                 return "source_public_id" in fields_set or "source" in fields_set
-            if field in license_fields:
-                return any(name in fields_set for name in license_fields)
+            if field in LICENSE_AUDIT_FIELDS:
+                return license_change is not None
             return field in fields_set
 
         before: dict[str, Any] = {}
@@ -599,6 +740,8 @@ class CustomerCRUD:
                     owner_fk="customer_id",
                     product=product,
                 )
+            if license_change is not None and any(field in before for field in LICENSE_AUDIT_FIELDS):
+                self._apply_manual_license_change(db, locked_customer, license_change)
             locked_customer.version += 1
             db.commit()
             db.refresh(locked_customer)
@@ -634,33 +777,45 @@ class CustomerCRUD:
         if locked_customer.version != obj_in.expected_version:
             raise ConflictException("客户已发生变化\uff0c请刷新后确认最新状态")
 
-        before = {
-            "license_type": locked_customer.license_type,
-            "license_expiry_date": locked_customer.license_expiry_date,
-            "license_is_permanent": bool(locked_customer.license_is_permanent),
-        }
+        team_id = int(locked_customer.team_id)
+        manual = load_manual_license(db, team_id, int(locked_customer.id))
+        before = _manual_license_audit(db, manual)
+        product_id = manual.product_id if manual is not None else None
+        if "license_product_public_id" in obj_in.model_fields_set:
+            product_id = (
+                self._resolve_license_product(db, team_id, obj_in.license_product_public_id).id
+                if obj_in.license_product_public_id is not None
+                else None
+            )
         requested = {
             "license_type": obj_in.license_type,
             "license_expiry_date": obj_in.license_expiry_date,
             "license_is_permanent": bool(obj_in.license_is_permanent),
         }
-        if before == requested:
+        if all(before.get(field) == value for field, value in requested.items()) and product_id == (
+            manual.product_id if manual is not None else None
+        ):
             locked_customer.version += 1
             db.commit()
             db.refresh(locked_customer)
-            return locked_customer, before, before.copy()
-        locked_customer.license_type = obj_in.license_type
-        locked_customer.license_expiry_date = obj_in.license_expiry_date
-        locked_customer.license_is_permanent = bool(obj_in.license_is_permanent)
+            return locked_customer, {field: before[field] for field in requested}, dict(requested)
+        write_manual_license(
+            db,
+            team_id,
+            locked_customer,
+            license_type=obj_in.license_type,
+            is_permanent=bool(obj_in.license_is_permanent),
+            expiry_date=obj_in.license_expiry_date,
+            authorized_users=manual.authorized_users if manual is not None else None,
+            users_provided=False,
+            product_id=product_id,
+            today=business_now().date(),
+        )
         locked_customer.version += 1
-        after = {
-            "license_type": locked_customer.license_type,
-            "license_expiry_date": locked_customer.license_expiry_date,
-            "license_is_permanent": bool(locked_customer.license_is_permanent),
-        }
+        after = dict(requested)
         db.commit()
         db.refresh(locked_customer)
-        return locked_customer, before, after
+        return locked_customer, {field: before[field] for field in requested}, after
 
     def update_status(self, db: Session, db_obj: Customer, status: int) -> Customer:
         locked_customer = _locked_source_customer(db, team_id=db_obj.team_id, customer_id=db_obj.id)

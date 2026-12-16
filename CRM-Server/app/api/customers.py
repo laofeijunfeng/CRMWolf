@@ -134,6 +134,7 @@ from app.services.customer_derived_status import (
 from app.services.customer_identity_resolution_application_service import (
     customer_identity_resolution_application_service,
 )
+from app.services.customer_license import CustomerLicenseCards, format_license_details, load_customer_license_cards
 from app.services.customer_lifecycle_post_commit_coordinator import (
     customer_lifecycle_post_commit_coordinator,
 )
@@ -1766,9 +1767,12 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
     analysis_rollups = load_customer_analysis_rollups(
         db, team_id, customer_ids, license_info=license_info
     )
+    license_cards = load_customer_license_cards(db, team_id, customer_ids, today=business_now().date())
+    empty_cards = CustomerLicenseCards(items=[], product_names=[])
 
     for customer in customers:
         derived = derived_statuses.get(int(customer.id))
+        cards = license_cards.get(int(customer.id), empty_cards)
         customer_dict = {
             'id': customer.public_id,
             'public_id': customer.public_id,
@@ -1801,6 +1805,8 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
                 if customer.default_procurement_method_id else None
             ),
             **product_payloads.get(customer.id, empty_product_payload),
+            'licenses': cards.items,
+            'product_names': cards.product_names,
             'primary_contact_name': primary_contacts[customer.id].name if customer.id in primary_contacts else None,
             'primary_contact_mobile': primary_contacts[customer.id].mobile if customer.id in primary_contacts else None,
             'derived_status': derived.status.value if derived else None,
@@ -1871,13 +1877,14 @@ def _customer_export_row(item: CustomerListResponse) -> dict[str, object]:
         "license_status": customer_license_status_label(item),
         "license_authorized_users": item.license_authorized_users,
         "license_expiry_date": license_expiry_text(item.license_expiry_date, item.license_is_permanent),
+        "license_details": format_license_details([license.model_dump() for license in item.licenses]),
         "default_procurement_method": (
             item.default_procurement_method_info.name
             if item.default_procurement_method_info else None
         ),
         "industry": item.industry_info.name if item.industry_info else None,
         "source": item.source_info.name if item.source_info else item.source,
-        "product_name": item.product_name,
+        "product_name": "、".join(item.product_names) or item.product_name,
         "creator": item.creator_info.name if item.creator_info else None,
         "created_time": item.created_time,
         "last_touchpoint_at": item.last_touchpoint_at,
@@ -2452,6 +2459,9 @@ def get_customer(
         [int(customer.id)],
         license_info={int(customer.id): (customer.license_expiry_date, bool(customer.license_is_permanent))},
     ).get(int(customer.id)) or CustomerAnalysisRollup()
+    license_cards = load_customer_license_cards(
+        db, team_id, [int(customer.id)], today=business_now().date(), include_detail=True
+    ).get(int(customer.id))
     customer_payload = {
         **customer.__dict__,
         "id": customer.public_id,
@@ -2463,6 +2473,8 @@ def get_customer(
             else None
         ),
         **product_intent_payload(customer.product_links),
+        "licenses": license_cards.items if license_cards is not None else [],
+        "product_names": license_cards.product_names if license_cards is not None else [],
         **_derived_status_payload(db, customer),
         **detail_rollup.to_response_dict(),
     }

@@ -15,6 +15,7 @@ const baselineSnapshot: CustomerEditableSnapshot = {
   license_expiry_date: '2026-12-31',
   license_is_permanent: false,
   license_authorized_users: null,
+  license_product_public_id: 'prd_crm',
 }
 
 describe('buildCustomerUpdatePayload', () => {

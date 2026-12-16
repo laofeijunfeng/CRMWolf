@@ -75,6 +75,10 @@ interface Props {
   dialogTitle?: string | undefined
   submitText?: string | undefined
   successMessage?: string | null | undefined
+  /** 新建时预填的产品，例如从授权卡「发起续费」进入 */
+  defaultProductPublicId?: string | null | undefined
+  /** 新建时预填的采购类型；其余字段照常由人填写 */
+  defaultPurchaseType?: PurchaseType | null | undefined
 }
 
 interface Emits {
@@ -91,7 +95,9 @@ const props = withDefaults(defineProps<Props>(), {
   open: false,
   dialogTitle: undefined,
   submitText: undefined,
-  successMessage: undefined
+  successMessage: undefined,
+  defaultProductPublicId: null,
+  defaultPurchaseType: null
 })
 const emit = defineEmits<Emits>()
 
@@ -556,7 +562,7 @@ const initializeForm = async (): Promise<void> => {
         user_count: 1,
         license_type: LicenseType.SUBSCRIPTION,
         subscription_years: 1,
-        purchase_type: PurchaseType.NEW,
+        purchase_type: props.defaultPurchaseType ?? PurchaseType.NEW,
         expected_closing_date: getDefaultDate(),
         procurement_method_id: null
       }
@@ -596,6 +602,9 @@ const initializeForm = async (): Promise<void> => {
           if (loadedCustomerDetail.default_opportunity.procurement_method_id !== null) {
             setFieldValue('procurement_method_id', loadedCustomerDetail.default_opportunity.procurement_method_id)
           }
+        }
+        if (props.defaultPurchaseType !== null && props.defaultPurchaseType !== undefined) {
+          setFieldValue('purchase_type', props.defaultPurchaseType)
         }
         if (loadedCustomerDetail.default_procurement_method_id !== null) {
           setFieldValue('procurement_method_id', loadedCustomerDetail.default_procurement_method_id)
@@ -663,7 +672,12 @@ const initializeForm = async (): Promise<void> => {
       : products.value.find(product =>
         product.public_id === customerDetail.product_public_id && product.is_active
       )
-    const defaultProduct = customerProduct ?? firstActiveProduct()
+    const prefilledProduct = props.defaultProductPublicId === null || props.defaultProductPublicId === undefined
+      ? undefined
+      : products.value.find(product =>
+        product.public_id === props.defaultProductPublicId && product.is_active
+      )
+    const defaultProduct = prefilledProduct ?? customerProduct ?? firstActiveProduct()
     setFieldValue('product_public_id', defaultProduct?.public_id ?? '')
     setFieldValue(
       'product_module_public_ids',

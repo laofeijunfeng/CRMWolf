@@ -23,6 +23,10 @@ interface Props {
   /** 无产品查看权限时展示的当前产品名称 */
   fallbackName?: string | null | undefined
   hint?: string | undefined
+  /** 字段名，默认「产品」 */
+  label?: string | undefined
+  /** 是否在字段名后标必填星号 */
+  required?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -33,6 +37,8 @@ const props = withDefaults(defineProps<Props>(), {
   locked: false,
   fallbackName: null,
   hint: '',
+  label: '产品',
+  required: true,
 })
 
 const emit = defineEmits<{
@@ -66,7 +72,7 @@ function handleChange(value: string): void {
 <template>
   <div class="grid gap-1">
     <Label :id="labelId" class="text-caption font-medium text-foreground">
-      产品 <span class="text-danger" aria-hidden="true">*</span>
+      {{ props.label }} <span v-if="props.required" class="text-danger" aria-hidden="true">*</span>
     </Label>
     <p v-if="loading" class="text-sm text-muted-foreground">加载产品中...</p>
     <template v-else-if="forbidden">
