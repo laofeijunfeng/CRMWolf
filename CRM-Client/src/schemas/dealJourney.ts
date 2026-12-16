@@ -63,6 +63,8 @@ export const BusinessJourneyListItemSchema = DealJourneySchema.extend({
   expected_closing_date: BusinessDateStringSchema.nullable()
 })
 
+export const BusinessJourneyListItemsSchema = z.array(BusinessJourneyListItemSchema)
+
 export const BusinessJourneyListResponseSchema = z.object({
   items: z.array(BusinessJourneyListItemSchema),
   total: z.number().int().nonnegative(),

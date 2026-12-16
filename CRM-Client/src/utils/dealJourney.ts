@@ -27,3 +27,14 @@ export const DEAL_JOURNEY_BOARD_STAGE_LABELS: Record<DealJourneyBoardStage, stri
 export function isDealJourneyPublicId(value: string): boolean {
   return DEAL_JOURNEY_PUBLIC_ID_PATTERN.test(value)
 }
+
+export const DEAL_JOURNEY_PURCHASE_TYPE_LABELS: Record<string, string> = {
+  NEW: '新购',
+  RENEWAL: '续购',
+  EXPANSION: '增购'
+}
+
+export function dealJourneyPurchaseTypeLabel(purchaseType: string | null): string | null {
+  if (purchaseType === null) return null
+  return DEAL_JOURNEY_PURCHASE_TYPE_LABELS[purchaseType] ?? null
+}

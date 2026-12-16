@@ -7,6 +7,7 @@ import {
   BusinessJourneyChartSegmentResponseSchema,
   BusinessJourneyDetailResponseSchema,
   BusinessJourneyListResponseSchema,
+  BusinessJourneyListItemsSchema,
   BusinessJourneyOwnerFilterOptionsResponseSchema,
   DealJourneyListSchema,
   type DealJourney,
@@ -15,6 +16,7 @@ import {
   type BusinessJourneyChartResponse,
   type BusinessJourneyChartSegmentResponse,
   type BusinessJourneyListResponse,
+  type BusinessJourneyListItem,
   type BusinessJourneyOwnerFilterOptionsResponse,
 } from '@/schemas/dealJourney'
 
@@ -107,6 +109,13 @@ export const dealJourneyApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema
     const raw: unknown = await request.get(`/v1/customers/${customerId}/deal-journeys`)
     return DealJourneyListSchema.parse(raw)
+  },
+
+  /** 替这家客户签约的业务旅程：主商机当前把它选为交易主体，旅程仍属于各自客户。 */
+  async listTradePartyByCustomer(customerId: string): Promise<BusinessJourneyListItem[]> {
+    // eslint-disable-next-line crmwolf/require-zod-schema
+    const raw: unknown = await request.get(`/v1/customers/${customerId}/trade-party-deal-journeys`)
+    return BusinessJourneyListItemsSchema.parse(raw)
   },
 
   async getByCustomer(customerId: string, journeyPublicId: string): Promise<DealJourney> {

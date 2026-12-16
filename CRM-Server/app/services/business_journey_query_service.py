@@ -188,6 +188,27 @@ class BusinessJourneyQueryService:
         raw_rows = self.query_base(db, request=request).order_by(CustomerDealJourney.id.asc()).all()
         return self._hydrate_rows(db, request.team_id, raw_rows)
 
+    def list_trade_party_journeys(
+        self,
+        db: Session,
+        *,
+        request: BusinessJourneyQueryRequest,
+        trade_party_customer_id: int,
+    ) -> list[BusinessJourneyQueryRow]:
+        """Journeys whose primary opportunity currently names the trade party.
+
+        Ownership never moves: rows keep their own customer. The trade party is a
+        role on the opportunity snapshot, so a journey whose customer is itself
+        the trade party (or whose snapshot was reset to the customer) is absent.
+        Visibility stays the journey-list rule, matching the detail endpoint.
+        """
+        query = self.query_base(db, request=request).filter(
+            Opportunity.trade_party_customer_id == trade_party_customer_id,
+            CustomerDealJourney.customer_id != trade_party_customer_id,
+        )
+        raw_rows = self._apply_order(query, db=db, request=request).all()
+        return self._hydrate_rows(db, request.team_id, raw_rows)
+
     def chart(
         self,
         db: Session,

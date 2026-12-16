@@ -37,6 +37,7 @@ import ContactsPanel from '@/components/panels/ContactsPanel.vue'
 import CustomerRelationsPanel from '@/components/panels/CustomerRelationsPanel.vue'
 import CustomerTradePartiesPanel from '@/components/panels/CustomerTradePartiesPanel.vue'
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
+import TradePartyDealJourneysPanel from '@/components/panels/TradePartyDealJourneysPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
@@ -91,7 +92,7 @@ import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from
 import { confirmDialog, confirmDiscardChanges } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
 import customerActivityApi from '@/api/customerActivity'
-import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
+import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '@/api/dealJourney'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
@@ -180,11 +181,28 @@ const restoreFocusJourneyId = ref<string | null>(null)
 const customer = ref<CustomerDetailResponse | null>(null)
 const timeline = useCustomerTimeline()
 const journeys = ref<DealJourney[]>([])
+/** 替这家客户签约的旅程：属于别的客户，只读展示，不计入页签数字。 */
+const tradePartyJourneys = ref<BusinessJourneyListItem[]>([])
+const findJourney = (journeyId: string): DealJourney | BusinessJourneyListItem | undefined =>
+  journeys.value.find(item => item.public_id === journeyId)
+  ?? tradePartyJourneys.value.find(item => item.public_id === journeyId)
+/**
+ * 打开替签旅程时定格它：之后列表刷新（例如商机换了交易主体）不影响已打开详情的
+ * 标题、客户上下文与账务权限。自有旅程为 null，按当前客户取。
+ */
+const selectedTradePartyJourney = ref<BusinessJourneyListItem | null>(null)
 const selectedJourney = computed(() => (
   selectedJourneyId.value === null
     ? null
-    : journeys.value.find(item => item.public_id === selectedJourneyId.value) ?? null
+    : findJourney(selectedJourneyId.value) ?? selectedTradePartyJourney.value
 ))
+const selectedJourneyCustomerId = computed(() => selectedTradePartyJourney.value?.customer_id ?? props.customerId ?? '')
+const selectedJourneyCustomerName = computed(() => (
+  selectedTradePartyJourney.value?.customer_name ?? customer.value?.account_name
+))
+watch(selectedJourneyId, (journeyId) => {
+  if (journeyId === null) selectedTradePartyJourney.value = null
+})
 const invoiceTitles = ref<InvoiceTitleResponse[]>([])
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerMembers = ref<CustomerMemberResponse[]>([])
@@ -199,6 +217,7 @@ type CustomerDetailPanelKey =
   | 'customerMembers'
   | 'customerRelations'
   | 'customerTradeParties'
+  | 'tradePartyJourneys'
 const panelErrors = ref<Partial<Record<CustomerDetailPanelKey, FeedbackError | undefined>>>({})
 const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   followUps: false,
@@ -208,6 +227,7 @@ const panelLoading = ref<Record<CustomerDetailPanelKey, boolean>>({
   customerMembers: false,
   customerRelations: false,
   customerTradeParties: false,
+  tradePartyJourneys: false,
 })
 const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'followUps',
@@ -217,6 +237,7 @@ const CUSTOMER_DETAIL_PANELS: CustomerDetailPanelKey[] = [
   'customerMembers',
   'customerRelations',
   'customerTradeParties',
+  'tradePartyJourneys',
 ]
 const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   followUps: 0,
@@ -226,6 +247,7 @@ const panelRequestIds: Record<CustomerDetailPanelKey, number> = {
   customerMembers: 0,
   customerRelations: 0,
   customerTradeParties: 0,
+  tradePartyJourneys: 0,
 }
 let latestLoadRequestId = 0
 let followUpPollingTimer: number | null = null
@@ -346,7 +368,7 @@ const createCustomerContextNode = (customerId: string): DetailContextNode => {
 }
 
 const createJourneyContextNode = (journeyId: string): DetailContextNode => {
-  const journey = journeys.value.find(item => item.public_id === journeyId)
+  const journey = findJourney(journeyId)
   const journeyName = journey?.name?.trim()
   const node: DetailContextNode = {
     type: 'journey',
@@ -534,7 +556,12 @@ const isCustomerRefreshing = computed<boolean>(() => {
     )
   }
   if (activePanel.value === 'followup') return panelLoading.value.followUps && timeline.items.value.length > 0
-  if (activePanel.value === 'journeys') return panelLoading.value.journeys && journeys.value.length > 0
+  if (activePanel.value === 'journeys') {
+    return (
+      (panelLoading.value.journeys && journeys.value.length > 0) ||
+      (panelLoading.value.tradePartyJourneys && tradePartyJourneys.value.length > 0)
+    )
+  }
   return false
 })
 
@@ -597,6 +624,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       customerDetailResult,
       followUpsResult,
       journeysResult,
+      tradePartyJourneysResult,
       invoiceTitlesResult,
       deploymentsResult,
       customerMembersResult,
@@ -606,6 +634,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       customerApi.getCustomerDetail(customerId),
       timeline.fetchFirstPage(customerId),
       dealJourneyApi.listByCustomer(customerId),
+      dealJourneyApi.listTradePartyByCustomer(customerId),
       canViewInvoices.value
         ? invoiceApi.getInvoiceTitles(customerId)
         : Promise.resolve<InvoiceTitleListResponse>({ invoice_titles: [] }),
@@ -626,6 +655,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     const panelLoadSucceeded: Record<CustomerDetailPanelKey, boolean> = {
       followUps: followUpsResult.status === 'fulfilled' && isCurrentPanelLoad('followUps'),
       journeys: journeysResult.status === 'fulfilled' && isCurrentPanelLoad('journeys'),
+      tradePartyJourneys: tradePartyJourneysResult.status === 'fulfilled' && isCurrentPanelLoad('tradePartyJourneys'),
       invoiceTitles: invoiceTitlesResult.status === 'fulfilled' && isCurrentPanelLoad('invoiceTitles'),
       deployments: deploymentsResult.status === 'fulfilled' && isCurrentPanelLoad('deployments'),
       customerMembers: customerMembersResult.status === 'fulfilled' && isCurrentPanelLoad('customerMembers'),
@@ -634,6 +664,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     }
     const followUpsData = readPanel<CustomerTimelineFetchResult | null>(followUpsResult, 'followUps', '客户动态', null)
     const journeysData = readPanel(journeysResult, 'journeys', '业务旅程', journeys.value)
+    const tradePartyJourneysData = readPanel(tradePartyJourneysResult, 'tradePartyJourneys', '替其他客户签约的业务旅程', tradePartyJourneys.value)
     const invoiceTitlesData = readPanel(invoiceTitlesResult, 'invoiceTitles', '发票抬头', { invoice_titles: invoiceTitles.value })
     const deploymentsData = readPanel(deploymentsResult, 'deployments', '部署信息', deployments.value)
     const customerMembersData = readPanel(customerMembersResult, 'customerMembers', '客户团队', customerMembers.value)
@@ -644,6 +675,7 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
       journeys.value = journeysData
       if (navigationTargetPending && journeysResult.status === 'fulfilled') applyNavigationTarget(true)
     }
+    if (isCurrentPanelLoad('tradePartyJourneys')) tradePartyJourneys.value = tradePartyJourneysData
     if (isCurrentPanelLoad('invoiceTitles')) invoiceTitles.value = invoiceTitlesData.invoice_titles ?? []
     if (isCurrentPanelLoad('deployments')) deployments.value = deploymentsData
     if (isCurrentPanelLoad('customerMembers')) customerMembers.value = customerMembersData
@@ -685,7 +717,7 @@ defineExpose({
 const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
   if (props.customerId === null) return false
   activePanel.value = panel === 'followUps' ? 'followup'
-    : panel === 'journeys' ? 'journeys'
+    : panel === 'journeys' || panel === 'tradePartyJourneys' ? 'journeys'
       : 'customer-info'
   const customerId = props.customerId
   switch (panel) {
@@ -694,6 +726,10 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
     case 'journeys':
       return runPanelRequest(panel, '业务旅程', () => dealJourneyApi.listByCustomer(customerId), (data) => {
         journeys.value = data
+      })
+    case 'tradePartyJourneys':
+      return runPanelRequest(panel, '替其他客户签约的业务旅程', () => dealJourneyApi.listTradePartyByCustomer(customerId), (data) => {
+        tradePartyJourneys.value = data
       })
     case 'invoiceTitles':
       return runPanelRequest(panel, '发票抬头', () => invoiceApi.getInvoiceTitles(customerId), (data) => { invoiceTitles.value = data.invoice_titles ?? [] })
@@ -1002,6 +1038,7 @@ const handleViewJourney = (journeyId: string): void => {
     detailContextStack.reset([createCustomerContextNode(props.customerId)])
     detailContextStack.push(createJourneyContextNode(journeyId))
   }
+  selectedTradePartyJourney.value = tradePartyJourneys.value.find(item => item.public_id === journeyId) ?? null
   selectedJourneyId.value = journeyId
   highlightedJourneyId.value = null
   restoreFocusJourneyId.value = null
@@ -1196,6 +1233,7 @@ watch(() => props.visible, (visible): void => {
     customer.value = null
     timeline.reset()
     journeys.value = []
+    tradePartyJourneys.value = []
     invoiceTitles.value = []
     deployments.value = []
     customerRelations.value = []
@@ -1459,12 +1497,12 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
           v-if="selectedJourneyId !== null && !isSourceMode"
           :journey-id="selectedJourneyId"
           :journey-name="selectedJourney?.name ?? ''"
-          :customer-id="customerId ?? ''"
-          :customer-name="customer?.account_name"
+          :customer-id="selectedJourneyCustomerId"
+          :customer-name="selectedJourneyCustomerName"
           :journey="selectedJourney"
           :context-prefix="customerId === null ? [] : [createCustomerContextNode(customerId)]"
           embedded
-          :can-edit-customer-billing="canEditCustomerBilling"
+          :can-edit-customer-billing="selectedTradePartyJourney !== null ? null : canEditCustomerBilling"
           @close="handleContextClose"
           @refresh="handleJourneyDetailRefresh"
           @view-customer="handleJourneyHostViewCustomer"
@@ -2112,18 +2150,48 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                 </template>
               </ErrorState>
             </div>
-            <DealJourneysPanel
-              v-else-if="activePanel === 'journeys'"
-              :customer-id="customerId ?? ''"
-              :journeys="journeys"
-              :highlighted-journey-id="highlightedJourneyId"
-              :restore-focus-journey-id="restoreFocusJourneyId"
-              :show-add="canCreateOpportunityForCustomer"
-              :can-copy="canCreateOpportunityForCustomer"
-              @add="handleCreateOpportunity"
-              @view="handleViewJourney"
-              @copy="handleCopyJourney"
-            />
+            <template v-else-if="activePanel === 'journeys'">
+              <DealJourneysPanel
+                :customer-id="customerId ?? ''"
+                :journeys="journeys"
+                :highlighted-journey-id="highlightedJourneyId"
+                :restore-focus-journey-id="restoreFocusJourneyId"
+                :show-add="canCreateOpportunityForCustomer"
+                :can-copy="canCreateOpportunityForCustomer"
+                @add="handleCreateOpportunity"
+                @view="handleViewJourney"
+                @copy="handleCopyJourney"
+              />
+              <div
+                v-if="panelErrors.tradePartyJourneys"
+                class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
+              >
+                <ErrorState
+                  :variant="panelErrors.tradePartyJourneys.variant ?? 'error'"
+                  :title="panelErrors.tradePartyJourneys.title"
+                  :description="panelErrors.tradePartyJourneys.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.tradePartyJourneys.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.tradePartyJourneys"
+                      @click="retryPanel('tradePartyJourneys')"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载替其他客户签约的业务旅程
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <TradePartyDealJourneysPanel
+                v-else-if="tradePartyJourneys.length > 0"
+                :journeys="tradePartyJourneys"
+                :loading="panelLoading.tradePartyJourneys"
+                @view="handleViewJourney($event.public_id)"
+              />
+            </template>
           </div>
         </ScrollArea>
 

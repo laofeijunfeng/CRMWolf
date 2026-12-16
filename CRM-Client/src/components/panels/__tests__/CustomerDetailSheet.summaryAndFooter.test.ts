@@ -122,6 +122,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     vi.spyOn(customerApi, 'getCustomerRelations').mockResolvedValue([])
     vi.spyOn(customerApi, 'getCustomerTradeParties').mockResolvedValue([])
     vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([])
+    vi.spyOn(dealJourneyApi, 'listTradePartyByCustomer').mockResolvedValue([])
     vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
     vi.spyOn(customerTimelineApi, 'getCustomerTimeline').mockResolvedValue({
@@ -177,6 +178,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
           CustomerRelationsPanel: true,
           DealJourneysPanel: true,
           InvoicesPanel: true,
+          TradePartyDealJourneysPanel: true,
           LicensePanel: true,
           CustomerMembersPanel: true,
           DealJourneyDetailHost: true,

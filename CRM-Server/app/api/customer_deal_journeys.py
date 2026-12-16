@@ -6,12 +6,21 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import check_customer_view_permission, get_current_active_user, get_current_user_team
 from app.crud.deal_journey import deal_journey_crud
+from app.crud.permission import permission_crud
 from app.models.user import User
-from app.schemas.deal_journey import CustomerDealJourneyResponse
-from app.services.business_journey_presenter import customer_journey_responses
+from app.schemas.deal_journey import BusinessJourneyListItem, CustomerDealJourneyResponse
+from app.services.business_journey_presenter import customer_journey_responses, list_items
+from app.services.business_journey_query_service import (
+    BusinessJourneyQueryRequest,
+    business_journey_query_service,
+)
 from app.utils.public_id import is_deal_journey_public_id
 
 router = APIRouter(prefix="/v1/customers", tags=["客户业务旅程"])
+
+_team_dependency = Depends(get_current_user_team)
+_ACTIVE_USER = Depends(get_current_active_user)
+_DB = Depends(get_db)
 
 
 
@@ -47,3 +56,36 @@ def get_customer_deal_journey(
     if journey is None:
         raise HTTPException(status_code=404, detail="业务旅程不存在")
     return customer_journey_responses(db, team_id, [journey])[0]
+
+
+@router.get(
+    "/{customer_public_id}/trade-party-deal-journeys",
+    response_model=list[BusinessJourneyListItem],
+)
+def list_customer_trade_party_deal_journeys(
+    customer_public_id: str,
+    team_id: int = _team_dependency,
+    current_user: User = _ACTIVE_USER,
+    db: Session = _DB,
+) -> list[BusinessJourneyListItem]:
+    """Read-only: journeys whose primary opportunity currently signs for this customer.
+
+    Rows keep their own customer and follow the journey-list visibility, so the
+    customer detail card lists exactly the journeys the viewer can open.
+    """
+    customer = check_customer_view_permission(customer_public_id, team_id, current_user, db)
+    permission_codes = frozenset(
+        permission.code
+        for permission in permission_crud.get_user_permissions(db, current_user.id, team_id)
+    )
+    request = BusinessJourneyQueryRequest(
+        team_id=team_id,
+        user_id=current_user.id,
+        permission_codes=permission_codes,
+    )
+    rows = business_journey_query_service.list_trade_party_journeys(
+        db,
+        request=request,
+        trade_party_customer_id=int(customer.id),
+    )
+    return list_items(db, rows)
