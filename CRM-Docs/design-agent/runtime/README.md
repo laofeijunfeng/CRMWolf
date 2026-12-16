@@ -10,6 +10,7 @@
 | [Agent UI 平台边界](agent-ui-platform.md) | 读取任务投影、发起当前交互、展示回执和只读历史。 |
 | [分析结果 UI 契约](analytics-ui-contract.md) | 冻结 ChartBlock、口径来源、分析上下文与查询修正动作。 |
 | [分析澄清契约](analytics-clarification-contract.md) | 冻结口径歧义登记、澄清卡生命周期、回答状态与改问入口、相对周期。 |
+| [分析归因证据契约](analytics-attribution-evidence.md) | 冻结回款率归因问题的服务端事实包：两张查询、过程、状态条与追问入口。 |
 | [销售助手命令契约](assistant-command-contract.md) | 冻结确认、幂等、目标效果、对账权限及恢复。 |
 
 [返回 Agent 根入口](../README.md)

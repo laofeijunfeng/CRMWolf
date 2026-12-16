@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Literal, cast
 from pydantic import Field
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from app.services.agent.bi.orchestrator import BIOrchestrationResult
     from app.services.agent.orchestrator.contracts import AgentExecutionError
     from app.services.agent.query.agent import CRMQueryAgentResult
@@ -19,7 +21,14 @@ if TYPE_CHECKING:
         EntityRef,
     )
 
+from app.services.agent.bi.attribution_evidence import (
+    DELTA_COLUMN_LABEL,
+    LATEST_ACTIVITY_COLUMN,
+    LATEST_ACTIVITY_LABEL,
+    trend_row_label,
+)
 from app.services.agent.ui._bi_evidence import (
+    EvidenceShape,
     answer_notices,
     bi_block_id,
     bi_plain_content,
@@ -30,9 +39,12 @@ from app.services.agent.ui._bi_evidence import (
     dimension_label,
     drilldown_action_id,
     empty_notice,
+    evidence_delta_column,
+    evidence_shape,
     has_numeric_prior,
     is_entity_grouped,
     normalize_point_date,
+    overdue_evidence,
     rank_result,
     same_bucket,
     scalar_deltas,
@@ -221,7 +233,9 @@ class AgentUIComposer:
         result = orchestration.analytics_result
         if result is not None:
             if result.status == "EMPTY":
-                blocks.append(empty_notice(result, bi_block_id("b_notice_1", "main")))
+                blocks.append(empty_notice(
+                    result, bi_block_id("b_notice_1", "main"), overdue_evidence=overdue_evidence(orchestration, result),
+                ))
             primary_block = self._bi_display_block(result, orchestration=orchestration)
             if primary_block is not None:
                 blocks.append(primary_block)
@@ -229,8 +243,11 @@ class AgentUIComposer:
         supplemental = orchestration.supplemental_result
         if supplemental is not None:
             if supplemental.status == "EMPTY":
-                blocks.append(empty_notice(supplemental, bi_block_id("b_notice_1", "supplement")))
-            block = self._bi_display_block(supplemental, supplemental=True)
+                blocks.append(empty_notice(
+                    supplemental, bi_block_id("b_notice_1", "supplement"),
+                    overdue_evidence=overdue_evidence(orchestration, supplemental),
+                ))
+            block = self._bi_display_block(supplemental, orchestration=orchestration, supplemental=True)
             if block is not None:
                 blocks.append(block)
 
@@ -290,11 +307,18 @@ class AgentUIComposer:
             return None
         if not any(s.role == "primary" and s.buckets for s in result.series):
             return None  # SUCCESS without evidence is not EMPTY; the wire audit discloses the gap.
-        provenance = ui_provenance(result)
+        shape = evidence_shape(result, orchestration) if orchestration is not None else None
+        provenance = ui_provenance(result, as_of=shape is not None and shape.kind == "overdue")
         spec = result.executed_query
         primary_count = sum(s.role == "primary" and bool(s.buckets) for s in result.series)
         scalar = spec.time_grain is None and not spec.group_by
-        if (scalar and spec.compare_period is not None) or (not scalar and primary_count > 1):
+        if shape is not None:
+            # The evidence pack tabulates: every number stays in a row the audit can rebuild.
+            block = self._bi_entity_table_block(
+                result, provenance, block_id="b_table_1", shape=shape,
+                row_notes=orchestration.row_notes if orchestration is not None else None,
+            )
+        elif (scalar and spec.compare_period is not None) or (not scalar and primary_count > 1):
             block = self._bi_entity_table_block(result, provenance, block_id="b_table_1")
         elif scalar:
             block = self._bi_metric_group_block(result, provenance)
@@ -423,6 +447,8 @@ class AgentUIComposer:
         provenance: UIProvenanceMetadata,
         *,
         block_id: str,
+        shape: EvidenceShape | None = None,
+        row_notes: Mapping[str, str] | None = None,
     ) -> TableBlock:
         sources = unique_series(result)
         pairs = comparison_sources(result, sources)
@@ -432,18 +458,27 @@ class AgentUIComposer:
         ]
         deltas = scalar_deltas(result, sources, pairs)
         primary = next((s for s in result.series if s.role == "primary" and s.buckets), None)
-        columns: list[TableColumn] = [TableColumn(key="dim", label=dimension_label(result), align="left")]
+        trend = shape is not None and shape.kind == "trend"
+        trend_delta = evidence_delta_column(result) if trend else None
+        heading_label = shape.dim_label if shape is not None else dimension_label(result)
+        columns: list[TableColumn] = [TableColumn(key="dim", label=heading_label, align="left")]
         for series in series_columns:
-            columns.append(TableColumn(key=series.key, label=series.label, align="right"))
+            label = shape.labels.get(series.key, series.label) if shape is not None else series.label
+            columns.append(TableColumn(key=series.key, label=label, align="right"))
         for key, (metric, _) in deltas.items():
             columns.append(TableColumn(key=key, label=delta_label(sources[metric]), align="right"))
+        if trend_delta is not None:
+            columns.append(TableColumn(key=trend_delta[0], label=DELTA_COLUMN_LABEL, align="right"))
+        if shape is not None and shape.kind == "overdue":
+            columns.append(TableColumn(key=LATEST_ACTIVITY_COLUMN, label=LATEST_ACTIVITY_LABEL))
         rows: list[TableRow] = []
         primary_buckets = primary.buckets if primary is not None else []
         for idx, bucket in enumerate(primary_buckets[:100]):
+            heading = trend_row_label(result, idx) if trend else bucket.label
             cells: list[TableCell] = [
                 TableCell(
                     column_key="dim",
-                    value=AgentUIValue(kind="text", value=bucket.label, display=bucket.label),
+                    value=AgentUIValue(kind="text", value=heading, display=heading),
                     entity_ref=bucket.entity_ref,
                 )
             ]
@@ -465,8 +500,23 @@ class AgentUIComposer:
             for key, (metric, delta) in deltas.items():
                 if idx == 0 and same_bucket(sources[metric].buckets[0], bucket):
                     cells.append(TableCell(column_key=key, value=delta_to_ui_value(delta)))
+            if trend_delta is not None and idx < len(trend_delta[1]):
+                change = trend_delta[1][idx]
+                if change is not None:
+                    cells.append(TableCell(column_key=trend_delta[0], value=change))
+            note = (
+                row_notes.get(bucket.entity_ref.public_id)
+                if shape is not None and shape.kind == "overdue" and bucket.entity_ref is not None and row_notes
+                else None
+            )
+            if note is not None:
+                cells.append(
+                    TableCell(
+                        column_key=LATEST_ACTIVITY_COLUMN, value=AgentUIValue(kind="text", value=note, display=note),
+                    )
+                )
             rows.append(TableRow(id=f"row_{idx + 1}", cells=cells))
-        caption = primary.label if primary is not None else None
+        caption = shape.caption if shape is not None else (primary.label if primary is not None else None)
         return TableBlock(
             id=block_id,
             type="table",

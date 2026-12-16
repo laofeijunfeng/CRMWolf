@@ -21,6 +21,7 @@ from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
+from app.services.agent.bi.attribution_evidence import OVERDUE_EMPTY_TEXT, STATUS_TITLE
 from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.bi.orchestrator import (
     BIActionValidationError,
@@ -586,8 +587,8 @@ async def test_s3_comparative_request_blocks_synthesis_when_planner_omits_compar
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reject_drilldown", [False, True], ids=["current-rank-only", "drilldown-rejected"])
-async def test_comparative_rate_does_not_attribute_customer_contribution(reject_drilldown, monkeypatch):
+@pytest.mark.parametrize("reject_overdue", [False, True], ids=["both-queries", "overdue-rejected"])
+async def test_payment_rate_attribution_gives_evidence_and_never_a_cause(reject_overdue, monkeypatch):
     db = _make_session()
     _seed_bi_data(db)
     for i, (contract_id, owner, paid_at, amount) in enumerate([
@@ -617,22 +618,12 @@ async def test_comparative_rate_does_not_attribute_customer_contribution(reject_
 
     class Executor(BIAnalyticsExecutor):
         async def execute(self, query, context):
-            if query.group_by and reject_drilldown:
+            if query.group_by and reject_overdue:
                 raise CRMQueryExecutionError(QueryError(
-                    code="PERMISSION_DENIED", message="customer drilldown not authorized", retryable=False,
+                    code="PERMISSION_DENIED", message="overdue customers not authorized", retryable=False,
                 ))
             return await super().execute(query, context)
 
-    activity_reads = []
-    original_read = read_authorized_customer_activities
-
-    def record_activity_read(*args, **kwargs):
-        activity_reads.append(kwargs)
-        return original_read(*args, **kwargs)
-
-    monkeypatch.setattr(
-        "app.services.agent.bi.orchestrator.read_authorized_customer_activities", record_activity_read,
-    )
     synth = _FakeSynthesizer("贝塔制造的预算审批导致回款率下降。")
     orchestrator = BIAnalyticsOrchestrator(
         planner=_FakePlanner(
@@ -645,33 +636,42 @@ async def test_comparative_rate_does_not_attribute_customer_contribution(reject_
     emitted = []
 
     async def on_step(steps):
-        emitted.append(steps)
+        emitted.append(list(steps))
 
     result = await orchestrator.handle_question(
         text="按创建时间看三月回款率为什么比二月低，哪些客户有贡献？",
         tool_context=_ctx(db), conversation_id=107, on_step=on_step,
     )
     blocks = AgentUIComposer().compose_bi_result(result).body.blocks
-    chart = next(b for b in blocks if isinstance(b, ChartBlock))
-    assert [(s.key, s.values[0].value) for s in chart.series] == [
-        ("payment_rate", 1.2), ("payment_rate__mom", 1.5),
+    assert result.evidence is not None
+    # The rate is answered as a table against the previous month, in points, all from the server.
+    trend = next(b for b in blocks if isinstance(b, TableBlock) and b.id == "b_table_1")
+    assert [(col.key, col.label) for col in trend.columns] == [
+        ("dim", "月份"), ("payment_rate", "本期回款率"),
+        ("payment_rate__mom", "上期回款率"), ("payment_rate__delta", "变化"),
     ]
-    rank = next((b for b in blocks if isinstance(b, TableBlock)), None)
-    if reject_drilldown:
-        assert rank is None
+    assert [
+        (cell.column_key, cell.value.value if cell.value.kind == "number" else cell.value.display)
+        for cell in trend.rows[0].cells
+    ] == [("dim", "2026-03"), ("payment_rate", 1.2), ("payment_rate__mom", 1.5), ("payment_rate__delta", "-30.0pt")]
+    status = next(b for b in blocks if isinstance(b, NoticeBlock) and b.id == "b_notice_bi_status_1")
+    assert status.title == STATUS_TITLE and status.tone == "info"
+    # A decline is never explained: no synthesis, no activity-based text, no contribution claim.
+    assert synth.calls == 0 and result.attribution_text is None
+    assert not any(isinstance(b, TextBlock) for b in blocks)
+    assert not any(isinstance(b, NoticeBlock) and "贡献" in b.text for b in blocks)
+    statuses = {s["key"]: s["status"] for s in result.process_steps}
+    assert statuses["evidence_trend"] == "COMPLETED" and statuses["attribution"] == "SKIPPED"
+    assert next(s for s in emitted[-1] if s.key == "attribution").status == "SKIPPED"
+    assert not any(b.type == "table" and b.id == "b_table_1_supplement" for b in blocks)  # no overdue plans seeded
+    if reject_overdue:
+        assert statuses["evidence_overdue"] == "FAILED"
+        assert next(s for s in emitted[-1] if s.key == "evidence_overdue").status == "FAILED"
+        assert any(isinstance(b, NoticeBlock) and "逾期未回款金额" in (b.title or "") for b in blocks)
+        assert not any(isinstance(b, NoticeBlock) and b.text == OVERDUE_EMPTY_TEXT for b in blocks)
     else:
-        assert rank is not None
-        assert [col.key for col in rank.columns] == ["dim", "confirmed_payment_amount"]
-        assert [(row.cells[0].entity_ref.public_id, row.cells[1].value.value) for row in rank.rows] == [
-            ("cust_beta", 180000.0),
-        ]
-    assert any(isinstance(b, NoticeBlock) and b.tone == "warning" and "贡献" in b.text for b in blocks)
-    assert not any(isinstance(b, TextBlock) and "预算审批" in b.text for b in blocks)
-    assert synth.calls == 0 and activity_reads == []
-    expected_status = "FAILED" if reject_drilldown else "SKIPPED"
-    assert next(s for s in result.process_steps if s["key"] == "quant_drilldown")["status"] == expected_status
-    assert next(s for s in emitted[-1] if s.key == "quant_drilldown").status == expected_status
-    assert not any(s.key == "quant_drilldown" and s.status == "COMPLETED" for batch in emitted for s in batch)
+        assert statuses["evidence_overdue"] == "COMPLETED"
+        assert any(isinstance(b, NoticeBlock) and b.text == OVERDUE_EMPTY_TEXT for b in blocks)
 
 
 def test_s4_analysis_context_inheritance_and_s5_clarification_validation():

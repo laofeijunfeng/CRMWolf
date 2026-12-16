@@ -48,6 +48,15 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
             base_rule="overdue_plan",
             measure="approved_unpaid",
         ),
+        MetricDefinition(
+            "overdue_contract_count",
+            "逾期合同数",
+            "count",
+            "number",
+            "有效合同下存在逾期未核销回款计划的合同数（按合同去重）",
+            field="contract_id",
+            base_rule="overdue_plan",
+        ),
     ),
     joins=(
         JoinDefinition("contract", "many_to_one", "contract_id", "id"),

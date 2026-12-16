@@ -267,6 +267,13 @@ class QueryPolicyValidator:
                     "QUERY_INVALID",
                     f"metric {metric.key} must be {registered.operator}({registered.field or '*'})",
                 )
+            # A distinct count of a column cannot be rolled up over time buckets without overcounting.
+            if metric.operator == "count" and metric.field is not None and (
+                spec.time_grain is not None or spec.compare_period is not None
+            ):
+                QueryPolicyValidator._reject(
+                    "QUERY_INVALID", f"distinct count {metric.key} cannot be bucketed over time", field=metric.key,
+                )
 
     def _validate_derived_metrics(
         self,

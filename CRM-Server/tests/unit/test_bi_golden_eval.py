@@ -35,6 +35,7 @@ from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 from app.services.agent.bi.answer_contract import BIRequest, BIRequestTarget
+from app.services.agent.bi.attribution_evidence import STATUS_TITLE
 from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.bi.orchestrator import (
     MAX_ACTIVITIES_PER_CUSTOMER,
@@ -1472,18 +1473,18 @@ async def test_golden_cat4_attribution_s3() -> None:
         ("payment_rate", rate),
         ("payment_rate__mom", Decimal("0.8")),
     ]
+    # A real decline is answered with the server's evidence table, never with a cause.
     statuses = {step["key"]: step["status"] for step in res1.process_steps}
-    assert statuses["quant_primary"] == "COMPLETED"
-    assert statuses["quant_drilldown"] == "SKIPPED"
+    assert statuses["evidence_trend"] == "COMPLETED"
+    assert statuses["attribution"] == "SKIPPED"
     assert res1.attribution_text is None
     assert synth1.calls == 0
     body1 = _validate_ui_envelope(composer.compose_bi_result(res1).body)
-    chart = next(b for b in body1.blocks if isinstance(b, ChartBlock))
-    assert [(s.key, s.values[0].value) for s in chart.series] == [
-        ("payment_rate", float(rate)),
-        ("payment_rate__mom", 0.8),
-    ]
-    assert any(isinstance(b, NoticeBlock) and b.tone == "warning" and "贡献" in b.text for b in body1.blocks)
+    table = next(b for b in body1.blocks if isinstance(b, TableBlock) and b.id == "b_table_1")
+    cells = {cell.column_key: cell.value for cell in table.rows[0].cells}
+    assert (cells["payment_rate"].value, cells["payment_rate__mom"].value) == (float(rate), 0.8)
+    assert cells["payment_rate__delta"].display == "-68.5pt"
+    assert any(isinstance(b, NoticeBlock) and b.title == STATUS_TITLE for b in body1.blocks)
     assert not any(isinstance(b, TextBlock) and "财务审批延期" in b.text for b in body1.blocks)
 
     # G39: A noncomparative stalled opportunity can include authorized customer context.

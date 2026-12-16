@@ -4,11 +4,30 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import TypeAdapter, ValidationError
 
+from app.services.agent.bi.attribution_evidence import (
+    AS_OF_LABEL,
+    DELTA_COLUMN_LABEL,
+    LATEST_ACTIVITY_COLUMN,
+    LATEST_ACTIVITY_LABEL,
+    OVERDUE_CAPTION,
+    OVERDUE_COLUMN_LABELS,
+    OVERDUE_CUSTOMER_GROUP,
+    OVERDUE_EMPTY_TEXT,
+    OVERDUE_RESOURCE,
+    RATE_METRIC,
+    STATUS_TEXT,
+    STATUS_TITLE,
+    TREND_CAPTION,
+    trend_delta_text,
+    trend_row_label,
+    trend_series_label,
+)
 from app.services.agent.bi.compiler import _TOTAL_BUCKET, _comparison_kind, _composite_key
 from app.services.agent.bi.executor import bound_comparison_pairs
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
@@ -23,8 +42,11 @@ from app.services.agent.ui.schemas import (
     UIProvenanceMetadata,
     UIVerifyRoute,
 )
+from app.utils.time import business_today
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from app.services.agent.bi.orchestrator import BIOrchestrationResult, UnansweredItem
     from app.services.agent.query.schemas import AggregateBucket, AggregateSeries, ComparisonDelta, CRMAnalyticsResult
     from app.services.agent.ui.schemas import AgentUIAction, AgentUIEnvelope, DrilldownTemplate
@@ -99,6 +121,9 @@ def answer_status_notice(orchestration: BIOrchestrationResult) -> NoticeBlock | 
             id=_STATUS_ID, type="notice", tone="warning",
             title=f"这项没有回答：{merged.item}"[:200], text=merged.reason_text, actions=list(merged.actions),
         )
+    if status.evidence:
+        # The pack answered with checkable data; the server says so instead of counting items.
+        return NoticeBlock(id=_STATUS_ID, type="notice", tone="info", title=STATUS_TITLE, text=STATUS_TEXT)
     names = "、".join(f"「{item.item.split('（', 1)[0]}」" for item in orchestration.unanswered)
     text = ""
     if names:
@@ -279,7 +304,10 @@ def rank_result(orchestration: BIOrchestrationResult) -> CRMAnalyticsResult | No
     return rank
 
 
-def empty_notice(result: CRMAnalyticsResult, block_id: str) -> NoticeBlock:
+def empty_notice(result: CRMAnalyticsResult, block_id: str, *, overdue_evidence: bool = False) -> NoticeBlock:
+    if overdue_evidence:
+        # The overdue table's own empty state sits where the table would be.
+        return NoticeBlock(id=block_id, type="notice", tone="info", title=None, text=OVERDUE_EMPTY_TEXT)
     reason = result.provenance.scope_clip_reason
     comparative = result.executed_query.compare_period is not None
     text = f"当前统计期间，{EMPTY_TEXT}" if comparative else EMPTY_TEXT
@@ -302,12 +330,15 @@ def scope_notice(result: CRMAnalyticsResult, slot: _Slot) -> NoticeBlock | None:
     )
 
 
-def ui_provenance(result: CRMAnalyticsResult) -> UIProvenanceMetadata:
+def ui_provenance(result: CRMAnalyticsResult, *, as_of: bool = False) -> UIProvenanceMetadata:
     prov = result.provenance
     window = prov.time_window
     if window is None:
-        today = date.today().isoformat()
-        time_window = UIAnalyticsTimeWindow(start=today, end=today, grain="day", label="全部时间")
+        today = business_today().isoformat()
+        # A current-state fact has no period; name the day it was read instead of "all time".
+        time_window = UIAnalyticsTimeWindow(
+            start=today, end=today, grain="day", label=AS_OF_LABEL.format(today=today) if as_of else "全部时间",
+        )
     else:
         time_window = UIAnalyticsTimeWindow(
             start=window.start.isoformat(), end=window.end.isoformat(), grain=window.grain, label=window.label,
@@ -597,7 +628,72 @@ def _chart(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
     return {**block, axis_key: [axis[i] for i, _ in indices], "series": series}
 
 
-def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[int]]) -> _Block | None:
+@dataclass(frozen=True)
+class EvidenceShape:
+    """How one evidence result is tabulated; the composer and the wire audit share it."""
+
+    kind: Literal["trend", "overdue"]
+    labels: Mapping[str, str]
+    dim_label: str
+    caption: str
+
+
+def overdue_evidence(orchestration: BIOrchestrationResult, result: CRMAnalyticsResult) -> bool:
+    """Whether ``result`` is the overdue table of an evidence answer."""
+
+    return orchestration.evidence is not None and result.resource == OVERDUE_RESOURCE
+
+
+def evidence_shape(result: CRMAnalyticsResult, orchestration: BIOrchestrationResult) -> EvidenceShape | None:
+    """The tabulation of an evidence result, or None for any other result."""
+
+    if orchestration.evidence is None:
+        return None
+    spec = result.executed_query
+    if result.resource == OVERDUE_RESOURCE and spec.group_by == [OVERDUE_CUSTOMER_GROUP]:
+        return EvidenceShape(kind="overdue", labels=OVERDUE_COLUMN_LABELS, dim_label="客户", caption=OVERDUE_CAPTION)
+    if spec.time_grain is not None and spec.compare_period is not None and spec.metrics[0].key == RATE_METRIC:
+        sources = unique_series(result)
+        primary = next((s for s in sources.values() if s.role == "primary" and s.buckets), None)
+        if primary is None:
+            return None
+        labels = {primary.key: trend_series_label(primary)}
+        prior = comparison_sources(result, sources).get(primary.key)
+        if prior is not None:
+            labels[prior.key] = trend_series_label(prior)
+        return EvidenceShape(kind="trend", labels=labels, dim_label="月份", caption=TREND_CAPTION)
+    return None
+
+
+def evidence_delta_column(result: CRMAnalyticsResult) -> tuple[str, list[AgentUIValue | None]] | None:
+    """The per-row change column of an evidence trend result; a None entry withholds that cell."""
+
+    sources = unique_series(result)
+    primary = next((s for s in sources.values() if s.role == "primary" and s.buckets), None)
+    if primary is None:
+        return None
+    prior = comparison_sources(result, sources).get(primary.key)
+    if prior is None:
+        return None
+    values: list[AgentUIValue | None] = []
+    for index, bucket in enumerate(primary.buckets):
+        previous = prior.buckets[index].value if index < len(prior.buckets) else None
+        if bucket.value is None or previous is None:
+            values.append(None)
+            continue
+        text = trend_delta_text(bucket.value, previous, primary.value_format)
+        values.append(AgentUIValue(kind="text", value=text, display=text))
+    return f"{primary.key}__delta", values
+
+
+def _table(
+    block: _Block,
+    result: CRMAnalyticsResult,
+    coverage: dict[str, set[int]],
+    *,
+    shape: EvidenceShape | None = None,
+    row_notes: Mapping[str, str] | None = None,
+) -> _Block | None:
     sources = unique_series(result)
     pairs = comparison_sources(result, sources)
     prior_owners = {prior.key: sources[key] for key, prior in pairs.items()}
@@ -605,6 +701,7 @@ def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
     primary = next((s for s in result.series if s.role == "primary" and s.buckets), None)
     if primary is None:
         return None
+    trend_delta = evidence_delta_column(result) if shape is not None and shape.kind == "trend" else None
     counts = Counter(bucket.key for bucket in primary.buckets)
     anchors = {
         f"row_{i + 1}": (i, bucket) for i, bucket in enumerate(primary.buckets)
@@ -616,13 +713,20 @@ def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
         if not isinstance(key, str) or key in columns:
             continue
         if key == "dim":
-            expected = {"key": key, "label": dimension_label(result), "align": "left"}
+            expected = {
+                "key": key, "label": shape.dim_label if shape is not None else dimension_label(result), "align": "left",
+            }
         elif (source := sources.get(key)) is not None:
             if source.role == "comparison" and key not in prior_owners:
                 continue
-            expected = {"key": key, "label": source.label, "align": "right"}
+            label = shape.labels.get(key, source.label) if shape is not None else source.label
+            expected = {"key": key, "label": label, "align": "right"}
         elif (delta := deltas.get(key)) is not None:
             expected = {"key": key, "label": delta_label(sources[delta[0]]), "align": "right"}
+        elif trend_delta is not None and key == trend_delta[0]:
+            expected = {"key": key, "label": DELTA_COLUMN_LABEL, "align": "right"}
+        elif shape is not None and shape.kind == "overdue" and key == LATEST_ACTIVITY_COLUMN:
+            expected = {"key": key, "label": LATEST_ACTIVITY_LABEL, "align": "left"}
         else:
             continue
         if column == expected:
@@ -640,7 +744,8 @@ def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
         cells = _items(row.get("cells"))
         cell_counts = Counter(cell.get("column_key") for cell in cells if isinstance(cell.get("column_key"), str))
         ref = anchor.entity_ref.model_dump(mode="json") if anchor.entity_ref is not None else None
-        dim_value = AgentUIValue(kind="text", value=anchor.label, display=anchor.label)
+        heading = trend_row_label(result, index) if shape is not None and shape.kind == "trend" else anchor.label
+        dim_value = AgentUIValue(kind="text", value=heading, display=heading)
         dimension = next((cell for cell in cells if cell.get("column_key") == "dim"), None)
         if (
             dimension is None or cell_counts["dim"] != 1 or dimension.get("entity_ref") != ref
@@ -659,6 +764,20 @@ def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
                 if index != 0 or not same_bucket(sources[delta[0]].buckets[0], anchor):
                     continue
                 expected_value = delta_to_ui_value(delta[1])
+            elif trend_delta is not None and key == trend_delta[0]:
+                change = trend_delta[1][index] if index < len(trend_delta[1]) else None
+                if change is None:
+                    continue
+                expected_value = change
+            elif shape is not None and shape.kind == "overdue" and key == LATEST_ACTIVITY_COLUMN:
+                # A note is a server-read fact about this row's own customer; nothing else may stand in.
+                note = (
+                    row_notes.get(anchor.entity_ref.public_id)
+                    if anchor.entity_ref is not None and row_notes is not None else None
+                )
+                if note is None:
+                    continue
+                expected_value = AgentUIValue(kind="text", value=note, display=note)
             else:
                 source = sources[key]
                 if index >= len(source.buckets) or not same_bucket(source.buckets[index], anchor):
@@ -677,8 +796,9 @@ def _table(block: _Block, result: CRMAnalyticsResult, coverage: dict[str, set[in
     if not rows:
         return None
     caption = block.get("caption")
+    allowed_captions = {primary.label, shape.caption if shape is not None else primary.label}
     return {
-        **block, "caption": caption if caption == primary.label else None,
+        **block, "caption": caption if isinstance(caption, str) and caption in allowed_captions else None,
         "columns": [column for key, column in columns.items() if key == "dim" or key in coverage], "rows": rows,
     }
 
@@ -761,7 +881,9 @@ def audit_bi_blocks(
         if result is None or result.resource != result.executed_query.resource:
             continue
         if result.status == "EMPTY":
-            notice = empty_notice(result, bi_block_id("b_notice_1", slot))
+            notice = empty_notice(
+                result, bi_block_id("b_notice_1", slot), overdue_evidence=overdue_evidence(orchestration, result),
+            )
             if has_numeric_prior(result):
                 empty_with_prior.add(slot)
         elif slot != "rank":
@@ -811,16 +933,25 @@ def audit_bi_blocks(
             continue
         slot, expected_kind = bound
         result = slots[slot]
+        shape = (
+            evidence_shape(result, orchestration)
+            if slot != "rank" and result is not None and orchestration.evidence is not None else None
+        )
         if (
             slot in seen_slots or kind != expected_kind or result is None
             or result.resource != result.executed_query.resource
             or (result.status == "EMPTY" and (slot not in empty_with_prior or kind == "metric_group"))
-            or block.get("provenance") != ui_provenance(result).model_dump(mode="json")
+            or block.get("provenance") != ui_provenance(
+                result, as_of=shape is not None and shape.kind == "overdue",
+            ).model_dump(mode="json")
         ):
             discarded = True
             continue
         coverage: dict[str, set[int]] = {}
-        safe = audit[expected_kind](block, result, coverage)
+        safe = (
+            _table(block, result, coverage, shape=shape, row_notes=orchestration.row_notes)
+            if expected_kind == "table" else audit[expected_kind](block, result, coverage)
+        )
         if safe is not None and expected_kind == "chart":
             safe = _audit_chart_actions(safe, result, orchestration if slot == "main" else None)
         if safe is not None and result.status == "EMPTY" and not has_numeric_prior(result, coverage):

@@ -2149,3 +2149,64 @@ def test_bi_notice_follow_up_runs_through_the_refinement_endpoint(bi_client, mon
         "action_id": action_id,
     })
     assert dup.status_code == 409 and dup.json()["detail"]["code"] == "ACTION_ALREADY_CONSUMED"
+
+
+def test_bi_payment_rate_attribution_evidence_persists_replays_and_refines(bi_client, monkeypatch):
+    client, db = bi_client
+    _seed_receipt(db)
+    db.add(PaymentPlan(
+        id=32, team_id=1, contract_id=11, plan_number="PP-32", stage_name="尾期",
+        planned_amount=Decimal("90000"), due_date=date(2025, 6, 1), status=PaymentPlanStatus.OVERDUE,
+    ))
+    db.commit()
+    rate_spec = CRMQuerySpec(
+        resource="payment", metrics=[CRMMetric(key="payment_rate", operator="sum", field="actual_amount")],
+        projection=["payment_rate"], filters=[_q1_window("created_time")], time_field="created_time",
+        time_grain="month", compare_period="mom",
+    )
+    _install_bi_transport(monkeypatch, BIPlannerOutput(mode="attribution", query_spec=rate_spec), {
+        "purpose": "attribution",
+        "targets": [
+            {"metric_keys": ["payment_rate"], "filters": rate_spec.filters, "time_field": "created_time",
+             "time_grain": "month", "compare_period": "mom"},
+            {"metric_keys": ["confirmed_payment_amount"], "group_by": ["customer"],
+             "compare_period": "previous_period"},
+        ],
+    })
+    question = "一季度回款率为什么下降？哪些客户影响了回款？"
+    for message in _reply_and_replay_messages(client, question, request_id="req_evidence"):
+        blocks = _display_blocks(message["ui"])
+        status = next(b for b in blocks if b["id"] == "b_notice_bi_status_1")
+        assert status["title"] == "只给可核对的数据，不判断原因" and status.get("actions") in (None, [])
+        trend = next(b for b in blocks if b["type"] == "table" and b["id"] == "b_table_1")
+        assert trend["caption"] == "月度回款率与上期对比"
+        overdue = next(b for b in blocks if b["type"] == "table" and b["id"] == "b_table_1_supplement")
+        assert overdue["caption"] == "逾期未回款 Top 3 客户（点击客户可打开详情）"
+        labels = {column["key"]: column["label"] for column in overdue["columns"]}
+        row = {
+            labels[cell["column_key"]]: (cell["value"]["display"], cell.get("entity_ref"))
+            for cell in overdue["rows"][0]["cells"]
+        }
+        assert row["客户"][0] == "阿尔法科技"
+        assert {key: row["客户"][1][key] for key in ("resource", "public_id", "display_name")} == {
+            "resource": "customer", "public_id": "cust_alpha", "display_name": "阿尔法科技",
+        }
+        assert row["逾期金额"][0] == "¥90,000.00" and row["逾期合同"][0] == "1"
+        assert row["最近跟进"][0] == "03-15·阿尔法科技预算审批延迟。"
+        steps = next(b["items"] for b in blocks if b["type"] == "process")
+        assert [(step["key"], step["status"]) for step in steps] == [
+            ("route", "COMPLETED"), ("evidence_trend", "COMPLETED"),
+            ("evidence_overdue", "COMPLETED"), ("attribution", "SKIPPED"),
+        ]
+        rendered = json.dumps(blocks, ensure_ascii=False)
+        assert "因为" not in rendered and "导致" not in rendered
+        follow_ups = [a for a in message["ui"]["suggested_actions"] if a["type"] == "query_refinement"]
+        assert [action["label"] for action in follow_ups] == ["按负责人看逾期", "看逾期合同前 10"]
+        action_id = follow_ups[0]["action_id"]
+    run = client.post("/api/v1/assistant/conversation/refinement", json={
+        "client_request_id": "req_evidence_owner", "expected_version": _open_version(client), "action_id": action_id,
+    })
+    assert run.status_code == 200
+    refined = _display_blocks(run.json()["conversation"]["messages"][-1]["ui"])
+    assert any(b["type"] in {"chart", "table"} for b in refined)
+    assert not any(b["id"] == "b_notice_bi_status_1" and b["title"] == "只给可核对的数据，不判断原因" for b in refined)

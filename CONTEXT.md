@@ -59,6 +59,13 @@
 - 澄清卡是可恢复的等待状态：选中即执行已存选项、不调模型、不重新出卡；30 分钟未选投影为 `EXPIRED`，用户已问下一句则投影为 `READ_ONLY`，两种情况提交都返回 `ACTION_EXPIRED`；选中后查询瞬时失败只重跑已存选项。
 - 决策依据：`docs/adr/0010-bi-semantic-layer-and-scope-intersection.md` 附录与 `CRM-Docs/design-agent/runtime/analytics-clarification-contract.md`。无数据库迁移；`NoticeBlock.actions` 前后端同批发布、同批回滚。
 
+## 销售助手回款率归因证据（CRM-287）
+
+- 「回款率为什么下降、哪些客户影响了回款」这类问题由服务端事实包回答：提取器判 `purpose="attribution"` 且 target 含在册指标 `payment_rate` 时，用两张在册查询替换模型 target——按月回款率环比上月（按 `created_time`，与销售看板一致）与逾期未回款按客户前 3（`overdue_amount` + 按合同去重的 `overdue_contract_count`）；用户没说时间时默认近 60 天。
+- 只给可核对的数据，不判断原因：过程末步「判断原因与客户贡献（本次不做）」恒为已跳过，状态条固定「只给可核对的数据，不判断原因」；不读跟进做归因、不调归因模型，回答里不出现因果句。「最近跟进」是事实列。
+- 没有回款查看权限时不出表，只写「没有查看权限」；仅本人权限时沿用口径来源的范围标签与裁剪说明。逾期口径只统计有效合同，与回款计划列表「已逾期」在草稿 / 作废合同下可能差一笔，口径条写明。
+- 决策依据：`docs/adr/0010-bi-semantic-layer-and-scope-intersection.md` 附录与 `CRM-Docs/design-agent/runtime/analytics-attribution-evidence.md`。无数据库迁移、无 UI 协议字段变化；新增列经同一审计重建比对。
+
 ## 领域词汇
 
 - **客户活动（Customer Activity）**：客户下的跟进记录或会议纪要。本期只有“新增”和“删除”，没有修改操作。
