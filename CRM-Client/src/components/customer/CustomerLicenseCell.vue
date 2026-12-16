@@ -108,7 +108,7 @@ const isProductLine = (line: typeof secondLine.value): line is { name: string; t
 
 .customer-license-cell__value {
   margin-left: auto;
-  padding-left: 8px;
+  padding-left: 4px;
   flex: none;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

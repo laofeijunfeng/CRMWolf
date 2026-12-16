@@ -189,7 +189,6 @@ defineExpose({
 
 <template>
   <div class="customer-licenses-board">
-  <div class="customer-licenses-panel__body">
     <p v-if="total === 0" class="m-0 text-caption text-muted-foreground">还没有产品和授权</p>
 
     <template v-for="(row, rowIndex) in rows" :key="rowIndex">
@@ -281,7 +280,6 @@ defineExpose({
       </Button>
     </div>
   </div>
-</div>
 </template>
 
 <style scoped lang="scss">

@@ -674,7 +674,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '授权',
     type: 'date',
     group: 'license',
-    column: { width: '184px' },
+    column: { width: '224px' },
     filter: true,
     sort: true,
     export: true

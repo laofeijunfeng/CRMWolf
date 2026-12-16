@@ -4,10 +4,12 @@
  * 底部「查看全部 N 个」打开客户详情并停在授权卡。
  */
 import { computed, ref } from 'vue'
-import { ChevronRight } from 'lucide-vue-next'
 import { HoverInfo, StatusBadge } from '@/components/crmwolf'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   licenseAttention,
   licenseCardStatus,
@@ -67,13 +69,14 @@ const handleViewAll = (): void => {
   <span v-if="licenses.length === 0" class="customer-license-hover-trigger">
     <slot name="trigger" />
   </span>
+  <!-- 结构和状态列的旅程悬停卡保持一致：标题行、灰底条目、分隔线、通栏「查看全部」。 -->
   <HoverInfo
     v-else
     side="bottom"
     align="start"
     :open="open"
-    :open-delay="200"
-    :close-delay="160"
+    :open-delay="250"
+    :close-delay="180"
     content-class="customer-license-hover-card is-panel w-popover-md max-w-[calc(100vw-2rem)] p-0"
     @update:open="handleOpenChange"
   >
@@ -84,46 +87,64 @@ const handleViewAll = (): void => {
     </template>
 
     <section aria-label="客户授权概览" data-testid="customer-license-hover-card">
-      <header class="flex items-center justify-between gap-space-3 p-space-3">
-        <h3 class="m-0 min-w-0 truncate text-body font-semibold text-foreground">{{ customerName }}</h3>
-        <Badge variant="status" class="status-badge shrink-0" data-tone="neutral">共 {{ productCount }} 个产品</Badge>
+      <header class="flex items-start justify-between gap-space-3 p-space-3">
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <h3 class="m-0 min-w-0 truncate text-body font-semibold text-foreground">{{ customerName }}</h3>
+          </TooltipTrigger>
+          <TooltipContent>{{ customerName }}</TooltipContent>
+        </Tooltip>
+        <Badge variant="status" class="status-badge shrink-0" data-tone="neutral" data-testid="customer-license-total">
+          共 {{ productCount }} 个产品
+        </Badge>
       </header>
 
-      <div
-        v-for="license in preview"
-        :key="license.product_public_id ?? 'unspecified'"
-        class="border-t border-hairline p-space-3"
-        :data-testid="`customer-license-hover-row-${license.product_public_id ?? 'unspecified'}`"
-      >
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="mono-chip" aria-hidden="true">{{ initial(license) }}</span>
-          <span class="min-w-0 flex-1 truncate text-body font-medium text-foreground">{{ licenseProductName(license) }}</span>
-          <StatusBadge type="licenseStatus" :status="licenseCardStatus(license, today)" />
+      <ScrollArea class="max-h-[420px]">
+        <div class="space-y-3 px-space-3 pb-space-3">
+          <div
+            v-for="license in preview"
+            :key="license.product_public_id ?? 'unspecified'"
+            class="rounded-md bg-muted p-3"
+            :data-testid="`customer-license-hover-row-${license.product_public_id ?? 'unspecified'}`"
+          >
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="mono-chip" aria-hidden="true">{{ initial(license) }}</span>
+              <span class="min-w-0 flex-1 truncate text-body font-medium text-muted-foreground">{{ licenseProductName(license) }}</span>
+              <StatusBadge type="licenseStatus" :status="licenseCardStatus(license, today)" />
+            </div>
+            <template v-if="license.license_type != null">
+              <div class="mt-space-2 flex items-baseline justify-between gap-space-3">
+                <span class="hero tabular-nums" :class="valueClass(license)">{{ licenseCountdownText(license, 'compact', today) }}</span>
+                <span class="shrink-0 text-caption text-muted-foreground tabular-nums">
+                  {{ license.authorized_users != null ? `${license.authorized_users} 人` : '' }}
+                </span>
+              </div>
+              <div v-if="licenseTermPercent(license, today) !== null" class="term mt-2">
+                <span class="term-fill" :class="[valueClass(license), { 'is-permanent': license.is_permanent }]" :style="{ width: `${licenseTermPercent(license, today)}%` }"></span>
+              </div>
+              <p class="m-0 mt-space-2 text-caption leading-caption text-muted-foreground tabular-nums">{{ note(license) }}</p>
+            </template>
+            <p v-else class="m-0 mt-space-2 text-caption leading-caption text-muted-foreground">还没有授权</p>
+          </div>
         </div>
-        <template v-if="license.license_type != null">
-          <div class="mt-space-2 flex items-baseline justify-between gap-space-3">
-            <span class="hero tabular-nums" :class="valueClass(license)">{{ licenseCountdownText(license, 'compact', today) }}</span>
-            <span class="shrink-0 text-caption text-muted-foreground tabular-nums">
-              {{ license.authorized_users != null ? `${license.authorized_users} 人` : '' }}
-            </span>
-          </div>
-          <div v-if="licenseTermPercent(license, today) !== null" class="term mt-2">
-            <span class="term-fill" :class="[valueClass(license), { 'is-permanent': license.is_permanent }]" :style="{ width: `${licenseTermPercent(license, today)}%` }"></span>
-          </div>
-          <p class="m-0 mt-space-2 text-caption leading-caption text-muted-foreground tabular-nums">{{ note(license) }}</p>
-        </template>
-        <p v-else class="m-0 mt-space-2 text-caption leading-caption text-muted-foreground">还没有授权</p>
-      </div>
+      </ScrollArea>
 
-      <footer class="flex items-center justify-between gap-space-3 border-t border-hairline bg-muted/60 p-space-3">
-        <span class="min-w-0 truncate text-caption text-muted-foreground">
+      <Separator />
+      <div class="p-space-3">
+        <p class="m-0 mb-space-2 text-caption text-muted-foreground" data-testid="customer-license-hover-note">
           {{ restCount > 0 ? `只列最紧急的 3 个 · 其余 ${restCount} 个授权正常` : '最紧急的排在前' }}
-        </span>
-        <Button variant="outline" size="sm" class="shrink-0" data-testid="customer-license-view-all" @click="handleViewAll">
+        </p>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="w-full justify-between text-muted-foreground hover:text-brand"
+          data-testid="customer-license-view-all"
+          @click="handleViewAll"
+        >
           查看全部 {{ productCount }} 个
           <ChevronRight class="h-4 w-4" aria-hidden="true" />
         </Button>
-      </footer>
+      </div>
     </section>
   </HoverInfo>
 </template>
