@@ -1,6 +1,6 @@
 # ADR 0010：BI 语义层与权限最小交集
 
-- **状态：**已接受（CRM-275，史诗 CRM-274「/assistant 生产级 BI 可问答 Agent 底座」）
+- **状态：**已接受（CRM-275，史诗 CRM-274「/assistant 生产级 BI 可问答 Agent 底座」）。第 1 条中「分路由 AI 结构化输出决定」与「未声明指标即拒绝」两处表述已由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 取代（CRM-291，销售助手 3.0）；第 1 条中未被取代的部分、第 2–6 条继续有效；两份附录的规则继续有效，其中依赖规划器、提取器与固定取证步骤的机制由 ADR 0011 第 2 条的循环承接。
 - **日期：**2026-12-13
 - **范围：**`/assistant` 只读查询的分路（`DETAIL_QUERY` / `BI_ANALYTICS`）、`CRMQuerySpec`、主题注册表编译器、跨模块权限交集、查询资源防护与审计、`crm.agent.ui.v1` 分析类载体。写入主链路不变。
 
@@ -14,13 +14,13 @@
 
 ## 决策
 
-第 1–5 条是 BI 底座不变量，下游实现不得变通；第 6 条约定协议扩展方式。
+第 2–5 条是 BI 底座不变量，下游实现不得变通；第 1 条中未被 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 取代的部分（声明式语义层、不做自由 Text-to-SQL、编译器只接受已登记对象）同样有效；第 6 条约定协议扩展方式；两份附录的规则继续有效，其规划器、提取器与固定取证步骤的机制由 ADR 0011 第 2 条的循环承接。
 
 ### 1. 声明式语义层，不做自由 Text-to-SQL
 
-- 模型只产出强类型 `CRMQuerySpec`，按 `lane` 判别：`DETAIL_QUERY` 沿用现有 API 适配器执行器；`BI_ANALYTICS` 启用 `metrics`、`group_by` 并新增 `time_window`，由确定性编译器按主题注册表（Theme Declaration）生成 SQL。
-- 编译器只接受注册表声明的主题、指标、维度、过滤器和关联路径：未声明返回 `QUERY_UNSUPPORTED`，组合非法返回 `QUERY_INVALID`。新增主题只增量注册 Theme Declaration，不改编译器，不在 prompt 中放 SQL。
-- 分路仍由 AI 结构化输出决定：`WRITE` → `WORKFLOW`，`DETAIL_QUERY` / `BI_ANALYTICS` → `QUERY`，需要澄清 → `CLARIFY`。不用正则或关键词做顶层路由（ADR 0002）。
+- 模型只产出强类型 `CRMQuerySpec`，按 `lane` 判别：`DETAIL_QUERY` 沿用现有 API 适配器执行器；`BI_ANALYTICS` 启用 `metrics`、`group_by` 并新增 `time_window`，由确定性编译器按主题注册表（Theme Declaration）生成 SQL。按 `lane` 判别的入口分派随入口分路一并被 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 1 条取代；`CRMQuerySpec` 与编译器保留。
+- 编译器只接受注册表声明的主题、指标、维度、过滤器和关联路径：未声明返回 `QUERY_UNSUPPORTED`，组合非法返回 `QUERY_INVALID`。新增主题只增量注册 Theme Declaration，不改编译器，不在 prompt 中放 SQL。「未声明指标即拒绝」已由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 3 条取代：字段与口径规则登记后，指标由服务端通用计算；编译器只接受已登记对象这一约束不变。
+- 分路由 AI 结构化输出决定：`WRITE` → `WORKFLOW`，`DETAIL_QUERY` / `BI_ANALYTICS` → `QUERY`，需要澄清 → `CLARIFY`。已由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 1 条取代：3.0 入口不做闭世界分路，进入问答循环；3.0 切换前运行时仍按本条执行。不用正则或关键词做顶层路由（ADR 0002）继续有效。
 
 ### 2. 单一口径源
 
@@ -54,7 +54,7 @@
 
 ## 结果与风险
 
-- 数字可复现、可核对；代价是每个新指标都要注册声明，表达力受注册表约束。
+- 数字可复现、可核对；代价是每个新指标都要注册声明，表达力受注册表约束。「每个新指标都要注册声明」已由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 3 条取代：登记字段与口径规则，指标通用计算。
 - 本 ADR 只冻结契约，不改代码。服务端子需求按第 1–5 条实现，前端子需求按分析结果 UI 契约实现。
 - 回款记录 `:own` 有三种谓词。收敛前 BI 回款指标与 `verify_route` 必须指向同一列表页谓词；收敛属于后续工作。
 - 金额分桶与有效合同两处分歧未收敛前，相关指标不得上线。
@@ -70,7 +70,7 @@
 
 ## 附录：口径歧义登记、相对周期与回答状态（CRM-286）
 
-第 1–5 条不变量不变。本附录只在既有语义层与封闭协议内追加三类服务端事实；字段与裁决顺序见[分析澄清契约](../../CRM-Docs/design-agent/runtime/analytics-clarification-contract.md)。
+第 2–5 条不变量不变；第 1 条未被 ADR 0011 取代的部分不变。本附录只在既有语义层与封闭协议内追加三类服务端事实；字段与裁决顺序见[分析澄清契约](../../CRM-Docs/design-agent/runtime/analytics-clarification-contract.md)。本附录的规则继续有效；「未登记歧义只看规划器一次」的机制由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 2 条的循环承接。
 
 - **歧义词登记是语义层的一种声明**（`app/services/agent/bi/ambiguity_registry.py`）：登记项把业务词映射到已登记指标与业务日期，选项文案以登记为准。模型只在结构化输出里提名命中哪个登记项，服务端校验提名并生成选项与查询条件；是否澄清仍由模型的结构化提名决定，不用关键词或正则触发。
 - **相对周期由服务端换算**：模型输出 `period{unit, offset, length}`，不再计算日期。服务端按业务时区取一次「今天」，把周期绑定到目标的业务日期（主题 `business_date`；衍生指标用共有日期字段）；同一轮所有指标共用这一个窗口。
@@ -79,7 +79,7 @@
 
 ## 附录：回款率归因的服务端事实包（CRM-287）
 
-第 1–5 条不变量不变；字段与文案见[分析归因证据契约](../../CRM-Docs/design-agent/runtime/analytics-attribution-evidence.md)。
+第 2–5 条不变量不变；第 1 条未被 ADR 0011 取代的部分不变；字段与文案见[分析归因证据契约](../../CRM-Docs/design-agent/runtime/analytics-attribution-evidence.md)。本附录的规则继续有效；提取器判 `purpose`、替换 target 与固定过程末步的机制由 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md) 第 2 条的循环承接，归因问题在 3.0 可读跟进，但每条结论指向具体记录；「不判断原因、不读跟进」随固定取证包一起被替换，「只给可核对的数据」保留。
 
 - **归因问题的可核对事实由服务端确定**：提取器判 `purpose="attribution"` 且 target 含在册指标 `payment_rate` 时，服务端用两张在册查询（按月回款率环比上月、逾期未回款按客户前 3）替换模型 target；数字只来自编译器，原因与客户贡献一律不判断。
 - **按列去重的计数是语义层的一种声明**：`count` 指标可带 `field`，表示按该列去重计数（如 `overdue_contract_count`）；带列的计数不得用于时间轴，策略直接拒绝。
