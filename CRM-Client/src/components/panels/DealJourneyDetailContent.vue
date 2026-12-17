@@ -6,14 +6,15 @@
  * 顶栏展示旅程阶段与采购类型；正文复用商机履约面板。页脚无编辑 / 赢单 / 输单；这些动作在商机 ListCard 行内 icon 上。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, Copy, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, Percent, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CheckCircle2, Clock, Copy, KeyRound, Layers, MessageSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
-import { formatLocalDate } from '@/utils/format'
+import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
+import { Progress } from '@/components/ui/progress'
 import {
   DetailSheetAddMenu,
   DetailSheetField,
@@ -67,7 +68,8 @@ import MobileAttributeCard, {
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { Opportunity } from '@/api/opportunity'
-import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
+import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
+import { resolveJourneyPaymentMetrics } from '@/components/business-journey/businessJourneyMetrics'
 import approvalGenericApi from '@/api/approvalGeneric'
 import customerApi, { type CustomerDetailResponse, type CustomerMemberResponse } from '@/api/customer'
 import contractApi, { type ContractListResponse, type ContractStatus } from '@/api/contract'
@@ -150,6 +152,8 @@ const loadError = ref(false)
 const contentRootRef = ref<HTMLElement | null>(null)
 const journeyDetail = ref<DealJourney | null>(props.journey ?? null)
 const opportunity = ref<Opportunity | null>(null)
+const contractSummary = ref<BusinessJourneyContractSummary | null>(null)
+const paymentSummary = ref<BusinessJourneyPaymentSummary | null>(null)
 const relatedContract = ref<ContractListResponse | null>(null)
 const contractLoading = ref(false)
 const relationLoading = ref(false)
@@ -306,6 +310,20 @@ const displayCustomerName = computed(() =>
 
 const displayJourneyName = computed(() => journeyDetail.value?.name ?? '业务旅程')
 const displayJourneyAmount = computed(() => journeyDetail.value?.amount ?? opportunity.value?.total_amount ?? 0)
+const journeyMetrics = computed(() =>
+  resolveJourneyPaymentMetrics({ contract_summary: contractSummary.value, payment_summary: paymentSummary.value })
+)
+const journeyContractAmountText = computed(() =>
+  journeyMetrics.value.contractAmount === null ? null : formatCurrency(journeyMetrics.value.contractAmount)
+)
+const journeyRemainingAmountText = computed(() =>
+  journeyMetrics.value.remainingAmount === null ? null : formatCurrency(journeyMetrics.value.remainingAmount)
+)
+const journeyPaymentProgressLabel = computed(() =>
+  journeyMetrics.value.paymentProgress === null
+    ? `${displayJourneyName.value} 回款进度`
+    : `${displayJourneyName.value} 回款进度 ${journeyMetrics.value.paymentProgress}%`
+)
 const displayPurchaseType = computed(() => journeyDetail.value?.purchase_type ?? opportunity.value?.purchase_type)
 const isJourneyApprovalRejected = computed(() => journeyDetail.value?.current_board_stage === 'approval_rejected')
 const NO_PRIMARY_OPPORTUNITY_COPY = emptyPrimaryOpportunityText
@@ -436,6 +454,8 @@ async function fetchJourneyDetail(): Promise<boolean> {
   try {
     const detail = await dealJourneyApi.getDetail(props.journeyId)
     journeyDetail.value = detail.journey
+    contractSummary.value = detail.contract_summary
+    paymentSummary.value = detail.payment_summary
     const data = detail.primary_opportunity
     if (data === null) {
       opportunity.value = null
@@ -1208,15 +1228,28 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </div>
           </div>
         </div>
-        <DetailSheetKpiBox
+        <div
           v-if="journeyDetail"
-          label="预计金额"
-          :icon="Wallet"
-          tone="brand"
-          class="deal-journey-detail-header-metric"
+          class="deal-journey-detail-header-metrics flex shrink-0 items-center gap-space-3"
         >
-          <AmountText :value="displayJourneyAmount" size="lg" tone="primary" class="tabular-nums" />
-        </DetailSheetKpiBox>
+          <DetailSheetKpiBox label="商机金额" :icon="Wallet" tone="brand">
+            <AmountText :value="displayJourneyAmount" size="lg" tone="primary" class="tabular-nums" />
+          </DetailSheetKpiBox>
+          <DetailSheetKpiBox label="合同金额" :icon="FileText" :value="journeyContractAmountText" />
+          <DetailSheetKpiBox label="待回款金额" :icon="Wallet" :value="journeyRemainingAmountText" />
+          <DetailSheetKpiBox v-if="journeyMetrics.paymentProgress !== null" label="回款进度" :icon="Percent">
+            <span class="flex items-center gap-space-2">
+              <Progress
+                :model-value="journeyMetrics.paymentProgress"
+                indicator-class="bg-primary"
+                class="h-1.5 w-16"
+                :aria-label="journeyPaymentProgressLabel"
+              />
+              <span>{{ journeyMetrics.paymentProgress }}%</span>
+            </span>
+          </DetailSheetKpiBox>
+          <DetailSheetKpiBox v-else label="回款进度" :icon="Percent" />
+        </div>
       </div>
     </div>
 
@@ -1263,9 +1296,21 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </div>
             <div class="mobile-detail-hero__kpis mobile-detail-hero__kpis--two">
               <div class="mobile-detail-hero__kpi">
-                <span class="mobile-detail-hero__kpi-label">预计金额</span>
+                <span class="mobile-detail-hero__kpi-label">商机金额</span>
                 <span class="mobile-detail-hero__kpi-value">
                   <AmountText :value="displayJourneyAmount" size="sm" tone="primary" class="tabular-nums" />
+                </span>
+              </div>
+              <div class="mobile-detail-hero__kpi">
+                <span class="mobile-detail-hero__kpi-label">合同金额</span>
+                <span class="mobile-detail-hero__kpi-value">
+                  <AmountText :value="journeyMetrics.contractAmount" size="sm" class="tabular-nums" />
+                </span>
+              </div>
+              <div class="mobile-detail-hero__kpi">
+                <span class="mobile-detail-hero__kpi-label">待回款金额</span>
+                <span class="mobile-detail-hero__kpi-value">
+                  <AmountText :value="journeyMetrics.remainingAmount" size="sm" class="tabular-nums" />
                 </span>
               </div>
               <div class="mobile-detail-hero__kpi">
@@ -1273,6 +1318,24 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 <span class="mobile-detail-hero__kpi-value tabular-nums">
                   {{ isApprovalApproved ? stageProgressText : (displayCustomerName || '-') }}
                 </span>
+              </div>
+              <div
+                class="deal-journey-mobile-hero__payment-row"
+                role="group"
+                :aria-label="journeyPaymentProgressLabel"
+                data-testid="deal-journey-payment-progress"
+              >
+                <span class="mobile-detail-hero__kpi-label">回款进度</span>
+                <template v-if="journeyMetrics.paymentProgress !== null">
+                  <Progress
+                    :model-value="journeyMetrics.paymentProgress"
+                    indicator-class="bg-primary"
+                    class="h-1.5 min-w-0 flex-1"
+                    :aria-label="journeyPaymentProgressLabel"
+                  />
+                  <span class="mobile-detail-hero__kpi-value">{{ journeyMetrics.paymentProgress }}%</span>
+                </template>
+                <span v-else class="mobile-detail-hero__kpi-value">-</span>
               </div>
             </div>
           </section>
@@ -1861,6 +1924,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   display: none;
 }
 
+.deal-journey-detail-header-metrics {
+  // 关闭按钮固定在抽屉右上角，金额块右侧让出它的触控区宽度。
+  margin-right: calc(var(--touch-target) - #{$space-6});
+}
+
 @media (max-width: $bp-sm - 1) {
   .deal-journey-detail-content {
     background: hsl(var(--background));
@@ -1881,6 +1949,14 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
   .deal-journey-mobile-hero {
     display: flex;
+  }
+
+  .deal-journey-mobile-hero__payment-row {
+    display: flex;
+    grid-column: 1 / -1;
+    min-width: 0;
+    align-items: center;
+    gap: var(--mobile-tile-gap);
   }
 
   .info-card,

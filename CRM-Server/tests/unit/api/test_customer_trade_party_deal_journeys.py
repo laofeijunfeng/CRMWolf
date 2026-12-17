@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from test_business_journeys_api import api_env as api_env
-from test_business_journeys_api import seed_customer_member, seed_journey
+from test_business_journeys_api import seed_contract_plan_and_record, seed_customer_member, seed_journey
 
 from app.models.customer import Customer
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
@@ -181,3 +181,20 @@ def test_forbidden_without_customer_view_permission_and_404_for_unknown_customer
     assert response.status_code == 403
     api_env.permissions = ["customer:view:all"]
     assert api_env.client.get(PATH.format(public_id="cus_unknown")).status_code == 404
+
+
+def test_hides_contract_and_payment_summaries_without_view_permission(api_env):
+    agent, _ = trade_party_customer(api_env)
+    signed = seed_journey(api_env, customer_owner="1", opportunity_owner="1")
+    seed_contract_plan_and_record(api_env, signed)
+    sign_for(api_env, signed, agent)
+
+    api_env.permissions = ["customer:view:all"]
+    item = api_env.client.get(PATH.format(public_id=agent.public_id)).json()[0]
+    assert item["contract_summary"]["count"] == 0
+    assert item["payment_summary"]["remaining_amount"] == 0.0
+
+    api_env.permissions = ["customer:view:all", "contract:view:all", "payment:view:all"]
+    item = api_env.client.get(PATH.format(public_id=agent.public_id)).json()[0]
+    assert item["contract_summary"]["amount"] == 548000.0
+    assert item["payment_summary"]["remaining_amount"] == 192000.0

@@ -11,6 +11,8 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { BusinessJourneyListItem } from '@/schemas/dealJourney'
 import type { FeedbackError } from '@/types/feedback'
 import { businessJourneyProgressTone, businessJourneyStageTone } from './businessJourneyStagePresentation'
+import JourneyPaymentMetricsSection from './JourneyPaymentMetricsSection.vue'
+import { hasJourneyPaymentMetricsSection, resolveJourneyPaymentMetrics, type JourneyPaymentMetrics } from './businessJourneyMetrics'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 
@@ -131,6 +133,15 @@ const getJourneyProgressLabel = (row: BusinessJourneyListItem): string =>
 
 const getJourneyProgressTone = (row: BusinessJourneyListItem): ProgressTone =>
   businessJourneyProgressTone(row.current_board_stage)
+
+const getJourneyPaymentMetrics = (row: BusinessJourneyListItem): JourneyPaymentMetrics =>
+  resolveJourneyPaymentMetrics(row)
+const getJourneyPaymentProgress = (row: BusinessJourneyListItem): number =>
+  getJourneyPaymentMetrics(row).paymentProgress ?? 0
+const hasJourneyPaymentProgress = (row: BusinessJourneyListItem): boolean =>
+  getJourneyPaymentMetrics(row).paymentProgress !== null
+const getJourneyPaymentProgressLabel = (row: BusinessJourneyListItem): string =>
+  `${row.name} 回款进度 ${getJourneyPaymentProgress(row)}%`
 
 function setDisplayMode(value: string): void {
   if (value !== 'table' && value !== 'board' && value !== 'chart') return
@@ -267,6 +278,12 @@ function setDisplayMode(value: string): void {
           </div>
         </div>
 
+        <JourneyPaymentMetricsSection
+          v-if="hasJourneyPaymentMetricsSection(row)"
+          :source="row"
+          :label-prefix="row.name"
+        />
+
         <div class="business-journey-mobile-card__footer">
           <div class="business-journey-mobile-card__meta">
             <span>主商机：{{ row.primary_opportunity_name || '-' }}</span>
@@ -325,15 +342,33 @@ function setDisplayMode(value: string): void {
       </div>
     </template>
     <template #cell-amount="{ row }">
-      <div class="data-table-stacked-cell">
-        <AmountText :value="row.amount" />
-        <StatusBadge
-          v-if="row.purchase_type"
-          :status="row.purchase_type"
-          type="procurementType"
-          size="small"
+      <AmountText :value="row.amount" />
+    </template>
+    <template #cell-contract_amount="{ row }">
+      <AmountText :value="getJourneyPaymentMetrics(row).contractAmount" />
+    </template>
+    <template #cell-payment_remaining_amount="{ row }">
+      <AmountText :value="getJourneyPaymentMetrics(row).remainingAmount" />
+    </template>
+    <template #cell-payment_progress="{ row }">
+      <div
+        v-if="hasJourneyPaymentProgress(row)"
+        class="flex min-w-0 items-center gap-2"
+        data-testid="business-journey-payment-progress"
+        role="group"
+        :aria-label="getJourneyPaymentProgressLabel(row)"
+      >
+        <Progress
+          :model-value="getJourneyPaymentProgress(row)"
+          indicator-class="bg-primary"
+          class="h-1.5 min-w-0 flex-1"
+          :aria-label="getJourneyPaymentProgressLabel(row)"
         />
+        <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
+          {{ getJourneyPaymentProgress(row) }}%
+        </span>
       </div>
+      <span v-else class="text-body text-muted-foreground">-</span>
     </template>
     <template #cell-owner_id="{ row }">
       <PersonAvatar

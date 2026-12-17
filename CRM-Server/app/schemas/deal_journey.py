@@ -53,6 +53,8 @@ class BusinessJourneyListItem(CustomerDealJourneyResponse):
     product_name: str | None
     created_time: datetime | None
     expected_closing_date: date | None
+    contract_summary: BusinessJourneyContractSummary
+    payment_summary: BusinessJourneyPaymentSummary
 
 
 class BusinessJourneyListResponse(PaginatedResponse[BusinessJourneyListItem]):
@@ -62,6 +64,8 @@ class BusinessJourneyListResponse(PaginatedResponse[BusinessJourneyListItem]):
 class BusinessJourneyDetailResponse(BaseModel):
     journey: CustomerDealJourneyResponse
     primary_opportunity: OpportunityDetailResponse | None
+    contract_summary: BusinessJourneyContractSummary
+    payment_summary: BusinessJourneyPaymentSummary
 
 
 class BusinessJourneyBoardOpportunitySummary(BaseModel):

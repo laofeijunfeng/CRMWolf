@@ -19,6 +19,9 @@ import {
 const journeyPublicId = `djy_${'a'.repeat(32)}`
 const opportunityPublicId = `opp_${'b'.repeat(32)}`
 
+const contractSummary = { count: 1, signed_count: 0, amount: 168000 }
+const paymentSummary = { plan_count: 1, record_count: 0, planned_amount: 168000, paid_amount: 0, remaining_amount: 168000 }
+
 const listItem = {
   id: journeyPublicId,
   public_id: journeyPublicId,
@@ -52,6 +55,8 @@ const listItem = {
   product_name: 'Hifox CRM',
   created_time: '2026-08-15T10:00:00',
   expected_closing_date: '2026-10-31',
+  contract_summary: contractSummary,
+  payment_summary: paymentSummary
 }
 
 const boardCard = {
@@ -239,6 +244,19 @@ describe('business journey page schemas', () => {
       truncated: false,
     }).columns[0]?.cards[0]?.current_board_stage).toBe('approval_rejected')
   })
+
+  it('requires the permission-gated contract and payment summaries on list rows', () => {
+    const withoutSummaries: Partial<typeof listItem> = { ...listItem }
+    delete withoutSummaries.contract_summary
+    delete withoutSummaries.payment_summary
+    expect(() => BusinessJourneyListResponseSchema.parse({
+      items: [withoutSummaries],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      total_pages: 1,
+    })).toThrow()
+  })
 })
 
 describe('business journey detail schema', () => {
@@ -246,16 +264,22 @@ describe('business journey detail schema', () => {
     const parsed = BusinessJourneyDetailResponseSchema.parse({
       journey: listItem,
       primary_opportunity: detailOpportunity,
+      contract_summary: contractSummary,
+      payment_summary: paymentSummary,
     })
 
     expect(parsed.journey.public_id).toBe(journeyPublicId)
     expect(parsed.primary_opportunity?.customer_name).toBe('示例科技')
+    expect(parsed.contract_summary.amount).toBe(168000)
+    expect(parsed.payment_summary.remaining_amount).toBe(168000)
   })
 
   it('accepts a null full primary opportunity', () => {
     const parsed = BusinessJourneyDetailResponseSchema.parse({
       journey: { ...listItem, primary_opportunity: null },
       primary_opportunity: null,
+      contract_summary: contractSummary,
+      payment_summary: paymentSummary,
     })
 
     expect(parsed.primary_opportunity).toBeNull()
@@ -295,6 +319,8 @@ describe('dealJourneyApi page projections', () => {
     requestGet.mockResolvedValue({
       journey: listItem,
       primary_opportunity: detailOpportunity,
+      contract_summary: contractSummary,
+      payment_summary: paymentSummary,
     })
 
     const detail = await dealJourneyApi.getDetail(journeyPublicId)

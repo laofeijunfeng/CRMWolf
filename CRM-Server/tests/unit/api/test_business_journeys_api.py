@@ -30,7 +30,12 @@ from app.models.invoice import (
     InvoiceTitle,
 )
 from app.models.opportunity import Opportunity, OpportunityProductModule
-from app.models.payment import PaymentPlan, PaymentRecord
+from app.models.payment import (
+    PaymentConfirmationStatus,
+    PaymentPlan,
+    PaymentPlanStatus,
+    PaymentRecord,
+)
 from app.models.product import Product, ProductModule
 from app.models.user import User, UserStatus
 
@@ -754,3 +759,101 @@ def test_cumulative_progress_range_combines_with_stage_and_rejects_invalid_input
         params={"sorts": json.dumps([{"field": "cumulative_progress_percent", "direction": "desc"}])},
     )
     assert sort_resp.status_code == 400
+
+
+def seed_contract_plan_and_record(env, journey: CustomerDealJourney) -> None:
+    """Seed a signed contract, a partly paid plan and one confirmed record on the journey."""
+    opportunity = env.db.get(Opportunity, journey.primary_opportunity_id)
+    customer = env.db.get(Customer, journey.customer_id)
+    contract = Contract(
+        team_id=1,
+        contract_number="CONTRACT-SUMMARY",
+        contract_name="已签合同",
+        customer_id=customer.id,
+        opportunity_id=opportunity.id,
+        deal_journey_id=journey.id,
+        user_count=10,
+        total_amount=Decimal("548000"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        standard_unit_price=Decimal("1000"),
+        status=ContractStatus.SIGNED,
+        signing_date=date(2026, 8, 1),
+        owner_id="1",
+        creator_id="1",
+    )
+    env.db.add(contract)
+    env.db.flush()
+    plan = PaymentPlan(
+        team_id=1,
+        contract_id=contract.id,
+        deal_journey_id=journey.id,
+        plan_number="PLAN-SUMMARY",
+        stage_name="首期",
+        planned_amount=Decimal("548000"),
+        due_date=date(2026, 9, 1),
+        status=PaymentPlanStatus.PARTIAL,
+    )
+    env.db.add(plan)
+    env.db.flush()
+    env.db.add(
+        PaymentRecord(
+            team_id=1,
+            payment_plan_id=plan.id,
+            deal_journey_id=journey.id,
+            record_number="RECORD-SUMMARY",
+            actual_amount=Decimal("356000"),
+            payment_date=date(2026, 9, 20),
+            created_time=datetime(2026, 9, 20, 10),
+            confirmation_status=PaymentConfirmationStatus.CONFIRMED,
+            creator_id="1",
+        )
+    )
+    env.db.commit()
+
+
+def test_list_and_detail_expose_permission_gated_contract_and_payment_summaries(api_env):
+    journey = seed_journey(api_env)
+    seed_contract_plan_and_record(api_env, journey)
+
+    empty_contract = {"count": 0, "signed_count": 0, "amount": 0.0}
+    empty_payment = {
+        "plan_count": 0,
+        "record_count": 0,
+        "planned_amount": 0.0,
+        "paid_amount": 0.0,
+        "remaining_amount": 0.0,
+    }
+
+    def summaries():
+        item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+        detail = api_env.client.get(f"/v1/business-journeys/{journey.public_id}").json()
+        return (
+            item["contract_summary"],
+            item["payment_summary"],
+            detail["contract_summary"],
+            detail["payment_summary"],
+        )
+
+    # Without contract/payment view permissions neither list nor detail emits numbers.
+    api_env.permissions = ["customer:view:all"]
+    assert summaries() == (empty_contract, empty_payment, empty_contract, empty_payment)
+
+    # 两个权限各自独立生效。
+    api_env.permissions = ["customer:view:all", "contract:view:own"]
+    visible_contract = {"count": 1, "signed_count": 1, "amount": 548000.0}
+    assert summaries() == (visible_contract, empty_payment, visible_contract, empty_payment)
+
+    # 与看板卡片是同一份汇总。
+    api_env.permissions = ["customer:view:all", "contract:view:own", "payment:view:own"]
+    paid = {
+        "plan_count": 1,
+        "record_count": 1,
+        "planned_amount": 548000.0,
+        "paid_amount": 356000.0,
+        "remaining_amount": 192000.0,
+    }
+    assert summaries() == (visible_contract, paid, visible_contract, paid)
+    board = api_env.client.get("/v1/business-journeys/board").json()
+    card = next(card for column in board["columns"] for card in column["cards"])
+    assert (card["contract_summary"], card["payment_summary"]) == (visible_contract, paid)

@@ -35,4 +35,28 @@ describe('businessJourneyListFields', () => {
       },
     })
   })
+
+  it('renames 金额 to 商机金额 and adds three read-only metric columns right after it', () => {
+    const { columns, filterFields, sortFields, exportFields } = projectListFieldCatalog(createBusinessJourneyListFields([]))
+    const keys = columns.map((column) => column.key)
+    const amountIndex = keys.indexOf('amount')
+
+    expect(keys.slice(amountIndex, amountIndex + 4)).toEqual([
+      'amount',
+      'contract_amount',
+      'payment_remaining_amount',
+      'payment_progress',
+    ])
+    expect(columns.find((column) => column.key === 'amount')).toMatchObject({ title: '商机金额', width: '132px', align: 'right' })
+    expect(columns.find((column) => column.key === 'contract_amount')).toMatchObject({ title: '合同金额', width: '132px', align: 'right' })
+    expect(columns.find((column) => column.key === 'payment_remaining_amount')).toMatchObject({ title: '待回款金额', width: '132px', align: 'right' })
+    expect(columns.find((column) => column.key === 'payment_progress')).toMatchObject({ title: '回款进度', width: '96px' })
+
+    // 本期只读：不参与筛选、排序、导出。
+    for (const key of ['contract_amount', 'payment_remaining_amount', 'payment_progress']) {
+      expect(filterFields.some((field) => field.key === key)).toBe(false)
+      expect(sortFields.some((field) => field.key === key)).toBe(false)
+      expect(exportFields.some((field) => field.key === key)).toBe(false)
+    }
+  })
 })

@@ -42,9 +42,25 @@ export const DealJourneySchema = z.object({
 
 export const DealJourneyListSchema = z.array(DealJourneySchema)
 
+export const BusinessJourneyContractSummarySchema = z.object({
+  count: z.number().int().nonnegative(),
+  signed_count: z.number().int().nonnegative(),
+  amount: z.number()
+})
+
+export const BusinessJourneyPaymentSummarySchema = z.object({
+  plan_count: z.number().int().nonnegative(),
+  record_count: z.number().int().nonnegative(),
+  planned_amount: z.number(),
+  paid_amount: z.number(),
+  remaining_amount: z.number()
+})
+
 export const BusinessJourneyDetailResponseSchema = z.object({
   journey: DealJourneySchema,
-  primary_opportunity: OpportunityApiResponseSchema.nullable()
+  primary_opportunity: OpportunityApiResponseSchema.nullable(),
+  contract_summary: BusinessJourneyContractSummarySchema,
+  payment_summary: BusinessJourneyPaymentSummarySchema
 })
 
 export const BusinessJourneyOwnerSchema = z.object({
@@ -60,7 +76,9 @@ export const BusinessJourneyListItemSchema = DealJourneySchema.extend({
   primary_opportunity_name: z.string().nullable(),
   product_name: z.string().nullable(),
   created_time: BusinessDateTimeStringSchema.nullable(),
-  expected_closing_date: BusinessDateStringSchema.nullable()
+  expected_closing_date: BusinessDateStringSchema.nullable(),
+  contract_summary: BusinessJourneyContractSummarySchema,
+  payment_summary: BusinessJourneyPaymentSummarySchema
 })
 
 export const BusinessJourneyListItemsSchema = z.array(BusinessJourneyListItemSchema)
@@ -82,20 +100,6 @@ export const BusinessJourneyBoardOpportunitySummarySchema = z.object({
   current_stage_name: z.string().nullable().optional(),
   win_probability: z.number().nullable().optional(),
   expected_closing_date: BusinessDateStringSchema.nullable().optional()
-})
-
-export const BusinessJourneyContractSummarySchema = z.object({
-  count: z.number().int().nonnegative(),
-  signed_count: z.number().int().nonnegative(),
-  amount: z.number()
-})
-
-export const BusinessJourneyPaymentSummarySchema = z.object({
-  plan_count: z.number().int().nonnegative(),
-  record_count: z.number().int().nonnegative(),
-  planned_amount: z.number(),
-  paid_amount: z.number(),
-  remaining_amount: z.number()
 })
 
 export const BusinessJourneyInvoiceSummarySchema = z.object({
