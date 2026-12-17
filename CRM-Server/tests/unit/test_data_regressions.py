@@ -420,7 +420,12 @@ async def test_deployment_activity_and_task_lists_cross_the_bridge_with_valid_pa
     result = await RecordQueryEngine(api_client=tasks).execute(  # type: ignore[arg-type]
         RecordQuery(resource="follow_up_task", projection=["public_id", "title"]), _ctx(db)
     )
-    # Follow-up tasks stay owner-scoped, exactly as the 2.0 tool promised.
+    # Follow-up tasks stay owner-scoped, exactly as the 2.0 tool promised; a team-wide ask is refused, not narrowed.
     assert result.rows == [{"public_id": "fut_1", "title": "发方案"}]
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await RecordQueryEngine(api_client=tasks).execute(  # type: ignore[arg-type]
+            RecordQuery(resource="follow_up_task", projection=["public_id"], scope="team"), _ctx(db)
+        )
+    assert excinfo.value.error.code == "PERMISSION_DENIED"
     assert tasks.calls[0][1].get("owner_scope") == "mine"
     assert result.entity_refs[0].resource == "follow_up_task"

@@ -405,9 +405,10 @@ class LegacyBridgeAdapter:
                     value=str(self._customer_id(context, query.related_to.public_id)),
                 )
             )
-        scope = "mine" if query.scope == "mine" else definition.default_scope
-        if scope not in definition.allowed_scopes:
-            scope = definition.default_scope
+        scope = query.scope if query.scope in definition.allowed_scopes else definition.default_scope
+        if query.scope == "team" and scope != "team":
+            # Never narrow a team-wide request silently: say the object is owner-scoped instead.
+            raise reject("PERMISSION_DENIED", f"{obj.label}只能按本人范围查询")
         # The 2.0 adapters build no refs for these lists; fetch the identity columns alongside so we can.
         identity = [field for field in (obj.id_field, obj.display_field) if field not in query.projection]
         spec = CRMQuerySpec(
