@@ -11,6 +11,7 @@ import {
   UsersRound,
   BellRing,
   Workflow,
+  BarChart3,
 } from 'lucide-vue-next'
 
 export type SettingsScope = 'personal' | 'team'
@@ -186,6 +187,18 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     scope: 'team',
     requiredAnyPermissions: ['system:config'],
     legacyComponentKey: 'integrations',
+    requiresTeam: true,
+    allowOwnerBypass: false,
+  },
+  {
+    id: 'metric-requests',
+    label: '指标登记申请',
+    description: '处理销售助手提交的团队指标口径申请。',
+    path: '/settings/metric-requests',
+    icon: BarChart3,
+    group: 'integration',
+    scope: 'team',
+    requiredAnyPermissions: ['ai:manage', 'system:config'],
     requiresTeam: true,
     allowOwnerBypass: false,
   },

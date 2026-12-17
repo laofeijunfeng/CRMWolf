@@ -2419,3 +2419,44 @@ async def test_workflow_mention_does_not_bind_unauthorized_customer(db, monkeypa
     assert reply.submission is not None
     created_task = db.query(AssistantTask).filter_by(public_id=reply.submission.task_public_id).one()
     assert created_task.authority_json.get("customer_public_id") is None
+
+
+@pytest.mark.asyncio
+async def test_loop_result_projects_process_and_reanswer_actions(db):
+    from app.crud import assistant_conversation as conversation_crud
+    from app.services.agent.ui.schemas import ReanswerAction, TextBlock
+    from app.services.assistant.loop.contracts import LoopResult
+
+    conversation, _ = conversation_crud.open_conversation(db, team_id=1, user_id=2)
+
+    class LoopStub:
+        async def run(self, *args, **kwargs):
+            return LoopResult(
+                kind="answer",
+                text="本月回款情况如下。",
+                blocks=[TextBlock(id="b_text_1", type="text", format="plain", text="本月回款情况如下。")],
+                process_steps=[
+                    {"key": "loop_1", "title": "查询回款", "status": "COMPLETED", "elapsed_ms": 12}
+                ],
+                suggested_actions=[
+                    ReanswerAction(type="reanswer", action_id="reanswer_again_x", label="再答一次", mode="again")
+                ],
+                read_only=True,
+            )
+
+    service = ConversationService(loop_runner=LoopStub())
+    reply = await service.submit_text(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationTextRequest(
+            text="本月回款多少",
+            expected_version=conversation.version,
+            client_request_id="loop-projection-001",
+        ),
+    )
+    message = reply.conversation.messages[-1]
+    assert message.ui is not None
+    assert any(block.type == "process" for block in message.ui.blocks)
+    assert any(block.type == "text" for block in message.ui.blocks)
+    assert any(action.type == "reanswer" for action in message.ui.suggested_actions)

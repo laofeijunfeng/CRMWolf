@@ -40,18 +40,25 @@ from app.schemas.assistant_conversation import (
     ConversationFocusRequest,
     ConversationKindRequest,
     ConversationPaginationRequest,
+    ConversationReanswerRequest,
     ConversationRefinementRequest,
     ConversationReply,
     ConversationRequestStatus,
+    ConversationStopResponse,
     ConversationTextRequest,
     ConversationView,
+)
+from app.schemas.assistant_metric_request import (
+    MetricRequestCreateRequest,
+    MetricRequestDecisionRequest,
+    MetricRequestView,
 )
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
 )
-from app.services.assistant.intent import judge_intent, open_verdict_task
-from app.services.assistant.model_transport import AssistantLLMError
+from app.services.assistant.intent import IntentVerdict, open_verdict_task
+from app.services.assistant.loop.runner import QueryLoopRunner
 from app.services.assistant.presentation import task_view
 from app.services.assistant.turns import (
     AssistantRequestConflict,
@@ -141,6 +148,7 @@ def _list_view(task: AssistantTask, db: Session) -> dict[str, object]:
             "profile_proposals": None,
         }
 
+
 def _owned_task(db: Session, *, team_id: int, user_id: int, public_id: str) -> AssistantTask:
     task = db.query(AssistantTask).filter_by(public_id=public_id).one_or_none()
     if task is None or task.team_id != team_id or task.user_id != user_id:
@@ -160,27 +168,11 @@ async def create_task(
             db, team_id=team_id, user_id=current_user.id, key=request.client_request_id, goal=request.goal
         )
         if task is None:
-            # The direct intake obeys the same verdict as the conversation root; no second rule set.
-            try:
-                decision = await _conversation_service.classifier.classify(
-                    db,
-                    team_id=team_id,
-                    text=request.goal,
-                    tasks=[],
-                    focused_task_public_id=None,
-                    recent_messages=[],
-                )
-            except AssistantLLMError as exc:
-                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-            verdict = judge_intent(decision.semantic_plan, decision.confidence)
-            if verdict.route == "refuse":
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail={
-                        "message": verdict.message,
-                        "links": [link.model_dump(mode="json") for link in verdict.links],
-                    },
-                )
+            # Direct intake is authoritative and typed; plain text no longer goes through a classifier.
+            verdict = IntentVerdict(
+                route="activity" if request.task_kind == "customer_activity" else "entity",
+                task_kind=request.task_kind,
+            )
             task = open_verdict_task(
                 db,
                 team_id=team_id,
@@ -303,9 +295,14 @@ async def change_kind(
         db.rollback()
         db.expire_all()
         latest = _owned_task(db, team_id=team_id, user_id=current_user.id, public_id=public_id)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
-            "code":"STATE_CONFLICT", "message":str(exc), "task":task_view(latest, db).model_dump(mode="json")
-        }) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "STATE_CONFLICT",
+                "message": str(exc),
+                "task": task_view(latest, db).model_dump(mode="json"),
+            },
+        ) from exc
     return task_view(updated, db)
 
 
@@ -403,17 +400,14 @@ async def list_unknown_commands(
     from app.services.assistant.proposals import list_unresolved_command_claims
 
     permission_codes = {
-        permission.code
-        for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
+        permission.code for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
     }
     if "assistant:commands:reconcile:team" in permission_codes:
         return list_unresolved_command_claims(db, team_id=team_id, include_claimed=True)
     from fastapi import HTTPException, status
 
     membership = (
-        db.query(UserTeam.id)
-        .filter(UserTeam.user_id == int(current_user.id), UserTeam.team_id == team_id)
-        .first()
+        db.query(UserTeam.id).filter(UserTeam.user_id == int(current_user.id), UserTeam.team_id == team_id).first()
     )
     if membership is not None:
         # Team members see their own unresolved commands only (TRD §7.1).
@@ -443,8 +437,7 @@ async def adjudicate_unknown_command(
     from app.services.assistant.task_state import TaskStateConflictError
 
     permission_codes = {
-        permission.code
-        for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
+        permission.code for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
     }
     if "assistant:commands:reconcile:team" not in permission_codes:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="没有裁决助手命令的权限")
@@ -690,7 +683,7 @@ def submit_input(
 
 # Conversation endpoints intentionally retain the existing task submit transport:
 # the service has already accepted its deterministic durable turn before SSE replay.
-_conversation_service = ConversationService()
+_conversation_service = ConversationService(loop_runner=QueryLoopRunner())
 _required_attachment_file = File(..., description="销售助手图片附件（PNG/JPEG/WEBP，≤10MB）")
 
 
@@ -758,8 +751,7 @@ def _require_owned_attachments(request: ConversationTextRequest, *, team_id: int
             raise HTTPException(status_code=422, detail="附件不存在或无权使用")
 
 
-
-@router.post('/conversation/open', response_model=ConversationView)
+@router.post("/conversation/open", response_model=ConversationView)
 def open_conversation(
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
@@ -768,7 +760,7 @@ def open_conversation(
     return _conversation_service.open(db, team_id=team_id, user_id=int(current_user.id))
 
 
-@router.get('/conversation', response_model=ConversationView)
+@router.get("/conversation", response_model=ConversationView)
 def get_conversation(
     before: int | None = None,
     team_id: int = Depends(get_current_user_team),
@@ -797,7 +789,7 @@ def get_conversation_request(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post('/conversation/messages', response_model=ConversationReply)
+@router.post("/conversation/messages", response_model=ConversationReply)
 async def conversation_text(
     request: ConversationTextRequest,
     team_id: int = Depends(get_current_user_team),
@@ -819,7 +811,7 @@ async def conversation_text(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post('/conversation/choices', response_model=ConversationReply)
+@router.post("/conversation/choices", response_model=ConversationReply)
 async def conversation_choice(
     request: ConversationChoiceRequest,
     team_id: int = Depends(get_current_user_team),
@@ -833,7 +825,7 @@ async def conversation_choice(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post('/conversation/commands', response_model=ConversationReply)
+@router.post("/conversation/commands", response_model=ConversationReply)
 async def conversation_command(
     request: ConversationCommandRequest,
     team_id: int = Depends(get_current_user_team),
@@ -868,6 +860,18 @@ async def retry_conversation_entry(
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/conversation/entries/{entry_id}/stop", response_model=ConversationStopResponse)
+def stop_conversation_entry(
+    entry_id: str,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ConversationStopResponse:
+    return ConversationStopResponse(
+        stopped=_conversation_service.stop_entry(db, team_id=team_id, user_id=int(current_user.id), entry_id=entry_id)
+    )
 
 
 @router.post("/conversation/resume", response_model=ConversationReply)
@@ -959,7 +963,8 @@ async def conversation_text_stream(
         block = ProcessBlock(
             id="b_process_1",
             type="process",
-            title="分析进度",
+            title="查了什么",
+            summary=f"查了 {len(steps)} 步",
             items=[
                 ProcessItem(
                     key=step.key,
@@ -972,6 +977,9 @@ async def conversation_text_stream(
         )
         await queue.put(("process", block.model_dump(mode="json")))
 
+    async def on_accepted(entry_id: str, version: int) -> None:
+        await queue.put(("accepted", {"entry_id": entry_id, "version": version}))
+
     async def run_turn() -> None:
         try:
             reply = await _conversation_service.submit_text(
@@ -981,6 +989,7 @@ async def conversation_text_stream(
                 request=request,
                 authorization=f"Bearer {credentials.credentials}",
                 on_step=on_step,
+                on_accepted=on_accepted,
             )
             await queue.put(("reply", reply.model_dump(mode="json")))
         except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
@@ -1012,6 +1021,27 @@ async def conversation_text_stream(
         media_type="text/event-stream",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
+
+
+@router.post("/conversation/reanswer", response_model=ConversationReply)
+async def conversation_reanswer(
+    request: ConversationReanswerRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> ConversationReply:
+    try:
+        return await _conversation_service.reanswer(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            request=request,
+            authorization=f"Bearer {credentials.credentials}",
+        )
+    except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/conversation/refinement", response_model=ConversationReply)
@@ -1069,4 +1099,96 @@ async def conversation_clarification(
         ) from exc
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _require_metric_admin(db: Session, *, team_id: int, user_id: int) -> None:
+    from app.crud.permission import permission_crud
+
+    codes = {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
+    if not codes & {"ai:manage", "system:config"}:
+        raise HTTPException(status_code=403, detail="缺少指标登记处理权限")
+
+
+@router.post("/metric-requests", response_model=MetricRequestView)
+def create_metric_request(
+    request: MetricRequestCreateRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> MetricRequestView:
+    from app.services.assistant.metric_requests import view
+
+    try:
+        row = _conversation_service.create_metric_request(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            entry_id=request.entry_id,
+            action_id=request.action_id,
+        )
+    except ConversationConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return view(row)
+
+
+@router.get("/metric-requests", response_model=list[MetricRequestView])
+def list_metric_requests(
+    status: str | None = None,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[MetricRequestView]:
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.metric_requests import list_for_team
+
+    return list_for_team(db, team_id=team_id, status=status)
+
+
+@router.post("/metric-requests/{public_id}/approve", response_model=MetricRequestView)
+def approve_metric_request(
+    public_id: str,
+    request: MetricRequestDecisionRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> MetricRequestView:
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.metric_requests import decide
+
+    try:
+        return decide(
+            db,
+            team_id=team_id,
+            public_id=public_id,
+            admin_user_id=int(current_user.id),
+            approved=True,
+            note=request.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/metric-requests/{public_id}/reject", response_model=MetricRequestView)
+def reject_metric_request(
+    public_id: str,
+    request: MetricRequestDecisionRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> MetricRequestView:
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.metric_requests import decide
+
+    try:
+        return decide(
+            db,
+            team_id=team_id,
+            public_id=public_id,
+            admin_user_id=int(current_user.id),
+            approved=False,
+            note=request.note,
+        )
+    except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

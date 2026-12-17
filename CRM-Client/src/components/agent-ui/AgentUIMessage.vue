@@ -85,7 +85,7 @@ const metadataAnalysisContextChips = computed(() => props.message.metadata.analy
         :items="metadataAnalysisContextChips"
       />
       <template v-for="block in blocks" :key="block.id">
-      <AgentUITextBlock v-if="block.type === 'text'" :block="block" />
+      <AgentUITextBlock v-if="block.type === 'text'" :block="block" @open-entity="emit('open-entity', $event)" />
       <AgentUIEntityListBlock
         v-else-if="block.type === 'entity_list'"
         :block="block"
@@ -120,6 +120,7 @@ const metadataAnalysisContextChips = computed(() => props.message.metadata.analy
       <AgentUIProcessBlock
         v-else-if="block.type === 'process'"
         :block="block"
+        :summary="block.summary ?? null"
         :step-started-at="stepStartedAt"
       />
       <AgentUIMetricGroupBlock
@@ -134,7 +135,12 @@ const metadataAnalysisContextChips = computed(() => props.message.metadata.analy
         :disabled="disabled === true"
         @action="emit('action', $event)"
       />
-      <AgentUIErrorBlock v-else-if="block.type === 'error'" :block="block" />
+      <AgentUIErrorBlock
+        v-else-if="block.type === 'error'"
+        :block="block"
+        :disabled="disabled === true"
+        @action="emit('action', $event)"
+      />
       <AgentUIInteractionBlock
         v-else-if="block.type === 'interaction'"
         :block="block"

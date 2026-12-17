@@ -4,8 +4,7 @@ import { CRMResourceSchema, EntityRefSchema } from './common'
 import {
   AgentErrorCodeSchema,
   AgentUIActionSchema,
-  AgentUIValueSchema,
-  QueryRefinementActionSchema
+  AgentUIValueSchema
 } from './ui-actions'
 import { InteractionBlockObjectSchema, validateInteractionBlock } from './ui-interactions'
 import { containsRawHtml, restrictedMarkdownError } from './markdown'
@@ -20,11 +19,17 @@ export const EntityListItemSchema = z.object({
   entity_ref: EntityRefSchema
 }).strict()
 
+export const InlineEntityMentionSchema = z.object({
+  quote: z.string().min(1).max(200),
+  entity_ref: EntityRefSchema
+}).strict()
+
 const TextBlockObjectSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.literal('text'),
   format: z.enum(['plain', 'markdown']),
-  text: z.string().max(10000)
+  text: z.string().max(10000),
+  entity_mentions: z.array(InlineEntityMentionSchema).max(20).nullable().optional()
 }).strict()
 
 const EntityListBlockObjectSchema = z.object({
@@ -228,14 +233,18 @@ export const ProcessItemSchema = z.object({
   key: z.string().min(1).max(128).regex(/^[a-z][a-z0-9_]*$/),
   title: z.string().min(1).max(200),
   status: z.enum(['PENDING', 'RUNNING', 'COMPLETED', 'WAITING', 'FAILED', 'CANCELLED', 'SKIPPED']),
-  description: z.string().max(2000).nullable().optional()
+  description: z.string().max(2000).nullable().optional(),
+  elapsed_ms: z.number().int().nonnegative().nullable().optional(),
+  clipped: z.boolean().optional()
 }).strict()
 
 const ProcessBlockObjectSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.literal('process'),
   title: z.string().min(1).max(200),
-  items: z.array(ProcessItemSchema).min(1).max(20)
+  items: z.array(ProcessItemSchema).min(1).max(20),
+  summary: z.string().max(200).nullable().optional(),
+  elapsed_ms: z.number().int().nonnegative().nullable().optional()
 }).strict()
 
 export const AgentUIMetricSchema = z.object({
@@ -259,8 +268,8 @@ const NoticeBlockObjectSchema = z.object({
   code: z.literal('PROPOSAL_UNAVAILABLE').nullable().optional(),
   title: z.string().max(200).nullable().optional(),
   text: z.string().min(1).max(10000),
-  /** 服务端签发的只读改问入口（BI 没回答项）；只是次要动作，不是主交互。 */
-  actions: z.array(QueryRefinementActionSchema).max(3).optional()
+  /** 服务端签发的只读改问/去路入口；只是次要动作，不是主交互。 */
+  actions: z.array(AgentUIActionSchema).max(3).optional()
 }).strict()
 
 const ErrorBlockObjectSchema = z.object({
@@ -270,7 +279,8 @@ const ErrorBlockObjectSchema = z.object({
   title: z.string().min(1).max(200),
   message: z.string().min(1).max(10000),
   retryable: z.boolean(),
-  trace_id: z.string().min(1).max(128).nullable().optional()
+  trace_id: z.string().min(1).max(128).nullable().optional(),
+  actions: z.array(AgentUIActionSchema).max(3).optional()
 }).strict()
 
 const ActionResultBlockObjectSchema = z.object({

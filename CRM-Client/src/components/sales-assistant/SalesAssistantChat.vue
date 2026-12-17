@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, provide, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import { isAxiosError } from 'axios'
-import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
+import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
 import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
 import { getActivePinia } from 'pinia'
@@ -11,6 +12,7 @@ import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { useHeaderStore } from '@/stores/header'
 import { Badge } from '@/components/ui/badge'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
@@ -22,6 +24,7 @@ import AgentUIBanner from '@/components/agent-ui/AgentUIBanner.vue'
 import AgentUIProcessBlock from '@/components/agent-ui/AgentUIProcessBlock.vue'
 import DataViewStatePanel from '@/components/crmwolf/DataViewStatePanel.vue'
 import FeedbackAlert from '@/components/crmwolf/FeedbackAlert.vue'
+import type { AgentUIAction } from '@/schemas/agent-contracts/ui-actions'
 import { CONVERSATION_LOAD_POLICIES, LOGIN_EXPIRED_MESSAGE, classifyConversationLoadError, responseDetail, type ConversationLoadError } from '@/components/sales-assistant/conversationLoadError'
 import type { ProcessBlock, ProcessItemMeta, ProcessItemStatus } from '@/components/agent-ui/agentUIProcess'
 import type { FeedbackError } from '@/types/feedback'
@@ -167,6 +170,9 @@ const historyError = ref('')
 const loadFailure = shallowRef<ConversationLoadError | null>(null)
 const retryingLoad = ref(false)
 const routing = ref(false)
+const activeLoopEntryId = ref<string | null>(null)
+const liveLoopProcess = ref<ProcessBlock | null>(null)
+let loopAbortController: AbortController | null = null
 const olderCursor = ref<number | null>(null)
 const unacceptedText = ref('')
 const lostSend = shallowRef<LostSend | null>(null)
@@ -1062,7 +1068,7 @@ const submitText = async (): Promise<void> => {
     selectedAction.value = null
     pendingAttachments.value = []
     clearStoredDraft()
-    await dispatchConversation(() => assistantApi.conversationText(request), displayText, {
+    await dispatchConversationStream(request, displayText, {
       key: request.client_request_id,
       fingerprint,
       cardNotice: false,
@@ -1354,6 +1360,85 @@ const dispatchConversation = async (
   }
 }
 
+const dispatchConversationStream = async (
+  request: {
+    text: string
+    client_request_id: string
+    expected_version: number
+    mentioned_customer_public_id?: string | null | undefined
+    attachments?: ConversationAttachmentRef[] | undefined
+    explicit_action?: string | null | undefined
+  },
+  displayText: string,
+  keyed: KeyedSend
+): Promise<CommandDispatch> => {
+  if (disposed || submitting.value || reconciliationRequired.value || lostSendBlocking.value) return { outcome: 'explicit', detail: '' }
+  if (assistantApi.conversationTextStream === undefined) {
+    return dispatchConversation(() => assistantApi.conversationText(request), displayText, keyed)
+  }
+  const navigation = navigationVersion
+  const requestOrder = ++viewRequestSequence
+  submitting.value = true
+  routing.value = true
+  lostSend.value = null
+  activeLoopEntryId.value = null
+  liveLoopProcess.value = null
+  const loopController = new AbortController()
+  loopAbortController = loopController
+  const streamState: {
+    reply: ConversationReply | null
+    error: { code: string; message: string } | null
+  } = { reply: null, error: null }
+  try {
+    await assistantApi.conversationTextStream(
+      request,
+      {
+        onAccepted: (entryId) => { activeLoopEntryId.value = entryId },
+        onProcess: (block) => {
+          if (block.type === 'process') liveLoopProcess.value = block
+        },
+        onReply: (value) => { streamState.reply = value },
+        onError: (code, message) => { streamState.error = { code, message } }
+      },
+      { signal: loopController.signal }
+    )
+    const reply = streamState.reply as ConversationReply | null
+    const streamError = streamState.error as { code: string; message: string } | null
+    if (disposed || navigation !== navigationVersion) return { outcome: 'accepted', detail: '' }
+    if (reply !== null) {
+      unacceptedText.value = ''
+      if (!applyConversation(reply.conversation, false, requestOrder)) return { outcome: 'explicit', detail: '' }
+      routing.value = false
+      if (reply.submission !== null) await runPrepared(reply.submission, displayText)
+      else if (processingRecovery.value === null) resultPending.value = false
+      return { outcome: 'accepted', detail: '' }
+    }
+    if (streamError !== null) {
+      if (streamError.code === 'CONFLICT') {
+        await refreshConversation()
+        if (conversation.value?.has_pending_request !== true) restoreUnacceptedText()
+        historyError.value = SESSION_UPDATED_MESSAGE
+        return { outcome: 'conflict', detail: streamError.message }
+      }
+      restoreUnacceptedText()
+      historyError.value = REJECTED_SUBMIT_MESSAGE
+      return { outcome: 'explicit', detail: streamError.message }
+    }
+    const lost: LostSend = { ...keyed, phase: 'checking' }
+    lostSend.value = lost
+    routing.value = false
+    return { outcome: await confirmLostSend(lost), detail: '' }
+  } finally {
+    activeLoopEntryId.value = null
+    liveLoopProcess.value = null
+    loopAbortController = null
+    if (!disposed && navigation === navigationVersion) {
+      routing.value = false
+      submitting.value = false
+    }
+  }
+}
+
 const chooseBoundary = async (entry: ChatEntry, choice: 'CONTINUE' | 'NEW'): Promise<void> => {
   const boundary = entry.boundary
   if (!boundary || conversation.value?.pending_choice?.entry_id !== boundary.entry_id || busy.value) return
@@ -1462,6 +1547,24 @@ const handleClarification = async (submitActionId: string, value: string): Promi
     },
   })
   if (result.outcome === 'accepted') scrollToBottomForce(true)
+}
+
+const canStopLoop = computed(() => sendingText.value && activeLoopEntryId.value !== null)
+
+const stopLoop = async (): Promise<void> => {
+  const entryId = activeLoopEntryId.value
+  if (entryId === null) return
+  try {
+    await assistantApi.stopConversationEntry(entryId)
+  } finally {
+    loopAbortController?.abort()
+    loopAbortController = null
+    activeLoopEntryId.value = null
+    liveLoopProcess.value = null
+    sendingText.value = false
+    routing.value = false
+    await refreshConversation()
+  }
 }
 
 const canStopGeneration = computed(() => (
@@ -2540,7 +2643,7 @@ const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: Json
     if (choice === 'CONTINUE' || choice === 'NEW') void chooseBoundary(entry, choice)
     return
   }
-  if (block.business_action === 'bi_clarify') {
+  if (block.business_action === 'bi_clarify' || block.business_action === 'loop_threshold_clarify') {
     const choice = values['choice']
     if (typeof choice === 'string' && choice.trim() !== '') {
       void handleClarification(actionId, choice)
@@ -2591,10 +2694,132 @@ const inlineRefinementAction = (entry: ChatEntry, actionId: string): boolean => 
   ))
 }
 
+const replyEntryId = (entry: ChatEntry): string | null => {
+  const id = entry.serverId
+  return id !== undefined && id.endsWith(':reply') ? id.slice(0, -':reply'.length) : null
+}
+
+const findAssistantAction = (entry: ChatEntry, actionId: string): AgentUIAction | null => {
+  const direct = entry.ui?.suggested_actions.find((action) => action.action_id === actionId)
+  if (direct !== undefined) return direct
+  for (const block of flattenAgentUIBlocks(entry.ui?.blocks ?? [])) {
+    if (block.type === 'notice' || block.type === 'error') {
+      const action = block.actions?.find((item) => item.action_id === actionId)
+      if (action !== undefined) return action
+    }
+  }
+  return null
+}
+
+const askAssistantQuestion = async (label: string): Promise<void> => {
+  if (busy.value || inputDisabled.value) return
+  inputText.value = label
+  await nextTick()
+  void submitText()
+}
+
+const reanswerEntry = async (entry: ChatEntry, mode: 'again' | 'detailed' | 'brief'): Promise<void> => {
+  const entryId = replyEntryId(entry)
+  if (entryId === null || conversation.value === null || busy.value) return
+  const fingerprint = `reanswer:${entryId}:${mode}`
+  const request = {
+    entry_id: entryId,
+    mode,
+    expected_version: conversation.value.version,
+    client_request_id: requestKey(fingerprint)
+  }
+  submitting.value = true
+  try {
+    const response = await assistantApi.reanswer(request)
+    if (applyConversation(response.conversation, false, ++viewRequestSequence)) {
+      routing.value = false
+      if (response.submission !== null) await runPrepared(response.submission, '')
+      else resultPending.value = false
+      scrollToBottomForce(true)
+    }
+  } catch (error) {
+    if (isAxiosError(error) && error.response?.status === 409) {
+      await refreshConversation()
+    } else {
+      historyError.value = REJECTED_SUBMIT_MESSAGE
+    }
+  } finally {
+    routing.value = false
+    submitting.value = false
+  }
+}
+
+const requestMetricRegistration = async (entry: ChatEntry, actionId: string): Promise<void> => {
+  const entryId = replyEntryId(entry)
+  if (entryId === null || conversation.value === null || busy.value) return
+  try {
+    const created = await assistantApi.createMetricRequest({
+      entry_id: entryId,
+      action_id: actionId,
+      client_request_id: requestKey(`metric-request:${entryId}:${actionId}`)
+    })
+    toast.success(created.status === 'PENDING' ? '指标登记申请已提交' : '这个口径已登记')
+    await refreshConversation()
+  } catch {
+    historyError.value = '指标登记申请没有提交成功，请稍后再试。'
+  }
+}
+
+const focusAssistantTask = async (actionId: string): Promise<void> => {
+  const prefix = 'focus_task_'
+  if (!actionId.startsWith(prefix) || conversation.value === null || busy.value) return
+  const taskId = actionId.slice(prefix.length)
+  try {
+    const response = await assistantApi.focusConversation(taskId, conversation.value.version)
+    if (applyConversation(response.conversation, false, ++viewRequestSequence)) {
+      await refreshConversation()
+      scrollToBottomForce(true)
+    }
+  } catch {
+    await refreshConversation()
+  }
+}
+
+const reanswerActions = (entry: ChatEntry): AgentUIAction[] => (
+  entry.ui?.suggested_actions.filter((action) => action.type === 'reanswer') ?? []
+)
+
+const hasReanswerMenu = (entry: ChatEntry): boolean => reanswerActions(entry).length > 0
+
+const editReask = (entry: ChatEntry): void => {
+  const index = entries.value.indexOf(entry)
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = entries.value[cursor]
+    if (candidate !== undefined && candidate.role === 'user' && candidate.text.trim() !== '') {
+      inputText.value = candidate.text
+      void nextTick(() => {
+        syncComposerHeight()
+        getComposerEl()?.focus({ preventScroll: true })
+      })
+      return
+    }
+  }
+}
 const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
-  const action = entry.ui?.suggested_actions.find((item) => item.action_id === actionId)
+  const action = findAssistantAction(entry, actionId)
   if (action?.type === 'query_refinement' || inlineRefinementAction(entry, actionId)) {
     void handleRefinement(actionId)
+    return
+  }
+  if (action?.type === 'ask_question') {
+    void askAssistantQuestion(action.label)
+    return
+  }
+  if (action?.type === 'reanswer') {
+    void reanswerEntry(entry, action.mode)
+    return
+  }
+  if (action?.type === 'request_metric_registration') {
+    void requestMetricRegistration(entry, actionId)
+    return
+  }
+  if (action?.type === 'focus_task') {
+    void focusAssistantTask(actionId)
     return
   }
   void retryRootFailure(entry, actionId)
@@ -2726,7 +2951,7 @@ const recomputeProjectionCoverage = (): void => {
       const current = task.value
       const isCurrent = block.business_action === 'assistant_boundary'
         ? entry.boundary != null && entry.boundary.entry_id === conversation.value?.pending_choice?.entry_id
-        : block.business_action === 'bi_clarify'
+        : block.business_action === 'bi_clarify' || block.business_action === 'loop_threshold_clarify'
           ? entry === entries.value[entries.value.length - 1]
           : !entry.replayed && current?.status === 'ACTIVE' && current.public_id === entry.ownTask?.public_id
             && entry.waiting != null && isSameWait(entry.waiting, current.waiting)
@@ -3254,6 +3479,21 @@ void loadConversation()
                 @verify-route="openVerifyRoute"
               />
               <div v-else class="rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
+              <div v-if="hasReanswerMenu(entry)" class="flex flex-wrap items-center gap-space-1" data-assistant-reanswer>
+                <DropdownMenu>
+                  <DropdownMenuTrigger as-child>
+                    <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy">重新回答</Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem
+                      v-for="action in reanswerActions(entry)"
+                      :key="action.action_id"
+                      @select="onAssistantAction(entry, action.action_id)"
+                    >{{ action.label }}</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy" @click="editReask(entry)">编辑重问</Button>
+              </div>
               <div v-if="(entry.links?.length ?? 0) > 0" class="flex flex-wrap gap-space-2" data-assistant-links>
                 <Button
                   v-for="link in entry.links"
@@ -3332,6 +3572,29 @@ void loadConversation()
       class="assistant-transient-stack flex shrink-0 flex-col"
       :class="{ 'assistant-transient-stack--above-pill': showMobileCollapsedPill }"
     >
+    <Transition name="agent-process-card">
+      <section v-if="liveLoopProcess !== null" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="查了什么" data-assistant-loop-process>
+        <AgentUIProcessBlock
+          :block="liveLoopProcess"
+          :running="canStopLoop"
+          :summary="liveLoopProcess.summary ?? null"
+        />
+        <div v-if="canStopLoop" class="flex items-center justify-end gap-space-2">
+          <span class="text-caption text-muted-foreground">正在查，可随时停止</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="max-[767px]:min-h-touch-target"
+            data-assistant-loop-stop
+            @click="stopLoop"
+          >
+            <Square class="size-icon-sm" aria-hidden="true" />停止
+          </Button>
+        </div>
+      </section>
+    </Transition>
+
     <Transition name="agent-process-card">
     <section v-if="showProcessCard && liveProcess" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="执行过程">
       <AgentUIProcessBlock

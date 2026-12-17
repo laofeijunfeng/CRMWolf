@@ -80,13 +80,28 @@ export const QueryRefinementActionSchema = z.object({
 export const StartWorkflowActionSchema = z.object({ ...ActionBaseShape, type: z.literal('start_workflow') }).strict()
 export const SubmitInteractionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('submit_interaction') }).strict()
 export const RetryActionSchema = z.object({ ...ActionBaseShape, type: z.literal('retry') }).strict()
+export const AskQuestionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('ask_question') }).strict()
+export const ReanswerActionSchema = z.object({
+  ...ActionBaseShape,
+  type: z.literal('reanswer'),
+  mode: z.enum(['again', 'detailed', 'brief'])
+}).strict()
+export const RequestMetricRegistrationActionSchema = z.object({
+  ...ActionBaseShape,
+  type: z.literal('request_metric_registration')
+}).strict()
+export const FocusTaskActionSchema = z.object({ ...ActionBaseShape, type: z.literal('focus_task') }).strict()
 
 export const AgentUIActionSchema = z.discriminatedUnion('type', [
   OpenEntityActionSchema,
   QueryRefinementActionSchema,
   StartWorkflowActionSchema,
   SubmitInteractionActionSchema,
-  RetryActionSchema
+  RetryActionSchema,
+  AskQuestionActionSchema,
+  ReanswerActionSchema,
+  RequestMetricRegistrationActionSchema,
+  FocusTaskActionSchema
 ])
 
 export type AgentUIValue = z.infer<typeof AgentUIValueSchema>

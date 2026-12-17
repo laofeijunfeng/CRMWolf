@@ -1,0 +1,458 @@
+# ruff: noqa: RUF001, TC001 -- Chinese copy; runtime isinstance needs these contract imports.
+"""Deterministic UI composition for query-loop results.
+
+The model never authors UI blocks. Given server-computed tool results, this module emits the existing
+``crm.agent.ui.v1`` blocks with server-owned numbers, provenance and entity references.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any, Literal
+
+from app.services.agent.data.catalog import build_data_catalog
+from app.services.agent.data.contracts import (
+    ContentSearchResult,
+    MeasureResult,
+    ThresholdCandidate,
+    TimelineResult,
+)
+from app.services.agent.query.schemas import CRMQueryResult, EntityRef
+from app.services.agent.ui._bi_evidence import bucket_to_ui_value
+from app.services.agent.ui.schemas import (
+    AgentUIAction,
+    AgentUIBlock,
+    AgentUIMetric,
+    AgentUIValue,
+    ErrorBlock,
+    InlineEntityMention,
+    InteractionBlock,
+    InteractionOption,
+    MetricGroupBlock,
+    NoticeBlock,
+    TableBlock,
+    TableCell,
+    TableColumn,
+    TableRow,
+    TextBlock,
+    UIAnalyticsTimeWindow,
+    UIProvenanceMetadata,
+    UIVerifyRoute,
+)
+from app.utils.time import business_today
+
+
+@lru_cache(maxsize=1)
+def _field_labels() -> dict[tuple[str, str], str]:
+    catalog = build_data_catalog(frozenset())
+    labels: dict[tuple[str, str], str] = {}
+    for obj in catalog.objects:
+        for field in obj.fields:
+            labels[(obj.resource, field.key)] = field.label
+        for dim in obj.dimensions:
+            labels[(obj.resource, dim.key)] = dim.label
+    return labels
+
+
+def _label(resource: str, key: str) -> str:
+    return _field_labels().get((resource, key), key)
+
+
+def _text_value(value: object) -> AgentUIValue:
+    if value is None:
+        return AgentUIValue(kind="text", value=None, display="—")
+    if isinstance(value, bool):
+        return AgentUIValue(kind="boolean", value=value, display="是" if value else "否")
+    if isinstance(value, (int, float)):
+        return AgentUIValue(kind="number", value=value, display=str(value))
+    return AgentUIValue(kind="text", value=str(value)[:10000], display=str(value)[:10000])
+
+
+def _provenance(result: MeasureResult) -> UIProvenanceMetadata:
+    prov = result.provenance
+    window = prov.time_window
+    if window is None:
+        today = business_today().isoformat()
+        time_window = UIAnalyticsTimeWindow(start=today, end=today, grain="day", label=f"截至 {today}")
+    else:
+        time_window = UIAnalyticsTimeWindow(
+            start=window.start.isoformat(),
+            end=window.end.isoformat(),
+            grain=window.grain,
+            label=window.label,
+        )
+    return UIProvenanceMetadata(
+        metric_definition=prov.metric_definition,
+        time_window=time_window,
+        scope_label=prov.scope_label,
+        scope_clipped=prov.scope_clipped,
+        scope_clip_reason=prov.scope_clip_reason,
+        verify_route=UIVerifyRoute(name=prov.verify_route.name, query=dict(prov.verify_route.query)),
+    )
+
+
+def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_1") -> list[AgentUIBlock]:
+    if result.status == "EMPTY":
+        return [
+            NoticeBlock(
+                id=f"{block_id}_empty",
+                type="notice",
+                tone="info",
+                title="没查到符合条件的数据",
+                text="查了当前口径和时间范围；没有把空结果当成 0。",
+            )
+        ]
+    blocks: list[AgentUIBlock] = []
+    primary = [series for series in result.series if series.role == "primary"]
+    metrics: list[AgentUIMetric] = []
+    for series in primary[:12]:
+        bucket = series.buckets[0] if series.buckets else None
+        if bucket is None:
+            continue
+        metrics.append(
+            AgentUIMetric(
+                key=series.key[:128],
+                label=series.label[:200],
+                value=bucket_to_ui_value(bucket, series.value_format),
+            )
+        )
+    if metrics:
+        blocks.append(
+            MetricGroupBlock(
+                id=f"{block_id}_metrics", type="metric_group", metrics=metrics, provenance=_provenance(result)
+            )
+        )
+    # Grouped/trend series render as a table so every cell keeps its server display.
+    if result.series and any(len(series.buckets) > 1 for series in result.series):
+        columns = [TableColumn(key="bucket", label="分组")]
+        for series in result.series[:8]:
+            columns.append(TableColumn(key=series.key, label=series.label[:200]))
+        rows: list[TableRow] = []
+        bucket_count = max(len(series.buckets) for series in result.series)
+        for idx in range(min(bucket_count, 50)):
+            first = result.series[0]
+            if idx >= len(first.buckets):
+                break
+            bucket = first.buckets[idx]
+            cells = [TableCell(column_key="bucket", value=_text_value(bucket.label))]
+            for series in result.series[:8]:
+                if idx < len(series.buckets):
+                    cells.append(
+                        TableCell(
+                            column_key=series.key,
+                            value=bucket_to_ui_value(series.buckets[idx], series.value_format),
+                            entity_ref=series.buckets[idx].entity_ref,
+                        )
+                    )
+            rows.append(TableRow(id=f"row_{idx}", cells=cells))
+        if rows:
+            blocks.append(
+                TableBlock(
+                    id=f"{block_id}_table",
+                    type="table",
+                    columns=columns,
+                    rows=rows,
+                    provenance=_provenance(result),
+                    caption="数字由服务端按登记口径计算；可在出处栏核对。",
+                )
+            )
+    if result.warnings:
+        text = "；".join(item.message for item in result.warnings if item.message)
+        if text:
+            blocks.append(
+                NoticeBlock(id=f"{block_id}_warning", type="notice", tone="warning", title="数据范围说明", text=text)
+            )
+    return blocks
+
+
+def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records_1") -> list[AgentUIBlock]:
+    if result.status == "EMPTY" or not result.rows:
+        return [
+            NoticeBlock(
+                id=f"{block_id}_empty",
+                type="notice",
+                tone="info",
+                title="没查到记录",
+                text="查了当前筛选和时间范围；没有把空结果当成 0。",
+            )
+        ]
+    keys: list[str] = []
+    for row in result.rows[:1]:
+        for key in row:
+            if key not in keys:
+                keys.append(key)
+    columns = [TableColumn(key=key, label=_label(result.resource, key)) for key in keys[:20]]
+    rows: list[TableRow] = []
+    for idx, row in enumerate(result.rows[:50]):
+        entity_ref = result.entity_refs[idx] if idx < len(result.entity_refs) else None
+        cells: list[TableCell] = []
+        for key in keys[:20]:
+            cells.append(
+                TableCell(
+                    column_key=key,
+                    value=_text_value(row.get(key)),
+                    entity_ref=entity_ref if key == keys[0] else None,
+                )
+            )
+        rows.append(TableRow(id=f"row_{idx}", cells=cells))
+    blocks: list[AgentUIBlock] = [
+        TableBlock(
+            id=f"{block_id}_table",
+            type="table",
+            columns=columns,
+            rows=rows,
+            caption=(
+                f"来源：{_label(result.resource, result.resource)}；"
+                f"共 {result.total if result.total is not None else len(result.rows)} 条。"
+            ),
+        )
+    ]
+    if result.next_cursor:
+        blocks.append(
+            NoticeBlock(
+                id=f"{block_id}_more",
+                type="notice",
+                tone="info",
+                title="还有更多记录",
+                text="这里只展示第一页；没有自动翻页。可以去对应列表页查看全部。",
+            )
+        )
+    if result.warnings:
+        text = "；".join(item.message for item in result.warnings if item.message)
+        if text:
+            blocks.append(
+                NoticeBlock(id=f"{block_id}_warning", type="notice", tone="warning", title="数据范围说明", text=text)
+            )
+    return blocks
+
+
+def compose_timeline_blocks(result: TimelineResult, *, block_id: str = "b_timeline_1") -> list[AgentUIBlock]:
+    if not result.entries:
+        return [
+            NoticeBlock(
+                id=f"{block_id}_empty",
+                type="notice",
+                tone="info",
+                title="没有时间线记录",
+                text="当前对象在所选时间范围内没有记录。",
+            )
+        ]
+    columns = [
+        TableColumn(key="occurred_at", label="时间"),
+        TableColumn(key="kind", label="类型"),
+        TableColumn(key="title", label="内容"),
+    ]
+    rows: list[TableRow] = []
+    for idx, entry in enumerate(result.entries[:50]):
+        rows.append(
+            TableRow(
+                id=f"row_{idx}",
+                cells=[
+                    TableCell(column_key="occurred_at", value=_text_value(entry.occurred_at)),
+                    TableCell(column_key="kind", value=_text_value(entry.kind)),
+                    TableCell(column_key="title", value=_text_value(entry.title), entity_ref=entry.entity_ref),
+                ],
+            )
+        )
+    blocks: list[AgentUIBlock] = [
+        TableBlock(
+            id=f"{block_id}_table", type="table", columns=columns, rows=rows, caption=f"范围：{result.scope_label}"
+        )
+    ]
+    if result.truncated:
+        blocks.append(
+            NoticeBlock(
+                id=f"{block_id}_truncated",
+                type="notice",
+                tone="warning",
+                title="时间线已裁剪",
+                text="只展示最近的一部分记录；没有把裁剪说成完整。",
+            )
+        )
+    return blocks
+
+
+def compose_content_blocks(result: ContentSearchResult, *, block_id: str = "b_content_1") -> list[AgentUIBlock]:
+    if result.status == "EMPTY" or not result.hits:
+        return [
+            NoticeBlock(
+                id=f"{block_id}_empty", type="notice", tone="info", title="没搜到相关内容", text=result.source_statement
+            )
+        ]
+    columns = [
+        TableColumn(key="customer", label="客户"),
+        TableColumn(key="occurred_at", label="时间"),
+        TableColumn(key="kind", label="类型"),
+        TableColumn(key="snippet", label="原话摘录"),
+    ]
+    rows: list[TableRow] = []
+    for idx, hit in enumerate(result.hits[:50]):
+        rows.append(
+            TableRow(
+                id=f"row_{idx}",
+                cells=[
+                    TableCell(
+                        column_key="customer", value=_text_value(hit.customer.display_name), entity_ref=hit.customer
+                    ),
+                    TableCell(column_key="occurred_at", value=_text_value(hit.occurred_at)),
+                    TableCell(column_key="kind", value=_text_value(hit.kind)),
+                    TableCell(column_key="snippet", value=_text_value(hit.snippet)),
+                ],
+            )
+        )
+    blocks: list[AgentUIBlock] = [
+        TableBlock(
+            id=f"{block_id}_table",
+            type="table",
+            columns=columns,
+            rows=rows,
+            caption=f"来源：{result.source_statement}；范围：{result.scope_label}",
+        )
+    ]
+    if result.degraded_reason:
+        blocks.append(
+            NoticeBlock(
+                id=f"{block_id}_degraded", type="notice", tone="warning", title="检索降级", text=result.degraded_reason
+            )
+        )
+    return blocks
+
+
+def compose_text_block(
+    text: str,
+    *,
+    block_id: str = "b_text_1",
+    mentions: list[tuple[str, EntityRef]] | None = None,
+) -> TextBlock:
+    entity_mentions = [
+        InlineEntityMention(quote=quote[:200], entity_ref=ref) for quote, ref in (mentions or []) if quote.strip()
+    ][:20]
+    return TextBlock(
+        id=block_id,
+        type="text",
+        format="plain",
+        text=text,
+        entity_mentions=entity_mentions or None,
+    )
+
+
+def compose_notice(
+    text: str,
+    *,
+    title: str | None = None,
+    tone: Literal["info", "success", "warning"] = "info",
+    block_id: str = "b_notice_1",
+    actions: list[AgentUIAction] | None = None,
+) -> NoticeBlock:
+    return NoticeBlock(
+        id=block_id,
+        type="notice",
+        tone=tone,
+        title=title,
+        text=text,
+        actions=actions or [],
+    )
+
+
+def compose_error(
+    *,
+    code: str,
+    title: str,
+    message: str,
+    block_id: str = "b_error_1",
+    retryable: bool = False,
+    actions: list[AgentUIAction] | None = None,
+) -> ErrorBlock:
+    return ErrorBlock(
+        id=block_id,
+        type="error",
+        code=code,  # type: ignore[arg-type]
+        title=title,
+        message=message,
+        retryable=retryable,
+        actions=actions or [],
+    )
+
+
+def compose_threshold_clarification(
+    *,
+    prompt: str,
+    candidates: list[ThresholdCandidate],
+    submit_action_id: str,
+    block_id: str = "b_threshold_1",
+) -> InteractionBlock:
+    return InteractionBlock(
+        id=block_id,
+        type="interaction",
+        interaction_id=f"threshold_{submit_action_id[-48:]}",
+        interaction_type="choice",
+        business_action="loop_threshold_clarify",
+        state="ACTIVE",
+        prompt=prompt,
+        options=[
+            InteractionOption(
+                value=str(index),
+                label=candidate.label,
+                description=candidate.description,
+            )
+            for index, candidate in enumerate(candidates[:5])
+        ],
+        selection_mode="single",
+        min_selections=1,
+        max_selections=1,
+        submit_on_select=True,
+        submit_label="按这个门槛算",
+        submit_action_id=submit_action_id,
+    )
+
+
+def compose_today_focus_table(
+    rows: list[dict[str, Any]],
+    *,
+    block_id: str = "b_focus_1",
+) -> TableBlock:
+    columns = [
+        TableColumn(key="urgency", label="紧急程度"),
+        TableColumn(key="item", label="事项"),
+        TableColumn(key="customer", label="客户"),
+        TableColumn(key="due", label="到期/逾期"),
+        TableColumn(key="next", label="下一步"),
+    ]
+    table_rows: list[TableRow] = []
+    for idx, row in enumerate(rows[:100]):
+        table_rows.append(
+            TableRow(
+                id=f"row_{idx}",
+                cells=[
+                    TableCell(column_key="urgency", value=_text_value(row.get("urgency"))),
+                    TableCell(column_key="item", value=_text_value(row.get("item"))),
+                    TableCell(
+                        column_key="customer",
+                        value=_text_value(row.get("customer_name")),
+                        entity_ref=row.get("entity_ref"),
+                    ),
+                    TableCell(column_key="due", value=_text_value(row.get("due"))),
+                    TableCell(column_key="next", value=_text_value(row.get("next"))),
+                ],
+            )
+        )
+    return TableBlock(
+        id=block_id,
+        type="table",
+        columns=columns,
+        rows=table_rows,
+        caption="只列异常；数字按登记口径计算，可在对应列表页核对。",
+    )
+
+
+__all__ = [
+    "compose_content_blocks",
+    "compose_error",
+    "compose_measure_blocks",
+    "compose_notice",
+    "compose_records_blocks",
+    "compose_text_block",
+    "compose_threshold_clarification",
+    "compose_timeline_blocks",
+    "compose_today_focus_table",
+]

@@ -13,6 +13,7 @@ from app.models.assistant_follow_up_projection_job import (
 from app.models.assistant_follow_up_projection_job import (
     AssistantFollowUpProjectionJobStatus as AssistantFollowUpProjectionJobStatus,
 )
+from app.models.assistant_metric_request import AssistantMetricRequest
 from app.models.assistant_open_follow_up_suppression import AssistantOpenFollowUpSuppression
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
@@ -160,6 +161,7 @@ __all__ = [
     "AssistantAction",
     "AssistantConversation",
     "AssistantConversationEntry",
+    "AssistantMetricRequest",
     "AssistantOpenFollowUpSuppression",
     "AssistantRequest",
     "AssistantTask",

@@ -128,10 +128,21 @@ class ConversationKindRequest(ConversationModel):
     client_request_id: str = Field(min_length=8, max_length=128)
 
 
+
+class ConversationReanswerRequest(ConversationModel):
+    entry_id: str = Field(min_length=1, max_length=64)
+    mode: Literal["again", "detailed", "brief"]
+    expected_version: int = Field(ge=0)
+    client_request_id: str = Field(min_length=8, max_length=128)
+
+
+class ConversationStopResponse(ConversationModel):
+    stopped: bool
+
 class ConversationBoundary(ConversationModel):
     entry_id: str
     prompt: str
-
+    kind: Literal["task_boundary", "wait_assignment"] | None = None
 
 class ConversationDispositionProjection(ConversationModel):
     task_public_id: str = Field(min_length=1)
@@ -186,6 +197,10 @@ class ConversationMessage(ConversationModel):
     query_ui: dict[str, object] | None = Field(default=None, exclude=True)
     ui_plan: TurnUIPlan | None = Field(default=None, exclude=True)
     process_steps: list[dict[str, object]] = Field(default_factory=list, exclude=True)
+    process_title: str | None = Field(default=None, exclude=True)
+    process_summary: str | None = Field(default=None, exclude=True)
+    process_elapsed_ms: int | None = Field(default=None, exclude=True)
+    loop_actions: dict[str, object] | None = Field(default=None, exclude=True)
     reply_category: ReplyCategory | None = Field(default=None, exclude=True)
 
 

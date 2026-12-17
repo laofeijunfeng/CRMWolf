@@ -153,6 +153,9 @@ class CreateTaskRequest(BaseModel):
 
     goal: str = Field(min_length=1, max_length=2000, description="任务目标，来自用户首句")
     client_request_id: str = Field(min_length=8, max_length=128)
+    task_kind: TaskKind = Field(
+        default="customer_activity", description="明确任务类型；纯文本分类改走 /conversation/messages"
+    )
 
 
 AssistantRejectReason = Literal["wrong_customer", "wrong_content", "should_not_record", "other"]

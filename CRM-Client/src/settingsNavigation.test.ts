@@ -44,7 +44,7 @@ describe('settings navigation registry', () => {
   it('removes the retired run log without changing the active integration navigation order', () => {
     expect(getSettingsNavigationItem('agent-run-log')).toBeUndefined()
     const ids = SETTINGS_NAVIGATION.filter(item => item.group === 'integration').map(item => item.id)
-    expect(ids).toEqual(['ai', 'notifications', 'integrations'])
+    expect(ids).toEqual(['ai', 'notifications', 'integrations', 'metric-requests'])
   })
 
 

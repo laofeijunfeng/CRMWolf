@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     ASSISTANT_DETERMINISTIC_UI_MODE: bool = True
     # 每个轮次独占一个线程和一条数据库连接;须小于 DB_POOL_SIZE + DB_MAX_OVERFLOW,给请求留出连接。
     ASSISTANT_TURN_WORKERS: int = 4
+    # 问答循环上限 (CRM-293 / ADR 0011): 服务端强制, 不靠提示词。
+    ASSISTANT_LOOP_MAX_STEPS: int = 8
+    ASSISTANT_LOOP_BUDGET_SECONDS: float = 30.0
+    ASSISTANT_LOOP_TOOL_TIMEOUT_SECONDS: float = 5.0
+    ASSISTANT_LOOP_MAX_PARALLEL_READS: int = 4
+    ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS: float = 25.0
     LEGACY_PROFILE_PUBLICATION_ENABLED: bool = True
 
     # Redis 配置(用于限流)

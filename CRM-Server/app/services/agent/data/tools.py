@@ -89,7 +89,7 @@ class DataReadTools:
         )
         return await self._run(audit, context, lambda: self._records.execute(query, context))
 
-    async def aggregate(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
+    def aggregate_sync(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
         audit = QueryAudit(
             context,
             "aggregate",
@@ -100,13 +100,31 @@ class DataReadTools:
             scope=query.scope,
             threshold_confirmed=query.threshold is not None,
         )
+        try:
+            result = self._measures.run(query, context)
+        except CRMQueryExecutionError as exc:
+            audit.finish(context.db, error_code=exc.error.code)
+            raise
+        audit.finish(context.db, row_count=_row_count(result))
+        return result
 
-        def call() -> MeasureResult:
-            return self._measures.run(query, context)
+    async def aggregate(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
+        return await self._run_sync(
+            QueryAudit(
+                context,
+                "aggregate",
+                resource=query.resource,
+                measures=[m.key for m in query.measures] + [r.key for r in query.ratios],
+                dimensions=list(query.group_by),
+                time_field=query.time_field,
+                scope=query.scope,
+                threshold_confirmed=query.threshold is not None,
+            ),
+            context,
+            lambda: self._measures.run(query, context),
+        )
 
-        return await self._run_sync(audit, context, call)
-
-    async def get_timeline(self, query: TimelineQuery, context: AgentToolContext) -> TimelineResult:
+    def get_timeline_sync(self, query: TimelineQuery, context: AgentToolContext) -> TimelineResult:
         audit = QueryAudit(
             context,
             "get_timeline",
@@ -115,11 +133,27 @@ class DataReadTools:
             since=query.since,
             until=query.until,
         )
+        try:
+            result = self._timeline.run(query, context)
+        except CRMQueryExecutionError as exc:
+            audit.finish(context.db, error_code=exc.error.code)
+            raise
+        audit.finish(context.db, row_count=_row_count(result))
+        return result
 
-        def call() -> TimelineResult:
-            return self._timeline.run(query, context)
-
-        return await self._run_sync(audit, context, call)
+    async def get_timeline(self, query: TimelineQuery, context: AgentToolContext) -> TimelineResult:
+        return await self._run_sync(
+            QueryAudit(
+                context,
+                "get_timeline",
+                resource=query.subject.resource,
+                subject=query.subject.public_id,
+                since=query.since,
+                until=query.until,
+            ),
+            context,
+            lambda: self._timeline.run(query, context),
+        )
 
     async def search_content(self, query: ContentSearchQuery, context: AgentToolContext) -> ContentSearchResult:
         audit = QueryAudit(
@@ -153,6 +187,32 @@ class DataReadTools:
             raise
         audit.finish(context.db, row_count=len(result.candidates))
         return result
+
+    def execute_sync(
+        self,
+        tool_name: str,
+        query: AggregateQuery | TimelineQuery | RuleQuery | ThresholdCandidatesQuery,
+        context: AgentToolContext,
+    ) -> object:
+        """Run one sync tool on a caller-owned thread; used by the loop's parallel read executor."""
+
+        if tool_name == "aggregate":
+            if not isinstance(query, AggregateQuery):
+                raise TypeError("aggregate requires AggregateQuery")
+            return self.aggregate_sync(query, context)
+        if tool_name == "get_timeline":
+            if not isinstance(query, TimelineQuery):
+                raise TypeError("get_timeline requires TimelineQuery")
+            return self.get_timeline_sync(query, context)
+        if tool_name == "get_rules":
+            if not isinstance(query, RuleQuery):
+                raise TypeError("get_rules requires RuleQuery")
+            return self.get_rules(query, context)
+        if tool_name == "suggest_thresholds":
+            if not isinstance(query, ThresholdCandidatesQuery):
+                raise TypeError("suggest_thresholds requires ThresholdCandidatesQuery")
+            return self.suggest_thresholds(query, context)
+        raise ValueError(f"{tool_name} is not a sync read tool")
 
     @staticmethod
     async def _run(audit: QueryAudit, context: AgentToolContext, call: Callable[[], Awaitable[T]]) -> T:

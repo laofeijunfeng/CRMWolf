@@ -39,6 +39,7 @@ from app.services.agent.ui.schemas import (
     EntityCardBlock,
     EntityListBlock,
     ErrorBlock,
+    InlineEntityMention,
     InteractionBlock,
     InteractionConfirmationFact,
     InteractionField,
@@ -251,6 +252,40 @@ def _message_links(message: ConversationMessage) -> list[ConversationLink]:
     return links
 
 
+def _loop_actions(message: ConversationMessage) -> tuple[AgentUIAction, ...]:
+    """New protocol affordances are stored separately so an old version can still read the message."""
+
+    payload = message.loop_actions or {}
+    raw = payload.get("suggested_actions")
+    if not isinstance(raw, list):
+        return ()
+    actions: list[AgentUIAction] = []
+    for item in raw[:10]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            actions.append(_ACTION_ADAPTER.validate_python(item))
+        except (ValidationError, ValueError):
+            continue
+    return tuple(actions)
+
+
+def _text_mentions(message: ConversationMessage) -> list[InlineEntityMention]:
+    payload = message.loop_actions or {}
+    raw = payload.get("text_mentions")
+    if not isinstance(raw, list):
+        return []
+    mentions: list[InlineEntityMention] = []
+    for item in raw[:20]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            mentions.append(InlineEntityMention.model_validate(item))
+        except (ValidationError, ValueError):
+            continue
+    return mentions
+
+
 def _is_task_completion(message: ConversationMessage) -> bool:
     """Only this message's authoritative snapshot can establish normal completion."""
     return (
@@ -457,8 +492,11 @@ def _project_coverage(messages: list[ConversationMessage], live_id: str | None) 
             visibility="FALLBACK_RECEIPT" if role == "NONE" else "VISIBLE",
             disposition=ConversationDispositionProjection(
                 task_public_id=task.public_id, batch_id=batch_id,
-                item_ids=[item["item_id"] for item in items
-                          if isinstance(item.get("item_id"), str) and item["item_id"].strip()],
+                item_ids=[
+                    str(item["item_id"])
+                    for item in items
+                    if isinstance(item, dict) and isinstance(item.get("item_id"), str) and str(item["item_id"]).strip()
+                ],
                 card_role=role, version=task.version,
             ),
         )
@@ -634,7 +672,7 @@ def _project_message_blocks(
             message,
             tuple(projected_blocks),
             route=query_projection.route,
-            actions=query_projection.actions,
+            actions=(*query_projection.actions, *_loop_actions(message)),
             result_set_id=query_projection.result_set_id,
             analysis_context_chips=query_projection.analysis_context_chips,
         )
@@ -1449,11 +1487,13 @@ def _follow_time_source(preview: ActivityPreview, raw: str) -> str | None:
         if len(candidates) == 1:
             current = candidates[0]
             previous = next((item for item in mentions if item.mention_id == current.correction_of), None)
-            if previous is not None and previous.resolved_at is not None:
+            previous_at = previous.resolved_at if previous is not None else None
+            current_at = current.resolved_at
+            if previous_at is not None and current_at is not None:
                 parts.append(
-                    f"已将当前动作日期从 {previous.resolved_at.year}年{previous.resolved_at.month}月"
-                    f"{previous.resolved_at.day}日"
-                    f"改为 {current.resolved_at.year}年{current.resolved_at.month}月{current.resolved_at.day}日。"
+                    f"已将当前动作日期从 {previous_at.year}年{previous_at.month}月"
+                    f"{previous_at.day}日"
+                    f"改为 {current_at.year}年{current_at.month}月{current_at.day}日。"
                 )
     return "；".join(parts) or None
 
@@ -1723,10 +1763,17 @@ def _boundary_block(message: ConversationMessage, *, active: bool) -> Interactio
         active=active,
         action_id=f"boundary:{entry_id}",
         business_action="assistant_boundary",
-        options=[
-            InteractionOption(value="CONTINUE", label="接着刚才"),
-            InteractionOption(value="NEW", label="另记一件"),
-        ],
+        options=(
+            [
+                InteractionOption(value="CONTINUE", label="回答上面的问题"),
+                InteractionOption(value="NEW", label="另说一件事"),
+            ]
+            if boundary.kind == "wait_assignment"
+            else [
+                InteractionOption(value="CONTINUE", label="接着刚才"),
+                InteractionOption(value="NEW", label="另记一件"),
+            ]
+        ),
     )
 
 
@@ -2005,6 +2052,7 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
         status = raw_status if isinstance(raw_status, str) and raw_status in _PROCESS_STATUSES else "COMPLETED"
         raw_desc = step.get("description")
         description = _clip(_plain(raw_desc), 2000) if isinstance(raw_desc, str) and raw_desc.strip() else None
+        elapsed = step.get("elapsed_ms")
         seen_keys.add(key)
         items.append(
             ProcessItem(
@@ -2015,13 +2063,22 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
                     status,
                 ),
                 description=description,
+                elapsed_ms=elapsed if isinstance(elapsed, int) and elapsed >= 0 else None,
+                clipped=bool(step.get("clipped", False)),
             )
         )
         if len(items) == 20:
             break
     if not items:
         return None
-    return ProcessBlock(id="b_process_1", type="process", title="处理过程", items=items)
+    return ProcessBlock(
+        id="b_process_1",
+        type="process",
+        title=message.process_title or "处理过程",
+        items=items,
+        summary=message.process_summary,
+        elapsed_ms=message.process_elapsed_ms,
+    )
 
 
 class _QueryUIProjection(NamedTuple):
@@ -2046,6 +2103,7 @@ def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
     interaction: InteractionBlock | None = None
     blocks: list[CompositePart] = []
     seen_ids: set[str] = {"b_process_1", "b_composite_1"}
+    mention_attached = False
     for item in raw_blocks:
         if not isinstance(item, dict):
             continue
@@ -2053,6 +2111,11 @@ def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
             validated = _BLOCK_ADAPTER.validate_python(item)
         except (ValidationError, ValueError):
             continue
+        if isinstance(validated, TextBlock) and not mention_attached:
+            mentions = _text_mentions(message)
+            if mentions:
+                validated = validated.model_copy(update={"entity_mentions": mentions})
+                mention_attached = True
         if isinstance(validated, AnalysisContextBlock):
             if context_block is None and validated.id not in seen_ids:
                 seen_ids.add(validated.id)

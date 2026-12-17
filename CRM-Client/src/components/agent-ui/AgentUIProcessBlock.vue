@@ -119,12 +119,15 @@ const statusClass = (status: ProcessItem['status']): string => {
 const itemMeta = (item: ProcessItem): ProcessItemMeta => {
   const explicit = props.meta?.[item.key]
   if (explicit !== undefined) return explicit
+  if (item.clipped === true) return { text: '已裁剪', tone: 'warning' }
+  if (item.elapsed_ms !== null && item.elapsed_ms !== undefined) return { text: `${item.elapsed_ms}ms` }
   if (item.status === 'RUNNING' && elapsedLabel.value !== null) {
     return { text: elapsedLabel.value, tone: 'brand' }
   }
   return { text: processStatusLabel(item.status) }
 }
 const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.title} · 共 ${props.block.items.length} 步` : ''))
+const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? fallbackSummary.value)
 </script>
 
 <template>
@@ -152,9 +155,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
           aria-hidden="true"
         />
         <span class="shrink-0 text-body font-medium text-foreground">{{ block.title }}</span>
-        <span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {{ summary ?? fallbackSummary }}
-        </span>
+        <span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">{{ resolvedSummary }}</span>
         <span
           v-if="elapsedLabel"
           class="shrink-0 text-caption tabular-nums text-muted-foreground"
@@ -196,7 +197,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
               </CollapsibleTrigger>
               <span
                 class="shrink-0 text-caption tabular-nums"
-                :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : 'text-muted-foreground'"
+                :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : itemMeta(item).tone === 'warning' ? 'text-tone-warning' : 'text-muted-foreground'"
               >{{ itemMeta(item).text }}</span>
             </div>
             <CollapsibleContent>
@@ -223,7 +224,7 @@ const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.t
             >{{ item.title }}</span>
             <span
               class="shrink-0 text-caption tabular-nums"
-              :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : 'text-muted-foreground'"
+              :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : itemMeta(item).tone === 'warning' ? 'text-tone-warning' : 'text-muted-foreground'"
             >{{ itemMeta(item).text }}</span>
           </div>
         </li>

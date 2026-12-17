@@ -1683,8 +1683,12 @@ def test_bi_sse_stream_emits_process_blocks_and_final_reply(bi_client, monkeypat
             current_event = None
 
     assert events and events[-1][0] == "reply"
-    assert all(name == "process" for name, _ in events[:-1])
-    process_events = [ProcessBlock.model_validate(payload) for _, payload in events[:-1]]
+    assert all(name in {"accepted", "process"} for name, _ in events[:-1])
+    process_events = [
+        ProcessBlock.model_validate(payload)
+        for name, payload in events[:-1]
+        if name == "process"
+    ]
     assert len(process_events) >= 2
     reply = ConversationReply.model_validate(events[-1][1])
     assert reply.conversation.version > version

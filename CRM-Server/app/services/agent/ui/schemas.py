@@ -103,6 +103,7 @@ class QueryRefinementAction(AgentUIActionBase):
     type: Literal["query_refinement"]
     refinement_patch: RefinementPatch | None = None
 
+
 class StartWorkflowAction(AgentUIActionBase):
     type: Literal["start_workflow"]
 
@@ -115,8 +116,35 @@ class RetryAction(AgentUIActionBase):
     type: Literal["retry"]
 
 
+class AskQuestionAction(AgentUIActionBase):
+    """Server-issued alternative question; clicking sends the label as a new message."""
+
+    type: Literal["ask_question"]
+
+
+class ReanswerAction(AgentUIActionBase):
+    type: Literal["reanswer"]
+    mode: Literal["again", "detailed", "brief"]
+
+
+class RequestMetricRegistrationAction(AgentUIActionBase):
+    type: Literal["request_metric_registration"]
+
+
+class FocusTaskAction(AgentUIActionBase):
+    type: Literal["focus_task"]
+
+
 AgentUIAction: TypeAlias = Annotated[
-    OpenEntityAction | QueryRefinementAction | StartWorkflowAction | SubmitInteractionAction | RetryAction,
+    OpenEntityAction
+    | QueryRefinementAction
+    | StartWorkflowAction
+    | SubmitInteractionAction
+    | RetryAction
+    | AskQuestionAction
+    | ReanswerAction
+    | RequestMetricRegistrationAction
+    | FocusTaskAction,
     Field(discriminator="type"),
 ]
 
@@ -125,13 +153,23 @@ class AgentUIBlockBase(AgentUIContractModel):
     id: str = Field(min_length=1, max_length=128)
 
 
+class InlineEntityMention(AgentUIContractModel):
+    """Exact text in a TextBlock plus the server-issued record it opens."""
+
+    quote: str = Field(min_length=1, max_length=200)
+    entity_ref: EntityRef
+
+
 class TextBlock(AgentUIBlockBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"entity_mentions": None}
+
     type: Literal["text"]
     format: Literal["plain", "markdown"]
     text: str = Field(
         max_length=10000,
         json_schema_extra={"not": {"pattern": RAW_HTML_PATTERN}},
     )
+    entity_mentions: list[InlineEntityMention] | None = Field(default=None, max_length=20)
 
     @model_validator(mode="after")
     def validate_text_format(self) -> Self:
@@ -197,6 +235,7 @@ class TableCell(AgentUIContractModel):
     column_key: str = Field(min_length=1, max_length=128)
     value: AgentUIValue
     entity_ref: EntityRef | None = None
+
 
 class TableRow(AgentUIContractModel):
     id: str = Field(min_length=1, max_length=128)
@@ -380,6 +419,7 @@ class TableBlock(AgentUIBlockBase):
     rows: list[TableRow] = Field(default_factory=list, max_length=100)
     caption: str | None = Field(default=None, max_length=200)
     provenance: UIProvenanceMetadata | None = None
+
     @model_validator(mode="after")
     def validate_table_shape(self) -> Self:
         column_keys = [column.key for column in self.columns]
@@ -418,18 +458,26 @@ ProcessItemStatus: TypeAlias = Literal[
 
 
 class ProcessItem(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"elapsed_ms": None, "clipped": False}
+
     key: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_]*$")
     title: str = Field(min_length=1, max_length=200)
     status: ProcessItemStatus
     description: str | None = Field(default=None, max_length=2_000)
+    elapsed_ms: int | None = Field(default=None, ge=0)
+    clipped: bool = False
 
 
 class ProcessBlock(AgentUIBlockBase):
     """Compact execution-process projection; distinct from business timelines."""
 
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"summary": None, "elapsed_ms": None}
+
     type: Literal["process"]
     title: str = Field(min_length=1, max_length=200)
     items: list[ProcessItem] = Field(min_length=1, max_length=20)
+    summary: str | None = Field(default=None, max_length=200)
+    elapsed_ms: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def require_unique_item_keys(self) -> Self:
@@ -462,17 +510,20 @@ class NoticeBlock(AgentUIBlockBase):
     title: str | None = Field(default=None, max_length=200)
     text: str = Field(min_length=1, max_length=10000)
     code: Literal["PROPOSAL_UNAVAILABLE"] | None = None
-    # Server-issued read-only follow-ups rendered under the notice (BI 改问); never a main interaction.
-    actions: list[QueryRefinementAction] = Field(default_factory=list, max_length=3)
+    # Server-issued read-only follow-ups rendered under the notice; never a main interaction.
+    actions: list[AgentUIAction] = Field(default_factory=list, max_length=3)
 
 
 class ErrorBlock(AgentUIBlockBase):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"actions": []}
+
     type: Literal["error"]
     code: AgentErrorCode
     title: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=10000)
     retryable: bool
     trace_id: str | None = Field(default=None, min_length=1, max_length=128)
+    actions: list[AgentUIAction] = Field(default_factory=list, max_length=3)
 
 
 class InteractionOption(AgentUIContractModel):
@@ -734,9 +785,7 @@ class InteractionBlock(AgentUIBlockBase):
         if self.submit_on_select:
             if self.interaction_type == "choice":
                 valid_submit_shape = (
-                    self.selection_mode == "single"
-                    and self.min_selections == 1
-                    and self.max_selections == 1
+                    self.selection_mode == "single" and self.min_selections == 1 and self.max_selections == 1
                 )
             elif self.interaction_type == "confirmation":
                 # A confirmation is intrinsically a single binary decision; it
@@ -862,6 +911,7 @@ class AgentUIMetadata(AgentUIContractModel):
     accessibility_label: str | None = Field(default=None, max_length=10000)
     analysis_context_chips: list[AnalysisContextItem] | None = Field(default=None, max_length=12)
 
+
 class AgentUIEnvelope(AgentUIContractModel):
     schema_version: Literal["crm.agent.ui.v1"]
     message_id: int = Field(gt=0)
@@ -885,6 +935,7 @@ class AgentUIEnvelope(AgentUIContractModel):
         if len(action_ids) != len(set(action_ids)):
             raise ValueError("suggested action ids must be unique within an envelope")
         return self
+
 
 class AppendTextOperation(AgentUIContractModel):
     op: Literal["append_text"]

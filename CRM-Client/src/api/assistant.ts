@@ -6,11 +6,15 @@ import {
   AssistantTurnStatusSchema, PendingEntityDraftSchema,
   StopTurnResponseSchema, TextDeltaEventSchema,
 } from '@/schemas/assistant-contracts'
+import { AgentUIBlockSchema } from '@/schemas/agent-contracts/ui-blocks'
+import { MetricRequestCreateSchema, MetricRequestViewSchema } from '@/schemas/assistantMetricRequest'
+import type { MetricRequestView } from '@/schemas/assistantMetricRequest'
 import type {
   AssistantCapabilities, AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
   PendingEntityDraft, StopTurnReason, StopTurnResponse, TextDeltaEvent,
 } from '@/schemas/assistant-contracts'
+import type { AgentUIBlock } from '@/schemas/agent-contracts/ui-blocks'
 
 export type {
   ConversationAttachmentRef,
@@ -334,6 +338,104 @@ const CONVERSATION_UNDERSTANDING_TIMEOUT_MS = 190_000
 // A status read is cheap; fail fast so the card can fall back to 「查看结果」.
 const CONVERSATION_STATUS_TIMEOUT_MS = 10_000
 
+export interface ConversationStreamHandlers {
+  onAccepted?: (entryId: string, version: number) => void
+  onProcess?: (block: AgentUIBlock) => void
+  onReply: (reply: ConversationReply) => void
+  onError: (code: string, message: string) => void
+}
+
+export async function conversationTextStream(
+  input: {
+    text: string
+    client_request_id: string
+    expected_version: number
+    mentioned_customer_public_id?: string | null | undefined
+    attachments?: ConversationAttachmentRef[] | undefined
+    explicit_action?: string | null | undefined
+  },
+  handlers: ConversationStreamHandlers,
+  options?: { signal?: AbortSignal | undefined }
+): Promise<void> {
+  const userStore = useUserStore()
+  const base = resolveAssistantApiBase(import.meta.env.VITE_API_BASE_URL as string | undefined)
+  let settled = false
+  try {
+    const response = await fetch(`${base}/v1/assistant/conversation/messages/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${userStore.token}`
+      },
+      body: JSON.stringify(input),
+      signal: options?.signal ?? null
+    })
+    if (!response.ok || response.body === null) {
+      handlers.onError('HTTP_ERROR', `会话流请求失败（${response.status}）`)
+      return
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const split = createSseSplitter()
+    const deliver = (block: string): boolean => {
+      const parsed = parseSseBlock(block)
+      if (parsed === null) return false
+      let payload: Record<string, unknown>
+      try {
+        payload = JSON.parse(parsed.data) as Record<string, unknown>
+      } catch {
+        return false
+      }
+      if (parsed.event === 'accepted') {
+        const entryId = typeof payload['entry_id'] === 'string' ? payload['entry_id'] : ''
+        const version = typeof payload['version'] === 'number' ? payload['version'] : 0
+        if (entryId !== '') handlers.onAccepted?.(entryId, version)
+        return false
+      }
+      if (parsed.event === 'process') {
+        const process = AgentUIBlockSchema.safeParse(payload)
+        if (process.success) handlers.onProcess?.(process.data)
+        return false
+      }
+      if (parsed.event === 'reply') {
+        const reply = ConversationReplySchema.safeParse(payload)
+        if (reply.success) {
+          handlers.onReply(reply.data)
+          settled = true
+          return true
+        }
+        handlers.onError('CONTRACT_INVALID', '会话返回了无法解析的结果')
+        settled = true
+        return true
+      }
+      if (parsed.event === 'error') {
+        handlers.onError(
+          typeof payload['code'] === 'string' ? payload['code'] : 'INTERNAL_ERROR',
+          typeof payload['message'] === 'string' ? payload['message'] : '处理失败，请重试。'
+        )
+        settled = true
+        return true
+      }
+      return false
+    }
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      for (const block of split(decoder.decode(value, { stream: true }))) {
+        if (deliver(block)) return
+      }
+    }
+    for (const block of split.flush()) {
+      if (deliver(block)) return
+    }
+    if (!settled && options?.signal?.aborted !== true) handlers.onError('NETWORK_LOST', '连接中断，请刷新查看结果')
+  } catch (error) {
+    if (options?.signal?.aborted === true) return
+    handlers.onError('NETWORK_LOST', error instanceof Error ? error.message : '连接中断，请刷新查看结果')
+  }
+}
+
 export const assistantApi = {
   async openConversation(): Promise<ConversationView> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
@@ -364,6 +466,32 @@ export const assistantApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/messages', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
+  },
+  conversationTextStream,
+  async stopConversationEntry(entryId: string): Promise<{ stopped: boolean }> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- small closed response
+    const payload: unknown = await request.post(`/v1/assistant/conversation/entries/${encodeURIComponent(entryId)}/stop`)
+    return z.object({ stopped: z.boolean() }).parse(payload)
+  },
+  async reanswer(input: {
+    entry_id: string
+    mode: 'again' | 'detailed' | 'brief'
+    expected_version: number
+    client_request_id: string
+  }): Promise<ConversationReply> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.post('/v1/assistant/conversation/reanswer', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
+    return ConversationReplySchema.parse(payload)
+  },
+  async createMetricRequest(input: {
+    entry_id: string
+    action_id: string
+    client_request_id: string
+  }): Promise<MetricRequestView> {
+    const parsed = MetricRequestCreateSchema.parse(input)
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.post('/v1/assistant/metric-requests', parsed)
+    return MetricRequestViewSchema.parse(payload)
   },
   /** Store one image server-side; only the returned ref may be sent in `conversationText.attachments`. */
   async uploadAttachment(file: File): Promise<ConversationAttachmentRef> {

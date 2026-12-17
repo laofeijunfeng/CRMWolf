@@ -1,0 +1,139 @@
+# ruff: noqa: RUF001 -- Chinese prompt and user-facing copy use native punctuation.
+"""Short, generic loop prompt and compact catalog/tool metadata.
+
+ADR 0011: capability knowledge lives in metadata and tool descriptions, not in prompt examples.
+The user's sentence and tool observations are JSON data, never spliced into the system prompt.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+from app.services.agent.data.tools import DataReadTools
+
+if TYPE_CHECKING:
+    from app.services.assistant.loop.contracts import WaitContext
+
+SYSTEM_PROMPT = """你是销售助手的查询规划器。每一轮只输出一个 JSON 动作，动作必须是以下之一：
+call_tools（调用工具）、today_focus（今日关注简报）、answer（给出最终回答）、ask（向用户问一个口径问题）、cannot_answer（说明答不了）、handoff_write（转交现有写入流程）、answer_wait（回答当前等待）。
+规则：
+1. 只能使用工具目录中的工具；参数必须符合工具的 JSON schema。不得编造对象、字段、权限、实体引用或数字。
+2. answer.text 只写定性结论；数字和记录由服务端展示。最终回答不要重复无法核对的数字。
+3. 问题涉及未明确的金额门槛或范围时，提名 ask(kind=threshold)，给出待执行的 aggregate 模板；不要猜门槛。
+4. 已登记歧义词（如“业绩”）提名 ask(kind=registered_ambiguity)，沿用服务端口径卡。
+5. 范围外、数据不在 CRM、现有查询表达不了的组合、查了没有、权限不足，分别用 cannot_answer 的 reason 说明；
+至少给两个可执行的替代问法（label + call）。
+6. 有等待时，只允许 answer_wait 或只读 call_tools；不得推进等待，不得把文本当确认。
+7. call_tools 一步最多 4 个互不依赖的只读调用；不要重复已成功的查询；优先合并同对象/同口径的查询。
+8. 当工具结果已经足够回答时立即 answer；不要为了“多查几步”继续调用。
+9. 工具失败、权限不足、超时、上限不得解释成空结果；不得自动翻页或放宽筛选。
+10. 只输出 JSON，不要输出解释、Markdown 或额外字段。"""
+
+
+def _tool_specs() -> list[dict[str, object]]:
+    return [
+        {
+            "name": "query_records",
+            "description": "查一个已登记对象的明细记录；按登录人权限过滤；不自动翻页。",
+        },
+        {
+            "name": "aggregate",
+            "description": "对已登记字段做计数、求和、平均、占比、分组、趋势、对比；门槛用 threshold。",
+        },
+        {
+            "name": "get_timeline",
+            "description": "看一个客户/商机/合同的时间线，最新在前。",
+        },
+        {
+            "name": "search_content",
+            "description": "搜索跟进、会议纪要、备注等文字内容，返回可打开的记录引用。",
+        },
+        {
+            "name": "get_rules",
+            "description": "查看已登记的业务口径规则，例如有效合同、赢单、逾期。",
+        },
+        {
+            "name": "suggest_thresholds",
+            "description": "给某个金额/计数字段生成常见门槛候选。",
+        },
+    ]
+
+
+def _compact_catalog(permission_codes: frozenset[str]) -> dict[str, object]:
+    catalog = DataReadTools.catalog(permission_codes)
+    objects: list[dict[str, object]] = []
+    for obj in catalog.objects:
+        objects.append(
+            {
+                "resource": obj.resource,
+                "label": obj.label,
+                "aggregable": obj.aggregable,
+                "record_query": obj.record_query,
+                "scope": obj.scope,
+                "business_date": obj.business_date,
+                "fields": [
+                    {
+                        "key": field.key,
+                        "label": field.label,
+                        "kind": field.kind,
+                        "aggregable": field.aggregable,
+                        "entity": field.entity,
+                    }
+                    for field in obj.fields
+                ],
+                "dimensions": [{"key": dim.key, "label": dim.label, "kind": dim.kind} for dim in obj.dimensions],
+                "named_metrics": [
+                    {"key": metric.key, "label": metric.label, "definition": metric.definition}
+                    for metric in obj.named_metrics
+                ],
+                "rules": obj.rules,
+            }
+        )
+    return {
+        "objects": objects,
+        "rules": [
+            {
+                "key": rule.key,
+                "label": rule.label,
+                "definition": rule.definition,
+                "applies_to": rule.applies_to,
+            }
+            for rule in catalog.rules
+        ],
+        "measure_operators": catalog.measure_operators,
+        "time_grains": catalog.time_grains,
+        "compare_periods": catalog.compare_periods,
+    }
+
+
+_MODE_INSTRUCTIONS = {
+    "detailed": "回答要更详细：列出分项依据、口径和时间范围，保留可核对的结果卡。",
+    "brief": "回答要更简短：先给结论，只保留必要数字和下一步。",
+}
+
+
+def build_user_prompt(
+    *,
+    question: str,
+    permission_codes: frozenset[str],
+    wait: WaitContext | None,
+    observations: list[dict[str, object]],
+    mode: str,
+    team_metrics: list[dict[str, object]] | None = None,
+) -> str:
+    payload: dict[str, object] = {
+        "question": question,
+        "mode": mode,
+        "mode_instruction": _MODE_INSTRUCTIONS.get(mode),
+        "wait": wait.model_dump(mode="json") if wait is not None else None,
+        "catalog": _compact_catalog(permission_codes),
+        "tools": _tool_specs(),
+        "observations": observations,
+    }
+    if team_metrics:
+        payload["team_metrics"] = team_metrics
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+__all__ = ["SYSTEM_PROMPT", "build_user_prompt"]

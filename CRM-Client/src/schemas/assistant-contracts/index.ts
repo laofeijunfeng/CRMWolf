@@ -370,7 +370,11 @@ export type AssistantInputKind = z.infer<typeof AssistantInputKindSchema>
 export const AssistantRejectReasonSchema = z.enum(['wrong_customer', 'wrong_content', 'should_not_record', 'other'])
 export type AssistantRejectReason = z.infer<typeof AssistantRejectReasonSchema>
 
-export const ConversationBoundarySchema = z.object({ entry_id: z.string().min(1), prompt: z.string().min(1) }).strict()
+export const ConversationBoundarySchema = z.object({
+  entry_id: z.string().min(1),
+  prompt: z.string().min(1),
+  kind: z.enum(['task_boundary', 'wait_assignment']).nullable().optional()
+}).strict()
 export type ConversationBoundary = z.infer<typeof ConversationBoundarySchema>
 export const ConversationDispositionProjectionSchema = z.object({
   task_public_id: z.string().min(1),

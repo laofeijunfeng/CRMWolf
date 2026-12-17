@@ -301,6 +301,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: 'AI 配置', settingsKey: 'ai' }
       },
       {
+        path: 'settings/metric-requests',
+        name: 'SettingsMetricRequests',
+        component: () => import('@/views/settings/SettingsMetricRequestsPage.vue'),
+        meta: { requiresAuth: true, title: '指标登记申请', settingsKey: 'metric-requests' },
+      },
+      {
         path: 'settings/notifications',
         name: 'SettingsNotifications',
         component: () => import('@/views/settings/SettingsNotificationsPage.vue'),

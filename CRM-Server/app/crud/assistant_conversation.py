@@ -216,6 +216,7 @@ def claim(
     text: str,
     expected_version: int,
     choice_id: str | None = None,
+    supersede_wait_choice: bool = False,
 ) -> tuple[AssistantConversationEntry, bool, int]:
     digest = fingerprint(payload)
     previous = request_entry(db, conversation, key)
@@ -254,14 +255,35 @@ def claim(
         db.commit()
         db.refresh(conversation)
         return previous, True, conversation.version
+    clear_wait_choice = False
     if conversation.pending_choice_id != choice_id:
-        raise ConversationConflict("请先回答当前这句的两个选择。")
+        pending = (
+            owned_entry(db, conversation, conversation.pending_choice_id)
+            if conversation.pending_choice_id is not None
+            else None
+        )
+        if (
+            supersede_wait_choice
+            and choice_id is None
+            and pending is not None
+            and pending.command_json.get("boundary_kind") == "wait_assignment"
+        ):
+            clear_wait_choice = True
+        else:
+            raise ConversationConflict("请先回答当前这句的两个选择。")
     identifier = generate_public_id("acm")
     now = business_now()
     lease_expiry = now + timedelta(seconds=120)
     command = payload
     if payload.get("operation") == "text":
         command, lease_expiry = _root_attempt(payload, now)
+    values: dict[str, object] = {
+        "version": AssistantConversation.version + 1,
+        "busy_entry_id": identifier,
+        "lease_expires_at": lease_expiry,
+    }
+    if clear_wait_choice:
+        values["pending_choice_id"] = None
     changed = db.execute(
         update(AssistantConversation)
         .where(
@@ -271,11 +293,7 @@ def claim(
             AssistantConversation.version == expected_version,
             AssistantConversation.busy_entry_id.is_(None),
         )
-        .values(
-            version=AssistantConversation.version + 1,
-            busy_entry_id=identifier,
-            lease_expires_at=lease_expiry,
-        )
+        .values(**values)
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
@@ -341,7 +359,8 @@ def save(
         db.rollback()
         raise ConversationConflict("会话处理权已变化，请同步最新状态。")
     db.commit()
-    db.refresh(conversation)
+    if conversation in db:
+        db.refresh(conversation)
 
 
 def claim_root_retry(
