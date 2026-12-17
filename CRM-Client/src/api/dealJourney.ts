@@ -15,20 +15,23 @@ import {
   type BusinessJourneyBoardResponse,
   type BusinessJourneyChartResponse,
   type BusinessJourneyChartSegmentResponse,
+  type BusinessJourneyContractSummary,
   type BusinessJourneyListResponse,
   type BusinessJourneyListItem,
   type BusinessJourneyOwnerFilterOptionsResponse,
+  type BusinessJourneyPaymentSummary,
 } from '@/schemas/dealJourney'
 
 export type {
   BusinessJourneyBoardCard,
   BusinessJourneyBoardColumn,
-  BusinessJourneyBoardResponse,
+  BusinessJourneyContractSummary,
   BusinessJourneyListItem,
   BusinessJourneyListResponse,
   BusinessJourneyOwner,
   BusinessJourneyOwnerFilterOption,
   BusinessJourneyOwnerFilterOptionsResponse,
+  BusinessJourneyPaymentSummary,
   DealJourney,
   DealJourneyOpportunitySummary
 } from '@/schemas/dealJourney'
@@ -55,6 +58,8 @@ export interface BusinessJourneyBoardParams {
 export interface BusinessJourneyDetailResponse {
   journey: DealJourney
   primary_opportunity: Opportunity | null
+  contract_summary: BusinessJourneyContractSummary
+  payment_summary: BusinessJourneyPaymentSummary
 }
 
 export const dealJourneyApi = {
@@ -99,6 +104,8 @@ export const dealJourneyApi = {
     const parsed = BusinessJourneyDetailResponseSchema.parse(raw)
     return {
       journey: parsed.journey,
+      contract_summary: parsed.contract_summary,
+      payment_summary: parsed.payment_summary,
       primary_opportunity: parsed.primary_opportunity === null
         ? null
         : parseOpportunityApiResponse(parsed.primary_opportunity)

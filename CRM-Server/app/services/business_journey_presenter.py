@@ -56,6 +56,24 @@ _EMPTY_INVOICE = BusinessJourneyInvoiceSummary(
 )
 
 
+def _can_view(permission_codes: frozenset[str] | None, module: str) -> bool:
+    """``{module}:view:all`` or ``view:own`` grants visibility. ``None`` means unrestricted (tests only)."""
+    return permission_codes is None or bool(
+        permission_codes & {f"{module}:view:all", f"{module}:view:own"}
+    )
+
+
+def _visible_summaries(
+    row: BusinessJourneyQueryRow,
+    permission_codes: frozenset[str] | None,
+) -> tuple[BusinessJourneyContractSummary, BusinessJourneyPaymentSummary]:
+    """Board, list and detail share this. Summaries the viewer may not see are emitted empty."""
+    return (
+        row.contract_summary if _can_view(permission_codes, "contract") else _EMPTY_CONTRACT,
+        row.payment_summary if _can_view(permission_codes, "payment") else _EMPTY_PAYMENT,
+    )
+
+
 def scalar_number(value: SupportsFloat | str | None) -> float:
     if value is None:
         return 0.0
@@ -216,6 +234,8 @@ def _latest_event_map(
 def list_items(
     db: Session,
     rows: list[BusinessJourneyQueryRow],
+    *,
+    permission_codes: frozenset[str] | None,
 ) -> list[BusinessJourneyListItem]:
     owners = _owner_map(db, rows)
     items: list[BusinessJourneyListItem] = []
@@ -229,6 +249,7 @@ def list_items(
             cumulative_progress_percent=row.cumulative_progress_percent,
         )
         base_data = base.model_dump()
+        contract_summary, payment_summary = _visible_summaries(row, permission_codes)
         product = getattr(row.opportunity, "product", None) if row.opportunity is not None else None
         items.append(
             BusinessJourneyListItem(
@@ -244,6 +265,8 @@ def list_items(
                 expected_closing_date=(
                     row.opportunity.expected_closing_date if row.opportunity is not None else None
                 ),
+                contract_summary=contract_summary,
+                payment_summary=payment_summary,
             )
         )
     return items
@@ -254,6 +277,7 @@ def detail_response(
     *,
     team_id: int,
     row: BusinessJourneyQueryRow,
+    permission_codes: frozenset[str] | None,
     viewer_id: int | None = None,
 ) -> BusinessJourneyDetailResponse:
     journey = customer_journey_response(
@@ -276,9 +300,12 @@ def detail_response(
         if row.opportunity is not None
         else None
     )
+    contract_summary, payment_summary = _visible_summaries(row, permission_codes)
     return BusinessJourneyDetailResponse(
         journey=journey,
         primary_opportunity=primary_opportunity,
+        contract_summary=contract_summary,
+        payment_summary=payment_summary,
     )
 
 
@@ -314,9 +341,9 @@ def board_response(
 ) -> BusinessJourneyBoardResponse:
     owners = _owner_map(db, rows)
     latest_events = _latest_event_map(db, team_id=team_id, rows=rows)
-    can_view_contract = permission_codes is None or bool(permission_codes & {"contract:view:all", "contract:view:own"})
-    can_view_payment = permission_codes is None or bool(permission_codes & {"payment:view:all", "payment:view:own"})
-    can_view_invoice = permission_codes is None or bool(permission_codes & {"invoice:view:all", "invoice:view:own"})
+    can_view_contract = _can_view(permission_codes, "contract")
+    can_view_payment = _can_view(permission_codes, "payment")
+    can_view_invoice = _can_view(permission_codes, "invoice")
     columns = {
         key: BusinessJourneyBoardColumn(
             key=key,

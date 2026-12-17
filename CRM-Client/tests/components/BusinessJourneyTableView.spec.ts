@@ -37,6 +37,8 @@ const journeyFixture: BusinessJourneyListItem = {
   product_name: 'CRM 企业版',
   created_time: '2026-09-01T00:00:00',
   expected_closing_date: '2026-10-01',
+  contract_summary: { count: 0, signed_count: 0, amount: 0 },
+  payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
 }
 
 const mountJourneyTable = (data: BusinessJourneyListItem[]) => mount(
@@ -131,6 +133,9 @@ describe('BusinessJourneyTableView layout', () => {
       'primary_opportunity_name',
       'product_name',
       'amount',
+      'contract_amount',
+      'payment_remaining_amount',
+      'payment_progress',
       'purchase_type',
       'owner_id',
       'last_event_at',
@@ -163,6 +168,58 @@ describe('BusinessJourneyTableView layout', () => {
     expect(projected.filterFields.map(field => field.key)).toContain('cumulative_progress_percent')
     expect(projected.sortFields.map(field => field.key)).not.toContain('progress')
     expect(projected.exportFields.map(field => field.fieldKey)).not.toContain('progress')
+  })
+
+  it('renders contract amount, remaining amount and payment progress right after the opportunity amount', () => {
+    const wrapper = mountJourneyTable([{
+      ...journeyFixture,
+      contract_summary: { count: 1, signed_count: 1, amount: 548000 },
+      payment_summary: { plan_count: 2, record_count: 1, planned_amount: 548000, paid_amount: 356000, remaining_amount: 192000 },
+    }])
+    const headers = wrapper.findAll('.data-table thead th').map(th => th.text().trim())
+    const firstRowCells = wrapper.findAll('.data-table tbody tr')[0].findAll('td').map(td => td.text().trim())
+    const cell = (title: string): string | undefined => firstRowCells[headers.indexOf(title)]
+
+    expect(headers.filter(title => ['商机金额', '合同金额', '待回款金额', '回款进度'].includes(title)))
+      .toEqual(['商机金额', '合同金额', '待回款金额', '回款进度'])
+    expect(cell('商机金额')).toBe('¥168,000.00')
+    expect(cell('合同金额')).toBe('¥548,000.00')
+    expect(cell('待回款金额')).toBe('¥192,000.00')
+    const paymentProgress = wrapper.get('[data-testid="business-journey-payment-progress"]')
+    expect(paymentProgress.attributes('aria-label')).toBe('华东续约旅程 回款进度 65%')
+    expect(paymentProgress.text()).toBe('65%')
+
+    const mobileMetrics = wrapper.get('.data-table-mobile-card [data-testid="journey-payment-metrics"]')
+    expect(mobileMetrics.attributes('aria-label')).toBe('华东续约旅程 回款进度')
+    expect(mobileMetrics.text()).toContain('合同金额')
+    expect(mobileMetrics.text()).toContain('¥548,000.00')
+    expect(mobileMetrics.text()).toContain('¥192,000.00')
+    expect(mobileMetrics.text()).toContain('65%')
+  })
+
+  it('shows a dash and no progress bar when the journey has a contract but no payment plan', () => {
+    const wrapper = mountJourneyTable([{
+      ...journeyFixture,
+      contract_summary: { count: 1, signed_count: 0, amount: 100000 },
+      payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
+    }])
+    const headers = wrapper.findAll('.data-table thead th').map(th => th.text().trim())
+    const firstRowCells = wrapper.findAll('.data-table tbody tr')[0].findAll('td').map(td => td.text().trim())
+    const cell = (title: string): string | undefined => firstRowCells[headers.indexOf(title)]
+
+    expect(cell('合同金额')).toBe('¥100,000.00')
+    expect(cell('待回款金额')).toBe('-')
+    expect(cell('回款进度')).toBe('-')
+    expect(wrapper.find('[data-testid="business-journey-payment-progress"]').exists()).toBe(false)
+    const mobileMetrics = wrapper.get('.data-table-mobile-card [data-testid="journey-payment-metrics"]')
+    expect(mobileMetrics.text()).toContain('待回款金额')
+    expect(mobileMetrics.text().endsWith('-')).toBe(true)
+  })
+
+  it('omits the payment section from cards when the journey has no contract, plan or record', () => {
+    const wrapper = mountJourneyTable([journeyFixture])
+
+    expect(wrapper.find('[data-testid="journey-payment-metrics"]').exists()).toBe(false)
   })
   it('renders API cumulative progress independently from the current stage', () => {
     const wrapper = mountJourneyTable([journeyFixture])

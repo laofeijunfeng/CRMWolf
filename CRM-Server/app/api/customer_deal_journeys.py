@@ -88,4 +88,4 @@ def list_customer_trade_party_deal_journeys(
         request=request,
         trade_party_customer_id=int(customer.id),
     )
-    return list_items(db, rows)
+    return list_items(db, rows, permission_codes=request.permission_codes)

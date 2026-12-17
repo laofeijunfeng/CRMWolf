@@ -11,6 +11,8 @@ import type {
   BusinessJourneyBoardResponse
 } from '@/schemas/dealJourney'
 import { isBusinessJourneyEndStage } from './businessJourneyStagePresentation'
+import JourneyPaymentMetricsSection from './JourneyPaymentMetricsSection.vue'
+import { hasJourneyPaymentMetricsSection } from './businessJourneyMetrics'
 import { DEAL_JOURNEY_BOARD_STAGE_LABELS } from '@/utils/dealJourney'
 import type { FeedbackError } from '@/types/feedback'
 
@@ -113,9 +115,9 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
               <div class="business-board-skeleton" aria-label="旅程看板加载中">
                 <section v-for="index in 5" :key="index" class="business-board-column">
                   <Skeleton class="h-8 w-24" />
-                  <Skeleton class="h-28 w-full" />
-                  <Skeleton class="h-28 w-full" />
-                  <Skeleton class="h-28 w-full" />
+                  <Skeleton class="h-52 w-full" />
+                  <Skeleton class="h-52 w-full" />
+                  <Skeleton class="h-52 w-full" />
                 </section>
               </div>
             </template>
@@ -168,6 +170,12 @@ const cardAriaLabel = (card: BoardCard): string => `查看业务旅程：${card.
                     <div class="journey-main-metric">
                       <AmountText :value="card.amount" size="lg" tone="default" />
                     </div>
+
+                    <JourneyPaymentMetricsSection
+                      v-if="hasJourneyPaymentMetricsSection(card)"
+                      :source="card"
+                      :label-prefix="card.journey_name"
+                    />
 
                     <div class="journey-tag-row">
                       <StatusBadge

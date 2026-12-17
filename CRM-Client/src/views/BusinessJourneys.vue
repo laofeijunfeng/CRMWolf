@@ -12,6 +12,7 @@ import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.v
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import { createBusinessJourneyListFields } from '@/components/business-journey/businessJourneyListFields'
+import { ensureBusinessJourneyMetricColumns } from '@/components/business-journey/businessJourneyMetrics'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
@@ -103,6 +104,17 @@ const builtInTabs = [
 ]
 
 const fields = computed(() => createBusinessJourneyListFields(ownerOptions.value))
+// 已保存的视图里没有新增的三个金额列时，展示时补在「商机金额」之后；不回写视图。
+const tableColumns = computed<ViewPreferenceConfig['columns']>(() =>
+  ensureBusinessJourneyMetricColumns(activeColumns.value)
+)
+
+// DataTable 在列配置对象变化时会把同一份列回显回来；回显不是用户修改，不写回 activeColumns，
+// 否则视图应用期间的快照比较会把它当成一次字段配置修改。
+function handleColumnConfigCurrentChange(config: ViewPreferenceConfig): void {
+  if (config.columns === tableColumns.value) return
+  activeColumns.value = config.columns
+}
 const requestTab = computed<BusinessJourneyTab>(() =>
   isCustomFilterViewTab(activeTab.value)
     ? 'all'
@@ -548,7 +560,7 @@ onMounted(() => {
       :load-error="effectiveDisplayMode === 'table' ? tableError : null"
       :filters="activeFilters"
       :sorts="activeSorts"
-      :columns="activeColumns"
+      :columns="tableColumns"
       :search="search"
       :display-mode="effectiveDisplayMode"
       :content-hidden="effectiveDisplayMode !== 'table'"
@@ -570,7 +582,7 @@ onMounted(() => {
       @update:sorts="activeSorts = $event"
       @sort-apply="handleSortApply"
       @sort-reset="handleSortReset"
-      @column-config-current-change="activeColumns = $event.columns"
+      @column-config-current-change="handleColumnConfigCurrentChange"
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
       @update:view-display-mode="handleDisplayModeChange"

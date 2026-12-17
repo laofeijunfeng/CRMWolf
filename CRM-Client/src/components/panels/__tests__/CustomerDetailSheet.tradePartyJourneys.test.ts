@@ -62,6 +62,8 @@ const signingJourney: BusinessJourneyListItem = {
   product_name: 'CRM',
   created_time: null,
   expected_closing_date: null,
+  contract_summary: { count: 0, signed_count: 0, amount: 0 },
+  payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
 }
 
 const journeyKpi = (wrapper: VueWrapper): string => {

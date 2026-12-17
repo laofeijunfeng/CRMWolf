@@ -161,7 +161,7 @@ def list_business_journeys(
         )
     )
     return PaginatedResponse(
-        items=list_items(db, rows),
+        items=list_items(db, rows, permission_codes=request.permission_codes),
         total=total,
         page=skip // limit + 1,
         page_size=limit,
@@ -317,4 +317,10 @@ def get_business_journey_detail(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="业务旅程不存在")
-    return detail_response(db, team_id=team_id, row=row, viewer_id=current_user.id)
+    return detail_response(
+        db,
+        team_id=team_id,
+        row=row,
+        permission_codes=request.permission_codes,
+        viewer_id=current_user.id,
+    )
