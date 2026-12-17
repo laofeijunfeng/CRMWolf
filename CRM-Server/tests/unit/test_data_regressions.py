@@ -38,6 +38,7 @@ from tests.unit.test_data_content_search import _Embedding, _Qdrant
 from tests.unit.test_data_golden_eval import _ctx as _measure_ctx
 from tests.unit.test_data_golden_eval import _seed
 from tests.unit.test_data_golden_eval import _session as _measure_session
+from tests.unit.test_data_records import _minimal
 
 ALL = frozenset(
     {
@@ -339,3 +340,87 @@ def test_threshold_labels_follow_the_field_kind() -> None:
 def test_record_page_is_plain_data() -> None:
     page = RecordPage(rows=[], entity_refs=[], total=0, next_cursor=None)
     assert page.total == 0
+
+
+class _ListClient:
+    def __init__(self, payload: object) -> None:
+        self.payload = payload
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    async def request(
+        self, method: str, path: str, authorization: str, *, params=None, json=None, idempotency_key=None
+    ):
+        self.calls.append((path, dict(params or {})))
+        return self.payload
+
+
+async def test_deployment_activity_and_task_lists_cross_the_bridge_with_valid_payloads() -> None:
+    from app.schemas.customer_activity import CustomerActivityResponse
+    from app.schemas.deployment import DeploymentInfoResponse
+    from app.schemas.sales_commitment import FollowUpTaskQueryItemResponse
+
+    db = _session((Customer.__table__, CustomerMember.__table__))
+    db.add(
+        Customer(
+            id=5,
+            team_id=7,
+            public_id="cus_a",
+            account_name="Alpha",
+            city="上海",
+            industry="SaaS",
+            owner_id="42",
+            creator_id="42",
+        )
+    )
+    db.commit()
+    ref = EntityRef(ref_id="eref_customer_cus_a", resource="customer", public_id="cus_a", display_name="Alpha")
+
+    activities = _ListClient([{**_minimal(CustomerActivityResponse), "id": 7, "customer_id": "5", "title": "电话跟进"}])
+    result = await RecordQueryEngine(api_client=activities).execute(  # type: ignore[arg-type]
+        RecordQuery(resource="customer_activity", projection=["id", "title"], related_to=ref), _ctx(db)
+    )
+    assert result.rows == [{"id": 7, "title": "电话跟进"}]
+    assert activities.calls[0] == ("/v1/customer-activities/5", {"skip": 0, "limit": 20})
+    assert result.entity_refs[0].resource == "customer_activity"
+
+    deployments = _ListClient(
+        [
+            {
+                **_minimal(DeploymentInfoResponse),
+                "id": 3,
+                "customer_id": "5",
+                "deployment_name": "生产",
+                "server_address": "https://crm.example.com",
+            }
+        ]
+    )
+    result = await RecordQueryEngine(api_client=deployments).execute(  # type: ignore[arg-type]
+        RecordQuery(resource="deployment_info", projection=["id", "deployment_name"], related_to=ref), _ctx(db)
+    )
+    assert result.rows == [{"id": 3, "deployment_name": "生产"}] and deployments.calls[0][1] == {"customer_id": "5"}
+
+    task = {
+        **_minimal(FollowUpTaskQueryItemResponse),
+        "id": "fut_1",
+        "public_id": "fut_1",
+        "title": "发方案",
+        "status": "OPEN",
+        "owner_id": "42",
+        "creator_id": "42",
+    }
+    tasks = _ListClient(
+        {
+            "items": [task],
+            "total": 1,
+            "filters": {"status": "open", "owner_scope": "mine", "retrieval_mode": "structured"},
+            "semantic_retrieval": {"status": "not_attempted"},
+            "usage_policy": {"task_state_source": "mysql", "semantic_evidence_source": "qdrant", "rule": "r"},
+        }
+    )
+    result = await RecordQueryEngine(api_client=tasks).execute(  # type: ignore[arg-type]
+        RecordQuery(resource="follow_up_task", projection=["public_id", "title"]), _ctx(db)
+    )
+    # Follow-up tasks stay owner-scoped, exactly as the 2.0 tool promised.
+    assert result.rows == [{"public_id": "fut_1", "title": "发方案"}]
+    assert tasks.calls[0][1].get("owner_scope") == "mine"
+    assert result.entity_refs[0].resource == "follow_up_task"
