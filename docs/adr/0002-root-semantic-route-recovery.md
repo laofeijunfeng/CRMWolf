@@ -2,7 +2,7 @@
 
 - **日期：**2026-09-03
 - **状态：**Accepted
-- **范围：**仅适用于旧 Agent Root Orchestrator 的普通文本路由及其能力入口保护。[ADR 0003](0003-legacy-agent-entry-retirement.md) 已停用该入口的新输入；本 ADR 不适用于 `/assistant`。
+- **范围：**仅适用于旧 Agent Root Orchestrator 的普通文本路由及其能力入口保护。[ADR 0003](0003-legacy-agent-entry-retirement.md) 已停用该入口的新输入；本 ADR 不适用于 `/assistant`。3.0 起 `/assistant` 的入口规则见 [ADR 0011](0011-sales-assistant-3-loop-and-write-nomination.md)，不沿用本 ADR 的闭世界投影；「不用正则或关键词做顶层路由」的教训继续有效。
 
 ## 背景
 

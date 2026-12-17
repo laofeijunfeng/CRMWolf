@@ -1,6 +1,6 @@
 # 交互编排策略
 
-适用于销售助手 `/assistant` 的澄清、选择、补字段、写入确认、结果反馈和下一步建议。相关规范：[Agent UI 平台边界](agent-ui-platform.md) · [结构化输出](structured-output.md) · [销售助手命令契约](assistant-command-contract.md)。
+适用于销售助手 `/assistant` 的澄清、选择、补字段、写入确认、结果反馈和下一步建议。相关规范：[Agent UI 平台边界](agent-ui-platform.md) · [结构化输出](structured-output.md) · [销售助手命令契约](assistant-command-contract.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 等待期间规则，切换后生效）。
 
 ## 一个需要回应的交互
 
