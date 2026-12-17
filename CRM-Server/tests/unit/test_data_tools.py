@@ -110,6 +110,10 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "invoice_title",
         "business_journey",
         "approval",
+        "contact",
+        "deployment_info",
+        "customer_activity",
+        "follow_up_task",
         "sales_commitment",
     ]
     gated = {"customer", "opportunity", "contract", "payment_plan", "payment", "lead", "invoice"}
@@ -135,6 +139,10 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "business_journey",
         "approval",
         "product",
+        "contact",
+        "deployment_info",
+        "customer_activity",
+        "follow_up_task",
         "sales_commitment",
     ]
     assert [r.key for r in all_view.rules] == [

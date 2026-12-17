@@ -105,7 +105,7 @@ class TimelineEngine:
                 return False
             return not (window_end is not None and moment >= window_end)
 
-        def window_clauses(column: InstrumentedAttribute[Any]) -> list[ColumnElement[bool]]:
+        def window_clauses(column: ColumnElement[Any] | InstrumentedAttribute[Any]) -> list[ColumnElement[bool]]:
             clauses: list[ColumnElement[bool]] = [column.is_not(None)]
             if window_start is not None:
                 clauses.append(column >= window_start)

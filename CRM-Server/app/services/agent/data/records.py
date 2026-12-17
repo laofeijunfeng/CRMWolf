@@ -9,11 +9,12 @@ from uuid import uuid4
 from app.services.agent.data.adapters import (
     COMMITMENT_OBJECT,
     CommitmentAdapter,
+    LegacyBridgeAdapter,
     ListAPIAdapter,
     RecordPage,
     reject,
 )
-from app.services.agent.data.objects import RECORD_OBJECTS, RecordObject
+from app.services.agent.data.objects import LEGACY_RECORD_OBJECTS, RECORD_OBJECTS, RecordObject
 from app.services.agent.query.cursor import CRMQueryCursorError
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.schemas import CRMFilter, CRMQueryResult, QueryWarning
@@ -24,7 +25,11 @@ if TYPE_CHECKING:
     from app.services.agent.tools.base import AgentToolContext
 
 _RELATED_FIELD = {"customer": "customer_id", "contract": "contract_id", "payment_plan": "payment_plan_id"}
-ALL_RECORD_OBJECTS: dict[str, RecordObject] = {**RECORD_OBJECTS, "sales_commitment": COMMITMENT_OBJECT}
+ALL_RECORD_OBJECTS: dict[str, RecordObject] = {
+    **RECORD_OBJECTS,
+    **LEGACY_RECORD_OBJECTS,
+    "sales_commitment": COMMITMENT_OBJECT,
+}
 
 
 class RecordQueryEngine:
@@ -34,6 +39,7 @@ class RecordQueryEngine:
         client = api_client or InternalCRMAPIClient()
         self._list_adapter = ListAPIAdapter(client)
         self._commitment_adapter = CommitmentAdapter()
+        self._legacy_adapter = LegacyBridgeAdapter(client)
 
     async def execute(self, query: RecordQuery, context: AgentToolContext) -> CRMQueryResult:
         obj = ALL_RECORD_OBJECTS.get(query.resource)
@@ -49,11 +55,12 @@ class RecordQueryEngine:
         ):
             raise reject("QUERY_INVALID", f"{obj.label} 只能按客户查询，请提供客户")
         try:
-            page = (
-                await self._commitment_adapter.execute(prepared, context, obj)
-                if obj.resource == "sales_commitment"
-                else await self._list_adapter.execute(prepared, context, obj)
-            )
+            if obj.resource == "sales_commitment":
+                page = await self._commitment_adapter.execute(prepared, context, obj)
+            elif obj.legacy_adapter:
+                page = await self._legacy_adapter.execute(prepared, context, obj)
+            else:
+                page = await self._list_adapter.execute(prepared, context, obj)
         except CRMQueryCursorError as exc:
             raise reject("QUERY_INVALID", str(exc)) from exc
         status: Literal["SUCCESS", "EMPTY", "PARTIAL"] = (
@@ -87,9 +94,10 @@ class RecordQueryEngine:
         if obj.permissions is not None and not obj.permissions & context.permission_codes:
             raise reject("PERMISSION_DENIED", f"没有查看{obj.label}的权限")
         if query.scope == "team":
-            all_codes = {code for code in (obj.permissions or set()) if code.endswith(":view:all")}
-            if obj.permissions is not None and not all_codes & context.permission_codes:
-                raise reject("PERMISSION_DENIED", f"查看全团队{obj.label}需要 {next(iter(all_codes))}")
+            # A grant with no ``:view:all`` variant is team-wide by nature (team master data).
+            all_codes = {code for code in (obj.permissions or ()) if code.endswith(":view:all")}
+            if all_codes and not all_codes & context.permission_codes:
+                raise reject("PERMISSION_DENIED", f"查看全团队{obj.label}需要 {sorted(all_codes)[0]}")
 
     def _related_filters(self, query: RecordQuery, obj: RecordObject) -> list[CRMFilter]:
         if query.related_to is None:
@@ -107,8 +115,8 @@ class RecordQueryEngine:
     def _check_projection(query: RecordQuery, obj: RecordObject) -> None:
         leaked = [field for field in query.projection if field not in obj.projection]
         if leaked:
-            # Never echo the withheld name: the caller learns the field is not available, not that it exists.
-            raise reject("QUERY_INVALID", f"{obj.label} 没有登记可返回的字段：{leaked[0] if leaked else ''}")
+            # The caller supplied the name, so naming the first withheld field back teaches nothing new.
+            raise reject("QUERY_INVALID", f"{obj.label} 没有登记可返回的字段：{leaked[0]}")
 
 
 __all__ = ["ALL_RECORD_OBJECTS", "CRMQueryExecutionError", "RecordPage", "RecordQueryEngine"]

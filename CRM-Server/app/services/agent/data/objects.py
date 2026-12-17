@@ -33,6 +33,7 @@ from app.schemas.license_application import LicenseApplicationResponse
 from app.schemas.opportunity import OpportunityListResponse
 from app.schemas.payment import PaymentPlanResponse, PaymentRecordListResponse
 from app.schemas.product import ProductResponse
+from app.services.agent.query.catalog import CRMQueryCatalog
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -96,6 +97,8 @@ class RecordObject:
     business_date: str | None = None
     verify_route: str | None = None
     default_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    # Served by the existing 2.0 adapter for that endpoint (customer-scoped lists), reused unchanged.
+    legacy_adapter: bool = False
 
 
 def _no(*fields: str) -> frozenset[str]:
@@ -575,6 +578,53 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             params=MappingProxyType({"is_active": _P("is_active", _EQ)}),
             business_date="created_time",
         ),
+    }
+)
+
+
+def _legacy_object(resource: str, label: str, customer_required: bool) -> RecordObject:
+    """The four customer-scoped lists the 2.0 adapters already serve; fields come from the query catalog."""
+
+    definition = CRMQueryCatalog().resolve(resource)  # type: ignore[arg-type]
+    return RecordObject(
+        resource=resource,  # type: ignore[arg-type]
+        label=label,
+        path="",
+        pagination="skip_limit",
+        response=TypeAdapter(list[dict[str, object]]),
+        items_key=None,
+        id_field="public_id" if resource == "follow_up_task" else "id",
+        display_field={
+            "contact": "name",
+            "deployment_info": "deployment_name",
+            "customer_activity": "title",
+            "follow_up_task": "title",
+        }[resource],
+        projection=frozenset(definition.projection_fields),
+        default_sort=next(iter(definition.sortable_fields), "created_time"),
+        permissions=None,
+        params=MappingProxyType(
+            {key: _P(key, frozenset(ops), legacy_only=False) for key, ops in definition.filterable_fields.items()}
+        ),
+        legacy_sorts=frozenset(definition.sortable_fields),
+        customer_param="customer_id" if customer_required else None,
+        customer_required=customer_required,
+        business_date={
+            "contact": "created_time",
+            "deployment_info": "created_time",
+            "customer_activity": "occurred_at",
+            "follow_up_task": "tracking_time",
+        }.get(resource),
+        legacy_adapter=True,
+    )
+
+
+LEGACY_RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
+    {
+        "contact": _legacy_object("contact", "联系人", True),
+        "deployment_info": _legacy_object("deployment_info", "部署信息", True),
+        "customer_activity": _legacy_object("customer_activity", "客户活动", True),
+        "follow_up_task": _legacy_object("follow_up_task", "跟进任务", False),
     }
 )
 

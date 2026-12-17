@@ -23,7 +23,7 @@ from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, run_readonly
 from app.services.agent.bi.formatting import format_display, format_point_display
 from app.services.agent.bi.relative_period import period_filters, resolve_period
 from app.services.agent.bi.rule_registry import rule_clause, rule_definition
-from app.services.agent.bi.scope_guard import apply_theme_scope, resolve_scope
+from app.services.agent.bi.scope_guard import resolve_scope
 from app.services.agent.bi.semantic_registry import (
     MetricDefinition,
     SemanticRegistry,
@@ -139,11 +139,11 @@ class MeasureEngine:
             materializer.define(ratio.denominator, None)
         compiler = materializer.compiler(self._registry)
         # Every side shares group_by, filters and time axis, so one probe spec names every joined theme.
-        probe = self._spec(query, filters, time_field, next(iter(materializer.definitions.values())), None)
+        probe = self._spec(query, filters, time_field, list(materializer.definitions.values()), None)
         involved = compiler.involved_themes(probe)
         scope = resolve_scope(context, base, involved, query.scope)
         universe_rule = materializer.definitions[query.ratios[0].denominator.key].base_rule if query.ratios else None
-        threshold = self._resolve_threshold(base, query, filters, scope, universe_rule, _exec)
+        threshold = self._resolve_threshold(base, query, filters, scope, universe_rule, compiler, _exec)
         definitions = [materializer.redefine(measure, threshold) for measure in query.measures]
         for ratio in query.ratios:
             materializer.redefine(ratio.numerator, threshold)
@@ -151,11 +151,12 @@ class MeasureEngine:
 
         executed: list[CRMQuerySpec] = []
 
-        def run_side(metric_key: str, side_filters: list[CRMFilter], top_n: int | None) -> CompiledAggregate:
+        def run_side(metric_keys: list[str], side_filters: list[CRMFilter], top_n: int | None) -> CompiledAggregate:
+            # The cap counts side statements only; a threshold's two pre-statements are budgeted separately.
             if len(executed) >= MAX_TOTAL_QUERIES:
                 raise _reject("QUERY_LIMIT_EXCEEDED", f"一次聚合最多执行 {MAX_TOTAL_QUERIES} 条查询")
-            metric = materializer.definitions[metric_key]
-            spec = self._spec(query, side_filters, time_field, metric, top_n)
+            metrics = [materializer.definitions[key] for key in metric_keys]
+            spec = self._spec(query, side_filters, time_field, metrics, top_n)
             executed.append(spec)
             return compiler.run(spec, scope, _exec)
 
@@ -166,16 +167,8 @@ class MeasureEngine:
         row_count = 0
         grain = query.time_grain
         if query.measures:
-            # A threshold narrows a numerator only; plain measures beside a ratio keep the shared filters.
-            compiled = run_side(query.measures[0].key, filters, query.top_n)
-            for measure in query.measures[1:]:
-                side = run_side(measure.key, filters, query.top_n)
-                compiled = dataclasses.replace(
-                    compiled,
-                    series=[*compiled.series, *side.series],
-                    comparisons=[*compiled.comparisons, *side.comparisons],
-                    warnings=[*compiled.warnings, *side.warnings],
-                )
+            # All plain measures share one statement; a threshold narrows a numerator only.
+            compiled = run_side([measure.key for measure in query.measures], filters, query.top_n)
             series.extend(compiled.series)
             comparisons.extend(compiled.comparisons)
             warnings.extend(compiled.warnings)
@@ -187,8 +180,8 @@ class MeasureEngine:
         )
         for ratio in query.ratios:
             numerator_filters = [*filters, *ratio.numerator_filters, *threshold_filters]
-            num = run_side(ratio.numerator.key, numerator_filters, None)
-            den = run_side(ratio.denominator.key, filters, None)
+            num = run_side([ratio.numerator.key], numerator_filters, None)
+            den = run_side([ratio.denominator.key], filters, None)
             ratio_series, ratio_delta, truncated = self._ratio_series(ratio, num, den, query.compare_period)
             if query.top_n is not None and len(ratio_series[0].buckets) > query.top_n:
                 ratio_series = self._trim_series(ratio_series, query.top_n)
@@ -227,15 +220,15 @@ class MeasureEngine:
         query: AggregateQuery,
         filters: list[CRMFilter],
         time_field: str | None,
-        metric: MetricDefinition,
+        metrics: list[MetricDefinition],
         top_n: int | None,
     ) -> CRMQuerySpec:
         return CRMQuerySpec(
             resource=query.resource,
-            projection=[*query.group_by, metric.key],
+            projection=[*query.group_by, *(metric.key for metric in metrics)],
             filters=filters,
             sorts=query.sorts,
-            metrics=[CRMMetric(key=metric.key, operator=metric.operator, field=metric.field)],
+            metrics=[CRMMetric(key=metric.key, operator=metric.operator, field=metric.field) for metric in metrics],
             group_by=query.group_by,
             scope=query.scope,
             time_grain=query.time_grain,
@@ -355,6 +348,7 @@ class MeasureEngine:
         filters: list[CRMFilter],
         scope: ScopeResolution,
         universe_rule: str | None,
+        compiler: AggregateCompiler,
         _exec: Callable[[Select[Any]], Sequence[Any]],
     ) -> ResolvedThreshold | None:
         spec = query.threshold
@@ -363,40 +357,42 @@ class MeasureEngine:
         field = base.field(spec.field)
         if field is None or not field.aggregable:
             raise _reject("QUERY_INVALID", f"{base.key} 没有登记金额或数量字段：{spec.field}")
-        if spec.gte is not None:
-            return ResolvedThreshold(field=spec.field, gte=spec.gte, label=f"{field.label}≥{amount_label(spec.gte)}")
+        bound = _bound_label(field.kind, spec.gte) if spec.gte is not None else None
+        if spec.gte is not None and bound is not None:
+            return ResolvedThreshold(field=spec.field, gte=spec.gte, label=f"{field.label}≥{bound}")
         assert spec.top_fraction is not None
         col = getattr(base.model, field.column)
-        where = [
-            apply_theme_scope(base, scope),
-            col.is_not(None),
-            *AggregateCompiler(self._registry)._filter_clauses(base, filters),
-        ]
+        # The universe obeys the same joins and scope as the sides, so a filter on a related object applies here too.
+        resolved_paths = [compiler._resolve_field(base, flt.field) for flt in filters]
+        from_clause, where, _paid = compiler._build_from_and_scope(base, scope, resolved_paths, [])
+        where = [*where, col.is_not(None), *compiler._filter_clauses(base, filters)]
         if universe_rule is not None:
             where.append(rule_clause(universe_rule))
-        total = _exec(select(func.count(col)).select_from(base.model.__table__).where(*where))
+        table = base.model.__table__
+        total = _exec(select(func.count(table.c[field.column])).select_from(from_clause).where(*where))
         count = int(total[0][0]) if total else 0
         if count == 0:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         keep = max(1, math.ceil(count * float(spec.top_fraction)))
         if keep > 1:
             rows = _exec(
-                select(col)
-                .select_from(base.model.__table__)
+                select(table.c[field.column])
+                .select_from(from_clause)
                 .where(*where)
-                .order_by(col.desc())
+                .order_by(table.c[field.column].desc())
                 .limit(1)
                 .offset(keep - 1)
             )
         else:
-            rows = _exec(select(func.max(col)).select_from(base.model.__table__).where(*where))
+            rows = _exec(select(func.max(table.c[field.column])).select_from(from_clause).where(*where))
         if not rows or rows[0][0] is None:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         value = Decimal(str(rows[0][0]))
+        noun = "金额" if field.kind == "amount" else field.label
         return ResolvedThreshold(
             field=spec.field,
             gte=value,
-            label=f"金额前{int(spec.top_fraction * 100)}%（≥{amount_label(value)}）",
+            label=f"{noun}前 {int(spec.top_fraction * 100)}%（≥{_bound_label(field.kind, value)}）",
             from_top_fraction=spec.top_fraction,
         )
 
@@ -525,6 +521,12 @@ class MeasureEngine:
 
 def _ratio_display(value: Decimal | None) -> str | None:
     return format_display(value, "ratio") if value is not None else None
+
+
+def _bound_label(kind: str, value: Decimal) -> str:
+    """Money thresholds read as ``¥100万``; count thresholds as plain numbers."""
+
+    return amount_label(value) if kind == "amount" else f"{value:g}"
 
 
 def _json_number(value: Decimal) -> int | float:

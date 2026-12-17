@@ -94,15 +94,21 @@ class ContentSearchEngine:
 
         if keyword_ran:
             like = f"%{escape_like_wildcards(needle)}%"
-            rows = self._base_query(db, query, team_id, visibility).filter(
-                or_(
-                    CustomerActivity.title.ilike(like),
-                    CustomerActivity.brief_summary.ilike(like),
-                    CustomerActivity.summary.ilike(like),
-                    CustomerActivity.source_content.ilike(like),
+            window = min(query.limit * 3, 100)
+            rows = (
+                self._base_query(db, query, team_id, visibility)
+                .filter(
+                    or_(
+                        CustomerActivity.title.ilike(like),
+                        CustomerActivity.brief_summary.ilike(like),
+                        CustomerActivity.summary.ilike(like),
+                        CustomerActivity.source_content.ilike(like),
+                    )
                 )
+                .limit(window)
+                .all()
             )
-            for row in rows[: min(query.limit * 3, 100)]:
+            for row in rows:
                 activities[int(row.id)] = row
 
         if query.mode in {"hybrid", "semantic"}:
@@ -119,7 +125,12 @@ class ContentSearchEngine:
                     if hit.source_object_id.isdigit() and hit.score >= DEFAULT_MIN_SCORE:
                         scores[int(hit.source_object_id)] = Decimal(str(hit.score))
                 if wanted:
-                    rows = self._base_query(db, query, team_id, visibility).filter(CustomerActivity.id.in_(wanted))
+                    rows = (
+                        self._base_query(db, query, team_id, visibility)
+                        .filter(CustomerActivity.id.in_(wanted))
+                        .limit(min(query.limit * 3, 100))
+                        .all()
+                    )
                     for row in rows:
                         activities.setdefault(int(row.id), row)
 

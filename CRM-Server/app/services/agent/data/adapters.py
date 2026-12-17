@@ -9,6 +9,7 @@ plain customer-scoped lists are sliced locally; commitments have no endpoint and
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -20,9 +21,19 @@ from app.crud.customer_member import customer_member_crud
 from app.crud.sales_commitment import SalesCommitmentCRUD
 from app.models.customer import Customer
 from app.services.agent.data.objects import ParamField, RecordObject
-from app.services.agent.query.cursor import CRMQueryCursorError
+from app.services.agent.query.adapters import (
+    CRMQueryAdapter,
+    CRMQueryAdapterResponseError,
+    CustomerActivitiesAPIAdapter,
+    CustomerContactsAPIAdapter,
+    DeploymentInfosAPIAdapter,
+    FollowUpTasksAPIAdapter,
+)
+from app.services.agent.query.catalog import CRMQueryCatalog
+from app.services.agent.query.cursor import CRMQueryCursorError, decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.executor import CRMQueryExecutionError
-from app.services.agent.query.schemas import EntityRef, JsonDict, QueryError
+from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator, is_analytics_spec
+from app.services.agent.query.schemas import CRMFilter, CRMQuerySpec, EntityRef, JsonDict, QueryError
 from app.services.agent.tools.api_client import CRMAPIClientError, InternalCRMAPIClient
 
 if TYPE_CHECKING:
@@ -67,15 +78,11 @@ class RecordPage:
 
 
 def encode_cursor(offset: int, page_size: int) -> str:
-    import base64
-
     payload = json.dumps({"offset": offset, "page_size": page_size}, separators=(",", ":"), sort_keys=True)
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
 
 def decode_cursor(cursor: str | None, page_size: int) -> int:
-    import base64
-
     if cursor is None:
         return 0
     try:
@@ -173,8 +180,10 @@ class ListAPIAdapter:
                 params[obj.customer_param] = flt.value
                 continue
             catalog_field = catalog.get(flt.field) if catalog is not None else None
-            if catalog_field is None or legacy:
+            if catalog_field is None:
                 raise reject("QUERY_INVALID", f"{obj.label} 没有可筛选的登记字段：{flt.field}")
+            if legacy:
+                raise reject("QUERY_INVALID", f"{flt.field} 不能与只支持旧参数的筛选同时使用")
             op = _OP_BY_TYPE.get(catalog_field.type, {}).get(flt.operator)
             if op is None or op not in catalog_field.ops():
                 raise reject("QUERY_INVALID", f"{flt.field} 不支持算子 {flt.operator}")
@@ -360,3 +369,86 @@ COMMITMENT_OBJECT = RecordObject(
     customer_required=True,
     business_date="due_at",
 )
+
+
+class LegacyBridgeAdapter:
+    """Four customer-scoped lists reuse the 2.0 adapters unchanged: same endpoints, same parity.
+
+    The bridge only translates contracts: ``RecordQuery`` in, the 2.0 policy validation, the existing
+    adapter, ``RecordPage`` out. A customer ``related_to`` reference is resolved to the numeric id the
+    endpoints expect.
+    """
+
+    def __init__(self, api_client: InternalCRMAPIClient) -> None:
+        self._adapters: dict[str, CRMQueryAdapter] = {
+            "contact": CustomerContactsAPIAdapter(api_client),
+            "deployment_info": DeploymentInfosAPIAdapter(api_client),
+            "customer_activity": CustomerActivitiesAPIAdapter(api_client),
+            "follow_up_task": FollowUpTasksAPIAdapter(api_client),
+        }
+        self._catalog = CRMQueryCatalog()
+        self._validator = QueryPolicyValidator(self._catalog)
+
+    async def execute(self, query: RecordQuery, context: AgentToolContext, obj: RecordObject) -> RecordPage:
+        adapter = self._adapters.get(query.resource)
+        if adapter is None:
+            raise reject("QUERY_UNSUPPORTED", f"{obj.label} 没有登记记录查询")
+        offset = decode_cursor(query.cursor, query.page_size)
+        definition = self._catalog.resolve(query.resource)
+        filters = list(query.filters)
+        if query.related_to is not None and query.related_to.resource == "customer":
+            filters = [flt for flt in filters if flt.field != "customer_id"]
+            filters.append(
+                CRMFilter(
+                    field="customer_id",
+                    operator="eq",
+                    value=str(self._customer_id(context, query.related_to.public_id)),
+                )
+            )
+        scope = "mine" if query.scope == "mine" else definition.default_scope
+        if scope not in definition.allowed_scopes:
+            scope = definition.default_scope
+        # The 2.0 adapters build no refs for these lists; fetch the identity columns alongside so we can.
+        identity = [field for field in (obj.id_field, obj.display_field) if field not in query.projection]
+        spec = CRMQuerySpec(
+            resource=query.resource,
+            projection=[*query.projection, *identity],
+            filters=filters,
+            sorts=query.sorts,
+            scope=scope,  # type: ignore[arg-type]
+            page_size=query.page_size,
+            cursor=encode_offset_cursor(offset) if offset else None,
+        )
+        try:
+            validated = self._validator.validate(spec, context)
+        except QueryPolicyError as exc:
+            raise CRMQueryExecutionError(exc.error) from exc
+        if is_analytics_spec(validated):
+            raise reject("QUERY_INVALID", "记录查询不支持聚合")
+        try:
+            page = await adapter.execute(validated, context)
+        except CRMAPIClientError as exc:
+            raise ListAPIAdapter._map_api_error(exc) from exc
+        except httpx.TimeoutException as exc:
+            raise reject("UPSTREAM_TIMEOUT", "CRM 列表接口查询超时", retryable=True) from exc
+        except CRMQueryAdapterResponseError as exc:
+            raise reject("INTERNAL_ERROR", "CRM 列表接口返回了无效响应") from exc
+        except CRMQueryCursorError as exc:
+            raise reject("QUERY_INVALID", str(exc)) from exc
+        next_cursor = None
+        if page.next_cursor is not None:
+            next_cursor = encode_cursor(decode_offset_cursor(page.next_cursor), query.page_size)
+        refs = list(page.entity_refs) or [ListAPIAdapter._ref(obj, cast("dict[str, Any]", row)) for row in page.rows]
+        rows = [{field: row.get(field) for field in query.projection} for row in page.rows]
+        return RecordPage(rows, refs, page.total, next_cursor)
+
+    @staticmethod
+    def _customer_id(context: AgentToolContext, public_id: str) -> int:
+        customer = (
+            context.db.query(Customer)
+            .filter(Customer.team_id == context.team_id, Customer.public_id == public_id)
+            .first()
+        )
+        if customer is None or not CommitmentAdapter._can_view(context, customer):
+            raise reject("PERMISSION_DENIED", "客户不存在或不在当前权限范围内")
+        return int(customer.id)

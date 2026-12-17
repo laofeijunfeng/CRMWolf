@@ -16,7 +16,7 @@ from app.services.agent.data.contracts import (
     MeasureOperator,
     RuleInfo,
 )
-from app.services.agent.data.objects import RECORD_OBJECTS, RecordObject
+from app.services.agent.data.objects import LEGACY_RECORD_OBJECTS, RECORD_OBJECTS, RecordObject
 
 if TYPE_CHECKING:
     from app.services.agent.query.schemas import AnalyticsComparePeriod, AnalyticsTimeGrain
@@ -116,7 +116,7 @@ def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
             )
         )
     # Objects that are also themes were already emitted above (with aggregation); the rest are record-only.
-    for obj in (*RECORD_OBJECTS.values(), COMMITMENT_OBJECT):
+    for obj in (*RECORD_OBJECTS.values(), *LEGACY_RECORD_OBJECTS.values(), COMMITMENT_OBJECT):
         if DATA_SEMANTIC_REGISTRY.get(obj.resource) is not None:
             continue
         entry = _record_object_entry(obj, permission_codes)

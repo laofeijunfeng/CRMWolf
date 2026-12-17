@@ -305,7 +305,7 @@ async def test_an_invalid_upstream_payload_is_an_internal_error_not_a_fake_empty
 async def test_unregistered_objects_and_relations_are_unsupported() -> None:
     engine = RecordQueryEngine(api_client=FakeApiClient([]))  # type: ignore[arg-type]
     with pytest.raises(CRMQueryExecutionError) as excinfo:
-        await engine.execute(RecordQuery(resource="contact", projection=["id"]), _ctx(LEAD_PERMS))
+        await engine.execute(RecordQuery(resource="completed_work", projection=["id"]), _ctx(LEAD_PERMS))
     assert excinfo.value.error.code == "QUERY_UNSUPPORTED"
 
     with pytest.raises(CRMQueryExecutionError) as excinfo:
