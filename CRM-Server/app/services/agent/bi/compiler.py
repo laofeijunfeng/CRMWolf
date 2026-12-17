@@ -13,13 +13,14 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Date, DateTime, and_, asc, case, desc, func, select
 
 from app.constants.approval_phase import ApprovalPhase
-from app.models.contract import Contract, ContractStatus
-from app.models.opportunity import Opportunity, OpportunityStatus
-from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.models.contract import Contract
+from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.team import UserTeam
 from app.models.user import User
 from app.services.agent.bi.formatting import format_display
+from app.services.agent.bi.rule_registry import rule_clause
 from app.services.agent.bi.scope_guard import ScopeResolution, apply_theme_scope
+from app.services.agent.bi.semantic_registry import DimensionDefinition
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.policy import QueryPolicyValidator
 from app.services.agent.query.schemas import (
@@ -36,7 +37,6 @@ from app.services.agent.query.schemas import (
     QueryError,
     QueryWarning,
 )
-from app.services.customer_analysis_rules import valid_contract_clause
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
     from app.services.agent.bi.semantic_registry import (
         DerivedMetric,
-        DimensionDefinition,
+        FieldDefinition,
         JoinDefinition,
         MetricBaseRule,
         MetricDefinition,
@@ -102,6 +102,8 @@ class _ResolvedField:
     theme: ThemeDefinition
     dimension: DimensionDefinition
     hops: tuple[JoinDefinition, ...] = ()
+    # Set when the path names a registered amount/count column rather than a dimension (threshold filters).
+    numeric: FieldDefinition | None = None
 
 @dataclass(slots=True)
 class _MetricAcc:
@@ -407,17 +409,7 @@ def _person_label_maps(
 def _base_rule_clause(rule: MetricBaseRule | None) -> ColumnElement[bool] | None:
     if rule is None:
         return None
-    if rule == "valid_contract":
-        return valid_contract_clause()
-    if rule == "won_opportunity":
-        return Opportunity.status == OpportunityStatus.WON.value
-    if rule == "non_revoked_contract":
-        return and_(Contract.deleted_at.is_(None), Contract.status != ContractStatus.REVOKED)
-    if rule == "confirmed_payment":
-        return PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED
-    if rule == "overdue_plan":
-        return and_(PaymentPlan.status == PaymentPlanStatus.OVERDUE, valid_contract_clause())
-    raise ValueError(f"unsupported metric base_rule: {rule}")
+    return rule_clause(rule)
 
 
 class AggregateCompiler:
@@ -489,9 +481,16 @@ class AggregateCompiler:
                 hops=self._join_hops(base_theme, rp.hops),
             )
         dim = base_theme.dimension(path)
-        if dim is None:
-            raise ValueError(f"unknown dimension {path!r} on theme {base_theme.key!r}")
-        return _ResolvedField(theme=base_theme, dimension=dim, hops=())
+        if dim is not None:
+            return _ResolvedField(theme=base_theme, dimension=dim, hops=())
+        field = base_theme.field(path)
+        if field is not None and field.aggregable:
+            return _ResolvedField(
+                theme=base_theme,
+                dimension=DimensionDefinition(key=field.key, label=field.label, column=field.column),
+                numeric=field,
+            )
+        raise ValueError(f"unknown dimension {path!r} on theme {base_theme.key!r}")
 
     def run(
         self,
@@ -700,7 +699,9 @@ class AggregateCompiler:
                 continue
             resolved = self._resolve_field(base_theme, flt.field)
             expr = self._dimension_expr(resolved)
-            if resolved.dimension.kind == "temporal":
+            if resolved.numeric is not None:
+                clauses.extend(self._numeric_filter_clauses(expr, flt))
+            elif resolved.dimension.kind == "temporal":
                 clauses.extend(self._temporal_filter_clauses(expr, flt))
             elif flt.operator == "eq":
                 clauses.append(expr == flt.value)
@@ -714,6 +715,20 @@ class AggregateCompiler:
             col = getattr(resolved_win.theme.model, resolved_win.dimension.column)
             clauses.extend(self._window_clauses(col, window_override))
         return clauses
+
+    @staticmethod
+    def _numeric_filter_clauses(col: ColumnElement[Any], flt: CRMFilter) -> list[ColumnElement[bool]]:
+        if flt.operator in {"gte", "lte", "eq"}:
+            value = _to_decimal(flt.value)
+            if value is None:
+                raise ValueError(f"numeric filter requires a number: {flt.field}")
+            return [{"gte": col >= value, "lte": col <= value, "eq": col == value}[flt.operator]]
+        if flt.operator == "between" and isinstance(flt.value, list) and len(flt.value) == 2:
+            low, high = _to_decimal(flt.value[0]), _to_decimal(flt.value[1])
+            if low is None or high is None:
+                raise ValueError(f"between filter requires two numbers: {flt.field}")
+            return [col >= low, col <= high]
+        raise ValueError(f"unsupported operator for numeric field {flt.field}: {flt.operator}")
 
     def _temporal_filter_clauses(self, col: ColumnElement[Any], flt: CRMFilter) -> list[ColumnElement[bool]]:
         is_date = _is_date_column(col)

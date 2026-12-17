@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from app.permissions.catalog import CATALOG_CODES
+from app.services.agent.bi.rule_registry import rule_definition
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -37,6 +38,7 @@ MetricBaseRule: TypeAlias = Literal[
     "non_revoked_contract",
     "confirmed_payment",
     "overdue_plan",
+    "stalled_opportunity",
 ]
 MetricMeasure: TypeAlias = Literal["approved_unpaid"]
 MAX_PATH_HOPS = 3
@@ -48,6 +50,30 @@ _HIGH_CARDINALITY_SUFFIXES = ("_number", "_name", "_attachment", "_file_path", "
 _BOUNDED_NAME_COLUMNS = frozenset({"current_stage_name"})
 _CATEGORY_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"eq", "in", "not_in"})
 _TEMPORAL_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"gte", "lte", "between"})
+FieldKind: TypeAlias = Literal[
+    "amount",
+    "count",
+    "date",
+    "datetime",
+    "status",
+    "owner",
+    "category",
+    "relation",
+    "text",
+    "boolean",
+]
+# Only amount and count columns may be summed or averaged (ADR 0011: measures over registered fields).
+AGGREGABLE_FIELD_KINDS: frozenset[str] = frozenset({"amount", "count"})
+# Operator sets a registered field may expose; themes pick from these so filters stay a closed vocabulary.
+_NUMERIC_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"gte", "lte", "between"})
+NUMERIC_OPERATORS = _NUMERIC_OPERATORS
+CATEGORY_OPERATORS = _CATEGORY_OPERATORS
+TEMPORAL_OPERATORS = _TEMPORAL_OPERATORS
+STATUS_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"eq", "in", "not_in"})
+OWNER_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"eq", "in"})
+TEXT_OPERATORS: frozenset[CRMFilterOperator] = frozenset({"eq", "contains"})
+AMOUNT_OPERATORS: frozenset[CRMFilterOperator] = _NUMERIC_OPERATORS | {"eq"}
+COUNT_OPERATORS: frozenset[CRMFilterOperator] = _NUMERIC_OPERATORS | {"eq"}
 
 
 class SemanticRegistryError(ValueError):
@@ -67,6 +93,27 @@ class DimensionDefinition:
     entity: CRMResource | None = None
     # The column stores a team member's user id; the compiler resolves names inside the team.
     person: bool = False
+
+
+@dataclass(frozen=True)
+class FieldDefinition:
+    """One registered column of an object: its meaning type, comparability and aggregation rights."""
+
+    key: str
+    label: str
+    column: str
+    kind: FieldKind
+    filter_ops: frozenset[CRMFilterOperator] = frozenset()
+    sortable: bool = False
+    entity: CRMResource | None = None
+
+    @property
+    def aggregable(self) -> bool:
+        return self.kind in AGGREGABLE_FIELD_KINDS
+
+    @property
+    def temporal(self) -> bool:
+        return self.kind in {"date", "datetime"}
 
 
 @dataclass(frozen=True)
@@ -131,10 +178,7 @@ class ThemeQueryFields:
             default_projection=keys,
             projection_fields=frozenset(keys),
             filterable_fields=MappingProxyType(
-                {
-                    item.key: _TEMPORAL_OPERATORS if item.kind == "temporal" else _CATEGORY_OPERATORS
-                    for item in usable
-                }
+                {item.key: _TEMPORAL_OPERATORS if item.kind == "temporal" else _CATEGORY_OPERATORS for item in usable}
             ),
             sortable_fields=frozenset(item.key for item in usable if item.kind == "temporal"),
             relations=frozenset(),
@@ -162,6 +206,9 @@ class ThemeDefinition:
     display_column: str | None = None
     # The date a relative period binds to when the question names no date field (CRM-286).
     business_date: str | None = None
+    # Registered columns with their meaning type; generic measures and filters read only this (CRM-292).
+    fields: tuple[FieldDefinition, ...] = ()
+    _fields: Mapping[str, FieldDefinition] = field(init=False, repr=False, compare=False)
     _dimensions: Mapping[str, DimensionDefinition] = field(init=False, repr=False, compare=False)
     _metrics: Mapping[str, MetricDefinition] = field(init=False, repr=False, compare=False)
     _derived: Mapping[str, DerivedMetric] = field(init=False, repr=False, compare=False)
@@ -170,6 +217,7 @@ class ThemeDefinition:
         object.__setattr__(self, "_dimensions", MappingProxyType({item.key: item for item in self.dimensions}))
         object.__setattr__(self, "_metrics", MappingProxyType({item.key: item for item in self.metrics}))
         object.__setattr__(self, "_derived", MappingProxyType({item.key: item for item in self.derived_metrics}))
+        object.__setattr__(self, "_fields", MappingProxyType({item.key: item for item in self.fields}))
         if self.business_date is not None:
             business_dimension = self._dimensions.get(self.business_date)
             if business_dimension is None or business_dimension.kind != "temporal":
@@ -183,6 +231,10 @@ class ThemeDefinition:
 
     def derived_metric(self, key: str) -> DerivedMetric | None:
         return self._derived.get(key)
+
+    def field(self, key: str) -> FieldDefinition | None:
+        return self._fields.get(key)
+
     @property
     def temporal_fields(self) -> frozenset[str]:
         return frozenset(item.key for item in self.dimensions if item.kind == "temporal")
@@ -304,6 +356,7 @@ class SemanticRegistry:
             raise SemanticRegistryError(f"{theme.key}: duplicate dimension key")
         for dimension in theme.dimensions:
             self._check_dimension(theme, dimension)
+        self._check_fields(theme)
 
         if len({item.key for item in theme.metrics}) != len(theme.metrics):
             raise SemanticRegistryError(f"{theme.key}: duplicate metric key")
@@ -314,6 +367,10 @@ class SemanticRegistry:
                 raise SemanticRegistryError(f"{theme.key}.{metric.key}: custom measure requires sum operator")
             if metric.field is not None:
                 self._require_column(theme, theme.model, metric.field)
+            if metric.base_rule is not None and theme.key not in rule_definition(metric.base_rule).applies_to:
+                raise SemanticRegistryError(
+                    f"{theme.key}.{metric.key}: rule {metric.base_rule} does not apply to {theme.key}"
+                )
 
         for join in theme.joins:
             target = self._themes.get(join.target)
@@ -321,6 +378,30 @@ class SemanticRegistry:
                 raise SemanticRegistryError(f"{theme.key}: join target is not registered: {join.target}")
             self._require_column(theme, theme.model, join.local_column)
             self._require_column(theme, target.model, join.target_column)
+
+    def _check_fields(self, theme: ThemeDefinition) -> None:
+        if len({item.key for item in theme.fields}) != len(theme.fields):
+            raise SemanticRegistryError(f"{theme.key}: duplicate field key")
+        columns: set[str] = set()
+        for item in theme.fields:
+            self._require_column(theme, theme.model, item.column)
+            if item.kind == "relation" and item.entity is None:
+                raise SemanticRegistryError(f"{theme.key}.{item.key}: relation field must declare its target object")
+            if not (item.aggregable or item.temporal) and item.filter_ops & (NUMERIC_OPERATORS - {"between"}):
+                raise SemanticRegistryError(f"{theme.key}.{item.key}: only amount/count/date fields allow gte/lte")
+            columns.add(item.column)
+        if not theme.fields:
+            return
+        # Once fields are registered they are the single declaration: every dimension must name a registered
+        # column. A self entity dimension (the primary key) is the one exception.
+        primary_key = {column.name for column in theme.model.__table__.primary_key.columns}
+        for dimension in theme.dimensions:
+            if dimension.column in primary_key:
+                continue
+            if dimension.column not in columns:
+                raise SemanticRegistryError(
+                    f"{theme.key}.{dimension.key}: dimension column is not a registered field: {dimension.column}"
+                )
 
     def _check_dimension(self, theme: ThemeDefinition, dimension: DimensionDefinition) -> None:
         for name in {dimension.key, dimension.column}:
@@ -336,9 +417,7 @@ class SemanticRegistry:
                 raise SemanticRegistryError(f"{theme.key}.{dimension.key}: entity dimension must declare target entity")
             target = self._themes.get(dimension.entity)
             if target is None:
-                raise SemanticRegistryError(
-                    f"{theme.key}.{dimension.key}: unknown entity target: {dimension.entity}"
-                )
+                raise SemanticRegistryError(f"{theme.key}.{dimension.key}: unknown entity target: {dimension.entity}")
             if not target.display_column:
                 raise SemanticRegistryError(
                     f"{theme.key}.{dimension.key}: entity target must declare display_column: {dimension.entity}"
@@ -353,6 +432,7 @@ class SemanticRegistry:
             raise SemanticRegistryError(
                 f"{theme.key}.{dimension.key}: person dimensions must be plain category dimensions"
             )
+
     @staticmethod
     def _require_column(theme: ThemeDefinition, model: type, column: str) -> None:
         if not hasattr(model, column):
