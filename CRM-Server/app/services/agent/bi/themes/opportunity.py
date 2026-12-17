@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from app.models.opportunity import Opportunity
 from app.services.agent.bi.semantic_registry import (
+    AMOUNT_OPERATORS,
+    CATEGORY_OPERATORS,
+    COUNT_OPERATORS,
+    OWNER_OPERATORS,
+    STATUS_OPERATORS,
+    TEMPORAL_OPERATORS,
+    TEXT_OPERATORS,
     DimensionDefinition,
+    FieldDefinition,
     JoinDefinition,
     MetricDefinition,
     ThemeDefinition,
@@ -34,6 +42,33 @@ _DIMENSIONS = (
     DimensionDefinition("actual_closing_date", "实际成交日期", "actual_closing_date", kind="temporal"),
     DimensionDefinition("customer", "客户", "customer_id", kind="entity", entity="customer"),
     DimensionDefinition("opportunity", "商机", "id", kind="entity", entity="opportunity"),
+)
+
+_FIELDS = (
+    FieldDefinition("public_id", "商机编号", "public_id", "text", TEXT_OPERATORS),
+    FieldDefinition("opportunity_number", "商机单号", "opportunity_number", "text", TEXT_OPERATORS),
+    FieldDefinition("opportunity_name", "商机名称", "opportunity_name", "text", TEXT_OPERATORS, sortable=True),
+    FieldDefinition("customer_id", "客户", "customer_id", "relation", OWNER_OPERATORS, entity="customer"),
+    FieldDefinition("product_id", "产品", "product_id", "relation", OWNER_OPERATORS, entity="product"),
+    FieldDefinition("total_amount", "商机金额", "total_amount", "amount", AMOUNT_OPERATORS, sortable=True),
+    FieldDefinition("actual_amount", "成交金额", "actual_amount", "amount", AMOUNT_OPERATORS),
+    FieldDefinition("unit_price", "单价", "unit_price", "amount", AMOUNT_OPERATORS),
+    FieldDefinition("user_count", "用户数", "user_count", "count", COUNT_OPERATORS),
+    FieldDefinition("subscription_years", "订阅年限", "subscription_years", "count", COUNT_OPERATORS),
+    FieldDefinition("decision_maker_count", "决策人数", "decision_maker_count", "count", COUNT_OPERATORS),
+    FieldDefinition("win_probability", "赢率", "win_probability", "count", COUNT_OPERATORS),
+    FieldDefinition("status", "商机状态", "status", "status", STATUS_OPERATORS),
+    FieldDefinition("approval_phase", "审批阶段", "approval_phase", "status", STATUS_OPERATORS),
+    FieldDefinition("purchase_type", "购买类型", "purchase_type", "category", CATEGORY_OPERATORS),
+    FieldDefinition("license_type", "授权类型", "license_type", "category", CATEGORY_OPERATORS),
+    FieldDefinition("current_stage_name", "当前阶段", "current_stage_name", "category", CATEGORY_OPERATORS),
+    FieldDefinition("owner_id", "负责人", "owner_id", "owner", OWNER_OPERATORS),
+    FieldDefinition("expected_closing_date", "预计成交日期", "expected_closing_date", "date", TEMPORAL_OPERATORS),
+    FieldDefinition("actual_closing_date", "实际成交日期", "actual_closing_date", "date", TEMPORAL_OPERATORS),
+    FieldDefinition("created_time", "创建时间", "created_time", "datetime", TEMPORAL_OPERATORS, sortable=True),
+    FieldDefinition(
+        "last_modified_time", "最后修改时间", "last_modified_time", "datetime", TEMPORAL_OPERATORS, sortable=True
+    ),
 )
 
 OPPORTUNITY_THEME = ThemeDefinition(
@@ -75,4 +110,5 @@ OPPORTUNITY_THEME = ThemeDefinition(
     public_id_column="public_id",
     display_column="opportunity_name",
     business_date="actual_closing_date",
+    fields=_FIELDS,
 )
