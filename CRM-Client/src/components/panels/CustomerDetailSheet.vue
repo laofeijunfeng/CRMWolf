@@ -40,6 +40,7 @@ import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import TradePartyDealJourneysPanel from '@/components/panels/TradePartyDealJourneysPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
+import CustomerLicensesPanel from '@/components/panels/CustomerLicensesPanel.vue'
 import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 
@@ -80,7 +81,6 @@ import {
   ShoppingBag,
   Tag,
   User,
-  Users,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
@@ -88,12 +88,18 @@ import { formatProductIntentName } from '@/utils/productIntent'
 import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberResponse, type CustomerRelationResponse } from '@/api/customer'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { formatCompactCurrency } from '@/utils/format'
-import { isPermanentLicense, LICENSE_PERMANENT_TEXT, licenseDisplayStatus } from '@/utils/licenseStatus'
+import {
+  formatProductNames,
+  isPermanentLicense,
+  licenseDisplayStatus,
+  licenseProductName,
+  type CustomerDetailLicenseItem
+} from '@/utils/licenseStatus'
 import { confirmDialog, confirmDiscardChanges } from '@/utils/confirmDialog'
 import { formatRelatedCustomerLicenseText, getEntityChangeNewEntityRelations } from '@/utils/customerRelation'
 import customerActivityApi from '@/api/customerActivity'
 import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '@/api/dealJourney'
-import { opportunityApi, type Opportunity } from '@/api/opportunity'
+import { opportunityApi, PurchaseType, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 
@@ -121,6 +127,8 @@ interface Props {
   targetOpportunityId?: string | null
   targetJourneyId?: string | null
   targetPanel?: CustomerDetailPanelTarget | null
+  /** 从列表悬停卡「查看全部」进入时停在授权卡 */
+  targetSection?: 'licenses' | null
   visible: boolean
   elevated?: boolean
   embedded?: boolean
@@ -132,6 +140,7 @@ const props = withDefaults(defineProps<Props>(), {
   targetOpportunityId: null,
   targetJourneyId: null,
   targetPanel: null,
+  targetSection: null,
   embedded: false,
   sourceApproval: null,
 })
@@ -162,6 +171,8 @@ const customerEditDialogOpen = ref(false)
 const contactDialogOpen = ref(false)
 const opportunityDialogOpen = ref(false)
 const copySourceOpportunity = ref<Opportunity | null>(null)
+/** 从授权卡「发起续费」打开新建商机：预填产品和续购类型 */
+const renewalPrefill = ref<{ productPublicId: string } | null>(null)
 const invoiceTitleDialogOpen = ref(false)
 const deploymentDialogOpen = ref(false)
 const relationDialogOpen = ref(false)
@@ -179,6 +190,7 @@ const restoreFocusJourneyId = ref<string | null>(null)
 
 // ==================== Data Loading State ====================
 const customer = ref<CustomerDetailResponse | null>(null)
+const licensesAnchor = ref<HTMLElement | null>(null)
 const timeline = useCustomerTimeline()
 const journeys = ref<DealJourney[]>([])
 /** 替这家客户签约的旅程：属于别的客户，只读展示，不计入页签数字。 */
@@ -305,6 +317,20 @@ const handleCreateOpportunity = (): void => {
     return
   }
   copySourceOpportunity.value = null
+  renewalPrefill.value = null
+  opportunityDialogOpen.value = true
+}
+
+/** 「发起续费」只预填并打开新建商机，提交后才创建。 */
+const handleRenewLicense = (license: CustomerDetailLicenseItem): void => {
+  if (!canCreateOpportunityForCustomer.value) {
+    toast.error('你没有在该客户下新建商机的权限')
+    return
+  }
+  const productPublicId = license.product_public_id ?? ''
+  if (productPublicId === '') return
+  copySourceOpportunity.value = null
+  renewalPrefill.value = { productPublicId }
   opportunityDialogOpen.value = true
 }
 
@@ -312,6 +338,7 @@ const handleCopyJourney = async (journey: DealJourney): Promise<void> => {
   if (!canCreateOpportunityForCustomer.value || journey.primary_opportunity === null) return
   try {
     copySourceOpportunity.value = await opportunityApi.getOpportunity(journey.primary_opportunity.public_id)
+    renewalPrefill.value = null
     opportunityDialogOpen.value = true
   } catch (error) {
     handleApiError(error, '获取商机详情')
@@ -320,6 +347,7 @@ const handleCopyJourney = async (journey: DealJourney): Promise<void> => {
 
 const handleOpportunityDialogOpenChange = (open: boolean): void => {
   opportunityDialogOpen.value = open
+  if (!open) renewalPrefill.value = null
   if (!open) {
     copySourceOpportunity.value = null
   }
@@ -652,6 +680,10 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (loadRequestId !== latestLoadRequestId) return false
 
     customer.value = customerDetailResult.value
+    if (props.targetSection === 'licenses') {
+      await nextTick()
+      licensesAnchor.value?.scrollIntoView({ block: 'start' })
+    }
     const panelLoadSucceeded: Record<CustomerDetailPanelKey, boolean> = {
       followUps: followUpsResult.status === 'fulfilled' && isCurrentPanelLoad('followUps'),
       journeys: journeysResult.status === 'fulfilled' && isCurrentPanelLoad('journeys'),
@@ -1327,23 +1359,20 @@ const customerMobileTiles = computed<MobileAttributeTile[]>(() => {
   ]
 })
 
+/** 全部产品名；旧响应没有 licenses 时退回单个意向产品名。 */
+const customerProductNames = computed<string>(() => {
+  const c = customer.value
+  if (!c) return '-'
+  return formatProductNames(c.product_names, formatProductIntentName(c))
+})
+
+// 手机端基本信息卡只留「授权状态」一块瓷砖，授权人数和到期在授权卡里按产品看。
 const customerMobileItems = computed<MobileAttributeItem[]>(() => {
   if (!customer.value) return []
-  const expiryText = isPermanentLicense(customer.value)
-    ? LICENSE_PERMANENT_TEXT
-    : formatDate(customer.value.license_expiry_date)
   return [
-    { key: 'product', label: '产品', value: formatProductIntentName(customer.value), icon: Box },
+    { key: 'product', label: '产品', value: customerProductNames.value, icon: Box },
     { key: 'procurement', label: '采购方式', value: customer.value.default_procurement_method_info?.name, icon: ShoppingBag },
     { key: 'address', label: '公司地址', value: customer.value.address, icon: Building2, wide: true },
-    {
-      key: 'license_users',
-      label: '授权人数',
-      value: customer.value.license_authorized_users != null ? `${customer.value.license_authorized_users} 人` : null,
-      icon: Users,
-      numeric: true,
-    },
-    { key: 'license_expiry', label: '授权到期', value: expiryText, icon: Calendar, numeric: true },
   ]
 })
 
@@ -1429,10 +1458,17 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   const contractSecondaryTip = hasOverduePayment
     ? `逾期回款 ${formatCompactCurrency(overduePayment)}`
     : undefined
+  // 摘要格的提示写明是哪个产品：取和汇总同一条授权的产品名。
+  const representative = c.licenses?.find((license) => license.license_type != null
+    && license.is_permanent !== true
+    && license.expiry_date === c.license_expiry_date)
+  const licenseProduct = representative ? licenseProductName(representative) : ''
+  const licenseProductPrefix = licenseProduct === '' ? '' : `${licenseProduct} `
+  const licenseTypePrefix = licenseProduct === '' ? '' : c.license_type === 'TRIAL' ? '试用' : '正式'
   const licensePrimaryTip = isLicenseExpiring
     ? (daysUntilLicense < 0
-      ? `授权已过期 ${Math.abs(daysUntilLicense)} 天`
-      : `授权剩 ${daysUntilLicense} 天到期`)
+      ? `${licenseProductPrefix}授权已过期 ${Math.abs(daysUntilLicense)} 天`
+      : `${licenseProductPrefix}${licenseTypePrefix}授权剩 ${daysUntilLicense} 天到期`)
     : undefined
   const licenseSecondaryTip = isMissingDecisionMaker ? '有联系人但未标决策人' : undefined
 
@@ -1773,7 +1809,8 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                   <DetailSheetField
                     label="产品"
                     :icon="Layers"
-                    :value="formatProductIntentName(customer ?? {})"
+                    :value="customerProductNames"
+                    data-testid="customer-detail-products"
                   />
                   <DetailSheetField
                     label="所在城市"
@@ -1790,24 +1827,6 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                     label="采购方式"
                     :icon="CreditCard"
                     :value="customer?.default_procurement_method_info?.name"
-                  />
-                  <DetailSheetField label="授权状态" :icon="ShieldCheck">
-                    <StatusBadge
-                      type="licenseStatus"
-                      :status="licenseDisplayStatus(customer ?? {})"
-                    />
-                  </DetailSheetField>
-                  <DetailSheetField
-                    label="授权人数"
-                    :icon="Users"
-                    :value="customer?.license_authorized_users"
-                    tabular
-                  />
-                  <DetailSheetField
-                    label="授权到期"
-                    :icon="Calendar"
-                    :value="isPermanentLicense(customer ?? {}) ? LICENSE_PERMANENT_TEXT : formatDate(customer?.license_expiry_date)"
-                    tabular
                   />
                   <DetailSheetField label="创建人" :icon="User">
                     <PersonAvatar
@@ -1835,6 +1854,20 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
                   />
                 </DetailSheetFieldGrid>
               </DetailSheetSectionCard>
+
+              <!-- 授权：一个产品一张授权卡，紧跟基本信息 -->
+              <div ref="licensesAnchor" class="scroll-mt-space-4">
+                <CustomerLicensesPanel
+                  :key="customerId ?? 'none'"
+                  :customer-id="customerId ?? ''"
+                  :licenses="customer?.licenses ?? []"
+                  :can-create-opportunity="canCreateOpportunityForCustomer"
+                  :can-edit-customer="canEditCurrentCustomer && !isSourceMode"
+                  :mobile="isMobile"
+                  @renew="handleRenewLicense"
+                  @edit-customer="handleEdit"
+                />
+              </div>
 
               <div
                 v-if="panelErrors.customerRelations"
@@ -2275,6 +2308,8 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
     :customer-name="customer?.account_name"
     :customer-locked="true"
     :copy-source="copySourceOpportunity"
+    :default-product-public-id="renewalPrefill?.productPublicId ?? null"
+    :default-purchase-type="renewalPrefill ? PurchaseType.RENEWAL : null"
     :open="opportunityDialogOpen"
     @update:open="handleOpportunityDialogOpenChange"
     @success="handleOpportunitySuccess"

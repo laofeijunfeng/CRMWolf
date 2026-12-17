@@ -46,6 +46,8 @@ import {
 import { SelectField, TextareaField } from '@/components/crmwolf'
 import { confirmDialog, confirmDiscardChanges } from '@/utils/confirmDialog'
 import { formatProductIntentName } from '@/utils/productIntent'
+import CustomerLicenseCell from '@/components/customer/CustomerLicenseCell.vue'
+import CustomerLicenseHoverCard from '@/components/customer/CustomerLicenseHoverCard.vue'
 import CustomerFormDialog from '@/components/dialogs/CustomerFormDialog.vue'
 import CustomerTransferDialog from '@/components/dialogs/CustomerTransferDialog.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
@@ -81,8 +83,16 @@ import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { serializeListQuery } from '@/utils/listQuery'
 import { isCustomerPublicId } from '@/utils/customerRoutes'
 import { isDealJourneyPublicId } from '@/utils/dealJourney'
-import { LICENSE_STATUS_LABELS, formatLicenseSummary, licenseDisplayStatus, type LicenseSummary } from '@/utils/licenseStatus'
-import { getStatusPresentation, type StatusTone } from '@/utils/statusPresentation'
+import {
+  LICENSE_STATUS_LABELS,
+  formatProductNames,
+  licenseAttention,
+  licenseCountdownText,
+  licenseProductCount,
+  licenseProductName,
+  type CustomerLicenseItem
+} from '@/utils/licenseStatus'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { FormSuccessPayload } from '@/types/actionOutcome'
 import {
@@ -135,6 +145,7 @@ const selectedCustomerId = ref<string | null>(null)
 const targetOpportunityId = ref<string | null>(null)
 const targetJourneyId = ref<string | null>(null)
 const targetCustomerDetailPanel = ref<'followup' | 'journeys' | null>(null)
+const targetCustomerDetailSection = ref<'licenses' | null>(null)
 
 const firstQueryValue = (value: unknown): string => {
   if (typeof value === 'string') return value
@@ -146,10 +157,18 @@ const clearCustomerDetailTargets = (): void => {
   targetOpportunityId.value = null
   targetJourneyId.value = null
   targetCustomerDetailPanel.value = null
+  targetCustomerDetailSection.value = null
 }
 
 const openCustomerDetail = (customerId: string): void => {
   clearCustomerDetailTargets()
+  selectedCustomerId.value = customerId
+}
+
+/** 授权悬停卡「查看全部」：打开客户详情并停在授权卡。 */
+const openCustomerLicenses = (customerId: string): void => {
+  clearCustomerDetailTargets()
+  targetCustomerDetailSection.value = 'licenses'
   selectedCustomerId.value = customerId
 }
 
@@ -655,7 +674,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '授权',
     type: 'date',
     group: 'license',
-    column: { width: '144px' },
+    column: { width: '224px' },
     filter: true,
     sort: true,
     export: true
@@ -996,7 +1015,7 @@ const industryLabel = (row: CustomerResponse): string => {
 const customerProfileMeta = (row: CustomerResponse): string => {
   const source = getAcquisitionSourceDisplayName(row, '').trim()
   const scale = row.company_scale?.trim() ?? ''
-  return [source, industryLabel(row), scale].filter((part) => part !== '').join(' · ')
+  return [source, industryLabel(row), scale, customerProductMeta(row)].filter((part) => part !== '').join(' · ')
 }
 
 const customerMobileSubtitle = (row: CustomerResponse): string => {
@@ -1859,12 +1878,25 @@ const formatDateTime = (dateStr?: string): string => {
   })
 }
 
-const getLicenseSummary = (row: CustomerResponse): LicenseSummary => {
-  return formatLicenseSummary(row)
+// 授权：最紧急的一条代表客户（后端已按紧急度排好 licenses；旧响应没有该字段时按未授权处理）
+const rowLicenses = (row: CustomerResponse): CustomerLicenseItem[] => row.licenses ?? []
+
+const customerProductMeta = (row: CustomerResponse): string => {
+  const count = row.product_names?.length ?? licenseProductCount(rowLicenses(row))
+  return count > 0 ? `${count} 个产品` : ''
 }
 
-const getLicenseBarTone = (row: CustomerResponse): StatusTone =>
-  getStatusPresentation('licenseStatus', licenseDisplayStatus(row)).tone
+const mobileLicense = (row: CustomerResponse): { text: string; tone: 'neutral' | 'danger' | 'warning' } => {
+  const first = rowLicenses(row).find((license) => license.license_type != null)
+  if (first === undefined) return { text: '未授权', tone: 'neutral' }
+  const rest = Math.max(licenseProductCount(rowLicenses(row)) - 1, 0)
+  const type = first.license_type === 'TRIAL' ? '试用' : '正式'
+  const tone = licenseAttention(first)
+  return {
+    text: `${licenseProductName(first)} ${type} ${licenseCountdownText(first, 'compact')}${rest > 0 ? ` +${rest}` : ''}`,
+    tone
+  }
+}
 
 // 派生客户状态（后端 derived_status;旧数据/接口降级时按 legacy status 兜底）
 const customerDerivedStatusKey = (row: CustomerResponse): string => {
@@ -2099,8 +2131,8 @@ defineExpose({
               :label="customerMobileStatusLabel(row)"
               :tone="getStatusPresentation('customerDerived', customerDerivedStatusKey(row)).tone"
             />
-            <span class="crm-mobile-card__metric" :data-tone="getLicenseBarTone(row)">
-              {{ getLicenseSummary(row).primary }}
+            <span class="crm-mobile-card__metric" :data-tone="mobileLicense(row).tone" data-testid="customer-mobile-license">
+              {{ mobileLicense(row).text }}
             </span>
           </div>
         </div>
@@ -2143,9 +2175,9 @@ defineExpose({
       </template>
 
 
-      <!-- 产品 -->
+      <!-- 产品：全部产品名 -->
       <template #cell-product_name="{ row }">
-        {{ formatProductIntentName(row) }}
+        {{ formatProductNames(row.product_names, formatProductIntentName(row)) }}
       </template>
 
       <!-- 城市 -->
@@ -2169,14 +2201,17 @@ defineExpose({
         </CustomerDealJourneyHoverCard>
       </template>
 
+      <!-- 授权：第一行最紧急的产品，第二行人数 / 第二个产品 / 其余概述；悬停看最多 3 个产品 -->
       <template #cell-license_expiry_date="{ row }">
-        <span class="inline-flex min-w-0 items-center gap-space-2">
-          <span class="license-summary__bar" :data-tone="getLicenseBarTone(row)"></span>
-          <span class="grid min-w-0">
-            <span class="license-summary__primary" :class="`is-${getLicenseSummary(row).tone}`">{{ getLicenseSummary(row).primary }}</span>
-            <span class="text-caption text-muted-foreground">{{ getLicenseSummary(row).secondary }}</span>
-          </span>
-        </span>
+        <CustomerLicenseHoverCard
+          :customer-name="row.account_name"
+          :licenses="rowLicenses(row)"
+          @view-all="openCustomerLicenses(row.id)"
+        >
+          <template #trigger>
+            <CustomerLicenseCell :licenses="rowLicenses(row)" />
+          </template>
+        </CustomerLicenseHoverCard>
       </template>
 
       <!-- 默认采购方式 -->
@@ -2393,6 +2428,7 @@ defineExpose({
       :target-opportunity-id="targetOpportunityId"
       :target-journey-id="targetJourneyId"
       :target-panel="targetCustomerDetailPanel"
+      :target-section="targetCustomerDetailSection"
       @refresh="handleSheetRefresh"
       @view-customer="openCustomerDetail"
     />
@@ -2450,26 +2486,4 @@ defineExpose({
   flex-direction: column;
   gap: 2px;
 }
-
-.license-summary__bar {
-  width: 3px;
-  height: var(--control-h-sm);
-  border-radius: 999px;
-  background: currentColor;
-}
-
-.license-summary__primary {
-  color: hsl(var(--foreground));
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.license-summary__primary.is-soon {
-  color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
-}
-
-.license-summary__primary.is-urgent {
-  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-}
-
 </style>

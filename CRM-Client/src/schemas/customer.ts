@@ -97,9 +97,43 @@ export const CustomerResponseSchema = z.object({
 
 export type CustomerResponse = z.infer<typeof CustomerResponseSchema>
 
+// ===== 每个产品的当前授权（CRM-298，后端已按紧急度排好序）=====
+export const CustomerRenewalOpportunitySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  stage_name: z.string().nullable()
+})
+
+export const CustomerLicenseItemSchema = z.object({
+  product_public_id: z.string().nullable().optional(),
+  product_name: z.string().nullable().optional(),
+  license_type: z.string().nullable().optional(),
+  is_permanent: z.boolean().optional().default(false),
+  expiry_date: z.string().nullable().optional(),
+  authorized_users: z.number().int().nullable().optional(),
+  issued_on: z.string().nullable().optional(),
+  source: z.string().nullable().optional(),
+  application_count: z.number().int().optional().default(0)
+})
+
+export const CustomerDetailLicenseItemSchema = CustomerLicenseItemSchema.extend({
+  deployment_name: z.string().nullable().optional(),
+  product_is_active: z.boolean().optional().default(true),
+  renewal_opportunity: CustomerRenewalOpportunitySchema.nullable().optional()
+})
+
+export type CustomerLicenseItem = z.infer<typeof CustomerLicenseItemSchema>
+export type CustomerDetailLicenseItem = z.infer<typeof CustomerDetailLicenseItemSchema>
+
+const customerLicensesFields = {
+  licenses: z.array(CustomerLicenseItemSchema).optional().default([]),
+  product_names: z.array(z.string()).optional().default([])
+}
+
 // ===== 客户列表响应 =====
 export const CustomerListResponseSchema = PaginatedResponseSchema(
   CustomerResponseSchema.extend({
+    ...customerLicensesFields,
     industry_info: CustomerIndustryInfoSchema.nullable().optional(),
     owner_info: UserInfoSchema.nullable(),
     collaborator_infos: z.array(UserInfoSchema).default([]),
@@ -128,6 +162,8 @@ export type CustomerDefaultOpportunity = z.infer<typeof CustomerDefaultOpportuni
 // ===== 客户详情响应 =====
 // 完整映射后端 CustomerDetailResponse (CRM-Server/app/schemas/customer.py:279-316)
 export const CustomerDetailResponseSchema = CustomerResponseSchema.extend({
+  licenses: z.array(CustomerDetailLicenseItemSchema).optional().default([]),
+  product_names: z.array(z.string()).optional().default([]),
   // 关联信息
   industry_info: CustomerIndustryInfoSchema.nullable().optional(),
   owner_info: UserInfoSchema.nullable(),
@@ -524,6 +560,8 @@ export const RelatedCustomerSummarySchema = z.object({
   license_expiry_date: z.string().nullable().optional(),
   license_is_permanent: z.boolean().default(false),
   license_status: z.string(),
+  /** 共几个产品（含还没有授权的产品） */
+  license_product_count: z.number().int().optional().default(0)
 })
 
 export type RelatedCustomerSummary = z.infer<typeof RelatedCustomerSummarySchema>

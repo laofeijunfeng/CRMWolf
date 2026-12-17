@@ -17,10 +17,12 @@ from app.api.customer_trade_parties import router as customer_trade_parties_rout
 from app.core.database import Base, get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.models.customer import Customer, CustomerMember, CustomerProduct
+from app.models.customer_license import CustomerLicense
 from app.models.customer_relation import CustomerRelation
 from app.models.customer_trade_party import CustomerTradeParty
 from app.models.deal_journey import CustomerDealJourney
 from app.models.invoice import InvoiceTitle
+from app.models.license_application import LicenseApplication
 from app.models.permission import Permission
 from app.models.product import Product
 from app.models.role import Role
@@ -40,7 +42,12 @@ def db_session():
     engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine, tables=[
         User.__table__, Role.__table__, Permission.__table__, RolePermission.__table__, UserRole.__table__,
-        Customer.__table__, CustomerMember.__table__, Product.__table__, CustomerProduct.__table__,
+        Customer.__table__,
+        CustomerMember.__table__,
+        Product.__table__,
+        CustomerProduct.__table__,
+        CustomerLicense.__table__,
+        LicenseApplication.__table__,
         CustomerDealJourney.__table__, CustomerRelation.__table__,
         CustomerTradeParty.__table__, InvoiceTitle.__table__,
     ])

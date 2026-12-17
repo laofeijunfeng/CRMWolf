@@ -40,7 +40,7 @@ OBJECTS: dict[str, dict[str, Any]] = {
         "label": "客户",
         "statuses": {"FOLLOWING": "跟进中"},
         "recipients": {"owner": "负责人", "customer_members": "客户协作成员"},
-        "fields": {"客户名称", "天数"},
+        "fields": {"客户名称", "天数", "产品名称", "到期日期"},
         "date_fields": set(),
     },
     "lead": {

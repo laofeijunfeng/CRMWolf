@@ -13,6 +13,8 @@ export interface CustomerEditableSnapshot {
   license_expiry_date: string | null
   license_is_permanent: boolean
   license_authorized_users: number | null
+  /** 手填授权的产品；为空表示还没有选产品 */
+  license_product_public_id: string | null
 }
 
 type CustomerDiffField =
@@ -26,6 +28,7 @@ type CustomerDiffField =
   | 'industry'
   | 'license'
   | 'license_authorized_users'
+  | 'license_product_public_id'
 
 const customerDiffFields: readonly CustomerDiffField[] = [
   'account_name',
@@ -38,6 +41,7 @@ const customerDiffFields: readonly CustomerDiffField[] = [
   'industry',
   'license',
   'license_authorized_users',
+  'license_product_public_id',
 ]
 
 function normalizeText(value: string | null): string | null {
@@ -172,6 +176,15 @@ export function buildCustomerUpdatePayload(
       case 'license_authorized_users': {
         if (current.license_authorized_users !== baseline.license_authorized_users) {
           payload.license_authorized_users = current.license_authorized_users
+          hasChanges = true
+        }
+        break
+      }
+      case 'license_product_public_id': {
+        const currentValue = normalizeText(current.license_product_public_id)
+        const baselineValue = normalizeText(baseline.license_product_public_id ?? null)
+        if (currentValue !== baselineValue) {
+          payload.license_product_public_id = currentValue
           hasChanges = true
         }
         break

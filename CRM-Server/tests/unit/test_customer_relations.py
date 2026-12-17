@@ -18,12 +18,15 @@ from app.api.customer_relations import router as customer_relations_router
 from app.core.database import Base, get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.models.customer import Customer, CustomerMember, CustomerProduct
+from app.models.customer_license import CustomerLicense
 from app.models.customer_relation import (
     CustomerRelation,
     CustomerRelationDirection,
     CustomerRelationType,
 )
 from app.models.deal_journey import CustomerDealJourney
+from app.models.deployment import DeploymentInfo
+from app.models.license_application import LicenseApplication
 from app.models.permission import Permission
 from app.models.product import Product
 from app.models.role import Role
@@ -55,6 +58,9 @@ def db_session():
         CustomerMember.__table__,
         Product.__table__,
         CustomerProduct.__table__,
+        DeploymentInfo.__table__,
+        LicenseApplication.__table__,
+        CustomerLicense.__table__,
         CustomerDealJourney.__table__,
         CustomerRelation.__table__,
     ]

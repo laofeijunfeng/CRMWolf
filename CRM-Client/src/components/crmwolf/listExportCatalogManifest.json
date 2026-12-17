@@ -140,6 +140,10 @@
       "label": "授权到期",
       "type": "text"
     },
+    "license_details": {
+      "label": "授权明细",
+      "type": "text"
+    },
     "default_procurement_method": {
       "label": "默认采购方式",
       "type": "text"

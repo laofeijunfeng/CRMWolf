@@ -73,7 +73,8 @@ def test_update_keeps_authorized_users_when_only_expiry_changes() -> None:
     assert customer.license_expiry_date == date(2027, 1, 1)
 
 
-def test_clearing_expiry_does_not_clear_authorized_users() -> None:
+def test_clearing_the_license_clears_its_authorized_users() -> None:
+    """CRM-298: 授权人数依附于手填授权, 清空授权就没有可依附的人数."""
     customer = _customer()
     db = _db_for(customer)
 
@@ -85,7 +86,7 @@ def test_clearing_expiry_does_not_clear_authorized_users() -> None:
 
     assert customer.license_type is None
     assert customer.license_expiry_date is None
-    assert customer.license_authorized_users == 20
+    assert customer.license_authorized_users is None
 
 
 def test_update_clears_authorized_users_when_null_is_sent() -> None:

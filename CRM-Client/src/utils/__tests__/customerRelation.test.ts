@@ -28,6 +28,7 @@ function makeRelation(
       license_expiry_date: '2027-06-30',
       license_is_permanent: false,
       license_status: 'official',
+      license_product_count: 0,
     },
     ...overrides,
   }

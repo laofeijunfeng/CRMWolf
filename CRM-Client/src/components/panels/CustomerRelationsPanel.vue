@@ -54,9 +54,11 @@ const LICENSE_META_LABELS: Record<LicenseDisplayStatusValue, string> = {
   none: '未授权',
 }
 
+/** 授权信息显示最紧急的一条，并写明共几个产品。 */
 function formatRelationMetaText(customer: RelatedCustomerSummary): string {
   const status = licenseDisplayStatus(customer)
   const parts: string[] = [LICENSE_META_LABELS[status]]
+  if (customer.license_product_count > 0) parts.push(`共 ${customer.license_product_count} 个产品`)
   const expiry = customer.license_expiry_date?.trim() ?? ''
   if (status !== 'permanent' && status !== 'none' && expiry !== '') {
     parts.push(`到期 ${expiry}`)

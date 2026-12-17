@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.crud.product import product_crud
 from app.models.customer import Customer, CustomerProduct
+from app.models.customer_license import CustomerLicense
 from app.models.lead import Lead, LeadProduct
 from app.models.opportunity import Opportunity
 from app.models.product import Product, ProductModuleRole
@@ -212,5 +213,6 @@ def assert_product_deletable(db: Session, product: Product) -> None:
         db.query(LeadProduct).filter(LeadProduct.product_id == product.id).first() is not None
         or db.query(CustomerProduct).filter(CustomerProduct.product_id == product.id).first() is not None
         or db.query(Opportunity).filter(Opportunity.product_id == product.id).first() is not None
+        or db.query(CustomerLicense).filter(CustomerLicense.product_id == product.id).first() is not None
     ):
         raise ValueError(PRODUCT_IN_USE_MESSAGE)

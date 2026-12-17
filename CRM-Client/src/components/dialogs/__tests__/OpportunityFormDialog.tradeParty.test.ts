@@ -179,6 +179,7 @@ const tradeParty = (id: number, customerId: string, name: string, isDefault: boo
     license_expiry_date: null,
     license_is_permanent: false,
     license_status: 'none',
+    license_product_count: 0,
   },
   created_time: '2026-01-01T00:00:00',
   updated_time: '2026-01-01T00:00:00',

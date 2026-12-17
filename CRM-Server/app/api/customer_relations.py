@@ -37,6 +37,7 @@ from app.services.customer_derived_status import (
     CustomerLike,
     derive_customer_statuses_for_list,
 )
+from app.services.customer_license import load_customer_license_cards
 from app.utils.time import business_now
 
 router = APIRouter(
@@ -87,6 +88,7 @@ def _build_customer_summaries(
 
     today = business_now().date()
     derived_map = derive_customer_statuses_for_list(db, team_id, cast("list[CustomerLike]", customers))
+    license_cards = load_customer_license_cards(db, team_id, [int(c.id) for c in customers], today=today)
     summaries: dict[int, RelatedCustomerSummary] = {}
 
     for customer in customers:
@@ -112,6 +114,9 @@ def _build_customer_summaries(
             license_expiry_date=customer.license_expiry_date,
             license_is_permanent=bool(customer.license_is_permanent),
             license_status=license_status,
+            license_product_count=(
+                len(license_cards[cid].product_names) if cid in license_cards else 0
+            ),
         )
     return summaries
 

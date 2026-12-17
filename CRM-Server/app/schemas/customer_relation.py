@@ -27,6 +27,7 @@ class RelatedCustomerSummary(BaseModel):
     license_expiry_date: date | None = Field(None, description="授权到期日")
     license_is_permanent: bool = Field(False, description="是否永久授权")
     license_status: str = Field(..., description="授权状态: none/expired/trial/official")
+    license_product_count: int = Field(0, description="共几个产品 (含还没有授权的产品)")
 
 
 class CustomerRelationCreate(BaseModel):

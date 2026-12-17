@@ -21,12 +21,6 @@ from app.models.contract_change import ContractChangeRequest
 from app.models.contract_revoke import ContractRevokeRequest
 from app.models.conversation_log import ConversationLog
 from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
-from app.models.customer_relation import (
-    CustomerRelation,
-    CustomerRelationDirection,
-    CustomerRelationType,
-)
-from app.models.customer_trade_party import CustomerTradeParty
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_ai_job import CustomerActivityAIJob
 from app.models.customer_activity_cutover_run import CustomerActivityCutoverRun
@@ -51,12 +45,19 @@ from app.models.customer_identity_term import (
     CustomerIdentityTermType,
 )
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
+from app.models.customer_license import CustomerLicense
 from app.models.customer_profile_projection import (
     CustomerProfileCurrent,
     CustomerProfileProjectionVersion,
     CustomerProfilePublicationStatus,
     CustomerProfileStatus,
 )
+from app.models.customer_relation import (
+    CustomerRelation,
+    CustomerRelationDirection,
+    CustomerRelationType,
+)
+from app.models.customer_trade_party import CustomerTradeParty
 from app.models.customer_vector_document import (
     CustomerVectorDocument,
     CustomerVectorDocumentSourceType,
@@ -197,15 +198,17 @@ __all__ = [
     "CustomerIdentityTermStatus",
     "CustomerIdentityTermType",
     "CustomerLegacySourceProgress",
+    "CustomerLicense",
     "CustomerMember",
     "CustomerProduct",
     "CustomerProfileCurrent",
     "CustomerProfileProjectionVersion",
     "CustomerProfilePublicationStatus",
+    "CustomerProfileStatus",
     "CustomerRelation",
     "CustomerRelationDirection",
     "CustomerRelationType",
-    "CustomerProfileStatus",
+    "CustomerTradeParty",
     "CustomerVectorDocument",
     "CustomerVectorDocumentSourceType",
     "CustomerVectorDocumentSyncStatus",

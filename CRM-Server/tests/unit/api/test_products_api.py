@@ -16,7 +16,9 @@ from app.core import database, deps
 from app.core.database import Base
 from app.crud.product import product_crud
 from app.models.customer import Customer, CustomerProduct
+from app.models.customer_license import CustomerLicense
 from app.models.lead import Lead, LeadProduct
+from app.models.license_application import LicenseApplication
 from app.models.opportunity import Opportunity
 from app.models.product import Product, ProductModule
 from app.models.team import Team
@@ -46,7 +48,7 @@ def api_env(monkeypatch):
     tables = [
         User.__table__, Team.__table__, Customer.__table__, Lead.__table__,
         Product.__table__, ProductModule.__table__, LeadProduct.__table__,
-        CustomerProduct.__table__, Opportunity.__table__,
+        CustomerProduct.__table__, CustomerLicense.__table__, LicenseApplication.__table__, Opportunity.__table__,
     ]
     renamed_indexes = []
     for table in tables:

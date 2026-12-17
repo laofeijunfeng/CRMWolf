@@ -43,6 +43,7 @@ const mockCandidate: RelatedCustomerSummary = {
   license_expiry_date: '2027-12-31',
   license_is_permanent: false,
   license_status: 'official',
+  license_product_count: 0,
 }
 
 const mockCreatedRelation: CustomerRelationResponse = {

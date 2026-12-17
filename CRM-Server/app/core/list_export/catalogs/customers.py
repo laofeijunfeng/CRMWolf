@@ -16,6 +16,7 @@ CUSTOMERS_LIST_EXPORT_CATALOG = ListExportCatalog(
         ListExportField("license_status", "授权状态", "text"),
         ListExportField("license_authorized_users", "授权人数", "number"),
         ListExportField("license_expiry_date", "授权到期", "text"),
+        ListExportField("license_details", "授权明细", "text"),
         ListExportField("default_procurement_method", "默认采购方式", "text"),
         ListExportField("industry", "行业", "text"),
         ListExportField("source", "来源", "text"),

@@ -21,6 +21,7 @@ from app.schemas.license_application import (
     resolve_license_term,
 )
 from app.services.business_number_generator import BusinessNumberGenerator
+from app.services.customer_license import sync_application_license
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.time import business_now
 
@@ -672,64 +673,35 @@ class LicenseApplicationCRUD:
         commit: bool = True,
     ) -> None:
         """
-        Recompute and persist the customer's License snapshot from the winning issued application.
+        Persist the issued application as the product's current license.
 
-        The customer row is locked before selecting the single winning application.
+        The customer row is locked first; the customer's summary columns are then
+        recomputed from the most urgent current license (CRM-298).
         """
         if issued_application.team_id != team_id:
             return
         with db.no_autoflush:
-            customer = db.query(Customer).filter_by(
-                id=issued_application.customer_id, team_id=team_id
-            ).populate_existing().with_for_update().one_or_none()
+            customer = (
+                db.query(Customer)
+                .filter_by(id=issued_application.customer_id, team_id=team_id)
+                .populate_existing()
+                .with_for_update()
+                .one_or_none()
+            )
             if customer is None:
                 return
             # issue()/issue_full() set ISSUED before calling with commit=False.
-            # Flush only this application so the winner query sees the new status
+            # Flush only this application so the license row sees the final status
             # without committing or flushing unrelated pending changes.
             db.flush([issued_application])
-
-
-            selected_application = (
-                db.query(LicenseApplication)
-                .filter(
-                    LicenseApplication.customer_id == customer.id,
-                    LicenseApplication.team_id == team_id,
-                    LicenseApplication.status == LicenseApplicationStatus.ISSUED,
-                )
-                .order_by(
-                    LicenseApplication.is_permanent.desc(),
-                    LicenseApplication.expiry_date.desc(),
-                    LicenseApplication.last_modified_time.desc(),
-                    LicenseApplication.id.desc(),
-                )
-                .first()
+            sync_application_license(
+                db,
+                team_id,
+                customer,
+                issued_application,
+                today=business_now().date(),
+                commit=commit,
             )
-
-            previous_values = (
-                customer.license_type,
-                customer.license_authorized_users,
-                customer.license_expiry_date,
-                bool(customer.license_is_permanent),
-            )
-            if selected_application is None:
-                selected_values = (None, None, None, False)
-            else:
-                selected_values = (
-                    selected_application.license_type,
-                    selected_application.authorized_users,
-                    None if selected_application.is_permanent else selected_application.expiry_date,
-                    bool(selected_application.is_permanent),
-                )
-
-            (
-                customer.license_type,
-                customer.license_authorized_users,
-                customer.license_expiry_date,
-                customer.license_is_permanent,
-            ) = selected_values
-            if commit and selected_values != previous_values:
-                db.commit()
 
 # 创建全局实例
 license_application_crud = LicenseApplicationCRUD()
