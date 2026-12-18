@@ -9,6 +9,8 @@ import {
 import { AgentUIBlockSchema } from '@/schemas/agent-contracts/ui-blocks'
 import { MetricRequestCreateSchema, MetricRequestViewSchema } from '@/schemas/assistantMetricRequest'
 import type { MetricRequestView } from '@/schemas/assistantMetricRequest'
+import { EntryTraceSchema } from '@/schemas/assistantTrace'
+import type { EntryTrace } from '@/schemas/assistantTrace'
 import type {
   AssistantCapabilities, AssistantInputKind, AssistantRejectReason, AssistantTaskView,
   ConversationAttachmentRef, ConversationMessageAttachment, ConversationReply, ConversationRequestStatus, ConversationView,
@@ -458,6 +460,15 @@ export const assistantApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.get('/v1/assistant/conversation', { params: { conversation_id: conversationId, before } })
     return ConversationViewSchema.parse(payload)
+  },
+  /** The read-only trace of one assistant entry: every loop step, tool call and model call of that turn. */
+  async getEntryTrace(entryId: string, conversationId: string): Promise<EntryTrace> {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    const payload: unknown = await request.get(
+      `/v1/assistant/conversation/entries/${encodeURIComponent(entryId)}/trace`,
+      { params: { conversation_id: conversationId } }
+    )
+    return EntryTraceSchema.parse(payload)
   },
   async conversationRequestStatus(clientRequestId: string, conversationId: string): Promise<ConversationRequestStatus> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary

@@ -58,7 +58,16 @@ P1 投影约定（接入后适用，不作验收声明）：
 
 - 会话：`ConversationView.pending_choice` 里的两选一边界卡（`wait_assignment` 或 `task_boundary`）由宿主渲染，是一次性提问，被用户的下一句取代后只读。`ConversationSummary.pending` 与 `GET /v1/assistant/pending-summary` 是同一份分类，供历史列表、侧边栏与移动端 Tab 徽标、顶栏计数、输入区上方的待处理摘要。
 - 输入区四层自上而下：快捷提问、输入框、上下文指示（从详情页带入的记录）、工具与发送；每段会话是一个独立的组件实例。
-- 只读回答的动作栏带「有用 / 没用」；移动端断点下 `TableBlock` 改为卡片列表，交互的底部操作纵向堆叠、主操作在上。视觉规则见[助手页](../../design-system/patterns/assistant-page.md)。
+- 只读回答的动作栏带「有用 / 没用 / 复制 / 重新回答 / 这一轮的记录」，是否出现以服务端签发的重新回答动作为准；移动端断点下 `TableBlock` 改为卡片列表，交互的底部操作纵向堆叠、主操作在上。视觉规则见[助手页](../../design-system/patterns/assistant-page.md)。
+
+## 过程块与追踪的协议追加
+
+按 [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md) 在 `crm.agent.ui.v1` 内封闭追加，不新开版本；过程块是追踪记录的唯一投影，实时与刷新后同源。
+
+| 追加 | 含义与渲染位置 |
+| --- | --- |
+| `ProcessItem.calls[]` | 步骤下每个工具调用的来源、条件、状态、耗时、命中、空结果、截断、权限裁剪及原因、是否重试、失败码与说明；渲染在该步骤的展开区。参数摘要不进这里，只在「这一轮的记录」抽屉里 |
+| `ProcessItem.model_ms` / `rejected` | 本步模型提名的用时；提名被服务端驳回。耗时与驳回说明显示在步骤行右侧与展开区 |
 
 ## 查询与分析语义矩阵
 

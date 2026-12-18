@@ -15,7 +15,6 @@ import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { useHeaderStore } from '@/stores/header'
 import { Badge } from '@/components/ui/badge'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
@@ -50,6 +49,8 @@ import { assistantSettingsApi } from '@/api/assistantSettings'
 import { assistantConversationsApi } from '@/api/assistantConversations'
 import type { SavedQuestionView } from '@/schemas/assistantSettings'
 import { confirmDialog } from '@/utils/confirmDialog'
+import AssistantMessageActions from '@/components/sales-assistant/AssistantMessageActions.vue'
+import AssistantTurnTraceSheet from '@/components/sales-assistant/AssistantTurnTraceSheet.vue'
 import AssistantTopBar from '@/components/sales-assistant/AssistantTopBar.vue'
 import AssistantQuickQuestions from '@/components/sales-assistant/AssistantQuickQuestions.vue'
 import AssistantContextIndicator from '@/components/sales-assistant/AssistantContextIndicator.vue'
@@ -2997,6 +2998,19 @@ const reanswerActions = (entry: ChatEntry): AgentUIAction[] => (
 
 const hasReanswerMenu = (entry: ChatEntry): boolean => reanswerActions(entry).length > 0
 
+// 「这一轮的记录」：整段会话只有一个抽屉，记下打开的是哪条回答。
+const traceTarget = shallowRef<{ entryId: string; conversationId: string } | null>(null)
+const traceOpen = computed({
+  get: (): boolean => traceTarget.value !== null,
+  set: (open: boolean): void => { if (!open) traceTarget.value = null },
+})
+const openTrace = (entry: ChatEntry): void => {
+  const entryId = replyEntryId(entry)
+  const view = conversation.value
+  if (entryId === null || view === null) return
+  traceTarget.value = { entryId, conversationId: view.public_id }
+}
+
 const editReask = (entry: ChatEntry): void => {
   const index = entries.value.indexOf(entry)
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
@@ -3869,24 +3883,15 @@ void loadConversation()
                 @verify-route="openVerifyRoute"
               />
               <div v-else class="rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
-              <div v-if="hasReanswerMenu(entry)" class="flex flex-wrap items-center gap-space-1" data-assistant-reanswer>
-                <DropdownMenu>
-                  <DropdownMenuTrigger as-child>
-                    <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy">重新回答</Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem
-                      v-for="action in reanswerActions(entry)"
-                      :key="action.action_id"
-                      @select="onAssistantAction(entry, action.action_id)"
-                    >{{ action.label }}</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy" @click="editReask(entry)">编辑重问</Button>
-                <span class="mx-space-1 h-space-4 w-px bg-border" aria-hidden="true"></span>
-                <Button type="button" variant="ghost" size="sm" class="px-space-1 text-muted-foreground" :disabled="busy" data-assistant-feedback="useful" @click="recordFeedback(entry, 'useful')">有用</Button>
-                <Button type="button" variant="ghost" size="sm" class="px-space-1 text-muted-foreground" :disabled="busy" data-assistant-feedback="not_useful" @click="recordFeedback(entry, 'not_useful')">没用</Button>
-              </div>
+              <AssistantMessageActions
+                v-if="hasReanswerMenu(entry)"
+                :entry="entry"
+                :busy="busy"
+                @feedback="(rating) => recordFeedback(entry, rating)"
+                @reanswer="(actionId) => onAssistantAction(entry, actionId)"
+                @edit-reask="editReask(entry)"
+                @open-trace="openTrace(entry)"
+              />
               <div v-if="(entry.links?.length ?? 0) > 0" class="flex flex-wrap gap-space-2" data-assistant-links>
                 <Button
                   v-for="link in entry.links"
@@ -4668,6 +4673,11 @@ void loadConversation()
       </PopoverContent>
     </Popover>
     <SavedQuestionsDialog v-model:open="saveQuestionOpen" :initial-content="lastAskedText" @saved="onQuestionSaved" />
+    <AssistantTurnTraceSheet
+      v-model:open="traceOpen"
+      :entry-id="traceTarget?.entryId ?? null"
+      :conversation-id="traceTarget?.conversationId ?? ''"
+    />
   </div>
 </template>
 

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Pinia } from 'pinia'
 import type * as ConfirmDialogModule from '@/utils/confirmDialog'
 import type { ConversationReply } from '@/schemas/assistant-contracts'
+import type { EntryTrace } from '@/schemas/assistantTrace'
 import type { ConversationSummary, PendingSummary } from '@/schemas/assistantConversations'
 import { answer, confirmation, makeTask, message, mocks, reply, setPendingSummary, show, stores, view } from './assistantChatHarness'
 import { handOffAssistantTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
@@ -290,5 +291,32 @@ describe('SalesAssistantChat answer feedback', () => {
     await flushPromises()
     expect(confirmDialog).not.toHaveBeenCalled()
     expect(mocks.recordFeedback).toHaveBeenLastCalledWith('acm_a', { conversation_id: 'asc_one', rating: 'not_useful', share_consent: false })
+  })
+})
+
+describe('SalesAssistantChat turn trace', () => {
+  it('opens 这一轮的记录 for that answer and reads its trace in the same conversation', async () => {
+    const recorded: EntryTrace = {
+      entry_id: 'acm_a', outcome: 'answer', outcome_reason: null, created_time: '2026-10-23T14:00:05', elapsed_ms: 4200,
+      attempts: 1, invalid_steps: 0,
+      steps: [{
+        step: 1, title: '查询回款记录', status: 'COMPLETED', description: null, elapsed_ms: 4200, model_ms: 1200, tool_ms: 3000,
+        rejected: false, calls: [],
+        model_calls: [{ step: 1, stage: 'nominate', model: 'glm-4.6', duration_ms: 1200, result: 'success', code: null }],
+      }],
+      previous: [],
+    }
+    mocks.getEntryTrace.mockResolvedValue(recorded)
+    const mounted = await mountChat(asked)
+
+    await mounted.get('[data-assistant-open-trace]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getEntryTrace).toHaveBeenCalledWith('acm_a', 'asc_one')
+    const sheet = new DOMWrapper(document.body).get('[data-assistant-trace-sheet]')
+    expect(sheet.text()).toContain('这一轮的记录')
+    expect(sheet.text()).toContain('1 步 · 4.2s')
+    expect(sheet.text()).toContain('模型调用 1 次')
+    expect(sheet.text()).toContain('第 1 步 · glm-4.6 · 1.2s · 成功')
   })
 })

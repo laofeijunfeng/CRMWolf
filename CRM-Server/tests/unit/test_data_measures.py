@@ -318,7 +318,7 @@ def test_ratio_with_confirmed_threshold_divides_per_group_and_discloses_the_thre
     assert saas.value == Decimal(2000000) / Decimal(2300000) and saas.display == "87.0%"
     assert fintech.value is None  # no valid FinTech contract in December: no ratio, not a fake zero
     assert result.resolved_threshold is not None and result.resolved_threshold.gte == Decimal(1000000)
-    assert result.definitions[0].definition.endswith("门槛由你本次确认")
+    assert result.definitions[0].definition.endswith("门槛由你确认")
     assert result.provenance.time_window is not None
     assert result.provenance.time_window.start == date(2026, 12, 1)
     # December only: the November contract is outside the bound period on the business date.

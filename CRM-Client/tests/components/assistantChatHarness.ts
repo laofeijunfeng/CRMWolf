@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   // CRM-294 conversation frame: saved questions, feedback, history, pending summary.
   savedQuestions: vi.fn(), createSavedQuestion: vi.fn(), deleteSavedQuestion: vi.fn(), getPreferences: vi.fn(),
   listConversations: vi.fn(), recordFeedback: vi.fn(), fetchSummary: vi.fn(),
+  // CRM-295 turn trace: read when 「这一轮的记录」 opens.
+  getEntryTrace: vi.fn(),
 }))
 export { mocks }
 /** The pending store as the chat sees it; the `@/stores/assistantPending` mock below makes it reactive. */
@@ -33,7 +35,8 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
     retryConversationEntry: mocks.retryEntry,
     getTurn: mocks.turn, retryTurn: mocks.retry, getTask: mocks.task, reconcileTask: mocks.reconcile,
     stopConversationEntry: mocks.stopEntry, focusConversation: mocks.focus,
-    capabilities: mocks.capabilities, pendingDrafts: mocks.pendingDrafts
+    capabilities: mocks.capabilities, pendingDrafts: mocks.pendingDrafts,
+    getEntryTrace: mocks.getEntryTrace
   },
   submitInputStream: mocks.stream
 }))
@@ -294,6 +297,10 @@ beforeEach(() => {
   mocks.command.mockResolvedValue(reply(view()))
   mocks.reconcile.mockRejectedValue(new Error('reconcile unavailable'))
   mocks.pendingDrafts.mockResolvedValue([])
+  // An entry that recorded no turn; a test that opens 「这一轮的记录」 replaces it.
+  mocks.getEntryTrace.mockResolvedValue({
+    entry_id: '', outcome: null, outcome_reason: null, created_time: '', elapsed_ms: 0, attempts: 1, invalid_steps: 0, steps: [], previous: []
+  })
   mocks.capabilities.mockResolvedValue({ team_id: 1, fingerprint: 'a'.repeat(64), actions: [] })
   mocks.savedQuestions.mockResolvedValue([])
   mocks.getPreferences.mockResolvedValue({

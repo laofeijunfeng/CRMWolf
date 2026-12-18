@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 MAX_RATIO_GROUPS = 100
 MAX_TOTAL_QUERIES = 8
-THRESHOLD_CONFIRMED_SUFFIX = "门槛由你本次确认"
+THRESHOLD_CONFIRMED_SUFFIX = "门槛由你确认"
 _OPERATOR_WORDS = {"count": "去重计数", "sum": "合计", "avg": "平均值", "min": "最小值", "max": "最大值"}
 _TEMPORAL_OPERATORS = frozenset({"gte", "lte", "between"})
 _CATEGORY_OPERATORS = frozenset({"eq", "in", "not_in"})

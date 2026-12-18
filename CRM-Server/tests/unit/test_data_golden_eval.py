@@ -380,7 +380,7 @@ def test_g02_big_contract_share_with_a_confirmed_threshold(db: Session) -> None:
     valid = [c for c in CONTRACTS if c.status in VALID_STATUSES]
     expected = _d([c.total for c in valid if c.total >= 1000000]) / _d([c.total for c in valid])
     assert _bucket(result) == expected
-    assert result.provenance.metric_definition.endswith("门槛由你本次确认")
+    assert result.provenance.metric_definition.endswith("门槛由你确认")
 
 
 def test_g03_big_contract_share_by_industry_zero_fills_industries_without_big_contracts(db: Session) -> None:

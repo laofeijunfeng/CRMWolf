@@ -7,7 +7,7 @@ import inspect
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from time import monotonic
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, cast, get_args
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -54,7 +54,7 @@ from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_
 from app.services.agent.query.result_sets import sign_query_results
 from app.services.agent.query.schemas import CRMQuerySpec, EntityRef
 from app.services.agent.semantic_plan import AgentSemanticPlan
-from app.services.agent.ui.schemas import AgentUIEnvelope, PaginationBlock, TurnUIPlan
+from app.services.agent.ui.schemas import AgentErrorCode, AgentUIEnvelope, PaginationBlock, TurnUIPlan
 from app.services.assistant import loop_context, pending_summary
 from app.services.assistant.capability_registry import BY_KIND, capability, entity_capability, entity_kind_for
 from app.services.assistant.context_records import ResolvedRecord, UnviewableRecordError, resolve_records
@@ -87,7 +87,13 @@ from app.services.assistant.intent import (
     open_verdict_task,
     verdict_for_explicit_action,
 )
-from app.services.assistant.loop.contracts import LoopRecordContext, LoopResult, LoopTraceStep, LoopUserPreferences
+from app.services.assistant.loop.contracts import (
+    UNCOVERED_REASONS,
+    LoopRecordContext,
+    LoopResult,
+    LoopTraceStep,
+    LoopUserPreferences,
+)
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.preferences import registered_meaning
 from app.services.assistant.presentation import task_view
@@ -117,6 +123,8 @@ _LOOP_STOP_REQUESTS: set[str] = set()
 # The stored record context of a send: carried into a re-answer or a re-judged sentence so the loop and the
 # write intake see the same @ / page records the owner attached to the original question.
 _RECORD_CONTEXT_KEYS = ("records", "record_names", "mentioned_customer_public_id", "mentioned_customer_name")
+# The error block only accepts the closed error code set; a data-layer code outside it maps to the wire equivalent.
+_ERROR_BLOCK_CODES: frozenset[str] = frozenset(get_args(AgentErrorCode))
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -127,6 +135,7 @@ if TYPE_CHECKING:
     from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
     from app.models.assistant_metric_request import AssistantMetricRequest
     from app.models.customer import Customer
+    from app.schemas.assistant_trace import EntryTrace
     from app.services.agent.bi.ambiguity_registry import AmbiguityCandidate
     from app.services.agent.bi.orchestrator import (
         AnalysisContextState,
@@ -1035,6 +1044,19 @@ class ConversationService:
         _LOOP_STOP_REQUESTS.add(entry.public_id)
         return True
 
+    def entry_trace(
+        self, db: Session, *, team_id: int, user_id: int, conversation_id: str, entry_id: str
+    ) -> EntryTrace:
+        """The stored trace of one of the owner's entries; another owner's entry reads as nonexistent."""
+
+        from app.services.assistant.trace import build_entry_trace
+
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
+        entry = crud.owned_entry(db, conversation, entry_id)
+        if entry is None:
+            raise crud.ConversationNotFound("这条回答不存在或已被删除，请刷新后重试。")
+        return build_entry_trace(entry)
+
     async def _process_root_entry(
         self,
         db: Session,
@@ -1222,6 +1244,7 @@ class ConversationService:
             )
         finally:
             _LOOP_STOP_REQUESTS.discard(entry.public_id)
+        self._record_loop_outcome(entry, result)
         if result.kind == "ask":
             settled = await self._settle_by_preference(
                 db,
@@ -1271,6 +1294,17 @@ class ConversationService:
                 wait=wait,
             )
         return self._finish_loop_result(db, conversation, entry, result, lease_version=lease_version)
+
+    @staticmethod
+    def _record_loop_outcome(entry: AssistantConversationEntry, result: object) -> None:
+        """Every loop result leaves its trace and outcome on the entry, whichever path goes on to finish it."""
+
+        assert isinstance(result, LoopResult)
+        entry.command_json = {
+            **entry.command_json,
+            "loop_trace": [step.model_dump(mode="json") for step in result.trace],
+            "loop_outcome": {"kind": result.kind, "reason": result.outcome_reason or None},
+        }
 
     def _current_wait(
         self, db: Session, conversation: AssistantConversation, tasks: list[AssistantTask]
@@ -1393,6 +1427,7 @@ class ConversationService:
                         "text_mentions": [],
                     },
                     "loop_trace": [step.model_dump(mode="json") for step in trace],
+                    "loop_outcome": {"kind": "answer", "reason": None},
                     "process_title": _PROCESS_TITLE,
                     "process_summary": summary,
                     "process_elapsed_ms": elapsed,
@@ -1418,6 +1453,8 @@ class ConversationService:
         from app.services.assistant.loop.composer import compose_text_block
 
         assert isinstance(result, LoopResult)
+        # Results built outside the loop (the threshold selection) reach the store only through here.
+        self._record_loop_outcome(entry, result)
         blocks = list(result.blocks)
         if not blocks and result.text:
             blocks = [compose_text_block(result.text)]
@@ -1445,7 +1482,7 @@ class ConversationService:
             **entry.command_json,
             "query_ui": query_ui,
             "process_steps": process_steps,
-            "loop_trace": [step.model_dump(mode="json") for step in result.trace],
+            "loop_outcome": {"kind": result.kind, "reason": result.outcome_reason or None},
             "process_title": _PROCESS_TITLE,
             "process_summary": process_summary,
             "process_elapsed_ms": elapsed_ms,
@@ -1464,6 +1501,19 @@ class ConversationService:
         if isinstance(bi_record, dict):
             command["bi_clarification"] = bi_record
             query_ui["clarification_expires_at"] = bi_record.get("expires_at")
+        if result.kind == "cannot_answer" and result.outcome_reason in UNCOVERED_REASONS:
+            # The copy already tells the owner this was noted; the row is what makes that true.
+            from app.services.assistant.uncovered_questions import record_uncovered_question
+
+            record_uncovered_question(
+                db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                conversation_id=conversation.id,
+                entry_public_id=entry.public_id,
+                reason=str(result.outcome_reason),
+                detail=result.outcome_detail,
+            )
         entry.command_json = command
         text = result.text or "已处理。"
         return self._finish_message(
@@ -3027,11 +3077,20 @@ class ConversationService:
         record: object,
         authorization: str | None,
     ) -> ConversationReply:
+        from app.services.agent.data.contracts import MeasureResult
         from app.services.agent.data.tools import DataReadTools
         from app.services.agent.tools.base import AgentToolContext
         from app.services.agent.ui.schemas import RequestMetricRegistrationAction
         from app.services.assistant.loop.composer import compose_error, compose_measure_blocks, compose_text_block
-        from app.services.assistant.loop.contracts import IssuedLoopClarification, LoopResult
+        from app.services.assistant.loop.contracts import (
+            AggregateCall,
+            IssuedLoopClarification,
+            LoopResult,
+            LoopTraceStep,
+        )
+        from app.services.assistant.loop.runner import reanswer_actions
+        from app.services.assistant.loop.tools import LoopToolExecutor, trace_call
+        from app.services.assistant.loop.trace import process_item_from_trace_step
 
         assert isinstance(record, IssuedLoopClarification)
         if source_entry is None:
@@ -3089,6 +3148,7 @@ class ConversationService:
 
         query = record.query_template.model_copy(update={"threshold": candidate.threshold})
         codes = frozenset(self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id))
+        deadline_at = monotonic() + 5
         tool_context = AgentToolContext(
             db=db,
             team_id=conversation.team_id,
@@ -3096,12 +3156,24 @@ class ConversationService:
             session_id=conversation.id,
             authorization=authorization or "",
             permission_codes=codes,
-            deadline_at=monotonic() + 5,
+            deadline_at=deadline_at,
         )
-        try:
-            measure = await DataReadTools().aggregate(query, tool_context)
-        except Exception:
-            logger.exception("loop threshold calculation failed")
+        # The same executor the loop uses, so the chosen threshold is traced and audited like any other call.
+        executed = await LoopToolExecutor(DataReadTools()).execute(
+            AggregateCall(tool="aggregate", query=query), tool_context, deadline_at=deadline_at
+        )
+        step = LoopTraceStep(
+            step=1,
+            title="按所选门槛计算",
+            status="COMPLETED" if executed.ok else "FAILED",
+            elapsed_ms=executed.elapsed_ms,
+            tool_ms=executed.elapsed_ms,
+            calls=[trace_call(executed, call_index=0)],
+        )
+        if not executed.ok or not isinstance(executed.result, MeasureResult):
+            logger.warning("loop threshold calculation failed: code=%s", executed.error_code)
+            reason = f"（{executed.error_message}）" if executed.error_message else ""
+            code = executed.error_code if executed.error_code in _ERROR_BLOCK_CODES else "UPSTREAM_UNAVAILABLE"
             return self._finish_loop_result(
                 db,
                 conversation,
@@ -3111,19 +3183,22 @@ class ConversationService:
                     text="按这个门槛计算失败，未给出数字；可以重新选择门槛或稍后再试。",
                     blocks=[
                         compose_error(
-                            code="QUERY_EXECUTION_FAILED",
+                            code=code,
                             title="按这个门槛计算失败",
-                            message="没有执行成功，未给出数字；可以重新选择门槛或稍后再试。",
+                            message=f"没有执行成功{reason}，未给出数字；可以重新选择门槛或稍后再试。",
                         )
                     ],
-                    process_steps=[{"key": "loop_1", "title": "按所选门槛计算", "status": "FAILED", "elapsed_ms": 0}],
+                    process_steps=[process_item_from_trace_step(step).model_dump(mode="json")],
+                    trace=[step],
+                    suggested_actions=reanswer_actions(entry.public_id),
                     read_only=True,
                 ),
                 lease_version=lease_version,
             )
+        measure = executed.result
         blocks = [
             compose_text_block(
-                f"按你确认的「{candidate.label}」计算；口径由你本次确认。",
+                f"按你确认的「{candidate.label}」计算；口径由你确认。",
                 block_id="b_threshold_text",
             ),
             *compose_measure_blocks(measure, block_id="b_threshold_measure"),
@@ -3131,23 +3206,17 @@ class ConversationService:
         action_id = f"metric_req_{uuid4().hex[:16]}"
         result = LoopResult(
             kind="answer",
-            text=f"按你确认的「{candidate.label}」计算；结果如下。",
+            text=f"按你确认的「{candidate.label}」计算；口径由你确认。",
             blocks=blocks,
-            process_steps=[
-                {
-                    "key": "loop_1",
-                    "title": "按所选门槛计算",
-                    "status": "COMPLETED",
-                    "elapsed_ms": 0,
-                    "clipped": False,
-                }
-            ],
+            process_steps=[process_item_from_trace_step(step).model_dump(mode="json")],
+            trace=[step],
             suggested_actions=[
+                *reanswer_actions(entry.public_id),
                 RequestMetricRegistrationAction(
                     type="request_metric_registration",
                     action_id=action_id,
                     label="把这个口径登记成常用指标",
-                )
+                ),
             ],
             loop_actions={
                 "read_only": True,

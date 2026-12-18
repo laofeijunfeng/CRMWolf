@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -14,7 +13,14 @@ import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 
-import { processStatusLabel, type ProcessBlock, type ProcessItem, type ProcessItemMeta } from './agentUIProcess'
+import AgentUIProcessCallDetail from './AgentUIProcessCallDetail.vue'
+import {
+  processItemMeta,
+  processMetaToneClass,
+  type ProcessBlock,
+  type ProcessItem,
+  type ProcessItemMeta,
+} from './agentUIProcess'
 
 interface Props {
   block: ProcessBlock
@@ -103,7 +109,7 @@ const statusIcon = (status: ProcessItem['status']): Component => ({
   RUNNING: LoaderCircle,
   COMPLETED: CheckCircle2,
   WAITING: Circle,
-  FAILED: AlertCircle,
+  FAILED: XCircle,
   CANCELLED: XCircle,
   SKIPPED: CircleDashed,
 })[status]
@@ -116,16 +122,10 @@ const statusClass = (status: ProcessItem['status']): string => {
   return 'text-tone-success'
 }
 
-const itemMeta = (item: ProcessItem): ProcessItemMeta => {
-  const explicit = props.meta?.[item.key]
-  if (explicit !== undefined) return explicit
-  if (item.clipped === true) return { text: '已裁剪', tone: 'warning' }
-  if (item.elapsed_ms !== null && item.elapsed_ms !== undefined) return { text: `${item.elapsed_ms}ms` }
-  if (item.status === 'RUNNING' && elapsedLabel.value !== null) {
-    return { text: elapsedLabel.value, tone: 'brand' }
-  }
-  return { text: processStatusLabel(item.status) }
-}
+const itemMeta = (item: ProcessItem): ProcessItemMeta => processItemMeta(item, props.meta?.[item.key], elapsedLabel.value)
+/** 展开区：有调用时是结构化详情，否则是服务端给的说明文字。 */
+const hasCalls = (item: ProcessItem): boolean => (item.calls?.length ?? 0) > 0
+const hasDetail = (item: ProcessItem): boolean => item.description != null && item.description !== '' || hasCalls(item)
 const fallbackSummary = computed(() => (latestItem.value ? `${latestItem.value.title} · 共 ${props.block.items.length} 步` : ''))
 const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? fallbackSummary.value)
 </script>
@@ -172,9 +172,9 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
           :key="item.key"
           class="relative before:absolute before:bottom-0 before:left-[calc(var(--icon-sm)/2)] before:top-0 before:w-px before:bg-border before:content-[''] first:before:top-1/2 last:before:bottom-1/2"
         >
-          <Collapsible v-if="item.description" v-slot="{ open: stepOpen }" :unmount-on-hide="false" class="min-w-0">
+          <Collapsible v-if="hasDetail(item)" v-slot="{ open: stepOpen }" :unmount-on-hide="false" class="min-w-0">
             <div class="grid min-h-[var(--control-h-lg)] grid-cols-[var(--icon-sm)_minmax(0,1fr)_auto] items-center gap-space-2">
-              <span class="relative z-10 grid size-icon-sm place-items-center bg-card">
+              <span class="relative z-10 grid size-icon-sm place-items-center bg-card" data-agent-ui-step-icon>
                 <component
                   :is="statusIcon(item.status)"
                   class="size-icon-sm"
@@ -197,12 +197,14 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
               </CollapsibleTrigger>
               <span
                 class="shrink-0 text-caption tabular-nums"
-                :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : itemMeta(item).tone === 'warning' ? 'text-tone-warning' : 'text-muted-foreground'"
+                data-agent-ui-step-meta
+                :class="processMetaToneClass(itemMeta(item))"
               >{{ itemMeta(item).text }}</span>
             </div>
             <CollapsibleContent>
               <div class="pb-space-2 pl-[calc(var(--icon-sm)+var(--space-2))] text-caption text-muted-foreground">
-                <p class="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ item.description }}</p>
+                <AgentUIProcessCallDetail v-if="hasCalls(item)" :calls="item.calls ?? []" />
+                <p v-else class="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ item.description }}</p>
               </div>
             </CollapsibleContent>
           </Collapsible>
@@ -210,7 +212,7 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
             v-else
             class="grid min-h-[var(--control-h-lg)] grid-cols-[var(--icon-sm)_minmax(0,1fr)_auto] items-center gap-space-2"
           >
-            <span class="relative z-10 grid size-icon-sm place-items-center bg-card">
+            <span class="relative z-10 grid size-icon-sm place-items-center bg-card" data-agent-ui-step-icon>
               <component
                 :is="statusIcon(item.status)"
                 class="size-icon-sm"
@@ -224,7 +226,8 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
             >{{ item.title }}</span>
             <span
               class="shrink-0 text-caption tabular-nums"
-              :class="itemMeta(item).tone === 'danger' ? 'text-tone-danger' : itemMeta(item).tone === 'brand' ? 'text-brand' : itemMeta(item).tone === 'warning' ? 'text-tone-warning' : 'text-muted-foreground'"
+              data-agent-ui-step-meta
+              :class="processMetaToneClass(itemMeta(item))"
             >{{ itemMeta(item).text }}</span>
           </div>
         </li>

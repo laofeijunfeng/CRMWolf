@@ -142,6 +142,11 @@ cp .env.example .env
 ruff check app/
 mypy app/
 pytest tests/unit -v
+
+# 销售助手评测：固定脚本版随 tests/unit 自动运行；真实模型版只在发布前手动跑，需要模型地址、密钥与名称
+cd CRM-Server && CRMWOLF_ASSISTANT_LOOP_LIVE_EVAL=1 \
+  CRMWOLF_LOOP_EVAL_API_HOST=<host> CRMWOLF_LOOP_EVAL_API_KEY=<key> CRMWOLF_LOOP_EVAL_MODEL=<model> \
+  python -m pytest tests/unit/test_assistant_loop_live_eval.py -q --no-cov
 ```
 
 本地开发不再使用 Docker Compose。
@@ -152,6 +157,7 @@ pytest tests/unit -v
 - 新增共享组件、Store、API、Service 时，需要补覆盖核心行为的测试。
 - 小范围样式调整可以不强制补测试，但要保证 lint/type-check 通过。
 - 数据库 migration 需要至少本地执行 `alembic upgrade head` 验证。
+- 销售助手的四类评测用例在 `CRM-Server/tests/fixtures/assistant_loop_golden_cases.json`：固定脚本版每次改动都跑、必须全过；真实模型版发布前跑一次，各类通过率不低于 `assistant_loop_golden_thresholds.json` 的达标线并把报告留档，不达标不放量（`docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md`）。
 
 ## 提交建议
 

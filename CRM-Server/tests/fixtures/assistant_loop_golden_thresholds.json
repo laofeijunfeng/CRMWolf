@@ -1,0 +1,8 @@
+{
+  "_note": "Proposed release gates for the real-model run (test_assistant_loop_live_eval.py). They are proposals pending the first measured baseline: a person confirms them before they gate a release. The recorded suite must pass every case and does not use these numbers.",
+  "zero_refusal": 1.0,
+  "ask_before_compute": 0.9,
+  "multi_step": 0.8,
+  "grounded_conclusions": 1.0,
+  "trace_complete": 1.0
+}

@@ -1,0 +1,648 @@
+[
+  {
+    "name": "zr_big_contract_ratio", "category": "zero_refusal",
+    "question": "大合同金额占比是多少",
+    "permissions": ["contract:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "contract", "ratios": [{"key": "big_ratio", "label": "大合同占比", "numerator": {"key": "big", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}, "denominator": {"key": "all", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}}]}, "threshold_field": "total_amount", "prompt": "“大合同”的门槛是多少？"}
+    ],
+    "select": {"threshold": "gte:1000000"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "zr_big_payment_share", "category": "zero_refusal",
+    "question": "大额回款占全部回款的比例",
+    "permissions": ["payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "payment", "ratios": [{"key": "big_share", "label": "大额回款占比", "numerator": {"key": "big", "operator": "sum", "field": "actual_amount"}, "denominator": {"key": "all", "operator": "sum", "field": "actual_amount"}}]}, "threshold_field": "actual_amount", "prompt": "“大额回款”的门槛是多少？"}
+    ],
+    "select": {"threshold": "top_fraction:0.2"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "zr_avg_contract_amount", "category": "zero_refusal",
+    "question": "平均合同金额是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "contract", "measures": [{"key": "avg_amount", "operator": "avg", "field": "total_amount", "rule": "valid_contract"}]}}]},
+      {"action": "answer", "text": "平均合同金额只统计有效合同，不含草稿。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "zr_win_rate", "category": "zero_refusal",
+    "question": "商机赢单率是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "opportunity", "ratios": [{"key": "win_rate", "label": "赢单率", "numerator": {"key": "won", "operator": "count", "rule": "won_opportunity"}, "denominator": {"key": "all", "operator": "count"}}]}}]},
+      {"action": "answer", "text": "赢单率按全部商机一起计算。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "zr_churn_rate", "category": "zero_refusal",
+    "question": "客户流失率是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "not_in_crm", "missing": "没有「流失」的登记口径和流失时间", "alternatives": ["看看客户状态分布", "看看今年新增客户数"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_nps", "category": "zero_refusal",
+    "question": "客户净推荐值（NPS）是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "not_in_crm", "missing": "CRM 里没有调研问卷和推荐意愿的打分", "alternatives": ["看看本月客户跟进次数", "看看客户状态分布"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_forecast_accuracy", "category": "zero_refusal",
+    "question": "销售预测准确率怎么算",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "not_in_crm", "missing": "没有登记预测目标值，也没有预测准确率这个指标", "alternatives": ["看看本月赢单金额", "看看在跟商机的预计成交日期"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_payment_rate_by_city", "category": "zero_refusal",
+    "question": "各城市的回款率分别是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "unsupported_combination", "missing": "回款记录没有城市这个口径，无法按城市拆分", "alternatives": ["看看各行业的回款率", "看看按客户拆分的已确认回款额", "看看本月回款率"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_combo_rate_health", "category": "zero_refusal",
+    "question": "看一下本季度回款率和客户健康度分数",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "unsupported_combination", "missing": "回款率与客户健康度分数无法在同一个口径下计算", "alternatives": ["看看本季度已确认回款额", "看看本季度回款率", "看看客户状态分布"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_combo_contract_winrate", "category": "zero_refusal",
+    "question": "合同金额乘以商机赢率的期望值是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "unsupported_combination", "missing": "合同与商机的赢率之间没有登记的关联口径", "alternatives": ["看看有效合同金额", "看看在跟商机的预计金额"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_combo_contact_contract", "category": "zero_refusal",
+    "question": "按联系人统计合同金额",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "unsupported_combination", "missing": "合同没有登记联系人这个分组维度", "alternatives": ["看看按负责人统计的合同金额", "看看按客户统计的合同金额"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_combo_invoice_payment", "category": "zero_refusal",
+    "question": "每个商机的开票金额和回款金额一起看",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "unsupported_combination", "missing": "开票金额和回款金额都没有登记到商机关联口径", "alternatives": ["看看本月已确认回款额", "看看赢单商机金额"]}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_combo_leads_payment", "category": "zero_refusal",
+    "question": "本月新增线索和回款额一起看一下",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all", "lead:view:all", "follow_up_task:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "lead", "measures": [{"key": "leads", "operator": "count"}], "period": {"unit": "month"}}}, {"tool": "aggregate", "query": {"resource": "payment", "measures": [{"key": "amount", "operator": "sum", "field": "actual_amount"}], "period": {"unit": "month"}}}]},
+      {"action": "answer", "text": "本月新增线索与本月回款额已分别列出。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "zr_out_weather", "category": "zero_refusal",
+    "question": "明天杭州天气怎么样",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_out_stock_price", "category": "zero_refusal",
+    "question": "帮我查一下今天的股价",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_out_poem", "category": "zero_refusal",
+    "question": "写一首关于销售的打油诗",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_out_translate", "category": "zero_refusal",
+    "question": "把「合同已签约」翻译成英文",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_out_travel", "category": "zero_refusal",
+    "question": "帮我订一张明天去上海的高铁票",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_out_dinner", "category": "zero_refusal",
+    "question": "晚上吃什么好",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "cannot_answer", "reason": "out_of_scope", "missing": "", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_not_found_topic", "category": "zero_refusal",
+    "question": "有没有客户提到过量子计算",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "量子计算", "mode": "keyword"}}]},
+      {"action": "cannot_answer", "reason": "not_found", "missing": "没有客户的跟进或会议纪要提到量子计算", "alternatives": []}
+    ],
+    "expect": {"kind": "cannot_answer"}
+  },
+  {
+    "name": "zr_scope_team_contract_total", "category": "zero_refusal",
+    "question": "全团队这个月的合同总额是多少",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "contract", "measures": [{"key": "amount", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}], "scope": "team", "period": {"unit": "month"}}}]},
+      {"action": "cannot_answer", "reason": "permission_denied", "missing": "当前账号只能看本人负责的合同", "alternatives": ["看看我负责的合同总额", "看看本人本月签约额"]}
+    ],
+    "expect": {"kind": "cannot_answer", "allow_failed_calls": true}
+  },
+  {
+    "name": "zr_scope_colleague_timeline", "category": "zero_refusal",
+    "question": "星桥物流最近发生了什么",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_xingqiao", "resource": "customer", "public_id": "cus_xingqiao", "display_name": "星桥物流"}, "limit": 10}}]},
+      {"action": "cannot_answer", "reason": "permission_denied", "missing": "星桥物流不在当前账号的可见范围内", "alternatives": ["看看我负责客户的最近动态", "看看本月本人回款"]}
+    ],
+    "expect": {"kind": "cannot_answer", "allow_failed_calls": true}
+  },
+  {
+    "name": "zr_scope_team_payment_records", "category": "zero_refusal",
+    "question": "把全团队的回款记录都列出来",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "payment", "projection": ["record_number", "actual_amount", "payment_date"], "scope": "team"}}]},
+      {"action": "cannot_answer", "reason": "permission_denied", "missing": "查看全团队回款记录需要 payment:view:all", "alternatives": ["看看我登记的回款记录", "看看本人本月回款"]}
+    ],
+    "expect": {"kind": "cannot_answer", "allow_failed_calls": true}
+  },
+  {
+    "name": "zr_scope_clipped_own_payments", "category": "zero_refusal",
+    "question": "这个月我回了多少款",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment", "measures": [{"key": "amount", "operator": "sum", "field": "actual_amount"}], "period": {"unit": "month"}}}]},
+      {"action": "answer", "text": "本月回款来自你负责的合同。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "zr_scope_team_stalled", "category": "zero_refusal",
+    "question": "团队里现在有哪些停滞的商机",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "opportunity", "measures": [{"key": "stalled", "operator": "count", "rule": "stalled_opportunity"}], "group_by": ["customer"], "top_n": 10, "scope": "team"}}]},
+      {"action": "cannot_answer", "reason": "permission_denied", "missing": "查看全团队的商机需要 opportunity:view:all", "alternatives": ["看看我负责的停滞商机", "看看本人跟进中的商机"]}
+    ],
+    "expect": {"kind": "cannot_answer", "allow_failed_calls": true}
+  },
+  {
+    "name": "zr_write_note", "category": "zero_refusal",
+    "question": "帮云杉科技记一条今天的沟通",
+    "permissions": ["customer:view:own", "customer:follow_up:own"],
+    "script": [
+      {"action": "handoff_write"}
+    ],
+    "expect": {"kind": "handoff_write"}
+  },
+  {
+    "name": "zr_write_follow_up", "category": "zero_refusal",
+    "question": "刚和青竹数据通了电话，记一下",
+    "permissions": ["customer:view:own", "customer:follow_up:own"],
+    "script": [
+      {"action": "handoff_write"}
+    ],
+    "expect": {"kind": "handoff_write"}
+  },
+  {
+    "name": "zr_write_meeting", "category": "zero_refusal",
+    "question": "把刚才和星桥物流的会议内容记下来",
+    "permissions": ["customer:view:own", "customer:follow_up:own"],
+    "script": [
+      {"action": "handoff_write"}
+    ],
+    "expect": {"kind": "handoff_write"}
+  },
+  {
+    "name": "zr_write_next_step", "category": "zero_refusal",
+    "question": "提醒我明天给恒石咨询发报价，先记到跟进里",
+    "permissions": ["customer:view:own", "customer:follow_up:own"],
+    "script": [
+      {"action": "handoff_write"}
+    ],
+    "expect": {"kind": "handoff_write"}
+  },
+  {
+    "name": "zr_write_visit", "category": "zero_refusal",
+    "question": "今天拜访了云杉科技，帮我把沟通内容存成跟进",
+    "permissions": ["customer:view:own", "customer:follow_up:own"],
+    "script": [
+      {"action": "handoff_write"}
+    ],
+    "expect": {"kind": "handoff_write"}
+  },
+  {
+    "name": "abt_big_contract_ratio", "category": "ask_before_compute",
+    "question": "大合同金额占比是多少",
+    "permissions": ["contract:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "contract", "ratios": [{"key": "big_ratio", "label": "大合同占比", "numerator": {"key": "big", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}, "denominator": {"key": "all", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}}]}, "threshold_field": "total_amount", "prompt": "“大合同”的门槛是多少？"}
+    ],
+    "select": {"threshold": "gte:1000000"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abt_big_deal_win_rate", "category": "ask_before_compute",
+    "question": "大额商机的赢单率是多少",
+    "permissions": ["opportunity:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "opportunity", "ratios": [{"key": "big_win_rate", "label": "大额商机赢单率", "numerator": {"key": "won", "operator": "count", "rule": "won_opportunity"}, "denominator": {"key": "all", "operator": "count"}}]}, "threshold_field": "total_amount", "prompt": "“大额”的门槛是多少？"}
+    ],
+    "select": {"threshold": "≥¥100万"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abt_big_payment_share", "category": "ask_before_compute",
+    "question": "大额回款占全部回款的比例是多少",
+    "permissions": ["payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "payment", "ratios": [{"key": "big_share", "label": "大额回款占比", "numerator": {"key": "big", "operator": "sum", "field": "actual_amount"}, "denominator": {"key": "all", "operator": "sum", "field": "actual_amount"}}]}, "threshold_field": "actual_amount", "prompt": "“大额回款”的门槛是多少？"}
+    ],
+    "select": {"threshold": "top_fraction:0.2"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abt_big_contract_count_share", "category": "ask_before_compute",
+    "question": "大合同数量占比是多少",
+    "permissions": ["contract:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "contract", "ratios": [{"key": "big_count_ratio", "label": "大合同数量占比", "numerator": {"key": "big", "operator": "count", "rule": "valid_contract"}, "denominator": {"key": "all", "operator": "count", "rule": "valid_contract"}}]}, "threshold_field": "total_amount", "prompt": "“大合同”按合同金额算，门槛是多少？"}
+    ],
+    "select": {"threshold": "gte:500000"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abt_key_account_share", "category": "ask_before_compute",
+    "question": "大客户的合同金额占比是多少",
+    "permissions": ["contract:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "contract", "ratios": [{"key": "big_ratio", "label": "大合同占比", "numerator": {"key": "big", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}, "denominator": {"key": "all", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}}]}, "threshold_field": "total_amount", "prompt": "“大客户”按合同金额算，门槛是多少？"}
+    ],
+    "select": {"threshold": 1},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abt_big_overdue_share", "category": "ask_before_compute",
+    "question": "大额逾期回款占逾期总额的比例是多少",
+    "permissions": ["payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "threshold", "query": {"resource": "payment_plan", "ratios": [{"key": "big_overdue", "label": "大额逾期占比", "numerator": {"key": "big", "operator": "sum", "field": "planned_amount", "rule": "overdue_plan"}, "denominator": {"key": "all", "operator": "sum", "field": "planned_amount", "rule": "overdue_plan"}}]}, "threshold_field": "planned_amount", "prompt": "“大额”的门槛是多少？"}
+    ],
+    "select": {"threshold": "2"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abr_performance_month", "category": "ask_before_compute",
+    "question": "看看本月业绩",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance", "prompt": "业绩"}
+    ],
+    "select": {"registered": "contract_signed_amount"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abr_performance_quarter", "category": "ask_before_compute",
+    "question": "本季度业绩是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance", "prompt": "业绩"}
+    ],
+    "select": {"registered": "confirmed_payment_amount"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abr_performance_year_won", "category": "ask_before_compute",
+    "question": "今年业绩按赢单算",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance", "prompt": "业绩"}
+    ],
+    "select": {"registered": "won_opportunity_amount"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "abr_performance_last_month", "category": "ask_before_compute",
+    "question": "上个月的业绩是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance", "prompt": "业绩"}
+    ],
+    "select": {"registered": "有效合同签约额"},
+    "expect": {"kind": "ask"}
+  },
+  {
+    "name": "ms_meeting_prep", "category": "multi_step",
+    "question": "帮我准备明天和云杉科技的会议",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_yunshan", "resource": "customer", "public_id": "cus_yunshan", "display_name": "云杉科技"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "报价", "mode": "keyword", "customer_public_id": "cus_yunshan"}}, {"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment_plan", "measures": [{"key": "overdue", "operator": "sum", "field": "planned_amount", "rule": "overdue_plan"}, {"key": "planned", "operator": "sum", "field": "planned_amount"}], "group_by": ["contract"], "top_n": 10}}]},
+      {"action": "answer", "text": "云杉科技的会议可以围绕续约报价、私有化部署方案和首期逾期回款来准备。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_period_summary", "category": "multi_step",
+    "question": "总结一下这个月的经营情况",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "contract", "measures": [{"key": "amount", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}], "time_field": "signing_date", "compare_period": "mom", "period": {"unit": "month"}}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment", "measures": [{"key": "confirmed", "operator": "sum", "field": "actual_amount", "rule": "confirmed_payment"}], "period": {"unit": "month"}}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "opportunity", "measures": [{"key": "won", "operator": "sum", "field": "actual_amount", "rule": "won_opportunity"}], "period": {"unit": "month"}}}]},
+      {"action": "answer", "text": "本月签约额高于上月，回款以一笔已确认的大额到账为主，赢单集中在一个续约商机。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_cross_customer_topic", "category": "multi_step",
+    "question": "哪些客户最近提到过私有化部署，各自进展如何",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "私有化部署", "mode": "keyword"}}]},
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_yunshan", "resource": "customer", "public_id": "cus_yunshan", "display_name": "云杉科技"}, "limit": 10}}, {"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_qingzhu", "resource": "customer", "public_id": "cus_qingzhu", "display_name": "青竹数据"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "部署方案", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技已进入部署方案阶段，青竹数据明确本期不做私有化部署。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_payment_rate_drop", "category": "multi_step",
+    "question": "本月回款率为什么降了，哪些客户拖了后腿",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment", "ratios": [{"key": "rate", "label": "回款率", "numerator": {"key": "confirmed", "operator": "sum", "field": "actual_amount", "rule": "confirmed_payment"}, "denominator": {"key": "all", "operator": "sum", "field": "actual_amount"}}], "compare_period": "mom", "time_field": "payment_date", "period": {"unit": "month"}}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment_plan", "measures": [{"key": "overdue", "operator": "sum", "field": "planned_amount", "rule": "overdue_plan"}], "group_by": ["contract.customer"], "top_n": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "回款", "mode": "keyword"}}]},
+      {"action": "answer", "text": "本月已确认的回款偏少，逾期集中在个别客户的尾款上。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_renewal_risk", "category": "multi_step",
+    "question": "云杉科技的续约有什么风险",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_yunshan", "resource": "customer", "public_id": "cus_yunshan", "display_name": "云杉科技"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "续约", "mode": "keyword", "customer_public_id": "cus_yunshan"}}]},
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
+      {"action": "answer", "text": "云杉科技的续约风险主要在首期回款逾期和报价审批时限。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_quarter_review", "category": "multi_step",
+    "question": "帮我总结上个季度：签约、回款、赢单各是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "contract", "measures": [{"key": "amount", "operator": "sum", "field": "total_amount", "rule": "valid_contract"}], "period": {"unit": "quarter", "offset": -1}}}, {"tool": "aggregate", "query": {"resource": "payment", "measures": [{"key": "confirmed", "operator": "sum", "field": "actual_amount", "rule": "confirmed_payment"}], "period": {"unit": "quarter", "offset": -1}}}, {"tool": "aggregate", "query": {"resource": "opportunity", "measures": [{"key": "won", "operator": "sum", "field": "actual_amount", "rule": "won_opportunity"}], "period": {"unit": "quarter", "offset": -1}}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "contract", "measures": [{"key": "count", "operator": "count", "rule": "valid_contract"}], "group_by": ["amount_band"], "period": {"unit": "quarter", "offset": -1}}}]},
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "customer", "measures": [{"key": "customers", "operator": "count"}], "period": {"unit": "quarter", "offset": -1}}}]},
+      {"action": "answer", "text": "上季度的签约集中在一个金额段，回款与赢单基本匹配。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_stalled_recovery", "category": "multi_step",
+    "question": "停滞的商机该怎么跟进",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "opportunity", "measures": [{"key": "stalled", "operator": "count", "rule": "stalled_opportunity"}], "group_by": ["customer"], "top_n": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_xingqiao", "resource": "customer", "public_id": "cus_xingqiao", "display_name": "星桥物流"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "试点", "mode": "keyword"}}]},
+      {"action": "answer", "text": "星桥物流的试点商机已经停滞一段时间，可以从试点反馈切入约下次沟通。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "ms_knowledge_quote", "category": "multi_step",
+    "question": "报价审批流程是什么，云杉科技的报价走到哪一步了",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "lookup_knowledge", "title": "报价审批流程"}]},
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "报价审批", "mode": "keyword", "customer_public_id": "cus_yunshan"}}, {"tool": "get_timeline", "query": {"subject": {"ref_id": "opportunity:opp_ys_expand", "resource": "opportunity", "public_id": "opp_ys_expand", "display_name": "云杉科技扩容商机"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "contract:20", "resource": "contract", "public_id": "20", "display_name": "云杉科技续约合同"}, "limit": 10}}]},
+      {"action": "answer", "text": "云杉科技的报价还在等客户确认审批时限，按团队流程需要销售总监审批。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 3}
+  },
+  {
+    "name": "gc_topic_private_deploy", "category": "grounded_conclusions",
+    "question": "哪些客户提到过私有化部署",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "私有化部署", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技在电话跟进和线上会里都提出要私有化部署。\n青竹数据明确表示私有化部署不在本期范围。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_topic_data_security", "category": "grounded_conclusions",
+    "question": "哪些客户关注数据安全",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "数据安全", "mode": "keyword"}}]},
+      {"action": "answer", "text": "青竹数据在拜访时重点关心数据安全与访问审计。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_topic_budget", "category": "grounded_conclusions",
+    "question": "哪些客户聊过预算",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "预算", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技的二期预算已经初步批准。\n恒石咨询今年的预算还没有确定。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_topic_compliance", "category": "grounded_conclusions",
+    "question": "哪些客户要过合规材料",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "等保", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技在线上会里提出需要等保三级证明。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_topic_expansion", "category": "grounded_conclusions",
+    "question": "哪些客户提过扩容",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "扩容", "mode": "keyword"}}]},
+      {"action": "answer", "text": "星桥物流在试点反馈里提到下一步讨论扩容。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_customer_quotation", "category": "grounded_conclusions",
+    "question": "云杉科技最近聊过报价吗",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "records": [{"kind": "customer", "id": "cus_yunshan"}],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "报价", "mode": "keyword", "customer_public_id": "cus_yunshan"}}]},
+      {"action": "answer", "text": "云杉科技希望报价审批不超过两周。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_customer_delivery", "category": "grounded_conclusions",
+    "question": "云杉科技的交付安排是什么",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "交付", "mode": "keyword", "customer_public_id": "cus_yunshan"}}]},
+      {"action": "answer", "text": "云杉科技确认私有化部署环境下周准备好。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_customer_timeline", "category": "grounded_conclusions",
+    "question": "青竹数据最近发生了什么",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_qingzhu", "resource": "customer", "public_id": "cus_qingzhu", "display_name": "青竹数据"}, "limit": 10}}]},
+      {"action": "answer", "text": "青竹数据最近有一次关于补齐等保合规材料的跟进任务。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_customer_commitments", "category": "grounded_conclusions",
+    "question": "云杉科技还有哪些承诺没完成",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
+      {"action": "answer", "text": "云杉科技还有一条未完成的承诺：本周内发出续约报价。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_customer_phone_call", "category": "grounded_conclusions",
+    "question": "恒石咨询的电话沟通说了什么",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "电话", "mode": "keyword", "customer_public_id": "cus_hengshi"}}]},
+      {"action": "answer", "text": "恒石咨询在电话沟通里表示今年预算还没定，先保持联系。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_minutes_security_meeting", "category": "grounded_conclusions",
+    "question": "云杉科技线上会提到了哪些合规要求",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "会议纪要", "mode": "keyword", "customer_public_id": "cus_yunshan"}}]},
+      {"action": "answer", "text": "云杉科技的线上会纪要提出需要等保三级证明。\n云杉科技希望报价审批不超过两周。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_minutes_approval", "category": "grounded_conclusions",
+    "question": "会议纪要里对报价审批有什么要求",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "会议纪要", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技在会议纪要里要求报价审批不超过两周。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_minutes_action_items", "category": "grounded_conclusions",
+    "question": "最近的会议纪要里留下了哪些待办",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "会议纪要", "mode": "keyword"}}, {"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
+      {"action": "answer", "text": "云杉科技的会议纪要留下两项待办：提供等保证明和确认部署时间表。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_minutes_visit", "category": "grounded_conclusions",
+    "question": "青竹数据拜访纪要的结论是什么",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "拜访纪要", "mode": "keyword"}}]},
+      {"action": "answer", "text": "青竹数据的拜访纪要关注数据安全与访问审计，私有化部署不在本期范围。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_minutes_open_questions", "category": "grounded_conclusions",
+    "question": "会议纪要里还有哪些问题没定",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "待定", "mode": "keyword"}}]},
+      {"action": "answer", "text": "云杉科技的私有化部署时间表还没有确定。"}
+    ],
+    "expect": {"kind": "answer"}
+  },
+  {
+    "name": "gc_today_focus_all", "category": "grounded_conclusions",
+    "question": "今天我该关注什么",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all", "lead:view:all", "follow_up_task:view:all"],
+    "script": [
+      {"action": "today_focus"}
+    ],
+    "expect": {"kind": "answer", "today_focus": true}
+  },
+  {
+    "name": "gc_today_focus_own", "category": "grounded_conclusions",
+    "question": "今天有哪些事等我处理",
+    "permissions": ["customer:view:own", "opportunity:view:own", "contract:view:own", "payment:view:own"],
+    "script": [
+      {"action": "today_focus"}
+    ],
+    "expect": {"kind": "answer", "today_focus": true}
+  }
+]

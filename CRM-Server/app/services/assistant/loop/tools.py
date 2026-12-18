@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, ANN401, TC001 -- Chinese copy; tool results are dynamically typed by design.
+# ruff: noqa: RUF001, ANN401 -- Chinese copy; tool results are dynamically typed by design.
 """Server-side execution of loop tool nominations.
 
 Each call gets its own DB session (parallel reads never share the request session), its own audit, and a
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any, Protocol
@@ -19,8 +20,14 @@ from app.core.config import get_settings
 from app.services.agent.data.tools import DataReadTools
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
-from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall
+from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall, LoopTraceToolCall
+from app.services.assistant.loop.trace import describe_call, is_empty_result, scope_of
 from app.services.assistant.loop_context import published_knowledge_body
+
+logger = logging.getLogger(__name__)
+
+_INTERNAL_ERROR_MESSAGE = "查询执行出错，请稍后重试"
+_MESSAGE_LIMIT = 300
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,13 @@ class LoopToolResult:
     error_code: str | None = None
     error_message: str | None = None
     arguments_summary: str = ""
+    # Server-authored description of the call; see loop.trace.describe_call.
+    source: str = ""
+    conditions: tuple[str, ...] = ()
+    verify_route: str | None = None
+    empty: bool = False
+    scope_clipped: bool = False
+    scope_clip_reason: str | None = None
 
     def observation(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -93,6 +107,8 @@ class LoopToolExecutor:
                     asyncio.to_thread(self._sync_call, tool, call, call_context),
                     timeout=remaining,
                 )
+            described = describe_call(call, result)
+            scope_clipped, scope_clip_reason = scope_of(result)
             return LoopToolResult(
                 tool=tool,
                 ok=True,
@@ -101,17 +117,25 @@ class LoopToolExecutor:
                 hits=_hits(result),
                 clipped=_clipped(result),
                 arguments_summary=arguments_summary,
+                source=described.source,
+                conditions=described.conditions,
+                verify_route=described.verify_route,
+                empty=is_empty_result(result),
+                scope_clipped=scope_clipped,
+                scope_clip_reason=scope_clip_reason,
             )
         except TimeoutError:
-            return _failure(tool, "UPSTREAM_TIMEOUT", "这一步查询超时", started, arguments_summary)
+            return _failure(call, "UPSTREAM_TIMEOUT", "这一步查询超时", started, arguments_summary)
         except CRMQueryExecutionError as exc:
             code = getattr(exc.error, "code", "QUERY_EXECUTION_FAILED")
             message = getattr(exc.error, "message", str(exc))
-            return _failure(tool, str(code), str(message), started, arguments_summary)
+            return _failure(call, str(code), str(message), started, arguments_summary)
         except LoopToolError as exc:
-            return _failure(tool, exc.code, exc.message, started, arguments_summary)
-        except Exception as exc:  # pragma: no cover - defensive boundary
-            return _failure(tool, "INTERNAL_ERROR", str(exc), started, arguments_summary)
+            return _failure(call, exc.code, exc.message, started, arguments_summary)
+        except Exception:  # pragma: no cover - defensive boundary
+            # The raw exception (it can carry SQL and bound parameters) stays in the server log only.
+            logger.exception("loop tool failed: tool=%s", tool)
+            return _failure(call, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, started, arguments_summary)
         finally:
             session.close()
 
@@ -176,6 +200,29 @@ def _clipped(value: Any) -> bool:
     return bool(getattr(value, "truncated", False))
 
 
+def trace_call(result: LoopToolResult, *, call_index: int, attempt: int = 1) -> LoopTraceToolCall:
+    """The trace record of one attempt: what was called, what came back in counts, and why it failed if it did."""
+
+    return LoopTraceToolCall(
+        tool=result.tool,
+        call_index=call_index,
+        attempt=attempt,
+        arguments_summary=result.arguments_summary,
+        source=result.source,
+        conditions=list(result.conditions),
+        verify_route=result.verify_route,
+        status="COMPLETED" if result.ok else "FAILED",
+        elapsed_ms=result.elapsed_ms,
+        hits=result.hits,
+        empty=result.empty,
+        clipped=result.clipped,
+        scope_clipped=result.scope_clipped,
+        scope_clip_reason=result.scope_clip_reason,
+        error_code=result.error_code,
+        error_message=result.error_message,
+    )
+
+
 def _elapsed_ms(started: float) -> int:
     return max(0, round((monotonic() - started) * 1000))
 
@@ -210,15 +257,19 @@ def _context_for(context: AgentToolContext, session: Session, deadline_at: float
     )
 
 
-def _failure(tool: str, code: str, message: str, started: float, arguments_summary: str) -> LoopToolResult:
+def _failure(call: LoopToolCall, code: str, message: str, started: float, arguments_summary: str) -> LoopToolResult:
+    described = describe_call(call)
     return LoopToolResult(
-        tool=tool,
+        tool=call.tool,
         ok=False,
         elapsed_ms=_elapsed_ms(started),
         error_code=code,
-        error_message=message,
+        error_message=message[:_MESSAGE_LIMIT],
         arguments_summary=arguments_summary,
+        source=described.source,
+        conditions=described.conditions,
+        verify_route=described.verify_route,
     )
 
 
-__all__ = ["KnowledgeLoader", "LoopToolError", "LoopToolExecutor", "LoopToolResult"]
+__all__ = ["KnowledgeLoader", "LoopToolError", "LoopToolExecutor", "LoopToolResult", "trace_call"]

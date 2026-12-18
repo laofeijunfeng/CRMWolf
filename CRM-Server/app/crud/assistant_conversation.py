@@ -32,6 +32,25 @@ def _root_attempt(command: dict[str, object], now: datetime) -> tuple[dict[str, 
     )
 
 
+_LOOP_TRACE_HISTORY_LIMIT = 3
+
+
+def _archive_loop_trace(command: dict[str, object]) -> dict[str, object]:
+    """A same-entry retry starts a new trace; the finished one moves into the history, oldest first."""
+
+    trace = command.get("loop_trace")
+    if not isinstance(trace, list) or not trace:
+        return command
+    stored = command.get("loop_trace_history")
+    history = [item for item in stored if isinstance(item, dict)] if isinstance(stored, list) else []
+    outcome = command.get("loop_outcome")
+    history.append({"outcome": outcome if isinstance(outcome, dict) else None, "steps": trace})
+    return {
+        **{key: value for key, value in command.items() if key not in {"loop_trace", "loop_outcome"}},
+        "loop_trace_history": history[-_LOOP_TRACE_HISTORY_LIMIT:],
+    }
+
+
 class ConversationConflict(ValueError):
     """A request key, focus, or owned conversation lease has changed."""
 
@@ -449,6 +468,7 @@ def claim_root_retry(
     )
     if not eligible:
         raise ConversationConflict("会话状态已变化，请刷新后重试。")
+    command = _archive_loop_trace(command)
     command, lease_expiry = _root_attempt(command, now)
     changed = db.execute(
         update(AssistantConversation)

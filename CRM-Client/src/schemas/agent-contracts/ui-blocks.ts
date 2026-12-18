@@ -229,13 +229,34 @@ const TimelineBlockObjectSchema = z.object({
   items: z.array(TimelineItemSchema).max(100).default([])
 }).strict()
 
+/** One executed call under a process step; counts and server-authored words only, never result rows or argument summaries. */
+export const ProcessItemCallSchema = z.object({
+  tool: z.string().min(1).max(64),
+  source: z.string().max(120).optional(),
+  conditions: z.array(z.string().min(1).max(120)).max(8).optional(),
+  status: z.enum(['RUNNING', 'COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED']),
+  elapsed_ms: z.number().int().nonnegative().nullable().optional(),
+  hits: z.number().int().nonnegative().nullable().optional(),
+  empty: z.boolean().optional(),
+  truncated: z.boolean().optional(),
+  scope_clipped: z.boolean().optional(),
+  scope_clip_reason: z.string().max(200).nullable().optional(),
+  retried: z.boolean().optional(),
+  error_code: z.string().max(64).nullable().optional(),
+  error_message: z.string().max(300).nullable().optional()
+}).strict()
+
 export const ProcessItemSchema = z.object({
   key: z.string().min(1).max(128).regex(/^[a-z][a-z0-9_]*$/),
   title: z.string().min(1).max(200),
   status: z.enum(['PENDING', 'RUNNING', 'COMPLETED', 'WAITING', 'FAILED', 'CANCELLED', 'SKIPPED']),
   description: z.string().max(2000).nullable().optional(),
   elapsed_ms: z.number().int().nonnegative().nullable().optional(),
-  clipped: z.boolean().optional()
+  /** Legacy flag from before `calls` existed; it always meant "the result was truncated". */
+  clipped: z.boolean().optional(),
+  calls: z.array(ProcessItemCallSchema).max(4).optional(),
+  model_ms: z.number().int().nonnegative().nullable().optional(),
+  rejected: z.boolean().optional()
 }).strict()
 
 const ProcessBlockObjectSchema = z.object({
