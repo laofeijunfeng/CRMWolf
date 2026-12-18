@@ -171,7 +171,6 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
         plugins: [pinia],
         stubs: {
           DetailSheetSurface: passthroughStub('DetailSheetSurface'),
-          DetailSheetHeader: passthroughStub('DetailSheetHeader'),
           DetailSheetFooter: passthroughStub('DetailSheetFooter'),
           ScrollArea: passthroughStub('ScrollArea'),
           TooltipProvider: passthroughStub('TooltipProvider'),
@@ -181,7 +180,12 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
           ContextTabs: ContextTabsStub,
           CustomerTimelinePanel: CustomerTimelinePanelStub,
           FollowUpFormDialog: true,
-          ContactsPanel: true,
+          ContactsPanel: defineComponent({
+            name: 'ContactsPanel',
+            setup(_, { slots }) {
+              return (): VNode => h('div', slots['headerExtra']?.())
+            },
+          }),
           CustomerRelationsPanel: true,
           DealJourneysPanel: true,
           InvoicesPanel: true,

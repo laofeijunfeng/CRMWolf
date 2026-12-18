@@ -24,12 +24,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import ListCard from '@/components/crmwolf/ListCard.vue'
+import { DetailGroup, DetailRowList, PlanRow } from '@/components/ui/detail-sheet'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import AmountText from '@/components/crmwolf/AmountText.vue'
+import ListCard from '@/components/crmwolf/ListCard.vue'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { getStatusPresentation } from '@/utils/statusPresentation'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import PaymentNextStepDialog from '@/components/PaymentNextStepDialog.vue'
 import EditRecordDialog from '@/components/dialogs/EditRecordDialog.vue'
 import PaymentPlanFormDialog from '@/components/dialogs/PaymentPlanFormDialog.vue'
@@ -81,6 +83,8 @@ const emit = defineEmits<{
 }>()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
+/** 桌面走纸面分组 + PlanRow；移动端保留原子面板皮肤与交互 */
+const isMobile = useMobileViewport()
 
 const loading = ref<boolean>(false)
 const plans = ref<PaymentPlanResponse[]>([])
@@ -461,8 +465,13 @@ watch(
   { immediate: true }
 )
 
+const listTitle = computed<string>(() => (isRevokedContract.value ? '原未回款计划（已随合同撤销失效）' : '回款计划'))
+
+const isPlanMutable = (plan: PaymentPlanResponse): boolean =>
+  !isMutationDisabled.value && plan.status !== 'COMPLETED' && plan.status !== 'INVALIDATED'
+
 function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
-  const mutable = !isMutationDisabled.value && plan.status !== 'COMPLETED' && plan.status !== 'INVALIDATED'
+  const mutable = isPlanMutable(plan)
   const hasRecords = plan.payment_records.length > 0
   return [
     { label: '回款记录', icon: ClipboardList, handler: () => showRecords(plan) },
@@ -481,11 +490,114 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
     }
   ]
 }
+
+/** 期次序号按完整列表位置计算，折叠后仍与计划顺序一致 */
+function planNo(plan: PaymentPlanResponse): number {
+  return plans.value.findIndex((item) => item.id === plan.id) + 1
+}
+
+/** 名称下方的一行补充：已回款金额、备注 */
+function planNote(plan: PaymentPlanResponse): string {
+  const paidAmount = plan.paid_amount ?? 0
+  return [
+    paidAmount > 0 && plan.status !== 'INVALIDATED' ? `已回款 ${formatCurrency(paidAmount)}` : '',
+    plan.notes?.trim() ?? '',
+  ].filter(Boolean).join(' · ')
+}
 </script>
 
 <template>
+  <DetailGroup
+    v-if="!isMobile"
+    :title="listTitle"
+    :count="loading && plans.length === 0 ? undefined : plans.length"
+    :action-label="isMutationDisabled ? undefined : '新建计划'"
+    @action="handleCreatePlan"
+  >
+    <template v-if="!isMutationDisabled" #actionIcon>
+      <Plus aria-hidden="true" />
+    </template>
+    <DetailRowList
+      class="contract-payment-plans__list"
+      :items="plans"
+      :loading="loading"
+      empty-text="暂无回款计划"
+      row-interactive
+      plain-rows
+      @row-click="(plan) => emit('view-plan', plan)"
+    >
+      <template #itemMain="{ item }">
+        <PlanRow :no="planNo(item)" :date="formatDate(item.due_date)">
+          <template #name>
+            <span class="contract-plan__name">
+              <span class="contract-plan__stage">{{ item.stage_name }}</span>
+              <span v-if="planNote(item)" class="contract-plan__note">{{ planNote(item) }}</span>
+            </span>
+          </template>
+          <template #amount>
+            <span :class="{ 'line-through text-muted-foreground': item.status === 'INVALIDATED' }">
+              {{ formatCurrency(item.planned_amount) }}
+            </span>
+          </template>
+          <template #status>
+            <StatusBadge :status="mapStatus(item.status)" type="paymentPlan" size="small" />
+          </template>
+          <template #actions>
+            <Button
+              v-if="isPlanMutable(item)"
+              variant="ghost"
+              size="icon"
+              type="button"
+              class="h-7 w-7"
+              :aria-label="`为 ${item.stage_name} 登记回款`"
+              @click.stop="showPaymentDialog(item)"
+            >
+              <CreditCard aria-hidden="true" />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  class="h-7 w-7"
+                  :aria-label="`${item.stage_name} 更多操作`"
+                  @click.stop
+                >
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem class="min-h-touch-target" @click.stop="showRecords(item)">
+                  <ClipboardList aria-hidden="true" />
+                  回款记录
+                </DropdownMenuItem>
+                <template v-if="isPlanMutable(item)">
+                  <DropdownMenuItem class="min-h-touch-target" @click.stop="handleEditPlan(item)">
+                    <Pencil aria-hidden="true" />
+                    编辑
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    class="min-h-touch-target"
+                    :disabled="item.payment_records.length > 0"
+                    @click.stop="requestDeletePlan(item)"
+                  >
+                    <Trash2 class="text-danger" aria-hidden="true" />
+                    删除
+                  </DropdownMenuItem>
+                </template>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </template>
+        </PlanRow>
+      </template>
+    </DetailRowList>
+  </DetailGroup>
+
+  <!-- <768px 沿用原 ListCard 子面板皮肤（与改造前一致） -->
   <ListCard
-    :title="isRevokedContract ? '原未回款计划（已随合同撤销失效）' : '回款计划'"
+    v-else
+    :title="listTitle"
     :items="plans"
     :loading="loading"
     empty-text="暂无回款计划"
@@ -500,35 +612,35 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
       </Button>
     </template>
     <template #itemMain="{ item }">
-      <div class="plan-row">
+      <div class="mobile-plan-row">
         <span
-          class="plan-row-stripe"
+          class="mobile-plan-row-stripe"
           :data-tone="getStatusPresentation('paymentPlan', mapStatus(item.status)).tone"
           aria-hidden="true"
         ></span>
-        <div class="plan-row-main">
-          <div class="plan-copy">
-            <div class="plan-title-line">
-              <span class="stage-name">{{ item.stage_name }}</span>
+        <div class="mobile-plan-row-main">
+          <div class="mobile-plan-copy">
+            <div class="mobile-plan-title-line">
+              <span class="mobile-stage-name">{{ item.stage_name }}</span>
               <StatusBadge
                 :status="mapStatus(item.status)"
                 type="paymentPlan"
                 size="small"
               />
             </div>
-            <div class="plan-subtitle">
+            <div class="mobile-plan-subtitle">
               到期：{{ formatDate(item.due_date) }}
-              <span v-if="item.notes" class="plan-note-inline"> · {{ item.notes }}</span>
+              <span v-if="item.notes" class="mobile-plan-note-inline"> · {{ item.notes }}</span>
             </div>
           </div>
 
-          <div class="plan-amount">
+          <div class="mobile-plan-amount">
             <AmountText
               :value="item.planned_amount"
               :tone="item.status === 'INVALIDATED' ? 'default' : 'warning'"
               :class="{ 'line-through text-muted-foreground': item.status === 'INVALIDATED' }"
             />
-            <span v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'" class="amount-subtitle">
+            <span v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'" class="mobile-amount-subtitle">
               已回款：<AmountText :value="item.paid_amount ?? 0" size="sm" />
             </span>
           </div>
@@ -538,7 +650,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
           v-if="item.status !== 'PENDING' && item.status !== 'INVALIDATED'"
           :model-value="calculatePlanProgress(item)"
           :tone="getPlanProgressTone(item)"
-          class="plan-progress"
+          class="mobile-plan-progress"
           :aria-label="`${item.stage_name} 回款进度 ${calculatePlanProgress(item)}%`"
         />
       </div>
@@ -557,7 +669,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
       </Button>
 
       <Button
-        v-if="!isMutationDisabled && item.status !== 'COMPLETED' && item.status !== 'INVALIDATED'"
+        v-if="isPlanMutable(item)"
         size="sm"
         type="button"
         :aria-label="`为 ${item.stage_name} 登记回款`"
@@ -567,7 +679,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
         登记回款
       </Button>
 
-      <DropdownMenu v-if="!isMutationDisabled && item.status !== 'COMPLETED' && item.status !== 'INVALIDATED'">
+      <DropdownMenu v-if="isPlanMutable(item)">
         <DropdownMenuTrigger as-child>
           <Button
             variant="ghost"
@@ -656,7 +768,30 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-.plan-row {
+.contract-plan__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.contract-plan__stage {
+  font-weight: 500;
+  line-height: var(--line-height-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-plan__note {
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: hsl(var(--muted-foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-plan-row {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -665,7 +800,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   padding-left: $space-3;
 }
 
-.plan-row-stripe {
+.mobile-plan-row-stripe {
   position: absolute;
   top: $space-1;
   bottom: $space-1;
@@ -675,7 +810,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   background: hsl(var(--tone));
 }
 
-.plan-row-main {
+.mobile-plan-row-main {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -688,18 +823,18 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   }
 }
 
-.plan-copy {
+.mobile-plan-copy {
   min-width: 0;
 }
 
-.plan-title-line {
+.mobile-plan-title-line {
   display: flex;
   align-items: center;
   gap: $space-2;
   flex-wrap: wrap;
 }
 
-.stage-name {
+.mobile-stage-name {
   color: hsl(var(--foreground));
   font-size: var(--font-size-body);
   font-weight: 600;
@@ -707,15 +842,15 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   word-break: break-word;
 }
 
-.plan-subtitle,
-.plan-note-inline {
+.mobile-plan-subtitle,
+.mobile-plan-note-inline {
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
   line-height: 20px;
   word-break: break-word;
 }
 
-.plan-amount {
+.mobile-plan-amount {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -727,7 +862,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   }
 }
 
-.amount-subtitle {
+.mobile-amount-subtitle {
   display: inline-flex;
   align-items: baseline;
   gap: $space-1;
@@ -735,7 +870,7 @@ function planRowActions(plan: PaymentPlanResponse): ActionConfig[] {
   font-size: var(--font-size-caption);
 }
 
-.plan-progress {
+.mobile-plan-progress {
   height: 6px;
 }
 

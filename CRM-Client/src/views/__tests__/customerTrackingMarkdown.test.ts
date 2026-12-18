@@ -23,7 +23,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('@/composables/useMobileViewport', () => ({
-  useMobileViewport: (): { isMobile: Ref<boolean> } => ({ isMobile: isMobileRef }),
+  useMobileViewport: (): Ref<boolean> => isMobileRef,
 }))
 
 vi.mock('@/composables/usePageTitle', () => ({
@@ -163,10 +163,7 @@ function mountView(): VueWrapper {
     global: {
       stubs: {
         DataTable: DataTableStub,
-        DetailSheet: DetailSheetStub,
-        DetailSheetContent: PassthroughStub,
-        DetailSheetHeader: PassthroughStub,
-        DetailSheetTitle: PassthroughStub,
+        DetailSheetSurface: DetailSheetStub,
         DetailSheetFooter: PassthroughStub,
         MobileDetailBar: PassthroughStub,
         ScrollArea: PassthroughStub,

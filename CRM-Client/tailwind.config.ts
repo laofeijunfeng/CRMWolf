@@ -57,6 +57,7 @@ const config: Config = {
 			'danger-indicator': 'hsl(var(--status-danger-indicator) / <alpha-value>)',
 			'info-indicator': 'hsl(var(--status-info-indicator) / <alpha-value>)',
 			'wash-hover': 'var(--wash-hover)',
+			'surface-inset': 'var(--surface-inset)',
 			'wash-selected': 'var(--wash-selected)',
 			sidebar: {
 				DEFAULT: 'hsl(var(--sidebar-background) / <alpha-value>)',

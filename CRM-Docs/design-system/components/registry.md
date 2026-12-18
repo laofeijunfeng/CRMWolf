@@ -12,7 +12,6 @@
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
 | --- | --- | --- | --- | --- | --- |
 | TouchInput | crmwolf | removed | 旧触控输入 | InputField | — |
-| TouchCard | crmwolf | removed | 旧触控卡片 | ListCard | — |
 | InputField | crmwolf | candidate | 单行输入字段 | — | [输入](input.md#实现契约) |
 | SelectField | crmwolf | candidate | 下拉选择字段 | — | [输入](input.md#实现契约) |
 | TextareaField | crmwolf | candidate | 多行输入字段 | — | [输入](input.md#实现契约) |
@@ -52,7 +51,7 @@
 | ListViewStateSummary、ListAdvancedTools | crmwolf | candidate | 无框筛选/排序激活状态条；列表高级工具容器 | — | 待补 |
 | TableRowContextMenuContent | crmwolf | candidate | 表格行右键与 Shift+F10 菜单 | — | 待补 |
 | MultiSelect | crmwolf | candidate | 多选 | — | 待补 |
-| ListCard | crmwolf | candidate | 列表卡片 | — | [列表卡片](list-card.md) |
+| ListCard | crmwolf | restricted | 列表卡片（仅非抽屉页面；详情抽屉内改用行型库） | DetailRowList | [列表卡片](list-card.md) |
 | MetricCard | crmwolf | candidate | 指标卡片 | — | 待补 |
 | AreaTrendChart | crmwolf | candidate | 趋势图 | — | 待补 |
 | AmountText | crmwolf | candidate | 金额文本 | — | 待补 |
@@ -63,6 +62,7 @@
 | StatusBadge | crmwolf | candidate | 业务状态 | — | [状态徽标](status-badge.md) |
 | ApprovalStatusBadge | crmwolf | candidate | 审批状态（带图标） | — | [状态徽标](status-badge.md) |
 | DetailSheet | ui | candidate | 详情抽屉（`ui/detail-sheet`），页面可直接使用 | `ui/sheet` | [详情抽屉](detail-sheet.md) |
+| DetailSheetHead、DetailHero、DetailInfoStrip、DetailColumns、DetailGroup、DetailRowList、PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow | ui | candidate | 纸面抽屉骨架与行型库（`ui/detail-sheet`） | DetailSheetSectionCard、抽屉内 ListCard | [纸面骨架与行型库](detail-sheet-rows.md) |
 | MobileMonogram、MobileStatusDot、MobileAttributeCard、MobileInfiniteSentinel | crmwolf | candidate | 仅窄视口：软渐变首字头像 / 单焦点状态圆点 / 详情属性卡片 / 无限滚动哨兵 | — | 待补 |
 | ChartPageShell、ChartCardFrame、ChartBucketActionList、ChartBucketDialog | crmwolf/chart | candidate | 分析图表页壳层 / 卡片框架 / 分桶动作列表 / 分桶明细钻取弹窗 | — | 待补 |
 ## 反馈
@@ -97,4 +97,4 @@
 - `crmwolf/index.ts` 导出通用 crmwolf 组件；`ui` 原件从 `@/components/ui/*` 直接引用；`crmwolf/chart/*` 为图表分析专用原语，按需直接引用。
 ## 删除清单
 
-以下组件已在阶段 3 删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。
+以下组件已在阶段 3 与纸面抽屉改造后删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`、`DetailSheetSectionCard`。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。

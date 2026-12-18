@@ -58,7 +58,7 @@ describe('TradePartyDealJourneysPanel', () => {
     })
     const wrapper = mountPanel([makeJourney(), lost])
 
-    expect(wrapper.find('.list-card-title').text()).toBe('替其他客户签约的业务旅程')
+    expect(wrapper.get('h3').text()).toContain('替其他客户签约的业务旅程')
     const help = wrapper.find('button[aria-label="替其他客户签约的业务旅程说明"]')
     expect(help.exists()).toBe(true)
     expect(wrapper.text()).toContain('合同跟这家客户签、款由它付、发票开给它（商机里的「交易主体」）。旅程属于对应客户，这里只读，不能新建、复制或推进。')

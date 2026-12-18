@@ -121,6 +121,7 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
         stubs: {
           DetailSheetSurface: passthroughStub('DetailSheetSurface'),
           SheetHeader: passthroughStub('SheetHeader'),
+          DetailSheetHead: passthroughStub('DetailSheetHead'),
           ScrollArea: passthroughStub('ScrollArea'),
         },
       },

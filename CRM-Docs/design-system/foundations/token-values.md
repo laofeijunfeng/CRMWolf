@@ -25,6 +25,7 @@
 | `--surface-glass` / `--surface-glass-border` / `--surface-glass-blur` | `rgb(255 255 255 / 0.78)` / `rgb(255 255 255 / 0.82)` / `28px` | 悬浮磨砂玻璃岛（侧栏、浮层控件）底色、描边与模糊半径。 |
 | `--surface-table-header` / `--surface-table-header-blur` / `--surface-table-footer-fade` | `rgb(252 252 253 / 0.84)` / `18px` / 四段平滑画布渐隐渐变 | 桌面列表吸顶表头防透字毛玻璃表面 / 分页胶囊顶部的画布渐隐过渡。 |
 | `--surface-segmented` / `--hairline` | `rgb(0 0 0 / 0.045)` / `rgb(0 0 0 / 0.055)` | 分段胶囊轨道底色 / Bento 卡片与条目卡极轻发丝线描边。 |
+| `--surface-inset` | `color-mix(in srgb, hsl(var(--muted)) 45%, hsl(var(--card)))` | 纸面抽屉抬头卡与内嵌面板的浅灰内陷底（无边框无阴影）。 |
 
 ## 状态语气
 
@@ -91,6 +92,7 @@
 | 卡片内边距 / 卡片间距 / 模块间距 | `$space-4` / `$space-4` / `$space-6`（移动端由 `--mobile-*` 阶梯令牌统一控制） | 容器节奏。 |
 | `--mobile-page-x` / `--mobile-body-top` / `--mobile-body-bottom` | `16px` / `8px` / `24px` | 仅 <768px：移动端页面/详情容器左右边距、顶部留白、底部基础留白（叠加 `--safe-bottom`）。 |
 | `--mobile-section-gap` / `--mobile-group-gap` / `--mobile-list-card-gap`；`--mobile-card-pad` / `--mobile-tile-gap` | `12px` / `8px` / `12px`；`16px` / `8px` | 仅 <768px：详情独立业务卡间距（与列表卡片一致） / 关联组件紧邻间距（Hero↔Segmented Tabs） / 列表流卡片间距；卡片标准内边距 / 卡内微瓷砖与 KPI 网格间距。 |
+| 纸面抽屉骨架 | 首字头像 `56px`、KPI `32/36px · 650`、信息条值 `16/24px · 600`（次行 `12/16px`）、分组小标题 `12/16px · 500`、分组行 `min-height: 24px`、两等栏间距 `40px`、档案标签列 `64px`（值 `14/20px · 500`、行高 `28px`）、行型 `40px`（人员 `40px`、部署 `36px`、关系 `44px`）、抬头卡内边距 `16px 20px`、行内操作悬停或聚焦显现 | 详情抽屉纸面骨架与行型库（`ui/detail-sheet`），见[纸面骨架与行型库](../components/detail-sheet-rows.md)。 |
 | 桌面列表条目卡 / 列引导条 / 分页底条；嵌入表行高 | 卡片 `56px`（compact `44px`）、行距 `8/6px` / 表头 `32px` / 底条 `44px`；嵌入表 `44px` | 数据表格（模板 3 与嵌入态）。 |
 | 列表 / 菜单行高 | `36px`（单行）/ `52px`（双行） | 菜单项、紧凑列表行；双行含主次两行文字。 |
 | `$bp-xs/sm/md/lg` | `375` / `768` / `1024` / `1440px` | 断点，与 Tailwind `screens` 一致。 |

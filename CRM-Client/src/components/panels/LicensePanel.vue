@@ -2,16 +2,18 @@
 /**
  * LicensePanel.vue - 许可证面板组件
  *
- * 使用 ListCard 组件确保风格统一
+ * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 入口）+ DetailRowList；部署信息用 EnvRow，许可证申请用 EntityRow。
+ * 移动端（< 768px）沿用分行皮肤与「···」行菜单。
  * 技术栈：shadcn-vue + base.css 设计令牌
  * 无障碍：所有图标按钮均有 aria-label
  */
 import { ref } from 'vue'
-import { Plus, Server, FileText, Download, Calendar, Hash, Loader2, Trash2 } from 'lucide-vue-next'
+import { Server, FileText, Download, Calendar, Hash, Loader2, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import ListCard from '@/components/crmwolf/ListCard.vue'
+import { DetailGroup, DetailRowList, EntityRow, EnvRow } from '@/components/ui/detail-sheet'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { StatusBadge } from '@/components/crmwolf'
 import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseType } from '@/api/licenseApplication'
@@ -54,6 +56,8 @@ const emit = defineEmits<{
   'delete-application': [applicationId: number]
   'apply': []
 }>()
+
+const isMobile = useMobileViewport()
 
 const downloadingApplicationId = ref<number | null>(null)
 
@@ -181,173 +185,222 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
 <template>
   <div class="license-panel">
     <!-- Deployments Section -->
-    <ListCard
+    <DetailGroup
       v-if="showDeployments"
-      title="部署信息"
-      :items="deployments"
-      empty-text="暂无部署信息"
-      :row-actions="deploymentRowActions"
+      title="部署环境"
+      :count="deployments.length"
+      mobile-card
+      :action-label="showAddDeployment ? '新增部署' : undefined"
+      @action="handleAddDeployment"
     >
-      <template #headerActions>
-        <Button v-if="showAddDeployment" size="sm" variant="outline" @click="handleAddDeployment">
-          <Plus class="w-4 h-4 mr-1" />
-          新增部署
-        </Button>
-      </template>
+      <DetailRowList
+        :items="deployments"
+        empty-text="暂无部署环境"
+        plain-rows
+        :row-actions="deploymentRowActions"
+      >
+        <template #itemMain="{ item }">
+          <EnvRow
+            v-if="!isMobile"
+            :name="item.deployment_name"
+            :ip="item.server_address || null"
+            :flag="item.is_default ? '默认' : null"
+          >
+            <template #icon>
+              <Server aria-hidden="true" />
+            </template>
+            <template v-if="canDeleteDeployment" #actions>
+              <Button
+                variant="ghost"
+                size="icon"
+                class="h-7 w-7"
+                :aria-label="`删除部署信息 ${item.deployment_name}`"
+                @click="handleDeleteDeployment(item.id)"
+              >
+                <Trash2 class="w-4 h-4" aria-hidden="true" />
+              </Button>
+            </template>
+          </EnvRow>
+          <span v-else class="font-medium text-foreground truncate">{{ item.deployment_name }}</span>
+        </template>
 
-      <template #itemMain="{ item }">
-        <span class="font-medium text-foreground truncate">{{ item.deployment_name }}</span>
-      </template>
+        <!-- 移动端沿用分行皮肤 -->
+        <template v-if="isMobile" #itemMeta="{ item }">
+          <span class="inline-flex items-center gap-1">
+            <Server class="w-3 h-3" aria-hidden="true" />
+            {{ item.server_address || '-' }}
+          </span>
+        </template>
 
-      <template #itemMeta="{ item }">
-        <span class="inline-flex items-center gap-1">
-          <Server class="w-3 h-3" />
-          {{ item.server_address || '-' }}
-        </span>
-      </template>
-
-      <template #itemBadges="{ item }">
-        <Badge
-          v-if="item.is_default"
-          variant="secondary"
-          class="text-xs"
-        >
-          默认
-        </Badge>
-      </template>
-
-      <template #itemActions="{ item }">
-        <Button
-          v-if="canDeleteDeployment"
-          variant="ghost"
-          size="sm"
-          :aria-label="`删除部署信息 ${item.deployment_name}`"
-          @click.stop="handleDeleteDeployment(item.id)"
-        >
-          <Trash2 class="w-4 h-4 text-danger" />
-        </Button>
-      </template>
-    </ListCard>
+        <template v-if="isMobile" #itemBadges="{ item }">
+          <Badge
+            v-if="item.is_default"
+            variant="secondary"
+            class="text-xs"
+          >
+            默认
+          </Badge>
+        </template>
+      </DetailRowList>
+    </DetailGroup>
 
     <!-- License Applications Section -->
-    <ListCard
+    <DetailGroup
       v-if="showLicenseApplications"
       title="许可证申请"
-      :items="licenseApplications"
-      empty-text="该商机暂无许可证申请"
-      :row-actions="licenseApplicationRowActions"
+      :count="licenseApplications.length"
+      mobile-card
+      :action-label="showApply ? '新建申请' : undefined"
+      @action="handleApply"
     >
-      <template v-if="loadError" #empty>
-        <div class="license-applications-error" role="alert">
-          许可证申请加载失败
-        </div>
-      </template>
-      <template #headerActions>
-        <Button v-if="showApply" variant="outline" size="sm" @click="handleApply">
-          <Plus class="w-4 h-4 mr-1" />
-          新建申请
-        </Button>
-      </template>
+      <DetailRowList
+        :items="licenseApplications"
+        empty-text="该商机暂无许可证申请"
+        plain-rows
+        :row-actions="licenseApplicationRowActions"
+      >
+        <template v-if="loadError" #empty>
+          <div class="license-applications-error" role="alert">
+            许可证申请加载失败
+          </div>
+        </template>
 
-      <template #itemMain="{ item }">
-        <div class="flex items-center gap-2 min-w-0">
-          <Hash class="w-3 h-3 shrink-0 text-muted-foreground" />
-          <span class="font-medium text-foreground truncate">{{ item.application_number }}</span>
-        </div>
-      </template>
+        <template #itemMain="{ item }">
+          <EntityRow v-if="!isMobile" :name="item.application_number">
+            <!-- 申请单号 + 部署 · 到期 · 使用人数 · 合同 · 备注 -->
+            <template #name>
+              <div class="flex min-w-0 flex-col">
+                <span class="flex min-w-0 items-center gap-space-2">
+                  <Hash class="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span class="truncate text-body font-medium text-foreground">{{ item.application_number }}</span>
+                </span>
+                <span class="block min-w-0 truncate text-caption text-muted-foreground">
+                  <span class="inline-flex items-center gap-1">
+                    <Server class="w-3 h-3" aria-hidden="true" />
+                    部署: {{ getDeploymentName(item.deployment_info_id, deployments) }}
+                  </span>
+                  <span> · </span>
+                  <span
+                    class="inline-flex items-center gap-1"
+                    :class="{ 'text-danger': isExpired(item.expiry_date) }"
+                  >
+                    <Calendar class="w-3 h-3" aria-hidden="true" />
+                    到期: {{ formatExpiry(item) }}
+                  </span>
+                  <span> · 使用人数: {{ item.authorized_users }} 人</span>
+                  <span v-if="item.contract_name"> · </span>
+                  <span v-if="item.contract_name" class="inline-flex items-center gap-1">
+                    <FileText class="w-3 h-3" aria-hidden="true" />
+                    合同: {{ item.contract_name }}
+                  </span>
+                  <span v-if="item.remark"> · 备注: {{ item.remark }}</span>
+                </span>
+              </div>
+            </template>
+            <template #badges>
+              <Badge variant="status" :data-tone="getLicenseTypeInfo(item.license_type).tone" class="text-xs">
+                {{ getLicenseTypeInfo(item.license_type).label }}
+              </Badge>
+              <StatusBadge type="licenseApplication" :status="item.status ?? ''" size="small" />
+              <StatusBadge
+                v-if="isExpired(item.expiry_date)"
+                type="licenseStatus"
+                status="expired"
+                label="已过期"
+                size="small"
+              />
+            </template>
+            <template v-if="item.status === 'ISSUED' || (canDeleteApplication && item.status === 'DRAFT')" #actions>
+              <Tooltip v-if="item.status === 'ISSUED'">
+                <TooltipTrigger as-child>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-7 w-7"
+                    :aria-label="`下载申请 ${item.application_number} License 文件`"
+                    :disabled="downloadingApplicationId !== null"
+                    @click="handleDownload(item)"
+                  >
+                    <Loader2 v-if="downloadingApplicationId === item.id" class="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <Download v-else class="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" align="center">下载 License</TooltipContent>
+              </Tooltip>
+              <Button
+                v-if="canDeleteApplication && item.status === 'DRAFT'"
+                variant="ghost"
+                size="icon"
+                class="h-7 w-7"
+                :aria-label="`删除许可证申请 ${item.application_number}`"
+                @click="handleDeleteApplication(item.id)"
+              >
+                <Trash2 class="w-4 h-4" aria-hidden="true" />
+              </Button>
+            </template>
+          </EntityRow>
+          <div v-else class="flex items-center gap-2 min-w-0">
+            <Hash class="w-3 h-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span class="font-medium text-foreground truncate">{{ item.application_number }}</span>
+          </div>
+        </template>
 
-      <template #itemMeta="{ item }">
-        <span class="inline-flex items-center gap-1">
-          <Server class="w-3 h-3" />
-          部署: {{ getDeploymentName(item.deployment_info_id, deployments) }}
-        </span>
-        <span> · </span>
-        <span
-          class="inline-flex items-center gap-1"
-          :class="{ 'text-danger': isExpired(item.expiry_date) }"
-        >
-          <Calendar class="w-3 h-3" />
-          到期: {{ formatExpiry(item) }}
-        </span>
-        <span> · 使用人数: {{ item.authorized_users }} 人</span>
-        <span v-if="item.contract_name"> · </span>
-        <span v-if="item.contract_name" class="inline-flex items-center gap-1">
-          <FileText class="w-3 h-3" />
-          合同: {{ item.contract_name }}
-        </span>
-        <span v-if="item.remark"> · 备注: {{ item.remark }}</span>
-      </template>
+        <!-- 移动端沿用分行皮肤 -->
+        <template v-if="isMobile" #itemMeta="{ item }">
+          <span class="inline-flex items-center gap-1">
+            <Server class="w-3 h-3" aria-hidden="true" />
+            部署: {{ getDeploymentName(item.deployment_info_id, deployments) }}
+          </span>
+          <span> · </span>
+          <span
+            class="inline-flex items-center gap-1"
+            :class="{ 'text-danger': isExpired(item.expiry_date) }"
+          >
+            <Calendar class="w-3 h-3" aria-hidden="true" />
+            到期: {{ formatExpiry(item) }}
+          </span>
+          <span> · 使用人数: {{ item.authorized_users }} 人</span>
+          <span v-if="item.contract_name"> · </span>
+          <span v-if="item.contract_name" class="inline-flex items-center gap-1">
+            <FileText class="w-3 h-3" aria-hidden="true" />
+            合同: {{ item.contract_name }}
+          </span>
+          <span v-if="item.remark"> · 备注: {{ item.remark }}</span>
+        </template>
 
-      <template #itemBadges="{ item }">
-        <Badge variant="status" :data-tone="getLicenseTypeInfo(item.license_type).tone" class="text-xs">
-          {{ getLicenseTypeInfo(item.license_type).label }}
-        </Badge>
-        <StatusBadge type="licenseApplication" :status="item.status ?? ''" size="small" />
-        <StatusBadge
-          v-if="isExpired(item.expiry_date)"
-          type="licenseStatus"
-          status="expired"
-          label="已过期"
-          size="small"
-        />
-      </template>
-
-      <template #itemActions="{ item }">
-        <Tooltip v-if="item.status === 'ISSUED'">
-          <TooltipTrigger as-child>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="license-action-button license-action-button--primary"
-              :aria-label="`下载申请 ${item.application_number} License 文件`"
-              :disabled="downloadingApplicationId !== null"
-              @click.stop="handleDownload(item)"
-            >
-              <Loader2 v-if="downloadingApplicationId === item.id" class="w-4 h-4 animate-spin" />
-              <Download v-else class="w-4 h-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="center">下载 License</TooltipContent>
-        </Tooltip>
-        <Button
-          v-if="canDeleteApplication && item.status === 'DRAFT'"
-          variant="ghost"
-          size="icon"
-          class="license-action-button"
-          :aria-label="`删除许可证申请 ${item.application_number}`"
-          @click.stop="handleDeleteApplication(item.id)"
-        >
-          <Trash2 class="w-4 h-4 text-danger" />
-        </Button>
-      </template>
-    </ListCard>
+        <template v-if="isMobile" #itemBadges="{ item }">
+          <Badge variant="status" :data-tone="getLicenseTypeInfo(item.license_type).tone" class="text-xs">
+            {{ getLicenseTypeInfo(item.license_type).label }}
+          </Badge>
+          <StatusBadge type="licenseApplication" :status="item.status ?? ''" size="small" />
+          <StatusBadge
+            v-if="isExpired(item.expiry_date)"
+            type="licenseStatus"
+            status="expired"
+            label="已过期"
+            size="small"
+          />
+        </template>
+      </DetailRowList>
+    </DetailGroup>
   </div>
 </template>
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
+// 根元素只为承载宿主的 v-show：桌面不生成盒子，分组直接参与宿主列的排布；
+// 移动端恢复成列容器，两张卡片之间保持原有的移动端分组间距
 .license-panel {
-  display: flex;
-  flex-direction: column;
-  gap: $space-4;
+  display: contents;
 
   @media (max-width: $bp-sm - 1) {
+    display: flex;
+    flex-direction: column;
     gap: var(--mobile-section-gap);
   }
 }
 
-.license-action-button {
-  width: 32px;
-  height: 32px;
-  color: hsl(var(--muted-foreground));
-}
-
-.license-action-button--primary {
-  &:hover {
-    color: hsl(var(--brand));
-  }
-}
 
 .license-applications-error {
   width: 100%;

@@ -1,9 +1,10 @@
 # 列表卡片
 
-- **用途：**展示紧凑、可操作的同类型列表项，用于 Sheet、侧栏等受限空间。
+- **用途：**展示紧凑、可操作的同类型列表项，用于完整列表页、侧栏等受限空间。
+- **抽屉内不适用：**详情抽屉内的实体列表一律使用[纸面骨架与行型库](detail-sheet-rows.md)的 `DetailRowList` 与行型；本组件仅服务非抽屉页面。
 - **适用范围：**components 领域。
 - **权威性：**本主题是列表卡片的布局、交互与与其他组件选择的唯一事实来源。
-- **相关规范：**[组件索引](README.md) · [表格](table.md) · [卡片](card.md) · [间距与布局](../foundations/spacing-layout.md) · [颜色令牌](../foundations/color-tokens.md) · [动效与性能](../foundations/motion-performance.md) · [无障碍](../foundations/accessibility.md)
+- **相关规范：**[组件索引](README.md) · [纸面骨架与行型库](detail-sheet-rows.md) · [表格](table.md) · [卡片](card.md) · [间距与布局](../foundations/spacing-layout.md) · [颜色令牌](../foundations/color-tokens.md) · [动效与性能](../foundations/motion-performance.md) · [无障碍](../foundations/accessibility.md)
 
 ## 结构与内容
 
@@ -17,13 +18,13 @@
 |------|------------|---------|
 | **数据量** | ≤50 条 | >50 条需要分页 |
 | **交互** | 无需排序、筛选 | 排序、筛选是关键功能 |
-| **空间** | Sheet、侧栏等受限空间 | 完整页面列表视图 |
+| **空间** | 侧栏、页面内的受限面板 | 完整页面列表视图 |
 | **操作** | 每行操作按钮（编辑、删除） | 批量操作、行选择 |
 | **滚动** | 内容自然滚动，无分页 | 垂直滚动 + 固定分页 |
 | **比较** | 不需要跨行比较 | 需要跨行比较数据 |
 
 **选择原则：**
-- Sheet 内的实体列表（联系人、商机、合同等）优先使用列表卡片
+- 详情抽屉内的实体列表（联系人、商机、合同等）使用纸面骨架的行型库，不使用本组件
 - 完整列表页、需要复杂查询筛选的场景使用表格
 - 当数据量超过 50 条时，评估是否需要切换为表格或增加分页
 
@@ -31,7 +32,7 @@
 
 列表卡片使用[卡片](card.md)的基础层级：白色背景、圆角、轻量边框。标题栏与列表项之间以分隔线区分。
 
-标题栏包含标题文字和操作按钮（如"新建"），高度遵循[间距与布局](../foundations/spacing-layout.md)。位于详情抽屉（DetailSheet）内的列表卡片，标题栏右侧的创建/关联按钮统一使用小号白底描边规格（`variant="outline"`、`size="sm"`），避免与抽屉底栏主操作争抢黑色 Primary 视觉权重。列表项最小高度不低于 `--touch-target` 以满足触摸目标要求；宽视口单行 / 双行列表行高见[令牌数值](../foundations/token-values.md#间距与布局)的列表行高，悬停与选中用 `--wash-hover` / `--wash-selected`，内边距与标题栏保持一致节奏。受限内容区可使用紧凑态（`density="compact"`）：不渲染标题栏，标题只作为列表的可读名称；宽视口行高按列表单行，窄视口不低于 `--touch-target`。
+标题栏包含标题文字和操作按钮（如"新建"），高度遵循[间距与布局](../foundations/spacing-layout.md)。列表卡片的标题栏右侧创建/关联按钮统一使用小号白底描边规格（`variant="outline"`、`size="sm"`），避免与页面主操作争抢黑色 Primary 视觉权重。列表项最小高度不低于 `--touch-target` 以满足触摸目标要求；宽视口单行 / 双行列表行高见[令牌数值](../foundations/token-values.md#间距与布局)的列表行高，悬停与选中用 `--wash-hover` / `--wash-selected`，内边距与标题栏保持一致节奏。受限内容区可使用紧凑态（`density="compact"`）：不渲染标题栏，标题只作为列表的可读名称；宽视口行高按列表单行，窄视口不低于 `--touch-target`。
 
 列表项之间以轻量分隔线组织，不使用斑马纹背景。悬停仅用于可点击项的视觉反馈，使用[颜色令牌](../foundations/color-tokens.md)的语义背景色。
 
@@ -39,15 +40,15 @@
 
 `rowInteractive` 可传函数按行决定是否可点击；不可点击的行不呈现为按钮。可点击的列表项必须可通过键盘到达并显示焦点。行内操作按钮（编辑、删除）遵循[无障碍](../foundations/accessibility.md)的触摸目标与焦点规则。
 
-无数据、加载、失败状态必须呈现明确状态及后续动作（引导创建、重试）。默认空态内置 `ui/empty`（`density="compact"`，紧凑最小高度与 `--font-size-body` 柔和正文，具体数值见[令牌数值](../foundations/token-values.md)），保证同一抽屉内相邻子卡片等高、同字号、同色阶；业务面板不得通过 `#empty` 覆写为全尺寸 `DataViewStatePanel`，且卡片标题栏已有「+ 添加 / 管理成员」等入口时空态内不重复放置 CTA。错误态必须使用 `ErrorState` 或反馈条，不得与空态混用。状态过渡和减少动效遵循[动效与性能](../foundations/motion-performance.md)。
+无数据、加载、失败状态必须呈现明确状态及后续动作（引导创建、重试）。默认空态内置 `ui/empty`（`density="compact"`，紧凑最小高度与 `--font-size-body` 柔和正文，具体数值见[令牌数值](../foundations/token-values.md)），保证同一区域内相邻子卡片等高、同字号、同色阶；业务面板不得通过 `#empty` 覆写为全尺寸 `DataViewStatePanel`，且卡片标题栏已有「+ 添加 / 管理成员」等入口时空态内不重复放置 CTA。错误态必须使用 `ErrorState` 或反馈条，不得与空态混用。状态过渡和减少动效遵循[动效与性能](../foundations/motion-performance.md)。
 
 窄视口按[响应式与移动端](../foundations/responsive-mobile.md)收紧内边距，保持触摸目标合规。行内操作按钮在窄视口可折叠或垂直排列。
 
 ## 与表格的协作
 
 列表卡片与表格可以出现在同一产品中：
-- 客户详情 Sheet 内的实体列表使用列表卡片
-- 客户列表页、商机列表页使用表格
+- 客户列表页、商机列表页等完整页面使用表格
+- 非抽屉的受限面板使用列表卡片
 - 从列表卡片点击项可导航到完整列表页（表格视图）
 
 两者共享相同的设计令牌（颜色、字号、间距）以确保视觉一致性。

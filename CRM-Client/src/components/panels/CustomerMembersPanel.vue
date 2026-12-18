@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Plus, Pencil, Trash2, Loader2 } from 'lucide-vue-next'
+import { Pencil, Trash2, Loader2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -20,7 +20,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import ListCard from '@/components/crmwolf/ListCard.vue'
+import { DetailGroup, DetailRowList, PersonRow } from '@/components/ui/detail-sheet'
+import MobileMonogram from '@/components/crmwolf/MobileMonogram.vue'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import customerApi, {
   type CustomerMemberAccessLevel,
@@ -59,6 +61,8 @@ const loadingCandidates = ref(false)
 const editingMember = ref<CustomerMemberResponse | null>(null)
 const candidates = ref<CustomerMemberCandidate[]>([])
 
+const isMobile = useMobileViewport()
+
 const form = reactive({
   userId: '',
   memberRole: defaultCustomerMemberRole as CustomerMemberRole,
@@ -96,8 +100,6 @@ const openCreateDialog = async (): Promise<void> => {
   dialogOpen.value = true
   await loadCandidates()
 }
-
-defineExpose({ openCreate: openCreateDialog })
 
 const openEditDialog = async (member: CustomerMemberResponse): Promise<void> => {
   editingMember.value = member
@@ -156,6 +158,9 @@ const handleRemove = async (member: CustomerMemberResponse): Promise<void> => {
   }
 }
 
+// defineExpose 会被编译到 setup 顶部，必须引用已声明的函数：放在这里保证不在 TDZ 内。
+defineExpose({ openCreate: openCreateDialog, openEdit: openEditDialog, removeMember: handleRemove })
+
 watch(
   () => props.customerId,
   () => {
@@ -167,8 +172,16 @@ watch(
 
 const memberAvatarText = (member: CustomerMemberResponse): string | undefined => member.user_info?.name
 
+const memberName = (member: CustomerMemberResponse): string => member.user_info?.name ?? '-'
+
+/** 桌面行次行：角色 · 备注 */
+const memberMeta = (member: CustomerMemberResponse): string | undefined =>
+  [getRoleLabel(member.member_role), member.remark].filter(Boolean).join(' · ') || undefined
+
+const canManageMember = (member: CustomerMemberResponse): boolean => !props.readonly && member.can_manage
+
 const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
-  const manageable = !props.readonly && member.can_manage
+  const manageable = canManageMember(member)
   return [
     { id: 'edit', label: '编辑', icon: Pencil, visible: manageable, handler: (): void => { void openEditDialog(member) } },
     {
@@ -186,42 +199,57 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 
 <template>
   <div class="customer-members-panel">
-    <ListCard
+    <DetailGroup
       title="客户团队成员"
-      :items="members"
-      empty-text="暂无协作成员"
-      :avatar-text="memberAvatarText"
-      :row-actions="memberRowActions"
+      :count="members.length"
+      mobile-card
+      :action-label="canManage ? '添加成员' : undefined"
+      @action="openCreateDialog"
     >
-      <template #headerActions>
-        <Button v-if="canManage" size="sm" variant="outline" @click="openCreateDialog">
-          <Plus class="w-4 h-4 mr-1" />
-          添加成员
-        </Button>
-      </template>
+      <DetailRowList
+        :items="members"
+        empty-text="暂无协作成员"
+        plain-rows
+        :row-actions="memberRowActions"
+      >
+        <!-- 移动端行首单字头像 -->
+        <template v-if="isMobile" #itemAvatar="{ item }">
+          <MobileMonogram :name="memberAvatarText(item)" />
+        </template>
 
-      <template #itemMain="{ item }">
-        <span class="font-medium text-foreground truncate">{{ item.user_info?.name ?? '-' }}</span>
-      </template>
+        <template #itemMain="{ item }">
+          <PersonRow
+            v-if="!isMobile"
+            :name="memberName(item)"
+            :initial="memberName(item).charAt(0)"
+            :meta="memberMeta(item)"
+          >
+            <template #badge>
+              <Badge variant="secondary" class="text-xs">{{ getAccessLabel(item.access_level) }}</Badge>
+            </template>
+            <template v-if="canManageMember(item)" #actions>
+              <Button variant="ghost" size="icon" class="h-7 w-7" aria-label="编辑成员" @click="openEditDialog(item)">
+                <Pencil class="w-4 h-4" aria-hidden="true" />
+              </Button>
+              <Button variant="ghost" size="icon" class="h-7 w-7" aria-label="移除成员" @click="handleRemove(item)">
+                <Trash2 class="w-4 h-4" aria-hidden="true" />
+              </Button>
+            </template>
+          </PersonRow>
+          <span v-else class="font-medium text-foreground truncate">{{ memberName(item) }}</span>
+        </template>
 
-      <template #itemMeta="{ item }">
-        <span>{{ getRoleLabel(item.member_role) }}</span>
-        <span v-if="item.remark"> · {{ item.remark }}</span>
-      </template>
+        <!-- 移动端沿用分行皮肤 -->
+        <template v-if="isMobile" #itemMeta="{ item }">
+          <span>{{ getRoleLabel(item.member_role) }}</span>
+          <span v-if="item.remark"> · {{ item.remark }}</span>
+        </template>
 
-      <template #itemBadges="{ item }">
-        <Badge variant="secondary" class="text-xs">{{ getAccessLabel(item.access_level) }}</Badge>
-      </template>
-
-      <template #itemActions="{ item }">
-        <Button v-if="!readonly && item.can_manage" variant="ghost" size="icon" class="h-8 w-8" aria-label="编辑成员" @click="openEditDialog(item)">
-          <Pencil class="w-4 h-4" />
-        </Button>
-        <Button v-if="!readonly && item.can_manage" variant="ghost" size="icon" class="h-8 w-8 text-danger" aria-label="移除成员" @click="handleRemove(item)">
-          <Trash2 class="w-4 h-4" />
-        </Button>
-      </template>
-    </ListCard>
+        <template v-if="isMobile" #itemBadges="{ item }">
+          <Badge variant="secondary" class="text-xs">{{ getAccessLabel(item.access_level) }}</Badge>
+        </template>
+      </DetailRowList>
+    </DetailGroup>
 
     <Dialog v-model:open="dialogOpen">
       <DialogContent class="customer-member-dialog">
@@ -291,9 +319,13 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/tokens.scss' as *;
+
+// 根元素只为承载宿主的 v-show：不生成盒子，分组直接参与宿主列的排布
 .customer-members-panel {
-  margin-top: 0;
+  display: contents;
 }
+
 
 .customer-member-dialog__form {
   display: grid;

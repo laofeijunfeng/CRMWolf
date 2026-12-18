@@ -1,8 +1,6 @@
-import { readFileSync } from 'node:fs'
-import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
-import { compileStyleAsync, parse } from '@vue/compiler-sfc'
-import { defineComponent, h, type Component, type PropType } from 'vue'
+import { defineComponent, h, type PropType } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import type { PaymentPlanResponse, PaymentRecordInfo, PaymentRecordCreate, PaymentRecordUpdate } from '@/api/payment'
 
@@ -287,7 +285,6 @@ vi.mock('@/components/dialogs/EditRecordDialog.vue', () => ({
 }))
 
 import PaymentPlanDetailSheet from '@/components/panels/PaymentPlanDetailSheet.vue'
-import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 
 const paymentRecordFixture = (): PaymentRecordInfo => ({
   id: 501,
@@ -328,35 +325,6 @@ const getButtonByText = (wrapper: VueWrapper, text: string): DOMWrapper<Element>
   return button
 }
 
-const installPaymentPlanDetailStyles = async (): Promise<HTMLStyleElement> => {
-  const filePath = `${process.cwd()}/src/components/panels/PaymentPlanDetailContent.vue`
-  const { descriptor } = parse(readFileSync(filePath, 'utf8'), { filename: filePath })
-  const styleBlock = descriptor.styles[0]
-  const scopeId = (PaymentPlanDetailContent as Component & { __scopeId?: string }).__scopeId
-
-  if (styleBlock === undefined || scopeId === undefined) {
-    throw new Error('PaymentPlanDetailContent scoped styles are unavailable')
-  }
-
-  const tokensPath = `${process.cwd()}/src/styles/tokens.scss`
-  const result = await compileStyleAsync({
-    filename: filePath,
-    id: scopeId.replace('data-v-', ''),
-    source: styleBlock.content.replace('@/styles/tokens.scss', tokensPath),
-    scoped: styleBlock.scoped,
-    preprocessLang: styleBlock.lang,
-  })
-
-  if (result.errors.length > 0) {
-    throw result.errors[0]
-  }
-
-  const style = document.createElement('style')
-  style.textContent = result.code
-  document.head.append(style)
-  return style
-}
-
 describe('PaymentPlanDetailSheet', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -390,52 +358,6 @@ describe('PaymentPlanDetailSheet', () => {
     expect(wrapper.text()).toContain('¥50,000.00')
     expect(wrapper.text()).toContain('2 张')
     expect(wrapper.get('[data-testid="payment-record-list"]').attributes('data-record-count')).toBe('1')
-  })
-
-  it('keeps long customer and contract links wrapped inside their attribute cells', async () => {
-    const plan = paymentPlanFixture({
-      customer_name: '上海超长客户名称用于验证嵌套详情中的链接能够在网格单元格内安全换行',
-      contract_name: '年度企业数字化转型与长期运营支持服务超长合同名称用于验证网格内换行',
-    })
-    paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
-    const componentStyle = await installPaymentPlanDetailStyles()
-    const wrapper = mount(PaymentPlanDetailSheet, {
-      attachTo: document.body,
-      props: {
-        visible: true,
-        planId: 101,
-      },
-    })
-    onTestFinished(() => {
-      wrapper.unmount()
-      componentStyle.remove()
-    })
-    await flushPromises()
-
-    const customerLink = wrapper.get(`[aria-label="查看客户 ${plan.customer_name}"]`)
-    const contractLink = wrapper.get(`[aria-label="查看合同 ${plan.contract_name}"]`)
-
-    for (const link of [customerLink, contractLink]) {
-      const style = getComputedStyle(link.element)
-
-      expect(style.width).toBe('100%')
-      expect(['0', '0px']).toContain(style.minWidth)
-      expect(style.maxWidth).toBe('100%')
-      expect(style.height).toBe('auto')
-      expect(style.minHeight).toBe('20px')
-      expect(style.whiteSpace).toBe('normal')
-      expect(style.overflowWrap).toBe('anywhere')
-      expect(style.justifyContent).toBe('flex-start')
-      expect(style.textAlign).toBe('left')
-    }
-
-    await customerLink.trigger('click')
-    await contractLink.trigger('click')
-
-    expect(wrapper.emitted('view-customer')?.[0]).toEqual(['303', plan])
-
-    expect(wrapper.emitted('view-contract')?.[0]).toEqual([202, plan])
-
   })
 
   it('emits navigation seams (view-customer, view-contract, record-click) without routing', async () => {

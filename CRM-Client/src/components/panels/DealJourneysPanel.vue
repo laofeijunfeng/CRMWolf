@@ -1,15 +1,17 @@
 <script setup lang="ts">
 /**
- * DealJourneysPanel.vue - 业务旅程列表面板
+ * DealJourneysPanel.vue - 业务旅程面板组件
  *
- * 使用 ListCard 组件确保风格统一
+ * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 新建入口）+ DetailRowList + EntityRow；
+ * 移动端（< 768px）沿用分行皮肤与行内「复制」按钮。
  * 技术栈：shadcn-vue + base.css 设计令牌
  */
-import { nextTick, watch } from 'vue'
-import { Copy, Plus } from 'lucide-vue-next'
+import { computed, nextTick, watch } from 'vue'
+import { Copy } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import AmountText from '@/components/crmwolf/AmountText.vue'
-import ListCard from '@/components/crmwolf/ListCard.vue'
+import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { DealJourney } from '@/api/dealJourney'
 import { dealJourneyPurchaseTypeLabel } from '@/utils/dealJourney'
 
@@ -35,6 +37,8 @@ const emit = defineEmits<{
   copy: [journey: DealJourney]
 }>()
 
+const isMobile = useMobileViewport()
+
 const handleAdd = (): void => {
   emit('add')
 }
@@ -46,6 +50,9 @@ const handleView = (journey: DealJourney): void => {
 const handleCopy = (journey: DealJourney): void => {
   emit('copy', journey)
 }
+
+/** 高亮行必须留在 DOM 里才能恢复焦点：有高亮旅程时不折叠 */
+const collapse = computed<number | false>(() => (props.highlightedJourneyId !== null && props.highlightedJourneyId !== '' ? false : 4))
 
 watch(
   () => props.restoreFocusJourneyId,
@@ -60,29 +67,60 @@ watch(
 </script>
 
 <template>
-  <div class="deal-journeys-panel">
-    <ListCard
-      title="业务旅程"
+  <DetailGroup
+    class="min-w-0"
+    title="业务旅程"
+    :count="journeys.length"
+    mobile-card
+    :action-label="showAdd ? '新建商机' : undefined"
+    @action="handleAdd"
+  >
+    <DetailRowList
       :items="journeys"
       empty-text="暂无业务旅程"
       row-interactive
+      plain-rows
+      :collapse="collapse"
       :highlighted-item-id="highlightedJourneyId"
       @row-click="handleView"
     >
-      <template #headerActions>
-        <Button v-if="showAdd" variant="outline" size="sm" @click="handleAdd">
-          <Plus class="w-4 h-4 mr-1" />
-          新建商机
-        </Button>
-      </template>
-
       <template #itemMain="{ item }">
-        <span class="font-medium text-foreground truncate">
+        <EntityRow v-if="!isMobile" :name="item.name">
+          <!-- 名称 + 阶段 · 金额 · 采购类型 -->
+          <template #name>
+            <div class="flex min-w-0 flex-col">
+              <span class="truncate text-body font-medium text-foreground">{{ item.name }}</span>
+              <span class="block min-w-0 truncate text-caption text-muted-foreground">
+                <span>{{ item.current_board_stage_label }}</span>
+                <span> · </span>
+                <AmountText :value="item.amount" size="sm" tone="primary" />
+                <span v-if="dealJourneyPurchaseTypeLabel(item.purchase_type) !== null">
+                  · {{ dealJourneyPurchaseTypeLabel(item.purchase_type) }}
+                </span>
+              </span>
+            </div>
+          </template>
+          <template v-if="canCopy && item.primary_opportunity !== null" #actions>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="h-7 w-7"
+              data-testid="copy-customer-journey-opportunity"
+              :aria-label="`复制 ${item.name} 的商机`"
+              @click="handleCopy(item)"
+            >
+              <Copy class="w-4 h-4" aria-hidden="true" />
+            </Button>
+          </template>
+        </EntityRow>
+        <span v-else class="font-medium text-foreground truncate">
           {{ item.name }}
         </span>
       </template>
 
-      <template #itemMeta="{ item }">
+      <!-- 移动端沿用分行皮肤与行内复制 -->
+      <template v-if="isMobile" #itemMeta="{ item }">
         <span>{{ item.current_board_stage_label }}</span>
         <span> · </span>
         <AmountText :value="item.amount" size="sm" tone="primary" />
@@ -91,7 +129,7 @@ watch(
         </span>
       </template>
 
-      <template #itemActions="{ item }">
+      <template v-if="isMobile" #itemActions="{ item }">
         <Button
           v-if="canCopy && item.primary_opportunity !== null"
           type="button"
@@ -105,13 +143,6 @@ watch(
           复制
         </Button>
       </template>
-    </ListCard>
-  </div>
+    </DetailRowList>
+  </DetailGroup>
 </template>
-
-<style scoped lang="scss">
-
-.deal-journeys-panel {
-  min-width: 0;
-}
-</style>

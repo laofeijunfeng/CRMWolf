@@ -1,5 +1,4 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h, type VNode } from 'vue'
 import { describe, expect, it } from 'vitest'
 import LicensePanel from '../LicensePanel.vue'
 import type { DeploymentInfoResponse } from '@/api/deployment'
@@ -47,28 +46,7 @@ const licenseApplication = (status: LicenseApplicationResponse['status']): Licen
   contract_name: null
 })
 
-const ListCardStub = defineComponent({
-  props: {
-    title: { type: String, required: true },
-    items: { type: Array, required: true },
-    emptyText: { type: String, default: '' }
-  },
-  setup(props, { slots }): () => VNode {
-    const items = props.items as DeploymentInfoResponse[]
-    return () => h('section', { class: 'list-card-stub' }, [
-      h('h3', props.title),
-      ...(items.length === 0
-        ? [h('p', { class: 'list-card-empty-stub' }, props.emptyText)]
-        : items.map((item): VNode => h('div', { class: 'list-card-item-stub' }, [
-            slots['itemMain']?.({ item }),
-            slots['itemMeta']?.({ item }),
-            slots['itemBadges']?.({ item }),
-            slots['itemActions']?.({ item })
-          ])))
-    ])
-  }
-})
-
+// 直接渲染真实的分组与行列表，断言只依赖 aria-label 与文案
 const mountPanel = (options: { canDeleteDeployment?: boolean; canDeleteApplication?: boolean; licenseApplications?: LicenseApplicationResponse[] } = {}): VueWrapper => mount(LicensePanel, {
   props: {
     customerId: 'cus_1',
@@ -77,23 +55,6 @@ const mountPanel = (options: { canDeleteDeployment?: boolean; canDeleteApplicati
     showLicenseApplications: options.licenseApplications !== undefined,
     canDeleteDeployment: options.canDeleteDeployment ?? true,
     canDeleteApplication: options.canDeleteApplication ?? false
-  },
-  global: {
-    stubs: {
-      ListCard: ListCardStub,
-      Server: true,
-      Button: defineComponent({
-        inheritAttrs: true,
-        setup(_, { attrs, slots }): () => VNode {
-          return () => h('button', attrs, slots['default']?.())
-        }
-      }),
-      Badge: defineComponent({
-        setup(_, { slots }): () => VNode {
-          return () => h('span', slots['default']?.())
-        }
-      })
-    }
   }
 })
 
@@ -170,7 +131,7 @@ describe('LicensePanel empty state', () => {
   it('shows the opportunity-scoped sentence when the opportunity has no application', () => {
     const wrapper = mountPanel({ licenseApplications: [] })
 
-    expect(wrapper.get('.list-card-empty-stub').text()).toBe('该商机暂无许可证申请')
-    expect(wrapper.findAll('.list-card-empty-stub')).toHaveLength(1)
+    expect(wrapper.get('[role="status"]').text()).toBe('该商机暂无许可证申请')
+    expect(wrapper.findAll('[role="status"]')).toHaveLength(1)
   })
 })
