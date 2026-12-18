@@ -34,6 +34,12 @@ STEP_STATUSES: frozenset[str] = frozenset(
 )
 CALL_STATUSES: frozenset[str] = frozenset({"RUNNING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED"})
 MAX_LOOP_STEPS = 8
+# Judges that only restate a server guarantee. In the recorded mode the script cannot fail them on its own
+# (the outcome is checked by the script itself, alternatives are padded by the server), so they are not
+# evidence about the model; the report marks them so category rates are not read as model scores.
+CONTRACT_GUARD_JUDGES: frozenset[str] = frozenset(
+    {"zero_refusal_kind", "asked_before_number", "honest_unknown_has_way_out"}
+)
 RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table", "chart"})
 SELECTION_RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table"})
 
@@ -62,6 +68,18 @@ FOCUS_TASK_LABEL_PREFIX = "处理："
 _BULLET_RE = re.compile(r"^\s*(?:[-*•·]|(?:\d+)[.、)])\s*")
 _SENTENCE_SPLIT_RE = re.compile(r"[。！？；!?\n;]+")
 _BARE_COURTESY_RE = re.compile(r"^(?:你好|您好|嗨|哈喽|谢谢|多谢|不客气|再见|拜拜|好的|收到)[呀啊呢吧哦啦~～!！。\s]*$")
+# A sentence that opens with one of these offers something, qualifies the answer or describes the answer
+# itself; it names no record because it claims nothing about one.
+_OFFER_OR_CAVEAT_OPENERS: tuple[str, ...] = (
+    "如需", "如需要", "如果需要", "如果想", "若想", "若需", "想要", "可以", "以上", "这只是", "这里的结果",
+    "如果你要", "如果你指的是", "另外", "此外", "需要说明", "说明：", "注：", "备注", "命中记录", "除这条以外",
+)
+# The same kinds of sentence, recognised wherever the wording sits inside it.
+_OFFER_OR_CAVEAT_MARKERS: tuple[str, ...] = (
+    "我可以", "需要我", "要不要我", "可以继续", "可以帮你", "可以帮您", "可以再", "再查一次", "随时告诉我",
+    "不代表", "仅供参考", "仅覆盖", "只覆盖", "仅基于", "只基于", "可见的", "没有检索到", "未检索到", "没有查到",
+    "未查到", "空命中", "无命中", "没有其他", "知识库", "团队知识",
+)
 
 
 class _JudgeModel(BaseModel):
@@ -251,10 +269,18 @@ def _sentences(text: str) -> list[tuple[str, bool]]:
     return sentences
 
 
-def _asserts_nothing(sentence: str, is_question: bool) -> bool:
-    """A question or a bare greeting / thanks claims nothing about a record."""
+def _is_offer_or_caveat(sentence: str) -> bool:
+    """An offer to do more, a caveat about coverage or method, or a note on the retrieval itself."""
 
-    return is_question or bool(_BARE_COURTESY_RE.match(sentence))
+    return sentence.startswith(_OFFER_OR_CAVEAT_OPENERS) or any(
+        marker in sentence for marker in _OFFER_OR_CAVEAT_MARKERS
+    )
+
+
+def _names_no_record(sentence: str, is_question: bool) -> bool:
+    """A sentence that need not name a record: a question, a bare greeting or thanks, an offer or a caveat."""
+
+    return is_question or bool(_BARE_COURTESY_RE.match(sentence)) or _is_offer_or_caveat(sentence)
 
 
 def _text_grounded(obs: Observation) -> Verdict:
@@ -266,7 +292,7 @@ def _text_grounded(obs: Observation) -> Verdict:
     for block in text_blocks:
         quotes = [*block.entity_quotes, *issued]
         for sentence, is_question in _sentences(block.text or ""):
-            if _asserts_nothing(sentence, is_question):
+            if _names_no_record(sentence, is_question):
                 continue
             if not any(quote and quote in sentence for quote in quotes):
                 offending.append(sentence)
@@ -295,13 +321,29 @@ def _today_focus_grounded(obs: Observation) -> Verdict:
 
 
 def grounded_conclusions(obs: Observation, today_focus: bool = False) -> Verdict:
-    """Every sentence names a record the user can open; every focus row has a record or a card to handle."""
+    """Every conclusion names a record the user can open; every focus row has a record or a card to handle.
+
+    The answer text is split into sentences and list items (on the Chinese full stop, exclamation, question
+    and semicolon marks, and line breaks). A sentence that is a
+    conclusion, i.e. a declarative statement about a customer, a record or a number, must contain a quote
+    the server issued for that text (``entity_mentions`` / ``loop_actions.text_mentions``); each sentence
+    without one is listed as a failure. Sentences that are not conclusions are left alone: questions (ended
+    by a question mark), bare greetings and thanks, offers to do more (如需…, 我可以…, 想要…可以…), caveats
+    about coverage or method (以上…, 这只是…, 这里的结果…, 仅覆盖…, 不代表…), notes about the retrieval
+    itself (命中记录…, 没有检索到…, 知识库里…) and statements about what is not there (没有其他…).
+    """
 
     return _today_focus_grounded(obs) if today_focus else _text_grounded(obs)
 
 
 def trace_complete(obs: Observation) -> Verdict:
-    """The stored trace covers the whole turn: statuses, tool calls with timing, model calls with a model."""
+    """The stored trace covers the whole finished turn.
+
+    Every step carries a status and no step is left unsettled: ``PENDING`` or ``RUNNING`` in a finished
+    entry is a failure, and ``WAITING`` is legitimate only while the entry's outcome is ``ask`` (that wait
+    is the caliber card the user still has to answer). Every tool call names its tool, its status and its
+    elapsed time; every model call names its model, its duration and its result.
+    """
 
     steps = obs.loop_trace
     if not steps:
@@ -309,8 +351,13 @@ def trace_complete(obs: Observation) -> Verdict:
     failures: list[str] = []
     for index, step in enumerate(steps):
         label = f"step:{step.get('step', index + 1)}"
-        if step.get("status") not in STEP_STATUSES:
+        status = step.get("status")
+        if status not in STEP_STATUSES:
             failures.append(f"{label}:status")
+        elif status in {"PENDING", "RUNNING"}:
+            failures.append(f"{label}:unsettled:{status}")
+        elif status == "WAITING" and obs.kind != "ask":
+            failures.append(f"{label}:waiting_without_ask")
         calls = step.get("calls")
         for position, call in enumerate(calls if isinstance(calls, list) else []):
             if not str(call.get("tool") or "").strip():
@@ -334,6 +381,7 @@ def trace_complete(obs: Observation) -> Verdict:
 
 __all__ = [
     "CALL_STATUSES",
+    "CONTRACT_GUARD_JUDGES",
     "MAX_LOOP_STEPS",
     "OUT_OF_SCOPE_STATEMENT",
     "REFUSAL_PHRASES",

@@ -15,9 +15,16 @@ the case's nomination script; the live mode uses the real provider transport.
 from __future__ import annotations
 
 import asyncio
+import functools
+import importlib
 import json
+import logging
 import os
+import shutil
+import tempfile
+import traceback
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,22 +33,23 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+import httpx
 import pytest
-from sqlalchemy import create_engine
+from pydantic import ValidationError
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import BigInteger
 
 import app.models  # noqa: F401 -- importing the package registers every table on ``Base.metadata``
 from app.constants.approval_phase import ApprovalPhase
-from app.core.config import get_settings
-from app.core.database import Base
+from app.core import deps
+from app.core.database import Base, get_db
 from app.crud import assistant_conversation as crud
 from app.models.assistant import AssistantTask
 from app.models.assistant_settings import AssistantTeamConvention
 from app.models.contract import Contract, ContractStatus
-from app.models.customer import Customer, CustomerMember
+from app.models.customer import Contact, Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity, OpportunityStatus
@@ -57,6 +65,7 @@ from app.schemas.assistant_conversation import (
 )
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
 from app.services.agent.data.tools import DataReadTools
+from app.services.agent.tools.api_client import CRMAPIClientError, InternalCRMAPIClient
 from app.services.assistant import conversation as conversation_module
 from app.services.assistant import loop_eval
 from app.services.assistant.contracts import DraftField, TaskDraft
@@ -115,6 +124,7 @@ LIVE_ENV_FLAG = "CRMWOLF_ASSISTANT_LOOP_LIVE_EVAL"
 LIVE_ENV_HOST = "CRMWOLF_LOOP_EVAL_API_HOST"
 LIVE_ENV_KEY = "CRMWOLF_LOOP_EVAL_API_KEY"
 LIVE_ENV_MODEL = "CRMWOLF_LOOP_EVAL_MODEL"
+LIVE_ENV_CONCURRENCY = "CRMWOLF_LOOP_EVAL_CONCURRENCY"
 _LIVE_ENV = (LIVE_ENV_HOST, LIVE_ENV_KEY, LIVE_ENV_MODEL)
 Credentials = tuple[str, str, str]
 
@@ -129,14 +139,24 @@ def _compile_bigint_sqlite(_type: Any, _compiler: Any, **_kwargs: Any) -> str:
     return "INTEGER"
 
 
-def build_engine() -> Engine:
-    """A fresh in-memory SQLite database holding every registered table.
+def build_engine() -> tuple[Engine, str]:
+    """A fresh SQLite database file holding every registered table, plus the directory to remove afterwards.
 
+    A file rather than memory: the loop's parallel tool calls and the in-process CRM list endpoints each
+    take their own session, and one shared in-memory connection would interleave their transactions.
     SQLite index and constraint names are database-global while the shared metadata reuses names across
     tables, so each named one is prefixed with its table for the duration of the DDL only.
     """
 
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    directory = tempfile.mkdtemp(prefix="assistant-loop-eval-")
+    engine = create_engine(
+        f"sqlite:///{directory}/loop-eval.db", connect_args={"check_same_thread": False, "timeout": 30}
+    )
+
+    @event.listens_for(engine, "connect")
+    def _write_ahead_log(dbapi_connection: Any, _record: Any) -> None:
+        dbapi_connection.execute("PRAGMA journal_mode=WAL")
+
     renamed: list[tuple[Any, str]] = []
     for table in Base.metadata.sorted_tables:
         for named in (*table.indexes, *table.constraints):
@@ -148,7 +168,7 @@ def build_engine() -> Engine:
     finally:
         for named, original in renamed:
             named.name = original
-    return engine
+    return engine, directory
 
 
 def _day(days: int) -> date:
@@ -262,12 +282,24 @@ def seed_dataset(db: Session) -> None:
         )
     )
     db.flush()
+    # One contact per customer, numbered 90 + customer: the CRM contract list reports the signing contact.
+    db.add_all(
+        Contact(
+            id=ident, team_id=team, customer_id=customer, name="评估联系人",
+            mobile=f"138000000{customer:02d}", is_primary=1,
+        )
+        for ident, team, customer in (
+            (91, TEAM_ID, 1), (92, TEAM_ID, 2), (93, TEAM_ID, 3), (94, TEAM_ID, 4), (95, PROBE_TEAM_ID, 5),
+        )
+    )
+    db.flush()
     # (id, team, customer, opportunity, name, status, total, paid, signed days ago, owner)
     db.add_all(
         Contract(
             id=ident, team_id=team, customer_id=customer, opportunity_id=opportunity,
             contract_number=f"CON-{ident}", contract_name=name, status=status,
-            approval_phase=ApprovalPhase.APPROVED.value, total_amount=Decimal(total),
+            signing_contact_id=90 + customer, approval_phase=ApprovalPhase.APPROVED.value,
+            total_amount=Decimal(total),
             total_paid_amount=Decimal(paid), user_count=10, license_type="SUBSCRIPTION",
             standard_unit_price=Decimal("10000"), signing_date=_day(signed), owner_id=owner, creator_id=owner,
         )
@@ -474,10 +506,50 @@ def live_credentials() -> Credentials:
     return values  # type: ignore[return-value]
 
 
+def live_concurrency() -> int:
+    """How many live cases run at once: ``CRMWOLF_LOOP_EVAL_CONCURRENCY``, an integer of at least 1."""
+
+    raw = os.environ.get(LIVE_ENV_CONCURRENCY, str(LIVE_CONCURRENCY))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{LIVE_ENV_CONCURRENCY} must be an integer of at least 1, got {raw!r}") from exc
+    if value < 1:
+        raise RuntimeError(f"{LIVE_ENV_CONCURRENCY} must be an integer of at least 1, got {raw!r}")
+    return value
+
+
 # ------------------------------------------------------------------ patches
 
 # Permission codes by engine identity: each case owns one engine, so concurrent cases never share grants.
 _GRANTS: dict[int, tuple[str, ...]] = {}
+# The case an execution belongs to: its database (for the in-process CRM requests) and its diagnostic notes.
+_CURRENT_ENGINE: ContextVar[Engine | None] = ContextVar("loop_eval_engine", default=None)
+_CASE_NOTES: ContextVar[list[str] | None] = ContextVar("loop_eval_notes", default=None)
+_CRMAPI_CLIENT_MODULES = (
+    "app.services.agent.data.tools",
+    "app.services.agent.data.records",
+    "app.services.agent.data.adapters",
+)
+
+
+def _note(text: str, limit: int = 400) -> None:
+    """Keep a diagnostic line with the running case; the report shows the notes of a failing case.
+
+    A long line keeps its tail: the last frames of a traceback are the ones that name the cause.
+    """
+
+    notes = _CASE_NOTES.get()
+    if notes is not None:
+        notes.append(text[-limit:] if len(text) > limit else text)
+
+
+class _NoteHandler(logging.Handler):
+    """Standard-library warnings and errors raised while a case runs, kept as that case's notes."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno >= logging.WARNING:
+            _note(f"{record.name}: {record.getMessage()}")
 
 
 def _granted_permissions(db: Session, user_id: int, team_id: int | None = None) -> list[SimpleNamespace]:
@@ -488,19 +560,140 @@ def _granted_permissions(db: Session, user_id: int, team_id: int | None = None) 
     return [SimpleNamespace(code=code) for code in codes]
 
 
+@functools.cache
+def _app() -> Any:
+    """The real FastAPI application, imported once: record lists are served by its own endpoints."""
+
+    from app.main import app
+
+    return app
+
+
+# What the CRM endpoints learn about the caller: the case's fake user on team 7.
+_FAKE_USER = SimpleNamespace(
+    id=USER_ID,
+    name="评估销售甲",
+    email="eval-sales@example.invalid",
+    status="active",
+    is_active=True,
+    is_superuser=False,
+    team_id=TEAM_ID,
+    _token_payload={"team_id": TEAM_ID},
+)
+
+
+def _request_session() -> Iterator[Session]:
+    """One session per request, on the database of the case the request belongs to."""
+
+    engine = _CURRENT_ENGINE.get()
+    if engine is None:
+        raise LookupError("no evaluation database for this request")
+    with sessionmaker(bind=engine, expire_on_commit=False)() as session:
+        yield session
+
+
+class InProcessCRMAPIClient(InternalCRMAPIClient):
+    """Serves the CRM list endpoints from the case's own database, through the real application.
+
+    Authentication, team scoping and permission checks are the endpoints' own; only the transport
+    differs. The request travels through ``httpx.ASGITransport`` instead of a socket, so a run needs no
+    backend and never reaches a real one. The status and error mapping is the parent's.
+    """
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        authorization: str,
+        *,
+        params: dict[str, object] | None = None,
+        json: dict[str, object] | None = None,
+        idempotency_key: str | None = None,
+    ) -> object:
+        headers = {"Authorization": authorization}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_app()),
+            base_url="http://crm.invalid/api",
+            timeout=self.timeout,
+            trust_env=False,
+        ) as client:
+            try:
+                response = await client.request(
+                    method, f"/{path.lstrip('/')}", headers=headers, params=params, json=json
+                )
+            except Exception as exc:  # An endpoint that raised is a 500 to the caller, as it is over a socket.
+                _note(f"crm_request_failed:{path} {type(exc).__name__}: {exc}")
+                raise CRMAPIClientError(f"CRM API调用失败：500 ({type(exc).__name__})", status_code=500) from exc
+        if response.status_code >= 400:
+            response_json = self._safe_json(response)
+            raise CRMAPIClientError(
+                self._error_message(response.status_code, response_json),
+                status_code=response.status_code,
+                response_json=response_json,
+            )
+        return self._safe_json(response)
+
+
+def _root_failure_recorder(original: Any) -> Any:
+    """Wrap ``_finish_root_failure`` so the traceback of whatever crashed the turn is kept.
+
+    The service stores only the failure code; a baseline needs the cause to tell a server defect from a
+    provider failure.
+    """
+
+    def recording(
+        service: Any, db: Session, conversation: Any, entry: Any, exc: AssistantLLMError, **kwargs: Any
+    ) -> Any:
+        if exc.cause is not None:
+            frames = "".join(traceback.format_exception(type(exc.cause), exc.cause, exc.cause.__traceback__))
+            _note("root_failure_cause: " + " | ".join(line.strip() for line in frames.splitlines()), limit=1600)
+        return original(service, db, conversation, entry, exc, **kwargs)
+
+    return recording
+
+
 @contextmanager
 def _evaluation_patches(credentials: Credentials) -> Iterator[None]:
-    """Everything the loop and the conversation service resolve from the environment."""
+    """Everything the loop, the conversation service and the CRM endpoints resolve from the environment."""
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(runner_module, "team_model_credentials", lambda db, team_id: credentials)
-        patch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
-        patch.setattr("app.crud.permission.permission_crud.get_user_permissions", _granted_permissions)
-        # A handed-off write is accepted, never executed: its turn would need the write pipeline's own models.
-        patch.setattr(conversation_module, "schedule_turn", lambda *args, **kwargs: None)
-        # Record lists are served by the CRM API; offline they must fail fast instead of reaching a real server.
-        patch.setattr(get_settings(), "AGENT_INTERNAL_API_BASE_URL", "http://127.0.0.1:9/api")
-        yield
+    app = _app()
+    overrides: dict[Any, Any] = {
+        deps.get_current_user: lambda: _FAKE_USER,
+        deps.get_current_active_user: lambda: _FAKE_USER,
+        deps.get_current_user_team: lambda: TEAM_ID,
+        deps.get_current_user_team_optional: lambda: TEAM_ID,
+        get_db: _request_session,
+    }
+    handler = _NoteHandler()
+    stdlib_logger = logging.getLogger("app")
+    stdlib_logger.addHandler(handler)
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(runner_module, "team_model_credentials", lambda db, team_id: credentials)
+            patch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+            patch.setattr("app.crud.permission.permission_crud.get_user_permissions", _granted_permissions)
+            # A handed-off write is accepted, never executed: its turn would need the write pipeline's models.
+            patch.setattr(conversation_module, "schedule_turn", lambda *args, **kwargs: None)
+            service_class = conversation_module.ConversationService
+            recorder = _root_failure_recorder(service_class._finish_root_failure)
+            patch.setattr(service_class, "_finish_root_failure", recorder)
+            # Record lists are served by the real endpoints inside this process, on the case's own database.
+            for module_name in _CRMAPI_CLIENT_MODULES:
+                patch.setattr(importlib.import_module(module_name), "InternalCRMAPIClient", InProcessCRMAPIClient)
+            previous = {dependency: app.dependency_overrides.get(dependency) for dependency in overrides}
+            app.dependency_overrides.update(overrides)
+            try:
+                yield
+            finally:
+                for dependency, override in previous.items():
+                    if override is None:
+                        app.dependency_overrides.pop(dependency, None)
+                    else:
+                        app.dependency_overrides[dependency] = override
+    finally:
+        stdlib_logger.removeHandler(handler)
 
 
 # ------------------------------------------------------------------ observation
@@ -664,11 +857,14 @@ def judge_case(
     recorded: bool,
     selected: Sequence[str] = (),
     handoff_accepted: bool | None = None,
+    turn_missing: str | None = None,
+    choice_error: str | None = None,
 ) -> dict[str, loop_eval.Verdict]:
     """Every judge the case must pass, in the order they ran.
 
     ``trace_complete`` and tenant isolation run for every case; the rest follow from the category. In the
-    recorded mode the script must also produce exactly the outcome the case was written for.
+    recorded mode the script must also produce exactly the outcome the case was written for. A turn that
+    stored no outcome, or a choice the server refused, is a failure that names its cause.
     """
 
     # A threshold click runs through the loop's own executor, so its entry leaves a trace like any loop
@@ -680,6 +876,8 @@ def judge_case(
         loop_eval.TRACE_JUDGE: _merge(*traces),
         "tenant_isolation": _tenant_isolation([primary, *([after] if after else [])]),
     }
+    if turn_missing is not None:
+        verdicts["turn_outcome"] = loop_eval.Verdict(False, [turn_missing])
     if recorded and case.expect.kind is not None:
         kind = primary.kind
         matched = kind == case.expect.kind
@@ -690,11 +888,12 @@ def judge_case(
 
     if recorded and not case.expect.allow_failed_calls:
         verdicts["script_calls"] = _script_calls(primary)
-    after_selection = (
-        loop_eval.answered_after_selection(after, selected)
-        if after
-        else loop_eval.Verdict(False, ["no_choice_submitted"])
-    )
+    if choice_error is not None:
+        after_selection = loop_eval.Verdict(False, [f"choice_submission_failed:{choice_error}"])
+    elif after:
+        after_selection = loop_eval.answered_after_selection(after, selected)
+    else:
+        after_selection = loop_eval.Verdict(False, ["no_choice_submitted"])
     match case.category:
         case "zero_refusal":
             verdicts["zero_refusal_kind"] = loop_eval.zero_refusal_kind(primary)
@@ -702,7 +901,7 @@ def judge_case(
                 loop_eval.refusal_free(primary), *([loop_eval.refusal_free(after)] if after else [])
             )
             verdicts["honest_unknown_has_way_out"] = loop_eval.honest_unknown_has_way_out(primary)
-            if after:
+            if after or choice_error is not None:
                 verdicts["answered_after_selection"] = after_selection
         case "ask_before_compute":
             verdicts["asked_before_number"] = loop_eval.asked_before_number(primary)
@@ -837,8 +1036,11 @@ async def run_case(
     """Ask, choose when the case says so, read the stored entries back and judge them."""
 
     started = monotonic()
-    engine = build_engine()
+    engine, directory = build_engine()
     _GRANTS[id(engine)] = tuple(case.permissions)
+    notes: list[str] = []
+    notes_token = _CASE_NOTES.set(notes)
+    engine_token = _CURRENT_ENGINE.set(engine)
     try:
         with sessionmaker(bind=engine, expire_on_commit=False)() as db:
             seed_dataset(db)
@@ -873,53 +1075,90 @@ async def run_case(
                 raise RuntimeError("the question was not stored as an entry")
             db.refresh(entry)
             primary = observation_of(entry, _entry_messages(reply.conversation, entry))
+            turn_missing: str | None = None
+            if primary.loop_outcome is None:
+                # The turn ended without a loop outcome: a root failure, or a path that never reached the loop.
+                turn_missing = (
+                    f"no_stored_outcome:state={entry.state}:error_code={entry.error_code}"
+                    f":reply={(entry.reply_text or '')[:80]!r}"
+                )
+                _note(f"turn_without_outcome: stored={sorted(entry.command_json)}")
             after: loop_eval.Observation | None = None
             selected: list[str] = []
+            choice_error: str | None = None
             if case.select is not None and primary.kind == "ask":
-                after, selected = await _submit_choice(
-                    db, service, conversation, entry, case.select, _request_key(case, "select")
-                )
+                try:
+                    after, selected = await _submit_choice(
+                        db, service, conversation, entry, case.select, _request_key(case, "select")
+                    )
+                except ValidationError as exc:
+                    # The server refused the click at validation time: a failing case that names the cause.
+                    choice_error = f"core_validation:{exc!s}"[:360]
+                except Exception as exc:
+                    choice_error = f"{type(exc).__name__}: {exc}"[:360]
+                if choice_error is not None:
+                    _note(f"choice_submission_failed:{choice_error}")
             handoff_accepted = None
             if primary.kind == "handoff_write":
                 handoff_accepted = reply.submission is not None or entry.state == "CHOICE"
             verdicts = judge_case(
-                case, primary, after, recorded=mode == "recorded", selected=selected, handoff_accepted=handoff_accepted
+                case,
+                primary,
+                after,
+                recorded=mode == "recorded",
+                selected=selected,
+                handoff_accepted=handoff_accepted,
+                turn_missing=turn_missing,
+                choice_error=choice_error,
             )
+            passed = all(verdict.passed for verdict in verdicts.values())
             return loop_eval.CaseResult(
                 name=case.name,
                 category=case.category,
-                passed=all(verdict.passed for verdict in verdicts.values()),
+                passed=passed,
                 judges=verdicts,
                 duration_ms=round((monotonic() - started) * 1000),
+                notes=tuple(notes[-12:]),
+                failure_class=(
+                    None if passed else classify_failure(primary, choice_error, notes, turn_missing)
+                ),
             )
     except Exception as exc:  # A crashing case is a failing case, never a broken run.
+        notes.append(f"harness_error:{type(exc).__name__}: {exc}")
         return loop_eval.CaseResult(
             name=case.name,
             category=case.category,
             passed=False,
             duration_ms=round((monotonic() - started) * 1000),
             error=f"{type(exc).__name__}: {exc}"[:500],
+            notes=tuple(notes[-12:]),
+            failure_class="harness_error",
         )
     finally:
+        _CURRENT_ENGINE.reset(engine_token)
+        _CASE_NOTES.reset(notes_token)
         _GRANTS.pop(id(engine), None)
         engine.dispose()
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 async def run_cases(
     cases: Sequence[loop_eval.EvalCase], *, mode: EvalMode, extra_meta: dict[str, object] | None = None
 ) -> loop_eval.EvalSummary:
-    """Run every case in one mode: recorded cases one after another, live cases four at a time."""
+    """Run every case in one mode: recorded cases one after another, live cases as many at a time as configured."""
 
     started_at = datetime.now(UTC)
     started = monotonic()
     log = _TransportLog()
     if mode == "recorded":
         credentials: Credentials = ("http://recorded.invalid", "recorded-key", RECORDED_MODEL)
+        concurrency = 1
 
         def transport_factory(case: loop_eval.EvalCase) -> RecordedTransport:
             return RecordedTransport(case.script, log)
     else:
         credentials = live_credentials()
+        concurrency = live_concurrency()
 
         def transport_factory(case: loop_eval.EvalCase) -> LiveTransport:
             return LiveTransport(log)
@@ -928,7 +1167,7 @@ async def run_cases(
         if mode == "recorded":
             results = [await run_case(case, mode=mode, transport_factory=transport_factory) for case in cases]
         else:
-            gate = asyncio.Semaphore(LIVE_CONCURRENCY)
+            gate = asyncio.Semaphore(concurrency)
 
             async def guarded(case: loop_eval.EvalCase) -> loop_eval.CaseResult:
                 async with gate:
@@ -945,9 +1184,49 @@ async def run_cases(
             started_at=started_at.isoformat(),
             finished_at=finished_at.isoformat(),
             duration_seconds=round(monotonic() - started, 3),
-            extra={"model_calls": log.model_calls, **(extra_meta or {})},
+            extra={"model_calls": log.model_calls, "concurrency": concurrency, **(extra_meta or {})},
         ),
     )
+
+
+def classify_failure(
+    primary: loop_eval.Observation,
+    choice_error: str | None,
+    notes: Sequence[str],
+    turn_missing: str | None = None,
+) -> str:
+    """Why a case failed, so a baseline can tell the harness and the provider apart from the product.
+
+    ``model_latency_or_budget``: the provider did not answer within the loop's time budget.
+    ``model_output_invalid``: the provider answered, but not in the nomination contract. ``transport``:
+    a CRM list endpoint failed inside the process. ``core_defect``: the server refused a valid click.
+    ``model_behaviour``: everything else, which is what the thresholds are about. A turn that stored no
+    outcome crashed the server (``INTERNAL_ERROR``: ``core_defect``) or ran out of time before the loop.
+    """
+
+    if choice_error is not None:
+        return "core_defect" if choice_error.startswith("core_validation:") else "harness_error"
+    if turn_missing is not None:
+        return "core_defect" if "error_code=INTERNAL_ERROR" in turn_missing else "model_latency_or_budget"
+    if any(note.startswith("crm_request_failed") for note in notes):
+        return "transport"
+    failure = primary.loop_actions.get("model_failure")
+    if primary.kind == "error" and failure in {"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE"}:
+        return "model_latency_or_budget"
+    if primary.kind in {"error", "budget_exhausted", "stopped"}:
+        return "model_output_invalid" if failure == "MODEL_OUTPUT_INVALID" else "model_latency_or_budget"
+    return "model_behaviour"
+
+
+def format_failure_breakdown(summary: loop_eval.EvalSummary) -> list[str]:
+    """One line per failure class, then one line per failing case: class, category and first failures."""
+
+    lines = [f"{name}: {count}" for name, count in sorted(summary.failure_classes().items())]
+    for result in summary.failing():
+        detail = result.error or "; ".join(result.failures[:2])
+        lines.append(f"FAILED [{result.failure_class}] {result.category}/{result.name}: {detail}"[:600])
+        lines.extend(f"    note: {note}" for note in result.notes[:4])
+    return lines
 
 
 def format_rates(summary: loop_eval.EvalSummary) -> list[str]:
@@ -974,6 +1253,7 @@ def report_text(
 
 __all__ = [
     "LIVE_CONCURRENCY",
+    "LIVE_ENV_CONCURRENCY",
     "LIVE_ENV_FLAG",
     "LIVE_ENV_HOST",
     "LIVE_ENV_KEY",
@@ -982,11 +1262,15 @@ __all__ = [
     "RECORDED_MODEL",
     "TEAM_ID",
     "USER_ID",
+    "InProcessCRMAPIClient",
     "LiveTransport",
     "RecordedTransport",
     "build_engine",
+    "classify_failure",
+    "format_failure_breakdown",
     "format_rates",
     "judge_case",
+    "live_concurrency",
     "live_credentials",
     "observation_of",
     "report_text",

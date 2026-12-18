@@ -119,8 +119,13 @@ def _time_window_line(window: AnalyticsTimeWindow) -> str:
     return f"时间：{label or f'{window.start} ~ {window.end}'}"
 
 
-def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescription:
-    """The user-readable shape of one call: its source, its conditions and where its numbers can be checked."""
+def describe_call(
+    call: LoopToolCall, result: object | None = None, subject_name: str | None = None
+) -> CallDescription:
+    """The user-readable shape of one call: its source, its conditions and where its numbers can be checked.
+
+    ``subject_name`` is the record's name as the server resolved it; without it only the record's kind is written.
+    """
 
     # Each branch binds its own query under its own name: the call classes are not final, so one reused
     # name would be typed as the join of every branch above it.
@@ -150,8 +155,7 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
         records = call.query
         conditions = [_filter_line(records.resource, item) for item in records.filters[:4]]
         if records.related_to is not None:
-            # The record's kind only: its name in the nomination is model text, not a server fact.
-            conditions.append(f"关联：{object_label(records.related_to.resource)}记录")
+            conditions.append(f"关联：{subject_name or f'{object_label(records.related_to.resource)}记录'}")
         if records.sorts:
             conditions.append(
                 "排序："
@@ -165,8 +169,7 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
     if call.tool == "get_timeline":
         timeline = call.query
         subject = timeline.subject
-        # The record's kind only; the name in the nomination is model text, never a server fact.
-        conditions = [f"对象：{object_label(subject.resource)}记录"]
+        conditions = [f"对象：{subject_name or f'{object_label(subject.resource)}记录'}"]
         if timeline.since or timeline.until:
             conditions.append(f"时间：{timeline.since or '最早'} ~ {timeline.until or '今天'}")
         conditions.append(f"最多 {timeline.limit} 条")

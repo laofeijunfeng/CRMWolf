@@ -12,6 +12,8 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from app.core.config import get_settings
 from app.services.agent.bi.ambiguity_registry import AMBIGUITY_REGISTRY
 from app.services.agent.bi.orchestrator import (
@@ -22,9 +24,11 @@ from app.services.agent.bi.orchestrator import (
 )
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
 from app.services.agent.data.contracts import (
+    AggregateQuery,
     ContentSearchResult,
     MeasureResult,
     ThresholdCandidatesResult,
+    ThresholdSpec,
     TimelineResult,
 )
 from app.services.agent.data.tools import DataReadTools
@@ -108,6 +112,9 @@ _THRESHOLD_TITLE = "生成门槛候选"
 _CALIBER_TITLE = "确认统计口径"
 _HANDOFF_TITLE = "转交写入流程"
 _ANSWER_WAIT_TITLE = "回答当前等待"
+_CRASHED_STEP_TITLE = "这一步出错"
+_CRASHED_STEP_DESCRIPTION = "助手内部出错，这一步没有查完。"
+_CRASHED_TEXT = "这次没查完（助手内部出错）。可以重新回答。"
 
 
 class QueryLoopRunner:
@@ -194,101 +201,14 @@ class QueryLoopRunner:
                     ]
                 )
 
-        while steps_used < max_steps:
-            if stop_check is not None and stop_check():
-                stopped = True
-                cancelled = LoopTraceStep(
-                    step=steps_used + 1,
-                    title="未完成的查询",
-                    status="CANCELLED",
-                    description="用户停止；未完成的部分不出结论。",
-                )
-                trace.append(cancelled)
-                await emit(cancelled)
-                break
-            remaining = deadline - monotonic()
-            if remaining <= tool_timeout:
-                break
-            step_started = monotonic()
-            step_record = LoopTraceStep(step=steps_used + 1, title=_NOMINATING_TITLE, status="RUNNING")
-            trace.append(step_record)
-            nomination, failure_code = await self._nominate(
-                db,
-                team_id=team_id,
-                question=question,
-                permission_codes=permission_codes,
-                wait=wait,
-                observations=observations,
-                mode=mode,
-                records=records,
-                preferences=preferences,
-                conventions=conventions,
-                timeout_seconds=min(float(self._settings.ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS), remaining),
-                step_record=step_record,
-            )
-            step_record.model_ms = _elapsed_ms(step_started)
-            if nomination is None:
-                # A model failure is its own outcome: the step failed, and the copy says so instead of
-                # blaming the step or time budget.
-                step_record.status = "FAILED"
-                step_record.elapsed_ms = step_record.model_ms
-                step_record.description = _model_failure_description(failure_code)
-                await emit(step_record)
-                model_failure = failure_code
+        async def turn() -> LoopResult:
+            """The bounded loop and its closing; a fault inside it is caught by ``run`` and put on record."""
+
+            nonlocal last_threshold, model_failure, steps_used, stopped
+
+            while steps_used < max_steps:
                 if stop_check is not None and stop_check():
                     stopped = True
-                break
-            action = nomination.action
-            if action == "call_tools":
-                call_nomination = cast("CallToolsNomination", nomination)
-                steps_used += 1
-                step_record.title = _calls_title(call_nomination.calls)
-                await emit(step_record)
-                if wait is not None:
-                    # All data tools are read-only, but the model may not use a write handoff here.
-                    pass
-                if len(call_nomination.calls) > max_parallel:
-                    step_record.status = "FAILED"
-                    step_record.rejected = True
-                    step_record.description = f"一步最多 {max_parallel} 个只读调用；这次提名被驳回。"
-                    step_record.elapsed_ms = _elapsed_ms(step_started)
-                    await emit(step_record)
-                    continue
-                step_deadline = min(deadline, monotonic() + tool_timeout)
-                tool_started = monotonic()
-                call_results = await asyncio.gather(
-                    *[self._execute_call(call, base_context, step_deadline) for call in call_nomination.calls]
-                )
-                first_pass = list(call_results)
-                # One bounded read-only retry for only the failed calls; the first attempt stays in the trace.
-                failed = [item for item in call_results if not item.ok]
-                if failed and monotonic() < deadline - tool_timeout and not (stop_check and stop_check()):
-                    retry_deadline = min(deadline, monotonic() + tool_timeout)
-                    retried = await asyncio.gather(
-                        *[
-                            self._execute_call(call, base_context, retry_deadline)
-                            for call, result in zip(call_nomination.calls, call_results, strict=True)
-                            if not result.ok
-                        ]
-                    )
-                    retry_iter = iter(retried)
-                    call_results = [next(retry_iter) if not result.ok else result for result in call_results]
-                if stop_check is not None and stop_check():
-                    stopped = True
-                step_record.calls = _trace_calls(first_pass, call_results)
-                step_record.tool_ms = _elapsed_ms(tool_started)
-                step_record.elapsed_ms = _elapsed_ms(step_started)
-                step_record.status = "COMPLETED" if any(item.ok for item in call_results) else "FAILED"
-                for item in call_results:
-                    observations.append(item.observation())
-                    if item.ok:
-                        results.append(item.result)
-                        if isinstance(item.result, MeasureResult) and item.result.resolved_threshold is not None:
-                            for call in call_nomination.calls:
-                                if call.tool == "aggregate" and call.query.threshold is not None:
-                                    last_threshold = (call, call.query.threshold.field)
-                await emit(step_record)
-                if stopped:
                     cancelled = LoopTraceStep(
                         step=steps_used + 1,
                         title="未完成的查询",
@@ -298,66 +218,172 @@ class QueryLoopRunner:
                     trace.append(cancelled)
                     await emit(cancelled)
                     break
-                continue
-            if action == "today_focus":
-                tool_started = monotonic()
-                focus = await self.today_focus.build(
+                remaining = deadline - monotonic()
+                if remaining <= tool_timeout:
+                    break
+                step_started = monotonic()
+                step_record = LoopTraceStep(step=steps_used + 1, title=_NOMINATING_TITLE, status="RUNNING")
+                trace.append(step_record)
+                nomination, failure_code = await self._nominate(
                     db,
                     team_id=team_id,
-                    user_id=user_id,
-                    permission_codes=permission_codes,
-                    authorization=authorization,
-                )
-                step_record.title = _TODAY_FOCUS_TITLE
-                step_record.status = "COMPLETED"
-                step_record.tool_ms = _elapsed_ms(tool_started)
-                step_record.elapsed_ms = _elapsed_ms(step_started)
-                step_record.calls = [today_focus_call(step_record.tool_ms, _today_focus_rows(focus.blocks))]
-                await emit(step_record)
-                return LoopResult(
-                    kind="answer",
-                    text=focus.text,
-                    blocks=focus.blocks,
-                    process_steps=process_steps,
-                    trace=trace,
-                    suggested_actions=[*reanswer_actions(entry_public_id), *focus.actions],
-                    loop_actions={"read_only": True, "today_focus": True},
-                    links=focus.links,
-                    read_only=True,
-                )
-            if action == "answer":
-                answer_nomination = cast("LoopAnswer", nomination)
-                step_record.title = _ANSWER_TITLE
-                step_record.status = "COMPLETED"
-                step_record.elapsed_ms = _elapsed_ms(step_started)
-                await emit(step_record)
-                return self._answer(
-                    answer_nomination,
-                    results=results,
-                    entry_public_id=entry_public_id,
-                    last_threshold=last_threshold,
-                    process_steps=process_steps,
-                    trace=trace,
                     question=question,
                     permission_codes=permission_codes,
                     wait=wait,
                     observations=observations,
                     mode=mode,
-                    db=db,
-                    team_id=team_id,
+                    records=records,
+                    preferences=preferences,
+                    conventions=conventions,
+                    timeout_seconds=min(float(self._settings.ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS), remaining),
+                    step_record=step_record,
                 )
-            if action == "ask":
-                ask = cast("AskNomination", nomination).ask
-                if ask.kind == "threshold":
-                    step_record.title = _THRESHOLD_TITLE
-                    result = await self._threshold_ask(
+                step_record.model_ms = _elapsed_ms(step_started)
+                if nomination is None:
+                    # A model failure is its own outcome: the step failed, and the copy says so instead of
+                    # blaming the step or time budget.
+                    step_record.status = "FAILED"
+                    step_record.elapsed_ms = step_record.model_ms
+                    step_record.description = _model_failure_description(failure_code)
+                    await emit(step_record)
+                    model_failure = failure_code
+                    if stop_check is not None and stop_check():
+                        stopped = True
+                    break
+                action = nomination.action
+                if action == "call_tools":
+                    call_nomination = cast("CallToolsNomination", nomination)
+                    steps_used += 1
+                    step_record.title = _calls_title(call_nomination.calls)
+                    await emit(step_record)
+                    if wait is not None:
+                        # All data tools are read-only, but the model may not use a write handoff here.
+                        pass
+                    if len(call_nomination.calls) > max_parallel:
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = f"一步最多 {max_parallel} 个只读调用；这次提名被驳回。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        await emit(step_record)
+                        continue
+                    step_deadline = min(deadline, monotonic() + tool_timeout)
+                    tool_started = monotonic()
+                    call_results = await asyncio.gather(
+                        *[self._execute_call(call, base_context, step_deadline) for call in call_nomination.calls]
+                    )
+                    first_pass = list(call_results)
+                    # One bounded read-only retry for only the failed calls; the first attempt stays in the trace.
+                    failed = [item for item in call_results if not item.ok]
+                    if failed and monotonic() < deadline - tool_timeout and not (stop_check and stop_check()):
+                        retry_deadline = min(deadline, monotonic() + tool_timeout)
+                        retried = await asyncio.gather(
+                            *[
+                                self._execute_call(call, base_context, retry_deadline)
+                                for call, result in zip(call_nomination.calls, call_results, strict=True)
+                                if not result.ok
+                            ]
+                        )
+                        retry_iter = iter(retried)
+                        call_results = [next(retry_iter) if not result.ok else result for result in call_results]
+                    if stop_check is not None and stop_check():
+                        stopped = True
+                    step_record.calls = _trace_calls(first_pass, call_results)
+                    step_record.tool_ms = _elapsed_ms(tool_started)
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    step_record.status = "COMPLETED" if any(item.ok for item in call_results) else "FAILED"
+                    for item in call_results:
+                        observations.append(item.observation())
+                        if item.ok:
+                            results.append(item.result)
+                            if isinstance(item.result, MeasureResult) and item.result.resolved_threshold is not None:
+                                for call in call_nomination.calls:
+                                    if call.tool == "aggregate" and call.query.threshold is not None:
+                                        last_threshold = (call, call.query.threshold.field)
+                    await emit(step_record)
+                    if stopped:
+                        cancelled = LoopTraceStep(
+                            step=steps_used + 1,
+                            title="未完成的查询",
+                            status="CANCELLED",
+                            description="用户停止；未完成的部分不出结论。",
+                        )
+                        trace.append(cancelled)
+                        await emit(cancelled)
+                        break
+                    continue
+                if action == "today_focus":
+                    tool_started = monotonic()
+                    focus = await self.today_focus.build(
+                        db,
+                        team_id=team_id,
+                        user_id=user_id,
+                        permission_codes=permission_codes,
+                        authorization=authorization,
+                    )
+                    step_record.title = _TODAY_FOCUS_TITLE
+                    step_record.status = "COMPLETED"
+                    step_record.tool_ms = _elapsed_ms(tool_started)
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    step_record.calls = [today_focus_call(step_record.tool_ms, _today_focus_rows(focus.blocks))]
+                    await emit(step_record)
+                    return LoopResult(
+                        kind="answer",
+                        text=focus.text,
+                        blocks=focus.blocks,
+                        process_steps=process_steps,
+                        trace=trace,
+                        suggested_actions=[*reanswer_actions(entry_public_id), *focus.actions],
+                        loop_actions={"read_only": True, "today_focus": True},
+                        links=focus.links,
+                        read_only=True,
+                    )
+                if action == "answer":
+                    answer_nomination = cast("LoopAnswer", nomination)
+                    step_record.title = _ANSWER_TITLE
+                    step_record.status = "COMPLETED"
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    await emit(step_record)
+                    return self._answer(
+                        answer_nomination,
+                        results=results,
+                        entry_public_id=entry_public_id,
+                        last_threshold=last_threshold,
+                        process_steps=process_steps,
+                        trace=trace,
+                        question=question,
+                        permission_codes=permission_codes,
+                        wait=wait,
+                        observations=observations,
+                        mode=mode,
+                        db=db,
+                        team_id=team_id,
+                    )
+                if action == "ask":
+                    ask = cast("AskNomination", nomination).ask
+                    if ask.kind == "threshold":
+                        step_record.title = _THRESHOLD_TITLE
+                        result = await self._threshold_ask(
+                            db,
+                            team_id=team_id,
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            ask=ask,
+                            base_context=base_context,
+                            deadline=deadline,
+                            process_steps=process_steps,
+                            trace=trace,
+                            emit=emit,
+                            step_record=step_record,
+                            step_started=step_started,
+                            entry_public_id=entry_public_id,
+                        )
+                        return result
+                    return await self._registered_ambiguity(
                         db,
                         team_id=team_id,
                         user_id=user_id,
                         conversation_id=conversation_id,
                         ask=ask,
-                        base_context=base_context,
-                        deadline=deadline,
                         process_steps=process_steps,
                         trace=trace,
                         emit=emit,
@@ -365,87 +391,101 @@ class QueryLoopRunner:
                         step_started=step_started,
                         entry_public_id=entry_public_id,
                     )
-                    return result
-                return await self._registered_ambiguity(
-                    db,
-                    team_id=team_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    ask=ask,
-                    process_steps=process_steps,
-                    trace=trace,
-                    emit=emit,
-                    step_record=step_record,
-                    step_started=step_started,
-                    entry_public_id=entry_public_id,
-                )
-            if action == "cannot_answer":
-                cannot = cast("CannotAnswer", nomination)
-                step_record.title = _CANNOT_ANSWER_TITLE if steps_used else _UNDERSTAND_TITLE
-                step_record.status = "COMPLETED"
-                step_record.elapsed_ms = _elapsed_ms(step_started)
-                await emit(step_record)
-                return self._cannot_answer(
-                    cannot,
+                if action == "cannot_answer":
+                    cannot = cast("CannotAnswer", nomination)
+                    step_record.title = _CANNOT_ANSWER_TITLE if steps_used else _UNDERSTAND_TITLE
+                    step_record.status = "COMPLETED"
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    await emit(step_record)
+                    return self._cannot_answer(
+                        cannot,
+                        results=results,
+                        process_steps=process_steps,
+                        trace=trace,
+                        permission_codes=permission_codes,
+                        wait=wait,
+                        entry_public_id=entry_public_id,
+                    )
+                if action == "handoff_write":
+                    handoff = cast("HandoffWriteCall", nomination)
+                    _settle_without_process(step_record, _HANDOFF_TITLE, step_started)
+                    return LoopResult(
+                        kind="handoff_write",
+                        process_steps=process_steps,
+                        trace=trace,
+                        handoff={"capability": handoff.capability},
+                        read_only=False,
+                    )
+                if action == "answer_wait":
+                    wait_call = cast("AnswerWaitCall", nomination)
+                    _settle_without_process(step_record, _ANSWER_WAIT_TITLE, step_started)
+                    return LoopResult(
+                        kind="answer_wait",
+                        process_steps=process_steps,
+                        trace=trace,
+                        wait_answer=wait_call.model_dump(mode="json"),
+                        read_only=False,
+                    )
+                break
+
+            if stopped:
+                return self._closing(
+                    kind="stopped",
+                    text="已停止。已查到的步骤保留，未完成的部分不出结论。",
                     results=results,
                     process_steps=process_steps,
                     trace=trace,
-                    permission_codes=permission_codes,
-                    wait=wait,
                     entry_public_id=entry_public_id,
+                    permission_codes=permission_codes,
                 )
-            if action == "handoff_write":
-                handoff = cast("HandoffWriteCall", nomination)
-                _settle_without_process(step_record, _HANDOFF_TITLE, step_started)
-                return LoopResult(
-                    kind="handoff_write",
+            if model_failure is not None:
+                return self._closing(
+                    kind="error",
+                    text="模型这次没有回应，没查完。已查到的部分保留。",
+                    results=results,
                     process_steps=process_steps,
                     trace=trace,
-                    handoff={"capability": handoff.capability},
-                    read_only=False,
+                    entry_public_id=entry_public_id,
+                    permission_codes=permission_codes,
+                    model_failure=model_failure,
                 )
-            if action == "answer_wait":
-                wait_call = cast("AnswerWaitCall", nomination)
-                _settle_without_process(step_record, _ANSWER_WAIT_TITLE, step_started)
-                return LoopResult(
-                    kind="answer_wait",
-                    process_steps=process_steps,
-                    trace=trace,
-                    wait_answer=wait_call.model_dump(mode="json"),
-                    read_only=False,
-                )
-            break
-
-        if stopped:
             return self._closing(
-                kind="stopped",
-                text="已停止。已查到的步骤保留，未完成的部分不出结论。",
+                kind="budget_exhausted",
+                text="这次没查完（已到步数或时长上限）。已查到的部分保留，缺口是：还有步骤没执行完。",
                 results=results,
                 process_steps=process_steps,
                 trace=trace,
                 entry_public_id=entry_public_id,
                 permission_codes=permission_codes,
             )
-        if model_failure is not None:
+
+        try:
+            return await turn()
+        except Exception:
+            # An unexpected fault still ends the turn: the steps done so far stay on record and the owner is
+            # told plainly, instead of getting the write flow's failure copy on a read-only question.
+            logger.exception("query loop crashed: entry=%s step=%s", entry_public_id, steps_used + 1)
+            # The step that was in flight is settled as the failed one; no step is left running on a finished turn.
+            in_flight = trace[-1] if trace and trace[-1].status == "RUNNING" else None
+            fresh = LoopTraceStep(step=steps_used + 1, title=_CRASHED_STEP_TITLE)
+            crashed = in_flight if in_flight is not None else fresh
+            crashed.title = _CRASHED_STEP_TITLE
+            crashed.status = "FAILED"
+            crashed.description = _CRASHED_STEP_DESCRIPTION
+            if in_flight is None:
+                trace.append(crashed)
+            with contextlib.suppress(Exception):
+                await emit(crashed)
             return self._closing(
                 kind="error",
-                text="模型这次没有回应，没查完。已查到的部分保留。",
+                text=_CRASHED_TEXT,
                 results=results,
                 process_steps=process_steps,
                 trace=trace,
                 entry_public_id=entry_public_id,
                 permission_codes=permission_codes,
-                model_failure=model_failure,
+                model_failure="INTERNAL_ERROR",
             )
-        return self._closing(
-            kind="budget_exhausted",
-            text="这次没查完（已到步数或时长上限）。已查到的部分保留，缺口是：还有步骤没执行完。",
-            results=results,
-            process_steps=process_steps,
-            trace=trace,
-            entry_public_id=entry_public_id,
-            permission_codes=permission_codes,
-        )
 
     async def _nominate(
         self,
@@ -551,9 +591,15 @@ class QueryLoopRunner:
         step_record.calls = [trace_call(result, call_index=0)]
         step_record.tool_ms = result.elapsed_ms
         step_record.elapsed_ms = _elapsed_ms(step_started)
-        if not result.ok or candidates is None or len(candidates.candidates) < 2:
+        # A card is offered only for candidates the chosen threshold can actually be applied to.
+        usable = [
+            item
+            for item in (candidates.candidates if candidates is not None else [])
+            if _threshold_applies(ask.query, item.threshold)
+        ]
+        if not result.ok or candidates is None or len(usable) < 2:
             step_record.status = "FAILED"
-            step_record.description = "门槛候选生成失败，未执行计算。"
+            step_record.description = "门槛候选生成失败或不能用于这个指标，未执行计算。"
             await emit(step_record)
             return LoopResult(
                 kind="cannot_answer",
@@ -575,13 +621,13 @@ class QueryLoopRunner:
             prompt=ask.prompt or "这个门槛是多少？",
             query_template=ask.query,
             threshold_field=ask.threshold_field,
-            options=candidates.candidates,
+            options=usable,
             expires_at=(datetime.now(UTC) + timedelta(seconds=_TTL_SECONDS)).isoformat(),
             conversation_id=conversation_id,
             team_id=team_id,
             user_id=user_id,
         )
-        offered = "候选：" + "、".join(item.label for item in candidates.candidates)
+        offered = "候选：" + "、".join(item.label for item in usable)
         step_record.description = offered
         if len(step_record.calls[0].conditions) < _CONDITION_LIMIT:
             step_record.calls[0].conditions.append(offered)
@@ -873,6 +919,16 @@ def _trace_calls(first_pass: list[LoopToolResult], final: list[LoopToolResult]) 
         if last is not first:
             records.append(trace_call(last, call_index=index, attempt=2))
     return records
+
+
+def _threshold_applies(template: AggregateQuery, threshold: ThresholdSpec) -> bool:
+    """Whether the registered query contract accepts this threshold on this template (ratios only)."""
+
+    try:
+        AggregateCall(tool="aggregate", query=template.model_copy(update={"threshold": threshold}))
+    except ValidationError:
+        return False
+    return True
 
 
 def _settle_without_process(step_record: LoopTraceStep, title: str, step_started: float) -> None:

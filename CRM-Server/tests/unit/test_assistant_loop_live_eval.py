@@ -1,4 +1,3 @@
-
 """Opt-in real-model evaluation of the 3.0 sales-assistant loop (CRM-295).
 
 The same 65 cases as the recorded suite, driven by the real provider transport instead of a recorded script.
@@ -9,7 +8,9 @@ baseline; its thresholds are proposals until the first baseline is confirmed:
         CRMWOLF_LOOP_EVAL_MODEL=... pytest tests/unit/test_assistant_loop_live_eval.py -q -s --no-cov
 
 The report is written to ``CRMWOLF_LOOP_EVAL_REPORT`` (default ``/tmp/assistant-loop-live-eval.json``) and is
-the artifact a release attaches.
+the artifact a release attaches. ``CRMWOLF_LOOP_EVAL_CONCURRENCY`` sets how many cases run at once
+(default 4); every failing case is classified so provider latency, invalid model output, transport trouble
+and model behaviour can be told apart.
 """
 
 from __future__ import annotations
@@ -46,8 +47,7 @@ def test_live_model_meets_the_release_thresholds() -> None:
 
     print(f"\nmodel {summary.meta.model} · {summary.meta.duration_seconds}s · report {REPORT_PATH}")
     print("\n".join(harness.format_rates(summary)))
-    for result in summary.failing():
-        print(f"FAILED {result.name}: {json.dumps(list(result.failures), ensure_ascii=False)}")
+    print("\n".join(harness.format_failure_breakdown(summary)))
     assert not violations, "\n".join(
         f"{violation.metric} {violation.actual:.1%} < {violation.required:.1%}: {', '.join(violation.failing)}"
         for violation in violations

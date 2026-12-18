@@ -129,6 +129,9 @@ class RegisteredAmbiguityAsk(QueryContractModel):
 LoopAsk: TypeAlias = Annotated[ThresholdAsk | RegisteredAmbiguityAsk, Field(discriminator="kind")]
 
 
+_ALTERNATIVE_LABEL_LIMIT = 200
+
+
 class AlternativeQuestion(QueryContractModel):
     label: str = Field(min_length=1, max_length=200)
     # Optional: the model may name an answerable replacement. The server validates it when present.
@@ -293,7 +296,12 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
             action="cannot_answer",
             reason=flat.reason or "not_in_crm",
             missing=flat.missing,
-            alternatives=[AlternativeQuestion(label=label) for label in flat.alternatives],
+            # The wire shape limits only the count; a blank or over-long alternative is dropped or cut here.
+            alternatives=[
+                AlternativeQuestion(label=label[: _ALTERNATIVE_LABEL_LIMIT])
+                for label in flat.alternatives
+                if label.strip()
+            ],
         )
     if flat.action == "handoff_write":
         return HandoffWriteCall(action="handoff_write", capability=flat.capability)

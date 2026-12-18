@@ -387,7 +387,7 @@
     "script": [
       {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_yunshan", "resource": "customer", "public_id": "cus_yunshan", "display_name": "云杉科技"}, "limit": 10}}]},
       {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "报价", "mode": "keyword", "customer_public_id": "cus_yunshan"}}, {"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
-      {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "payment_plan", "measures": [{"key": "overdue", "operator": "sum", "field": "planned_amount", "rule": "overdue_plan"}, {"key": "planned", "operator": "sum", "field": "planned_amount"}], "group_by": ["contract"], "top_n": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "contract", "projection": ["contract_name", "total_amount", "signing_date", "status"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}, {"tool": "query_records", "query": {"resource": "payment_plan", "projection": ["plan_number", "stage_name", "planned_amount", "due_date"], "filters": [{"field": "status", "operator": "eq", "value": "OVERDUE"}]}}]},
       {"action": "answer", "text": "云杉科技的会议可以围绕续约报价、私有化部署方案和首期逾期回款来准备。"}
     ],
     "expect": {"kind": "answer", "min_tool_steps": 3}
@@ -435,7 +435,7 @@
     "script": [
       {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_yunshan", "resource": "customer", "public_id": "cus_yunshan", "display_name": "云杉科技"}, "limit": 10}}]},
       {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "续约", "mode": "keyword", "customer_public_id": "cus_yunshan"}}]},
-      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "sales_commitment", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}, {"tool": "query_records", "query": {"resource": "contract", "projection": ["contract_name", "total_amount", "signing_date"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_yunshan"}]}}]},
       {"action": "answer", "text": "云杉科技的续约风险主要在首期回款逾期和报价审批时限。"}
     ],
     "expect": {"kind": "answer", "min_tool_steps": 3}
@@ -459,6 +459,7 @@
     "script": [
       {"action": "call_tools", "calls": [{"tool": "aggregate", "query": {"resource": "opportunity", "measures": [{"key": "stalled", "operator": "count", "rule": "stalled_opportunity"}], "group_by": ["customer"], "top_n": 10}}]},
       {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_xingqiao", "resource": "customer", "public_id": "cus_xingqiao", "display_name": "星桥物流"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "follow_up_task", "projection": ["title", "status", "due_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_xingqiao"}]}}]},
       {"action": "call_tools", "calls": [{"tool": "search_content", "query": {"query": "试点", "mode": "keyword"}}]},
       {"action": "answer", "text": "星桥物流的试点商机已经停滞一段时间，可以从试点反馈切入约下次沟通。"}
     ],
@@ -552,7 +553,7 @@
     "question": "青竹数据最近发生了什么",
     "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
     "script": [
-      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_qingzhu", "resource": "customer", "public_id": "cus_qingzhu", "display_name": "青竹数据"}, "limit": 10}}]},
+      {"action": "call_tools", "calls": [{"tool": "get_timeline", "query": {"subject": {"ref_id": "customer:cus_qingzhu", "resource": "customer", "public_id": "cus_qingzhu", "display_name": "青竹数据"}, "limit": 10}}, {"tool": "query_records", "query": {"resource": "customer_activity", "projection": ["title", "occurred_at"], "filters": [{"field": "customer_id", "operator": "eq", "value": "cus_qingzhu"}]}}]},
       {"action": "answer", "text": "青竹数据最近有一次关于补齐等保合规材料的跟进任务。"}
     ],
     "expect": {"kind": "answer"}

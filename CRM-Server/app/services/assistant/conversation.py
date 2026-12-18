@@ -3094,7 +3094,7 @@ class ConversationService:
             LoopTraceStep,
         )
         from app.services.assistant.loop.runner import reanswer_actions
-        from app.services.assistant.loop.tools import LoopToolExecutor, trace_call
+        from app.services.assistant.loop.tools import LoopToolExecutor, LoopToolResult, trace_call
 
         assert isinstance(record, IssuedLoopClarification)
         if source_entry is None:
@@ -3166,8 +3166,20 @@ class ConversationService:
             deadline_at=deadline_at,
         )
         # The same executor the loop uses, so the chosen threshold is traced and audited like any other call.
-        executed = await LoopToolExecutor(DataReadTools()).execute(
-            AggregateCall(tool="aggregate", query=query), tool_context, deadline_at=deadline_at
+        try:
+            chosen = AggregateCall(tool="aggregate", query=query)
+        except ValidationError:
+            # A card issued before candidates were checked against the query contract cannot be computed.
+            chosen = None
+        executed = (
+            await LoopToolExecutor(DataReadTools()).execute(chosen, tool_context, deadline_at=deadline_at)
+            if chosen is not None
+            else LoopToolResult(
+                tool="aggregate",
+                ok=False,
+                error_code="QUERY_INVALID",
+                error_message="门槛只能用于占比，这个指标不能按门槛计算",
+            )
         )
         step = LoopTraceStep(
             step=1,

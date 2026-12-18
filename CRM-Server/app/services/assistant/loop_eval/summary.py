@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from app.services.assistant.loop_eval.cases import CATEGORIES, CATEGORY_MINIMUMS
-from app.services.assistant.loop_eval.judges import Verdict
+from app.services.assistant.loop_eval.judges import CONTRACT_GUARD_JUDGES, Verdict
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -36,6 +36,10 @@ class CaseResult:
     duration_ms: int = 0
     # The harness itself failed before the judges could run; such a case never passes.
     error: str | None = None
+    # Diagnostic lines the harness kept while the case ran (provider failures, transport errors, causes).
+    notes: tuple[str, ...] = ()
+    # Why the case failed; ``None`` when it passed. See the harness's ``classify_failure``.
+    failure_class: str | None = None
 
     @property
     def failures(self) -> tuple[str, ...]:
@@ -114,6 +118,15 @@ class EvalSummary:
 
     def failing(self) -> tuple[CaseResult, ...]:
         return tuple(result for result in self.results if not result.passed)
+
+    def failure_classes(self) -> dict[str, int]:
+        """How many cases failed for each reason; a run that passes everything reports nothing."""
+
+        counts: dict[str, int] = {}
+        for result in self.failing():
+            key = result.failure_class or "unclassified"
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
 
 @dataclass(frozen=True)
@@ -194,6 +207,9 @@ def to_report(
         "meta": meta_payload,
         "rates": summary.rates(),
         "thresholds": limits,
+        # Judges that only restate a server guarantee; their verdicts are not evidence about the model.
+        "contract_guard_judges": sorted(CONTRACT_GUARD_JUDGES),
+        "failure_classes": summary.failure_classes(),
         "violations": [
             {
                 "metric": violation.metric,
@@ -208,10 +224,15 @@ def to_report(
                 "name": result.name,
                 "category": result.category,
                 "passed": result.passed,
-                "judges": {judge: verdict.passed for judge, verdict in result.judges.items()},
+                "judges": {
+                    judge: {"passed": verdict.passed, "contract_guard": judge in CONTRACT_GUARD_JUDGES}
+                    for judge, verdict in result.judges.items()
+                },
                 "failures": list(result.failures),
                 "duration_ms": result.duration_ms,
                 **({"error": result.error} if result.error is not None else {}),
+                **({"failure_class": result.failure_class} if not result.passed else {}),
+                **({"notes": list(result.notes)} if not result.passed and result.notes else {}),
             }
             for result in summary.results
         ],

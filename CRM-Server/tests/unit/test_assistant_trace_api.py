@@ -16,6 +16,7 @@ from app.services.agent.data.contracts import (
     AggregateQuery,
     MeasureDefinition,
     MeasureResult,
+    MeasureSpec,
     ThresholdCandidate,
     ThresholdSpec,
     TimelineQuery,
@@ -53,7 +54,7 @@ from tests.unit.test_assistant_loop import (
     _FakeTools,
     _RecordingTransport,
 )
-from tests.unit.test_assistant_multi_conversation import FakeBI, Loop, loop_service, registered_ask
+from tests.unit.test_assistant_multi_conversation import FakeBI, Loop, customer, loop_service, registered_ask
 
 # The shared in-memory database, its permission stub and the HTTP client fixture live next to the seam tests.
 pytest_plugins = ("tests.unit.test_assistant_multi_conversation",)
@@ -401,7 +402,7 @@ async def test_only_the_two_uncovered_reasons_are_recorded_and_counted_per_week(
     assert client.get(path, params={"weeks": 53}).status_code == 422
 
 
-def _threshold_ask(conversation_id: int) -> LoopResult:
+def _threshold_ask(conversation_id: int, template: AggregateQuery | None = None) -> LoopResult:
     candidates = [
         ThresholdCandidate(
             label="≥ ¥100 万",
@@ -417,7 +418,8 @@ def _threshold_ask(conversation_id: int) -> LoopResult:
     record = IssuedLoopClarification(
         submit_action_id="loopclar_trace",
         prompt="「大合同」的门槛是多少？",
-        query_template=AggregateQuery(
+        query_template=template
+        or AggregateQuery(
             resource="contract",
             ratios=[
                 {
@@ -524,6 +526,47 @@ async def test_a_threshold_selection_is_traced_and_re_answerable_like_any_other_
     # The process block of that answer shows the same call as the record.
     block = next(item for item in message.ui.blocks if item.type == "process")
     assert [(shown.tool, shown.hits) for shown in block.items[0].calls] == [("aggregate", 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_card_issued_for_a_plain_measure_fails_closed_instead_of_crashing(db, monkeypatch):
+    # A card stored before candidates were checked against the query contract (a threshold applies to ratios only).
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    measures_only = AggregateQuery(
+        resource="contract",
+        measures=[MeasureSpec(key="big_count", operator="count", field="id")],
+    )
+
+    class _NeverTools:
+        def execute_sync(self, tool_name, query, context):
+            raise AssertionError("a call the contract rejects must never reach the data layer")
+
+    monkeypatch.setattr("app.services.agent.data.tools.DataReadTools", _NeverTools)
+    service = loop_service(Loop(_threshold_ask(conversation.id, template=measures_only)))
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "大合同数量占比是多少", "legacy-card"))
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+
+    reply = await service.clarify(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationClarificationRequest(
+            conversation_id=conversation.public_id,
+            submit_action_id="loopclar_trace",
+            value="0",
+            expected_version=view.version,
+            client_request_id="legacy-card-select",
+        ),
+    )
+
+    message = reply.conversation.messages[-1]
+    assert message.ui is not None
+    assert [block.type for block in message.ui.blocks] == ["process", "error"]
+    assert message.ui.blocks[1].message.startswith("没有执行成功（门槛只能用于占比，这个指标不能按门槛计算）")
+    trace = build_entry_trace(entry_of(db, conversation.id))
+    assert (trace.outcome, trace.steps[0].status) == ("cannot_answer", "FAILED")
+    assert trace.steps[0].calls[0].error_code == "QUERY_INVALID"
 
 
 @pytest.mark.asyncio
@@ -741,3 +784,38 @@ async def test_an_answer_to_a_waiting_task_keeps_its_loop_trace(db):
     )
     assert view.outcome == "answer_wait"
     assert [(step.title, step.status) for step in view.steps] == [("回答当前等待", "COMPLETED")]
+
+
+@pytest.mark.asyncio
+async def test_a_record_condition_carries_the_name_the_server_resolved(db, monkeypatch):
+    monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
+    monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    customer(db, "cus_tl", "云杉科技有限公司")
+    db.commit()
+    # The nomination may carry any text as the record's name; only the server's own name is recorded.
+    subject = EntityRef(ref_id="eref_c", resource="customer", public_id="cus_tl", display_name="模型随手写的名字")
+    result = await _timeline_runner(
+        _RecordingTransport(
+            [
+                {
+                    "action": "call_tools",
+                    "calls": [GetTimelineCall(tool="get_timeline", query=TimelineQuery(subject=subject))],
+                },
+                {"action": "answer", "text": "最近一次沟通在上周。"},
+            ]
+        )
+    ).run(
+        db,
+        team_id=1,
+        user_id=2,
+        conversation_id=1,
+        question="这家上周聊到哪",
+        permission_codes=frozenset({"customer:view:all"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_named",
+    )
+    call = result.trace[0].calls[0]
+    assert call.conditions[0] == "对象：云杉科技有限公司"
+    server_words = json.dumps([call.source, call.conditions], ensure_ascii=False)
+    assert "模型随手写的名字" not in server_words

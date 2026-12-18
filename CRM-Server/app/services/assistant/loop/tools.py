@@ -12,7 +12,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -109,7 +109,9 @@ class LoopToolExecutor:
                     asyncio.to_thread(self._sync_call, tool, call, call_context),
                     timeout=remaining,
                 )
-            described = describe_call(call, result)
+            # The record's name comes from the server's own resolver, never from the nomination's text.
+            subject_name = await asyncio.to_thread(_subject_name, call, call_context)
+            described = describe_call(call, result, subject_name=subject_name)
             scope_clipped, scope_clip_reason = scope_of(result)
             return LoopToolResult(
                 tool=tool,
@@ -170,6 +172,35 @@ class LoopToolExecutor:
         return {"title": call.title, "text": body[: int(get_settings().ASSISTANT_KNOWLEDGE_MAX_CHARS)]}
 
 
+def _subject_name(call: LoopToolCall, context: AgentToolContext) -> str | None:
+    """The record's own name as the server resolves it for this caller; None when it cannot be confirmed."""
+
+    from app.schemas.assistant_conversation import ConversationRecordRef
+    from app.services.assistant.context_records import UnviewableRecordError, resolve_records
+
+    query = getattr(call, "query", None)
+    ref = getattr(query, "subject", None) or getattr(query, "related_to", None)
+    if ref is None or ref.resource not in {"customer", "opportunity", "contract"}:
+        return None
+    try:
+        resolved = resolve_records(
+            context.db,
+            team_id=context.team_id,
+            user_id=int(context.user_id),
+            records=[
+                ConversationRecordRef(
+                    kind=cast("Literal['customer', 'opportunity', 'contract']", ref.resource),
+                    id=ref.public_id,
+                    source="mention",
+                )
+            ],
+            permission_codes=context.permission_codes,
+        )
+    except (UnviewableRecordError, ValueError):
+        return None
+    return resolved[0].name if resolved else None
+
+
 def _summary(call: LoopToolCall) -> str:
     try:
         raw = call.model_dump(mode="json")
@@ -179,11 +210,17 @@ def _summary(call: LoopToolCall) -> str:
 
 
 def _dump(value: Any) -> object:
+    """JSON-safe view of a result for the next nomination's prompt: models, lists of models, nested dicts."""
+
     if hasattr(value, "model_dump"):
         try:
             return value.model_dump(mode="json")
         except Exception:
             return str(value)
+    if isinstance(value, list):
+        return [_dump(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _dump(item) for key, item in value.items()}
     return value
 
 

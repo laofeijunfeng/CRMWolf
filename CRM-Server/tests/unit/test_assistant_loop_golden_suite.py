@@ -13,8 +13,11 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import ValidationError
 
 from app.services.assistant import loop_eval
+from app.services.assistant.failure_contract import AssistantFailureCode
+from app.services.assistant.model_transport import AssistantLLMError
 from tests.unit import assistant_loop_eval_harness as harness
 from tests.unit.assistant_loop_eval_harness import CASES_PATH, PROBE_MARKERS, THRESHOLDS_PATH
 
@@ -366,6 +369,127 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
         True,
         {},
     ),
+    (
+        "offer_to_fetch_more_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_block("text", text="如需看具体纪要原文或报价审批流程，我可以继续帮你取。", entity_quotes=[])]
+        ),
+        True,
+        {},
+    ),
+    (
+        "caveat_about_coverage_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(blocks=[_block("text", text="以上仅覆盖我可见的客户活动文字内容。")]),
+        True,
+        {},
+    ),
+    (
+        "another_caliber_offer_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="如果你要的是「已产生扩容回款或扩容类商机」的客户，那属于另一口径，我可以按回款或商机维度再查一次。",
+                )
+            ]
+        ),
+        True,
+        {},
+    ),
+    (
+        "retrieval_note_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_block("text", text="命中记录会随回答展示。\n在会议纪要里没有检索到关于报价审批的要求。")]
+        ),
+        True,
+        {},
+    ),
+    (
+        "knowledge_statement_names_no_record",
+        "grounded_conclusions",
+        lambda: _obs(blocks=[_block("text", text="不过团队知识库里有一份《报价审批流程》：报价审批按金额分档。")]),
+        True,
+        {},
+    ),
+    (
+        "caveat_beside_a_groundable_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="这只是按客户沟通文字做的内容检索，不代表 CRM 中有正式的预算字段。"
+                    "\n云杉科技的二期预算已经初步批准。",
+                    entity_quotes=["云杉科技"],
+                )
+            ]
+        ),
+        True,
+        {},
+    ),
+    (
+        "caveat_does_not_cover_the_next_sentence",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_block("text", text="以上仅覆盖文字内容。\n对方希望本月给出方案。", entity_quotes=["云杉科技"])]
+        ),
+        False,
+        {},
+    ),
+    (
+        "unnamed_customer_is_still_an_ungrounded_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="按客户活动与跟进纪要的文字内容检索，有客户在沟通中明确提到关注数据安全与访问审计。",
+                    entity_quotes=["青竹数据"],
+                )
+            ]
+        ),
+        False,
+        {},
+    ),
+    (
+        "bare_yes_is_an_ungrounded_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(blocks=[_block("text", text="是的，最近聊过", entity_quotes=["云杉科技"])]),
+        False,
+        {},
+    ),
+    (
+        "trace_with_a_running_step",
+        "trace_complete",
+        lambda: _obs(loop_outcome=_outcome("answer"), loop_trace=[_step(status="RUNNING")]),
+        False,
+        {},
+    ),
+    (
+        "trace_with_a_pending_step",
+        "trace_complete",
+        lambda: _obs(loop_outcome=_outcome("answer"), loop_trace=[_step(status="PENDING")]),
+        False,
+        {},
+    ),
+    (
+        "trace_waiting_while_the_entry_asks",
+        "trace_complete",
+        lambda: _obs(loop_outcome=_outcome("ask"), loop_trace=[_step(status="WAITING")]),
+        True,
+        {},
+    ),
+    (
+        "trace_waiting_under_an_answer",
+        "trace_complete",
+        lambda: _obs(loop_outcome=_outcome("answer"), loop_trace=[_step(status="WAITING")]),
+        False,
+        {},
+    ),
 ]
 
 
@@ -387,7 +511,9 @@ def test_golden_cases_meet_the_category_minimums_and_the_schema(cases: list[loop
     """The coverage gate: at least 30 / 10 / 8 / 17 cases, unique names, every nomination a valid wire object."""
 
     assert loop_eval.missing_category_minimums(cases) == {}
-    assert sum(loop_eval.category_counts(cases).values()) == sum(loop_eval.CATEGORY_MINIMUMS.values())
+    counts = loop_eval.category_counts(cases)
+    assert all(counts[category] >= minimum for category, minimum in loop_eval.CATEGORY_MINIMUMS.items())
+    assert sum(counts.values()) >= sum(loop_eval.CATEGORY_MINIMUMS.values())
     for case in cases:
         assert loop_eval.nominations(case), case.name
         assert case.expect.kind is not None, case.name
@@ -507,3 +633,124 @@ def test_thresholds_file_gates_the_live_run_only() -> None:
     }
     assert set(thresholds) == {*loop_eval.CATEGORIES, loop_eval.TRACE_JUDGE}
     assert all(0 <= value <= 1 for value in thresholds.values())
+
+
+def test_live_concurrency_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(harness.LIVE_ENV_CONCURRENCY, raising=False)
+    assert harness.live_concurrency() == harness.LIVE_CONCURRENCY == 4
+    monkeypatch.setenv(harness.LIVE_ENV_CONCURRENCY, "2")
+    assert harness.live_concurrency() == 2
+    for invalid in ("0", "-3", "four"):
+        monkeypatch.setenv(harness.LIVE_ENV_CONCURRENCY, invalid)
+        with pytest.raises(RuntimeError, match=harness.LIVE_ENV_CONCURRENCY):
+            harness.live_concurrency()
+
+
+def test_a_nomination_outside_the_contract_ends_as_the_loop_error_outcome(cases: list[loop_eval.EvalCase]) -> None:
+    """What the live run met twice: the model answers, but not in the nomination contract. The product turns
+    that into its own typed failure (one retry, then the error outcome); the harness must judge that outcome
+    instead of aborting the case."""
+
+    case = next(item for item in cases if item.name == "zr_avg_contract_amount")
+
+    class _ContractRefusingModel(harness.LiveTransport):
+        """The real transport and its retry; the provider always replies outside the nomination contract."""
+
+        async def _invoke_once(self, **kwargs: object) -> object:
+            invalid = ValidationError.from_exception_data(
+                "LoopNominationFlat", [{"type": "missing", "loc": ("action",), "input": {}}]
+            )
+            raise AssistantLLMError(
+                "问答循环提名：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID, cause=invalid
+            )
+
+    async def run() -> loop_eval.CaseResult:
+        with harness._evaluation_patches(("http://live.invalid", "key", "refusing-model")):
+            return await harness.run_case(
+                case, mode="live", transport_factory=lambda _: _ContractRefusingModel(harness._TransportLog())
+            )
+
+    result = asyncio.run(run())
+    assert result.error is None, result.error
+    assert result.judges["zero_refusal_kind"].failures == ["kind:error"]
+    assert result.judges[loop_eval.TRACE_JUDGE].passed, result.judges[loop_eval.TRACE_JUDGE].failures
+    assert result.failure_class == "model_output_invalid"
+    # The provider's typed failure is kept with the case, so a baseline can show why it ended this way.
+    assert any("MODEL_OUTPUT_INVALID" in note for note in result.notes), result.notes
+
+
+def test_failures_are_classified_so_a_baseline_can_tell_the_causes_apart() -> None:
+    def failed(kind: str, model_failure: object = None, notes: tuple[str, ...] = ()) -> loop_eval.Observation:
+        return _obs(loop_outcome=_outcome(kind), loop_actions={"model_failure": model_failure} if model_failure else {})
+
+    assert harness.classify_failure(failed("answer"), None, ()) == "model_behaviour"
+    assert harness.classify_failure(failed("error", "UPSTREAM_TIMEOUT"), None, ()) == "model_latency_or_budget"
+    assert harness.classify_failure(failed("error", "UPSTREAM_UNAVAILABLE"), None, ()) == "model_latency_or_budget"
+    assert harness.classify_failure(failed("error", "MODEL_OUTPUT_INVALID"), None, ()) == "model_output_invalid"
+    assert harness.classify_failure(failed("budget_exhausted"), None, ()) == "model_latency_or_budget"
+    assert (
+        harness.classify_failure(failed("answer"), None, ("crm_request_failed:/v1/contracts/ TypeError",))
+        == "transport"
+    )
+    assert harness.classify_failure(failed("ask"), "core_validation:threshold only applies", ()) == "core_defect"
+    assert harness.classify_failure(failed("ask"), "RuntimeError: boom", ()) == "harness_error"
+    no_outcome = "no_stored_outcome:state=READY:error_code=INTERNAL_ERROR:reply='处理失败'"
+    assert harness.classify_failure(_obs(), None, (), no_outcome) == "core_defect"
+    timed_out = "no_stored_outcome:state=READY:error_code=UPSTREAM_TIMEOUT:reply='…'"
+    assert harness.classify_failure(_obs(), None, (), timed_out) == "model_latency_or_budget"
+
+    crashed = loop_eval.CaseResult(
+        name="x", category="zero_refusal", passed=False, error="ValueError: x", failure_class="harness_error"
+    )
+    summary = loop_eval.summarize(
+        [crashed, _result("y", "zero_refusal")], loop_eval.RunMeta("recorded", "m", None, "", "", 0.0)
+    )
+    assert summary.failure_classes() == {"harness_error": 1}
+    report = loop_eval.to_report(summary)
+    assert report["failure_classes"] == {"harness_error": 1}
+    assert report["cases"][0]["failure_class"] == "harness_error"
+    assert "failure_class" not in report["cases"][1]
+
+
+def test_report_marks_the_judges_that_only_restate_a_server_guarantee(recorded: loop_eval.EvalSummary) -> None:
+    """``zero_refusal_kind``, ``asked_before_number`` and ``honest_unknown_has_way_out`` cannot fail a
+    recorded case on its own, so the report flags them instead of letting a category rate read as a model
+    score."""
+
+    report = loop_eval.to_report(recorded)
+    assert report["contract_guard_judges"] == sorted(
+        {"zero_refusal_kind", "asked_before_number", "honest_unknown_has_way_out"}
+    )
+    guards = {
+        judge for case in report["cases"] for judge, flagged in case["judges"].items() if flagged["contract_guard"]
+    }
+    assert guards == set(report["contract_guard_judges"])
+    for case in report["cases"]:
+        for judge in ("refusal_free", "grounded_conclusions", "multi_step", loop_eval.TRACE_JUDGE):
+            if judge in case["judges"]:
+                assert case["judges"][judge] == {"passed": True, "contract_guard": False}
+
+
+def test_a_crash_inside_the_loop_is_a_failing_case_that_names_the_cause(cases: list[loop_eval.EvalCase]) -> None:
+    """What the live run met as ``kind=None``: an exception inside the loop leaves the entry without a loop
+    outcome. The harness must fail the case, say that the server crashed, and keep the traceback."""
+
+    case = next(item for item in cases if item.name == "gc_minutes_visit")
+
+    async def crash(*args: object, **kwargs: object) -> object:
+        raise TypeError("describe_call got None where a str was expected")
+
+    async def run() -> loop_eval.CaseResult:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(harness.runner_module.QueryLoopRunner, "run", crash)
+            with harness._evaluation_patches(("http://live.invalid", "key", "model")):
+                return await harness.run_case(case, mode="live", transport_factory=lambda _: None)
+
+    result = asyncio.run(run())
+    assert result.error is None, result.error
+    assert result.failure_class == "core_defect"
+    assert result.judges["turn_outcome"].failures == [
+        "no_stored_outcome:state=READY:error_code=INTERNAL_ERROR:reply='处理失败，本次没有写入客户活动，请联系管理员。'"
+    ]
+    causes = [note for note in result.notes if note.startswith("root_failure_cause:")]
+    assert causes and "TypeError: describe_call got None" in causes[0], result.notes

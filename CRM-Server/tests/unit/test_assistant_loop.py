@@ -21,6 +21,8 @@ from app.services.agent.data.contracts import (
     MeasureDefinition,
     MeasureResult,
     MeasureSpec,
+    RuleInfo,
+    RuleQuery,
     ThresholdCandidate,
     ThresholdCandidatesResult,
     ThresholdSpec,
@@ -41,6 +43,7 @@ from app.services.assistant.loop import runner as runner_module
 from app.services.assistant.loop.composer import compose_today_focus_table
 from app.services.assistant.loop.contracts import (
     AggregateCall,
+    GetRulesCall,
     GetTimelineCall,
     IssuedLoopClarification,
     LookupKnowledgeCall,
@@ -926,6 +929,29 @@ async def test_a_threshold_card_whose_candidates_fail_can_be_re_answered(fake_db
 
 
 @pytest.mark.asyncio
+async def test_a_threshold_is_offered_only_when_the_query_contract_accepts_it(fake_db: Session) -> None:
+    # A threshold applies to ratios only: a card for a plain measure could never be computed.
+    measures_only = AggregateQuery(
+        resource="contract",
+        measures=[MeasureSpec(key="big_count", operator="count", field="id", rule="valid_contract")],
+    )
+    result = await _run_calls(
+        fake_db,
+        [],
+        transport=_FakeTransport(
+            [{"action": "ask", "ask_kind": "threshold", "query": measures_only, "threshold_field": "total_amount"}]
+        ),
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "cannot_answer" and result.clarification is None
+    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    assert (result.trace[0].status, result.trace[0].description) == (
+        "FAILED",
+        "门槛候选生成失败或不能用于这个指标，未执行计算。",
+    )
+
+
+@pytest.mark.asyncio
 async def test_an_unregistered_caliber_word_can_be_re_answered(fake_db: Session) -> None:
     result = await _run_answer(
         fake_db, _FakeTransport([{"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "nope"}])
@@ -970,3 +996,116 @@ async def test_model_written_names_never_enter_the_record_and_long_ones_cannot_b
     assert "很长的客户名" not in server_words and "很长的知识标题" not in server_words
     assert "很长的客户名" in timeline.arguments_summary
     assert all(len(line) <= 120 for line in timeline.conditions)
+
+
+class _FaultAfterFirstTransport(_RecordingTransport):
+    """The first nomination arrives; the second call dies with an unexpected fault, not a typed model failure."""
+
+    def __init__(self, first: object) -> None:
+        super().__init__([first])
+        self.calls = 0
+
+    async def ainvoke_structured(self, **kwargs):
+        self.calls += 1
+        if self.calls > 1:
+            raise RuntimeError("unexpected fault inside the loop")
+        return await super().ainvoke_structured(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_fault_inside_the_loop_ends_the_turn_with_the_steps_done_so_far(
+    fake_db: Session,
+) -> None:
+    frames: list[list[dict[str, object]]] = []
+
+    async def on_step(steps) -> None:
+        frames.append([step.to_dict() for step in steps])
+
+    runner = runner_module.QueryLoopRunner(
+        transport=_FaultAfterFirstTransport({"action": "call_tools", "calls": [_aggregate_call()]}),
+        data_tools=_FakeTools(),  # type: ignore[arg-type]
+    )
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="本月回款多少",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_crash",
+        on_step=on_step,
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    # The owner gets the read-only closing, never the write flow's「没有写入客户活动」copy, and can re-answer.
+    assert result.kind == "error"
+    assert result.text == "这次没查完（助手内部出错）。可以重新回答。"
+    assert result.loop_actions == {"read_only": True, "model_failure": "INTERNAL_ERROR"}
+    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    # The step that was done stays on record; the fault is its own failed step with a plain sentence.
+    assert [(step.step, step.title, step.status) for step in result.trace] == [
+        (1, "聚合回款", "COMPLETED"),
+        (2, "这一步出错", "FAILED"),
+    ]
+    assert result.trace[1].description == "助手内部出错，这一步没有查完。"
+    assert frames[-1] == result.process_steps
+    assert result.process_steps[-1]["status"] == "FAILED"
+
+
+@pytest.mark.asyncio
+async def test_over_long_or_blank_alternatives_from_the_model_do_not_crash_the_turn(fake_db: Session) -> None:
+    result = await _run_answer(
+        fake_db,
+        _FakeTransport(
+            [
+                {
+                    "action": "cannot_answer",
+                    "reason": "not_in_crm",
+                    "missing": "没有客户的行业字段",
+                    "alternatives": ["   ", "很" * 300, "看看本月回款明细"],
+                }
+            ]
+        ),
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "cannot_answer"
+    asked = [action.label for action in result.suggested_actions if action.type == "ask_question"]
+    assert asked == ["很" * 200, "看看本月回款明细"]
+
+
+@pytest.mark.asyncio
+async def test_a_tool_that_returns_a_list_of_rules_feeds_the_next_nomination(fake_db: Session) -> None:
+    class _RulesTools(_FakeTools):
+        def execute_sync(self, tool_name, query, context):
+            if tool_name == "get_rules":
+                return [
+                    RuleInfo(
+                        key="valid_contract", label="有效合同", definition="已签署且未作废", applies_to=["contract"]
+                    )
+                ]
+            return super().execute_sync(tool_name, query, context)
+
+    transport = _RecordingTransport(
+        [
+            {"action": "call_tools", "calls": [GetRulesCall(tool="get_rules", query=RuleQuery())]},
+            {"action": "answer", "text": "有效合同指已签署且未作废的合同。"},
+        ]
+    )
+    runner = runner_module.QueryLoopRunner(transport=transport, data_tools=_RulesTools())  # type: ignore[arg-type]
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="有效合同是什么意思",
+        permission_codes=frozenset({"contract:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_rules",
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "answer"
+    # The second nomination saw the rule list as JSON; before the fix this turn died with a TypeError.
+    follow_up = json.loads(transport.prompts[1])
+    assert follow_up["observations"][0]["result"][0]["key"] == "valid_contract"
