@@ -17,7 +17,8 @@ import { toast } from 'vue-sonner'
 import {
   AlertTriangle,
   FileText,
-  Lock
+  Lock,
+  MessageSquare
 } from 'lucide-vue-next'
 import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
@@ -31,6 +32,8 @@ import type {
 import type { ApprovalEntityId } from '@/api/approvalGeneric'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import ApprovalProcessStepper from './ApprovalProcessStepper.vue'
+import { ProgressDots } from '@/components/ui/detail-sheet'
+import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -94,6 +97,10 @@ const props = defineProps({
   mobileFooterTarget: {
     type: Object as PropType<HTMLElement | null>,
     default: null
+  },
+  compact: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -141,6 +148,37 @@ const shouldTeleportToMobileFooter = computed<boolean>(() => isMobile.value && p
 const actionButtonSize = computed<'default' | 'sm'>(() => (isMobile.value ? 'default' : 'sm'))
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
+// 抽屉紧凑形态：审批记录压成只读进度点
+const compactRecordTitle = (record: ApprovalRecord): string => {
+  switch (record.action) {
+    case 'SUBMIT':
+      return '提交申请'
+    case 'APPROVE':
+      return record.node_name != null && record.node_name.trim() !== '' ? `${record.node_name} · 通过` : '审批通过'
+    case 'REJECT':
+      return record.node_name != null && record.node_name.trim() !== '' ? `${record.node_name} · 驳回` : '审批驳回'
+    default:
+      return '撤回审批'
+  }
+}
+const compactSteps = computed<ProgressDotStep[]>(() => {
+  const steps: ProgressDotStep[] = records.value.map((record) => ({
+    key: `record-${record.id}`,
+    label: compactRecordTitle(record),
+    state: record.action === 'REJECT' ? 'rejected' : 'done'
+  }))
+  const currentNodeName = detail.value?.current_node_name?.trim() ?? ''
+  if (isPending.value && currentNodeName.length > 0) {
+    steps.push({ key: 'current-node', label: currentNodeName, state: 'current' })
+  }
+  return steps
+})
+
+// 紧凑形态只有进度点，最近一次驳回的理由必须单独露出（提交人要据此修改）
+const compactRejectComment = computed<string>(() => {
+  const rejected = [...records.value].reverse().find((record) => record.action === 'REJECT' && (record.comment ?? '').trim() !== '')
+  return rejected?.comment?.trim() ?? ''
+})
 
 const canSubmit = computed<boolean>(() => {
   const codes = SUBMIT_PERMISSIONS[props.entityType]
@@ -430,10 +468,10 @@ watch(
     </Empty>
 
     <!-- 详情态：PENDING / APPROVED / REJECTED / CANCELLED -->
-    <div v-else-if="detail" class="approval-process-generic__body">
+    <div v-else-if="detail" class="approval-process-generic__body" :class="{ 'approval-process-generic__body--compact': compact }">
       <!-- 标题 + 状态徽章 -->
       <div class="approval-process-generic__header">
-        <span class="approval-process-generic__title">{{ approvalTitle }}</span>
+        <span v-if="!compact" class="approval-process-generic__title">{{ approvalTitle }}</span>
         <ApprovalStatusBadge v-if="status" :status="status" size="small" />
       </div>
 
@@ -451,14 +489,19 @@ watch(
       />
 
       <!-- 当前节点意见 -->
-      <div v-if="detail?.current_node_name && records.length === 0" class="approval-process-generic__current-node">
+      <div v-if="!compact && detail?.current_node_name && records.length === 0" class="approval-process-generic__current-node">
         <span class="approval-process-generic__current-node-label">当前节点：</span>
         <span class="approval-process-generic__current-node-value">{{ detail.current_node_name }}</span>
       </div>
 
-      <!-- 审批流程 Stepper -->
+      <!-- 审批流程 Stepper（紧凑形态用只读进度点） -->
+      <ProgressDots v-if="compact && compactSteps.length > 0" :steps="compactSteps" />
+      <div v-if="compact && compactRejectComment !== ''" class="approval-process-generic__compact-reject">
+        <MessageSquare class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>{{ compactRejectComment }}</span>
+      </div>
       <ApprovalProcessStepper
-        v-if="records.length > 0"
+        v-else-if="!compact && records.length > 0"
         :records="records"
         :is-pending="isPending"
         :current-node-name="detail.current_node_name ?? ''"
@@ -634,6 +677,20 @@ watch(
   margin-top: $space-1;
   padding-top: $space-2;
   border-top: 1px solid hsl(var(--border));
+}
+
+.approval-process-generic__body--compact .approval-process-generic__header {
+  min-height: 24px;
+}
+
+.approval-process-generic__compact-reject {
+  display: flex;
+  align-items: flex-start;
+  gap: $space-1;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: $bp-sm - 1) {

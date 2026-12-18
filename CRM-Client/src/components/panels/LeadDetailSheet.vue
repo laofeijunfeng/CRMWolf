@@ -20,36 +20,36 @@ import { toast } from 'vue-sonner'
 import {
   Box,
   Building2,
-  Calendar,
   CheckCircle2,
   Compass,
-  Layers,
   MapPin,
   MessageSquare,
   Pencil,
   Phone,
   Plus,
   RefreshCw,
-  Tag,
   User,
 } from 'lucide-vue-next'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import {
+  DetailColumns,
+  DetailGroup,
+  DetailHero,
+  DetailInfoStrip,
   DetailSheetAddMenu,
-  DetailSheetDescription,
-  DetailSheetField,
-  DetailSheetFieldGrid,
   DetailSheetFooter,
-  DetailSheetHeader,
+  DetailSheetHead,
   DetailSheetKpiBox,
-  DetailSheetSectionCard,
   DetailSheetSkeleton,
   DetailSheetSurface,
-  DetailSheetTitle,
   MobileDetailBar,
+  PersonRow,
+  SpecTable,
+  type DetailInfoItem,
   type DetailSheetAddMenuItem,
+  type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -63,6 +63,7 @@ import {
   DialogFooter
 } from '@/components/ui/dialog'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
+import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import {
   DateField,
@@ -80,7 +81,7 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import FollowUpList from '@/components/FollowUpList.vue'
 import { leadApi, type LeadDetail, type LeadFollowUp, type LeadFollowUpCreate } from '@/api/lead'
 import { useUserStore } from '@/stores/user'
-import { formatLocalDate } from '@/utils/format'
+import { formatDateRelative, formatLocalDate } from '@/utils/format'
 
 // ==================== Props & Emits ====================
 interface Props {
@@ -125,6 +126,53 @@ const leadMobileAudit = computed<MobileAttributeAudit | null>(() => {
     creator: leadData.value.creator_info?.name,
     createdAt: formatDate(leadData.value.created_time),
   }
+})
+
+// ==================== 纸面抽屉（桌面）====================
+const leadFacts = computed<string[]>(() => {
+  if (!leadData.value) return []
+  const ownerName = leadData.value.owner_info?.name
+  return [
+    getAcquisitionSourceDisplayName(leadData.value),
+    leadData.value.city ?? '',
+    ownerName !== undefined && ownerName !== '' ? ownerName : '待分配',
+  ]
+})
+
+const leadInfoItems = computed<DetailInfoItem[]>(() => {
+  if (!leadData.value) return []
+  const latestFollowUp = followUps.value[followUps.value.length - 1]
+  const nextFollowTime = latestFollowUp?.next_follow_time ?? ''
+  const nextFollowAt = nextFollowTime !== '' ? new Date(nextFollowTime) : null
+  const nextFollowDisplay = nextFollowAt !== null && !Number.isNaN(nextFollowAt.getTime())
+    ? formatLocalDate(nextFollowAt)
+    : '-'
+  return [
+    {
+      key: 'recent_follow',
+      label: '最近跟进',
+      value: latestFollowUp ? formatDateRelative(latestFollowUp.created_time) : '-',
+      sub: latestFollowUp?.method,
+    },
+    { key: 'next_follow', label: '下次跟进', value: nextFollowDisplay, sub: latestFollowUp?.next_action },
+    { key: 'contact', label: '联系人', value: leadData.value.contact_name },
+    { key: 'company_scale', label: '公司规模', value: leadData.value.company_scale },
+  ]
+})
+
+const leadArchiveItems = computed<SpecTableItem[]>(() => {
+  if (!leadData.value) return []
+  return [
+    { key: 'source', label: '线索来源', value: getAcquisitionSourceDisplayName(leadData.value) },
+    { key: 'product', label: '产品', value: formatProductIntentName(leadData.value) },
+    { key: 'city', label: '所在城市', value: leadData.value.city },
+    { key: 'company_scale', label: '公司规模', value: leadData.value.company_scale },
+    { key: 'owner', label: '负责人' },
+    { key: 'creator', label: '创建人' },
+    { key: 'created_time', label: '创建时间', value: formatDate(leadData.value.created_time) },
+    { key: 'modified_time', label: '最后修改', value: formatDate(leadData.value.last_modified_time) },
+    { key: 'version', label: '版本', value: `v${leadData.value.version}` },
+  ]
 })
 
 // ==================== State ====================
@@ -337,33 +385,25 @@ watch(
         </template>
       </MobileDetailBar>
 
-      <!-- Header -->
-      <DetailSheetHeader class="lead-detail-sheet__header p-space-6 pb-space-4 border-b border-hairline">
-        <div class="flex items-center gap-space-4">
-          <Avatar v-if="leadData" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
-            <AvatarFallback>{{ leadData.lead_name?.charAt(0) || '线' }}</AvatarFallback>
-          </Avatar>
-          <div class="flex-1 min-w-0">
-            <DetailSheetTitle class="text-title font-semibold break-words">
-              {{ leadData?.lead_name || '线索详情' }}
-            </DetailSheetTitle>
-            <DetailSheetDescription class="flex items-center gap-space-2 mt-space-1">
-              <StatusBadge v-if="leadData" type="lead" :status="mapLeadStatus(leadData.status)" />
-            </DetailSheetDescription>
-          </div>
-          <DetailSheetKpiBox
-            v-if="leadData"
-            class="lead-detail-sheet__header-metric"
-            label="跟进次数"
-            :icon="MessageSquare"
-            :value="followUps.length"
-          />
-        </div>
-      </DetailSheetHeader>
+      <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+      <DetailSheetHead>
+        <DetailHero
+          :title="leadData?.lead_name || '线索详情'"
+          :initial="leadData?.lead_name?.charAt(0) || '线'"
+          :facts="leadFacts"
+        >
+          <template v-if="leadData" #badge>
+            <StatusBadge type="lead" :status="mapLeadStatus(leadData.status)" />
+          </template>
+          <template v-if="leadData" #kpi>
+            <DetailSheetKpiBox label="跟进次数" :value="followUps.length" />
+          </template>
+        </DetailHero>
+      </DetailSheetHead>
 
       <!-- Content -->
-      <ScrollArea class="flex-1 bg-background">
-        <div class="lead-detail-sheet__body relative p-space-6 flex flex-col gap-space-6 min-h-[600px] transition-opacity duration-200">
+      <ScrollArea class="flex-1">
+        <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
           <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
           <!-- 加载骨架屏 -->
           <template v-if="loading && !leadData">
@@ -402,7 +442,7 @@ watch(
               </div>
             </section>
 
-            <!-- 基本信息卡片 -->
+            <!-- 移动端属性卡（桌面由信息条与档案分组承担） -->
             <MobileAttributeCard
               v-if="isMobile"
               title="基本信息"
@@ -410,70 +450,73 @@ watch(
               :items="leadMobileItems"
               :audit="leadMobileAudit"
             />
-            <DetailSheetSectionCard v-else title="基本信息" class="info-card">
-              <DetailSheetFieldGrid>
-                <DetailSheetField
-                  label="线索来源"
-                  :icon="Tag"
-                  :value="getAcquisitionSourceDisplayName(leadData)"
-                />
-                <DetailSheetField
-                  label="产品"
-                  :icon="Layers"
-                  :value="formatProductIntentName(leadData)"
-                />
-                <DetailSheetField
-                  label="所在城市"
-                  :icon="MapPin"
-                  :value="leadData.city"
-                />
-                <DetailSheetField
-                  label="联系人"
-                  :icon="User"
-                  :value="leadData.contact_name"
-                />
-                <DetailSheetField
-                  label="联系电话"
-                  :icon="Phone"
-                  :value="leadData.contact_phone"
-                  tabular
-                />
-                <DetailSheetField
-                  label="公司规模"
-                  :icon="Building2"
-                  :value="leadData.company_scale"
-                />
-                <DetailSheetField label="负责人" :icon="User">
-                  <PersonAvatar
-                    :name="leadData.owner_info?.name"
-                    :avatar-url="leadData.owner_info?.avatar_url"
-                    :seed="leadData.owner_info?.id ?? leadData.owner_id"
-                  />
-                </DetailSheetField>
-                <DetailSheetField
-                  label="创建时间"
-                  :icon="Calendar"
-                  :value="formatDate(leadData.created_time)"
-                  tabular
-                />
-                <DetailSheetField label="创建人" :icon="User">
-                  <PersonAvatar
-                    :name="leadData.creator_info?.name"
-                    :avatar-url="leadData.creator_info?.avatar_url"
-                    :seed="leadData.creator_info?.id ?? leadData.creator_id"
-                  />
-                </DetailSheetField>
-              </DetailSheetFieldGrid>
-            </DetailSheetSectionCard>
 
-            <!-- 跟进记录卡片 -->
-            <DetailSheetSectionCard title="跟进记录" class="follow-up-card" content-class="p-0">
-              <template #action>
-                <Button variant="outline" size="sm" class="max-sm:hidden" @click="showFollowUpDialog">
+            <!-- 桌面纸面骨架：信息条 + 两等栏分组 -->
+            <template v-if="!isMobile">
+              <DetailInfoStrip :items="leadInfoItems" />
+
+              <DetailColumns>
+                <template #main>
+                  <DetailGroup title="联系人">
+                    <PersonRow
+                      :name="leadData.contact_name"
+                      :initial="leadData.contact_name?.charAt(0)"
+                    >
+                      <template v-if="leadData.contact_phone" #trailing>
+                        <CopyableText :value="leadData.contact_phone" label="联系电话" />
+                      </template>
+                    </PersonRow>
+                  </DetailGroup>
+
+                  <DetailGroup
+                    title="跟进记录"
+                    :count="followUps.length"
+                    action-label="添加跟进"
+                    @action="showFollowUpDialog"
+                  >
+                    <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
+                      <FollowUpList
+                        :follow-ups="followUps"
+                        :loading="false"
+                        :current-user-id="String(userStore.userInfo?.id)"
+                        @delete="handleFollowUpDelete"
+                      />
+                    </div>
+                  </DetailGroup>
+                </template>
+
+                <template #aside>
+                  <DetailGroup title="档案">
+                    <SpecTable :items="leadArchiveItems">
+                      <template #value-owner>
+                        <PersonAvatar
+                          :name="leadData.owner_info?.name"
+                          :avatar-url="leadData.owner_info?.avatar_url"
+                          :seed="leadData.owner_info?.id ?? leadData.owner_id"
+                        />
+                      </template>
+                      <template #value-creator>
+                        <PersonAvatar
+                          :name="leadData.creator_info?.name"
+                          :avatar-url="leadData.creator_info?.avatar_url"
+                          :seed="leadData.creator_info?.id ?? leadData.creator_id"
+                        />
+                      </template>
+                    </SpecTable>
+                  </DetailGroup>
+                </template>
+              </DetailColumns>
+            </template>
+
+            <!-- 移动端跟进记录卡（桌面由「跟进记录」分组承担） -->
+            <section v-else class="lead-followup-card">
+              <header class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
+                <h3 class="m-0 text-body font-semibold text-foreground">跟进记录</h3>
+                <Button variant="outline" size="sm" @click="showFollowUpDialog">
                   <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   添加跟进
                 </Button>
-              </template>
+              </header>
               <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
                 <FollowUpList
                   :follow-ups="followUps"
@@ -482,11 +525,11 @@ watch(
                   @delete="handleFollowUpDelete"
                 />
               </div>
-            </DetailSheetSectionCard>
+            </section>
           </template>
 
           <!-- 错误状态 -->
-          <DetailSheetSectionCard v-else content-class="flex flex-col min-h-[280px] items-center justify-center p-space-6">
+          <div v-else class="flex flex-col min-h-[280px] items-center justify-center overflow-hidden rounded-lg border border-hairline bg-card p-space-6 shadow-1">
             <ErrorState
               variant="error"
               title="线索信息加载失败"
@@ -499,7 +542,7 @@ watch(
                 </Button>
               </template>
             </ErrorState>
-          </DetailSheetSectionCard>
+          </div>
         </div>
       </ScrollArea>
 
@@ -604,22 +647,11 @@ watch(
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-.follow-up-card {
-  :deep(.follow-up-list-container) {
-    padding: 0;
-    background: transparent;
-  }
-}
-
 .lead-mobile-hero {
   display: none;
 }
 
 @media (max-width: $bp-sm - 1) {
-  .lead-detail-sheet__header {
-    display: none;
-  }
-
   .lead-detail-sheet__body {
     display: flex;
     flex-direction: column;
@@ -632,8 +664,8 @@ watch(
   .lead-mobile-hero {
     display: flex;
   }
-  .info-card,
-  .follow-up-card {
+
+  .lead-followup-card {
     border: none;
     border-radius: var(--mobile-card-radius);
     background: hsl(var(--card));

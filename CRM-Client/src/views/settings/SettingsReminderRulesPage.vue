@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { Bell, Calendar, Check, CheckCircle2, Clock, FileText, GitBranch, Hash, Layers, MessageSquare, Plus, Trash2, Users, X } from 'lucide-vue-next'
+import { Check, Plus, Trash2, X } from 'lucide-vue-next'
 import reminderRuleApi, { type ReminderRuleWrite } from '@/api/reminderRule'
 import type { ReminderCondition, ReminderObjectCatalog, ReminderRecipient, ReminderRule, ReminderRuleRun } from '@/schemas/reminderRule'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -15,15 +15,21 @@ import SelectField from '@/components/crmwolf/SelectField.vue'
 import TextareaField from '@/components/crmwolf/TextareaField.vue'
 import { Input } from '@/components/ui/input'
 import {
+  DetailColumns,
+  DetailGroup,
+  DetailHero,
+  DetailInfoStrip,
+  DetailRowList,
   DetailSheet,
   DetailSheetContent,
   DetailSheetDescription,
-  DetailSheetField,
-  DetailSheetFieldGrid,
   DetailSheetFooter,
+  DetailSheetHead,
   DetailSheetHeader,
-  DetailSheetSectionCard,
   DetailSheetTitle,
+  SpecTable,
+  type DetailInfoItem,
+  type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import { Switch } from '@/components/ui/switch'
 import { DataTable, LoadingSkeleton, TopBarTabs } from '@/components/crmwolf'
@@ -200,6 +206,67 @@ const savedConditionLabel = (condition: ReminderCondition): string => {
   return `${field?.label ?? condition.field} ${operator?.label ?? condition.operator}${value ? ` ${value}` : ''}`
 }
 const conditionValues = (condition: ReminderCondition): string[] => Array.isArray(condition.value) ? condition.value.filter((value): value is string => typeof value === 'string') : []
+
+// 只读面板（纸面骨架）：规则名在顶栏；信息条 / 触发与条件 / 通知与消息 / 条件列表
+const ruleReadOnly = computed<boolean>(() => selectedRule.value !== null && (selectedRule.value.version !== 2 || !canEdit.value))
+const readOnlyOffsetLabel = computed<string>(() => {
+  const offset = selectedRule.value?.offset_days
+  if (offset === null || offset === undefined) return '-'
+  return offset < 0 ? `提前 ${-offset} 天` : offset > 0 ? `延后 ${offset} 天` : '当天'
+})
+const readOnlyStatusLabel = computed<string>(() => {
+  const rule = selectedRule.value
+  if (!rule) return ''
+  return selectedObject.value?.fields.find(field => field.value === 'status')?.options?.find(option => option.value === rule.status)?.label ?? rule.status ?? ''
+})
+const readOnlyChannelLabel = computed<string>(() => (selectedRule.value?.channels ?? [])
+  .map(channel => channel === 'in_app' ? '站内通知' : channel === 'feishu' ? '飞书通知' : channel)
+  .join('、'))
+const readOnlyInfoItems = computed<DetailInfoItem[]>(() => {
+  const rule = selectedRule.value
+  if (!rule) return []
+  const silence = rule.inactive_days !== null && rule.inactive_days !== undefined ? `${rule.inactive_days} 天` : null
+  return [
+    { key: 'trigger_time', label: '提醒时间', value: rule.trigger_time ?? '-' },
+    { key: 'offset_days', label: '提前量', value: readOnlyOffsetLabel.value },
+    silence === null
+      ? { key: 'status', label: '状态', value: readOnlyStatusLabel.value }
+      : { key: 'inactive_days', label: '静默天数', value: silence },
+    { key: 'channels', label: '通知渠道', value: readOnlyChannelLabel.value },
+  ]
+})
+const hasText = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== ''
+// 信息条已展示的字段不再进规格表（与审批中心详情同一规则）
+const readOnlyStripKeys = computed<Set<string>>(() => new Set(readOnlyInfoItems.value.map((item) => item.key)))
+const readOnlyTriggerItems = computed<SpecTableItem[]>(() => {
+  const rule = selectedRule.value
+  if (!rule) return []
+  const items: SpecTableItem[] = [
+    { key: 'object_type', label: '业务对象', value: selectedObject.value?.label ?? rule.object_type },
+    ...(hasText(rule.status) ? [{ key: 'status', label: '状态', value: readOnlyStatusLabel.value }] : []),
+    ...(hasText(rule.trigger_time) ? [{ key: 'trigger_time', label: '提醒时间', value: rule.trigger_time }] : []),
+    ...(rule.inactive_days !== null && rule.inactive_days !== undefined ? [{ key: 'inactive_days', label: '静默天数', value: `${rule.inactive_days} 天` }] : []),
+    ...(hasText(rule.date_field) ? [{ key: 'date_field', label: '日期字段', value: rule.date_field, mono: true }] : []),
+    ...(rule.offset_days !== null && rule.offset_days !== undefined ? [{ key: 'offset_days', label: '提前量', value: readOnlyOffsetLabel.value }] : []),
+    ...(rule.require_no_new_activity ? [{ key: 'no_activity', label: '附加条件', value: '期间没有新的客户活动' }] : []),
+    { key: 'sentence', label: '触发方式', value: rule.sentence },
+  ]
+  return items.filter((item) => !readOnlyStripKeys.value.has(item.key ?? ''))
+})
+const readOnlyConditionItems = computed<{ id: number; label: string }[]>(() =>
+  (selectedRule.value?.conditions ?? []).map((condition, index) => ({ id: index, label: savedConditionLabel(condition) })),
+)
+const readOnlyMessageItems = computed<SpecTableItem[]>(() => {
+  const rule = selectedRule.value
+  if (!rule) return []
+  const items: SpecTableItem[] = [
+    { key: 'recipients', label: '接收人', value: rule.recipients.map(savedRecipientLabel).join('、') },
+    { key: 'channels', label: '通知渠道', value: readOnlyChannelLabel.value },
+    ...(hasText(rule.message_title) ? [{ key: 'message_title', label: '消息标题', value: rule.message_title }] : []),
+    { key: 'message_template', label: '消息内容' },
+  ]
+  return items.filter((item) => !readOnlyStripKeys.value.has(item.key ?? ''))
+})
 
 function defaultCondition(field: ReminderObjectCatalog['fields'][number]): ReminderCondition {
   const operator = field.operators[0]?.value ?? ''
@@ -600,7 +667,25 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
 
   <DetailSheet :open="sheetOpen" @update:open="(open: boolean): void => { if (!open) closeSheet() }">
     <DetailSheetContent @interact-outside="(event: Event): void => { if (saving) event.preventDefault() }" @escape-key-down="(event: Event): void => { if (saving) event.preventDefault() }">
-      <DetailSheetHeader class="shrink-0 border-b border-border px-space-4 py-space-4 sm:px-space-6">
+      <!-- 只读：桌面走纸面顶栏（< 768px 隐藏），原顶栏只在 < 768px 保留；编辑态顶栏原样 -->
+      <DetailSheetHead v-if="ruleReadOnly">
+        <DetailHero :title="selectedRule?.name ?? '提醒详情'" :initial="selectedRule?.name.charAt(0) || '提'" :facts="['查看已保存的规则内容。']">
+          <template #badge>
+            <Badge
+              variant="secondary"
+              :class="selectedRule?.enabled ? 'bg-tone-success/10 text-tone-success hover:bg-tone-success/10' : ''"
+            >
+              {{ selectedRule?.enabled ? '已启用' : '已停用' }}
+            </Badge>
+            <Badge variant="secondary">{{ selectedObject?.label ?? selectedRule?.object_type }}</Badge>
+            <Badge v-if="selectedRule?.version !== 2" variant="outline">旧版规则</Badge>
+          </template>
+        </DetailHero>
+      </DetailSheetHead>
+      <DetailSheetHeader
+        class="shrink-0 border-b border-border px-space-4 py-space-4 sm:px-space-6"
+        :class="ruleReadOnly ? 'hidden max-sm:flex' : undefined"
+      >
         <div class="flex items-start gap-space-3">
           <Avatar class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
             <AvatarFallback>{{ selectedRule?.name.charAt(0) || '提' }}</AvatarFallback>
@@ -626,60 +711,39 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
         </div>
       </DetailSheetHeader>
       <ErrorState v-if="saveError" variant="error" :title="saveError.title" :description="saveError.description" class="mx-space-4 mt-space-4 sm:mx-space-6" />
-      <div v-if="selectedRule && (selectedRule.version !== 2 || !canEdit)" class="flex min-h-0 flex-1 flex-col gap-space-6 overflow-y-auto bg-background p-space-4 sm:p-space-6">
-        <DetailSheetSectionCard title="触发与条件">
-          <p
-            v-if="selectedRule.version !== 2"
-            class="rounded-md border border-tone-warning/30 bg-tone-warning/10 px-space-3 py-space-2 text-caption text-foreground"
-          >
-            旧版规则仅供查看，不能使用新版编辑器修改。
-          </p>
-          <DetailSheetFieldGrid>
-            <DetailSheetField label="名称" :icon="Bell" :value="selectedRule.name" />
-            <DetailSheetField label="业务对象" :icon="Layers" :value="selectedObject?.label ?? selectedRule.object_type" />
-            <DetailSheetField
-              v-if="selectedRule.status"
-              label="状态"
-              :icon="CheckCircle2"
-              :value="selectedObject?.fields.find(field => field.value === 'status')?.options?.find(option => option.value === selectedRule?.status)?.label ?? selectedRule.status"
-            />
-            <DetailSheetField v-if="selectedRule.trigger_time" label="提醒时间" :icon="Clock" tabular :value="selectedRule.trigger_time" />
-            <DetailSheetField
-              v-if="selectedRule.inactive_days !== null && selectedRule.inactive_days !== undefined"
-              label="静默天数"
-              :icon="Clock"
-              tabular
-              :value="`${selectedRule.inactive_days} 天`"
-            />
-            <DetailSheetField v-if="selectedRule.date_field" label="日期字段" :icon="Calendar" mono :value="selectedRule.date_field" />
-            <DetailSheetField
-              v-if="selectedRule.offset_days !== null && selectedRule.offset_days !== undefined"
-              label="提前量"
-              :icon="Clock"
-              tabular
-              :value="selectedRule.offset_days < 0 ? `提前 ${-selectedRule.offset_days} 天` : selectedRule.offset_days > 0 ? `延后 ${selectedRule.offset_days} 天` : '当天'"
-            />
-            <DetailSheetField v-if="selectedRule.require_no_new_activity" label="附加条件" :icon="CheckCircle2" value="期间没有新的客户活动" />
-            <DetailSheetField label="触发方式" :icon="GitBranch" wide :value="selectedRule.sentence" />
-            <DetailSheetField v-if="selectedRule.conditions.length" label="条件" :icon="Hash" wide>
-              <ul class="grid gap-space-1">
-                <li v-for="(condition, index) in selectedRule.conditions" :key="index">{{ savedConditionLabel(condition) }}</li>
-              </ul>
-            </DetailSheetField>
-          </DetailSheetFieldGrid>
-        </DetailSheetSectionCard>
-        <DetailSheetSectionCard title="通知与消息">
-          <DetailSheetFieldGrid>
-            <DetailSheetField label="接收人" :icon="Users" wide :value="selectedRule.recipients.map(savedRecipientLabel).join('、')" />
-            <DetailSheetField
-              label="通知渠道"
-              :icon="GitBranch"
-              :value="selectedRule.channels.map(channel => channel === 'in_app' ? '站内通知' : channel === 'feishu' ? '飞书通知' : channel).join('、')"
-            />
-            <DetailSheetField v-if="selectedRule.message_title" label="消息标题" :icon="FileText" :value="selectedRule.message_title" />
-            <DetailSheetField label="消息内容" :icon="MessageSquare" wide value-class="whitespace-pre-wrap" :value="selectedRule.message_template" />
-          </DetailSheetFieldGrid>
-        </DetailSheetSectionCard>
+      <!-- 只读：纸面骨架（信息条 + 两个内嵌分组）；规则名在顶栏，正文不再重复 -->
+      <div v-if="ruleReadOnly" class="flex min-h-0 flex-1 flex-col gap-space-4 overflow-y-auto p-space-4 sm:p-space-6">
+        <DetailInfoStrip :items="readOnlyInfoItems" />
+        <DetailColumns>
+          <template #main>
+            <DetailGroup title="触发与条件" contained>
+              <p
+                v-if="selectedRule?.version !== 2"
+                class="rounded-md border border-tone-warning/30 bg-tone-warning/10 px-space-3 py-space-2 text-caption text-foreground"
+              >
+                旧版规则仅供查看，不能使用新版编辑器修改。
+              </p>
+              <SpecTable :items="readOnlyTriggerItems" />
+              <DetailRowList
+                v-if="readOnlyConditionItems.length > 0"
+                title="条件"
+                :items="readOnlyConditionItems"
+                :collapse="false"
+              >
+                <template #itemMain="{ item }">{{ item.label }}</template>
+              </DetailRowList>
+            </DetailGroup>
+          </template>
+          <template #aside>
+            <DetailGroup title="通知与消息" contained>
+              <SpecTable :items="readOnlyMessageItems">
+                <template #value-message_template>
+                  <span class="whitespace-pre-wrap">{{ selectedRule?.message_template }}</span>
+                </template>
+              </SpecTable>
+            </DetailGroup>
+          </template>
+        </DetailColumns>
       </div>
       <div v-else class="grid min-h-0 flex-1 gap-space-4 overflow-y-auto bg-background p-space-4 sm:p-space-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <section class="space-y-3">

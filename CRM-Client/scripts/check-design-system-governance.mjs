@@ -156,6 +156,21 @@ const RULES = [
     pattern: /(?<![\w-])(?:bg|border|text|ring|from|to|via|fill|stroke|outline|decoration|divide|placeholder|caret|accent|shadow)-[a-z0-9-]+\/\d*[1-46-9](?!\w)/,
     message: '颜色类的透明度修饰符必须落在 opacity 刻度内（0–100 步长 5），否则不生成 CSS；状态浅底走 data-tone。',
   },
+  {
+    category: 'drawer-legacy-container',
+    // 纸面抽屉：抽屉本体是唯一白卡；抽屉内不得再用 ListCard / DetailSheetSectionCard / info-card。
+    appliesTo: (filePath) => !isTestFile(filePath)
+      && (filePath.startsWith(`${SRC}components/panels/`)
+        || filePath.startsWith(`${SRC}components/business-journey/`)
+        || filePath === `${VIEWS}ApprovalCenter.vue`
+        || filePath === `${VIEWS}CustomerTracking.vue`),
+    test: (text, filePath) => resolveImports(filePath, text).some((target) => /^CRM-Client\/src\/components\/(?:crmwolf\/ListCard(?:\.vue)?|ui\/detail-sheet\/DetailSheetSectionCard\.vue)$/.test(target))
+      || /(?<![\w-])info-card/.test(text)
+      || /\bDetailSheetSectionCard\b/.test(text),
+    // 经 crmwolf 桶导入 ListCard 可能写成多行，按整文件匹配。
+    fileTest: (text) => /import\s*\{[^}]*\bListCard\b[^}]*\}\s*from\s*['"]@\/components\/crmwolf(?:\/index\.ts)?['"]/.test(text),
+    message: '抽屉内不得使用 ListCard、DetailSheetSectionCard 或 info-card；改用 DetailGroup + DetailRowList + 行型（见 components/detail-sheet-rows.md）。',
+  },
 ]
 
 function readJson(filePath) {
@@ -290,6 +305,19 @@ function readSourceLines(filePath, { staged = true } = {}) {
   return fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, 'utf8').split('\n') : []
 }
 
+// 整文件级规则（如多行桶导入）：按全文匹配一次，命中记在第 0 行。
+function inspectFile(filePath, lines, exceptions) {
+  const wholeText = lines.join('\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\n)\s*\/\/[^\n]*/g, '$1')
+  const violations = []
+  for (const rule of RULES) {
+    if (!rule.fileTest || !ruleApplies(rule, filePath)) continue
+    if (!rule.fileTest(wholeText, filePath)) continue
+    if (exceptions.some((exception) => exceptionMatches(exception, filePath, rule.category, wholeText))) continue
+    violations.push({ category: rule.category, file: filePath, line: 0, message: rule.message, text: '' })
+  }
+  return violations
+}
+
 export function inspectLines(files, options = {}) {
   const exceptions = readJson(exceptionsPath).exceptions ?? []
   const violations = []
@@ -300,6 +328,8 @@ export function inspectLines(files, options = {}) {
     for (const { line, text } of added) {
       violations.push(...inspectLine(filePath, line, text, exceptions, enclosingTag(source, line - 1)))
     }
+    // 文件被改动时同时检查整文件级规则（如多行桶导入 ListCard）。
+    violations.push(...inspectFile(filePath, source, exceptions))
   }
   return violations
 }
@@ -308,7 +338,10 @@ export function inspectLines(files, options = {}) {
  * 按全部规则检查给定内容，增量与 --all 共用。
  */
 export function inspectContent(filePath, lines, exceptions = readJson(exceptionsPath).exceptions ?? []) {
-  return lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, enclosingTag(lines, index)))
+  return [
+    ...lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, enclosingTag(lines, index))),
+    ...inspectFile(filePath, lines, exceptions),
+  ]
 }
 
 export function inspectAll(files) {

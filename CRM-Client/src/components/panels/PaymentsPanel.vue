@@ -2,18 +2,20 @@
 /**
  * PaymentsPanel.vue - 回款计划面板组件
  *
- * 使用 ListCard 组件确保风格统一
+ * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 新建入口）+ DetailRowList + EntityRow；
+ * 移动端（< 768px）沿用分行皮肤与「···」行菜单。
  * 技术栈：shadcn-vue + base.css 设计令牌
  * 无障碍：所有图标按钮均有 aria-label
  *
  * Task 6: 添加 'view' 事件用于查看回款计划详情
  */
-import { CreditCard, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { CreditCard, Pencil, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import ListCard from '@/components/crmwolf/ListCard.vue'
+import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentPlanResponse } from '@/api/payment'
@@ -45,6 +47,8 @@ const emit = defineEmits<{
   'edit': [plan: PaymentPlanResponse]
   'delete': [plan: PaymentPlanResponse]
 }>()
+
+const isMobile = useMobileViewport()
 
 const handleAdd = (): void => {
   emit('add')
@@ -144,102 +148,131 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
 </script>
 
 <template>
-  <ListCard
+  <DetailGroup
     title="回款计划"
-    :items="payments"
-    empty-text="暂无回款计划"
-    :loading="loading === true"
-    row-interactive
-    :row-actions="paymentPlanRowActions"
-    @row-click="handleView"
+    :count="payments.length"
+    mobile-card
+    :action-label="showAdd ? '新建计划' : undefined"
+    @action="handleAdd"
   >
-    <template #headerActions>
-      <Button v-if="showAdd" variant="outline" size="sm" @click="handleAdd">
-        <Plus class="w-4 h-4 mr-1" />
-        新建计划
-      </Button>
-    </template>
+    <DetailRowList
+      :items="payments"
+      empty-text="暂无回款计划"
+      :loading="loading === true"
+      row-interactive
+      plain-rows
+      :row-actions="paymentPlanRowActions"
+      @row-click="handleView"
+    >
+      <template #itemMain="{ item }">
+        <EntityRow v-if="!isMobile" :name="item.stage_name">
+          <!-- 名称 + 回款进度 / 合同 · 到期 · 计划 · 已回款 -->
+          <template #name>
+            <div class="flex min-w-0 flex-col">
+              <div class="payment-plan-main">
+                <span class="truncate text-body font-medium text-foreground">{{ item.stage_name }}</span>
+                <Progress
+                  v-if="item.status !== 'PENDING'"
+                  :model-value="calculateProgress(item)"
+                  :tone="getPaymentProgressTone(item)"
+                  class="payment-plan-progress"
+                  :aria-label="`${item.stage_name} 回款进度 ${calculateProgress(item)}%`"
+                />
+              </div>
+              <span class="block min-w-0 truncate text-caption text-muted-foreground">
+                <span>{{ item.contract_name ?? '未关联合同' }}</span>
+                <span> · 到期: {{ formatDate(item.due_date) }}</span>
+                <span> · 计划: </span>
+                <AmountText :value="item.planned_amount" size="sm" tone="warning" />
+                <template v-if="item.status !== 'PENDING'">
+                  <span> · 已回款: </span>
+                  <AmountText :value="item.paid_amount ?? 0" size="sm" />
+                </template>
+              </span>
+            </div>
+          </template>
+          <template #badges>
+            <StatusBadge type="paymentState" :status="resolvePaymentProgress(item)" size="small" />
+          </template>
+          <template v-if="hasActions(item)" #actions>
+            <Tooltip v-if="shouldShowAction(canRecord, item)">
+              <TooltipTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-7 w-7"
+                  :aria-label="`为 ${item.stage_name} 登记回款`"
+                  @click="handleRecord(item)"
+                >
+                  <CreditCard class="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" align="center">登记回款</TooltipContent>
+            </Tooltip>
 
-    <template #itemMain="{ item }">
-      <div class="payment-plan-main">
-        <span class="font-medium text-foreground truncate">
-          {{ item.stage_name }}
-        </span>
+            <Tooltip v-if="shouldShowAction(canEdit, item)">
+              <TooltipTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-7 w-7"
+                  :aria-label="`编辑回款计划 ${item.stage_name}`"
+                  @click="handleEdit(item)"
+                >
+                  <Pencil class="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" align="center">编辑</TooltipContent>
+            </Tooltip>
 
-        <Progress
-          v-if="item.status !== 'PENDING'"
-          :model-value="calculateProgress(item)"
-          :tone="getPaymentProgressTone(item)"
-          class="payment-plan-progress"
-          :aria-label="`${item.stage_name} 回款进度 ${calculateProgress(item)}%`"
-        />
-      </div>
-    </template>
+            <Tooltip v-if="shouldShowAction(canDelete, item)">
+              <TooltipTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-7 w-7"
+                  :aria-label="`删除回款计划 ${item.stage_name}`"
+                  @click="handleDelete(item)"
+                >
+                  <Trash2 class="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" align="center">删除</TooltipContent>
+            </Tooltip>
+          </template>
+        </EntityRow>
+        <div v-else class="payment-plan-main">
+          <span class="font-medium text-foreground truncate">
+            {{ item.stage_name }}
+          </span>
 
-    <template #itemMeta="{ item }">
-      <span>{{ item.contract_name ?? '未关联合同' }}</span>
-      <span> · 到期: {{ formatDate(item.due_date) }}</span>
-      <span> · 计划: </span>
-      <AmountText :value="item.planned_amount" size="sm" tone="warning" />
-      <template v-if="item.status !== 'PENDING'">
-        <span> · 已回款: </span>
-        <AmountText :value="item.paid_amount ?? 0" size="sm" />
+          <Progress
+            v-if="item.status !== 'PENDING'"
+            :model-value="calculateProgress(item)"
+            :tone="getPaymentProgressTone(item)"
+            class="payment-plan-progress"
+            :aria-label="`${item.stage_name} 回款进度 ${calculateProgress(item)}%`"
+          />
+        </div>
       </template>
-    </template>
 
-    <template #itemBadges="{ item }">
-      <StatusBadge type="paymentState" :status="resolvePaymentProgress(item)" size="small" />
-    </template>
+      <!-- 移动端沿用分行皮肤 -->
+      <template v-if="isMobile" #itemMeta="{ item }">
+        <span>{{ item.contract_name ?? '未关联合同' }}</span>
+        <span> · 到期: {{ formatDate(item.due_date) }}</span>
+        <span> · 计划: </span>
+        <AmountText :value="item.planned_amount" size="sm" tone="warning" />
+        <template v-if="item.status !== 'PENDING'">
+          <span> · 已回款: </span>
+          <AmountText :value="item.paid_amount ?? 0" size="sm" />
+        </template>
+      </template>
 
-    <template #itemActions="{ item }">
-      <div v-if="hasActions(item)" class="payment-plan-actions" @click.stop>
-        <Tooltip v-if="shouldShowAction(canRecord, item)">
-          <TooltipTrigger as-child>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="payment-plan-action-button payment-plan-action-button--primary"
-              :aria-label="`为 ${item.stage_name} 登记回款`"
-              @click="handleRecord(item)"
-            >
-              <CreditCard class="w-4 h-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="center">登记回款</TooltipContent>
-        </Tooltip>
-
-        <Tooltip v-if="shouldShowAction(canEdit, item)">
-          <TooltipTrigger as-child>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="payment-plan-action-button payment-plan-action-button--primary"
-              :aria-label="`编辑回款计划 ${item.stage_name}`"
-              @click="handleEdit(item)"
-            >
-              <Pencil class="w-4 h-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="center">编辑</TooltipContent>
-        </Tooltip>
-
-        <Tooltip v-if="shouldShowAction(canDelete, item)">
-          <TooltipTrigger as-child>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="payment-plan-action-button payment-plan-action-button--danger"
-              :aria-label="`删除回款计划 ${item.stage_name}`"
-              @click="handleDelete(item)"
-            >
-              <Trash2 class="w-4 h-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="center">删除</TooltipContent>
-        </Tooltip>
-      </div>
-    </template>
-  </ListCard>
+      <template v-if="isMobile" #itemBadges="{ item }">
+        <StatusBadge type="paymentState" :status="resolvePaymentProgress(item)" size="small" />
+      </template>
+    </DetailRowList>
+  </DetailGroup>
 </template>
 
 <style scoped lang="scss">
@@ -255,31 +288,5 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
 .payment-plan-progress {
   width: min(160px, 100%);
   height: 6px;
-}
-
-.payment-plan-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  min-width: 0;
-}
-
-.payment-plan-action-button {
-  width: 32px;
-  height: 32px;
-  color: hsl(var(--muted-foreground));
-}
-
-.payment-plan-action-button--primary {
-  &:hover {
-    color: hsl(var(--brand));
-  }
-}
-
-.payment-plan-action-button--danger {
-  &:hover {
-    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  }
 }
 </style>

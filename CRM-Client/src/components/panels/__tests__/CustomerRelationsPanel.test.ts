@@ -41,12 +41,12 @@ describe('CustomerRelationsPanel', () => {
       props: { relations: [sampleRelation] },
     })
 
-    expect(wrapper.get('.customer-relations-card__title').text()).toBe('关联客户')
-    expect(wrapper.get('.customer-relations-card__count').text()).toBe('1')
+    expect(wrapper.get('h3').text()).toContain('关联客户')
+    expect(wrapper.get('[data-testid="customer-relations-count"]').text()).toBe('1')
     expect(wrapper.text()).toContain('子公司')
     expect(wrapper.text()).toContain('华科智云上海有限公司')
-    expect(wrapper.get('.customer-relation-item__meta').text()).toContain('正式授权 · 到期 2027-08-31 · 上海')
-    expect(wrapper.get('.customer-relation-item__remark').text()).toBe('备注：华东大区主签约实体')
+    expect(wrapper.text()).toContain('正式授权 · 到期 2027-08-31 · 上海')
+    expect(wrapper.text()).toContain('备注：华东大区主签约实体')
 
     await wrapper.get('.customer-relation-name-link').trigger('click')
     expect(wrapper.emitted('view-customer')).toEqual([['cust-sub-1']])

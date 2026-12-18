@@ -13,7 +13,6 @@ export type { DetailSheetAddMenuItem } from './DetailSheetAddMenu.vue'
 export { default as DetailSheetField } from './DetailSheetField.vue'
 export { default as DetailSheetFieldGrid } from './DetailSheetFieldGrid.vue'
 export { default as DetailSheetKpiBox } from './DetailSheetKpiBox.vue'
-export { default as DetailSheetSectionCard } from './DetailSheetSectionCard.vue'
 export { default as DetailSheetSkeleton } from './DetailSheetSkeleton.vue'
 export {
   Sheet as DetailSheet,
@@ -22,3 +21,30 @@ export {
   SheetHeader as DetailSheetHeader,
   SheetTitle as DetailSheetTitle,
 } from '@/components/ui/sheet'
+
+// ---------- 纸面抽屉骨架 ----------
+export { default as DetailSheetHead } from './DetailSheetHead.vue'
+export { default as DetailHero } from './DetailHero.vue'
+export type { DetailHeroFact } from './detailHero'
+export { default as DetailInfoStrip } from './DetailInfoStrip.vue'
+export type { DetailInfoItem, DetailInfoTone } from './detailInfo'
+export { default as DetailInfoCell } from './DetailInfoCell.vue'
+export { default as DetailColumns } from './DetailColumns.vue'
+export { default as DetailGroup } from './DetailGroup.vue'
+export { default as DetailRowList } from './DetailRowList.vue'
+export type { DetailRowAction, DetailRowActionRisk } from './detailRowActions'
+
+// ---------- 行型库 ----------
+export { default as PersonRow } from './PersonRow.vue'
+export { default as EntityRow } from './EntityRow.vue'
+export { default as PlanRow } from './PlanRow.vue'
+export { default as FileRow } from './FileRow.vue'
+export { default as EventRow } from './EventRow.vue'
+export { default as EnvRow } from './EnvRow.vue'
+export { default as RelationRow } from './RelationRow.vue'
+export { default as ProgressDots } from './ProgressDots.vue'
+export type { ProgressDotStep } from './progressDots'
+export { default as TitleCard } from './TitleCard.vue'
+export { default as SpecTable } from './SpecTable.vue'
+export type { SpecTableItem } from './specTable'
+export { default as InfoRow } from './InfoRow.vue'

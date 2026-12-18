@@ -316,3 +316,40 @@ test('assistant surfaces are audited by every component rule', () => {
     'CRM-Client/src/components/sales-assistant/SalesAssistantChat.vue',
   ]) assert.deepEqual(categories(file, lines), expected)
 })
+
+test('drawer-legacy-container rejects ListCard, DetailSheetSectionCard and info-card inside drawers', () => {
+  const lines = [
+    "import ListCard from '@/components/crmwolf/ListCard.vue'",
+    "import { DetailSheetSectionCard } from '@/components/ui/detail-sheet'",
+    '<div class="info-card">',
+    '<div class="info-card__body">',
+    "import { ListCard } from '@/components/crmwolf'",
+  ]
+  const drawer = categories('CRM-Client/src/components/panels/PaymentPlanDetailContent.vue', lines)
+  assert.deepEqual(drawer, [
+    'drawer-legacy-container',
+    'drawer-legacy-container',
+    'drawer-legacy-container',
+    'drawer-legacy-container',
+    'drawer-legacy-container',
+  ])
+  assert.deepEqual(categories('CRM-Client/src/views/ApprovalCenter.vue', lines), drawer)
+  assert.equal(categories('CRM-Client/src/views/Customers.vue', lines).length, 0)
+  assert.equal(categories('CRM-Client/src/components/panels/__tests__/Panel.test.ts', lines).length, 0)
+  assert.equal(categories('CRM-Client/src/components/panels/ContactsPanel.vue', ['<div class="other-card">']).length, 0)
+})
+
+test('drawer-legacy-container catches multi-line barrel imports and non-drawer pages stay untouched', () => {
+  const multiLine = [
+    'import {',
+    '  AmountText,',
+    '  ListCard,',
+    '  StatusBadge,',
+    "} from '@/components/crmwolf'",
+  ]
+  assert.deepEqual(categories('CRM-Client/src/components/business-journey/DealJourneyDetailHost.vue', multiLine), ['drawer-legacy-container'])
+  assert.deepEqual(categories('CRM-Client/src/components/business-journey/DealJourneyDetailHost.vue', ["import ListCard from '@/components/crmwolf/ListCard'"]), ['drawer-legacy-container'])
+  // 不带 ListCard 的多行桶导入、以及非抽屉页面，不报
+  assert.equal(categories('CRM-Client/src/components/panels/ContactsPanel.vue', multiLine.filter((line) => !line.includes('ListCard'))).length, 0)
+  assert.equal(categories('CRM-Client/src/views/PaymentRecords.vue', multiLine).length, 0)
+})

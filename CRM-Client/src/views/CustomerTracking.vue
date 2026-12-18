@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch, watchEffect, type Component } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   ArrowRightCircle,
@@ -11,8 +11,6 @@ import {
   CircleDot,
   Clock,
   Clock3,
-  Layers,
-  MessageSquare,
   Package,
   PauseCircle,
   Plus,
@@ -29,9 +27,7 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { ViewPreferenceConfig } from '@/api/viewPreference'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DateField, TextareaField } from '@/components/crmwolf'
 import {
@@ -43,16 +39,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  DetailSheet,
-  DetailSheetContent,
-  DetailSheetField,
-  DetailSheetFieldGrid,
+  DetailColumns,
+  DetailGroup,
+  DetailHero,
+  DetailInfoStrip,
   DetailSheetFooter,
-  DetailSheetHeader,
-  DetailSheetSectionCard,
+  DetailSheetHead,
   DetailSheetSkeleton,
-  DetailSheetTitle,
+  DetailSheetSurface,
   MobileDetailBar,
+  SpecTable,
+  type DetailInfoItem,
+  type DetailInfoTone,
+  type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -333,27 +332,74 @@ const selectedTaskInitial = computed<string>(() => {
   const label = customerName !== '' ? customerName : title !== '' ? title : '追'
   return label.charAt(0) !== '' ? label.charAt(0) : '追'
 })
-const selectedTaskAttributes = computed<{ label: string; value: string; icon: Component; status?: boolean; person?: boolean; tabular?: boolean }[]>(() => {
+const trackingHeroTitle = computed<string>(() => {
+  const title = selectedTask.value?.title?.trim()
+  return title !== undefined && title !== '' ? title : '客户追踪详情'
+})
+// 顶栏事实行：客户 · 产品 · 来源活动；加载中 / 空态沿用原文案
+const trackingHeroFacts = computed<(string | null)[]>(() => {
+  const task = selectedTask.value
+  if (!task) return [detailLoading.value ? '正在加载追踪详情' : '查看客户追踪与来源跟进']
+  const customer = task.customer?.name?.trim()
+  const product = task.customer?.product_name?.trim()
+  const sourceTitle = task.source_activity?.title?.trim()
+  return [
+    customer !== undefined && customer !== '' ? customer : null,
+    product !== undefined && product !== '' && product !== '-' ? product : null,
+    sourceTitle !== undefined && sourceTitle !== '' ? sourceTitle : null,
+  ]
+})
+const trackingDueSubTone = (task: FollowUpTaskItem): DetailInfoTone | undefined => {
+  const tone = getTrackingDueTone(task)
+  if (tone === 'overdue') return 'danger'
+  if (tone === 'today') return 'warning'
+  if (tone === 'soon') return 'brand'
+  return undefined
+}
+// 桌面信息条：追踪时间 / 状态 / 负责人 / 下次跟进
+const trackingInfoItems = computed<DetailInfoItem[]>(() => {
+  const task = selectedTask.value
+  if (!task) return []
+  const dueTime = formatDateTime(task.due_at)
+  const dueLabel = task.status === 'OPEN' ? formatTrackingDueLabel(task) : ''
+  return [
+    {
+      key: 'due',
+      label: '追踪时间',
+      value: dueTime,
+      sub: dueLabel !== '' && dueLabel !== dueTime ? dueLabel : undefined,
+      subTone: trackingDueSubTone(task),
+      tooltip: getTrackingDueTooltipRows(task).map((row) => `${row.label} ${row.value}`).join(' · '),
+    },
+    { key: 'status', label: '状态', value: selectedPendingConfirmation.value ? '需确认' : statusLabel(task.status) },
+    { key: 'owner', label: '负责人', value: formatTaskOwnerName(task) },
+    { key: 'next', label: '下次跟进', value: formatDateTime(task.source_activity?.next_follow_time) },
+  ]
+})
+// 档案：顶栏与信息条之外的属性
+const trackingArchiveItems = computed<SpecTableItem[]>(() => {
   const task = selectedTask.value
   if (!task) return []
   return [
-    { label: '客户', value: task.customer?.name ?? '-', icon: Building2 },
-    { label: '产品', value: task.customer?.product_name ?? '-', icon: Layers },
-    { label: '负责人', value: formatTaskOwnerName(task), icon: User, person: true },
-    { label: '状态', value: selectedPendingConfirmation.value ? '需确认' : statusLabel(task.status), icon: CheckCircle2, status: true },
-    { label: '追踪时间', value: formatDateTime(task.due_at), icon: Calendar, tabular: true },
-    { label: '完成时间', value: formatDateTime(task.completed_at), icon: CheckCircle2, tabular: true },
-    { label: '关闭时间', value: formatDateTime(task.cancelled_at), icon: Clock, tabular: true },
+    { key: 'customer', label: '客户', value: task.customer?.name },
+    { key: 'product', label: '产品', value: task.customer?.product_name },
+    { key: 'owner', label: '负责人' },
+    { key: 'completed_at', label: '完成时间', value: formatDateTime(task.completed_at) },
+    { key: 'cancelled_at', label: '关闭时间', value: formatDateTime(task.cancelled_at) },
   ]
 })
-const selectedSourceAttributes = computed<{ label: string; value: string; icon: Component; wide?: boolean; tabular?: boolean }[]>(() => {
+const selectedSourceSpecItems = computed<SpecTableItem[]>(() => {
   const activity = selectedTask.value?.source_activity
   const nextAction = activity?.next_action
   return [
-    { label: '下一步', value: nextAction === undefined || nextAction === null || nextAction === '' ? '-' : nextAction, icon: MessageSquare, wide: true },
-    { label: '发生时间', value: formatDateTime(activity?.occurred_at), icon: Clock, tabular: true },
+    { key: 'next_action', label: '下一步', value: nextAction === undefined || nextAction === null || nextAction === '' ? '-' : nextAction },
+    { key: 'occurred_at', label: '发生时间', value: formatDateTime(activity?.occurred_at) },
   ]
 })
+
+// 来源跟进正文只渲染一份：移动端挂到属性卡的 after 槽，桌面落在分组默认槽
+const sourceBodySlot = computed<string>(() => (isMobile.value ? 'after' : 'default'))
+
 const selectedTaskMobileItems = computed<MobileAttributeItem[]>(() => {
   const task = selectedTask.value
   if (!task) return []
@@ -1309,251 +1355,250 @@ watchEffect(() => {
       </template>
     </DataTable>
 
-    <DetailSheet
+    <DetailSheetSurface
       :open="selectedTaskId !== null"
+      title="客户追踪详情"
       @update:open="handleTrackingSheetOpenChange"
       @closed="handleTrackingSheetClosed"
     >
-      <DetailSheetContent class="mobile-detail-sheet-content">
-        <MobileDetailBar
-          title="客户追踪详情"
-          @back="selectedTaskId = null"
+      <MobileDetailBar
+        title="客户追踪详情"
+        @back="selectedTaskId = null"
+      >
+        <template v-if="selectedCustomerId" #right>
+          <Button
+            size="sm"
+            variant="secondary"
+            class="h-8 rounded-full px-3 text-xs"
+            @click="followUpDialogOpen = true"
+          >
+            <Plus class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+            记跟进
+          </Button>
+        </template>
+      </MobileDetailBar>
+
+      <!-- 桌面纸面顶栏：< 768px 整块隐藏，由移动顶栏与属性卡承担 -->
+      <DetailSheetHead>
+        <DetailHero
+          :title="trackingHeroTitle"
+          :initial="selectedTaskInitial"
+          :facts="trackingHeroFacts"
         >
-          <template v-if="selectedCustomerId" #right>
-            <Button
-              size="sm"
-              variant="secondary"
-              class="h-8 rounded-full px-3 text-xs"
-              @click="followUpDialogOpen = true"
+          <template v-if="selectedTask" #badge>
+            <StatusBadge
+              type="generic"
+              :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
+              :label="selectedPendingConfirmation ? '需确认' : statusLabel(selectedTask.status)"
+            />
+            <span
+              class="tracking-time-badge tabular-nums"
+              :class="`tracking-time-badge--${getTrackingDueTone(selectedTask)}`"
             >
-              <Plus class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-              记跟进
-            </Button>
+              {{ formatTrackingDueLabel(selectedTask) }}
+            </span>
           </template>
-        </MobileDetailBar>
-        <DetailSheetHeader class="tracking-sheet-header mobile-detail-desktop-header flex flex-row items-center justify-between gap-space-4 border-b border-border p-space-6 pb-space-4 max-sm:flex-col max-sm:items-start">
-          <div class="flex min-w-0 flex-1 items-center gap-space-4">
-            <Avatar class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
-              <AvatarFallback>{{ selectedTaskInitial }}</AvatarFallback>
-            </Avatar>
-            <div class="flex min-w-0 flex-1 flex-col gap-space-1.5">
-              <DetailSheetTitle class="text-lg font-semibold leading-snug text-foreground break-words">客户追踪详情</DetailSheetTitle>
-              <div class="flex flex-wrap items-center gap-space-2 text-body text-muted-foreground">
+        </DetailHero>
+      </DetailSheetHead>
+
+      <ScrollArea class="min-w-0 flex-1 [&_[data-reka-scroll-area-viewport]>div]:!block">
+        <div class="mobile-detail-sheet-body relative flex h-full flex-col gap-space-4 p-space-6">
+          <DetailSheetSkeleton v-if="detailLoading" :cards="2" />
+          <div v-else-if="detailError && !selectedTask" class="flex items-center justify-center overflow-hidden rounded-lg border border-hairline bg-card py-space-8 shadow-1">
+            <ErrorState
+              :variant="detailError.variant ?? 'error'"
+              :title="detailError.title"
+              :description="detailError.description"
+            >
+              <template #action>
+                <Button variant="outline" type="button" @click="retryLoadTaskDetail">
+                  <RefreshCw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+                  重新加载
+                </Button>
+              </template>
+            </ErrorState>
+          </div>
+          <template v-else-if="selectedTask">
+            <!-- 桌面纸面骨架：信息条 + 两等栏（左：待确认事项 / 追踪内容 / 来源跟进；右：档案）。
+                 < 768px 不渲染信息条与档案，左栏退化为移动卡片序列（卡片皮肤不变）。 -->
+            <DetailInfoStrip v-if="!isMobile" :items="trackingInfoItems">
+              <template #value-status>
                 <StatusBadge
-                  v-if="selectedTask"
                   type="generic"
                   :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
                   :label="selectedPendingConfirmation ? '需确认' : statusLabel(selectedTask.status)"
                 />
-                <span
-                  v-if="selectedTask"
-                  class="tracking-time-badge tabular-nums"
-                  :class="`tracking-time-badge--${getTrackingDueTone(selectedTask)}`"
-                >
-                  {{ formatTrackingDueLabel(selectedTask) }}
-                </span>
-                <span v-else>{{ detailLoading ? '正在加载追踪详情' : '查看客户追踪与来源跟进' }}</span>
-              </div>
-            </div>
-          </div>
-          <Button
-            v-if="selectedCustomerId"
-            size="sm"
-            class="shrink-0"
-            @click="followUpDialogOpen = true"
-          >
-            <Plus class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-            添加跟进记录
-          </Button>
-        </DetailSheetHeader>
-
-        <ScrollArea class="min-w-0 flex-1 bg-background [&_[data-reka-scroll-area-viewport]>div]:!block">
-          <div class="mobile-detail-sheet-body min-w-0 p-space-6">
-            <DetailSheetSkeleton v-if="detailLoading" :cards="2" />
-            <Card v-else-if="detailError && !selectedTask" class="rounded-lg border border-hairline bg-card shadow-1">
-              <CardContent class="flex items-center justify-center py-space-8">
-                <ErrorState
-                  :variant="detailError.variant ?? 'error'"
-                  :title="detailError.title"
-                  :description="detailError.description"
-                >
-                  <template #action>
-                    <Button variant="outline" type="button" @click="retryLoadTaskDetail">
-                      <RefreshCw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                      重新加载
-                    </Button>
-                  </template>
-                </ErrorState>
-              </CardContent>
-            </Card>
-            <div v-else-if="selectedTask" class="mobile-detail-sections flex min-w-0 flex-col gap-space-6">
-              <DetailSheetSectionCard v-if="selectedPendingConfirmation" title="待确认事项" class="mobile-detail-card">
-                <div class="flex items-baseline gap-space-2" role="status">
-                  <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
-                  <p class="text-body font-medium text-foreground">{{ selectedPendingConfirmation.question_text }}</p>
-                </div>
-              </DetailSheetSectionCard>
-
-              <DetailSheetSectionCard title="追踪内容" class="mobile-detail-card min-w-0">
-                <p class="whitespace-pre-wrap text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
-                <ActivityMarkdownContent
-                  v-if="showSelectedTaskDescription && selectedTask.description"
-                  :content="selectedTask.description"
-                  :collapsible="false"
-                  class="mt-space-2"
-                  data-testid="tracking-detail-description"
+              </template>
+              <template #value-owner>
+                <PersonAvatar
+                  :name="selectedTask.owner_info?.name"
+                  :avatar-url="selectedTask.owner_info?.avatar_url"
+                  :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
                 />
-              </DetailSheetSectionCard>
-
-              <MobileAttributeCard
-                v-if="isMobile"
-                title="基本信息"
-                :items="selectedTaskMobileItems"
-              >
-                <template #item-status="{ item }">
-                  <StatusBadge
-                    type="generic"
-                    :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
-                    :label="item.value != null ? String(item.value) : undefined"
-                  />
-                </template>
-              </MobileAttributeCard>
-              <DetailSheetSectionCard v-else title="基本信息" class="tracking-detail-card">
-                <DetailSheetFieldGrid>
-                  <DetailSheetField
-                    v-for="attribute in selectedTaskAttributes"
-                    :key="attribute.label"
-                    :label="attribute.label"
-                    :icon="attribute.icon"
-                    :tabular="attribute.tabular"
+              </template>
+            </DetailInfoStrip>
+            <DetailColumns>
+              <template #main>
+                <!-- 移动端靠这个容器给卡片序列间距；桌面 display:contents，分组直接做栏内兄弟节点 -->
+                <div :class="isMobile ? 'mobile-detail-sections flex min-w-0 flex-col gap-space-6' : 'contents'">
+                  <!-- 待确认事项 -->
+                  <component
+                    :is="isMobile ? 'section' : DetailGroup"
+                    v-if="selectedPendingConfirmation"
+                    v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '待确认事项' }"
                   >
-                    <StatusBadge
-                      v-if="attribute.status"
-                      type="generic"
-                      :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
-                      :label="attribute.value"
-                    />
-                    <PersonAvatar
-                      v-else-if="attribute.person"
-                      :name="selectedTask.owner_info?.name"
-                      :avatar-url="selectedTask.owner_info?.avatar_url"
-                      :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
-                    />
-                    <template v-else>{{ attribute.value }}</template>
-                  </DetailSheetField>
-                </DetailSheetFieldGrid>
-              </DetailSheetSectionCard>
+                    <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
+                      <h3 class="m-0 text-body font-semibold text-foreground">待确认事项</h3>
+                    </header>
+                    <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
+                      <div class="flex items-baseline gap-space-2" role="status">
+                        <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
+                        <p class="text-body font-medium text-foreground">{{ selectedPendingConfirmation.question_text }}</p>
+                      </div>
+                    </div>
+                  </component>
 
-              <MobileAttributeCard
-                v-if="isMobile"
-                title="来源跟进"
-                :items="selectedSourceMobileItems"
-                hide-progress
-                disable-collapse
-              >
-                <template v-if="selectedSourceBody" #after>
-                  <div class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
-                    <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
-                  </div>
-                </template>
-              </MobileAttributeCard>
-              <DetailSheetSectionCard v-else title="来源跟进" class="tracking-detail-card min-w-0">
-                <ActivityMarkdownContent
-                  v-if="selectedSourceBody"
-                  :content="selectedSourceBody"
-                  :collapsible="false"
-                  data-testid="tracking-detail-source-body"
-                />
-                <p v-else class="text-body font-medium text-muted-foreground">-</p>
-                <DetailSheetFieldGrid class="border-t border-border pt-space-4">
-                  <DetailSheetField
-                    v-for="attribute in selectedSourceAttributes"
-                    :key="attribute.label"
-                    :label="attribute.label"
-                    :icon="attribute.icon"
-                    :wide="attribute.wide"
-                    :tabular="attribute.tabular"
-                    :value="attribute.value"
-                  />
-                </DetailSheetFieldGrid>
-              </DetailSheetSectionCard>
-            </div>
-          </div>
-        </ScrollArea>
+                  <!-- 追踪内容（桌面：分组标题右侧「添加跟进记录」） -->
+                  <component
+                    :is="isMobile ? 'section' : DetailGroup"
+                    v-bind="isMobile ? { class: 'mobile-detail-card min-w-0 overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '追踪内容', actionLabel: selectedCustomerId ? '添加跟进记录' : undefined }"
+                    @action="followUpDialogOpen = true"
+                  >
+                    <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
+                      <h3 class="m-0 text-body font-semibold text-foreground">追踪内容</h3>
+                    </header>
+                    <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
+                      <p class="whitespace-pre-wrap text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
+                      <ActivityMarkdownContent
+                        v-if="showSelectedTaskDescription && selectedTask.description"
+                        :content="selectedTask.description"
+                        :collapsible="false"
+                        class="mt-space-2"
+                        data-testid="tracking-detail-description"
+                      />
+                    </div>
+                  </component>
 
-        <DetailSheetFooter
-          v-if="selectedTask && (selectedPendingConfirmation || selectedTask.status === 'OPEN')"
-          class="mobile-detail-sheet-footer flex flex-row flex-wrap items-center justify-between gap-space-2 border-t border-border px-space-6 py-space-4 sm:gap-x-space-2"
-        >
-          <div class="flex flex-wrap items-center gap-space-2">
-            <template v-if="selectedTask && selectedPendingConfirmation">
-              <Button
-                variant="outline"
-                :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
-                @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.cancel)"
-              >
-                <Ban class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                关闭追踪
-              </Button>
-              <Button
-                variant="ghost"
-                :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
-                @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.keepOpen)"
-              >
-                <Clock class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                保持待处理
-              </Button>
-            </template>
-            <template v-else-if="selectedTask?.status === 'OPEN'">
-              <Button
-                variant="outline"
-                :disabled="transitioningTaskIds.has(selectedTask.public_id) || isPostponingTask(selectedTask.public_id)"
-                @click="transitionTask(selectedTask, 'cancel')"
-              >
-                <Ban class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                关闭追踪
-              </Button>
-            </template>
-          </div>
-          <div class="ml-auto flex flex-wrap items-center gap-space-2">
-            <template v-if="selectedTask && selectedPendingConfirmation">
-              <Button
-                variant="outline"
-                :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
-                @click="openDelayDialog(selectedTask, selectedPendingConfirmation.public_id)"
-              >
-                <Calendar class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                延期
-              </Button>
-              <Button
-                :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
-                @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.complete)"
-              >
-                <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                确认完成
-              </Button>
-            </template>
-            <template v-else-if="selectedTask?.status === 'OPEN'">
-              <Button
-                variant="outline"
-                :disabled="isPostponingTask(selectedTask.public_id)"
-                @click="openDelayDialog(selectedTask)"
-              >
-                <Calendar class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                延期
-              </Button>
-              <Button
-                :disabled="transitioningTaskIds.has(selectedTask.public_id) || isPostponingTask(selectedTask.public_id)"
-                @click="transitionTask(selectedTask, 'complete')"
-              >
-                <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-                完成
-              </Button>
-            </template>
-          </div>
-        </DetailSheetFooter>
-      </DetailSheetContent>
-    </DetailSheet>
+                  <MobileAttributeCard
+                    v-if="isMobile"
+                    title="基本信息"
+                    :items="selectedTaskMobileItems"
+                  >
+                    <template #item-status="{ item }">
+                      <StatusBadge
+                        type="generic"
+                        :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
+                        :label="item.value != null ? String(item.value) : undefined"
+                      />
+                    </template>
+                  </MobileAttributeCard>
+
+                  <!-- 来源跟进：< 768px 沿用移动属性卡（正文挂在 #after），桌面为纸面分组；正文只渲染一份 -->
+                  <component
+                    :is="isMobile ? MobileAttributeCard : DetailGroup"
+                    title="来源跟进"
+                    v-bind="isMobile ? { items: selectedSourceMobileItems, hideProgress: true, disableCollapse: true } : {}"
+                  >
+                    <template #[sourceBodySlot]>
+                      <div v-if="selectedSourceBody" class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
+                        <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
+                      </div>
+                      <p v-else-if="!isMobile" class="text-body font-medium text-muted-foreground">-</p>
+                      <SpecTable v-if="!isMobile" :items="selectedSourceSpecItems" />
+                    </template>
+                  </component>
+                </div>
+              </template>
+              <template v-if="!isMobile" #aside>
+                <DetailGroup title="档案">
+                  <SpecTable :items="trackingArchiveItems">
+                    <template #value-owner>
+                      <PersonAvatar
+                        :name="selectedTask.owner_info?.name"
+                        :avatar-url="selectedTask.owner_info?.avatar_url"
+                        :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
+                      />
+                    </template>
+                  </SpecTable>
+                </DetailGroup>
+              </template>
+            </DetailColumns>
+          </template>
+        </div>
+      </ScrollArea>
+
+      <DetailSheetFooter
+        v-if="selectedTask && (selectedPendingConfirmation || selectedTask.status === 'OPEN')"
+        class="mobile-detail-sheet-footer flex flex-row flex-wrap items-center justify-between gap-space-2 border-t border-border px-space-6 py-space-4 sm:gap-x-space-2"
+      >
+        <div class="flex flex-wrap items-center gap-space-2">
+          <template v-if="selectedTask && selectedPendingConfirmation">
+            <Button
+              variant="outline"
+              :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
+              @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.cancel)"
+            >
+              <Ban class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              关闭追踪
+            </Button>
+            <Button
+              variant="ghost"
+              :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
+              @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.keepOpen)"
+            >
+              <Clock class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              保持待处理
+            </Button>
+          </template>
+          <template v-else-if="selectedTask?.status === 'OPEN'">
+            <Button
+              variant="outline"
+              :disabled="transitioningTaskIds.has(selectedTask.public_id) || isPostponingTask(selectedTask.public_id)"
+              @click="transitionTask(selectedTask, 'cancel')"
+            >
+              <Ban class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              关闭追踪
+            </Button>
+          </template>
+        </div>
+        <div class="ml-auto flex flex-wrap items-center gap-space-2">
+          <template v-if="selectedTask && selectedPendingConfirmation">
+            <Button
+              variant="outline"
+              :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
+              @click="openDelayDialog(selectedTask, selectedPendingConfirmation.public_id)"
+            >
+              <Calendar class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              延期
+            </Button>
+            <Button
+              :disabled="resolvingCaseId === selectedPendingConfirmation.public_id"
+              @click="resolvePendingConfirmation(selectedTask, selectedPendingConfirmation.public_id, confirmationReply.complete)"
+            >
+              <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              确认完成
+            </Button>
+          </template>
+          <template v-else-if="selectedTask?.status === 'OPEN'">
+            <Button
+              variant="outline"
+              :disabled="isPostponingTask(selectedTask.public_id)"
+              @click="openDelayDialog(selectedTask)"
+            >
+              <Calendar class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              延期
+            </Button>
+            <Button
+              :disabled="transitioningTaskIds.has(selectedTask.public_id) || isPostponingTask(selectedTask.public_id)"
+              @click="transitionTask(selectedTask, 'complete')"
+            >
+              <Check class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
+              完成
+            </Button>
+          </template>
+        </div>
+      </DetailSheetFooter>
+    </DetailSheetSurface>
 
     <FollowUpFormDialog
       v-if="selectedCustomerId"
@@ -1640,10 +1685,6 @@ watchEffect(() => {
 
 .tracking-time-hover-row {
   grid-template-columns: 64px minmax(0, 1fr);
-}
-
-.tracking-sheet-header {
-  padding-right: 72px;
 }
 
 </style>

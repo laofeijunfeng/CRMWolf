@@ -100,30 +100,6 @@ vi.mock('@/components/crmwolf', () => ({
     },
   }),
 }))
-vi.mock('@/components/crmwolf/ListCard.vue', () => ({
-  default: defineComponent({
-    name: 'ListCard',
-    props: {
-      title: String,
-      items: { type: Array, default: () => [] },
-      emptyText: String,
-      loading: Boolean,
-    },
-    setup: (props, { slots }) => () => h('div', { 'data-testid': `list-card-${props.title ?? ''}` }, [
-      h('h3', props.title),
-      (props.items as Array<{ id: string }>).length > 0
-        ? (props.items as Array<{ id: string }>).map((item) => h('div', {
-          'data-testid': 'list-card-item',
-          'data-item-id': item.id,
-        }, [
-          slots.itemMain?.({ item }),
-          slots.itemMeta?.({ item }),
-          h('div', { 'data-testid': 'journey-opportunity-actions' }, slots.itemActions?.({ item })),
-        ]))
-        : h('div', { 'data-testid': 'list-card-empty' }, props.emptyText),
-    ]),
-  }),
-}))
 vi.mock('@/components/ui/card', () => {
   const passthrough = (name: string) => defineComponent({ name, setup: (_, { slots }) => () => h('div', slots.default?.()) })
   return {

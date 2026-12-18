@@ -56,8 +56,6 @@ describe('PaymentPlanDetailContent desktop footer deduplication', () => {
           SheetFooter: passthroughStub('SheetFooter'),
           DialogTitle: passthroughStub('DialogTitle'),
           DialogDescription: passthroughStub('DialogDescription'),
-          DetailSheetField: true,
-          DetailSheetSectionCard: passthroughStub('DetailSheetSectionCard'),
           DetailSheetSkeleton: true,
           MobileDetailBar: true,
           MobileAttributeCard: true,

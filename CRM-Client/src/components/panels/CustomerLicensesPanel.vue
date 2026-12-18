@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 客户详情「授权」卡（紧跟基本信息）：桌面端是标准分区卡，手机端是移动端卡片，正文共用。
+ * 客户详情「授权」分组：桌面端是纸面抽屉的 `DetailGroup`（整组通栏，紧跟信息条），手机端是移动端卡片，正文共用。
  * 一个产品一张授权卡；超过 3 张默认只展开最紧急的 3 张。
  */
 import { computed, ref } from 'vue'
 import { CircleHelp, ChevronUp } from 'lucide-vue-next'
-import { DetailSheetSectionCard } from '@/components/ui/detail-sheet'
+import { DetailGroup } from '@/components/ui/detail-sheet'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import type { CustomerDetailLicenseItem } from '@/utils/licenseStatus'
@@ -66,23 +66,17 @@ defineExpose({
         </TooltipProvider>
       </h3>
     </header>
-    <DetailSheetSectionCard v-else title="授权" class="customer-licenses-panel__card" data-testid="customer-licenses-card">
-      <template #header>
-        <h3 class="m-0 text-body font-semibold text-foreground customer-licenses-panel__title">
-          授权
-          <span class="count-chip" data-testid="customer-licenses-count">{{ total }}</span>
-          <TooltipProvider :delay-duration="200">
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button type="button" class="customer-licenses-panel__help" aria-label="授权排序规则" data-testid="customer-licenses-help">
-                  <CircleHelp class="h-4 w-4" aria-hidden="true" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top" :side-offset="4">{{ RECORDS_HELP }}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        </h3>
-      </template>
+
+    <!-- 桌面：分组标题「授权信息 · N」+ 排序说明 + 展开后的「收起」；授权卡正文原样嵌入 -->
+    <DetailGroup
+      v-else
+      title="授权信息"
+      :count="total"
+      count-test-id="customer-licenses-count"
+      :help="RECORDS_HELP"
+      class="customer-licenses-panel__card"
+      data-testid="customer-licenses-card"
+    >
       <template v-if="board?.expanded" #action>
         <Button variant="ghost" size="sm" data-testid="customer-licenses-collapse" @click="board?.collapse()">
           <ChevronUp class="h-4 w-4" aria-hidden="true" />
@@ -99,7 +93,7 @@ defineExpose({
         @renew="emit('renew', $event)"
         @edit-customer="emit('edit-customer')"
       />
-    </DetailSheetSectionCard>
+    </DetailGroup>
 
     <div v-if="mobile" class="customer-licenses-panel__body">
       <CustomerLicensesBoard

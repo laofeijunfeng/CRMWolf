@@ -3,6 +3,7 @@ import { createPinia, defineStore } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import contractApi, { type ContractChangeResponse, type ContractResponse } from '@/api/contract'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
+import invoiceApi, { type InvoiceTitleResponse } from '@/api/invoice'
 import approvalGenericApi from '@/api/approvalGeneric'
 import request from '@/utils/request'
 
@@ -14,8 +15,14 @@ vi.mock('@/stores/user', () => ({
   })
 }))
 
+const permissionFlags = vi.hoisted(() => ({ hasAnyPermission: vi.fn((): boolean => true) }))
+
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean } => ({ canEditAll: (): boolean => false, canEditOwn: (): boolean => true })
+  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean; hasAnyPermission: () => boolean } => ({
+    canEditAll: (): boolean => false,
+    canEditOwn: (): boolean => true,
+    hasAnyPermission: permissionFlags.hasAnyPermission,
+  })
 }))
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: { props: ['open'], template: '<div v-if="open" role="dialog"><slot /></div>' },
@@ -74,7 +81,10 @@ const renderDetail = async (data = contract(), readonly = false, configureFetch 
 
 const button = (wrapper: VueWrapper, label: string): DOMWrapper<Element> | undefined => wrapper.findAll('button').find(item => item.text() === label)
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  permissionFlags.hasAnyPermission.mockReturnValue(true)
+})
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
   vi.restoreAllMocks()
@@ -185,48 +195,59 @@ describe('contract change API boundary', () => {
   })
 })
 
-describe('trade party and billing card', () => {
-  it('shows the trade party beside the customer and the billing card from the trade party profile', async () => {
+describe('trade party and billing titles', () => {
+  const invoiceTitle = (overrides: Partial<InvoiceTitleResponse> = {}): InvoiceTitleResponse => ({
+    id: 7, customer_id: 'cus_b', title_type: 'COMPANY', title: '云启信息技术有限公司',
+    taxpayer_id: '91310115MA1K2X8Q3B', bank_name: '招商银行上海张江支行', bank_account: '1219 0786 3410 001',
+    address: null, phone: null, is_default: true,
+    created_time: '2026-10-01T00:00:00Z', last_modified_time: '2026-10-01T00:00:00Z', ...overrides
+  })
+
+  it('shows the trade party beside the customer and its invoice titles with invoice access', async () => {
+    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [invoiceTitle()] })
     const wrapper = await renderDetail(contract({
+      customer_info: { id: 'customer-1', account_name: '华东物流集团' },
       trade_party_customer_id: 'cus_b',
       trade_party_name: '云启信息技术有限公司',
       trade_party_info: { id: 'cus_b', public_id: 'cus_b', account_name: '云启信息技术有限公司' },
-      trade_party_billing: {
-        default_invoice_title: '云启信息技术有限公司',
-        taxpayer_id: '91310115MA1K2X8Q3B',
-        bank_name: '招商银行上海张江支行',
-        bank_account: '1219 0786 3410 001',
-        default_payer_name: '云启信息技术有限公司',
-      },
     }))
+    await flushPromises()
 
     const text = wrapper.text()
-    expect(text).toContain('客户名称')
-    expect(text).toContain('交易主体')
-    expect(text.indexOf('交易主体')).toBeGreaterThan(text.indexOf('客户名称'))
-    expect(text.indexOf('交易主体')).toBeLessThan(text.indexOf('商机名称') === -1 ? Number.MAX_SAFE_INTEGER : text.indexOf('商机名称'))
-
+    expect(text.indexOf('华东物流集团')).toBeLessThan(text.indexOf('交易主体 云启信息技术有限公司'))
+    expect(text.indexOf('交易主体 云启信息技术有限公司')).toBeLessThan(text.indexOf('商机名称'))
+    expect(getInvoiceTitles).toHaveBeenCalledTimes(1)
+    expect(getInvoiceTitles).toHaveBeenCalledWith('cus_b')
     const card = wrapper.get('[data-testid="contract-billing-card"]')
-    expect(card.text()).toContain('开票与回款')
-    for (const label of ['默认发票抬头', '纳税人识别号', '开户行', '开户账号', '默认付款方']) {
-      expect(card.text()).toContain(label)
-    }
-    for (const value of ['云启信息技术有限公司', '91310115MA1K2X8Q3B', '招商银行上海张江支行', '1219 0786 3410 001']) {
-      expect(card.text()).toContain(value)
-    }
+    expect(card.text()).toContain('云启信息技术有限公司')
+    expect(card.text()).toContain('纳税人识别号')
+    expect(card.text()).toContain('91310115MA1K2X8Q3B')
   })
 
-  it('falls back to the customer itself and hides the billing card without billing access', async () => {
+  it('falls back to the customer itself for invoice titles when no trade party is set', async () => {
+    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     const wrapper = await renderDetail(contract({ trade_party_customer_id: null, trade_party_name: null }))
+    await flushPromises()
 
-    const text = wrapper.text()
-    expect(text).toContain('交易主体')
-    expect(wrapper.find('[data-testid="contract-billing-card"]').exists()).toBe(false)
+    expect(getInvoiceTitles).toHaveBeenCalledWith('customer-1')
+    expect(wrapper.get('[data-testid="contract-billing-card"]').text()).toContain('暂无发票抬头')
   })
 
-  it('says the trade party is not viewable instead of leaking its name', async () => {
+  it('hides the billing group and never requests titles without invoice access', async () => {
+    permissionFlags.hasAnyPermission.mockReturnValue(false)
+    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles')
+    const wrapper = await renderDetail(contract({ trade_party_customer_id: 'cus_b', trade_party_name: '云启信息技术有限公司' }))
+
+    expect(wrapper.find('[data-testid="contract-billing-card"]').exists()).toBe(false)
+    expect(getInvoiceTitles).not.toHaveBeenCalled()
+  })
+
+  it('says the trade party is not viewable instead of leaking its name or titles', async () => {
+    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles')
     const wrapper = await renderDetail(contract({ trade_party_hidden: true, trade_party_name: null }))
 
     expect(wrapper.text()).toContain('无权查看')
+    expect(wrapper.get('[data-testid="contract-billing-card"]').text()).toContain('无权查看交易主体的开票抬头')
+    expect(getInvoiceTitles).not.toHaveBeenCalled()
   })
 })

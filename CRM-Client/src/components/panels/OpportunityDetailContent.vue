@@ -15,7 +15,6 @@ import {
   Calendar,
   CalendarCheck,
   CalendarClock,
-  Clock,
   Copy,
   FileText,
   Handshake,
@@ -33,29 +32,29 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
-import { formatLocalDate } from '@/utils/format'
+import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import {
-  DetailSheetField,
-  DetailSheetFieldGrid,
+  DetailColumns,
+  DetailGroup,
+  DetailHero,
+  DetailInfoStrip,
+  DetailSheetHead,
   DetailSheetKpiBox,
-  DetailSheetSectionCard,
   DetailSheetSkeleton,
-  MobileDetailBar
+  EntityRow,
+  MobileDetailBar,
+  SpecTable,
+  type DetailInfoItem,
+  type SpecTableItem
 } from '@/components/ui/detail-sheet'
-import { Card, CardContent } from '@/components/ui/card'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
+import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger
-} from '@/components/ui/accordion'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -124,8 +123,6 @@ const loadError = ref(false)
 const loadFeedbackError = ref<FeedbackError | null>(null)
 const contentRootRef = ref<HTMLElement | null>(null)
 const opportunity = ref<Opportunity | null>(null)
-const approvalAccordionValue = ref('approval')
-const stageAccordionValue = ref('')
 const isStageComplete = ref(false)
 const stageWinProbability = ref(0)
 
@@ -218,7 +215,6 @@ function syncStageStateFromOpportunity(opportunityData: Opportunity): void {
   const isComplete = winProbability >= 100
   stageWinProbability.value = winProbability
   isStageComplete.value = isComplete
-  stageAccordionValue.value = isComplete ? '' : 'stage'
 }
 
 async function fetchOpportunityDetail(): Promise<boolean> {
@@ -349,29 +345,9 @@ function handleViewJourney(): void {
   })
 }
 
-function normalizeAccordionValue(value: string | string[] | undefined): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function handleApprovalAccordionUpdate(value: string | string[] | undefined): void {
-  approvalAccordionValue.value = normalizeAccordionValue(value)
-}
-
-function handleStageAccordionUpdate(value: string | string[] | undefined): void {
-  stageAccordionValue.value = normalizeAccordionValue(value)
-}
-
 function handleStageStatusChange(status: { currentWinProbability: number; isComplete: boolean }): void {
-  const wasComplete = isStageComplete.value
   stageWinProbability.value = status.currentWinProbability
   isStageComplete.value = status.isComplete
-  if (!status.isComplete) {
-    stageAccordionValue.value = 'stage'
-    return
-  }
-  if (!wasComplete) {
-    stageAccordionValue.value = ''
-  }
 }
 
 async function focusBackButton(): Promise<void> {
@@ -429,9 +405,7 @@ watch(() => props.opportunityId, () => {
 }, { immediate: true })
 
 watch(approvalPhase, phase => {
-  approvalAccordionValue.value = phase === 'approved' ? '' : 'approval'
   if (phase !== 'approved') {
-    stageAccordionValue.value = ''
     isStageComplete.value = false
     return
   }
@@ -513,6 +487,72 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
     createdAt: formatDateTime(opportunity.value.created_time),
   }
 })
+
+// ==================== 纸面抽屉（桌面）====================
+const opportunityStageName = computed<string>(() =>
+  firstNonEmpty(opportunity.value?.current_stage_snapshot?.stage_name, opportunity.value?.stage_name)
+)
+
+const opportunityFacts = computed<string[]>(() => {
+  if (!opportunity.value) return []
+  return [displayCustomerName.value, opportunityStageName.value]
+})
+
+const opportunityInfoItems = computed<DetailInfoItem[]>(() => {
+  const current = opportunity.value
+  if (!current) return []
+  const expectedClosingDate = formatDate(current.expected_closing_date)
+  return [
+    { key: 'amount', label: '预计金额', value: formatCurrency(current.total_amount) },
+    {
+      key: 'user_count',
+      label: '采购用户数',
+      value: current.user_count > 0 ? `${current.user_count} 人` : '-',
+      sub: current.current_stage_snapshot?.procurement_method?.name,
+    },
+    {
+      key: 'stage',
+      label: '阶段',
+      value: opportunityStageName.value,
+      sub: expectedClosingDate === '-' ? undefined : `预计成交 ${expectedClosingDate}`,
+    },
+    {
+      key: 'win_rate',
+      label: '赢率',
+      value: stageProgressText.value,
+      progress: stageWinProbability.value,
+    },
+  ]
+})
+
+const opportunitySpecItems = computed<SpecTableItem[]>(() => {
+  const current = opportunity.value
+  if (!current) return []
+  const modules = current.product_modules ?? []
+  return [
+    { key: 'customer', label: '客户名称' },
+    { key: 'trade_party', label: '交易主体' },
+    { key: 'product', label: '产品', value: formatOpportunityProductSummary(current) },
+    { key: 'modules', label: '产品模块', value: modules.length > 0 ? modules.map(module => module.name).join('、') : '-' },
+    { key: 'approval_phase', label: '审批状态' },
+    { key: 'owner', label: '负责人' },
+    { key: 'user_count', label: '采购用户数', value: `${current.user_count || '-'} 人` },
+    { key: 'unit_price', label: '标准单价' },
+    { key: 'procurement', label: '采购方式' },
+    { key: 'expected_closing_date', label: '预计成交日期', value: formatDate(current.expected_closing_date) },
+    { key: 'license_type', label: '授权模式', value: getLicenseTypeText(current.license_type) },
+    {
+      key: 'subscription_years',
+      label: '订阅年限',
+      value: (current.subscription_years ?? 0) > 0 ? `${current.subscription_years} 年` : '-',
+    },
+    { key: 'actual_closing_date', label: '实际成交日期', value: formatDate(current.actual_closing_date) },
+    { key: 'created_time', label: '创建时间', value: formatDateTime(current.created_time) },
+    ...(current.status === 2
+      ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(current.loss_reason), wide: true }]
+      : []),
+  ]
+})
 </script>
 
 <template>
@@ -528,8 +568,9 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @back="embedded ? emit('back') : emit('close')"
     />
 
-    <div class="opportunity-detail-header bg-card p-space-6 pb-space-4 border-b border-hairline">
-      <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
+    <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+    <DetailSheetHead>
+      <Breadcrumb v-if="embedded && showBreadcrumb">
         <BreadcrumbList>
           <BreadcrumbItem>
             <BreadcrumbLink as-child>
@@ -551,26 +592,18 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <div class="flex items-start justify-between gap-space-4">
-        <Avatar v-if="opportunity" class="h-12 w-12 shrink-0 bg-wash-hover text-xl font-semibold text-brand" aria-hidden="true">
-          <AvatarFallback>{{ opportunity.opportunity_name?.charAt(0) || '商' }}</AvatarFallback>
-        </Avatar>
-        <div class="flex-1 min-w-0">
-          <h2 class="text-title font-semibold text-foreground break-words">
-            {{ opportunity?.opportunity_name || '商机详情' }}
-          </h2>
-          <div class="flex flex-wrap items-center gap-space-2 mt-space-1">
-            <StatusBadge v-if="opportunity" type="opportunity" :status="mapOpportunityStatus(opportunity.status)" />
-            <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
-            <StatusBadge v-if="opportunity" type="procurementType" :status="opportunity.purchase_type" />
-            <span v-if="embedded" class="text-body text-muted-foreground">
-              客户：{{ displayCustomerName }}
-            </span>
-          </div>
-        </div>
-        <div v-if="opportunity" class="opportunity-detail-header-aside flex shrink-0 items-center gap-space-3">
+      <DetailHero
+        :title="opportunity?.opportunity_name || '商机详情'"
+        :initial="opportunity?.opportunity_name?.charAt(0) || '商'"
+        :facts="opportunityFacts"
+      >
+        <template v-if="opportunity" #badge>
+          <StatusBadge type="opportunity" :status="mapOpportunityStatus(opportunity.status)" />
+          <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
+          <StatusBadge type="procurementType" :status="opportunity.purchase_type" />
+        </template>
+        <template v-if="canViewDealJourney && !readonly" #stack>
           <Button
-            v-if="canViewDealJourney && !readonly"
             type="button"
             variant="outline"
             size="sm"
@@ -580,33 +613,33 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
             <ArrowUpRight class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
             查看业务旅程
           </Button>
-          <DetailSheetKpiBox label="预计金额" :icon="Wallet" tone="brand">
-            <AmountText :value="opportunity.total_amount" size="lg" tone="primary" class="tabular-nums" />
-          </DetailSheetKpiBox>
-        </div>
-      </div>
-    </div>
+        </template>
+        <template v-if="opportunity" #kpi>
+          <DetailSheetKpiBox label="预计金额" :value="formatCurrency(opportunity.total_amount)" />
+        </template>
+      </DetailHero>
+    </DetailSheetHead>
 
-    <ScrollArea class="flex-1 bg-background">
-      <div class="opportunity-detail-body relative p-space-6 flex flex-col gap-space-6">
+    <ScrollArea class="flex-1">
+      <div class="opportunity-detail-body relative flex h-full flex-col gap-space-4 p-space-6">
         <RefreshProgressBar :active="loading && Boolean(opportunity)" label="正在刷新商机详情…" />
         <div v-if="loading && !opportunity" role="status" aria-live="polite" aria-busy="true">
           <span class="sr-only">正在加载商机详情，加载中...</span>
           <DetailSheetSkeleton :cards="2" />
         </div>
 
-        <Card v-else-if="loadError && loadFeedbackError" class="state-card">
-          <CardContent class="state-card-content">
+        <div v-else-if="loadError && loadFeedbackError" class="state-card">
+          <div class="state-card-content">
             <ErrorState
               :variant="loadFeedbackError.variant ?? 'error'"
               :title="loadFeedbackError.title"
               :description="loadFeedbackError.description"
             />
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
-        <Card v-else-if="loadError" class="state-card" role="alert">
-          <CardContent class="state-card-content">
+        <div v-else-if="loadError" class="state-card" role="alert">
+          <div class="state-card-content">
             <ErrorState
               variant="error"
               title="商机详情加载失败，请稍后重试"
@@ -624,8 +657,8 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 </Button>
               </template>
             </ErrorState>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         <template v-else-if="opportunity">
           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
@@ -725,155 +758,121 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <template v-else>未填写</template>
             </template>
           </MobileAttributeCard>
-          <DetailSheetSectionCard v-else title="基本信息" class="info-card">
-            <DetailSheetFieldGrid>
-              <DetailSheetField label="客户名称" :icon="Building2">
-                <RouterLink
-                  v-if="opportunity.customer_info && !embedded && !readonly"
-                  :to="customerDetailRoute(opportunity.customer_id)"
-                  class="link-text"
-                  @click="emit('close')"
-                >
-                  {{ opportunity.customer_info?.account_name || '-' }}
-                </RouterLink>
-                <template v-else>{{ displayCustomerName }}</template>
-              </DetailSheetField>
+          <!-- 桌面纸面骨架：信息条 + 两等栏分组 -->
+          <template v-if="!isMobile">
+            <DetailInfoStrip :items="opportunityInfoItems" />
 
-              <DetailSheetField label="交易主体" :icon="Handshake">
-                <RouterLink
-                  v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
-                  :to="customerDetailRoute(opportunity.trade_party_customer_id)"
-                  class="link-text"
-                  @click="emit('close')"
-                >
-                  {{ opportunity.trade_party_name || '-' }}
-                </RouterLink>
-                <template v-else>{{ displayTradePartyName }}</template>
-              </DetailSheetField>
+            <DetailColumns>
+              <template #main>
+                <DetailGroup title="基本信息">
+                  <SpecTable :items="opportunitySpecItems">
+                    <template #value-customer>
+                      <RouterLink
+                        v-if="opportunity.customer_info && !embedded && !readonly"
+                        :to="customerDetailRoute(opportunity.customer_id)"
+                        class="link-text"
+                        @click="emit('close')"
+                      >
+                        {{ opportunity.customer_info?.account_name || '-' }}
+                      </RouterLink>
+                      <template v-else>{{ displayCustomerName }}</template>
+                    </template>
+                    <template #value-trade_party>
+                      <RouterLink
+                        v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
+                        :to="customerDetailRoute(opportunity.trade_party_customer_id)"
+                        class="link-text"
+                        @click="emit('close')"
+                      >
+                        {{ opportunity.trade_party_name || '-' }}
+                      </RouterLink>
+                      <template v-else>{{ displayTradePartyName }}</template>
+                    </template>
+                    <template #value-approval_phase>
+                      <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
+                    </template>
+                    <template #value-owner>
+                      <PersonAvatar
+                        :name="opportunity.owner_info?.name"
+                        :avatar-url="opportunity.owner_info?.avatar_url"
+                        :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
+                        empty-text="待分配"
+                      />
+                    </template>
+                    <template #value-unit_price>
+                      <AmountText :value="opportunity.unit_price" tone="primary" class="tabular-nums" />
+                    </template>
+                    <template #value-procurement>
+                      <Badge
+                        v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
+                        variant="status"
+                        class="status-badge"
+                        data-tone="info"
+                      >
+                        {{ opportunity.current_stage_snapshot.procurement_method.name }}
+                      </Badge>
+                      <span v-else class="font-normal text-muted-foreground">-</span>
+                    </template>
+                  </SpecTable>
+                </DetailGroup>
+              </template>
 
-              <DetailSheetField
-                label="产品"
-                :icon="Box"
-                :value="formatOpportunityProductSummary(opportunity)"
-                :muted="formatOpportunityProductSummary(opportunity) === '-'"
-              />
+              <!-- 右栏：阶段 → 审批 → 关联（与设计稿同序；左栏只有档案表，两栏高度才均衡） -->
+              <template #aside>
+                <DetailGroup v-if="isApprovalApproved" title="阶段进度">
+                  <template #headerExtra>
+                    <span class="text-caption leading-4 text-muted-foreground tabular-nums">{{ stageProgressText }}</span>
+                  </template>
+                  <OpportunityStageStepper
+                    :opportunity-id="opportunity.id"
+                    embedded
+                    :can-advance="canAdvanceOpportunityStage && !readonly"
+                    @advanced="handleStageAdvanced"
+                    @stage-status-change="handleStageStatusChange"
+                  />
+                </DetailGroup>
 
-              <DetailSheetField
-                label="产品模块"
-                :icon="Layers"
-                :value="opportunity.product_modules?.length ? opportunity.product_modules.map(module => module.name).join('、') : '-'"
-                :muted="!opportunity.product_modules?.length"
-              />
+                <DetailGroup v-if="!readonly" title="审批进度">
+                  <ApprovalProcessGeneric
+                    :key="`${opportunity.id}-${approvalProcessReloadKey}`"
+                    entity-type="OPPORTUNITY"
+                    :entity-id="opportunity.id"
+                    :is-submitter="canSubmitApproval"
+                    compact
+                    @submitted="fetchOpportunityDetail"
+                    @approved="fetchOpportunityDetail"
+                    @rejected="fetchOpportunityDetail"
+                    @withdrawn="fetchOpportunityDetail"
+                    @resubmit="handleResubmitEdit"
+                  />
+                </DetailGroup>
 
-              <DetailSheetField label="审批状态" :icon="ShieldCheck">
+                <!-- 已撤销合同行：仅在确有撤销合同时出现，草稿商机不出现任何合同文案 -->
+                <DetailGroup v-if="opportunity.revoked_contract_number" title="关联">
+                  <EntityRow :name="opportunity.revoked_contract_number" data-testid="opportunity-revoked-contract">
+                    <template #icon>
+                      <FileText class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    </template>
+                    <template #name>
+                      <CopyableText :value="opportunity.revoked_contract_number" label="合同编号" />
+                    </template>
+                    <template #badges>
+                      <StatusBadge type="contract" status="revoked" size="small" />
+                    </template>
+                  </EntityRow>
+                </DetailGroup>
+              </template>
+            </DetailColumns>
+          </template>
+
+          <!-- 移动端进度卡（桌面由「审批进度」「阶段进度」分组承担） -->
+          <template v-else>
+            <section v-if="!readonly" class="opportunity-progress-card">
+              <header class="flex items-center gap-space-2 border-b border-border px-space-4 py-space-3">
+                <h3 class="m-0 text-body font-semibold text-foreground">审批进度</h3>
                 <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
-              </DetailSheetField>
-
-              <DetailSheetField label="负责人" :icon="User" :muted="!opportunity.owner_info?.name">
-                <PersonAvatar
-                  :name="opportunity.owner_info?.name"
-                  :avatar-url="opportunity.owner_info?.avatar_url"
-                  :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
-                  empty-text="待分配"
-                />
-              </DetailSheetField>
-
-              <DetailSheetField
-                label="采购用户数"
-                :icon="Users"
-                :value="`${opportunity.user_count || '-'} 人`"
-                tabular
-              />
-
-              <DetailSheetField label="标准单价" :icon="Wallet" tabular>
-                <AmountText :value="opportunity.unit_price" tone="primary" class="tabular-nums" />
-              </DetailSheetField>
-
-              <DetailSheetField label="采购方式" :icon="ShoppingBag">
-                <Badge
-                  v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
-                  variant="status"
-                  class="status-badge"
-                  data-tone="info"
-                >
-                  {{ opportunity.current_stage_snapshot.procurement_method.name }}
-                </Badge>
-                <span v-else class="font-normal text-muted-foreground">-</span>
-              </DetailSheetField>
-
-              <DetailSheetField
-                label="预计成交日期"
-                :icon="Calendar"
-                :value="formatDate(opportunity.expected_closing_date)"
-                tabular
-                :muted="!opportunity.expected_closing_date"
-              />
-
-              <DetailSheetField
-                label="授权模式"
-                :icon="KeyRound"
-                :value="getLicenseTypeText(opportunity.license_type)"
-              />
-
-              <DetailSheetField
-                label="订阅年限"
-                :icon="CalendarClock"
-                :value="opportunity.subscription_years ? `${opportunity.subscription_years} 年` : '-'"
-                tabular
-                :muted="!opportunity.subscription_years"
-              />
-
-              <DetailSheetField
-                label="实际成交日期"
-                :icon="CalendarCheck"
-                :value="formatDate(opportunity.actual_closing_date)"
-                tabular
-                :muted="!opportunity.actual_closing_date"
-              />
-
-              <DetailSheetField
-                label="创建时间"
-                :icon="Clock"
-                :value="formatDateTime(opportunity.created_time)"
-                tabular
-              />
-
-              <DetailSheetField
-                v-if="opportunity.status === 2"
-                label="输单原因"
-                :icon="AlertCircle"
-                :value="opportunity.loss_reason || '-'"
-                :muted="!opportunity.loss_reason"
-                wide
-              />
-
-              <DetailSheetField
-                v-if="opportunity.revoked_contract_number"
-                label="关联合同"
-                :icon="FileText"
-                :value="`${opportunity.revoked_contract_number}（已撤销）`"
-                mono
-                data-testid="opportunity-revoked-contract"
-              />
-            </DetailSheetFieldGrid>
-          </DetailSheetSectionCard>
-
-          <Accordion
-            v-if="!readonly"
-            :model-value="approvalAccordionValue"
-            type="single"
-            collapsible
-            class="approval-accordion"
-            @update:model-value="handleApprovalAccordionUpdate"
-          >
-            <AccordionItem value="approval">
-              <AccordionTrigger class="px-space-4 py-space-3 hover:no-underline border-b border-border data-[state=closed]:border-b-0">
-                <div class="flex items-center gap-space-2 w-full">
-                  <span class="text-body font-semibold text-foreground">审批进度</span>
-                  <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
-                </div>
-              </AccordionTrigger>
-              <AccordionContent class="p-space-4">
+              </header>
+              <div class="p-space-4">
                 <ApprovalProcessGeneric
                   :key="`${opportunity.id}-${approvalProcessReloadKey}`"
                   entity-type="OPPORTUNITY"
@@ -885,28 +884,21 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   @withdrawn="fetchOpportunityDetail"
                   @resubmit="handleResubmitEdit"
                 />
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
+              </div>
+            </section>
 
-          <Accordion
-            v-if="isApprovalApproved"
-            :model-value="stageAccordionValue"
-            type="single"
-            collapsible
-            class="stage-accordion"
-            @update:model-value="handleStageAccordionUpdate"
-          >
-            <AccordionItem value="stage">
-              <AccordionTrigger class="px-space-4 py-space-3 hover:no-underline border-b border-border data-[state=closed]:border-b-0">
-                <div class="flex items-center gap-space-2 w-full">
-                  <span class="text-body font-semibold text-foreground">商机进度</span>
-                  <Badge variant="status" class="status-badge tabular-nums" :data-tone="isStageComplete ? 'success' : 'info'">
-                    {{ stageProgressText }}
-                  </Badge>
-                </div>
-              </AccordionTrigger>
-              <AccordionContent class="p-space-4">
+            <section v-if="isApprovalApproved" class="opportunity-progress-card">
+              <header class="flex items-center gap-space-2 border-b border-border px-space-4 py-space-3">
+                <h3 class="m-0 text-body font-semibold text-foreground">商机进度</h3>
+                <Badge
+                  variant="status"
+                  class="status-badge tabular-nums"
+                  :data-tone="isStageComplete ? 'success' : 'info'"
+                >
+                  {{ stageProgressText }}
+                </Badge>
+              </header>
+              <div class="p-space-4">
                 <OpportunityStageStepper
                   :opportunity-id="opportunity.id"
                   embedded
@@ -914,9 +906,9 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   @advanced="handleStageAdvanced"
                   @stage-status-change="handleStageStatusChange"
                 />
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
+              </div>
+            </section>
+          </template>
         </template>
       </div>
     </ScrollArea>
@@ -1032,10 +1024,6 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
   background: hsl(var(--card));
 }
 
-.detail-breadcrumb {
-  margin-bottom: $space-3;
-}
-
 .detail-breadcrumb-link {
   border: 0;
   background: transparent;
@@ -1055,8 +1043,6 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 }
 
-.approval-accordion,
-.stage-accordion,
 .state-card {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
@@ -1105,10 +1091,6 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
     overflow-x: hidden;
   }
 
-  .opportunity-detail-header {
-    display: none;
-  }
-
   .opportunity-detail-body {
     display: flex;
     flex-direction: column;
@@ -1126,9 +1108,7 @@ const opportunityMobileAudit = computed<MobileAttributeAudit | null>(() => {
     min-height: var(--touch-target);
   }
 
-  .info-card,
-  .approval-accordion,
-  .stage-accordion {
+  .opportunity-progress-card {
     border: none;
     border-radius: var(--mobile-card-radius);
     background: hsl(var(--card));

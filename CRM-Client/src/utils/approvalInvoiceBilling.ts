@@ -114,3 +114,46 @@ export const orderApprovalInvoiceBillingDisplay = (
 export const formatApprovalInvoiceBillingCopy = (fields: ApprovalInvoiceBillingField[]): string => {
   return fields.map(({ label, copyValue }) => `${label}：${copyValue}`).join('\n')
 }
+
+/** 客户 / 合同 / 发票抽屉里的抬头对象（`InvoiceTitleResponse` 或申请快照的同名字段）。 */
+export interface InvoiceTitleLike {
+  title_type?: string | null
+  title?: string | null
+  taxpayer_id?: string | null
+  address?: string | null
+  phone?: string | null
+  bank_name?: string | null
+  bank_account?: string | null
+}
+
+type TitleBillingKey = 'invoice_title_type' | 'invoice_title_text' | 'invoice_taxpayer_id' | 'invoice_address' | 'invoice_phone' | 'invoice_bank_name' | 'invoice_bank_account'
+const TITLE_SOURCE_KEYS: Record<TitleBillingKey, keyof InvoiceTitleLike> = {
+  invoice_title_type: 'title_type',
+  invoice_title_text: 'title',
+  invoice_taxpayer_id: 'taxpayer_id',
+  invoice_address: 'address',
+  invoice_phone: 'phone',
+  invoice_bank_name: 'bank_name',
+  invoice_bank_account: 'bank_account',
+}
+
+/** 抬头对象 → 与审批中心同标签、同顺序的开票信息字段，供抬头卡渲染与「复制全部开票信息」共用。 */
+export const buildInvoiceTitleBillingFields = (title: InvoiceTitleLike): ApprovalInvoiceBillingField[] => {
+  return BILLING_FIELDS
+    .filter((definition): definition is BillingFieldDefinition & { key: TitleBillingKey } => definition.key in TITLE_SOURCE_KEYS)
+    .map(({ key, label, wide }) => {
+      const copyValue = billingCopyValue(key, title[TITLE_SOURCE_KEYS[key]])
+      return {
+        key,
+        label,
+        copyValue,
+        displayValue: copyValue === '' ? '-' : copyValue,
+        changed: false,
+        wide: wide === true,
+        isAmount: false,
+      }
+    })
+}
+
+export const formatInvoiceTitleCopy = (title: InvoiceTitleLike): string =>
+  formatApprovalInvoiceBillingCopy(buildInvoiceTitleBillingFields(title))
