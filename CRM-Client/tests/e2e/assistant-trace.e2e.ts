@@ -116,13 +116,7 @@ const entryTrace = {
       ]
     }
   ],
-  // Flattened by the server for 「模型调用」; each record names its step.
-  model_calls: [
-    { step: 1, stage: 'nominate', model: 'glm-4.6', duration_ms: 300, result: 'success', code: null },
-    { step: 2, stage: 'nominate', model: 'glm-4.6', duration_ms: 200, result: 'success', code: null },
-    { step: 3, stage: 'answer', model: 'glm-4.6', duration_ms: 2100, result: 'error', code: 'MODEL_OUTPUT_INVALID' },
-    { step: 3, stage: 'answer', model: 'glm-4.6', duration_ms: 0, result: 'success', code: null }
-  ],
+  // Model calls stay on the step that made them; the server sends no second, flattened copy.
   previous: []
 }
 
@@ -241,6 +235,9 @@ for (const viewport of viewports) {
     await expect(sheet).toContainText('glm-4.6')
     await expect(sheet).toContainText(`第一次失败：${traceTimeout}（UPSTREAM_TIMEOUT）`)
     expect(traceRequests).toEqual(['/api/v1/assistant/conversation/entries/acm_trace/trace|asc_trace'])
+    // The drawer never makes the page or itself scroll sideways, on a phone width least of all.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+    expect(await sheet.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
     await shoot(page, 'sheet', viewport)
   })
 

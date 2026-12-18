@@ -23,6 +23,11 @@ import AssistantTraceStepList from './AssistantTraceStepList.vue'
 
 const TRACE_FAILURE_TITLE = '记录没有取到，请稍后再试。'
 const EMPTY_TRACE_TITLE = '这一轮没有可回看的记录。'
+const UNREADABLE_RECORDS = (count: number): string => `另有 ${count} 条记录无法读取，没有显示。`
+/** One earlier attempt is「上一次尝试」; several are counted back from the latest one. */
+const attemptLabel = (index: number, total: number): string => (
+  total === 1 ? '上一次尝试' : `更早的尝试（${total - index}）`
+)
 
 const props = defineProps<{
   open: boolean
@@ -126,6 +131,12 @@ const headFacts = computed<string[]>(() => (stepSummary.value === '' ? [] : [ste
               data-assistant-trace-summary
             >{{ stepSummary }}</p>
             <AssistantTraceStepList :steps="trace.steps" />
+            <p
+              v-if="trace.invalid_steps > 0"
+              class="m-0 text-caption text-muted-foreground"
+              role="status"
+              data-assistant-trace-unreadable
+            >{{ UNREADABLE_RECORDS(trace.invalid_steps) }}</p>
             <Collapsible
               v-for="(attempt, index) in trace.previous"
               :key="index"
@@ -133,7 +144,7 @@ const headFacts = computed<string[]>(() => (stepSummary.value === '' ? [] : [ste
               data-assistant-trace-previous
             >
               <CollapsibleTrigger as-child>
-                <Button type="button" variant="ghost" size="sm">上一次尝试（{{ index + 1 }}）</Button>
+                <Button type="button" variant="ghost" size="sm">{{ attemptLabel(index, trace.previous.length) }}</Button>
               </CollapsibleTrigger>
               <CollapsibleContent :unmount-on-hide="false" class="pt-space-4">
                 <AssistantTraceStepList :steps="attempt.steps" />

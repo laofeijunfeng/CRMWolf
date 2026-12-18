@@ -4,13 +4,7 @@ import { AlertTriangle, ArrowRight } from 'lucide-vue-next'
 
 import type { ProvenanceMetadata, VerifyRoute } from '@/types/agentUi'
 
-const VERIFY_ROUTE_LABELS: Readonly<Record<string, string>> = {
-  Contracts: '去合同列表核对',
-  Customers: '去客户列表核对',
-  Opportunities: '去商机列表核对',
-  PaymentPlans: '去回款计划核对',
-  PaymentRecords: '去回款记录核对',
-}
+import { verifyRouteLabel } from './verifyRoute'
 
 const props = defineProps<{
   provenance: ProvenanceMetadata
@@ -21,7 +15,7 @@ const emit = defineEmits<{
   'verify-route': [route: VerifyRoute]
 }>()
 
-const verifyLabel = computed(() => VERIFY_ROUTE_LABELS[props.provenance.verify_route.name] ?? '去原列表核对')
+const verifyLabel = computed(() => verifyRouteLabel(props.provenance.verify_route.name) ?? '去原列表核对')
 
 const timeWindowTitle = computed(() => (
   `${props.provenance.time_window.start} 至 ${props.provenance.time_window.end}`

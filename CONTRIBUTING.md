@@ -144,7 +144,7 @@ mypy app/
 pytest tests/unit -v
 
 # 销售助手评测：固定脚本版随 tests/unit 自动运行；真实模型版只在发布前手动跑，需要模型地址、密钥与名称
-cd CRM-Server && CRMWOLF_ASSISTANT_LOOP_LIVE_EVAL=1 \
+CRMWOLF_ASSISTANT_LOOP_LIVE_EVAL=1 \
   CRMWOLF_LOOP_EVAL_API_HOST=<host> CRMWOLF_LOOP_EVAL_API_KEY=<key> CRMWOLF_LOOP_EVAL_MODEL=<model> \
   python -m pytest tests/unit/test_assistant_loop_live_eval.py -q --no-cov
 ```

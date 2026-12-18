@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 _INTERNAL_ERROR_MESSAGE = "查询执行出错，请稍后重试"
 _MESSAGE_LIMIT = 300
+_CONDITION_LIMIT = 8
+_CONDITION_LENGTH = 120
 
 
 @dataclass(frozen=True)
@@ -209,7 +211,7 @@ def trace_call(result: LoopToolResult, *, call_index: int, attempt: int = 1) -> 
         attempt=attempt,
         arguments_summary=result.arguments_summary,
         source=result.source,
-        conditions=list(result.conditions),
+        conditions=[item[:_CONDITION_LENGTH] for item in result.conditions[:_CONDITION_LIMIT]],
         verify_route=result.verify_route,
         status="COMPLETED" if result.ok else "FAILED",
         elapsed_ms=result.elapsed_ms,

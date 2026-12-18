@@ -159,7 +159,7 @@ describe('AssistantTurnTraceSheet', () => {
     expect(retriedCalls[0]?.get('[data-assistant-trace-first-failure]').text()).toBe('第一次失败：这一步查询超时（UPSTREAM_TIMEOUT）')
     expect(retriedCalls[0]?.get('[data-assistant-trace-first-failure]').classes()).toContain('text-muted-foreground')
     expect(rowValues(retriedCalls[0]!)).toMatchObject({
-      核对入口: 'PaymentRecords',
+      核对入口: '去回款记录核对',
       裁剪: '已裁剪：只统计你负责的记录已截断',
       结果: '完成',
     })
@@ -208,7 +208,7 @@ describe('AssistantTurnTraceSheet', () => {
     expect(modelCalls.findAll('[data-assistant-trace-model-call] .text-tone-danger')).toHaveLength(1)
   })
 
-  it('folds earlier attempts of the same entry under 上一次尝试', async () => {
+  it('folds earlier attempts of the same entry, counted back from the latest one', async () => {
     mocks.getEntryTrace.mockResolvedValue(trace({
       attempts: 3,
       previous: [
@@ -220,15 +220,46 @@ describe('AssistantTurnTraceSheet', () => {
     const sheet = await mountOpen()
 
     const triggers = sheet.findAll('[data-assistant-trace-previous] > button')
-    expect(triggers.map((trigger) => trigger.text())).toEqual(['上一次尝试（1）', '上一次尝试（2）'])
+    expect(triggers.map((trigger) => trigger.text())).toEqual(['更早的尝试（2）', '更早的尝试（1）'])
     expect(triggers[0]?.attributes('aria-expanded')).toBe('false')
 
     await triggers[0]?.trigger('click')
 
     expect(triggers[0]?.attributes('aria-expanded')).toBe('true')
-    expect(triggers[0]?.text()).toBe('上一次尝试（1）')
+    expect(triggers[0]?.text()).toBe('更早的尝试（2）')
     expect(sheet.findAll('[data-assistant-trace-steps]')[1]?.text()).toContain('第一次的步骤')
     expect(sheet.findAll('[data-assistant-trace-steps]')[1]?.find('[data-assistant-trace-model-calls]').exists()).toBe(false)
+  })
+
+  it('shows one block per call for a parallel step stored before retries were recorded', async () => {
+    // Two calls of one step, both carrying the default call_index and attempt: they are separate calls, not a retry.
+    mocks.getEntryTrace.mockResolvedValue(trace({
+      steps: [step({
+        calls: [
+          toolCall({ tool: 'query_records', call_index: 0, status: 'FAILED', error_code: 'UPSTREAM_TIMEOUT', error_message: '这一步查询超时' }),
+          toolCall({ tool: 'aggregate', call_index: 0, status: 'COMPLETED' }),
+        ],
+        model_calls: [],
+      })],
+    }))
+
+    const sheet = await mountOpen()
+
+    const calls = sheet.findAll('[data-assistant-trace-call]')
+    expect(calls).toHaveLength(2)
+    expect(sheet.find('[data-assistant-trace-first-failure]').exists()).toBe(false)
+    expect(calls.map((call) => rowValues(call).工具)).toEqual(['查询明细', '聚合'])
+  })
+
+  it('says how many stored records could not be read instead of presenting the rest as complete', async () => {
+    mocks.getEntryTrace.mockResolvedValue(trace({ invalid_steps: 2 }))
+
+    const sheet = await mountOpen()
+
+    const note = sheet.get('[data-assistant-trace-unreadable]')
+    expect(note.text()).toBe('另有 2 条记录无法读取，没有显示。')
+    expect(note.attributes('role')).toBe('status')
+    expect(note.classes()).toContain('text-muted-foreground')
   })
 
   it('explains a failed read in the server\'s words and retries', async () => {

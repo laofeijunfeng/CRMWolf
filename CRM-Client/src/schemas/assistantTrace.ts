@@ -28,9 +28,8 @@ export const LoopTraceToolCallSchema = z.object({
 export type LoopTraceToolCall = z.infer<typeof LoopTraceToolCallSchema>
 export type LoopTraceCallStatus = z.infer<typeof LoopTraceCallStatusSchema>
 
-/** One nomination call: stage, model, wall time and result. Inside a step the step number is the step's own. */
+/** One nomination call on the step that made it: stage, model, wall time and result. */
 export const LoopTraceModelCallSchema = z.object({
-  step: z.number().int().optional(),
   stage: z.string(),
   model: z.string(),
   duration_ms: z.number().int(),
@@ -78,9 +77,8 @@ export const EntryTraceSchema = z.object({
   elapsed_ms: z.number().int(),
   attempts: z.number().int(),
   invalid_steps: z.number().int(),
+  /** Model calls stay on the step that made them; the view does not repeat them at the top level. */
   steps: z.array(LoopTraceStepSchema),
-  /** Every model call of the turn flattened for the「模型调用」list, each naming its step. */
-  model_calls: z.array(LoopTraceModelCallSchema).optional(),
   previous: z.array(LoopTraceAttemptSchema)
 }).strict()
 export type EntryTrace = z.infer<typeof EntryTraceSchema>

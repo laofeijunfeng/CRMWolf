@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 
 _CONDITION_LIMIT = 8
+_CONDITION_LENGTH = 120
 _VALUE_LIMIT = 64
 _TODAY_FOCUS_SOURCE = "逾期回款、停滞商机、承诺到期、待处理卡片"
 
@@ -124,6 +125,11 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
     # Each branch binds its own query under its own name: the call classes are not final, so one reused
     # name would be typed as the join of every branch above it.
     provenance = getattr(result, "provenance", None)
+
+    def pack(source: str, lines: list[str], route: str | None = None) -> CallDescription:
+        # Every line is bounded here once, so a stored record can never exceed its own limits.
+        return CallDescription(source, tuple(line[:_CONDITION_LENGTH] for line in lines[:_CONDITION_LIMIT]), route)
+
     if call.tool == "aggregate":
         aggregate = call.query
         window = getattr(provenance, "time_window", None)
@@ -139,13 +145,13 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
         if aggregate.compare_period:
             conditions.append("对比：" + _COMPARE_TEXT.get(aggregate.compare_period, aggregate.compare_period))
         route = getattr(getattr(provenance, "verify_route", None), "name", None)
-        return CallDescription(object_label(aggregate.resource), tuple(conditions[:_CONDITION_LIMIT]), route)
+        return pack(object_label(aggregate.resource), conditions, route)
     if call.tool == "query_records":
         records = call.query
         conditions = [_filter_line(records.resource, item) for item in records.filters[:4]]
         if records.related_to is not None:
-            subject = records.related_to
-            conditions.append(f"关联：{subject.display_name or subject.public_id}")
+            # The record's kind only: its name in the nomination is model text, not a server fact.
+            conditions.append(f"关联：{object_label(records.related_to.resource)}记录")
         if records.sorts:
             conditions.append(
                 "排序："
@@ -155,18 +161,19 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
                 )
             )
         conditions.append(f"范围：{_SCOPE_TEXT[records.scope]} · 每页 {records.page_size} 条")
-        return CallDescription(object_label(records.resource), tuple(conditions[:_CONDITION_LIMIT]))
+        return pack(object_label(records.resource), conditions)
     if call.tool == "get_timeline":
         timeline = call.query
         subject = timeline.subject
-        conditions = [f"对象：{subject.display_name or subject.public_id}"]
+        # The record's kind only; the name in the nomination is model text, never a server fact.
+        conditions = [f"对象：{object_label(subject.resource)}记录"]
         if timeline.since or timeline.until:
             conditions.append(f"时间：{timeline.since or '最早'} ~ {timeline.until or '今天'}")
         conditions.append(f"最多 {timeline.limit} 条")
         scope_label = getattr(result, "scope_label", None)
         if isinstance(scope_label, str) and scope_label:
             conditions.append(f"范围：{scope_label}")
-        return CallDescription(f"{object_label(subject.resource)}时间线", tuple(conditions[:_CONDITION_LIMIT]))
+        return pack(f"{object_label(subject.resource)}时间线", conditions)
     if call.tool == "search_content":
         search = call.query
         conditions = []
@@ -185,7 +192,7 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
         degraded = getattr(result, "degraded_reason", None)
         if isinstance(degraded, str) and degraded:
             conditions.append(f"降级：{degraded}")
-        return CallDescription(source, tuple(conditions[:_CONDITION_LIMIT]))
+        return pack(source, conditions)
     if call.tool == "get_rules":
         resource = call.query.resource
         return CallDescription(
@@ -196,7 +203,9 @@ def describe_call(call: LoopToolCall, result: object | None = None) -> CallDescr
         field = f"字段：{field_label(candidates.resource, candidates.field)}（{object_label(candidates.resource)}）"
         return CallDescription("门槛候选", (field,))
     if call.tool == "lookup_knowledge":
-        return CallDescription("团队知识", (f"标题：{_clip(call.title, 100)}",))
+        # The title is written only once the data layer matched it to a published document.
+        matched = isinstance(result, dict) and result.get("title") == call.title
+        return pack("团队知识", [f"标题：{_clip(call.title, 100)}"] if matched else [])
     return CallDescription(call.tool)
 
 
@@ -275,22 +284,29 @@ def process_item_from_trace_step(step: LoopTraceStep) -> ProcessItem:
     )
 
 
-def _lenient_step(raw: object) -> object:
-    """Older stored records predate the length limits; trim them rather than refuse the whole record."""
+def _lenient_step(raw: object) -> tuple[object, int]:
+    """Older stored records predate the length limits; trim them rather than refuse the whole record.
+
+    Returns the trimmed record and how many of its calls were not records at all.
+    """
 
     if not isinstance(raw, dict):
-        return raw
+        return raw, 0
     item = dict(raw)
+    dropped = 0
     # Records stored before the step kept its own wall clock only timed the tools.
     if "elapsed_ms" not in item:
         item["elapsed_ms"] = item.get("tool_ms", 0)
     calls = item.get("calls")
     if isinstance(calls, list):
         trimmed = []
-        for call in calls:
-            if not isinstance(call, dict):
+        for position, stored in enumerate(calls):
+            if not isinstance(stored, dict):
+                dropped += 1
                 continue
-            call = dict(call)
+            call = dict(stored)
+            # Records stored before call_index existed list every call of the step side by side.
+            call.setdefault("call_index", position)
             for key, limit in (("error_message", 300), ("error_code", 64), ("scope_clip_reason", 500)):
                 if isinstance(call.get(key), str):
                     call[key] = call[key][:limit]
@@ -300,7 +316,7 @@ def _lenient_step(raw: object) -> object:
         item["calls"] = trimmed
     if isinstance(item.get("description"), str):
         item["description"] = item["description"][:2000]
-    return item
+    return item, dropped
 
 
 def read_stored_trace(raw: object) -> tuple[list[LoopTraceStep], int]:
@@ -309,10 +325,12 @@ def read_stored_trace(raw: object) -> tuple[list[LoopTraceStep], int]:
     steps: list[LoopTraceStep] = []
     invalid = 0
     for item in raw if isinstance(raw, list) else []:
+        trimmed, dropped = _lenient_step(item)
         try:
-            steps.append(LoopTraceStep.model_validate(_lenient_step(item)))
+            steps.append(LoopTraceStep.model_validate(trimmed))
         except ValidationError:
             invalid += 1
+        invalid += dropped
     return steps, invalid
 
 

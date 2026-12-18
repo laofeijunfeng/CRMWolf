@@ -40,18 +40,19 @@
 - `GET /v1/assistant/pending-summary`：本人全部会话的 ACTIVE 任务按三类计数——`confirm`（CONFIRMATION、CONFIRMATION_EDIT、PROPOSAL_FORM、FOLLOW_UP_DISPOSITION、PROFILE_PROPOSALS）、`supplement`（FIELD、OBJECT_SELECTION、ACTIVITY_KIND、ENTITY_FORM、ENTITY_DEFERRED）、`reconcile`（提交结果未知或有未决的提议 claim）。侧边栏、移动端 Tab、顶栏、输入区摘要与历史列表同用这一份。
 - `POST /v1/assistant/conversation/entries/{entry_id}/feedback`：对本人已完成的只读回答评「有用 / 没用」（`useful` / `not_useful`）；是否分享按本人偏好 `always` / `ask` / `never` 由服务端决定，客户端的 `share_consent` 只在 `ask` 时生效。
 - 文本发送可带 `records[{kind, id, source}]`（客户 / 商机 / 合同，至多 3 条、每类至多 1 条）。服务端在受理前按时间线可见性规则逐条校验，不可见的整次发送返回 409、不存任何内容；`mention`（`@` 手选）优先于 `page`（页面带入）的同类记录，写入门禁的客户绑定取手选优先的客户。
-## 追踪记录与没覆盖的问题
-
-- 每种循环结果都在会话条目上写 `loop_trace`（一步一条：提名的模型调用挂在本步；每个工具调用带工具、参数摘要、来源、条件、核对入口、状态、耗时、命中、空结果、截断、权限裁剪及原因、失败码与面向用户的说明；只读重试保留第一次失败）与 `loop_outcome`（终态，答不了时带原因）。转交写入与回答等待同样留痕，但不叠加第二个过程块。记录不含用户原句、结果明细与隐藏推理。
-- `GET /v1/assistant/conversation/entries/{entry_id}/trace?conversation_id=`：只读；会话或条目不属于当前登录人、已删除或不存在时返回 404。落库记录逐条校验，校验不过的丢弃并计入 `invalid_steps`；切换前的记录按原样返回。同一条目重试把已完成的记录留在 `previous[]`（最近 3 次）。
-- 过程块条目是追踪记录的唯一投影：实时事件发送的就是随后落库的 `process` 块条目（封闭追加 `ProcessItem.calls / model_ms / rejected`），参数摘要不进过程块。
-- 模型提名失败是独立终态：`loop_outcome.kind="error"`，回答「模型这次没有回应，没查完。已查到的部分保留。」，不写条目的根失败码，重试入口是重新回答。
-- 所有只读结果都签发重新回答动作；门槛选择后的回答同样带该动作，并写明「口径由你确认」。
-- 答不了的原因为 `not_in_crm` 或 `unsupported_combination` 时，向 `crm_assistant_uncovered_questions` 记一行（原因、模型写的「缺什么」不超过 1000 字、时间；按 `(team_id, entry_public_id)` 唯一；不含用户原句），随条目完成同一事务提交。迁移 [`191_assistant_uncovered_questions`](../../../CRM-Server/migrations/versions/191_assistant_uncovered_questions.py) 只建这张表。
-- `GET /v1/assistant/uncovered-questions/weekly?weeks=12`（取 1–52）：本团队按业务时区 ISO 周的计数与最近 20 条示例；需要与指标登记申请相同的管理员权限（`ai:manage` 或 `system:config`），否则 403。
-
 - 个人设置：`GET/PUT /v1/assistant/preferences`、`GET /v1/assistant/ambiguity-terms`、`GET /v1/assistant/conventions`（写入口需 `assistant:convention:manage:team`）、`GET/POST /v1/assistant/saved-questions` 与 `PATCH/DELETE /saved-questions/{public_id}`。偏好与约定只作为提示数据进入循环，不扩大权限、不替换登记口径、不跳过确认。
 - 迁移 [`189_assistant_multi_conversation`](../../../CRM-Server/migrations/versions/189_assistant_multi_conversation.py) 给 `crm_assistant_tasks` 加 `conversation_id` 并回填；任一用户持有多段会话或存在已删除会话时降级拒绝。迁移 [`190_assistant_settings`](../../../CRM-Server/migrations/versions/190_assistant_settings.py) 建偏好、约定、问法、反馈四张表并插入权限 `assistant:convention:manage:team`（目录 settings 分组、feature 类，进入团队所有者模板，不进 OPT_IN）：新团队随模板获得，既有团队在角色页同步模板后授予。
+
+## 追踪记录与没覆盖的问题
+
+- 每种循环结果都在会话条目上写 `loop_trace`（一步一条：提名的模型调用挂在本步；每个工具调用带工具、参数摘要、来源、条件、核对入口、状态、耗时、命中、空结果、截断、权限裁剪及原因、失败码与面向用户的说明；只读重试保留第一次失败）与 `loop_outcome`（终态，答不了时带原因）。转交写入与回答等待同样留痕，但不叠加第二个过程块；同一条目再跑一次循环时，前一次的记录留在历史里。记录不含用户原句、结果明细与隐藏推理。
+- 来源与条件由服务端从已校验的调用和数据层的结果生成：实体只写记录类型，不写模型给的名称；知识标题只在数据层匹配到已发布文档后写入。参数摘要是提名 JSON 的截断，按约定保留。
+- `GET /v1/assistant/conversation/entries/{entry_id}/trace?conversation_id=`：只读；会话或条目不属于当前登录人、已删除或不存在时返回 404。落库记录逐条校验，校验不过的步骤和不是记录的调用丢弃并计入 `invalid_steps`；切换前的记录按原样返回（没有 `call_index` 的并行调用按位置补上）。同一条目重试把已完成的记录留在 `previous[]`（最近 3 次），`attempts` 是 1 加保留的历史条数。
+- 过程块条目是追踪记录的唯一投影：实时事件发送的就是随后落库的 `process` 块条目（封闭追加 `ProcessItem.calls / model_ms / rejected`），刷新时原样读出、不再二次转写；参数摘要不进过程块。
+- 模型提名失败是独立终态：`loop_outcome.kind="error"`，回答「模型这次没有回应，没查完。已查到的部分保留。」，不写条目的根失败码，重试入口是重新回答。
+- 所有只读结果都签发重新回答动作（含门槛候选生成不了、口径卡不可用这两类答不了）；等口径选择的卡片消息不签发。口径卡被回答后，提问那一轮里等待的步骤记为已完成并写明所选口径。门槛选择后的回答走同一执行器，写明「口径由你确认」。
+- 答不了的原因为 `not_in_crm` 或 `unsupported_combination` 时，向 `crm_assistant_uncovered_questions` 记一行（原因、模型写的「缺什么」不超过 1000 字、时间；按 `(team_id, entry_public_id)` 唯一；不含用户原句），随条目完成同一事务提交。迁移 [`191_assistant_uncovered_questions`](../../../CRM-Server/migrations/versions/191_assistant_uncovered_questions.py) 只建这张表。
+- `GET /v1/assistant/uncovered-questions/weekly?weeks=12`（取 1–52）：本团队按业务时区 ISO 周的计数与最近 20 条示例；需要与指标登记申请相同的管理员权限（`ai:manage` 或 `system:config`），否则 403。
 
 ## 错误分类与恢复
 

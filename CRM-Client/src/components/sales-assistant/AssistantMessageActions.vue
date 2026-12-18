@@ -64,7 +64,7 @@ const copyAnswer = (): void => {
       data-assistant-copy
       @click="copyAnswer"
     >复制</Button>
-    <DropdownMenu>
+    <DropdownMenu v-if="reanswerActions.length > 0">
       <DropdownMenuTrigger as-child>
         <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy">重新回答</Button>
       </DropdownMenuTrigger>

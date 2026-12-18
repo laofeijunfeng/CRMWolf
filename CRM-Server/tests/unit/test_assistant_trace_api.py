@@ -11,20 +11,31 @@ import pytest
 from app.crud import assistant_conversation as crud
 from app.models.assistant_conversation import AssistantConversationEntry
 from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
-from app.schemas.assistant_conversation import ConversationClarificationRequest
+from app.schemas.assistant_conversation import ConversationClarificationRequest, ConversationMessage
 from app.services.agent.data.contracts import (
     AggregateQuery,
     MeasureDefinition,
     MeasureResult,
     ThresholdCandidate,
     ThresholdSpec,
+    TimelineQuery,
+    TimelineResult,
 )
-from app.services.agent.query.schemas import AggregateBucket, AggregateSeries, ProvenanceMetadata, VerifyRoute
+from app.services.agent.query.schemas import (
+    AggregateBucket,
+    AggregateSeries,
+    EntityRef,
+    ProvenanceMetadata,
+    VerifyRoute,
+)
+from app.services.assistant.conversation import ConversationService
+from app.services.assistant.loop import runner as runner_module
 from app.services.assistant.loop.composer import (
     compose_text_block,
     compose_threshold_clarification,
 )
 from app.services.assistant.loop.contracts import (
+    GetTimelineCall,
     IssuedLoopClarification,
     LoopResult,
     LoopTraceModelCall,
@@ -34,8 +45,15 @@ from app.services.assistant.loop.contracts import (
 from app.services.assistant.loop.runner import reanswer_actions
 from app.services.assistant.loop.trace import process_item_from_trace_step
 from app.services.assistant.trace import build_entry_trace
+from app.services.assistant.ui_projection import _process_block
 from tests.unit.test_assistant_conversation import text
-from tests.unit.test_assistant_multi_conversation import Loop, loop_service
+from tests.unit.test_assistant_loop import (
+    _aggregate_call,
+    _FailingTransport,
+    _FakeTools,
+    _RecordingTransport,
+)
+from tests.unit.test_assistant_multi_conversation import FakeBI, Loop, loop_service, registered_ask
 
 # The shared in-memory database, its permission stub and the HTTP client fixture live next to the seam tests.
 pytest_plugins = ("tests.unit.test_assistant_multi_conversation",)
@@ -131,8 +149,10 @@ async def test_the_process_block_and_the_trace_read_back_from_the_same_record(db
         "error_code": None,
         "error_message": None,
     }
-    assert body["model_calls"] == [
-        {"step": 1, "stage": "judge", "model": "team-model", "duration_ms": 2, "result": "success", "code": None}
+    # Model calls stay on their step; the view does not duplicate them at the top level.
+    assert "model_calls" not in body
+    assert body["steps"][0]["model_calls"] == [
+        {"stage": "judge", "model": "team-model", "duration_ms": 2, "result": "success", "code": None}
     ]
 
 
@@ -229,6 +249,12 @@ async def test_old_and_malformed_stored_traces_stay_readable(db, http):
                 ],
                 "model_calls": [],
             },
+            {
+                "step": 2,
+                "title": "整理回答",
+                "status": "COMPLETED",
+                "calls": [{"tool": "aggregate", "status": "COMPLETED", "elapsed_ms": 3}, "junk-call"],
+            },
             {"step": "not-a-number"},
             "junk",
         ],
@@ -241,15 +267,55 @@ async def test_old_and_malformed_stored_traces_stay_readable(db, http):
         params={"conversation_id": state.public_id},
     ).json()
 
-    assert (body["outcome"], body["outcome_reason"], body["invalid_steps"]) == (None, None, 2)
+    # Two unreadable steps and one call that was not a record are left out and counted, never rebuilt.
+    assert (body["outcome"], body["outcome_reason"], body["invalid_steps"]) == (None, None, 3)
     assert [(step["step"], step["title"], step["elapsed_ms"]) for step in body["steps"]] == [
         (1, "模型提名", 0),
         (1, "并行查询 2 项数据", 30),
+        (2, "整理回答", 0),
     ]
-    assert body["model_calls"] == [
-        {"step": 1, "stage": "judge", "model": "", "duration_ms": 12, "result": "success", "code": None}
+    assert [(call["call_index"], call["tool"]) for call in body["steps"][2]["calls"]] == [(0, "aggregate")]
+    assert body["steps"][0]["model_calls"] == [
+        {"stage": "judge", "model": "", "duration_ms": 12, "result": "success", "code": None}
     ]
     assert body["steps"][1]["calls"][0]["error_message"] == "x" * 300
+
+
+@pytest.mark.asyncio
+async def test_a_parallel_step_stored_before_call_index_keeps_every_call(db, http):
+    client, _user = http
+    service = loop_service(Loop(traced("answer")))
+    state = service.open(db, team_id=1, user_id=2)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月回款多少", "trace-legacy-calls"))
+    stored = entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
+    # Before CRM-295 a step listed its parallel calls side by side, with no call_index and no attempt.
+    stored.command_json = {
+        **stored.command_json,
+        "loop_trace": [
+            {
+                "step": 1,
+                "title": "并行查询 2 项数据",
+                "status": "COMPLETED",
+                "tool_ms": 30,
+                "calls": [
+                    {"tool": "query_records", "status": "FAILED", "elapsed_ms": 3, "error_code": "UPSTREAM_TIMEOUT"},
+                    {"tool": "aggregate", "status": "COMPLETED", "elapsed_ms": 27, "hits": 12},
+                ],
+            }
+        ],
+    }
+    db.commit()
+
+    steps = client.get(
+        f"/api/v1/assistant/conversation/entries/{stored.public_id}/trace",
+        params={"conversation_id": state.public_id},
+    ).json()["steps"]
+
+    # Two calls of one step, not one call with a fabricated first attempt.
+    assert [(call["call_index"], call["attempt"], call["tool"], call["status"]) for call in steps[0]["calls"]] == [
+        (0, 1, "query_records", "FAILED"),
+        (1, 1, "aggregate", "COMPLETED"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -494,3 +560,184 @@ async def test_a_failed_threshold_selection_keeps_a_failed_step_without_the_exce
     trace = build_entry_trace(entry_of(db, conversation.id))
     assert (trace.outcome, trace.steps[0].status) == ("cannot_answer", "FAILED")
     assert trace.steps[0].calls[0].error_message == "查询执行出错，请稍后重试"
+
+
+def _timeline_runner(transport) -> runner_module.QueryLoopRunner:
+    class _TimelineTools(_FakeTools):
+        def execute_sync(self, tool_name, query, context):
+            if tool_name == "get_timeline":
+                return TimelineResult(
+                    query_id="qry_timeline",
+                    subject=query.subject,
+                    entries=[],
+                    scope_label="你有权查看的范围",
+                    scope_clipped=False,
+                )
+            if tool_name == "lookup_knowledge":
+                raise LookupError("没有这份团队知识")
+            return super().execute_sync(tool_name, query, context)
+
+    return runner_module.QueryLoopRunner(transport=transport, data_tools=_TimelineTools())  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_the_reloaded_process_block_is_the_last_live_frame(db, monkeypatch):
+    monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
+    monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    frames: list[list[dict[str, object]]] = []
+
+    async def on_step(steps) -> None:
+        frames.append([step.to_dict() for step in steps])
+
+    subject = EntityRef(ref_id="eref_c", resource="customer", public_id="cus_c", display_name="云杉科技")
+    runner = _timeline_runner(
+        _RecordingTransport(
+            [
+                {
+                    "action": "call_tools",
+                    "calls": [
+                        _aggregate_call(),
+                        GetTimelineCall(tool="get_timeline", query=TimelineQuery(subject=subject)),
+                    ],
+                },
+                {"action": "answer", "text": "回款情况如下。"},
+            ]
+        )
+    )
+    result = await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="这家上周聊到哪",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_same",
+        on_step=on_step,
+    )
+    message = ConversationMessage(
+        id="acm_same:reply",
+        role="assistant",
+        text=result.text,
+        at="2026-12-19T00:00:00",
+        process_steps=result.process_steps,
+        process_title="查了什么",
+    )
+    # What the page streamed last is what it gets back after a reload, field for field.
+    assert [item.model_dump(mode="json") for item in _process_block(message).items] == frames[-1]
+    assert _process_block(message).items[0].calls[0].conditions == ["范围：仅本人"]
+    assert _process_block(message).items[0].calls[1].conditions[0] == "对象：客户记录"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_code_keeps_its_underscores_after_reload(db, monkeypatch):
+    monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
+    monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    frames: list[list[dict[str, object]]] = []
+
+    async def on_step(steps) -> None:
+        frames.append([step.to_dict() for step in steps])
+
+    result = await runner_module.QueryLoopRunner(transport=_FailingTransport([])).run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="本月回款多少",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_underscore",
+        on_step=on_step,
+    )
+    message = ConversationMessage(
+        id="acm_underscore:reply",
+        role="assistant",
+        text=result.text,
+        at="2026-12-19T00:00:00",
+        process_steps=result.process_steps,
+        process_title="查了什么",
+    )
+    item = _process_block(message).items[0]
+    assert item.description == "模型提名失败：模型服务响应超时（UPSTREAM_TIMEOUT）"
+    assert item.model_dump(mode="json") == frames[-1][0]
+
+
+def test_a_second_loop_run_on_the_same_entry_keeps_the_first_trace_in_the_history():
+    entry = AssistantConversationEntry(public_id="acm_twice", command_json={}, created_time=datetime.now(UTC))
+
+    def record(index: int) -> None:
+        ConversationService._record_loop_outcome(
+            entry,
+            LoopResult(kind="answer", trace=[LoopTraceStep(step=1, title=f"第 {index} 次循环")]),
+        )
+
+    record(1)
+    # The same result is recorded again where it is finished: that is not a second run.
+    record(1)
+    assert entry.command_json.get("loop_trace_history", []) == []
+    record(2)
+    assert [step["title"] for step in entry.command_json["loop_trace_history"][0]["steps"]] == ["第 1 次循环"]
+    assert [step["title"] for step in entry.command_json["loop_trace"]] == ["第 2 次循环"]
+    # Only the last three earlier runs are kept.
+    for index in range(3, 8):
+        record(index)
+    assert len(entry.command_json["loop_trace_history"]) == 3
+    assert build_entry_trace(entry).attempts == 4
+
+
+@pytest.mark.asyncio
+async def test_answering_a_caliber_card_settles_the_step_that_asked(db):
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    record, ask = registered_ask(conversation.id)
+    ask.trace = [LoopTraceStep(step=1, title="确认统计口径", status="WAITING")]
+    bi = FakeBI()
+    service = loop_service(Loop(ask), bi_orchestrator=bi)
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "card-ask"))
+    asking = entry_of(db, conversation.id)
+    assert [(step.title, step.status) for step in build_entry_trace(asking).steps] == [("确认统计口径", "WAITING")]
+
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.clarify(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationClarificationRequest(
+            conversation_id=conversation.public_id,
+            submit_action_id=record.submit_action_id,
+            value=record.options[0].value,
+            expected_version=view.version,
+            client_request_id="card-answer",
+        ),
+    )
+
+    settled = build_entry_trace(asking).steps[0]
+    assert (settled.status, settled.description) == ("COMPLETED", f"已选：{record.options[0].label}")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_to_a_waiting_task_keeps_its_loop_trace(db):
+    from tests.unit.test_assistant_multi_conversation import confirmation_task
+
+    waiting = confirmation_task(db)
+    trace = [LoopTraceStep(step=1, title="回答当前等待", status="COMPLETED", elapsed_ms=5, model_ms=5)]
+    service = loop_service(
+        Loop(
+            LoopResult(
+                kind="answer_wait",
+                trace=trace,
+                wait_answer={"target_wait_id": waiting.public_id, "answer_kind": "confirm"},
+                read_only=False,
+            )
+        )
+    )
+    state = service.open(db, team_id=1, user_id=2)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(state, "确认", "answer-wait"))
+
+    view = build_entry_trace(
+        entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
+    )
+    assert view.outcome == "answer_wait"
+    assert [(step.title, step.status) for step in view.steps] == [("回答当前等待", "COMPLETED")]

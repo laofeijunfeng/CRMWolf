@@ -35,7 +35,7 @@ def _root_attempt(command: dict[str, object], now: datetime) -> tuple[dict[str, 
 _LOOP_TRACE_HISTORY_LIMIT = 3
 
 
-def _archive_loop_trace(command: dict[str, object]) -> dict[str, object]:
+def archive_loop_trace(command: dict[str, object]) -> dict[str, object]:
     """A same-entry retry starts a new trace; the finished one moves into the history, oldest first."""
 
     trace = command.get("loop_trace")
@@ -468,7 +468,7 @@ def claim_root_retry(
     )
     if not eligible:
         raise ConversationConflict("会话状态已变化，请刷新后重试。")
-    command = _archive_loop_trace(command)
+    command = archive_loop_trace(command)
     command, lease_expiry = _root_attempt(command, now)
     changed = db.execute(
         update(AssistantConversation)

@@ -58,8 +58,6 @@ const entryTrace = {
     calls: [{ ...toolCall, attempt: 1, status: 'FAILED', error_code: 'UPSTREAM_TIMEOUT', error_message: '这一步查询超时' }, { ...toolCall, attempt: 2 }],
     model_calls: [{ stage: 'nominate', model: 'glm-4.6', duration_ms: 1000, result: 'success', code: null }],
   }],
-  // The server flattens every model call for the 「模型调用」 list; each record names its step.
-  model_calls: [{ step: 1, stage: 'nominate', model: 'glm-4.6', duration_ms: 1000, result: 'success', code: null }],
   previous: [{ outcome: 'error', elapsed_ms: 0, steps: [] }],
 }
 
@@ -86,7 +84,9 @@ describe('entry trace', () => {
   it('reads a turn with retried calls and earlier attempts, and an old entry that recorded nothing', () => {
     const parsed = EntryTraceSchema.parse(entryTrace)
     expect(parsed.steps[0]?.calls.map((item) => [item.attempt, item.status])).toEqual([[1, 'FAILED'], [2, 'COMPLETED']])
-    expect(parsed.model_calls?.map((item) => item.step)).toEqual([1])
+    // Model calls stay on their step; the view carries no second, flattened copy.
+    expect('model_calls' in parsed).toBe(false)
+    expect(EntryTraceSchema.safeParse({ ...entryTrace, model_calls: [] }).success).toBe(false)
     expect(parsed.previous).toHaveLength(1)
 
     const unrecorded = EntryTraceSchema.parse({ ...entryTrace, outcome: null, outcome_reason: null, elapsed_ms: 0, steps: [], previous: [] })

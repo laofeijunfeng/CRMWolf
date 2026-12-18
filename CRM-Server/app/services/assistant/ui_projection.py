@@ -2045,14 +2045,21 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
             key = f"step_{idx + 1}"
         if key in seen_keys:
             continue
+        # A step written through the trace projection is already plain and bounded. Re-projecting it would rewrite
+        # server text (a failure code loses its underscores) and make the reload differ from the live frame.
+        authored = "calls" in step or "model_ms" in step
         raw_title = step.get("title")
-        title = _clip(_plain(raw_title), 200) if isinstance(raw_title, str) and raw_title.strip() else ""
+        title = ""
+        if isinstance(raw_title, str) and raw_title.strip():
+            title = _clip(raw_title, 200) if authored else _clip(_plain(raw_title), 200)
         if not title:
             continue
         raw_status = step.get("status")
         status = raw_status if isinstance(raw_status, str) and raw_status in _PROCESS_STATUSES else "COMPLETED"
         raw_desc = step.get("description")
-        description = _clip(_plain(raw_desc), 2000) if isinstance(raw_desc, str) and raw_desc.strip() else None
+        description = None
+        if isinstance(raw_desc, str) and raw_desc.strip():
+            description = _clip(raw_desc, 2000) if authored else _clip(_plain(raw_desc), 2000)
         seen_keys.add(key)
         items.append(
             _stored_process_item(step, key=key, title=title, status=status, description=description)

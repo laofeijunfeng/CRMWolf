@@ -11,6 +11,7 @@ import {
   processStatusLabel,
   processToolLabel,
 } from '@/components/agent-ui/agentUIProcess'
+import { verifyRouteLabel } from '@/components/agent-ui/verifyRoute'
 import type { LoopTraceStep, LoopTraceToolCall } from '@/schemas/assistantTrace'
 
 interface TraceCallBlock {
@@ -63,7 +64,8 @@ const callRows = (call: LoopTraceToolCall, conditions: string[], clipped: boolea
   ]
   if (call.source !== '') items.push({ key: 'source', label: '来源', value: call.source })
   if (conditions.length > 0) items.push({ key: 'conditions', label: '条件', value: '' })
-  if (call.verify_route !== null && call.verify_route !== '') items.push({ key: 'verify', label: '核对入口', value: call.verify_route })
+  const route = call.verify_route === null ? null : verifyRouteLabel(call.verify_route)
+  if (route !== null) items.push({ key: 'verify', label: '核对入口', value: route })
   const hits = hitsText(call.hits, call.empty)
   if (hits !== '') items.push({ key: 'hits', label: '命中', value: hits })
   if (clipped) items.push({ key: 'clip', label: '裁剪', value: '' })
@@ -74,8 +76,10 @@ const callRows = (call: LoopTraceToolCall, conditions: string[], clipped: boolea
 /** A retry keeps both records under one `call_index`: only the last one becomes a block, carrying the first failure. */
 const callBlock = (calls: LoopTraceToolCall[], call: LoopTraceToolCall, index: number): TraceCallBlock | null => {
   const attempts = calls.filter((candidate) => candidate.call_index === call.call_index)
-  const first = attempts[0]
-  if (call !== attempts[attempts.length - 1]) return null
+  // A retry is told apart by its attempt number; records that share one are separate calls of the same step.
+  const retried = attempts.some((candidate) => candidate.attempt !== attempts[0]?.attempt)
+  if (retried && call !== attempts[attempts.length - 1]) return null
+  const first = retried ? attempts[0] : undefined
   const firstFailure = first !== undefined && first !== call && first.status === 'FAILED'
     ? `第一次${failureText(first.error_message, first.error_code)}`
     : null

@@ -24,10 +24,13 @@ from app.services.agent.data.contracts import (
     ThresholdCandidate,
     ThresholdCandidatesResult,
     ThresholdSpec,
+    TimelineQuery,
+    TimelineResult,
 )
 from app.services.agent.query.schemas import (
     AggregateBucket,
     AggregateSeries,
+    EntityRef,
     ProvenanceMetadata,
     QueryWarning,
     VerifyRoute,
@@ -38,6 +41,7 @@ from app.services.assistant.loop import runner as runner_module
 from app.services.assistant.loop.composer import compose_today_focus_table
 from app.services.assistant.loop.contracts import (
     AggregateCall,
+    GetTimelineCall,
     IssuedLoopClarification,
     LookupKnowledgeCall,
     LoopNominationRoot,
@@ -71,9 +75,7 @@ def _measure_result() -> MeasureResult:
         resource="payment",
         status="SUCCESS",
         series=[series],
-        definitions=[
-            MeasureDefinition(key="amount", label="回款金额", definition="测试口径")
-        ],
+        definitions=[MeasureDefinition(key="amount", label="回款金额", definition="测试口径")],
         provenance=ProvenanceMetadata(
             metric_definition="测试口径",
             time_window=None,
@@ -141,8 +143,8 @@ async def test_loop_executes_tools_and_composes_answer(fake_db: Session) -> None
     runner = runner_module.QueryLoopRunner(
         transport=_FakeTransport(
             [
-                {"action":"call_tools","calls":[AggregateCall(tool="aggregate", query=query)]},
-                {"action":"answer","text":"本期回款情况如下。"},
+                {"action": "call_tools", "calls": [AggregateCall(tool="aggregate", query=query)]},
+                {"action": "answer", "text": "本期回款情况如下。"},
             ]
         ),
         data_tools=_FakeTools(),  # type: ignore[arg-type]
@@ -207,6 +209,10 @@ async def test_loop_threshold_ask_issues_server_card(fake_db: Session) -> None:
     assert result.clarification is not None
     assert len(result.clarification["options"]) == 2
     assert result.blocks[0].type == "interaction"
+    # The candidates were produced: the step is settled, not left running while the card waits.
+    assert [(step.title, step.status) for step in result.trace] == [("生成门槛候选", "COMPLETED")]
+    assert result.process_steps[0]["status"] == "COMPLETED"
+    assert result.process_steps[0]["calls"][0]["conditions"][-1].startswith("候选：")
 
 
 @pytest.mark.asyncio
@@ -224,8 +230,8 @@ async def test_loop_stop_keeps_partial_steps_without_conclusion(fake_db: Session
     runner = runner_module.QueryLoopRunner(
         transport=_FakeTransport(
             [
-                {"action":"call_tools","calls":[AggregateCall(tool="aggregate", query=query)]},
-                {"action":"answer","text":"不应出现"},
+                {"action": "call_tools", "calls": [AggregateCall(tool="aggregate", query=query)]},
+                {"action": "answer", "text": "不应出现"},
             ]
         ),
         data_tools=_FakeTools(),  # type: ignore[arg-type]
@@ -606,7 +612,7 @@ async def test_trace_keeps_one_record_per_step_with_its_model_call(fake_db: Sess
     first, last = result.trace
     # One record per step; the model call hangs on the step it nominated, with the model that was asked.
     assert [(step.step, step.title, step.status) for step in result.trace] == [
-        (1, "聚合payment", "COMPLETED"),
+        (1, "聚合回款", "COMPLETED"),
         (2, "整理回答", "COMPLETED"),
     ]
     assert [call.model for step in result.trace for call in step.model_calls] == ["model", "model"]
@@ -784,7 +790,7 @@ async def test_a_spent_budget_can_be_re_answered_too(fake_db: Session, monkeypat
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "budget_exhausted"
     assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
-    assert [step.title for step in result.trace] == ["聚合payment"]
+    assert [step.title for step in result.trace] == ["聚合回款"]
 
 
 @pytest.mark.asyncio
@@ -827,7 +833,8 @@ async def test_today_focus_is_recorded_as_one_report_call(fake_db: Session) -> N
             return TodayFocusResult(text="今天有 3 项需要关注。", blocks=[table])
 
     runner = runner_module.QueryLoopRunner(
-        transport=_FakeTransport([{"action": "today_focus"}]), today_focus=_Focus()  # type: ignore[arg-type]
+        transport=_FakeTransport([{"action": "today_focus"}]),
+        today_focus=_Focus(),  # type: ignore[arg-type]
     )
     result = await runner.run(
         fake_db,
@@ -853,3 +860,113 @@ async def test_today_focus_is_recorded_as_one_report_call(fake_db: Session) -> N
 
 def _tool_context(db: Session) -> AgentToolContext:
     return AgentToolContext(db=db, team_id=1, user_id=1, session_id=1, authorization="")
+
+
+class _TimelineTools(_FakeTools):
+    def execute_sync(self, tool_name, query, context):
+        if tool_name == "get_timeline":
+            return TimelineResult(
+                query_id="qry_timeline",
+                subject=query.subject,
+                entries=[],
+                scope_label="你有权查看的范围",
+                scope_clipped=False,
+            )
+        if tool_name == "lookup_knowledge":
+            raise LoopToolError("NOT_FOUND", "没有这份团队知识")
+        if tool_name == "suggest_thresholds":
+            raise LoopToolError("UPSTREAM_UNAVAILABLE", "上游暂时不可用")
+        return super().execute_sync(tool_name, query, context)
+
+
+async def _run_calls(db: Session, calls: list, transport: _FakeTransport | None = None) -> object:
+    runner = runner_module.QueryLoopRunner(
+        transport=transport
+        or _FakeTransport([{"action": "call_tools", "calls": calls}, {"action": "answer", "text": "情况如下。"}]),
+        data_tools=_TimelineTools(),  # type: ignore[arg-type]
+    )
+    return await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="这家上周聊到哪",
+        permission_codes=frozenset({"customer:view:all", "payment:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_edges",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_threshold_card_whose_candidates_fail_can_be_re_answered(fake_db: Session) -> None:
+    query = AggregateQuery(
+        resource="contract",
+        ratios=[
+            {
+                "key": "big_ratio",
+                "label": "大合同占比",
+                "numerator": {"key": "big", "operator": "count", "field": "id"},
+                "denominator": {"key": "all", "operator": "count", "field": "id"},
+            }
+        ],
+    )
+    result = await _run_calls(
+        fake_db,
+        [],
+        transport=_FakeTransport(
+            [{"action": "ask", "ask_kind": "threshold", "query": query, "threshold_field": "total_amount"}]
+        ),
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "cannot_answer"
+    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    assert (result.trace[0].title, result.trace[0].status) == ("生成门槛候选", "FAILED")
+    assert "门槛候选生成失败" in (result.trace[0].description or "")
+
+
+@pytest.mark.asyncio
+async def test_an_unregistered_caliber_word_can_be_re_answered(fake_db: Session) -> None:
+    result = await _run_answer(
+        fake_db, _FakeTransport([{"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "nope"}])
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "cannot_answer"
+    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    assert (result.trace[0].status) == "FAILED"
+
+
+@pytest.mark.asyncio
+async def test_model_written_names_never_enter_the_record_and_long_ones_cannot_break_it() -> None:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    # The knowledge table exists and is empty, so the lookup is a typed NOT_FOUND rather than a crash.
+    Base.metadata.create_all(engine, tables=[AssistantTeamConvention.__table__])
+    db = Session(bind=engine)
+    long_name = "很长的客户名" * 26  # 130 characters, past every limit the record keeps.
+    long_title = "很长的知识标题" * 12  # 96 characters: the longest title a nomination may carry.
+    subject = EntityRef(
+        ref_id="eref_customer_cus_long", resource="customer", public_id="cus_long", display_name=long_name
+    )
+    result = await _run_calls(
+        db,
+        [
+            GetTimelineCall(tool="get_timeline", query=TimelineQuery(subject=subject)),
+            LookupKnowledgeCall(tool="lookup_knowledge", title=long_title),
+        ],
+    )
+    engine.dispose()
+    assert isinstance(result, runner_module.LoopResult)
+    step = result.trace[0]
+    assert step.status == "COMPLETED"
+    timeline = step.calls[0]
+    # The record names the kind of record, never the name the model wrote (it may echo the user's sentence).
+    assert timeline.conditions[0] == "对象：客户记录"
+    # A title the data layer did not match is model text too: it is left out (the lookup was retried once).
+    knowledge = step.calls[-1]
+    assert (knowledge.status, knowledge.conditions, knowledge.error_code) == ("FAILED", [], "NOT_FOUND")
+    assert [call.attempt for call in step.calls[1:]] == [1, 2]
+    # The parameter summary keeps the nomination's own JSON by design; source and conditions never do.
+    server_words = json.dumps([[call.source, call.conditions] for call in step.calls], ensure_ascii=False)
+    assert "很长的客户名" not in server_words and "很长的知识标题" not in server_words
+    assert "很长的客户名" in timeline.arguments_summary
+    assert all(len(line) <= 120 for line in timeline.conditions)

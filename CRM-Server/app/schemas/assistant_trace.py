@@ -42,19 +42,6 @@ LOOP_OUTCOME_REASONS: frozenset[str] = frozenset(
 )
 
 
-class TraceModelCall(BaseModel):
-    """One nomination call with the step it nominated; no prompt, no output, no reasoning."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    step: int
-    stage: str
-    model: str
-    duration_ms: int
-    result: Literal["success", "error"]
-    code: str | None = None
-
-
 class TraceAttempt(BaseModel):
     """A finished earlier attempt of the same entry (same-entry retry); oldest first."""
 
@@ -74,11 +61,12 @@ class EntryTrace(BaseModel):
     outcome_reason: LoopOutcomeReason | None
     created_time: str
     elapsed_ms: int
+    # 1 plus the earlier attempts kept on the entry (at most three), not the lifetime retry count.
     attempts: int
+    # Stored records that did not parse and were left out: whole steps, and calls that were not records.
     invalid_steps: int
+    # Every model call stays on the step it nominated (`steps[].model_calls`); nothing is flattened or duplicated.
     steps: list[LoopTraceStep]
-    # Flattened from the steps for the「模型调用」section; each record names its step.
-    model_calls: list[TraceModelCall]
     previous: list[TraceAttempt]
 
 
@@ -89,5 +77,4 @@ __all__ = [
     "LoopOutcome",
     "LoopOutcomeReason",
     "TraceAttempt",
-    "TraceModelCall",
 ]

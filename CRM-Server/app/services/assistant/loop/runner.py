@@ -78,7 +78,7 @@ from app.services.assistant.loop.contracts import (
 from app.services.assistant.loop.prompt import SYSTEM_PROMPT, build_user_prompt
 from app.services.assistant.loop.today_focus import TodayFocusService
 from app.services.assistant.loop.tools import LoopToolExecutor, LoopToolResult, trace_call
-from app.services.assistant.loop.trace import process_item_from_trace_step, today_focus_call
+from app.services.assistant.loop.trace import object_label, process_item_from_trace_step, today_focus_call
 from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
@@ -363,6 +363,7 @@ class QueryLoopRunner:
                         emit=emit,
                         step_record=step_record,
                         step_started=step_started,
+                        entry_public_id=entry_public_id,
                     )
                     return result
                 return await self._registered_ambiguity(
@@ -376,6 +377,7 @@ class QueryLoopRunner:
                     emit=emit,
                     step_record=step_record,
                     step_started=step_started,
+                    entry_public_id=entry_public_id,
                 )
             if action == "cannot_answer":
                 cannot = cast("CannotAnswer", nomination)
@@ -531,6 +533,7 @@ class QueryLoopRunner:
         emit: Callable[[LoopTraceStep], Awaitable[None]],
         step_record: LoopTraceStep,
         step_started: float,
+        entry_public_id: str,
     ) -> LoopResult:
         from app.services.agent.data.contracts import ThresholdCandidatesQuery
 
@@ -564,6 +567,7 @@ class QueryLoopRunner:
                 ],
                 process_steps=process_steps,
                 trace=trace,
+                suggested_actions=reanswer_actions(entry_public_id),
                 read_only=True,
             )
         record = IssuedLoopClarification(
@@ -581,6 +585,7 @@ class QueryLoopRunner:
         step_record.description = offered
         if len(step_record.calls[0].conditions) < _CONDITION_LIMIT:
             step_record.calls[0].conditions.append(offered)
+        step_record.status = "COMPLETED"
         await emit(step_record)
         return LoopResult(
             kind="ask",
@@ -611,6 +616,7 @@ class QueryLoopRunner:
         emit: Callable[[LoopTraceStep], Awaitable[None]],
         step_record: LoopTraceStep,
         step_started: float,
+        entry_public_id: str,
     ) -> LoopResult:
         entry = AMBIGUITY_REGISTRY.get(ask.ambiguity_key)
         step_record.title = _CALIBER_TITLE
@@ -631,6 +637,7 @@ class QueryLoopRunner:
                 ],
                 process_steps=process_steps,
                 trace=trace,
+                suggested_actions=reanswer_actions(entry_public_id),
                 read_only=True,
             )
         options = [
@@ -667,6 +674,7 @@ class QueryLoopRunner:
                 blocks=[compose_notice("这个口径卡暂时无法展示，请稍后再试。", title="口径卡不可用", tone="warning")],
                 process_steps=process_steps,
                 trace=trace,
+                suggested_actions=reanswer_actions(entry_public_id),
                 read_only=True,
             )
         # The card is the wait itself; the step is recorded as waiting but not shown as a completed lookup.
@@ -828,9 +836,9 @@ def _calls_title(calls: list[LoopToolCall]) -> str:
     if len(calls) == 1:
         call = calls[0]
         if call.tool == "query_records":
-            return f"查询{call.query.resource}明细"
+            return f"查询{object_label(call.query.resource)}明细"
         if call.tool == "aggregate":
-            return f"聚合{call.query.resource}"
+            return f"聚合{object_label(call.query.resource)}"
         if call.tool == "get_timeline":
             return "查看时间线"
         if call.tool == "search_content":
@@ -882,10 +890,6 @@ def _today_focus_rows(blocks: list[AgentUIBlock]) -> int:
 def _model_failure_description(code: str | None) -> str:
     failure = root_failure_code(code)
     return f"模型提名失败：{root_failure_presentation(failure).title}（{failure.value}）"
-
-
-def presentation_code(code: str | None) -> str:
-    return root_failure_code(code).value
 
 
 def _elapsed_ms(started: float) -> int:

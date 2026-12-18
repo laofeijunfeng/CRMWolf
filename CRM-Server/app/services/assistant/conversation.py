@@ -94,6 +94,7 @@ from app.services.assistant.loop.contracts import (
     LoopTraceStep,
     LoopUserPreferences,
 )
+from app.services.assistant.loop.trace import process_item_from_trace_step
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.preferences import registered_meaning
 from app.services.assistant.presentation import task_view
@@ -1300,9 +1301,15 @@ class ConversationService:
         """Every loop result leaves its trace and outcome on the entry, whichever path goes on to finish it."""
 
         assert isinstance(result, LoopResult)
+        stored = entry.command_json if isinstance(entry.command_json, dict) else {}
+        trace = [step.model_dump(mode="json") for step in result.trace]
+        previous = stored.get("loop_trace")
+        if isinstance(previous, list) and previous and previous != trace:
+            # A second loop run on the same entry (a write handoff re-judged as a query) keeps the first one.
+            stored = crud.archive_loop_trace(stored)
         entry.command_json = {
-            **entry.command_json,
-            "loop_trace": [step.model_dump(mode="json") for step in result.trace],
+            **stored,
+            "loop_trace": trace,
             "loop_outcome": {"kind": result.kind, "reason": result.outcome_reason or None},
         }
 
@@ -1392,19 +1399,14 @@ class ConversationService:
                 title=_PREFERENCE_CALIBER_TITLE,
                 status="COMPLETED",
                 description=caliber,
+                elapsed_ms=elapsed_ms,
                 tool_ms=elapsed_ms,
             )
         )
+        # The same projection every other step goes through, so the block and the record stay one source.
         loop_steps: list[dict[str, object]] = [
             *result.process_steps,
-            {
-                "key": f"loop_{len(trace)}",
-                "title": _PREFERENCE_CALIBER_TITLE,
-                "status": "COMPLETED",
-                "description": caliber,
-                "elapsed_ms": elapsed_ms,
-                "clipped": False,
-            },
+            process_item_from_trace_step(trace[-1]).model_dump(mode="json"),
         ]
         summary, elapsed = _process_summary([*loop_steps, *orchestration.process_steps])
         settled = _settled_clarification(record, value=option.value, preference_default=True)
@@ -3017,10 +3019,13 @@ class ConversationService:
         if not execute:
             return self._reply(db, conversation, entry)
         if source_entry is not None:
-            updated_cmd = {
-                **source_entry.command_json,
-                "bi_clarification": _settled_clarification(validated, value=option.value),
-            }
+            updated_cmd = _settle_waiting_step(
+                {
+                    **source_entry.command_json,
+                    "bi_clarification": _settled_clarification(validated, value=option.value),
+                },
+                f"已选：{option.label}",
+            )
             raw_query_ui = updated_cmd.get("query_ui")
             if isinstance(raw_query_ui, dict):
                 updated_cmd["query_ui"] = {
@@ -3090,7 +3095,6 @@ class ConversationService:
         )
         from app.services.assistant.loop.runner import reanswer_actions
         from app.services.assistant.loop.tools import LoopToolExecutor, trace_call
-        from app.services.assistant.loop.trace import process_item_from_trace_step
 
         assert isinstance(record, IssuedLoopClarification)
         if source_entry is None:
@@ -3139,11 +3143,14 @@ class ConversationService:
         updated_query_ui = dict(raw_query_ui) if isinstance(raw_query_ui, dict) else {}
         updated_query_ui["clarification_frozen"] = True
         updated_query_ui["clarification_selected_value"] = request.value
-        source_entry.command_json = {
-            **source_entry.command_json,
-            "loop_clarification": consumed.model_dump(mode="json"),
-            "query_ui": updated_query_ui,
-        }
+        source_entry.command_json = _settle_waiting_step(
+            {
+                **source_entry.command_json,
+                "loop_clarification": consumed.model_dump(mode="json"),
+                "query_ui": updated_query_ui,
+            },
+            f"已选：{candidate.label}",
+        )
         db.commit()
 
         query = record.query_template.model_copy(update={"threshold": candidate.threshold})
@@ -4138,6 +4145,21 @@ def _stored_records(entry: AssistantConversationEntry) -> list[LoopRecordContext
         LoopRecordContext(kind=record.kind, id=record.id, name=(record.name or record.id)[:200])
         for record in _message_records(entry)
     ]
+
+
+def _settle_waiting_step(command: dict[str, object], note: str) -> dict[str, object]:
+    """The caliber card was answered: the step that asked for it is settled on the entry that asked."""
+
+    raw = command.get("loop_trace")
+    if not isinstance(raw, list):
+        return command
+    trace: list[object] = [dict(step) if isinstance(step, dict) else step for step in raw]
+    settled = False
+    for step in trace:
+        if isinstance(step, dict) and step.get("status") == "WAITING":
+            step.update(status="COMPLETED", description=note)
+            settled = True
+    return {**command, "loop_trace": trace} if settled else command
 
 
 def _process_summary(steps: list[dict[str, object]]) -> tuple[str, int]:

@@ -302,7 +302,7 @@ describe('SalesAssistantChat turn trace', () => {
       steps: [{
         step: 1, title: '查询回款记录', status: 'COMPLETED', description: null, elapsed_ms: 4200, model_ms: 1200, tool_ms: 3000,
         rejected: false, calls: [],
-        model_calls: [{ step: 1, stage: 'nominate', model: 'glm-4.6', duration_ms: 1200, result: 'success', code: null }],
+        model_calls: [{ stage: 'nominate', model: 'glm-4.6', duration_ms: 1200, result: 'success', code: null }],
       }],
       previous: [],
     }

@@ -11,7 +11,6 @@ from app.schemas.assistant_trace import (
     LoopOutcome,
     LoopOutcomeReason,
     TraceAttempt,
-    TraceModelCall,
 )
 from app.services.assistant.loop.trace import read_stored_trace
 
@@ -52,18 +51,6 @@ def build_entry_trace(entry: AssistantConversationEntry) -> EntryTrace:
         attempts=1 + len(previous),
         invalid_steps=invalid,
         steps=steps,
-        model_calls=[
-            TraceModelCall(
-                step=step.step,
-                stage=call.stage,
-                model=call.model,
-                duration_ms=call.duration_ms,
-                result=call.result,
-                code=call.code,
-            )
-            for step in steps
-            for call in step.model_calls
-        ],
         previous=previous,
     )
 
