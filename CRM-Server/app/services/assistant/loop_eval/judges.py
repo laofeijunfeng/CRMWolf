@@ -414,7 +414,8 @@ def trace_complete(obs: Observation) -> Verdict:
                 failures.append(f"{label}:call:{position}:elapsed_ms")
         model_calls = step.get("model_calls")
         for position, call in enumerate(model_calls if isinstance(model_calls, list) else []):
-            if not str(call.get("model") or "").strip():
+            # A team without a usable model configuration has no model to name; the call is still on record.
+            if not str(call.get("model") or "").strip() and call.get("code") != "CONFIGURATION_ERROR":
                 failures.append(f"{label}:model_call:{position}:model")
             duration = call.get("duration_ms")
             if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:

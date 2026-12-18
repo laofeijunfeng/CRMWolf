@@ -360,6 +360,22 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
         {},
     ),
     (
+        # A team without a usable model configuration has no model to name; the failed call is still on record.
+        "trace_model_call_of_a_team_without_a_model",
+        "trace_complete",
+        lambda: _obs(
+            loop_trace=[
+                _step(
+                    status="FAILED",
+                    calls=[],
+                    model_calls=[_model_call(model="", result="error", code="CONFIGURATION_ERROR")],
+                )
+            ]
+        ),
+        True,
+        {},
+    ),
+    (
         "trace_model_call_without_result",
         "trace_complete",
         lambda: _obs(loop_trace=[_step(model_calls=[_model_call(result=None)])]),

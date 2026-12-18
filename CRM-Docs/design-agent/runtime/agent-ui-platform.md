@@ -52,6 +52,7 @@ P1 投影约定（接入后适用，不作验收声明）：
 | 追加 | 含义与渲染位置 |
 | --- | --- |
 | `AskQuestionAction.write` | `suggested_actions` 里的追问带 `write` 标记（会发起写入）。`ask_question` 只渲染在输入框上方的快捷提问里，不再出现在回答下方；`write` 为真时前置圆点，点击仍先出确认卡 |
+| `ReanswerAction` / `ConversationMessage.reask_text` | `suggested_actions` 里的重新回答动作只出现在只读回答动作栏的「重新回答」菜单里，回答下方不再另出一行按钮；`reask_text` 只在点选口径卡或门槛卡的那条用户消息上出现（卡片背后的原问题），「编辑重问」回填它而不是所选项 |
 | `ConversationView.title` / `waiting_hint` | 顶栏的会话标题；输入区上方的等待提示，`text` 是服务端文案，`task_public_id` 是「去确认」要滚到的任务 |
 | `ConversationMessage.records` | 用户消息带的记录标签：`kind`（客户 / 商机 / 合同）、`id` 与服务端解析的 `name` |
 | 能力动作 `abbr` | `/` 菜单操作行右侧的拼音首字母 |

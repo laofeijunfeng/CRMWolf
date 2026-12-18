@@ -2,6 +2,7 @@
 # ruff: noqa: RUF001 -- The tests use the exact Chinese UI copy.
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -519,6 +520,9 @@ async def test_a_threshold_selection_is_traced_and_re_answerable_like_any_other_
 
     message = reply.conversation.messages[-1]
     assert "口径由你确认。" in message.text
+    # The pick's bubble shows the threshold chosen;「编辑重问」gets the question behind the card.
+    picked = reply.conversation.messages[-2]
+    assert (picked.role, picked.reask_text) == ("user", "大合同金额占比是多少")
     assert message.ui is not None
     assert [action.type for action in message.ui.suggested_actions] == [
         "reanswer",
@@ -790,6 +794,9 @@ async def test_answering_a_caliber_card_settles_the_step_that_asked(db):
     shown_actions = [action.type for action in reply.conversation.messages[-1].ui.suggested_actions]
     assert shown_actions.count("reanswer") == 3
     assert answer.command_json["effective_text"] == "本月业绩多少"
+    # The bubble shows what the owner picked;「编辑重问」gets the question behind the card.
+    picked = reply.conversation.messages[-2]
+    assert (picked.role, picked.text, picked.reask_text) == ("user", record.options[0].label, "本月业绩多少")
 
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
     await service.reanswer(
@@ -870,6 +877,55 @@ async def test_a_record_condition_carries_the_name_the_server_resolved(db, monke
     assert call.conditions[0] == "对象：云杉科技有限公司"
     server_words = json.dumps([call.source, call.conditions], ensure_ascii=False)
     assert "模型随手写的名字" not in server_words
+
+
+class _StepsBI(FakeBI):
+    """The pipeline behind a caliber card, leaving the two process steps the real one leaves."""
+
+    async def execute_spec(self, **kwargs):
+        return replace(
+            await super().execute_spec(**kwargs),
+            process_steps=[
+                {"key": "route", "title": "理解查询意图", "status": "COMPLETED", "elapsed_ms": 4, "clipped": False},
+                {"key": "query", "title": "查询 CRM 数据", "status": "COMPLETED", "elapsed_ms": 9, "clipped": False},
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_card_answer_turn_is_on_record_like_any_other_turn(db):
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    record, ask = registered_ask(conversation.id)
+    service = loop_service(Loop(ask), bi_orchestrator=_StepsBI())
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "card-ask-steps"))
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+
+    await service.clarify(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationClarificationRequest(
+            conversation_id=conversation.public_id,
+            submit_action_id=record.submit_action_id,
+            value=record.options[0].value,
+            expected_version=view.version,
+            client_request_id="card-answer-steps",
+        ),
+    )
+
+    answer = db.query(AssistantConversationEntry).order_by(AssistantConversationEntry.id.desc()).first()
+    trace = build_entry_trace(answer)
+    # The pipeline's steps are the record of that turn, the same ones its process block shows.
+    assert (trace.outcome, trace.outcome_reason) == ("answer", None)
+    assert [(step.step, step.title, step.status) for step in trace.steps] == [
+        (1, "理解查询意图", "COMPLETED"),
+        (2, "查询 CRM 数据", "COMPLETED"),
+    ]
+    assert [(item["title"], item["status"]) for item in answer.command_json["process_steps"]] == [
+        ("理解查询意图", "COMPLETED"),
+        ("查询 CRM 数据", "COMPLETED"),
+    ]
 
 
 @pytest.mark.asyncio

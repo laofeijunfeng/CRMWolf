@@ -82,6 +82,8 @@ interface ChatEntry {
   explicitAction?: string | null | undefined
   /** Record chips a sent message pointed at (`@` picks and the record carried in from the page). */
   records?: ConversationMessageRecord[] | undefined
+  /** A card choice's message: the question behind the card, which「编辑重问」puts back instead of the option. */
+  reaskText?: string | undefined
 }
 
 const router = useRouter()
@@ -3015,8 +3017,9 @@ const editReask = (entry: ChatEntry): void => {
   const index = entries.value.indexOf(entry)
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const candidate = entries.value[cursor]
-    if (candidate !== undefined && candidate.role === 'user' && candidate.text.trim() !== '') {
-      inputText.value = candidate.text
+    const question = candidate?.reaskText ?? candidate?.text ?? ''
+    if (candidate !== undefined && candidate.role === 'user' && question.trim() !== '') {
+      inputText.value = question
       void nextTick(() => {
         syncComposerHeight()
         getComposerEl()?.focus({ preventScroll: true })
@@ -3340,6 +3343,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       existing.projection = message.projection ?? null
       existing.explicitAction = message.explicit_action ?? null
       existing.records = message.records ?? []
+      existing.reaskText = message.reask_text ?? undefined
       return existing
     }
     const animateEnter = !isInitialLoad && !older && message.role === 'assistant' && message.outcome !== 'task_completed'
@@ -3352,6 +3356,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       projection: message.projection ?? null,
       explicitAction: message.explicit_action ?? null,
       records: message.records ?? [],
+      reaskText: message.reask_text ?? undefined,
     })
   })
   ensureAttachmentPreviews(mapped)

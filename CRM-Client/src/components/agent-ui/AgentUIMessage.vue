@@ -66,8 +66,11 @@ const isCompactTaskMessage = computed(() => (
 const hasAnalysisContextBlock = computed(() => blocks.value.some((block) => block.type === 'analysis_context'))
 const metadataAnalysisContextChips = computed(() => props.message.metadata.analysis_context_chips ?? [])
 
-// Suggested next questions live above the composer (CRM-294), so the bar under an answer keeps only result-bound actions.
-const inlineActions = computed(() => props.message.suggested_actions.filter((action) => action.type !== 'ask_question'))
+// Suggested next questions live above the composer (CRM-294) and re-answering lives in the assistant's own
+// action row (CRM-295), so the bar under an answer keeps only result-bound actions.
+const inlineActions = computed(() => props.message.suggested_actions.filter(
+  (action) => action.type !== 'ask_question' && action.type !== 'reanswer'
+))
 </script>
 
 <template>

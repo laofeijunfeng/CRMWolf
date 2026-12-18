@@ -1232,6 +1232,9 @@ async def test_the_record_name_lookup_can_neither_fail_nor_delay_the_call(monkey
         return []
 
     monkeypatch.setattr("app.services.assistant.context_records.resolve_records", slow_resolver)
-    executed = await executor.execute(call, context, deadline_at=monotonic() + 0.1)
+    started = monotonic()
+    executed = await executor.execute(call, context, deadline_at=started + 0.1)
     assert executed.ok and executed.conditions[0] == "对象：客户记录"
+    # The lookup waited for nothing: the call came back around its own deadline, long before the 0.3 s lookup.
+    assert monotonic() - started < 0.28
     engine.dispose()

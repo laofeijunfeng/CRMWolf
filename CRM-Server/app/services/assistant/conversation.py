@@ -92,6 +92,7 @@ from app.services.assistant.loop.contracts import (
     LoopRecordContext,
     LoopResult,
     LoopTraceStep,
+    LoopTraceStepStatus,
     LoopUserPreferences,
 )
 from app.services.assistant.loop.trace import process_item_from_trace_step
@@ -220,6 +221,37 @@ def _inherit_question(target: AssistantConversationEntry, source: AssistantConve
         "effective_text": _effective_text(source),
         **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
     }
+
+
+def _reask_text(row: AssistantConversationEntry) -> str | None:
+    """What「编辑重问」puts back for a card's answer: the question behind the card, when it is not what the
+    owner's message shows (the option they picked)."""
+
+    inherited = row.command_json.get("effective_text")
+    if isinstance(inherited, str) and inherited.strip() and inherited != row.user_text:
+        return inherited
+    return None
+
+
+def _trace_from_process(process_steps: list[dict[str, object]]) -> list[LoopTraceStep]:
+    """The record of a turn the pipeline ran outside the loop: one trace step per process step it showed."""
+
+    steps: list[LoopTraceStep] = []
+    for index, item in enumerate(process_steps, start=1):
+        status = item.get("status")
+        elapsed = item.get("elapsed_ms")
+        steps.append(
+            LoopTraceStep(
+                step=index,
+                title=str(item.get("title") or f"第 {index} 步"),
+                status=cast("LoopTraceStepStatus", status) if status in _TRACE_STEP_STATUSES else "COMPLETED",
+                elapsed_ms=elapsed if isinstance(elapsed, int) and not isinstance(elapsed, bool) else 0,
+            )
+        )
+    return steps
+
+
+_TRACE_STEP_STATUSES = frozenset(get_args(LoopTraceStepStatus))
 
 
 _QUERY_PROCESS_TITLES = (("route", "理解查询意图"), ("query", "查询 CRM 数据"))
@@ -508,6 +540,7 @@ class ConversationService:
                     attachments=attachments,
                     explicit_action=explicit_action,
                     records=records,
+                    reask_text=_reask_text(row),
                 )
             )
         owned = crud.owned_task(db, conversation, row.task_public_id)
@@ -3375,11 +3408,14 @@ class ConversationService:
 
         submit_action_id = entry.command_json.get("submit_action_id")
         value = entry.command_json.get("value")
-        record = (
-            self._lookup_bi_clarification(db, conversation, submit_action_id)[1]
-            if isinstance(submit_action_id, str)
-            else None
-        )
+        source_entry: AssistantConversationEntry | None = None
+        record = None
+        if isinstance(submit_action_id, str):
+            source_entry, record = self._lookup_bi_clarification(db, conversation, submit_action_id)
+        if source_entry is not None and not isinstance(entry.command_json.get("effective_text"), str):
+            # An answer stored before card answers kept their question: its retry still re-asks the question.
+            _inherit_question(entry, source_entry)
+            crud.save(db, conversation, entry, lease_version=lease_version)
         option = (
             next((item for item in record.options if item.value == value), None)
             if record is not None and isinstance(value, str)
@@ -3574,7 +3610,8 @@ class ConversationService:
         extra = lead.command if lead is not None else {}
         if lead is None and entry.command_json.get("operation") == "bi_clarification":
             # A caliber card's answer is a read-only answer like any other (ADR 0013 §4): it can be rated and
-            # re-answered, and the message action row appears with it.
+            # re-answered, and the message action row appears with it. Its turn is on record like any other:
+            # the pipeline's own steps become the trace, so「这一轮的记录」is never empty for it.
             from app.services.assistant.loop.runner import reanswer_actions
 
             extra = {
@@ -3583,7 +3620,9 @@ class ConversationService:
                     "suggested_actions": [
                         action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
                     ],
-                }
+                },
+                "loop_trace": [step.model_dump(mode="json") for step in _trace_from_process(process_steps)],
+                "loop_outcome": {"kind": "answer", "reason": None},
             }
         command = {**entry.command_json, **update, **extra}
         if "bi_clarification" not in update and "bi_clarification" not in extra:
