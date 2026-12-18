@@ -39,7 +39,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -1419,8 +1418,8 @@ watchEffect(() => {
             </ErrorState>
           </div>
           <template v-else-if="selectedTask">
-            <!-- 桌面纸面骨架：信息条 + 两等栏（左：待确认事项 / 追踪内容 / 来源跟进；右：档案）。
-                 < 768px 不渲染信息条与档案，左栏退化为移动卡片序列（卡片皮肤不变）。 -->
+            <!-- 纸面骨架：桌面信息条 + 单栏分组（待确认事项 → 追踪内容 → 来源跟进 → 档案）。
+                 < 768px 不渲染信息条与档案，分组退化为移动卡片序列（卡片皮肤不变）。 -->
             <DetailInfoStrip v-if="!isMobile" :items="trackingInfoItems">
               <template #value-status>
                 <StatusBadge
@@ -1437,92 +1436,88 @@ watchEffect(() => {
                 />
               </template>
             </DetailInfoStrip>
-            <DetailColumns>
-              <template #main>
-                <!-- 移动端靠这个容器给卡片序列间距；桌面 display:contents，分组直接做栏内兄弟节点 -->
-                <div :class="isMobile ? 'mobile-detail-sections flex min-w-0 flex-col gap-space-6' : 'contents'">
-                  <!-- 待确认事项 -->
-                  <component
-                    :is="isMobile ? 'section' : DetailGroup"
-                    v-if="selectedPendingConfirmation"
-                    v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '待确认事项' }"
-                  >
-                    <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
-                      <h3 class="m-0 text-body font-semibold text-foreground">待确认事项</h3>
-                    </header>
-                    <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
-                      <div class="flex items-baseline gap-space-2" role="status">
-                        <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
-                        <p class="text-body font-medium text-foreground">{{ selectedPendingConfirmation.question_text }}</p>
-                      </div>
-                    </div>
-                  </component>
-
-                  <!-- 追踪内容（桌面：分组标题右侧「添加跟进记录」） -->
-                  <component
-                    :is="isMobile ? 'section' : DetailGroup"
-                    v-bind="isMobile ? { class: 'mobile-detail-card min-w-0 overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '追踪内容', actionLabel: selectedCustomerId ? '添加跟进记录' : undefined }"
-                    @action="followUpDialogOpen = true"
-                  >
-                    <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
-                      <h3 class="m-0 text-body font-semibold text-foreground">追踪内容</h3>
-                    </header>
-                    <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
-                      <p class="whitespace-pre-wrap text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
-                      <ActivityMarkdownContent
-                        v-if="showSelectedTaskDescription && selectedTask.description"
-                        :content="selectedTask.description"
-                        :collapsible="false"
-                        class="mt-space-2"
-                        data-testid="tracking-detail-description"
-                      />
-                    </div>
-                  </component>
-
-                  <MobileAttributeCard
-                    v-if="isMobile"
-                    title="基本信息"
-                    :items="selectedTaskMobileItems"
-                  >
-                    <template #item-status="{ item }">
-                      <StatusBadge
-                        type="generic"
-                        :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
-                        :label="item.value != null ? String(item.value) : undefined"
-                      />
-                    </template>
-                  </MobileAttributeCard>
-
-                  <!-- 来源跟进：< 768px 沿用移动属性卡（正文挂在 #after），桌面为纸面分组；正文只渲染一份 -->
-                  <component
-                    :is="isMobile ? MobileAttributeCard : DetailGroup"
-                    title="来源跟进"
-                    v-bind="isMobile ? { items: selectedSourceMobileItems, hideProgress: true, disableCollapse: true } : {}"
-                  >
-                    <template #[sourceBodySlot]>
-                      <div v-if="selectedSourceBody" class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
-                        <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
-                      </div>
-                      <p v-else-if="!isMobile" class="text-body font-medium text-muted-foreground">-</p>
-                      <SpecTable v-if="!isMobile" :items="selectedSourceSpecItems" />
-                    </template>
-                  </component>
+            <div :class="isMobile ? 'mobile-detail-sections flex min-w-0 flex-col gap-space-6' : 'flex min-w-0 flex-col'">
+              <!-- 移动端靠这个容器给卡片序列间距；桌面它就是单栏：分组做兄弟节点，靠发丝线分隔 -->
+              <!-- 待确认事项 -->
+              <component
+                :is="isMobile ? 'section' : DetailGroup"
+                v-if="selectedPendingConfirmation"
+                v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '待确认事项' }"
+              >
+                <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
+                  <h3 class="m-0 text-body font-semibold text-foreground">待确认事项</h3>
+                </header>
+                <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
+                  <div class="flex items-baseline gap-space-2" role="status">
+                    <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
+                    <p class="text-body font-medium text-foreground">{{ selectedPendingConfirmation.question_text }}</p>
+                  </div>
                 </div>
-              </template>
-              <template v-if="!isMobile" #aside>
-                <DetailGroup title="档案">
-                  <SpecTable :items="trackingArchiveItems">
-                    <template #value-owner>
-                      <PersonAvatar
-                        :name="selectedTask.owner_info?.name"
-                        :avatar-url="selectedTask.owner_info?.avatar_url"
-                        :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
-                      />
-                    </template>
-                  </SpecTable>
-                </DetailGroup>
-              </template>
-            </DetailColumns>
+              </component>
+
+              <!-- 追踪内容（桌面：分组标题右侧「添加跟进记录」） -->
+              <component
+                :is="isMobile ? 'section' : DetailGroup"
+                v-bind="isMobile ? { class: 'mobile-detail-card min-w-0 overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '追踪内容', actionLabel: selectedCustomerId ? '添加跟进记录' : undefined }"
+                @action="followUpDialogOpen = true"
+              >
+                <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
+                  <h3 class="m-0 text-body font-semibold text-foreground">追踪内容</h3>
+                </header>
+                <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
+                  <p class="whitespace-pre-wrap text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
+                  <ActivityMarkdownContent
+                    v-if="showSelectedTaskDescription && selectedTask.description"
+                    :content="selectedTask.description"
+                    :collapsible="false"
+                    class="mt-space-2"
+                    data-testid="tracking-detail-description"
+                  />
+                </div>
+              </component>
+
+              <MobileAttributeCard
+                v-if="isMobile"
+                title="基本信息"
+                :items="selectedTaskMobileItems"
+              >
+                <template #item-status="{ item }">
+                  <StatusBadge
+                    type="generic"
+                    :status="trackingStatusKey(selectedTask.status, selectedPendingConfirmation !== null)"
+                    :label="item.value != null ? String(item.value) : undefined"
+                  />
+                </template>
+              </MobileAttributeCard>
+
+              <!-- 来源跟进：< 768px 沿用移动属性卡（正文挂在 #after），桌面为纸面分组；正文只渲染一份 -->
+              <component
+                :is="isMobile ? MobileAttributeCard : DetailGroup"
+                title="来源跟进"
+                v-bind="isMobile ? { items: selectedSourceMobileItems, hideProgress: true, disableCollapse: true } : {}"
+              >
+                <template #[sourceBodySlot]>
+                  <div v-if="selectedSourceBody" class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
+                    <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
+                  </div>
+                  <p v-else-if="!isMobile" class="text-body font-medium text-muted-foreground">-</p>
+                  <SpecTable v-if="!isMobile" :items="selectedSourceSpecItems" />
+                </template>
+              </component>
+
+              <!-- 档案：仅桌面，排在来源跟进之后 -->
+              <DetailGroup v-if="!isMobile" title="档案">
+                <SpecTable :items="trackingArchiveItems">
+                  <template #value-owner>
+                    <PersonAvatar
+                      :name="selectedTask.owner_info?.name"
+                      :avatar-url="selectedTask.owner_info?.avatar_url"
+                      :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
+                    />
+                  </template>
+                </SpecTable>
+              </DetailGroup>
+            </div>
           </template>
         </div>
       </ScrollArea>

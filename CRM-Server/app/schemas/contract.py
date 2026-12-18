@@ -258,6 +258,18 @@ class ContractResponse(BaseModel):
     contract_name: str = Field(..., description="合同名称")
     customer_id: str = Field(..., description="关联客户对外ID")
     opportunity_id: str | None = Field(None, description="关联商机对外ID\uff0c可为空")
+    deal_journey_public_id: str | None = Field(
+        None, description="所属业务旅程对外ID\uff08详情接口返回\uff1b未归属旅程或不可见时为空\uff09"
+    )
+    deal_journey_name: str | None = Field(
+        None, description="所属业务旅程名称\uff08详情接口返回\uff09"
+    )
+    deal_journey_customer_public_id: str | None = Field(
+        None, description="所属业务旅程的客户对外ID\uff08详情接口返回\uff1b用于打开旅程\uff09"
+    )
+    deal_journey_customer_name: str | None = Field(
+        None, description="所属业务旅程的客户名称\uff08详情接口返回\uff09"
+    )
     trade_party_customer_id: str | None = Field(
         None, description="交易主体客户对外ID\uff08创建时从商机继承\uff1b空表示客户自己\uff09"
     )

@@ -13,6 +13,7 @@ import { CreditCard, Pencil, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import AmountText from '@/components/crmwolf/AmountText.vue'
+import { formatCurrency } from '@/utils/format'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -157,7 +158,7 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
   >
     <DetailRowList
       :items="payments"
-      empty-text="暂无回款计划"
+      empty-text="还没有回款计划"
       :loading="loading === true"
       row-interactive
       plain-rows
@@ -166,28 +167,13 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
     >
       <template #itemMain="{ item }">
         <EntityRow v-if="!isMobile" :name="item.stage_name">
-          <!-- 名称 + 回款进度 / 合同 · 到期 · 计划 · 已回款 -->
+          <!-- 名称 / 到期 日期 · 计划 金额 · 已回 金额（v2：两行短摘要，合同名在旅程里重复，不再写） -->
           <template #name>
             <div class="flex min-w-0 flex-col">
-              <div class="payment-plan-main">
-                <span class="truncate text-body font-medium text-foreground">{{ item.stage_name }}</span>
-                <Progress
-                  v-if="item.status !== 'PENDING'"
-                  :model-value="calculateProgress(item)"
-                  :tone="getPaymentProgressTone(item)"
-                  class="payment-plan-progress"
-                  :aria-label="`${item.stage_name} 回款进度 ${calculateProgress(item)}%`"
-                />
-              </div>
-              <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                <span>{{ item.contract_name ?? '未关联合同' }}</span>
-                <span> · 到期: {{ formatDate(item.due_date) }}</span>
-                <span> · 计划: </span>
-                <AmountText :value="item.planned_amount" size="sm" tone="warning" />
-                <template v-if="item.status !== 'PENDING'">
-                  <span> · 已回款: </span>
-                  <AmountText :value="item.paid_amount ?? 0" size="sm" />
-                </template>
+              <span class="truncate text-body font-medium text-foreground">{{ item.stage_name }}</span>
+              <span class="block min-w-0 truncate text-caption text-muted-foreground tabular-nums">
+                到期 {{ formatDate(item.due_date) }} · 计划 {{ formatCurrency(item.planned_amount) }}
+                <template v-if="item.status !== 'PENDING'"> · 已回 {{ formatCurrency(item.paid_amount ?? 0) }}</template>
               </span>
             </div>
           </template>

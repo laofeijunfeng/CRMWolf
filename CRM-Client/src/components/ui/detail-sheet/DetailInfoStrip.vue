@@ -49,6 +49,13 @@ const props = withDefaults(defineProps<Props>(), {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+// 桌面（v2）：宿主主体自带 16px 分段间距，信息条到下一组合计 24px（设计稿：摘要 → 字段网格 24px）
+@media (min-width: $bp-sm) {
+  .strip {
+    padding-bottom: 8px;
+  }
+}
+
 @container (max-width: 679px) {
   .strip__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

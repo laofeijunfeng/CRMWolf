@@ -119,6 +119,11 @@ export interface PaymentPlanResponse {
   trade_party_name?: string | null
   opportunity_id?: number
   opportunity_name?: string
+  /** 所属业务旅程（v2 抬头链接）；详情接口返回，未归属旅程或不可见时为空 */
+  deal_journey_public_id?: string | null
+  deal_journey_name?: string | null
+  deal_journey_customer_public_id?: string | null
+  deal_journey_customer_name?: string | null
   creator_id?: string
   // null when the viewer lacks invoice:view:*
   is_invoiced?: boolean | null
@@ -216,6 +221,11 @@ export interface PaymentRecordSharedDetails extends PaymentRecordResponse {
 export interface PaymentRecordDetailResponse extends PaymentRecordSharedDetails {
   updated_time?: string | null
   payment_plan: PaymentPlanStatusSummary
+  /** 所属业务旅程（v2 抬头链接）；详情接口返回，未归属旅程或不可见时为空 */
+  deal_journey_public_id?: string | null
+  deal_journey_name?: string | null
+  deal_journey_customer_public_id?: string | null
+  deal_journey_customer_name?: string | null
 }
 
 export interface PaymentPlanUpdate {

@@ -1,12 +1,17 @@
 <script setup lang="ts">
 /**
- * Customer activity card in the timeline. Collapsed: one-line AI summary.
+ * Customer activity entry in the timeline. Collapsed: one-line AI summary + one-line source.
  * Short bodies expand in place (full Markdown, next step, actions); long-form bodies
- * and meeting notes open the reading dialog instead, so the timeline never nests a scroll box.
+ * and meeting notes open the reader instead (right pane on desktop, dialog on mobile),
+ * so the timeline never nests a scroll box.
+ *
+ * v2: on desktop (>= 768px) the entry sits directly on the paper — no card chrome;
+ * the expanded body is an inset block. Mobile keeps the card skin.
  */
 import { computed } from 'vue'
 import { CalendarClock, ChevronDown, ChevronUp, Loader2, Maximize2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import { getActivityPrimaryContent, getText, isActivityProcessing } from '@/utils/activityPrimaryContent'
@@ -16,7 +21,6 @@ import {
   getActivityScoreBadge,
   getActivityStatusNotice,
   getActivityTypePill,
-  getJourneyColorVar,
   isActivityLongForm
 } from '@/utils/customerTimeline'
 import CustomerTimelinePill from './CustomerTimelinePill.vue'
@@ -24,6 +28,8 @@ import CustomerTimelinePill from './CustomerTimelinePill.vue'
 const props = defineProps<{
   item: CustomerTimelineActivityItem
   expanded: boolean
+  /** 当前正在右栏阅读的这一条 */
+  highlighted?: boolean
   canDelete: boolean
   canProcess: boolean
   retrying: boolean
@@ -31,7 +37,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   toggle: []
-  'open-reading': []
+  /** trigger = 被点的那一行抬头，右栏关闭后焦点还给它 */
+  'open-reading': [trigger?: HTMLElement]
   process: []
   delete: []
   'view-journey': [journeyPublicId: string]
@@ -54,40 +61,63 @@ const hasFooter = computed(() => nextStep.value !== '' || props.canProcess || pr
 const isLongForm = computed(() => isActivityLongForm(activity.value))
 // A row that grew long while expanded (e.g. AI processing finished) falls back to collapsed.
 const isExpanded = computed(() => props.expanded && !isLongForm.value)
+/** 点抬头：长文去右栏读（把抬头自己作为焦点归还目标），短文原地展开 */
+const handleHeadClick = (event: MouseEvent | KeyboardEvent): void => {
+  if (!isLongForm.value) {
+    emit('toggle')
+    return
+  }
+  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
+  emit('open-reading', trigger)
+}
 </script>
 
 <template>
   <article
     class="timeline-activity-card"
-    :class="{ 'is-expanded': isExpanded, 'is-processing': isActivityProcessing(activity) }"
+    :class="{ 'is-expanded': isExpanded, 'is-processing': isActivityProcessing(activity), 'is-highlighted': highlighted }"
     data-testid="timeline-activity"
     :data-expanded="isExpanded"
+    :data-activity-id="item.id"
   >
-    <div class="timeline-activity-card__head" @click="isLongForm ? emit('open-reading') : emit('toggle')">
+    <div
+      class="timeline-activity-card__head"
+      tabindex="-1"
+      @click="handleHeadClick($event)"
+      @keydown.enter.prevent="handleHeadClick($event)"
+    >
       <div class="timeline-activity-card__row">
         <CustomerTimelinePill :label="typePill.label" :tone="typePill.tone" />
         <span class="timeline-activity-card__summary" data-testid="timeline-activity-summary">
           {{ activity.display_summary }}
         </span>
-        <span v-if="scoreBadge !== null" class="timeline-activity-card__score" :title="scoreBadge.hint">
-          <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
-        </span>
+        <Tooltip v-if="scoreBadge !== null">
+          <TooltipTrigger as-child>
+            <span class="timeline-activity-card__score">
+              <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{{ scoreBadge.hint }}</TooltipContent>
+        </Tooltip>
         <time class="timeline-activity-card__time" :datetime="item.occurred_at">
           {{ formatTimelineTime(item.occurred_at) }}
         </time>
-        <Button
-          v-if="isLongForm"
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          class="timeline-activity-card__icon-btn timeline-activity-card__icon-btn--reading"
-          aria-label="阅读全文"
-          title="阅读全文"
-          data-testid="timeline-activity-open-reading"
-          @click.stop="emit('open-reading')"
-        >
-          <Maximize2 />
-        </Button>
+        <Tooltip v-if="isLongForm">
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="timeline-activity-card__icon-btn timeline-activity-card__icon-btn--reading"
+              aria-label="阅读全文"
+              data-testid="timeline-activity-open-reading"
+              @click.stop="emit('open-reading')"
+            >
+              <Maximize2 />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>阅读全文</TooltipContent>
+        </Tooltip>
         <Button
           v-else
           type="button"
@@ -108,7 +138,7 @@ const isExpanded = computed(() => props.expanded && !isLongForm.value)
         <CustomerTimelinePill
           v-if="item.journey !== null"
           :label="item.journey.name"
-          :dot-color="getJourneyColorVar(item.journey.public_id)"
+          capsule
           :interactive="item.journey.status !== 'ARCHIVED'"
           @click="emit('view-journey', item.journey.public_id)"
         />
@@ -165,11 +195,12 @@ const isExpanded = computed(() => props.expanded && !isLongForm.value)
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
+// 手机：沿用卡片皮肤（v2 手机端不动）
 .timeline-activity-card {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-lg);
   background: hsl(var(--card));
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
 
   &.is-processing {
     background: color-mix(in srgb, hsl(var(--muted)) 55%, hsl(var(--card)));
@@ -329,6 +360,74 @@ const isExpanded = computed(() => props.expanded && !isLongForm.value)
 
   .timeline-activity-card__time {
     margin-left: auto;
+  }
+}
+
+// 桌面（v2 纸面）：去卡片框；一行摘要 + 一行来源；展开正文用浅底
+@media (min-width: $bp-sm) {
+  .timeline-activity-card {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+
+    &.is-processing {
+      background: transparent;
+    }
+
+    &.is-expanded,
+    &.is-highlighted {
+      border: 0;
+      background: var(--wash-hover);
+    }
+
+    &.is-highlighted {
+      border-radius: var(--radius-md);
+    }
+  }
+
+  .timeline-activity-card__head {
+    gap: 4px;
+    padding: 6px 8px 10px;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: var(--radius-md);
+    transition: background-color var(--duration-base) var(--ease-standard);
+
+    &:hover {
+      background: var(--wash-hover);
+    }
+  }
+
+  .timeline-activity-card__summary {
+    font-weight: 600;
+  }
+
+  .timeline-activity-card__time,
+  .timeline-activity-card__byline {
+    line-height: var(--line-height-caption);
+  }
+
+  // 行内容与节点列同一起点（设计稿 .titem__c 6px 0 10px）
+  .timeline-activity-card__head {
+    padding: 6px 0 10px;
+  }
+
+  .timeline-activity-card__icon-btn {
+    opacity: 0;
+  }
+
+  .timeline-activity-card__head:hover .timeline-activity-card__icon-btn,
+  .timeline-activity-card__head:focus-within .timeline-activity-card__icon-btn {
+    opacity: 1;
+  }
+
+  .timeline-activity-card__detail {
+    padding: 0 8px 10px;
+  }
+
+  .timeline-activity-card__body {
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--surface-inset);
   }
 }
 </style>

@@ -68,6 +68,7 @@ from app.schemas.invoice import (
     PaymentPlanInvoiceSummary,
 )
 from app.schemas.list_export import InvoiceListExportRequest
+from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 
@@ -963,7 +964,7 @@ def get_invoice_application(
 ) -> InvoiceApplicationResponse:
     application = check_invoice_view_permission(application_id, team_id, current_user, db)
 
-    return _populate_application_info(db, application, team_id)
+    return _populate_application_info(db, application, team_id, include_journey=True)
 
 
 @invoice_router.put(
@@ -1264,7 +1265,10 @@ def get_payment_plan_invoices(
 
 
 def _populate_application_info(
-    db: Session, application: InvoiceApplication, team_id: int | None = None
+    db: Session,
+    application: InvoiceApplication,
+    team_id: int | None = None,
+    include_journey: bool = False,
 ) -> InvoiceApplicationResponse:
     """填充发票申请完整响应信息
 
@@ -1351,6 +1355,15 @@ def _populate_application_info(
         "customer_name": customer.account_name if customer else None,
         "contract_name": contract.contract_name if contract else None,
         "opportunity_name": opportunity.opportunity_name if opportunity else None,
+        # 所属旅程只读引用只在详情接口带上, 列表不逐行联表
+        **(
+            resolve_deal_journey_ref(
+                db, contract.deal_journey_id if contract else None, team_id
+            )
+            or {}
+            if include_journey
+            else {}
+        ),
         "payment_plan_stage_name": payment_plan.stage_name if payment_plan else None,
         "invoice_title_title": application.invoice_title_text,
         "applicant_name": applicant_name,

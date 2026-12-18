@@ -6,6 +6,9 @@ import DetailContextHost from '@/components/crmwolf/DetailContextHost.vue'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
+import InvoiceDetailSheet from '@/components/panels/InvoiceDetailSheet.vue'
+import LicenseApplicationDetailContent from '@/components/panels/LicenseApplicationDetailContent.vue'
+import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import EditRecordDialog from '@/components/dialogs/EditRecordDialog.vue'
 import contractApi, { type ContractListResponse, type ContractResponse } from '@/api/contract'
@@ -18,7 +21,10 @@ import paymentApi, {
   type PaymentRecordUpdate,
 } from '@/api/payment'
 import type { DealJourney } from '@/api/dealJourney'
+import type { Opportunity } from '@/api/opportunity'
 import { useDetailContextStack } from '@/composables/useDetailContextStack'
+import type { InvoiceApplicationResponse } from '@/api/invoice'
+import type { LicenseApplicationResponse } from '@/api/licenseApplication'
 import type { DetailContextNode } from '@/types/detailContext'
 import { useApprovalStore } from '@/stores/approval'
 import { confirmDelete } from '@/utils/confirmDialog'
@@ -34,6 +40,15 @@ interface Props {
   embedded?: boolean
   canEditCustomerBilling?: boolean | null
   contextPrefix?: readonly DetailContextNode[]
+  /** v2 并排右栏：隐藏自带的面包屑抬头，路径由并排容器画 */
+  hideHeader?: boolean
+  /** 内部下钻栈的最大节点数；并排右栏传 2（路径最多三级：客户 › 旅程 › 单据） */
+  maxDepth?: number
+  /**
+   * 路径抬头从第几个节点起显示（含前缀）；缺省 1。
+   * 独立旅程抽屉传 3：旅程本身不带抬头，打开一条记录后才出「客户 › 旅程 › 记录名」
+   */
+  headerMinNodes?: number
 }
 
 interface ContractOpportunityContext {
@@ -66,6 +81,8 @@ interface CreateContractPayload {
 
 interface JourneyContentExpose {
   refresh: () => Promise<boolean>
+  /** 财务权（与旅程里「删除授权」的门控同源）：授权详情底栏的「删除」按它显隐 */
+  canDeleteLicenseApplication: boolean
 }
 
 interface SelectedPaymentRecord {
@@ -78,15 +95,6 @@ interface DetailContextHostExpose {
   focusBackButton: () => void
 }
 
-/**
- * record_number exists on payment record rows but not on the shared
- * PaymentRecordInfo type; keep the breadcrumb lookup local instead of
- * widening the shared API type.
- */
-type BreadcrumbPaymentRecord = PaymentRecordInfo & {
-  record_number?: string
-}
-
 const props = withDefaults(defineProps<Props>(), {
   customerName: '',
   journeyName: '',
@@ -94,6 +102,9 @@ const props = withDefaults(defineProps<Props>(), {
   embedded: false,
   canEditCustomerBilling: null,
   contextPrefix: () => [],
+  hideHeader: false,
+  maxDepth: 5,
+  headerMinNodes: 1,
 })
 
 const emit = defineEmits<{
@@ -110,13 +121,16 @@ const contractDialogOpen = ref(false)
 const editingContract = ref<ContractResponse | null>(null)
 const fixedContractOpportunity = ref<ContractOpportunityContext | null>(null)
 const selectedPaymentRecord = ref<SelectedPaymentRecord | null>(null)
+const selectedLicense = ref<LicenseApplicationResponse | null>(null)
 const recordEditDialogOpen = ref(false)
 const recordEditSubmitting = ref(false)
 const isRecordResubmitMode = ref(false)
 
-const detailContextStack = useDetailContextStack()
+const detailContextStack = useDetailContextStack(props.maxDepth)
 const contextTriggers = new Map<string, HTMLElement>()
 const planSnapshots = new Map<string, PaymentPlanResponse>()
+// 最近打开过的记录：‹ 回旅程后它那一行仍高亮（展开块也保持），换旅程才清
+const lastRecordNode = ref<DetailContextNode | null>(null)
 
 const journeyLabel = (): string => {
   const fromProps = props.journeyName?.trim()
@@ -125,22 +139,6 @@ const journeyLabel = (): string => {
   if (fromJourney !== undefined && fromJourney !== '') return fromJourney
   return '业务旅程'
 }
-const contractLabel = (contract: Pick<ContractListResponse, 'contract_name'>): string =>
-  contract.contract_name.trim() || '合同详情'
-const planLabel = (plan: PaymentPlanResponse): string => {
-  const planNumber = plan.plan_number?.trim()
-  if (planNumber !== undefined && planNumber !== '') return planNumber
-  const stageName = plan.stage_name.trim()
-  if (stageName !== '') return stageName
-  return '回款计划详情'
-}
-const recordLabel = (record: PaymentRecordInfo): string => {
-  const recordNumber = (record as BreadcrumbPaymentRecord).record_number?.trim()
-  return recordNumber !== undefined && recordNumber !== ''
-    ? recordNumber
-    : `回款记录 #${record.id}`
-}
-
 const nodeKey = (node: DetailContextNode): string => `${node.type}:${node.id}`
 
 function createJourneyNode(): DetailContextNode {
@@ -152,15 +150,20 @@ function createJourneyNode(): DetailContextNode {
   }
 }
 
-function createContractNode(
-  contractId: number,
-  contractName: string | undefined,
-  parentId: string,
-): DetailContextNode {
+// 路径末段是记录名（v3 图 75）：合同名 / 期次 / 发票号 / 申请编号 / 商机名，不写泛称
+const firstText = (...values: (string | null | undefined)[]): string =>
+  values.find(value => value !== undefined && value !== null && value.trim() !== '')?.trim() ?? ''
+
+const planName = (plan: PaymentPlanResponse): string => firstText(plan.stage_name, plan.plan_number, `回款计划 #${plan.id}`)
+const invoiceName = (application: InvoiceApplicationResponse): string =>
+  firstText(application.invoice_number, application.application_number, '发票')
+const recordName = (record: PaymentRecordInfo): string => `回款记录 #${record.id}`
+
+function createContractNode(contractId: number, parentId: string, label: string | null | undefined): DetailContextNode {
   return {
     type: 'contract',
     id: String(contractId),
-    label: contractName === undefined ? '合同详情' : contractLabel({ contract_name: contractName }),
+    label: firstText(label, `合同 #${contractId}`),
     parentType: 'journey',
     parentId,
     source: 'related-object',
@@ -171,7 +174,7 @@ function createPlanNode(plan: PaymentPlanResponse, contractId: string): DetailCo
   return {
     type: 'payment-plan',
     id: String(plan.id),
-    label: planLabel(plan),
+    label: planName(plan),
     parentType: 'contract',
     parentId: contractId,
     source: 'related-object',
@@ -182,9 +185,42 @@ function createRecordNode(record: PaymentRecordInfo, planId: string): DetailCont
   return {
     type: 'payment-record',
     id: String(record.id),
-    label: recordLabel(record),
+    label: recordName(record),
     parentType: 'payment-plan',
     parentId: planId,
+    source: 'related-object',
+  }
+}
+
+function createInvoiceNode(application: InvoiceApplicationResponse, journeyNodeId: string): DetailContextNode {
+  return {
+    type: 'invoice',
+    id: String(application.id),
+    label: invoiceName(application),
+    parentType: 'journey',
+    parentId: journeyNodeId,
+    source: 'related-object',
+  }
+}
+
+function createLicenseNode(application: LicenseApplicationResponse, journeyNodeId: string): DetailContextNode {
+  return {
+    type: 'license',
+    id: String(application.id),
+    label: firstText(application.application_number, `授权 #${application.id}`),
+    parentType: 'journey',
+    parentId: journeyNodeId,
+    source: 'related-object',
+  }
+}
+
+function createOpportunityNode(opportunity: Opportunity, journeyNodeId: string): DetailContextNode {
+  return {
+    type: 'opportunity',
+    id: opportunity.id,
+    label: firstText(opportunity.opportunity_name, '商机'),
+    parentType: 'journey',
+    parentId: journeyNodeId,
     source: 'related-object',
   }
 }
@@ -200,8 +236,24 @@ const currentPlanId = computed<number | null>(() =>
   currentNode.value?.type === 'payment-plan' ? Number(currentNode.value.id) : null)
 const currentRecordId = computed<number | null>(() =>
   currentNode.value?.type === 'payment-record' ? Number(currentNode.value.id) : null)
+const currentInvoiceId = computed<number | null>(() =>
+  currentNode.value?.type === 'invoice' ? Number(currentNode.value.id) : null)
+const currentLicenseId = computed<number | null>(() =>
+  currentNode.value?.type === 'license' ? Number(currentNode.value.id) : null)
+const currentOpportunityId = computed<string | null>(() =>
+  currentNode.value?.type === 'opportunity' ? currentNode.value.id : null)
+const licenseCanDelete = computed<boolean>(() => journeyContentRef.value?.canDeleteLicenseApplication === true)
 const showContextHeader = computed<boolean>(() =>
-  props.contextPrefix.length > 0 || detailContextStack.depth.value > 1)
+  !props.hideHeader && displayNodes.value.length >= props.headerMinNodes
+  && (props.contextPrefix.length > 0 || detailContextStack.depth.value > 1))
+const isRecordNode = (node: DetailContextNode | null): node is DetailContextNode & { type: 'contract' | 'payment-plan' | 'invoice' | 'license' } =>
+  node !== null && (node.type === 'contract' || node.type === 'payment-plan' || node.type === 'invoice' || node.type === 'license')
+
+// 右栏正打开（或最近打开过）的那条记录：旅程里的入口行与记录行按它高亮，‹ 回旅程时展开块保持
+const activeRecord = computed(() => {
+  const node = isRecordNode(currentNode.value) ? currentNode.value : lastRecordNode.value
+  return isRecordNode(node) ? { kind: node.type, id: node.id } : null
+})
 const canGoBack = computed<boolean>(() => showContextHeader.value)
 
 function resetContextState(): void {
@@ -209,6 +261,8 @@ function resetContextState(): void {
   contextTriggers.clear()
   planSnapshots.clear()
   selectedPaymentRecord.value = null
+  selectedLicense.value = null
+  lastRecordNode.value = null
   isRecordResubmitMode.value = false
   recordEditDialogOpen.value = false
 }
@@ -226,6 +280,10 @@ watch(
   () => { resetContextState() },
   { immediate: true },
 )
+
+watch(currentNode, (node) => {
+  if (isRecordNode(node)) lastRecordNode.value = node
+}, { immediate: true })
 
 function rememberTrigger(node: DetailContextNode): void {
   const activeElement = document.activeElement
@@ -259,10 +317,51 @@ function handleViewContract(contract: ContractListResponse): void {
   const internalNodes = detailContextStack.nodes.value
   const journeyNode = internalNodes[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
-  const contractNode = createContractNode(contract.id, contract.contract_name, journeyNode.id)
+  const contractNode = createContractNode(contract.id, journeyNode.id, contract.contract_name)
   rememberTrigger(contractNode)
   detailContextStack.reset([journeyNode])
   detailContextStack.push(contractNode)
+}
+
+// v3 图 75 / 88：旅程入口行（只有一份）或展开块里的记录行点了一条，右栏直接换成那份单据，路径末段是记录名
+function handleViewInvoice(application: InvoiceApplicationResponse): void {
+  const journeyNode = detailContextStack.nodes.value[0]
+  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  const invoiceNode = createInvoiceNode(application, journeyNode.id)
+  rememberTrigger(invoiceNode)
+  detailContextStack.reset([journeyNode])
+  detailContextStack.push(invoiceNode)
+}
+
+function handleViewLicense(application: LicenseApplicationResponse): void {
+  const journeyNode = detailContextStack.nodes.value[0]
+  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  selectedLicense.value = application
+  const licenseNode = createLicenseNode(application, journeyNode.id)
+  rememberTrigger(licenseNode)
+  detailContextStack.reset([journeyNode])
+  detailContextStack.push(licenseNode)
+}
+
+async function handleLicenseDeleted(): Promise<void> {
+  const journeyNode = detailContextStack.nodes.value[0]
+  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  detailContextStack.reset([journeyNode])
+  await refreshJourneyAfterChildAction()
+}
+
+function handleInvoiceVisibleChange(open: boolean): void {
+  if (!open) void handleContextBack()
+}
+
+// 商机入口行：点行直接进商机详情（路径 客户 › 旅程 › 商机名）
+function handleViewOpportunity(opportunity: Opportunity): void {
+  const journeyNode = detailContextStack.nodes.value[0]
+  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  const opportunityNode = createOpportunityNode(opportunity, journeyNode.id)
+  rememberTrigger(opportunityNode)
+  detailContextStack.reset([journeyNode])
+  detailContextStack.push(opportunityNode)
 }
 
 function handleViewPaymentPlan(planId: number, plan?: PaymentPlanResponse): void {
@@ -275,19 +374,18 @@ function handleViewPaymentPlan(planId: number, plan?: PaymentPlanResponse): void
   const existingContract = internalNodes[1]
   const contractNode = existingContract?.type === 'contract' && existingContract.id === contractNodeId
     ? existingContract
-    : createContractNode(paymentPlan.contract_id, paymentPlan.contract_name, journeyNode.id)
+    : createContractNode(paymentPlan.contract_id, journeyNode.id, paymentPlan.contract_name)
   const planNode = createPlanNode(paymentPlan, contractNode.id)
   rememberTrigger(planNode)
   planSnapshots.set(planNode.id, paymentPlan)
-  detailContextStack.reset([journeyNode, contractNode])
+  // 并排右栏（最多两个内部节点）：回款计划直接接在旅程后面，不插入合同节点
+  detailContextStack.reset(props.maxDepth <= 2 ? [journeyNode] : [journeyNode, contractNode])
   detailContextStack.push(planNode)
 }
 
-function handleContractPaymentPlan(plan: PaymentPlanResponse): void {
-  handleViewPaymentPlan(plan.id, plan)
-}
-
 function handlePaymentRecord(record: PaymentRecordInfo): void {
+  // 已到深度上限（并排右栏）：记录行只保留行内操作，不再往下点
+  if (detailContextStack.depth.value >= props.maxDepth) return
   const planNode = detailContextStack.current.value
   if (planNode?.type !== 'payment-plan') return
   const plan = planSnapshots.get(planNode.id) ?? null
@@ -303,7 +401,8 @@ function handlePaymentRecord(record: PaymentRecordInfo): void {
   detailContextStack.push(recordNode)
 }
 
-function handlePlanViewContract(contractId: number, plan: PaymentPlanResponse): void {
+// 回款计划抬头点「合同」：右栏换成那份合同（不叠第 4 层），路径仍是 客户 › 旅程 › 合同名
+function handlePlanViewContract(contractId: number, plan?: PaymentPlanResponse): void {
   const internalNodes = detailContextStack.nodes.value
   const journeyNode = internalNodes[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
@@ -311,7 +410,7 @@ function handlePlanViewContract(contractId: number, plan: PaymentPlanResponse): 
   const existingContract = internalNodes[1]
   const contractNode = existingContract?.type === 'contract' && existingContract.id === contractNodeId
     ? existingContract
-    : createContractNode(contractId, plan.contract_name, journeyNode.id)
+    : createContractNode(contractId, journeyNode.id, plan?.contract_name)
   rememberTrigger(contractNode)
   detailContextStack.reset([journeyNode, contractNode])
 }
@@ -350,6 +449,17 @@ async function handleContextNavigate(displayIndex: number): Promise<void> {
 function handleContextClose(): void {
   emit('close')
 }
+
+/** 单据抬头的「所属旅程」：栈里第一格就是本旅程，直接退回去 */
+function handleContentViewJourney(): void {
+  void handleContextNavigate(props.contextPrefix.length)
+}
+
+defineExpose({
+  back: handleContextBack,
+  navigate: handleContextNavigate,
+  nodes: displayNodes,
+})
 
 async function refreshJourneyAfterChildAction(): Promise<boolean> {
   try {
@@ -527,6 +637,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :show-breadcrumb="false"
         :customer-context="{ customerId, customerName }"
         :can-edit-customer-billing="canEditCustomerBilling ?? null"
+        :active-record="activeRecord"
         @back="emit('close')"
         @close="handleContextClose"
         @refresh="emit('refresh')"
@@ -537,8 +648,24 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         @withdraw-contract-approval="handleWithdrawContractApproval"
         @view-contract="handleViewContract"
         @view-payment-plan="handleViewPaymentPlan"
+        @view-invoice="handleViewInvoice"
+        @view-license="handleViewLicense"
+        @view-opportunity="handleViewOpportunity"
       />
     </div>
+
+    <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
+      v-if="currentOpportunityId !== null"
+      :key="`opportunity-${currentOpportunityId}`"
+      :opportunity-id="currentOpportunityId"
+      embedded
+      :show-breadcrumb="false"
+      hide-journey-link
+      @back="handleContextBack"
+      @close="handleContextClose"
+      @refresh="refreshJourneyAfterChildAction"
+      @view-journey="handleContentViewJourney"
+    />
 
     <ContractDetailContent v-bind="elevated ? { elevated: true } : {}"
       v-if="currentContractId !== null"
@@ -546,10 +673,11 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       :contract-id="currentContractId"
       embedded
       :show-breadcrumb="false"
+      hide-journey-link
       @refresh="refreshJourneyAfterChildAction"
       @approve="refreshJourneyAfterChildAction"
       @reject="refreshJourneyAfterChildAction"
-      @view-payment-plan="handleContractPaymentPlan"
+      @view-journey="handleContentViewJourney"
       @close="handleContextClose"
     />
 
@@ -559,11 +687,38 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       :plan-id="currentPlanId"
       :visible="true"
       embedded
+      hide-journey-link
+      :records-interactive="(maxDepth ?? 5) > 2"
       @refresh="refreshJourneyAfterChildAction"
       @record-click="handlePaymentRecord"
       @view-approval="handlePaymentRecord"
       @view-contract="handlePlanViewContract"
       @view-customer="handlePaymentPlanViewCustomer"
+      @view-journey="handleContentViewJourney"
+      @close="handleContextClose"
+    />
+
+    <InvoiceDetailSheet
+      v-if="currentInvoiceId !== null"
+      :key="`invoice-${currentInvoiceId}`"
+      :invoice-id="currentInvoiceId"
+      :visible="true"
+      embedded
+      hide-journey-link
+      @refresh="refreshJourneyAfterChildAction"
+      @view-journey="handleContentViewJourney"
+      @back="handleContextBack"
+      @update:visible="handleInvoiceVisibleChange"
+    />
+
+    <LicenseApplicationDetailContent
+      v-if="currentLicenseId !== null"
+      :key="`license-${currentLicenseId}`"
+      :application-id="currentLicenseId"
+      :application="selectedLicense"
+      :can-delete="licenseCanDelete"
+      @refresh="refreshJourneyAfterChildAction"
+      @deleted="handleLicenseDeleted"
       @close="handleContextClose"
     />
 
@@ -573,12 +728,14 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       :record-id="currentRecordId"
       :visible="true"
       embedded
+      hide-journey-link
       :record="selectedPaymentRecord?.record ?? null"
       :stage-name="selectedPaymentRecord?.stageName ?? ''"
       :approval="selectedPaymentRecord?.approval ?? null"
       @refresh="handlePaymentRecordRefresh"
       @edit="handleRecordEdit"
       @resubmit="handleRecordResubmit"
+      @view-journey="handleContentViewJourney"
       @close="handleContextClose"
     />
   </DetailContextHost>

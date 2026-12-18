@@ -44,7 +44,7 @@ const mountPanel = (journeys: BusinessJourneyListItem[]): VueWrapper => mount(Tr
 })
 
 describe('TradePartyDealJourneysPanel', () => {
-  it('标题旁有问号说明，每行写明所属客户、阶段、金额和采购类型', () => {
+  it('标题旁有问号说明，每行入口写明阶段、金额和所属客户，第二行小字说明签约关系', () => {
     const lost = makeJourney({
       id: 'djy_2',
       public_id: 'djy_2',
@@ -63,14 +63,15 @@ describe('TradePartyDealJourneysPanel', () => {
     expect(help.exists()).toBe(true)
     expect(wrapper.text()).toContain('合同跟这家客户签、款由它付、发票开给它（商机里的「交易主体」）。旅程属于对应客户，这里只读，不能新建、复制或推进。')
 
-    const rows = wrapper.findAll('[role="list"] > [role="button"]')
+    const rows = wrapper.findAll('[role="list"] [role="button"]')
     expect(rows).toHaveLength(2)
     expect(rows[0]?.text()).toContain('蓝湖科技-120人-订阅3年')
-    expect(rows[0]?.text()).toContain('客户 蓝湖科技')
-    expect(rows[0]?.text()).toContain('签约中 · ¥486,000.00 · 新购')
+    expect(rows[0]?.text()).toContain('签约中 · ¥486,000.00 · 蓝湖科技')
+    expect(rows[0]?.text()).toContain('替蓝湖科技签约，款由它付')
+    expect(rows[0]?.attributes('aria-label')).toBe('蓝湖科技-120人-订阅3年，签约中 · ¥486,000.00 · 蓝湖科技')
     expect(rows[1]?.text()).toContain('星河零售-80人-订阅1年')
-    expect(rows[1]?.text()).toContain('客户 星河零售')
-    expect(rows[1]?.text()).toContain('已输单 · ¥96,000.00 · 续购')
+    expect(rows[1]?.text()).toContain('已输单 · ¥96,000.00 · 星河零售')
+    expect(rows[1]?.text()).toContain('替星河零售签约，款由它付')
   })
 
   it('只读：除问号外没有任何按钮，也没有新建商机和复制', () => {
@@ -84,7 +85,7 @@ describe('TradePartyDealJourneysPanel', () => {
   it('点击或按 Enter 点行时把这条旅程交给客户详情打开', async () => {
     const journey = makeJourney()
     const wrapper = mountPanel([journey])
-    const row = wrapper.find('[role="list"] > [role="button"]')
+    const row = wrapper.find('[role="list"] [role="button"]')
     if (row === undefined) throw new Error('Expected a journey row')
 
     expect(row.attributes('tabindex')).toBe('0')
@@ -93,5 +94,12 @@ describe('TradePartyDealJourneysPanel', () => {
 
     await row.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('view')).toEqual([[journey], [journey]])
+  })
+
+  it('没有旅程时写「还没有业务旅程」，不回落到「暂无数据」', () => {
+    const wrapper = mountPanel([])
+
+    expect(wrapper.get('[role="status"]').text()).toBe('还没有业务旅程')
+    expect(wrapper.text()).not.toContain('暂无数据')
   })
 })

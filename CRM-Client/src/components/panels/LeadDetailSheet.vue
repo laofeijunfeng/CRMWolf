@@ -20,11 +20,9 @@ import { toast } from 'vue-sonner'
 import {
   Box,
   Building2,
-  CheckCircle2,
   Compass,
   MapPin,
   MessageSquare,
-  Pencil,
   Phone,
   Plus,
   RefreshCw,
@@ -34,7 +32,6 @@ import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -53,6 +50,7 @@ import {
 } from '@/components/ui/detail-sheet'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Dialog,
@@ -403,8 +401,9 @@ watch(
 
       <!-- Content -->
       <ScrollArea class="flex-1">
+        <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+        <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
         <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
-          <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
           <!-- 加载骨架屏 -->
           <template v-if="loading && !leadData">
             <DetailSheetSkeleton :cards="2" />
@@ -451,61 +450,71 @@ watch(
               :audit="leadMobileAudit"
             />
 
-            <!-- 桌面纸面骨架：信息条 + 两等栏分组 -->
+            <!-- 桌面纸面骨架：信息条 + 单栏分组（联系人 → 跟进记录 → 档案） -->
             <template v-if="!isMobile">
               <DetailInfoStrip :items="leadInfoItems" />
 
-              <DetailColumns>
-                <template #main>
-                  <DetailGroup title="联系人">
-                    <PersonRow
-                      :name="leadData.contact_name"
-                      :initial="leadData.contact_name?.charAt(0)"
-                    >
-                      <template v-if="leadData.contact_phone" #trailing>
-                        <CopyableText :value="leadData.contact_phone" label="联系电话" />
-                      </template>
-                    </PersonRow>
-                  </DetailGroup>
-
-                  <DetailGroup
-                    title="跟进记录"
-                    :count="followUps.length"
-                    action-label="添加跟进"
-                    @action="showFollowUpDialog"
+              <div class="flex min-w-0 flex-col">
+                <DetailGroup title="联系人">
+                  <PersonRow
+                    :name="leadData.contact_name"
+                    :initial="leadData.contact_name?.charAt(0)"
                   >
-                    <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
-                      <FollowUpList
-                        :follow-ups="followUps"
-                        :loading="false"
-                        :current-user-id="String(userStore.userInfo?.id)"
-                        @delete="handleFollowUpDelete"
-                      />
-                    </div>
-                  </DetailGroup>
-                </template>
+                    <template v-if="leadData.contact_phone" #trailing>
+                      <CopyableText :value="leadData.contact_phone" label="联系电话" />
+                    </template>
+                  </PersonRow>
+                </DetailGroup>
 
-                <template #aside>
-                  <DetailGroup title="档案">
-                    <SpecTable :items="leadArchiveItems">
-                      <template #value-owner>
-                        <PersonAvatar
-                          :name="leadData.owner_info?.name"
-                          :avatar-url="leadData.owner_info?.avatar_url"
-                          :seed="leadData.owner_info?.id ?? leadData.owner_id"
-                        />
-                      </template>
-                      <template #value-creator>
-                        <PersonAvatar
-                          :name="leadData.creator_info?.name"
-                          :avatar-url="leadData.creator_info?.avatar_url"
-                          :seed="leadData.creator_info?.id ?? leadData.creator_id"
-                        />
-                      </template>
-                    </SpecTable>
-                  </DetailGroup>
-                </template>
-              </DetailColumns>
+                <DetailGroup
+                  title="跟进记录"
+                  :count="followUps.length"
+                >
+                  <template #action>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="添加跟进"
+                          @click="showFollowUpDialog"
+                        >
+                          <Plus class="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>添加跟进</TooltipContent>
+                    </Tooltip>
+                  </template>
+                  <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
+                    <FollowUpList
+                      :follow-ups="followUps"
+                      :loading="false"
+                      :current-user-id="String(userStore.userInfo?.id)"
+                      @delete="handleFollowUpDelete"
+                    />
+                  </div>
+                </DetailGroup>
+
+                <DetailGroup title="档案">
+                  <SpecTable :items="leadArchiveItems" :columns="4">
+                    <template #value-owner>
+                      <PersonAvatar
+                        :name="leadData.owner_info?.name"
+                        :avatar-url="leadData.owner_info?.avatar_url"
+                        :seed="leadData.owner_info?.id ?? leadData.owner_id"
+                      />
+                    </template>
+                    <template #value-creator>
+                      <PersonAvatar
+                        :name="leadData.creator_info?.name"
+                        :avatar-url="leadData.creator_info?.avatar_url"
+                        :seed="leadData.creator_info?.id ?? leadData.creator_id"
+                      />
+                    </template>
+                  </SpecTable>
+                </DetailGroup>
+              </div>
             </template>
 
             <!-- 移动端跟进记录卡（桌面由「跟进记录」分组承担） -->
@@ -547,18 +556,16 @@ watch(
       </ScrollArea>
 
       <!-- Footer -->
-      <DetailSheetFooter class="lead-detail-sheet__footer mobile-detail-sheet-footer p-space-4 border-t border-hairline flex flex-row justify-end gap-space-2">
+      <DetailSheetFooter class="lead-detail-sheet__footer mobile-detail-sheet-footer px-space-6 py-space-4 border-t border-hairline flex flex-row justify-end gap-space-2">
         <Button
           v-if="leadData?.status === 0 || leadData?.status === 1"
           variant="default"
-          class="max-sm:order-last"
+          class="max-sm:order-last sm:mr-auto"
           @click="handleConvert"
         >
-          <CheckCircle2 class="h-3.5 w-3.5" aria-hidden="true" />
           转化为客户
         </Button>
         <Button variant="outline" :disabled="leadData === null || loading" @click="showEditDialog = true">
-          <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
           编辑
         </Button>
       </DetailSheetFooter>

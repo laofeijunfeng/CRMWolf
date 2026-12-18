@@ -2,15 +2,19 @@
 /**
  * DealJourneysPanel.vue - 业务旅程面板组件
  *
- * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 新建入口）+ DetailRowList + EntityRow；
+ * 桌面（v2 纸面抽屉）：DetailGroup（标题 · 计数 + ＋）+ 入口行 EntryRow
+ * （图标片 + 名称 + 阶段 · 金额 · 进度 + 复制 + 箭头）；
  * 移动端（< 768px）沿用分行皮肤与行内「复制」按钮。
  * 技术栈：shadcn-vue + base.css 设计令牌
  */
-import { computed, nextTick, watch } from 'vue'
-import { Copy } from 'lucide-vue-next'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Briefcase, Copy, Plus } from 'lucide-vue-next'
+import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import AmountText from '@/components/crmwolf/AmountText.vue'
-import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailRowList, EntryRow } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { DealJourney } from '@/api/dealJourney'
 import { dealJourneyPurchaseTypeLabel } from '@/utils/dealJourney'
@@ -39,6 +43,8 @@ const emit = defineEmits<{
 
 const isMobile = useMobileViewport()
 
+const EMPTY_TEXT = '还没有业务旅程'
+
 const handleAdd = (): void => {
   emit('add')
 }
@@ -53,6 +59,14 @@ const handleCopy = (journey: DealJourney): void => {
 
 /** 高亮行必须留在 DOM 里才能恢复焦点：有高亮旅程时不折叠 */
 const collapse = computed<number | false>(() => (props.highlightedJourneyId !== null && props.highlightedJourneyId !== '' ? false : 4))
+
+// 桌面入口行的折叠（默认 4 行 + 「还有 N 个」）；手机由 DetailRowList 自己处理
+const expanded = ref(false)
+const visibleJourneys = computed<DealJourney[]>(() => {
+  if (collapse.value === false || expanded.value || props.journeys.length <= collapse.value) return props.journeys
+  return props.journeys.slice(0, collapse.value)
+})
+const hiddenCount = computed<number>(() => props.journeys.length - visibleJourneys.value.length)
 
 watch(
   () => props.restoreFocusJourneyId,
@@ -72,12 +86,82 @@ watch(
     title="业务旅程"
     :count="journeys.length"
     mobile-card
-    :action-label="showAdd ? '新建商机' : undefined"
-    @action="handleAdd"
   >
+    <template #action>
+      <Tooltip v-if="showAdd">
+        <TooltipTrigger as-child>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="添加商机"
+            @click="handleAdd"
+          >
+            <Plus class="w-4 h-4" aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>添加商机</TooltipContent>
+      </Tooltip>
+    </template>
+
+    <!-- 桌面（图 70）：入口行 = 图标片 + 名称（占一半）+ 阶段（500 前景）· 金额 · 进度 + 复制（仅有主商机时）+ 箭头 -->
+    <template v-if="!isMobile">
+      <EntryRow
+        v-for="journey in visibleJourneys"
+        :key="journey.id"
+        :icon="Briefcase"
+        :label="journey.name"
+        :summary="`${journey.current_board_stage_label} · ${formatCurrency(journey.amount)} · 进度 ${journey.cumulative_progress_percent}%`"
+        layout="flow"
+        interactive
+        :highlighted="journey.id === highlightedJourneyId"
+        :data-list-card-row-id="journey.id"
+        @click="handleView(journey)"
+      >
+        <template #summary>
+          <span class="journey-row__stage">{{ journey.current_board_stage_label }}</span>
+          <span> · {{ formatCurrency(journey.amount) }} · 进度 {{ journey.cumulative_progress_percent }}%</span>
+        </template>
+        <template v-if="canCopy && journey.primary_opportunity !== null" #actions>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="copy-customer-journey-opportunity"
+                :aria-label="`复制 ${journey.name} 的商机`"
+                @click="handleCopy(journey)"
+              >
+                <Copy class="w-4 h-4" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>复制商机</TooltipContent>
+          </Tooltip>
+        </template>
+      </EntryRow>
+      <Button
+        v-if="hiddenCount > 0"
+        type="button"
+        variant="ghost"
+        class="self-start"
+        data-testid="deal-journeys-more"
+        @click="expanded = true"
+      >
+        还有 {{ hiddenCount }} 个
+      </Button>
+      <Empty v-if="journeys.length === 0" density="compact" class="w-full min-h-0 flex-row justify-start gap-space-2 px-space-2 py-space-1 text-left" role="status">
+        <EmptyHeader>
+          <EmptyTitle class="text-body-strong font-semibold">{{ EMPTY_TEXT }}</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
+    </template>
+
+    <!-- 移动端（< 768px）沿用分行皮肤与行内复制 -->
     <DetailRowList
+      v-else
       :items="journeys"
-      empty-text="暂无业务旅程"
+      :empty-text="EMPTY_TEXT"
       row-interactive
       plain-rows
       :collapse="collapse"
@@ -85,42 +169,12 @@ watch(
       @row-click="handleView"
     >
       <template #itemMain="{ item }">
-        <EntityRow v-if="!isMobile" :name="item.name">
-          <!-- 名称 + 阶段 · 金额 · 采购类型 -->
-          <template #name>
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate text-body font-medium text-foreground">{{ item.name }}</span>
-              <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                <span>{{ item.current_board_stage_label }}</span>
-                <span> · </span>
-                <AmountText :value="item.amount" size="sm" tone="primary" />
-                <span v-if="dealJourneyPurchaseTypeLabel(item.purchase_type) !== null">
-                  · {{ dealJourneyPurchaseTypeLabel(item.purchase_type) }}
-                </span>
-              </span>
-            </div>
-          </template>
-          <template v-if="canCopy && item.primary_opportunity !== null" #actions>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              data-testid="copy-customer-journey-opportunity"
-              :aria-label="`复制 ${item.name} 的商机`"
-              @click="handleCopy(item)"
-            >
-              <Copy class="w-4 h-4" aria-hidden="true" />
-            </Button>
-          </template>
-        </EntityRow>
-        <span v-else class="font-medium text-foreground truncate">
+        <span class="font-medium text-foreground truncate">
           {{ item.name }}
         </span>
       </template>
 
-      <!-- 移动端沿用分行皮肤与行内复制 -->
-      <template v-if="isMobile" #itemMeta="{ item }">
+      <template #itemMeta="{ item }">
         <span>{{ item.current_board_stage_label }}</span>
         <span> · </span>
         <AmountText :value="item.amount" size="sm" tone="primary" />
@@ -129,7 +183,7 @@ watch(
         </span>
       </template>
 
-      <template v-if="isMobile" #itemActions="{ item }">
+      <template #itemActions="{ item }">
         <Button
           v-if="canCopy && item.primary_opportunity !== null"
           type="button"
@@ -146,3 +200,11 @@ watch(
     </DetailRowList>
   </DetailGroup>
 </template>
+
+<style scoped lang="scss">
+// 摘要里的阶段是前景色 500，其余保持次要色（设计稿 .jgrow__sum .num）
+.journey-row__stage {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+}
+</style>

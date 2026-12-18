@@ -81,6 +81,7 @@ from app.services.command_execution_service import (
     command_execution_service,
     request_fingerprint,
 )
+from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.services.payment_record_chart_stats import (
     build_payment_record_chart,
@@ -1384,6 +1385,9 @@ def get_payment_plan_detail(
         "trade_party_name": trade_party_name,
         "opportunity_id": opportunity_id,
         "opportunity_name": opportunity_name,
+        **(resolve_deal_journey_ref(
+            db, plan.contract.deal_journey_id if plan.contract else None, team_id
+        ) or {}),
         "created_time": plan.created_time.isoformat(),
         "last_modified_time": plan.last_modified_time.isoformat(),
         # 发票汇总跟发票权限走: 无 invoice:view:* 为 null, own 仅统计自己申请的
@@ -1942,6 +1946,12 @@ def _payment_record_detail_response(
         )
 
     response = _payment_record_response(record).model_dump()
+    response.update(
+        resolve_deal_journey_ref(
+            db, plan.contract.deal_journey_id if plan.contract else None, team_id
+        )
+        or {}
+    )
     response["approval_id"] = approval.id if approval else record.approval_id
     response["approval"] = _payment_approval_info(db, approval, team_id)
     response["confirmation_status"] = (

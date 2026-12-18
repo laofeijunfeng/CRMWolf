@@ -68,7 +68,7 @@ const renderDetail = async (readonly: boolean): Promise<VueWrapper> => {
         SheetTitle: { template: '<h1><slot /></h1>' },
         SheetDescription: { template: '<div><slot /></div>' },
         SheetFooter: { template: '<footer><slot /></footer>' },
-        ContractFormDialog: true, ContractPaymentPlans: true,
+        ContractFormDialog: true,
         ApprovalProcessGeneric: true,
       }
     }

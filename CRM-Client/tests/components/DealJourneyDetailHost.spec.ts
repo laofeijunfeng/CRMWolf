@@ -93,7 +93,7 @@ vi.mock('@/components/panels/ContractDetailContent.vue', () => ({
       embedded: { type: Boolean, default: false },
       showBreadcrumb: { type: Boolean, default: true },
     },
-    emits: ['back', 'close', 'approve', 'reject', 'view-payment-plan', 'refresh'],
+    emits: ['back', 'close', 'approve', 'reject', 'view-journey', 'refresh'],
     setup: props => () => h('div', {
       'data-testid': 'contract-detail-content',
       'data-contract-id': String(props.contractId ?? ''),
@@ -358,9 +358,9 @@ describe('DealJourneyDetailHost', () => {
       record_number: 'REC-051',
     }
 
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
-    await nextTick()
-    wrapper.getComponent(ContractDetailContent).vm.$emit('view-payment-plan', plan)
+    // v2：单据之间不互链，回款计划从旅程直接打开（合同节点自动插入）；
+    // v3：路径段写记录名（合同名 / 期次 / 回款记录编号，没有编号时「回款记录 #id」）
+    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
     await nextTick()
     wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('record-click', record)
     await nextTick()
@@ -368,8 +368,8 @@ describe('DealJourneyDetailHost', () => {
     expect(wrapper.getComponent(DetailContextHost).props('nodes').map(node => node.label)).toEqual([
       '华东续约旅程',
       '旅程合同',
-      'PAY-001',
-      'REC-051',
+      '首款',
+      '回款记录 #51',
     ])
 
     wrapper.getComponent(DetailContextHost).vm.$emit('navigate', 1)
@@ -389,7 +389,7 @@ describe('DealJourneyDetailHost', () => {
     expect(wrapper.getComponent(DetailContextHost).props('nodes').map(node => node.label)).toEqual([
       '华东续约旅程',
       '旅程合同',
-      'PAY-001',
+      '首款',
     ])
     expect(wrapper.getComponent(PaymentPlanDetailContent).props()).toMatchObject({
       planId: plan.id,
@@ -484,9 +484,8 @@ describe('DealJourneyDetailHost', () => {
   it('resets the context stack and child state when journeyId changes', async () => {
     const wrapper = mountHost()
     const contract = contractFixture()
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
-    await nextTick()
-    wrapper.getComponent(ContractDetailContent).vm.$emit('view-payment-plan', paymentPlanFixture({ contract_name: contract.contract_name }))
+    const plan = paymentPlanFixture({ contract_name: contract.contract_name })
+    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
     await nextTick()
     expect(wrapper.findComponent(PaymentPlanDetailContent).exists()).toBe(true)
 
@@ -505,9 +504,7 @@ describe('DealJourneyDetailHost', () => {
     const wrapper = mountHost()
     const contract = contractFixture()
     const plan = paymentPlanFixture({ contract_name: contract.contract_name, plan_number: 'PAY-001' })
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
-    await nextTick()
-    wrapper.getComponent(ContractDetailContent).vm.$emit('view-payment-plan', plan)
+    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
     await nextTick()
 
     wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('view-contract', plan.contract_id, plan)

@@ -1,4 +1,5 @@
 import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
 
 export const isCustomerPublicId = (customerId: string): boolean => customerId.startsWith('cus_')
 
@@ -29,3 +30,9 @@ export const customerDetailRoute = (
     },
   }
 }
+
+/**
+ * 单据抬头「所属旅程」：关掉单据抽屉后去客户详情的旅程页签（v2 在右栏打开这条旅程）。
+ */
+export const dealJourneyRoute = (payload: DealJourneyLinkPayload): RouteLocationRaw =>
+  customerDetailRoute(payload.customerId, { tab: 'journeys', journeyId: payload.journeyPublicId })

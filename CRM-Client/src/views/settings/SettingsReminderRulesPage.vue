@@ -15,7 +15,6 @@ import SelectField from '@/components/crmwolf/SelectField.vue'
 import TextareaField from '@/components/crmwolf/TextareaField.vue'
 import { Input } from '@/components/ui/input'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -711,11 +710,12 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
         </div>
       </DetailSheetHeader>
       <ErrorState v-if="saveError" variant="error" :title="saveError.title" :description="saveError.description" class="mx-space-4 mt-space-4 sm:mx-space-6" />
-      <!-- 只读：纸面骨架（信息条 + 两个内嵌分组）；规则名在顶栏，正文不再重复 -->
+      <!-- 只读：纸面骨架（信息条 + 两个内嵌分组，单栏自上而下）；规则名在顶栏，正文不再重复 -->
       <div v-if="ruleReadOnly" class="flex min-h-0 flex-1 flex-col gap-space-4 overflow-y-auto p-space-4 sm:p-space-6">
         <DetailInfoStrip :items="readOnlyInfoItems" />
-        <DetailColumns>
-          <template #main>
+        <!-- 两个内嵌分组各占一个栏 div：不做相邻兄弟，避免吃到分组间的发丝线；< 768px 保持原来的 4px 间距 -->
+        <div class="flex min-w-0 flex-col gap-space-4 max-sm:gap-space-1">
+          <div class="flex min-w-0 flex-col">
             <DetailGroup title="触发与条件" contained>
               <p
                 v-if="selectedRule?.version !== 2"
@@ -733,8 +733,8 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
                 <template #itemMain="{ item }">{{ item.label }}</template>
               </DetailRowList>
             </DetailGroup>
-          </template>
-          <template #aside>
+          </div>
+          <div class="flex min-w-0 flex-col">
             <DetailGroup title="通知与消息" contained>
               <SpecTable :items="readOnlyMessageItems">
                 <template #value-message_template>
@@ -742,8 +742,8 @@ watch([hasAccess, (): number | undefined => teamStore.currentTeam?.id], (): void
                 </template>
               </SpecTable>
             </DetailGroup>
-          </template>
-        </DetailColumns>
+          </div>
+        </div>
       </div>
       <div v-else class="grid min-h-0 flex-1 gap-space-4 overflow-y-auto bg-background p-space-4 sm:p-space-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <section class="space-y-3">

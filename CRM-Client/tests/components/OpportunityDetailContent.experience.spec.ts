@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref, type Ref } from 'vue'
 import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 import { LicenseType, OpportunityStatus, PurchaseType, type Opportunity } from '@/api/opportunity'
 
@@ -33,6 +33,11 @@ const deploymentApi = vi.hoisted(() => ({
 }))
 const handleApiError = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
+/** 步骤器桩暴露给父组件的 canAdvanceToNext：测试放进去一个 ref，才能验证底栏按钮随它显隐 */
+const stageStepper = vi.hoisted(() => ({
+  canAdvanceToNext: undefined as Ref<boolean> | undefined,
+  advanceToNext: vi.fn(),
+}))
 
 vi.mock('vue-router', () => ({
   RouterLink: defineComponent({
@@ -97,7 +102,15 @@ vi.mock('@/components/ui/input', () => ({ Input: defineComponent({ name: 'Input'
 vi.mock('@/components/ui/label', () => ({ Label: defineComponent({ name: 'Label', setup: (_, { slots }) => () => h('label', slots.default?.()) }) }))
 vi.mock('@/components/ui/textarea', () => ({ Textarea: defineComponent({ name: 'Textarea', setup: () => () => h('textarea') }) }))
 vi.mock('@/components/ui/date-picker', () => ({ DatePicker: defineComponent({ name: 'DatePicker', setup: () => () => h('input', { type: 'date' }) }) }))
-vi.mock('@/components/OpportunityStageStepper.vue', () => ({ default: defineComponent({ name: 'OpportunityStageStepper', setup: () => () => h('div', 'stage stepper') }) }))
+vi.mock('@/components/OpportunityStageStepper.vue', () => ({
+  default: defineComponent({
+    name: 'OpportunityStageStepper',
+    setup(_, { expose }) {
+      expose({ advanceToNext: stageStepper.advanceToNext, canAdvanceToNext: stageStepper.canAdvanceToNext })
+      return () => h('div', 'stage stepper')
+    },
+  }),
+}))
 vi.mock('@/components/ApprovalProcessGeneric.vue', () => ({
   default: defineComponent({
     name: 'ApprovalProcessGeneric',
@@ -132,6 +145,9 @@ vi.mock('@/components/dialogs/OpportunityFormDialog.vue', () => ({
 const OPPORTUNITY_PUBLIC_ID = 'opp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const CUSTOMER_PUBLIC_ID = 'cus_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const JOURNEY_PUBLIC_ID = 'djy_cccccccccccccccccccccccccccccccc'
+
+const stageCanAdvanceToNext = ref(false)
+stageStepper.canAdvanceToNext = stageCanAdvanceToNext
 
 const opportunityFixture = (overrides: Partial<Opportunity> = {}): Opportunity => ({
   id: OPPORTUNITY_PUBLIC_ID,
@@ -169,6 +185,7 @@ const opportunityFixture = (overrides: Partial<Opportunity> = {}): Opportunity =
 describe('OpportunityDetailContent experience states', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    stageCanAdvanceToNext.value = false
     opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture())
     contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
     approvalGenericApi.submitApproval.mockResolvedValue({ approval_id: 99 })
@@ -282,7 +299,7 @@ describe('OpportunityDetailContent experience states', () => {
     expect(paymentApi.getPaymentPlans).not.toHaveBeenCalled()
     expect(invoiceApi.getInvoiceApplications).not.toHaveBeenCalled()
     expect(licenseApplicationApi.list).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('基本信息')
+    expect(wrapper.text()).toContain('商机信息')
     expect(wrapper.text()).toContain('编辑')
     expect(wrapper.text()).not.toContain('合同')
     expect(wrapper.text()).not.toContain('回款')
@@ -305,17 +322,16 @@ describe('OpportunityDetailContent experience states', () => {
     await flushPromises()
     await nextTick()
 
-    const loseButton = wrapper.findAll('button').find(button => button.text().includes('输单'))
+    const loseButton = wrapper.findAll('button').find(button => button.text() === '输单')
     expect(loseButton).toBeDefined()
     expect(loseButton?.attributes('disabled')).toBeUndefined()
   })
 
-  it('disables loss for a won opportunity with an active contract and explains why', async () => {
-    const reason = '该商机已有合同，请先处理合同后再标记输单'
+  it('hides loss for a won opportunity with an active contract instead of disabling it', async () => {
     opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture({
       status: OpportunityStatus.WON,
       approval_phase: 'approved',
-      loss_unavailable_reason: reason,
+      loss_unavailable_reason: '该商机已有合同，请先处理合同后再标记输单',
     }))
 
     const wrapper = mount(OpportunityDetailContent, {
@@ -327,12 +343,43 @@ describe('OpportunityDetailContent experience states', () => {
     await flushPromises()
     await nextTick()
 
-    const loseButton = wrapper.findAll('button').find(button => button.text().includes('输单'))
-    expect(loseButton).toBeDefined()
-    expect(loseButton?.attributes('disabled')).toBeDefined()
-    const reasonWrapper = wrapper.get(`[role="group"][aria-label="输单不可用：${reason}"]`)
-    expect(reasonWrapper.attributes('tabindex')).toBe('0')
-    expect(loseButton?.attributes('aria-label')).toBe(`输单（${reason}）`)
+    expect(wrapper.findAll('button').some(button => button.text() === '输单')).toBe(false)
+  })
+
+  it('shows 推进阶段 only while the stepper can advance and delegates the click to it', async () => {
+    opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture({
+      approval_phase: 'approved',
+    }))
+    let finishAdvance: (() => void) | undefined
+    stageStepper.advanceToNext.mockReturnValue(new Promise<void>(resolve => { finishAdvance = resolve }))
+
+    const wrapper = mount(OpportunityDetailContent, {
+      props: {
+        opportunityId: OPPORTUNITY_PUBLIC_ID,
+      },
+    })
+
+    await flushPromises()
+    await nextTick()
+
+    const advanceButton = () => wrapper.findAll('button').find(button => button.text() === '推进阶段')
+    expect(advanceButton()).toBeUndefined()
+
+    stageCanAdvanceToNext.value = true
+    await nextTick()
+
+    expect(advanceButton()).toBeDefined()
+    await advanceButton()?.trigger('click')
+
+    // 请求进行中步骤器会报「不可推进」：按钮留在原位转圈，而不是让底栏跳一下
+    stageCanAdvanceToNext.value = false
+    await nextTick()
+    expect(advanceButton()).toBeDefined()
+
+    finishAdvance?.()
+    await flushPromises()
+    expect(stageStepper.advanceToNext).toHaveBeenCalledTimes(1)
+    expect(advanceButton()).toBeUndefined()
   })
 
 

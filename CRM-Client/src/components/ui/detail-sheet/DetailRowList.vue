@@ -46,7 +46,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   rowActions: undefined,
   title: undefined,
-  emptyText: '暂无数据',
+  emptyText: '还没有',
   loading: false,
   rowInteractive: false,
   highlightedItemId: null,

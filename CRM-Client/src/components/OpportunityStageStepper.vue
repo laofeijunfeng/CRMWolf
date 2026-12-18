@@ -132,13 +132,59 @@ const handleStageClick = async (stage: OpportunityProcurementStageInfo, index: n
 }
 
 onMounted(fetchStages)
+
+/** v2 底栏「推进阶段」（黑胶囊）：有下一阶段才显示；点它 = 点步骤器里的下一阶段 */
+// 不含 loading：推进请求进行中按钮保持挂载、只是禁用（底栏不跳）
+const canAdvanceToNext = computed(() => (
+  props.canAdvance && allStages.value.length > 0 && nextAdvanceIndex.value >= 0
+))
+const busy = computed(() => loading.value)
+const advanceToNext = async (): Promise<void> => {
+  const index = nextAdvanceIndex.value
+  const stage = allStages.value[index]
+  if (index < 0 || stage === undefined) return
+  await handleStageClick(stage, index)
+}
+
+defineExpose({ advanceToNext, canAdvanceToNext, busy })
+
+/** done = 已过的阶段；current = 当前阶段；todo = 还没到 */
+const stateOf = (index: number): 'done' | 'current' | 'todo' => {
+  if (index < currentStep.value) return 'done'
+  return index === currentStep.value ? 'current' : 'todo'
+}
+
+const handleStageKeydown = (event: KeyboardEvent, stage: OpportunityProcurementStageInfo, index: number): void => {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  void handleStageClick(stage, index)
+}
 </script>
 
 <template>
+  <!-- 嵌入纸面抽屉（v2 图 72 / 77）：一根细轨——10px 节点 + 12px 阶段名，已过的是黑色，当前是品牌色，没到的是空心 -->
+  <ol v-if="embedded && !loading && allStages.length > 0" class="stage-rail" aria-label="采购阶段进度">
+    <template v-for="(stage, index) in allStages" :key="stage.id">
+      <li
+        class="stage-rail__step"
+        :class="[`stage-rail__step--${stateOf(index)}`, { 'is-clickable': canClickStage(index) }]"
+        :aria-current="stateOf(index) === 'current' ? 'step' : undefined"
+        :tabindex="canClickStage(index) ? 0 : undefined"
+        :aria-label="`${stage.stage_name}${stateOf(index) === 'current' ? '（当前）' : ''}${canClickStage(index) ? '，点击推进到这一阶段' : ''}`"
+        @click="handleStageClick(stage, index)"
+        @keydown="handleStageKeydown($event, stage, index)"
+      >
+        <span class="stage-rail__dot" aria-hidden="true" />
+        <span class="stage-rail__label">{{ stage.stage_name }}</span>
+      </li>
+      <li v-if="index < allStages.length - 1" class="stage-rail__link" :class="{ 'is-done': index < currentStep }" aria-hidden="true" />
+    </template>
+  </ol>
+
   <component
-    :is="embedded ? 'div' : Card"
-    v-if="!loading && allStages.length > 0"
-    :class="embedded ? 'stage-content' : 'stage-card'"
+    :is="Card"
+    v-else-if="!embedded && !loading && allStages.length > 0"
+    class="stage-card"
   >
     <CardContent :class="embedded ? 'p-0' : 'p-4'">
       <Stepper
@@ -176,11 +222,6 @@ onMounted(fetchStages)
           />
         </StepperItem>
       </Stepper>
-
-      <!-- 帮助提示 -->
-      <p v-if="canAdvance" class="mt-4 text-xs text-muted-foreground text-center">
-        点击下一阶段可推进商机状态
-      </p>
     </CardContent>
   </component>
 </template>
@@ -193,8 +234,78 @@ onMounted(fetchStages)
   box-shadow: var(--shadow-1);
 }
 
-.stage-content {
+.stage-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px 2px;
+  list-style: none;
+}
+
+.stage-rail__step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+
+  &.is-clickable {
+    cursor: pointer;
+
+    &:hover .stage-rail__label {
+      color: hsl(var(--foreground));
+    }
+
+    &:focus-visible {
+      outline: 2px solid hsl(var(--ring));
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+  }
+}
+
+.stage-rail__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--muted-foreground));
+}
+
+.stage-rail__label {
+  white-space: nowrap;
+}
+
+.stage-rail__step--done .stage-rail__dot {
+  background: hsl(var(--foreground));
+  border-color: hsl(var(--foreground));
+}
+
+.stage-rail__step--current .stage-rail__dot {
+  background: hsl(var(--brand));
+  border-color: hsl(var(--brand));
+  box-shadow: 0 0 0 3px hsl(var(--brand) / 0.18);
+}
+
+.stage-rail__step--current .stage-rail__label {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+
+.stage-rail__link {
+  flex: 1 1 0;
+  min-width: 16px;
+  height: 2px;
+  background: hsl(var(--border));
+}
+
+.stage-rail__link.is-done {
+  background: hsl(var(--foreground));
 }
 
 </style>

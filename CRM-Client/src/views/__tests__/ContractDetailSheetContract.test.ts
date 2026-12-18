@@ -3,7 +3,6 @@ import { createPinia, defineStore } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import contractApi, { type ContractChangeResponse, type ContractResponse } from '@/api/contract'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
-import invoiceApi, { type InvoiceTitleResponse } from '@/api/invoice'
 import approvalGenericApi from '@/api/approvalGeneric'
 import request from '@/utils/request'
 
@@ -15,13 +14,10 @@ vi.mock('@/stores/user', () => ({
   })
 }))
 
-const permissionFlags = vi.hoisted(() => ({ hasAnyPermission: vi.fn((): boolean => true) }))
-
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean; hasAnyPermission: () => boolean } => ({
+  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean } => ({
     canEditAll: (): boolean => false,
-    canEditOwn: (): boolean => true,
-    hasAnyPermission: permissionFlags.hasAnyPermission,
+    canEditOwn: (): boolean => true
   })
 }))
 vi.mock('@/components/ui/dialog', () => ({
@@ -66,7 +62,7 @@ const renderDetail = async (data = contract(), readonly = false, configureFetch 
         SheetDescription: { template: '<div><slot /></div>' },
         SheetFooter: { template: '<footer><slot /></footer>' },
         ScrollArea: { template: '<div><slot /></div>' },
-        ContractFormDialog: true, ContractPaymentPlans: true,
+        ContractFormDialog: true,
         ApprovalProcessGeneric: {
           props: ['entityType', 'entityId', 'title'],
           template: '<section :data-entity-type="entityType" :data-entity-id="entityId">{{ title }}</section>'
@@ -83,7 +79,6 @@ const button = (wrapper: VueWrapper, label: string): DOMWrapper<Element> | undef
 
 beforeEach(() => {
   vi.clearAllMocks()
-  permissionFlags.hasAnyPermission.mockReturnValue(true)
 })
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
@@ -109,12 +104,11 @@ describe('approved contract amount changes', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
 
-  it('blocks a second request, keeps rejected history newest-first and renders the independent change approval', async () => {
+  it('hides the request while a change is pending, keeps rejected history newest-first and renders the independent change approval', async () => {
     const pending = change()
     const rejected = change({ id: 30, approval_phase: 'rejected', reason: '金额填错', created_time: '2026-11-03T01:12:00Z' })
     const wrapper = await renderDetail(contract({ can_request_change: false, pending_change: pending, change_history: [rejected, pending] }))
-    expect(button(wrapper, '申请变更')?.attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('已有一条变更在审批中，审批结束前不能再次发起')
+    expect(button(wrapper, '申请变更')).toBeUndefined()
     expect(wrapper.get('[data-entity-type="CONTRACT_CHANGE"]').attributes('data-entity-id')).toBe('31')
     expect(wrapper.text()).toContain('合同变更审批')
     const rows = wrapper.findAll('[data-testid="contract-change-history-row"]')
@@ -128,7 +122,7 @@ describe('approved contract amount changes', () => {
     const rejected = change({ approval_phase: 'rejected', attachment_name: '说明.pdf', attachment_size: 2048, attachment_mime_type: 'application/pdf' })
     const wrapper = await renderDetail(contract({ change_history: [rejected] }))
     const download = vi.spyOn(approvalGenericApi, 'downloadApprovalAttachment').mockResolvedValue()
-    expect(button(wrapper, '申请变更')?.attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, '申请变更')).toBeDefined()
     await wrapper.get('[aria-label="下载说明.pdf"]').trigger('click')
     await flushPromises()
     expect(download).toHaveBeenCalledWith('CONTRACT_CHANGE', rejected.id, '说明.pdf')
@@ -195,59 +189,73 @@ describe('contract change API boundary', () => {
   })
 })
 
-describe('trade party and billing titles', () => {
-  const invoiceTitle = (overrides: Partial<InvoiceTitleResponse> = {}): InvoiceTitleResponse => ({
-    id: 7, customer_id: 'cus_b', title_type: 'COMPANY', title: '云启信息技术有限公司',
-    taxpayer_id: '91310115MA1K2X8Q3B', bank_name: '招商银行上海张江支行', bank_account: '1219 0786 3410 001',
-    address: null, phone: null, is_default: true,
-    created_time: '2026-10-01T00:00:00Z', last_modified_time: '2026-10-01T00:00:00Z', ...overrides
-  })
-
-  it('shows the trade party beside the customer and its invoice titles with invoice access', async () => {
-    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [invoiceTitle()] })
+describe('trade party', () => {
+  it('names the trade party in the contract fields after the customer in the hero', async () => {
     const wrapper = await renderDetail(contract({
       customer_info: { id: 'customer-1', account_name: '华东物流集团' },
       trade_party_customer_id: 'cus_b',
       trade_party_name: '云启信息技术有限公司',
       trade_party_info: { id: 'cus_b', public_id: 'cus_b', account_name: '云启信息技术有限公司' },
     }))
-    await flushPromises()
 
     const text = wrapper.text()
-    expect(text.indexOf('华东物流集团')).toBeLessThan(text.indexOf('交易主体 云启信息技术有限公司'))
-    expect(text.indexOf('交易主体 云启信息技术有限公司')).toBeLessThan(text.indexOf('商机名称'))
-    expect(getInvoiceTitles).toHaveBeenCalledTimes(1)
-    expect(getInvoiceTitles).toHaveBeenCalledWith('cus_b')
-    const card = wrapper.get('[data-testid="contract-billing-card"]')
-    expect(card.text()).toContain('云启信息技术有限公司')
-    expect(card.text()).toContain('纳税人识别号')
-    expect(card.text()).toContain('91310115MA1K2X8Q3B')
+    expect(text.indexOf('华东物流集团')).toBeLessThan(text.indexOf('云启信息技术有限公司'))
+    expect(wrapper.get('[data-testid="contract-info-fields"]').text()).toContain('云启信息技术有限公司')
   })
 
-  it('falls back to the customer itself for invoice titles when no trade party is set', async () => {
-    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
-    const wrapper = await renderDetail(contract({ trade_party_customer_id: null, trade_party_name: null }))
-    await flushPromises()
+  it('falls back to the customer itself as the trade party when none is set', async () => {
+    const wrapper = await renderDetail(contract({
+      customer_info: { id: 'customer-1', account_name: '华东物流集团' },
+      trade_party_customer_id: null,
+      trade_party_name: null,
+    }))
 
-    expect(getInvoiceTitles).toHaveBeenCalledWith('customer-1')
-    expect(wrapper.get('[data-testid="contract-billing-card"]').text()).toContain('暂无发票抬头')
+    expect(wrapper.get('[data-testid="contract-info-fields"]').text()).toContain('华东物流集团')
   })
 
-  it('hides the billing group and never requests titles without invoice access', async () => {
-    permissionFlags.hasAnyPermission.mockReturnValue(false)
-    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles')
-    const wrapper = await renderDetail(contract({ trade_party_customer_id: 'cus_b', trade_party_name: '云启信息技术有限公司' }))
-
-    expect(wrapper.find('[data-testid="contract-billing-card"]').exists()).toBe(false)
-    expect(getInvoiceTitles).not.toHaveBeenCalled()
-  })
-
-  it('says the trade party is not viewable instead of leaking its name or titles', async () => {
-    const getInvoiceTitles = vi.spyOn(invoiceApi, 'getInvoiceTitles')
+  it('says the trade party is not viewable instead of leaking its name', async () => {
     const wrapper = await renderDetail(contract({ trade_party_hidden: true, trade_party_name: null }))
 
-    expect(wrapper.text()).toContain('无权查看')
-    expect(wrapper.get('[data-testid="contract-billing-card"]').text()).toContain('无权查看交易主体的开票抬头')
-    expect(getInvoiceTitles).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="contract-info-fields"]').text()).toContain('无权查看')
+  })
+})
+
+describe('journey link', () => {
+  const journeyFields = {
+    deal_journey_public_id: 'djy_1',
+    deal_journey_name: '华东物流年度续约',
+    deal_journey_customer_public_id: 'customer-1',
+    deal_journey_customer_name: '华东物流集团',
+  }
+
+  it('emits the customer and journey keys when the hero journey link is clicked', async () => {
+    const wrapper = await renderDetail(contract(journeyFields))
+
+    const link = wrapper.get('[data-testid="contract-journey-link"]')
+    expect(link.text()).toBe('所属旅程 ›')
+    expect(link.attributes('aria-label')).toBe('所属旅程 华东物流年度续约')
+    await link.trigger('click')
+    expect(wrapper.emitted('view-journey')).toEqual([[{ customerId: 'customer-1', journeyPublicId: 'djy_1' }]])
+  })
+
+  it.each([
+    { deal_journey_public_id: null },
+    { deal_journey_customer_public_id: null },
+  ])('renders no journey link when the journey or its customer is not visible %#', async (fields) => {
+    const wrapper = await renderDetail(contract({ ...journeyFields, ...fields }))
+
+    expect(wrapper.find('[data-testid="contract-journey-link"]').exists()).toBe(false)
+  })
+})
+
+describe('footer actions', () => {
+  it('offers change then revoke as enabled text buttons and hides revoke when it is not allowed', async () => {
+    const allowed = await renderDetail(contract({ can_request_revoke: true }))
+    expect(allowed.findAll('.footer-actions button').map(item => item.text())).toEqual(['申请变更', '申请撤销'])
+    expect(allowed.findAll('.footer-actions button[disabled]')).toHaveLength(0)
+
+    const blocked = await renderDetail(contract({ can_request_revoke: false }))
+    expect(button(blocked, '申请撤销')).toBeUndefined()
+    expect(button(blocked, '申请变更')).toBeDefined()
   })
 })

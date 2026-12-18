@@ -20,7 +20,7 @@ const forwardedProps = useForwardProps(delegatedProps)
   <ContextMenuSubTrigger
     v-bind="omitUndefined(forwardedProps)"
     :class="cn(
-      'flex min-h-control cursor-default select-none items-center gap-space-2 rounded-sm px-space-2 text-body font-medium outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&>svg]:size-icon-sm [&>svg]:shrink-0',
+      'flex min-h-menu-row cursor-default select-none items-center gap-space-2 rounded-sm px-space-2 text-body font-medium outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&>svg]:size-icon-sm [&>svg]:shrink-0',
       inset && 'pl-space-8',
       props.class,
     )"

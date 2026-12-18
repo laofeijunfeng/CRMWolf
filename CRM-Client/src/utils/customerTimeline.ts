@@ -106,7 +106,8 @@ export const JOURNEY_EVENT_ICONS: Record<string, Component> = {
 export const getActivityTypePill = (activity: CustomerActivityResponse): TimelinePill => {
   if (isActivityProcessing(activity)) return { label: '整理中', tone: 'warning' }
   if (activity.processing_status === 'FAILED') return { label: '整理失败', tone: 'danger' }
-  return { label: activity.activity_category === 'MEETING' ? '会议纪要' : '客户跟进', tone: 'brand' }
+  // v2：类型胶囊中性（颜色只留给整理中 / 失败、赢单 / 输单、到账）
+  return { label: activity.activity_category === 'MEETING' ? '会议纪要' : '客户跟进', tone: 'neutral' }
 }
 
 /** Effectiveness badge; `null` while not evaluated, failed, or unscored. */
@@ -174,11 +175,3 @@ export const formatTimelineTime = (occurredAt: string): string =>
 export const formatTimelineDateTime = (occurredAt: string): string =>
   `${occurredAt.slice(0, 10)} ${occurredAt.slice(11, 16)}`
 
-/** Stable per-journey chart color: string hash of the public id onto `--chart-1…5`. */
-export const getJourneyColorVar = (journeyPublicId: string): string => {
-  let hash = 0
-  for (let index = 0; index < journeyPublicId.length; index += 1) {
-    hash = (hash * 31 + journeyPublicId.charCodeAt(index)) >>> 0
-  }
-  return `var(--chart-${(hash % 5) + 1})`
-}

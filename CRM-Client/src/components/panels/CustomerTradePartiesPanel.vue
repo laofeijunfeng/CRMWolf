@@ -86,7 +86,7 @@ const tradePartyRowActions = (item: TradePartyResponse): ActionConfig[] => [
     <DetailRowList
       :items="tradeParties"
       :loading="Boolean(loading)"
-      empty-text="暂无交易主体"
+      empty-text="还没有交易主体"
       plain-rows
       :row-actions="tradePartyRowActions"
     >

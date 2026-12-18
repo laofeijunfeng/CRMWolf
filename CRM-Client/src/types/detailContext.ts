@@ -11,6 +11,8 @@ export type DetailObjectType =
   | 'contract'
   | 'payment-plan'
   | 'payment-record'
+  | 'invoice'
+  | 'license'
 
 export type DetailContextSource =
   | 'list'

@@ -113,7 +113,10 @@ const config: Config = {
 			minHeight: {
 				'touch-target': 'var(--touch-target)',
 				'control-xs': 'var(--control-h-xs)',
-				control: 'var(--control-h-md)'
+				control: 'var(--control-h-md)',
+				// Menu 浮层行高（overlay.md）：单行 36px / 双行 52px
+				'menu-row': 'var(--menu-row-h)',
+				'menu-row-double': 'var(--menu-row-h-double)'
 			},
 		height: {
 			'touch-target': 'var(--touch-target)',

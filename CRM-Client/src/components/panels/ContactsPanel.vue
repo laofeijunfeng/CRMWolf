@@ -98,7 +98,7 @@ const contactRowActions = (contact: ContactResponse): ActionConfig[] => [
 
     <DetailRowList
       :items="contacts"
-      empty-text="暂无联系人"
+      empty-text="还没有联系人"
       plain-rows
       :row-actions="contactRowActions"
     >

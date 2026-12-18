@@ -12,7 +12,9 @@ export const buttonVariants = cva(
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline:
-          "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
+            "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
+        "outline-danger":
+            "border border-destructive/50 bg-background text-tone-danger hover:bg-destructive/10 hover:text-tone-danger",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",

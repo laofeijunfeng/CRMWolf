@@ -127,6 +127,10 @@
   --icon-lg: 18px;
   --touch-target: 44px;
   --menu-min-width: 160px;
+  --menu-row-h: 36px;
+  --menu-row-h-double: 52px;
+  --entry-record-h: 40px;
+  --entry-record-icon: 20px;
   --popover-w-sm: 280px;
   --popover-w-md: 380px;
   /* 弹窗宽度 5 档（D-5）：Dialog 默认 md，AlertDialog 固定 sm */

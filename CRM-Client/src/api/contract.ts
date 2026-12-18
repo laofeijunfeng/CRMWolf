@@ -207,6 +207,11 @@ export interface ContractResponse {
   trade_party_info?: CustomerBasicInfo | null
   trade_party_billing?: ContractTradePartyBilling | null
   opportunity_id: string | null
+  /** 所属业务旅程（v2 抬头链接）；详情接口返回，未归属旅程或不可见时为空 */
+  deal_journey_public_id?: string | null
+  deal_journey_name?: string | null
+  deal_journey_customer_public_id?: string | null
+  deal_journey_customer_name?: string | null
   signing_contact_id: number
   user_count: number
   total_amount: string
@@ -386,7 +391,11 @@ const ContractResponseSchema = ContractListItemSchema.extend({
     bank_name: z.string().nullable(),
     bank_account: z.string().nullable(),
     default_payer_name: z.string().nullable()
-  }).nullable().optional()
+  }).nullable().optional(),
+  deal_journey_public_id: z.string().nullable().optional(),
+  deal_journey_name: z.string().nullable().optional(),
+  deal_journey_customer_public_id: z.string().nullable().optional(),
+  deal_journey_customer_name: z.string().nullable().optional()
 })
 
 const ContractDetailResponseSchema = ContractResponseSchema.extend({

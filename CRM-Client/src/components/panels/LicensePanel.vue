@@ -195,7 +195,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
     >
       <DetailRowList
         :items="deployments"
-        empty-text="暂无部署环境"
+        empty-text="还没有部署环境"
         plain-rows
         :row-actions="deploymentRowActions"
       >
@@ -255,7 +255,7 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
     >
       <DetailRowList
         :items="licenseApplications"
-        empty-text="该商机暂无许可证申请"
+        empty-text="还没有许可证申请"
         plain-rows
         :row-actions="licenseApplicationRowActions"
       >
@@ -271,29 +271,14 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
             <template #name>
               <div class="flex min-w-0 flex-col">
                 <span class="flex min-w-0 items-center gap-space-2">
-                  <Hash class="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span class="truncate text-body font-medium text-foreground">{{ item.application_number }}</span>
                 </span>
+                <!-- 桌面（v2）：一行短摘要「部署 · 到期日期 · 人数」，不带图标和字段名 -->
                 <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                  <span class="inline-flex items-center gap-1">
-                    <Server class="w-3 h-3" aria-hidden="true" />
-                    部署: {{ getDeploymentName(item.deployment_info_id, deployments) }}
-                  </span>
+                  {{ getDeploymentName(item.deployment_info_id, deployments) }}
                   <span> · </span>
-                  <span
-                    class="inline-flex items-center gap-1"
-                    :class="{ 'text-danger': isExpired(item.expiry_date) }"
-                  >
-                    <Calendar class="w-3 h-3" aria-hidden="true" />
-                    到期: {{ formatExpiry(item) }}
-                  </span>
-                  <span> · 使用人数: {{ item.authorized_users }} 人</span>
-                  <span v-if="item.contract_name"> · </span>
-                  <span v-if="item.contract_name" class="inline-flex items-center gap-1">
-                    <FileText class="w-3 h-3" aria-hidden="true" />
-                    合同: {{ item.contract_name }}
-                  </span>
-                  <span v-if="item.remark"> · 备注: {{ item.remark }}</span>
+                  <span :class="{ 'text-danger': isExpired(item.expiry_date) }">{{ formatExpiry(item) }}</span>
+                  <span> · {{ item.authorized_users }} 人</span>
                 </span>
               </div>
             </template>

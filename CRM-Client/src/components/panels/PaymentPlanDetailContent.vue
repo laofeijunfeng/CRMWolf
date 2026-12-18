@@ -8,19 +8,13 @@ import {
   Clock,
   FileText,
   Hash,
-  Loader2,
   Percent,
   Receipt,
-  ReceiptText,
   RefreshCw,
-  Send,
-  Undo2,
   UserCheck,
-  Wallet,
-  WalletCards
+  Wallet
 } from 'lucide-vue-next'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -81,17 +75,30 @@ import MobileAttributeCard, {
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import {
+  toDealJourneyLink,
+  toDealJourneyLinkPayload,
+  type DealJourneyLink,
+  type DealJourneyLinkPayload
+} from '@/components/panels/journeyLink'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 
 interface Props {
   elevated?: boolean
   planId: number | null
   visible?: boolean
   embedded?: boolean
+  /** 回款记录行能否点开详情；并排右栏（路径最多三级）里传 false，行只留行内操作 */
+  recordsInteractive?: boolean
+  /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
+  hideJourneyLink?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   visible: true,
-  embedded: false
+  embedded: false,
+  recordsInteractive: true,
+  hideJourneyLink: false,
 })
 
 const emit = defineEmits<{
@@ -102,6 +109,7 @@ const emit = defineEmits<{
   'view-approval': [record: PaymentRecordInfo]
   'view-customer': [customerId: string, plan: PaymentPlanResponse]
   'view-contract': [contractId: number, plan: PaymentPlanResponse]
+  'view-journey': [payload: DealJourneyLinkPayload]
 }>()
 
 const approvalStore = useApprovalStore()
@@ -145,7 +153,6 @@ const hasPendingRecord = computed<boolean>(() => latestRecord.value?.confirmatio
 const latestApproval = computed<ApprovalInfo | null>(() => paymentPlan.value?.latest_approval ?? null)
 const hasRejectedApproval = computed<boolean>(() => latestApproval.value?.status === 'REJECTED')
 const hasPendingApproval = computed<boolean>(() => latestApproval.value?.status === 'PENDING')
-const hasApprovedApproval = computed<boolean>(() => latestApproval.value?.status === 'APPROVED')
 const canRegisterPayment = computed<boolean>(() => paymentPlan.value !== null && paymentPlan.value.status !== 'COMPLETED')
 const canEditAnyRecord = computed<boolean>(() => permissionStore.hasPermission('payment:record:edit'))
 const canSubmitApproval = computed<boolean>(() => {
@@ -155,7 +162,7 @@ const canResubmitApproval = computed<boolean>(() => {
   return paymentPlan.value !== null && canRegisterPayment.value && hasRejectedApproval.value
 })
 const hasDesktopFooterAction = computed<boolean>(() => {
-  return canResubmitApproval.value || canSubmitApproval.value || hasPendingApproval.value || hasApprovedApproval.value
+  return canRegisterPayment.value || canSubmitApproval.value || canResubmitApproval.value
 })
 
 const rejectionReason = computed<string | null>(() => {
@@ -448,6 +455,19 @@ const handleViewContract = (): void => {
   emit('view-contract', plan.contract_id, plan)
 }
 
+// 抬头「所属旅程」：宿主拿到客户 + 旅程两把钥匙决定怎么打开（独立抽屉 / 旅程右栏）
+const journeyLink = computed<DealJourneyLink | null>(() =>
+  paymentPlan.value === null ? null : toDealJourneyLink(paymentPlan.value)
+)
+const journeyLinkLabel = computed<string>(() =>
+  journeyLink.value === null ? '' : `所属旅程 ${journeyLink.value.journeyName}`
+)
+const handleViewJourney = (): void => {
+  const link = journeyLink.value
+  if (link === null) return
+  emit('view-journey', toDealJourneyLinkPayload(link))
+}
+
 const handleSubmitApproval = async (): Promise<void> => {
   const plan = paymentPlan.value
   const record = latestRecord.value
@@ -524,14 +544,11 @@ const formatInvoiceCount = (count: number | null | undefined): string => {
 
 // ---------- 桌面纸面骨架（顶栏事实行 / 信息条 / 档案） ----------
 
+/** 事实行（v2 图 78）只放客户；编号走 #facts（等宽、可复制），合同与日期在「计划信息」 */
 const planHeroFacts = computed<string[]>(() => {
   const plan = paymentPlan.value
   if (plan === null) return []
-  return [
-    plan.customer_name?.trim() ?? '',
-    plan.contract_name?.trim() ?? '',
-    plan.due_date ? `计划 ${formatDate(plan.due_date)}` : ''
-  ]
+  return [plan.customer_name?.trim() ?? ''].filter((fact) => fact !== '')
 })
 
 const planInfoItems = computed<DetailInfoItem[]>(() => {
@@ -552,20 +569,38 @@ const planInfoItems = computed<DetailInfoItem[]>(() => {
   ]
 })
 
+// 自己的信息：v2 字段网格
+const planFieldItems = computed<SpecTableItem[]>(() => {
+  const plan = paymentPlan.value
+  if (plan === null) return []
+  return [
+    { key: 'plan_number', label: '计划编号', value: formatText(plan.plan_number), mono: true },
+    // 期次（第 N 期 / 共 M 期）暂无数据源，按约定退化为 -
+    { key: 'installment', label: '期次' },
+    { key: 'planned_amount', label: '金额', value: formatCurrency(plan.planned_amount) },
+    { key: 'due_date', label: '日期', value: formatDate(plan.due_date), mono: true },
+    {
+      key: 'status',
+      label: '状态',
+      value: getStatusPresentation('paymentPlan', mapPaymentPlanStatus(plan.status)).label
+    },
+    // 发票汇总受发票查看权限约束：服务端无权限时置空，整格不出现
+    ...(canViewInvoices.value
+      ? [{ key: 'invoiced_amount', label: '已开票金额', value: formatCurrency(plan.invoiced_amount ?? 0) }]
+      : []),
+    // 主体名称是长值：各占一行，免得在 4 列 / 3 列的格子里被截断
+    { key: 'trade_party_name', label: '交易主体', value: formatText(plan.trade_party_name), wide: true },
+    { key: 'customer_name', label: '客户', value: formatText(plan.customer_name), wide: true },
+    // 抬头事实行不再放合同名，这份计划属于哪份合同在字段网格里看
+    { key: 'contract_name', label: '合同', value: formatText(plan.contract_name), wide: true }
+  ]
+})
+
+// 档案：详情接口只带创建人 ID、不带姓名，创建人一行没有可读内容，不渲染
 const planArchiveItems = computed<SpecTableItem[]>(() => {
   const plan = paymentPlan.value
   if (plan === null) return []
   return [
-    { key: 'customer_name', label: '客户名称', value: formatText(plan.customer_name) },
-    { key: 'contract_name', label: '合同名称', value: formatText(plan.contract_name) },
-    { key: 'due_date', label: '计划日期', value: formatDate(plan.due_date) },
-    { key: 'plan_number', label: '计划编号', value: formatText(plan.plan_number), mono: true },
-    ...(canViewInvoices.value
-      ? [
-          { key: 'invoiced_amount', label: '已开票金额', value: formatCurrency(plan.invoiced_amount ?? 0) },
-          { key: 'invoice_count', label: '发票数量', value: plan.invoice_count ?? 0 }
-        ]
-      : []),
     { key: 'created_time', label: '创建时间', value: formatDateTime(plan.created_time) },
     { key: 'last_modified_time', label: '最后更新', value: formatDateTime(plan.last_modified_time) }
   ]
@@ -703,10 +738,23 @@ watch(
         <DetailHero
           :title="paymentPlan?.stage_name || '回款计划详情'"
           :initial="paymentPlan?.stage_name?.charAt(0) || '款'"
-          :facts="planHeroFacts"
         >
-          <template v-if="!paymentPlan" #facts>
-            <span>{{ loading ? '正在加载回款计划' : '查看计划、记录与审批进度' }}</span>
+          <template v-if="paymentPlan" #facts>
+            <span v-if="paymentPlan.plan_number" class="contents">
+              <CopyableText :value="paymentPlan.plan_number" label="计划编号" />
+            </span>
+            <span v-for="fact in planHeroFacts" :key="fact">{{ fact }}</span>
+          </template>
+          <template v-if="journeyLink && !hideJourneyLink" #journey>
+            <Button
+              variant="link"
+              type="button"
+              data-testid="payment-plan-journey-link"
+              :aria-label="journeyLinkLabel"
+              @click="handleViewJourney"
+            >
+              所属旅程 <span aria-hidden="true">›</span>
+            </Button>
           </template>
           <template v-if="paymentPlan" #badge>
             <StatusBadge
@@ -719,7 +767,6 @@ watch(
             <DetailSheetKpiBox
               label="待回款"
               :value="formatCurrency(paymentPlan.remaining_amount ?? 0)"
-              tone="brand"
             />
           </template>
         </DetailHero>
@@ -810,95 +857,72 @@ watch(
                   </div>
                 </section>
 
-                <!-- 桌面纸面骨架：信息条 + 两等栏分组（< 768px 由属性卡与卡片列表承担） -->
+                <!-- 桌面纸面骨架：信息条 + 单栏分组（< 768px 由属性卡与卡片列表承担） -->
                 <template v-if="!isMobile">
                   <DetailInfoStrip :items="planInfoItems" />
 
-                  <DetailColumns>
-                    <template #main>
-                      <PaymentRecordList
-                        variant="rows"
-                        :records="paymentPlan.payment_records"
-                        :can-register="canRegisterPayment"
-                        :can-edit-record="canEditRecord"
-                        @register="handleRegisterPayment"
-                        @record-click="handleRecordClick"
-                        @edit-record="handleEditRecord"
-                        @view-approval="handleViewApproval"
-                      />
-
-                      <DetailGroup title="审批进度">
-                        <div
-                          v-if="latestApproval === null"
-                          class="flex min-h-10 items-center px-2 text-body text-muted-foreground"
-                          role="status"
-                        >
-                          尚未提交审批
-                        </div>
-                        <template v-else>
-                          <Alert v-if="hasRejectedApproval" variant="destructive">
-                            <AlertCircle aria-hidden="true" />
-                            <AlertTitle>审批被驳回</AlertTitle>
-                            <AlertDescription>{{ rejectionReason ?? '请查看驳回原因并修正后重新提交' }}</AlertDescription>
-                          </Alert>
-
-                          <SpecTable :items="approvalArchiveItems">
-                            <template #value-approver>
-                              <PersonAvatar
-                                :name="currentApproverName"
-                                :seed="currentApproverName"
-                                :empty-text="currentApproverName === '待分配' ? '待分配' : '-'"
-                              />
-                            </template>
-                          </SpecTable>
-
-                          <ApprovalProcessStepper
-                            :records="approvalStepperRecords"
-                            :is-pending="hasPendingApproval"
+                  <div class="payment-detail-columns flex min-w-0 flex-col">
+                    <DetailGroup title="计划信息">
+                      <SpecTable :items="planFieldItems" :columns="4">
+                        <template #value-plan_number>
+                          <CopyableText
+                            v-if="paymentPlan.plan_number"
+                            :value="paymentPlan.plan_number"
+                            label="计划编号"
                           />
+                          <span v-else>-</span>
                         </template>
-                      </DetailGroup>
-                    </template>
+                      </SpecTable>
+                    </DetailGroup>
 
-                    <template #aside>
-                      <DetailGroup title="档案">
-                        <SpecTable :items="planArchiveItems">
-                          <template #value-customer_name>
-                            <Button
-                              v-if="paymentPlan.customer_id !== null && paymentPlan.customer_id !== undefined && paymentPlan.customer_id !== ''"
-                              variant="link"
-                              type="button"
-                              class="detail-entity-link"
-                              :aria-label="`查看客户 ${paymentPlan.customer_name ?? '未知客户'}`"
-                              @click="handleViewCustomer"
-                            >
-                              {{ formatText(paymentPlan.customer_name) }}
-                            </Button>
-                            <span v-else>{{ formatText(paymentPlan.customer_name) }}</span>
-                          </template>
-                          <template #value-contract_name>
-                            <Button
-                              variant="link"
-                              type="button"
-                              class="detail-entity-link"
-                              :aria-label="`查看合同 ${paymentPlan.contract_name ?? '未知合同'}`"
-                              @click="handleViewContract"
-                            >
-                              {{ formatText(paymentPlan.contract_name) }}
-                            </Button>
-                          </template>
-                          <template #value-plan_number>
-                            <CopyableText
-                              v-if="paymentPlan.plan_number"
-                              :value="paymentPlan.plan_number"
-                              label="计划编号"
+                    <DetailGroup title="审批进度">
+                      <div
+                        v-if="latestApproval === null"
+                        class="flex min-h-10 items-center px-2 text-body text-muted-foreground"
+                        role="status"
+                      >
+                        尚未提交审批
+                      </div>
+                      <template v-else>
+                        <Alert v-if="hasRejectedApproval" variant="destructive">
+                          <AlertCircle aria-hidden="true" />
+                          <AlertTitle>审批被驳回</AlertTitle>
+                          <AlertDescription>{{ rejectionReason ?? '请查看驳回原因并修正后重新提交' }}</AlertDescription>
+                        </Alert>
+
+                        <SpecTable :items="approvalArchiveItems">
+                          <template #value-approver>
+                            <PersonAvatar
+                              :name="currentApproverName"
+                              :seed="currentApproverName"
+                              :empty-text="currentApproverName === '待分配' ? '待分配' : '-'"
                             />
-                            <span v-else>-</span>
                           </template>
                         </SpecTable>
-                      </DetailGroup>
-                    </template>
-                  </DetailColumns>
+
+                        <ApprovalProcessStepper
+                          :records="approvalStepperRecords"
+                          :is-pending="hasPendingApproval"
+                        />
+                      </template>
+                    </DetailGroup>
+
+                    <PaymentRecordList
+                      variant="rows"
+                      :records="paymentPlan.payment_records"
+                      :interactive="recordsInteractive"
+                      :can-register="false"
+                      :can-edit-record="canEditRecord"
+                      @register="handleRegisterPayment"
+                      @record-click="handleRecordClick"
+                      @edit-record="handleEditRecord"
+                      @view-approval="handleViewApproval"
+                    />
+
+                    <DetailGroup title="档案">
+                      <SpecTable :items="planArchiveItems" :columns="4" />
+                    </DetailGroup>
+                  </div>
                 </template>
 
                 <!-- 移动端：属性卡 + 卡片列表 + 审批卡（皮肤不变） -->
@@ -983,14 +1007,21 @@ watch(
         </div>
       </ScrollArea>
 
+      <!-- 底栏配方：左 登记回款（当前下一步）+ 提交 / 重新提交审批（描边）；本抽屉没有整单编辑，无右侧按钮 -->
       <DetailSheetFooter
-        v-if="hasDesktopFooterAction || canRegisterPayment"
+        v-if="hasDesktopFooterAction"
         class="payment-sheet-footer mobile-detail-sheet-footer"
-        :class="{
-          'payment-sheet-footer--desktop-empty': !hasDesktopFooterAction,
-          'mobile-detail-sheet-footer--empty': !canResubmitApproval && !canSubmitApproval && !canRegisterPayment,
-        }"
+        :class="{ 'mobile-detail-sheet-footer--empty': !hasDesktopFooterAction }"
       >
+        <Button
+          v-if="canRegisterPayment"
+          variant="default"
+          type="button"
+          :disabled="registerSubmitting"
+          @click="handleRegisterPayment"
+        >
+          登记回款
+        </Button>
         <Button
           v-if="canResubmitApproval"
           variant="outline"
@@ -998,50 +1029,16 @@ watch(
           :disabled="editSubmitting"
           @click="handleResubmitApproval"
         >
-          <Loader2 v-if="editSubmitting" data-icon="inline-start" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          <Undo2 v-else data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           {{ editSubmitting ? '提交中...' : '重新提交审批' }}
         </Button>
         <Button
           v-if="canSubmitApproval"
+          variant="outline"
           type="button"
           :disabled="approvalSubmitting"
           @click="handleSubmitApproval"
         >
-          <Loader2 v-if="approvalSubmitting" data-icon="inline-start" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          <Send v-else data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
           {{ approvalSubmitting ? '提交中...' : '提交审批' }}
-        </Button>
-        <Button
-          v-if="hasPendingApproval"
-          variant="secondary"
-          class="max-sm:hidden"
-          type="button"
-          disabled
-        >
-          <Loader2 data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
-          审批中...
-        </Button>
-        <Button
-          v-if="hasApprovedApproval"
-          variant="secondary"
-          class="max-sm:hidden"
-          type="button"
-          disabled
-        >
-          <WalletCards data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
-          已通过
-        </Button>
-        <Button
-          v-if="canRegisterPayment"
-          variant="outline"
-          type="button"
-          class="sm:hidden"
-          :disabled="registerSubmitting"
-          @click="handleRegisterPayment"
-        >
-          <ReceiptText data-icon="inline-start" class="h-3.5 w-3.5" aria-hidden="true" />
-          登记回款
         </Button>
       </DetailSheetFooter>
   </div>
@@ -1080,6 +1077,11 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   min-height: 0;
   height: 100%;
   background: hsl(var(--card));
+}
+
+// 字段网格的 @container 断点要就近的尺寸容器；内嵌面（旅程右栏等没有 DetailSheetContent 的宿主）由这一层承担
+.payment-detail-columns {
+  container-type: inline-size;
 }
 
 .payment-sheet-scroll {
@@ -1121,28 +1123,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   padding: $space-4;
 }
 
-.detail-entity-link {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  height: auto;
-  min-height: 20px;
-  justify-content: flex-start;
-  padding: 0;
-  color: hsl(var(--brand));
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 20px;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-
-  &:focus-visible {
-    outline: 2px solid hsl(var(--ring) / 0.5);
-    outline-offset: 2px;
-  }
-}
-
 .approval-heading {
   flex-direction: row;
   align-items: flex-start;
@@ -1167,21 +1147,16 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 }
 
 .payment-sheet-footer {
-  padding: $space-4;
+  padding: $space-4 $space-6;
   border-top: $payment-border-width solid var(--hairline);
   display: flex;
   flex: 0 0 auto;
   flex-direction: row;
-  justify-content: flex-end;
+  // 底栏配方的左侧动作组靠左；<768px 的移动底栏在下方媒体查询里改为拉伸铺满
+  justify-content: flex-start;
   gap: $space-2;
   flex-wrap: wrap;
 
-}
-
-@media (min-width: $bp-sm) {
-  .payment-sheet-footer--desktop-empty {
-    display: none;
-  }
 }
 
 .payment-plan-mobile-hero {
@@ -1274,6 +1249,8 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     background: hsl(var(--card));
     border-top-color: hsl(var(--border) / 0.6);
     flex-wrap: nowrap;
+    // 手机端保持原有左右次序（审批动作在左、登记回款在右）；桌面按底栏配方把登记回款排在最前
+    flex-direction: row-reverse;
     justify-content: stretch;
     gap: 10px;
 

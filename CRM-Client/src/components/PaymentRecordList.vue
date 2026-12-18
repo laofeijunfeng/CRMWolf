@@ -21,13 +21,16 @@ interface Props {
    * rows：纸面抽屉行型，自带「回款记录 · N」分组头，登记入口在分组头，行内只留图标操作。
    */
   variant?: 'card' | 'rows'
+  /** 行能否点开回款记录详情；并排右栏到回款计划就不再往下点，行只留行内操作 */
+  interactive?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   canRegister: true,
   canDelete: false,
   canEditRecord: () => true,
-  variant: 'card'
+  variant: 'card',
+  interactive: true
 })
 
 const emit = defineEmits<{
@@ -98,7 +101,7 @@ const handleViewApproval = (record: PaymentRecordInfo): void => {
 }
 
 const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
-  { label: '查看审批', icon: Eye, visible: hasApprovalState(record), handler: () => handleViewApproval(record) },
+  { label: '查看审批', icon: Eye, visible: props.interactive && hasApprovalState(record), handler: () => handleViewApproval(record) },
   { id: 'edit', label: '编辑', icon: FilePenLine, visible: canEditPaymentRecord(record), handler: () => handleEditRecord(record) },
   {
     id: 'delete',
@@ -113,8 +116,9 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
 </script>
 
 <template>
+  <!-- rows（纸面抽屉）：有记录才出现这一组，登记入口在抽屉底栏；空态不留「暂无」 -->
   <DetailGroup
-    v-if="variant === 'rows'"
+    v-if="variant === 'rows' && records.length > 0"
     title="回款记录"
     :count="records.length"
     :action-label="canRegister ? '登记回款' : undefined"
@@ -125,7 +129,7 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
     <DetailRowList
       plain-rows
       :items="records"
-      row-interactive
+      :row-interactive="interactive"
       @row-click="handleRecordClick"
     >
       <template #empty>
@@ -171,7 +175,7 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
               <Trash2 class="record-delete-icon" aria-hidden="true" />
             </Button>
             <Button
-              v-if="hasApprovalState(item)"
+              v-if="interactive && hasApprovalState(item)"
               variant="ghost"
               size="icon"
               class="h-7 w-7"
@@ -191,7 +195,7 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
     v-else
     title="回款记录"
     :items="records"
-    row-interactive
+    :row-interactive="interactive"
     empty-text="暂无回款记录"
     :row-actions="recordRowActions"
     data-testid="payment-record-list"

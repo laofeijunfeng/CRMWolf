@@ -112,6 +112,18 @@ class PaymentPlanResponse(PaymentPlanBase):
     )
     opportunity_id: int | None = Field(None, description="商机ID")
     opportunity_name: str | None = Field(None, description="商机名称")
+    deal_journey_public_id: str | None = Field(
+        None, description="所属业务旅程对外ID\uff08详情接口返回\uff1b未归属旅程或不可见时为空\uff09"
+    )
+    deal_journey_name: str | None = Field(
+        None, description="所属业务旅程名称\uff08详情接口返回\uff09"
+    )
+    deal_journey_customer_public_id: str | None = Field(
+        None, description="所属业务旅程的客户对外ID\uff08详情接口返回\uff1b用于打开旅程\uff09"
+    )
+    deal_journey_customer_name: str | None = Field(
+        None, description="所属业务旅程的客户名称\uff08详情接口返回\uff09"
+    )
     owner_id: str | None = Field(None, description="负责人ID\uff08商机负责人\uff09")
     owner_name: str | None = Field(None, description="负责人姓名")
     is_invoiced: bool | None = Field(False, description="是否已开票\uff1b无发票查看权限时为 null")
@@ -330,6 +342,18 @@ class PaymentRecordDetailResponse(PaymentRecordApprovalResponse):
     """回款记录详情\uff0c支持超时后的最终状态确认。"""
 
     payment_plan: PaymentPlanStatusSummary
+    deal_journey_public_id: str | None = Field(
+        None, description="所属业务旅程对外ID\uff08详情接口返回\uff1b未归属旅程或不可见时为空\uff09"
+    )
+    deal_journey_name: str | None = Field(
+        None, description="所属业务旅程名称\uff08详情接口返回\uff09"
+    )
+    deal_journey_customer_public_id: str | None = Field(
+        None, description="所属业务旅程的客户对外ID\uff08详情接口返回\uff1b用于打开旅程\uff09"
+    )
+    deal_journey_customer_name: str | None = Field(
+        None, description="所属业务旅程的客户名称\uff08详情接口返回\uff09"
+    )
 
 
 class PaymentRecordListResponse(BaseModel, Generic[T]):

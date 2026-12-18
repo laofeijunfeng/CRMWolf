@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { DetailSheetSurface } from '@/components/ui/detail-sheet'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import type { PaymentPlanResponse, PaymentRecordInfo } from '@/api/payment'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 
 interface Props {
   planId: number | null
@@ -42,6 +45,14 @@ const handleViewContract = (
 ): void => {
   emit('view-contract', contractId, plan)
 }
+
+const router = useRouter()
+
+/** 抬头「所属旅程」：关掉计划，去客户页的旅程页签 */
+const handleViewJourney = (payload: DealJourneyLinkPayload): void => {
+  void router.push(dealJourneyRoute(payload))
+  closeSheet()
+}
 </script>
 
 <template>
@@ -55,6 +66,7 @@ const handleViewContract = (
         @view-approval="emit('view-approval', $event)"
         @view-customer="handleViewCustomer"
         @view-contract="handleViewContract"
+        @view-journey="handleViewJourney"
         @close="closeSheet"
       />
   </DetailSheetSurface>

@@ -104,3 +104,21 @@ export const formatDateRelative = (input: string | number | Date | null | undefi
 
   return toAbsolute(d)
 }
+
+/** 距离某个日期（YYYY-MM-DD）还有几天：今天为 0，过去为负；无效日期返回 NaN */
+export const daysUntil = (dateStr: string): number => {
+  const target = new Date(`${dateStr.slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(target.getTime())) return Number.NaN
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((target.getTime() - today.getTime()) / 86_400_000)
+}
+
+/** 「剩 N 天 / 今天到期 / 已到期 N 天」；无效日期返回 undefined */
+export const daysUntilText = (dateStr: string | null | undefined): string | undefined => {
+  if (dateStr === null || dateStr === undefined || dateStr === '') return undefined
+  const days = daysUntil(dateStr)
+  if (!Number.isFinite(days)) return undefined
+  if (days > 0) return `剩 ${days} 天`
+  return days === 0 ? '今天到期' : `已到期 ${-days} 天`
+}

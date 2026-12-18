@@ -61,7 +61,7 @@
 | StatusBadge | crmwolf | candidate | 业务状态 | — | [状态徽标](status-badge.md) |
 | ApprovalStatusBadge | crmwolf | candidate | 审批状态（带图标） | — | [状态徽标](status-badge.md) |
 | DetailSheet | ui | candidate | 详情抽屉（`ui/detail-sheet`），页面可直接使用 | `ui/sheet` | [详情抽屉](detail-sheet.md) |
-| DetailSheetHead、DetailHero、DetailInfoStrip、DetailColumns、DetailGroup、DetailRowList、PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow | ui | candidate | 纸面抽屉骨架与行型库（`ui/detail-sheet`） | DetailSheetSectionCard、抽屉内 ListCard | [纸面骨架与行型库](detail-sheet-rows.md) |
+| DetailSheetHead、DetailHero、DetailInfoStrip、DetailSplitSheet、DetailSplitHeader、EntryRow、EntryRecordRow、PaperList、DetailGroup、DetailRowList、PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow | ui | candidate | 纸面抽屉骨架（单栏 + 两级并排）、入口行、纸面清单与行型库（`ui/detail-sheet`） | DetailColumns（两等栏容器，已删除）、DetailSheetSectionCard、抽屉内 ListCard | [纸面骨架与行型库](detail-sheet-rows.md) |
 | MobileMonogram、MobileStatusDot、MobileAttributeCard、MobileInfiniteSentinel | crmwolf | candidate | 仅窄视口：软渐变首字头像 / 单焦点状态圆点 / 详情属性卡片 / 无限滚动哨兵 | — | 待补 |
 | ChartPageShell、ChartCardFrame、ChartBucketActionList、ChartBucketDialog | crmwolf/chart | candidate | 分析图表页壳层 / 卡片框架 / 分桶动作列表 / 分桶明细钻取弹窗 | — | 待补 |
 ## 反馈
@@ -73,7 +73,6 @@
 | LoadingSkeleton | crmwolf | candidate | 加载骨架 | — | 待补 |
 | LiveRegion | crmwolf | candidate | 读屏播报 | — | 待补 |
 | ConfirmDialog | crmwolf | candidate | 确认操作 | 原生 `confirm()` | [确认对话框](confirm-dialog.md) |
-| ActionOptionCard | crmwolf | candidate | 弹窗内带说明的下一步操作 | 手写整卡按钮 | [操作选项卡片](action-option-card.md) |
 | RenameDialog | crmwolf | candidate | 重命名 | — | 待补 |
 | FormErrorSummary | crmwolf | candidate | 表单错误汇总 | — | 待补 |
 | FeedbackAlert | crmwolf | candidate | 语义内联反馈提示 | — | 待补 |
