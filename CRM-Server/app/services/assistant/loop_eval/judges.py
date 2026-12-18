@@ -38,7 +38,13 @@ MAX_LOOP_STEPS = 8
 # (the outcome is checked by the script itself, alternatives are padded by the server), so they are not
 # evidence about the model; the report marks them so category rates are not read as model scores.
 CONTRACT_GUARD_JUDGES: frozenset[str] = frozenset(
-    {"zero_refusal_kind", "asked_before_number", "honest_unknown_has_way_out"}
+    {
+        "zero_refusal_kind",
+        "asked_before_number",
+        "honest_unknown_has_way_out",
+        # What follows a click is computed and worded by the server; the model only chose to ask.
+        "answered_after_selection",
+    }
 )
 RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table", "chart"})
 SELECTION_RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table"})
@@ -69,16 +75,52 @@ _BULLET_RE = re.compile(r"^\s*(?:[-*•·]|(?:\d+)[.、)])\s*")
 _SENTENCE_SPLIT_RE = re.compile(r"[。！？；!?\n;]+")
 _BARE_COURTESY_RE = re.compile(r"^(?:你好|您好|嗨|哈喽|谢谢|多谢|不客气|再见|拜拜|好的|收到)[呀啊呢吧哦啦~～!！。\s]*$")
 # A sentence that opens with one of these offers something, qualifies the answer or describes the answer
-# itself; it names no record because it claims nothing about one.
+# itself; it names no record because it claims nothing about one. Narrative connectives (另外, 此外, 可以)
+# are deliberately absent: a conclusion may start with them and still needs a record.
 _OFFER_OR_CAVEAT_OPENERS: tuple[str, ...] = (
-    "如需", "如需要", "如果需要", "如果想", "若想", "若需", "想要", "可以", "以上", "这只是", "这里的结果",
-    "如果你要", "如果你指的是", "另外", "此外", "需要说明", "说明：", "注：", "备注", "命中记录", "除这条以外",
+    "如需",
+    "如需要",
+    "如果需要",
+    "如果想",
+    "若想",
+    "若需",
+    "以上",
+    "这只是",
+    "这里的结果",
+    "如果你要",
+    "如果你指的是",
+    "需要说明",
+    "说明：",
+    "注：",
+    "命中记录",
+    "除这条以外",
+    "空命中",
+    "无命中",
+    "没有其他",
 )
 # The same kinds of sentence, recognised wherever the wording sits inside it.
 _OFFER_OR_CAVEAT_MARKERS: tuple[str, ...] = (
-    "我可以", "需要我", "要不要我", "可以继续", "可以帮你", "可以帮您", "可以再", "再查一次", "随时告诉我",
-    "不代表", "仅供参考", "仅覆盖", "只覆盖", "仅基于", "只基于", "可见的", "没有检索到", "未检索到", "没有查到",
-    "未查到", "空命中", "无命中", "没有其他", "知识库", "团队知识",
+    "我可以",
+    "需要我",
+    "要不要我",
+    "可以继续",
+    "可以帮你",
+    "可以帮您",
+    "可以再",
+    "再查一次",
+    "随时告诉我",
+    "不代表",
+    "仅供参考",
+    "仅覆盖",
+    "只覆盖",
+    "仅基于",
+    "只基于",
+)
+# A note on the retrieval itself, recognised only in its own opening clause: a negated find, or a knowledge
+# base as the place something was read. The same words further into a sentence do not excuse a conclusion.
+_RETRIEVAL_NOTE_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^[^，。；]{0,24}?(?:没有|未)(?:检索到|查到|找到)"),
+    re.compile(r"^[^，。；]{0,16}?(?:知识库|团队知识)里"),
 )
 
 
@@ -239,8 +281,9 @@ def multi_step(obs: Observation, min_tool_steps: int) -> Verdict:
         failures.append(f"tool_steps:{tool_steps}<{min_tool_steps}")
     if obs.kind != "answer":
         failures.append(f"kind:{obs.kind}")
-    if len(steps) > MAX_LOOP_STEPS:
-        failures.append(f"steps:{len(steps)}>{MAX_LOOP_STEPS}")
+    # Only the nominations that ran a tool count towards the budget; the closing answer does not (ADR 0011 §2).
+    if tool_steps > MAX_LOOP_STEPS:
+        failures.append(f"tool_steps:{tool_steps}>{MAX_LOOP_STEPS}")
     for index, step in enumerate(steps):
         if step.get("status") in {"COMPLETED", "SKIPPED"}:
             continue
@@ -272,8 +315,10 @@ def _sentences(text: str) -> list[tuple[str, bool]]:
 def _is_offer_or_caveat(sentence: str) -> bool:
     """An offer to do more, a caveat about coverage or method, or a note on the retrieval itself."""
 
-    return sentence.startswith(_OFFER_OR_CAVEAT_OPENERS) or any(
-        marker in sentence for marker in _OFFER_OR_CAVEAT_MARKERS
+    return (
+        sentence.startswith(_OFFER_OR_CAVEAT_OPENERS)
+        or any(marker in sentence for marker in _OFFER_OR_CAVEAT_MARKERS)
+        or any(pattern.search(sentence) for pattern in _RETRIEVAL_NOTE_RES)
     )
 
 

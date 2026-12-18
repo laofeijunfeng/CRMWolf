@@ -253,6 +253,14 @@ class LoopNominationFlat(QueryContractModel):
             raise ValueError("ask requires ask_kind")
         if self.action == "ask" and self.ask_kind == "threshold" and self.query is None:
             raise ValueError("threshold ask requires query")
+        if self.action == "ask" and self.ask_kind == "threshold" and not (self.threshold_field or "").strip():
+            raise ValueError("threshold ask requires threshold_field")
+        if (
+            self.action == "ask"
+            and self.ask_kind == "registered_ambiguity"
+            and not (self.ambiguity_key or "").strip()
+        ):
+            raise ValueError("registered_ambiguity requires ambiguity_key")
         if self.action == "cannot_answer" and self.reason is None:
             raise ValueError("cannot_answer requires reason")
         if self.action == "answer_wait" and not (self.target_wait_id or "").strip():
@@ -288,7 +296,8 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
                 action="ask",
                 kind="registered_ambiguity",
                 ambiguity_key=flat.ambiguity_key or "",
-                phrase=flat.prompt,
+                # The card's wording comes from the registry; the model's phrase is only a fallback, kept short.
+                phrase=(flat.prompt or "")[:200],
             ),
         )
     if flat.action == "cannot_answer":

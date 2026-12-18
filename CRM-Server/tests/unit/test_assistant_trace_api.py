@@ -11,7 +11,11 @@ import pytest
 from app.crud import assistant_conversation as crud
 from app.models.assistant_conversation import AssistantConversationEntry
 from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
-from app.schemas.assistant_conversation import ConversationClarificationRequest, ConversationMessage
+from app.schemas.assistant_conversation import (
+    ConversationClarificationRequest,
+    ConversationMessage,
+    ConversationReanswerRequest,
+)
 from app.services.agent.data.contracts import (
     AggregateQuery,
     MeasureDefinition,
@@ -54,7 +58,14 @@ from tests.unit.test_assistant_loop import (
     _FakeTools,
     _RecordingTransport,
 )
-from tests.unit.test_assistant_multi_conversation import FakeBI, Loop, customer, loop_service, registered_ask
+from tests.unit.test_assistant_multi_conversation import (
+    FakeBI,
+    Loop,
+    answered,
+    customer,
+    loop_service,
+    registered_ask,
+)
 
 # The shared in-memory database, its permission stub and the HTTP client fixture live next to the seam tests.
 pytest_plugins = ("tests.unit.test_assistant_multi_conversation",)
@@ -735,15 +746,20 @@ async def test_answering_a_caliber_card_settles_the_step_that_asked(db):
     conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
     record, ask = registered_ask(conversation.id)
     ask.trace = [LoopTraceStep(step=1, title="确认统计口径", status="WAITING")]
+    # The runner emits the waiting step, so the block carries it from the start.
+    ask.process_steps = [process_item_from_trace_step(ask.trace[0]).model_dump(mode="json")]
     bi = FakeBI()
-    service = loop_service(Loop(ask), bi_orchestrator=bi)
+    service = loop_service(Loop(ask, answered("重新回答的结果。")), bi_orchestrator=bi)
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
     await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "card-ask"))
     asking = entry_of(db, conversation.id)
     assert [(step.title, step.status) for step in build_entry_trace(asking).steps] == [("确认统计口径", "WAITING")]
+    assert [(item["title"], item["status"]) for item in asking.command_json["process_steps"]] == [
+        ("确认统计口径", "WAITING")
+    ]
 
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
-    await service.clarify(
+    reply = await service.clarify(
         db,
         team_id=1,
         user_id=2,
@@ -758,6 +774,41 @@ async def test_answering_a_caliber_card_settles_the_step_that_asked(db):
 
     settled = build_entry_trace(asking).steps[0]
     assert (settled.status, settled.description) == ("COMPLETED", f"已选：{record.options[0].label}")
+    # The process block of the asking turn is settled the same way; it is the trace's projection.
+    shown = asking.command_json["process_steps"][0]
+    assert (shown["title"], shown["status"], shown["description"]) == (
+        "确认统计口径",
+        "COMPLETED",
+        f"已选：{record.options[0].label}",
+    )
+    # The card's answer is a read-only answer like any other (ADR 0013 §4): its action row appears with it,
+    # and re-answering it re-asks the question the card asked, never the option's label.
+    answer = db.query(AssistantConversationEntry).order_by(AssistantConversationEntry.id.desc()).first()
+    actions = answer.command_json["loop_actions"]
+    assert actions["read_only"] is True
+    assert [action["type"] for action in actions["suggested_actions"]] == ["reanswer"] * 3
+    shown_actions = [action.type for action in reply.conversation.messages[-1].ui.suggested_actions]
+    assert shown_actions.count("reanswer") == 3
+    assert answer.command_json["effective_text"] == "本月业绩多少"
+
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.reanswer(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationReanswerRequest(
+            conversation_id=conversation.public_id,
+            entry_id=answer.public_id,
+            mode="again",
+            expected_version=view.version,
+            client_request_id="card-answer-reanswer",
+        ),
+    )
+    again = db.query(AssistantConversationEntry).order_by(AssistantConversationEntry.id.desc()).first()
+    assert (again.command_json["reanswer_source"], again.command_json["effective_text"]) == (
+        answer.public_id,
+        "本月业绩多少",
+    )
 
 
 @pytest.mark.asyncio
@@ -819,3 +870,45 @@ async def test_a_record_condition_carries_the_name_the_server_resolved(db, monke
     assert call.conditions[0] == "对象：云杉科技有限公司"
     server_words = json.dumps([call.source, call.conditions], ensure_ascii=False)
     assert "模型随手写的名字" not in server_words
+
+
+@pytest.mark.asyncio
+async def test_a_card_settled_by_preference_shows_the_skipped_wait_and_the_preference_step(db):
+    from tests.unit.test_assistant_multi_conversation import save_default_meaning
+
+    save_default_meaning(db)
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    _record, ask = registered_ask(conversation.id)
+    ask.trace = [LoopTraceStep(step=1, title="确认统计口径", status="WAITING")]
+    ask.process_steps = [process_item_from_trace_step(ask.trace[0]).model_dump(mode="json")]
+    service = loop_service(Loop(ask), bi_orchestrator=FakeBI())
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "preference-trace"))
+
+    stored = entry_of(db, conversation.id)
+    shown = [(item["title"], item["status"]) for item in stored.command_json["process_steps"]]
+    recorded = [(step.title, step.status) for step in build_entry_trace(stored).steps]
+    assert shown == recorded == [("确认统计口径", "SKIPPED"), ("按你的偏好取口径", "COMPLETED")]
+    assert stored.command_json["process_steps"][-1]["elapsed_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_step_counts_once_whatever_it_contained(db, http):
+    client, _user = http
+    service = loop_service(Loop(traced("answer")))
+    state = service.open(db, team_id=1, user_id=2)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月回款多少", "trace-unreadable"))
+    stored = entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
+    stored.command_json = {
+        **stored.command_json,
+        "loop_trace": [{"step": 1, "status": "BOGUS", "calls": ["junk", {"tool": "aggregate"}]}],
+    }
+    db.commit()
+
+    body = client.get(
+        f"/api/v1/assistant/conversation/entries/{stored.public_id}/trace",
+        params={"conversation_id": state.public_id},
+    ).json()
+
+    assert (body["steps"], body["invalid_steps"]) == ([], 1)

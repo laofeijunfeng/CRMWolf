@@ -56,12 +56,12 @@ const props = defineProps<{
   steps: LoopTraceStep[]
 }>()
 
-/** Label/value rows of one call; a row that carries nothing (no source, conditions or count) is left out. */
+/** Label/value rows of one call; a row that carries nothing (no arguments, source, conditions or count) is left out. */
 const callRows = (call: LoopTraceToolCall, conditions: string[], clipped: boolean): SpecTableItem[] => {
-  const items: SpecTableItem[] = [
-    { key: 'tool', label: '工具', value: processToolLabel(call.tool) },
-    { key: 'arguments', label: '参数摘要', value: call.arguments_summary, mono: true },
-  ]
+  const items: SpecTableItem[] = [{ key: 'tool', label: '工具', value: processToolLabel(call.tool) }]
+  if (call.arguments_summary !== '') {
+    items.push({ key: 'arguments', label: '参数摘要', value: call.arguments_summary, mono: true })
+  }
   if (call.source !== '') items.push({ key: 'source', label: '来源', value: call.source })
   if (conditions.length > 0) items.push({ key: 'conditions', label: '条件', value: '' })
   const route = call.verify_route === null ? null : verifyRouteLabel(call.verify_route)

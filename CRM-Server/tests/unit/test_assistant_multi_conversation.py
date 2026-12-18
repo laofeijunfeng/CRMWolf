@@ -548,9 +548,7 @@ async def test_saying_confirm_only_shows_the_waiting_prompt_again(db):
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "确认", "wait-confirm")
-    )
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "确认", "wait-confirm"))
 
     assert reply.submission is None
     assert reply.conversation.messages[-1].text == PROMPT
@@ -564,9 +562,7 @@ async def test_a_read_only_question_keeps_the_wait_and_sets_the_waiting_hint(db)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "本月回款多少", "wait-readonly")
-    )
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月回款多少", "wait-readonly"))
 
     assert reply.submission is None
     hint = reply.conversation.waiting_hint
@@ -723,6 +719,9 @@ async def test_a_registered_ambiguity_with_a_saved_default_meaning_is_answered_w
     assert settled["consumed_at"] is not None
     assert (settled["selected_value"], settled["preference_default"]) == ("contract_signed_amount", True)
     assert stored.command_json["loop_actions"]["read_only"] is True
+    # A read-only answer like any other: the row appears with it (ADR 0013 §4).
+    assert [action["type"] for action in stored.command_json["loop_actions"]["suggested_actions"]] == ["reanswer"] * 3
+    assert [action.type for action in message.ui.suggested_actions].count("reanswer") == 3
     assert all(step["status"] != "WAITING" for step in stored.command_json["loop_trace"])
     # The same deterministic execution a click runs, and nothing is left that a late click could answer again.
     assert len(bi.calls) == 1 and bi.calls[0]["spec"] == chosen.query_spec
@@ -750,9 +749,7 @@ async def test_without_a_saved_default_meaning_the_card_is_issued_as_before(db):
     service = loop_service(Loop(ask), bi_orchestrator=bi)
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
 
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "preference-none")
-    )
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "preference-none"))
 
     message = reply.conversation.messages[-1]
     card = next(b for b in all_blocks(message.ui) if isinstance(b, InteractionBlock))
@@ -794,9 +791,7 @@ async def test_a_failing_deterministic_execution_keeps_the_ordinary_card_answera
     service = loop_service(Loop(ask), bi_orchestrator=FakeBI(error=RuntimeError("warehouse down")))
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
 
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "preference-fails")
-    )
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "preference-fails"))
 
     card = next(b for b in all_blocks(reply.conversation.messages[-1].ui) if isinstance(b, InteractionBlock))
     assert card.state == "ACTIVE"
@@ -909,9 +904,7 @@ async def test_feedback_follows_the_sharing_preference_and_only_rates_read_only_
     client, _user = http
     service = loop_service(Loop(answered("本月回款 12 万元。")))
     state = service.open(db, team_id=1, user_id=2)
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "本月回款多少", "feedback-answer")
-    )
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月回款多少", "feedback-answer"))
     answer_id = reply.conversation.messages[-1].id.split(":")[0]
     scope = {"team_id": 1, "user_id": 2, "conversation_id": state.public_id, "entry_id": answer_id}
     db.add(AssistantUserPreference(team_id=1, user_id=2, feedback_sharing="ask"))
@@ -1108,15 +1101,18 @@ def test_conversation_requests_answer_404_for_a_missing_or_deleted_conversation(
     missing = client.get("/api/v1/assistant/conversation", params={"conversation_id": "asc_missing"})
     assert missing.status_code == 404
     assert "不存在或已被删除" in missing.json()["detail"]
-    assert client.post(
-        "/api/v1/assistant/conversation/messages",
+    assert (
+        client.post(
+            "/api/v1/assistant/conversation/messages",
             json={
-            "conversation_id": "asc_missing",
-            "text": "你好",
-            "client_request_id": "missing-001",
-            "expected_version": 0,
-        },
-    ).status_code == 404
+                "conversation_id": "asc_missing",
+                "text": "你好",
+                "client_request_id": "missing-001",
+                "expected_version": 0,
+            },
+        ).status_code
+        == 404
+    )
 
 
 async def test_reanswering_keeps_the_records_of_the_original_question(db):

@@ -211,6 +211,17 @@ def _effective_text(entry: AssistantConversationEntry) -> str:
     return compose_multimodal_text(entry.user_text, entry.command_json.get("vision_extract"))
 
 
+def _inherit_question(target: AssistantConversationEntry, source: AssistantConversationEntry) -> None:
+    """A turn that answers for an earlier question (a card's choice, a re-answer) keeps that question and its
+    records, so that re-answering it later re-asks the question and never the option's label."""
+
+    target.command_json = {
+        **target.command_json,
+        "effective_text": _effective_text(source),
+        **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
+    }
+
+
 _QUERY_PROCESS_TITLES = (("route", "理解查询意图"), ("query", "查询 CRM 数据"))
 
 _BARE_CONFIRMATION_TEXT = frozenset({"确认", "确定", "好的", "好", "是", "对", "可以", "没问题", "同意"})
@@ -992,12 +1003,8 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
-        entry.command_json = {
-            **entry.command_json,
-            "effective_text": _effective_text(source),
-            "reanswer_source": source.public_id,
-            **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
-        }
+        entry.command_json = {**entry.command_json, "reanswer_source": source.public_id}
+        _inherit_question(entry, source)
         crud.save(db, conversation, entry, lease_version=lease_version)
         tasks = crud.candidates(db, conversation)
         recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[-12:]
@@ -1357,6 +1364,7 @@ class ConversationService:
         """
 
         from app.services.agent.bi.orchestrator import BIActionValidationError, validate_issued_clarification
+        from app.services.assistant.loop.runner import reanswer_actions
 
         target = _preference_target(result, preferences)
         if target is None:
@@ -1403,10 +1411,10 @@ class ConversationService:
                 tool_ms=elapsed_ms,
             )
         )
-        # The same projection every other step goes through, so the block and the record stay one source.
+        # The whole trace goes through the same projection as every other step, so the block and the record
+        # stay one source: the waiting step now reads as skipped, and the preference step is added.
         loop_steps: list[dict[str, object]] = [
-            *result.process_steps,
-            process_item_from_trace_step(trace[-1]).model_dump(mode="json"),
+            process_item_from_trace_step(step).model_dump(mode="json") for step in trace
         ]
         summary, elapsed = _process_summary([*loop_steps, *orchestration.process_steps])
         settled = _settled_clarification(record, value=option.value, preference_default=True)
@@ -1425,7 +1433,10 @@ class ConversationService:
                         **result.loop_actions,
                         "read_only": True,
                         "bi_clarification": settled,
-                        "suggested_actions": [],
+                        # A read-only answer like any other: the action row appears with it (ADR 0013 §4).
+                        "suggested_actions": [
+                            action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
+                        ],
                         "text_mentions": [],
                     },
                     "loop_trace": [step.model_dump(mode="json") for step in trace],
@@ -1560,8 +1571,10 @@ class ConversationService:
         entry.state = "ROUTED"
         crud.save(db, conversation, entry, lease_version=lease_version)
         plan = decision.semantic_plan
-        if wait is not None and not force_new and not (
-            decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY"
+        if (
+            wait is not None
+            and not force_new
+            and not (decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY")
         ):
             # ADR 0011 §1: a write nomination never reaches the waiting task. Only a clearly separate
             # record opens a new task; anything else asks once which one this sentence is about.
@@ -3019,6 +3032,9 @@ class ConversationService:
         if not execute:
             return self._reply(db, conversation, entry)
         if source_entry is not None:
+            # The answer can be re-answered (ADR 0013 §4): it keeps the question the card asked.
+            _inherit_question(entry, source_entry)
+            crud.save(db, conversation, entry, lease_version=lease_version)
             updated_cmd = _settle_waiting_step(
                 {
                     **source_entry.command_json,
@@ -3133,6 +3149,8 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
+        # Re-answering this answer re-asks the question behind the card, not the threshold the owner picked.
+        _inherit_question(entry, source_entry)
         consumed = record.model_copy(
             update={
                 "consumed_at": datetime.now(UTC).isoformat(),
@@ -3554,6 +3572,19 @@ class ConversationService:
             # The server projects the card as EXPIRED once this passes (CRM-286); replay needs no client clock.
             query_ui_payload["clarification_expires_at"] = orchestration.issued_clarification.expires_at
         extra = lead.command if lead is not None else {}
+        if lead is None and entry.command_json.get("operation") == "bi_clarification":
+            # A caliber card's answer is a read-only answer like any other (ADR 0013 §4): it can be rated and
+            # re-answered, and the message action row appears with it.
+            from app.services.assistant.loop.runner import reanswer_actions
+
+            extra = {
+                "loop_actions": {
+                    "read_only": True,
+                    "suggested_actions": [
+                        action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
+                    ],
+                }
+            }
         command = {**entry.command_json, **update, **extra}
         if "bi_clarification" not in update and "bi_clarification" not in extra:
             command.pop("bi_clarification", None)
@@ -4123,9 +4154,7 @@ def _waiting_hint(
             1,
             sum(
                 1
-                for item in pending_summary.collect(
-                    db, team_id=conversation.team_id, user_id=conversation.user_id
-                )
+                for item in pending_summary.collect(db, team_id=conversation.team_id, user_id=conversation.user_id)
                 if item.kind == "confirm" and item.conversation_public_id == conversation.public_id
             ),
         )
@@ -4171,7 +4200,19 @@ def _settle_waiting_step(command: dict[str, object], note: str) -> dict[str, obj
         if isinstance(step, dict) and step.get("status") == "WAITING":
             step.update(status="COMPLETED", description=note)
             settled = True
-    return {**command, "loop_trace": trace} if settled else command
+    if not settled:
+        return command
+    # The process block is the trace's projection: its waiting step is settled the same way.
+    stored_steps = command.get("process_steps")
+    process_steps: list[object] = (
+        [dict(item) if isinstance(item, dict) else item for item in stored_steps]
+        if isinstance(stored_steps, list)
+        else []
+    )
+    for item in process_steps:
+        if isinstance(item, dict) and item.get("status") == "WAITING":
+            item.update(status="COMPLETED", description=note)
+    return {**command, "loop_trace": trace, "process_steps": process_steps}
 
 
 def _process_summary(steps: list[dict[str, object]]) -> tuple[str, int]:

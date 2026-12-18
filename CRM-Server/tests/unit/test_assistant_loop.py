@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import time
 from decimal import Decimal
 from time import monotonic
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
@@ -47,10 +49,12 @@ from app.services.assistant.loop.contracts import (
     GetTimelineCall,
     IssuedLoopClarification,
     LookupKnowledgeCall,
+    LoopNominationFlat,
     LoopNominationRoot,
     LoopRecordContext,
     LoopTeamConventions,
     LoopUserPreferences,
+    nomination_from_flat,
 )
 from app.services.assistant.loop.prompt import SYSTEM_PROMPT, build_user_prompt
 from app.services.assistant.loop.today_focus import TodayFocusResult
@@ -923,7 +927,8 @@ async def test_a_threshold_card_whose_candidates_fail_can_be_re_answered(fake_db
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "cannot_answer"
-    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    # An honest unknown always leaves a way out: the server's default questions, then re-answer.
+    assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
     assert (result.trace[0].title, result.trace[0].status) == ("生成门槛候选", "FAILED")
     assert "门槛候选生成失败" in (result.trace[0].description or "")
 
@@ -935,20 +940,33 @@ async def test_a_threshold_is_offered_only_when_the_query_contract_accepts_it(fa
         resource="contract",
         measures=[MeasureSpec(key="big_count", operator="count", field="id", rule="valid_contract")],
     )
-    result = await _run_calls(
-        fake_db,
-        [],
+    runner = runner_module.QueryLoopRunner(
         transport=_FakeTransport(
             [{"action": "ask", "ask_kind": "threshold", "query": measures_only, "threshold_field": "total_amount"}]
         ),
+        data_tools=_FakeTools(),
+    )
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="大合同数量占比是多少",
+        permission_codes=frozenset({"contract:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_threshold_contract",
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "cannot_answer" and result.clarification is None
-    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
     assert (result.trace[0].status, result.trace[0].description) == (
         "FAILED",
-        "门槛候选生成失败或不能用于这个指标，未执行计算。",
+        "门槛候选不能用于这个指标，未执行计算。",
     )
+    # What does not fit this metric will not fit later either: the way out is to state the threshold.
+    assert result.text == "门槛候选不能用于这个指标，没有执行计算。"
+    assert "稍后再试" not in result.blocks[0].model_dump(mode="json")["text"]
 
 
 @pytest.mark.asyncio
@@ -958,7 +976,7 @@ async def test_an_unregistered_caliber_word_can_be_re_answered(fake_db: Session)
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "cannot_answer"
-    assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
+    assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
     assert (result.trace[0].status) == "FAILED"
 
 
@@ -1109,3 +1127,111 @@ async def test_a_tool_that_returns_a_list_of_rules_feeds_the_next_nomination(fak
     # The second nomination saw the rule list as JSON; before the fix this turn died with a TypeError.
     follow_up = json.loads(transport.prompts[1])
     assert follow_up["observations"][0]["result"][0]["key"] == "valid_contract"
+
+
+@pytest.mark.asyncio
+async def test_a_team_without_a_usable_model_is_the_nominations_typed_failure_not_a_loop_fault(
+    fake_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unconfigured(db, team_id):
+        raise AssistantLLMError("AI 配置不完整", code=AssistantFailureCode.CONFIGURATION_ERROR)
+
+    monkeypatch.setattr(runner_module, "team_model_credentials", unconfigured)
+    result = await _run_answer(fake_db, _FakeTransport([{"action": "answer", "text": "不该到达。"}]))
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "error"
+    assert result.loop_actions == {"read_only": True, "model_failure": "CONFIGURATION_ERROR"}
+    assert result.text == "模型这次没有回应，没查完。已查到的部分保留。"
+    step = result.trace[0]
+    assert (step.title, step.status) == ("模型提名", "FAILED")
+    assert step.description == "模型提名失败：模型配置不可用（CONFIGURATION_ERROR）"
+    assert [(call.result, call.code) for call in step.model_calls] == [("error", "CONFIGURATION_ERROR")]
+
+
+def test_an_ask_the_strict_contract_cannot_build_is_rejected_on_the_wire() -> None:
+    query = AggregateQuery(resource="contract", measures=[MeasureSpec(key="count", operator="count", field="id")])
+    with pytest.raises(ValidationError, match="threshold_field"):
+        LoopNominationFlat.model_validate(
+            {"action": "ask", "ask_kind": "threshold", "query": query, "threshold_field": None}
+        )
+    with pytest.raises(ValidationError, match="ambiguity_key"):
+        LoopNominationFlat.model_validate({"action": "ask", "ask_kind": "registered_ambiguity"})
+    # A long phrase is cut to what the card's fallback can hold instead of failing the conversion.
+    long_phrase = LoopNominationFlat.model_validate(
+        {"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance", "prompt": "很" * 300}
+    )
+    assert len(nomination_from_flat(long_phrase).ask.phrase) == 200  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+async def test_a_caliber_card_shows_its_own_waiting_step_in_the_process_block(fake_db: Session) -> None:
+    frames: list[list[dict[str, object]]] = []
+
+    async def on_step(steps) -> None:
+        frames.append([step.to_dict() for step in steps])
+
+    runner = runner_module.QueryLoopRunner(
+        transport=_FakeTransport(
+            [{"action": "ask", "ask_kind": "registered_ambiguity", "ambiguity_key": "performance"}]
+        )
+    )
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="本月业绩多少",
+        permission_codes=frozenset({"contract:view:own"}),
+        authorization=None,
+        wait=None,
+        entry_public_id="acm_card",
+        on_step=on_step,
+    )
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "ask"
+    # The block is the trace's projection: the waiting step, never a made-up「理解问题 · 已完成」.
+    assert [(step.title, step.status) for step in result.trace] == [("确认统计口径", "WAITING")]
+    assert [(item["title"], item["status"]) for item in result.process_steps] == [("确认统计口径", "WAITING")]
+    assert frames[-1] == result.process_steps
+
+
+@pytest.mark.asyncio
+async def test_a_fault_while_closing_keeps_one_record_for_the_step(
+    fake_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_answer(self, nomination, **kwargs):
+        raise RuntimeError("fault while composing the answer")
+
+    monkeypatch.setattr(runner_module.QueryLoopRunner, "_answer", broken_answer)
+    result = await _run_answer(fake_db, _FakeTransport([{"action": "answer", "text": "不该到达。"}]))
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "error"
+    # The closing step is settled as failed under its own name; no second record shares its number.
+    assert [(step.step, step.title, step.status) for step in result.trace] == [(1, "整理回答", "FAILED")]
+    assert result.process_steps == [{"key": "loop_1", **result.process_steps[0]}]
+
+
+@pytest.mark.asyncio
+async def test_the_record_name_lookup_can_neither_fail_nor_delay_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db = Session(bind=engine)
+    subject = EntityRef(ref_id="eref_c", resource="customer", public_id="cus_c", display_name="云杉科技")
+    call = GetTimelineCall(tool="get_timeline", query=TimelineQuery(subject=subject))
+    executor = LoopToolExecutor(_TimelineTools())  # type: ignore[arg-type]
+    context = AgentToolContext(db=db, team_id=1, user_id=1, session_id=1, authorization="")
+
+    def broken_resolver(*args, **kwargs):
+        raise RuntimeError("resolver blew up")
+
+    monkeypatch.setattr("app.services.assistant.context_records.resolve_records", broken_resolver)
+    executed = await executor.execute(call, context, deadline_at=monotonic() + 5)
+    assert executed.ok and executed.conditions[0] == "对象：客户记录"
+
+    def slow_resolver(*args, **kwargs):
+        time.sleep(0.3)
+        return []
+
+    monkeypatch.setattr("app.services.assistant.context_records.resolve_records", slow_resolver)
+    executed = await executor.execute(call, context, deadline_at=monotonic() + 0.1)
+    assert executed.ok and executed.conditions[0] == "对象：客户记录"
+    engine.dispose()

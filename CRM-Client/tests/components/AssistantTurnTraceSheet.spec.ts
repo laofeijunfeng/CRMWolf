@@ -262,6 +262,34 @@ describe('AssistantTurnTraceSheet', () => {
     expect(note.classes()).toContain('text-muted-foreground')
   })
 
+  it('keeps saying how many records could not be read when none of them can', async () => {
+    mocks.getEntryTrace.mockResolvedValue(trace({ steps: [], invalid_steps: 2 }))
+
+    const sheet = await mountOpen()
+
+    expect(sheet.find('[data-assistant-trace-state="empty"]').exists()).toBe(false)
+    expect(sheet.get('[data-assistant-trace-unreadable]').text()).toBe('另有 2 条记录无法读取，没有显示。')
+  })
+
+  it('leaves out the arguments row of a call that has no argument summary, and names the leads route', async () => {
+    mocks.getEntryTrace.mockResolvedValue(trace({
+      steps: [
+        step({
+          title: '今日关注',
+          calls: [toolCall({ tool: 'today_focus', arguments_summary: '', source: '', conditions: [], hits: null, verify_route: 'Leads' })],
+          model_calls: [],
+        }),
+      ],
+    }))
+
+    const sheet = await mountOpen()
+
+    const rows = rowValues(sheet.get('[data-assistant-trace-call]'))
+    expect(rows.参数摘要).toBeUndefined()
+    expect(rows.工具).toBe('今日关注')
+    expect(rows.核对入口).toBe('去线索列表核对')
+  })
+
   it('explains a failed read in the server\'s words and retries', async () => {
     mocks.getEntryTrace
       .mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 500'), {

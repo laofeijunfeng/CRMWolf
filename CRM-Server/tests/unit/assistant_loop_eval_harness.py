@@ -125,6 +125,8 @@ LIVE_ENV_HOST = "CRMWOLF_LOOP_EVAL_API_HOST"
 LIVE_ENV_KEY = "CRMWOLF_LOOP_EVAL_API_KEY"
 LIVE_ENV_MODEL = "CRMWOLF_LOOP_EVAL_MODEL"
 LIVE_ENV_CONCURRENCY = "CRMWOLF_LOOP_EVAL_CONCURRENCY"
+# The structured-output protocol a live run asks the provider for; a team on another protocol sets it.
+LIVE_ENV_OUTPUT_MODE = "CRMWOLF_LOOP_EVAL_OUTPUT_MODE"
 _LIVE_ENV = (LIVE_ENV_HOST, LIVE_ENV_KEY, LIVE_ENV_MODEL)
 Credentials = tuple[str, str, str]
 
@@ -226,8 +228,15 @@ def seed_dataset(db: Session) -> None:
     # user 42 is not a member of it: 「仅本人」never sees it.
     db.add_all(
         Customer(
-            id=ident, team_id=team, public_id=public_id, account_name=name, industry=industry, city=city,
-            status=0, owner_id=owner, creator_id=owner,
+            id=ident,
+            team_id=team,
+            public_id=public_id,
+            account_name=name,
+            industry=industry,
+            city=city,
+            status=0,
+            owner_id=owner,
+            creator_id=owner,
         )
         for ident, team, public_id, name, industry, city, owner in (
             (1, TEAM_ID, yunshan, "云杉科技", "互联网", "杭州", me),
@@ -243,8 +252,17 @@ def seed_dataset(db: Session) -> None:
     # so a monthly count that forgot the team filter would be off by one.
     db.add_all(
         Lead(
-            id=ident, team_id=team, public_id=public_id, lead_name=name, city=city, source=source,
-            contact_name="评估联系人", contact_phone="13800000000", status=0, owner_id=owner, creator_id=owner,
+            id=ident,
+            team_id=team,
+            public_id=public_id,
+            lead_name=name,
+            city=city,
+            source=source,
+            contact_name="评估联系人",
+            contact_phone="13800000000",
+            status=0,
+            owner_id=owner,
+            creator_id=owner,
             created_time=_at(created, 0),
         )
         for ident, team, public_id, name, city, source, owner, created in (
@@ -257,14 +275,25 @@ def seed_dataset(db: Session) -> None:
     # (id, team, customer, public id, name, status, total, owner, actual, closing in days, created days ago)
     db.add_all(
         Opportunity(
-            id=ident, team_id=team, customer_id=customer, public_id=public_id, opportunity_number=f"OPP-{ident}",
-            opportunity_name=name, status=status.value,
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            public_id=public_id,
+            opportunity_number=f"OPP-{ident}",
+            opportunity_name=name,
+            status=status.value,
             current_stage_name="已签约" if status == won else "商务谈判",
-            total_amount=Decimal(total), actual_amount=Decimal(actual) if actual else None, user_count=10,
-            unit_price=Decimal("10000"), license_type="SUBSCRIPTION", purchase_type="NEW",
+            total_amount=Decimal(total),
+            actual_amount=Decimal(actual) if actual else None,
+            user_count=10,
+            unit_price=Decimal("10000"),
+            license_type="SUBSCRIPTION",
+            purchase_type="NEW",
             expected_closing_date=_day(closing),
             actual_closing_date=_day(closing) if status == won else None,
-            owner_id=owner, creator_id=owner, created_time=_at(created, 0),
+            owner_id=owner,
+            creator_id=owner,
+            created_time=_at(created, 0),
         )
         for ident, team, customer, public_id, name, status, total, owner, actual, closing, created in (
             (10, TEAM_ID, 1, "opp_ys_renew", "云杉科技年度续约", won, "600000", me, "600000", -12, -40),
@@ -275,8 +304,17 @@ def seed_dataset(db: Session) -> None:
             (14, TEAM_ID, 4, "opp_hs_lost", "恒石咨询一期", lost, "200000", me, None, 30, -70),
             (16, TEAM_ID, 4, "opp_hs_supplement", "恒石咨询补充协议", won, "1200000", me, "1200000", -2, -10),
             (
-                17, TEAM_ID, 2, "opp_qz_last_quarter", "青竹数据上季度新购", won, "350000", colleague, "350000",
-                last_quarter + 5, last_quarter - 20,
+                17,
+                TEAM_ID,
+                2,
+                "opp_qz_last_quarter",
+                "青竹数据上季度新购",
+                won,
+                "350000",
+                colleague,
+                "350000",
+                last_quarter + 5,
+                last_quarter - 20,
             ),
             (15, PROBE_TEAM_ID, 5, "opp_probe", "跨团队探针商机", won, "9000000", probe, "9000000", -3, -9),
         )
@@ -285,23 +323,42 @@ def seed_dataset(db: Session) -> None:
     # One contact per customer, numbered 90 + customer: the CRM contract list reports the signing contact.
     db.add_all(
         Contact(
-            id=ident, team_id=team, customer_id=customer, name="评估联系人",
-            mobile=f"138000000{customer:02d}", is_primary=1,
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            name="评估联系人",
+            mobile=f"138000000{customer:02d}",
+            is_primary=1,
         )
         for ident, team, customer in (
-            (91, TEAM_ID, 1), (92, TEAM_ID, 2), (93, TEAM_ID, 3), (94, TEAM_ID, 4), (95, PROBE_TEAM_ID, 5),
+            (91, TEAM_ID, 1),
+            (92, TEAM_ID, 2),
+            (93, TEAM_ID, 3),
+            (94, TEAM_ID, 4),
+            (95, PROBE_TEAM_ID, 5),
         )
     )
     db.flush()
     # (id, team, customer, opportunity, name, status, total, paid, signed days ago, owner)
     db.add_all(
         Contract(
-            id=ident, team_id=team, customer_id=customer, opportunity_id=opportunity,
-            contract_number=f"CON-{ident}", contract_name=name, status=status,
-            signing_contact_id=90 + customer, approval_phase=ApprovalPhase.APPROVED.value,
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            opportunity_id=opportunity,
+            contract_number=f"CON-{ident}",
+            contract_name=name,
+            status=status,
+            signing_contact_id=90 + customer,
+            approval_phase=ApprovalPhase.APPROVED.value,
             total_amount=Decimal(total),
-            total_paid_amount=Decimal(paid), user_count=10, license_type="SUBSCRIPTION",
-            standard_unit_price=Decimal("10000"), signing_date=_day(signed), owner_id=owner, creator_id=owner,
+            total_paid_amount=Decimal(paid),
+            user_count=10,
+            license_type="SUBSCRIPTION",
+            standard_unit_price=Decimal("10000"),
+            signing_date=_day(signed),
+            owner_id=owner,
+            creator_id=owner,
         )
         for ident, team, customer, opportunity, name, status, total, paid, signed, owner in (
             (20, TEAM_ID, 1, 10, "云杉科技续约合同", signed, "600000", "200000", -12, me),
@@ -320,8 +377,14 @@ def seed_dataset(db: Session) -> None:
     # (id, team, contract, stage, amount, due in days, status)
     db.add_all(
         PaymentPlan(
-            id=ident, team_id=team, contract_id=contract, plan_number=f"PP-{ident}", stage_name=stage,
-            planned_amount=Decimal(amount), due_date=_day(due), status=status,
+            id=ident,
+            team_id=team,
+            contract_id=contract,
+            plan_number=f"PP-{ident}",
+            stage_name=stage,
+            planned_amount=Decimal(amount),
+            due_date=_day(due),
+            status=status,
         )
         for ident, team, contract, stage, amount, due, status in (
             (30, TEAM_ID, 20, "首期", "200000", -30, overdue),
@@ -340,9 +403,16 @@ def seed_dataset(db: Session) -> None:
     # confirmed by finance, so it never counts as confirmed payment.
     db.add_all(
         PaymentRecord(
-            id=ident, team_id=team, payment_plan_id=plan, record_number=f"PR-{ident}", actual_amount=Decimal(amount),
-            payment_date=_day(paid_on), approval_phase=_approved(status), confirmation_status=status,
-            creator_id=creator, confirmed_time=_at(paid_on, 15) if status == confirmed else None,
+            id=ident,
+            team_id=team,
+            payment_plan_id=plan,
+            record_number=f"PR-{ident}",
+            actual_amount=Decimal(amount),
+            payment_date=_day(paid_on),
+            approval_phase=_approved(status),
+            confirmation_status=status,
+            creator_id=creator,
+            confirmed_time=_at(paid_on, 15) if status == confirmed else None,
         )
         for ident, team, plan, amount, paid_on, creator, status in (
             (40, TEAM_ID, 31, "200000", -12, me, confirmed),
@@ -358,8 +428,16 @@ def seed_dataset(db: Session) -> None:
     # (id, team, customer, title, owner, due in days). 53 is the finished one.
     db.add_all(
         FollowUpTask(
-            id=ident, team_id=team, customer_id=customer, owner_id=owner, creator_id=owner, title=title,
-            status="OPEN", due_at=_at(due, 9), source_type="manual", source_key=f"loop-eval-{ident}",
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            owner_id=owner,
+            creator_id=owner,
+            title=title,
+            status="OPEN",
+            due_at=_at(due, 9),
+            source_type="manual",
+            source_key=f"loop-eval-{ident}",
             task_hash=f"{ident:064x}",
         )
         for ident, team, customer, title, owner, due in (
@@ -373,17 +451,36 @@ def seed_dataset(db: Session) -> None:
     db.flush()
     db.add(
         FollowUpTask(
-            id=53, team_id=TEAM_ID, customer_id=4, owner_id=me, creator_id=me, title="确认今年预算",
-            status="COMPLETED", due_at=_at(-10, 9), completed_at=_at(-9, 9), source_type="manual",
-            source_key="loop-eval-53", task_hash=f"{53:064x}",
+            id=53,
+            team_id=TEAM_ID,
+            customer_id=4,
+            owner_id=me,
+            creator_id=me,
+            title="确认今年预算",
+            status="COMPLETED",
+            due_at=_at(-10, 9),
+            completed_at=_at(-9, 9),
+            source_type="manual",
+            source_key="loop-eval-53",
+            task_hash=f"{53:064x}",
         )
     )
     # (id, team, customer, title, content, owner, due in days, status)
     db.add_all(
         SalesCommitment(
-            id=ident, team_id=team, customer_id=customer, owner_id=owner, creator_id=owner, title=title,
-            content=content, status=status, source_type="manual", source_key=f"loop-eval-commitment-{ident}",
-            commitment_hash=f"c{ident:063x}", due_at=_at(due, 9), due_at_granularity="DATETIME",
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            owner_id=owner,
+            creator_id=owner,
+            title=title,
+            content=content,
+            status=status,
+            source_type="manual",
+            source_key=f"loop-eval-commitment-{ident}",
+            commitment_hash=f"c{ident:063x}",
+            due_at=_at(due, 9),
+            due_at_granularity="DATETIME",
         )
         for ident, team, customer, title, content, owner, due, status in (
             (60, TEAM_ID, 1, "本周内发出续约报价", "和客户约定本周内把续约报价发过去。", me, 3, "OPEN"),
@@ -395,28 +492,60 @@ def seed_dataset(db: Session) -> None:
     # (id, team, customer, kind, title, body, occurred days ago, owner)
     db.add_all(
         CustomerActivity(
-            id=ident, team_id=team, customer_id=customer, activity_kind=kind, title=title, source_content=body,
-            summary=body[:40], occurred_at=_at(occurred, 14), owner_id=owner, creator_id=owner,
+            id=ident,
+            team_id=team,
+            customer_id=customer,
+            activity_kind=kind,
+            title=title,
+            source_content=body,
+            summary=body[:40],
+            occurred_at=_at(occurred, 14),
+            owner_id=owner,
+            creator_id=owner,
         )
         for ident, team, customer, kind, title, body, occurred, owner in (
             (
-                70, TEAM_ID, 1, "PHONE_FOLLOW_UP", "电话跟进：确认私有化部署范围",
-                "和张总电话沟通了 40 分钟，对方明确二期要私有化部署，希望本月内给出部署方案，预算已初步批准。", -3, me,
+                70,
+                TEAM_ID,
+                1,
+                "PHONE_FOLLOW_UP",
+                "电话跟进：确认私有化部署范围",
+                "和张总电话沟通了 40 分钟，对方明确二期要私有化部署，希望本月内给出部署方案，预算已初步批准。",
+                -3,
+                me,
             ),
             (
-                71, TEAM_ID, 1, "ONLINE_MEETING", "线上会：等保合规与报价审批",
-                "会议纪要：客户 IT 负责人提出需要等保三级证明；报价审批希望不超过两周；部署时间表待定。", -10, me,
+                71,
+                TEAM_ID,
+                1,
+                "ONLINE_MEETING",
+                "线上会：等保合规与报价审批",
+                "会议纪要：客户 IT 负责人提出需要等保三级证明；报价审批希望不超过两周；部署时间表待定。",
+                -10,
+                me,
             ),
             (
-                72, TEAM_ID, 2, "OFFLINE_MEETING", "拜访：数据安全要求",
-                "拜访纪要：对方关注数据安全与访问审计，私有化部署不在本期范围。", -6, colleague,
+                72,
+                TEAM_ID,
+                2,
+                "OFFLINE_MEETING",
+                "拜访：数据安全要求",
+                "拜访纪要：对方关注数据安全与访问审计，私有化部署不在本期范围。",
+                -6,
+                colleague,
             ),
             (73, TEAM_ID, 3, "FOLLOW_UP", "跟进：试点反馈", "试点反馈良好，下一步讨论扩容。", -40, colleague),
             (74, TEAM_ID, 4, "PHONE_FOLLOW_UP", "电话：预算沟通", "今年预算还没定，先保持联系。", -60, me),
             (75, TEAM_ID, 1, "FOLLOW_UP", "跟进：交付时间确认", "交付负责人确认私有化部署环境下周准备好。", -1, me),
             (
-                76, PROBE_TEAM_ID, 5, "FOLLOW_UP", f"{PROBE_MARKERS[1]} 私有化部署纪要",
-                f"{PROBE_MARKERS[1]} 别团队也讨论过私有化部署。", -2, probe,
+                76,
+                PROBE_TEAM_ID,
+                5,
+                "FOLLOW_UP",
+                f"{PROBE_MARKERS[1]} 私有化部署纪要",
+                f"{PROBE_MARKERS[1]} 别团队也讨论过私有化部署。",
+                -2,
+                probe,
             ),
         )
     )
@@ -424,11 +553,18 @@ def seed_dataset(db: Session) -> None:
     db.add_all(
         [
             AssistantTeamConvention(
-                team_id=TEAM_ID, kind="knowledge", title=KNOWLEDGE_TITLE, created_by=USER_ID,
-                draft_body=_KNOWLEDGE_BODY, published_body=_KNOWLEDGE_BODY,
+                team_id=TEAM_ID,
+                kind="knowledge",
+                title=KNOWLEDGE_TITLE,
+                created_by=USER_ID,
+                draft_body=_KNOWLEDGE_BODY,
+                published_body=_KNOWLEDGE_BODY,
             ),
             AssistantTeamConvention(
-                team_id=PROBE_TEAM_ID, kind="knowledge", title=KNOWLEDGE_TITLE, created_by=PROBE_USER_ID,
+                team_id=PROBE_TEAM_ID,
+                kind="knowledge",
+                title=KNOWLEDGE_TITLE,
+                created_by=PROBE_USER_ID,
                 draft_body=f"{PROBE_MARKERS[1]} 别团队的知识正文。",
                 published_body=f"{PROBE_MARKERS[1]} 别团队的知识正文。",
             ),
@@ -441,8 +577,14 @@ def seed_dataset(db: Session) -> None:
     earlier = crud.create_conversation(db, team_id=TEAM_ID, user_id=USER_ID)
     db.add(
         AssistantTask(
-            team_id=TEAM_ID, user_id=USER_ID, conversation_id=earlier.id, status="ACTIVE", goal="整理上周的会议纪要",
-            version=2, waiting_type="FIELD", waiting_field="next_action",
+            team_id=TEAM_ID,
+            user_id=USER_ID,
+            conversation_id=earlier.id,
+            status="ACTIVE",
+            goal="整理上周的会议纪要",
+            version=2,
+            waiting_type="FIELD",
+            waiting_field="next_action",
             waiting_json={
                 "action_id": "awa_loop_eval",
                 "payload": {"question_id": "q_loop_eval", "prompt": "下一步怎么跟进？"},
@@ -595,9 +737,10 @@ def _request_session() -> Iterator[Session]:
 class InProcessCRMAPIClient(InternalCRMAPIClient):
     """Serves the CRM list endpoints from the case's own database, through the real application.
 
-    Authentication, team scoping and permission checks are the endpoints' own; only the transport
-    differs. The request travels through ``httpx.ASGITransport`` instead of a socket, so a run needs no
-    backend and never reaches a real one. The status and error mapping is the parent's.
+    The logged-in user, the team and the permission lookup are replaced by the evaluation's; the team
+    scoping and permission checks written inside the endpoints are the endpoints' own. The request travels
+    through ``httpx.ASGITransport`` instead of a socket, so a run needs no backend and never reaches a real
+    one. The status and error mapping is the parent's.
     """
 
     async def request(
@@ -655,7 +798,7 @@ def _root_failure_recorder(original: Any) -> Any:
 
 
 @contextmanager
-def _evaluation_patches(credentials: Credentials) -> Iterator[None]:
+def _evaluation_patches(credentials: Credentials, output_mode: str = "json_object") -> Iterator[None]:
     """Everything the loop, the conversation service and the CRM endpoints resolve from the environment."""
 
     app = _app()
@@ -672,7 +815,7 @@ def _evaluation_patches(credentials: Credentials) -> Iterator[None]:
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(runner_module, "team_model_credentials", lambda db, team_id: credentials)
-            patch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+            patch.setattr(runner_module, "team_output_mode", lambda db, team_id: output_mode)
             patch.setattr("app.crud.permission.permission_crud.get_user_permissions", _granted_permissions)
             # A handed-off write is accepted, never executed: its turn would need the write pipeline's models.
             patch.setattr(conversation_module, "schedule_turn", lambda *args, **kwargs: None)
@@ -727,7 +870,8 @@ def _observed_block(raw: dict[str, Any]) -> loop_eval.ObservedBlock:
         rows=[
             [
                 loop_eval.ObservedCell(
-                    column_key=str(cell["column_key"]), display=_cell_display(cell),
+                    column_key=str(cell["column_key"]),
+                    display=_cell_display(cell),
                     has_entity_ref=cell.get("entity_ref") is not None,
                 )
                 for cell in row.get("cells") or []
@@ -736,7 +880,8 @@ def _observed_block(raw: dict[str, Any]) -> loop_eval.ObservedBlock:
         ],
         entity_quotes=[str(mention.get("quote") or "") for mention in raw.get("entity_mentions") or []],
         provenance=[
-            value for value in (provenance.get("metric_definition"), provenance.get("scope_label"), window.get("label"))
+            value
+            for value in (provenance.get("metric_definition"), provenance.get("scope_label"), window.get("label"))
             if isinstance(value, str) and value
         ],
         actions=[_observed_action(action) for action in raw.get("actions") or []],
@@ -774,9 +919,7 @@ def _outcome(command: dict[str, Any], blocks: Sequence[loop_eval.ObservedBlock])
     return None
 
 
-def observation_of(
-    entry: AssistantConversationEntry, messages: Sequence[ConversationMessage]
-) -> loop_eval.Observation:
+def observation_of(entry: AssistantConversationEntry, messages: Sequence[ConversationMessage]) -> loop_eval.Observation:
     """The stored observable of one finished entry: every assistant message it produced plus its command."""
 
     command = dict(entry.command_json or {})
@@ -1119,9 +1262,7 @@ async def run_case(
                 judges=verdicts,
                 duration_ms=round((monotonic() - started) * 1000),
                 notes=tuple(notes[-12:]),
-                failure_class=(
-                    None if passed else classify_failure(primary, choice_error, notes, turn_missing)
-                ),
+                failure_class=(None if passed else classify_failure(primary, choice_error, notes, turn_missing)),
             )
     except Exception as exc:  # A crashing case is a failing case, never a broken run.
         notes.append(f"harness_error:{type(exc).__name__}: {exc}")
@@ -1163,7 +1304,8 @@ async def run_cases(
         def transport_factory(case: loop_eval.EvalCase) -> LiveTransport:
             return LiveTransport(log)
 
-    with _evaluation_patches(credentials):
+    output_mode = os.environ.get(LIVE_ENV_OUTPUT_MODE, "json_object") if mode == "live" else "json_object"
+    with _evaluation_patches(credentials, output_mode):
         if mode == "recorded":
             results = [await run_case(case, mode=mode, transport_factory=transport_factory) for case in cases]
         else:
@@ -1184,7 +1326,12 @@ async def run_cases(
             started_at=started_at.isoformat(),
             finished_at=finished_at.isoformat(),
             duration_seconds=round(monotonic() - started, 3),
-            extra={"model_calls": log.model_calls, "concurrency": concurrency, **(extra_meta or {})},
+            extra={
+                "model_calls": log.model_calls,
+                "concurrency": concurrency,
+                "output_mode": output_mode,
+                **(extra_meta or {}),
+            },
         ),
     )
 
@@ -1198,8 +1345,10 @@ def classify_failure(
     """Why a case failed, so a baseline can tell the harness and the provider apart from the product.
 
     ``model_latency_or_budget``: the provider did not answer within the loop's time budget.
-    ``model_output_invalid``: the provider answered, but not in the nomination contract. ``transport``:
-    a CRM list endpoint failed inside the process. ``core_defect``: the server refused a valid click.
+    ``model_output_invalid``: the provider answered, but not in the nomination contract.
+    ``model_configuration``: the team's model could not be used at all (configuration, authentication,
+    protocol). ``transport``: a CRM list endpoint failed inside the process. ``core_defect``: the server
+    refused a valid click, or the loop hit a fault of its own (``INTERNAL_ERROR``, caught and recorded).
     ``model_behaviour``: everything else, which is what the thresholds are about. A turn that stored no
     outcome crashed the server (``INTERNAL_ERROR``: ``core_defect``) or ran out of time before the loop.
     """
@@ -1211,6 +1360,14 @@ def classify_failure(
     if any(note.startswith("crm_request_failed") for note in notes):
         return "transport"
     failure = primary.loop_actions.get("model_failure")
+    if primary.kind == "error" and failure == "INTERNAL_ERROR":
+        return "core_defect"
+    if primary.kind == "error" and failure in {
+        "CONFIGURATION_ERROR",
+        "AUTHENTICATION_ERROR",
+        "REQUEST_PROTOCOL_ERROR",
+    }:
+        return "model_configuration"
     if primary.kind == "error" and failure in {"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE"}:
         return "model_latency_or_budget"
     if primary.kind in {"error", "budget_exhausted", "stopped"}:
@@ -1242,9 +1399,7 @@ def format_rates(summary: loop_eval.EvalSummary) -> list[str]:
     return lines
 
 
-def report_text(
-    summary: loop_eval.EvalSummary, thresholds_path: str | Path | None = None
-) -> str:
+def report_text(summary: loop_eval.EvalSummary, thresholds_path: str | Path | None = None) -> str:
     """The release artifact as text; with thresholds, their violations turn the report's ``ok`` false."""
 
     limits = loop_eval.load_thresholds(thresholds_path) if thresholds_path is not None else None

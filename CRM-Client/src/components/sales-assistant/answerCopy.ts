@@ -37,7 +37,7 @@ const blockText = (block: AgentUIRenderableBlock): string | null => {
   }
 }
 
-/** The answer as Markdown for 「复制」: text, metrics, tables, record lists and notices in display order, never the process block. */
+/** The answer as Markdown for 「复制」: text, metrics, tables, record lists, timelines, notices, errors and the card prompt in display order, never the process block. */
 export const composeAnswerMarkdown = (blocks: readonly AgentUIBlock[]): string => (
   flattenAgentUIBlocks(blocks)
     .map(blockText)

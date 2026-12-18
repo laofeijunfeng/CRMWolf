@@ -3,7 +3,7 @@
 - **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
 - **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
 - **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结，澄清卡、回答状态与改问入口由[分析澄清契约](analytics-clarification-contract.md)冻结。
-- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定）
+- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定） · [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)（每轮记录、重新回答动作与评测）
 
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
 

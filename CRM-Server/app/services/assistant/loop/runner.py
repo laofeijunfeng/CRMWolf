@@ -376,6 +376,7 @@ class QueryLoopRunner:
                             step_record=step_record,
                             step_started=step_started,
                             entry_public_id=entry_public_id,
+                            permission_codes=permission_codes,
                         )
                         return result
                     return await self._registered_ambiguity(
@@ -390,6 +391,7 @@ class QueryLoopRunner:
                         step_record=step_record,
                         step_started=step_started,
                         entry_public_id=entry_public_id,
+                        permission_codes=permission_codes,
                     )
                 if action == "cannot_answer":
                     cannot = cast("CannotAnswer", nomination)
@@ -465,14 +467,19 @@ class QueryLoopRunner:
             # An unexpected fault still ends the turn: the steps done so far stay on record and the owner is
             # told plainly, instead of getting the write flow's failure copy on a read-only question.
             logger.exception("query loop crashed: entry=%s step=%s", entry_public_id, steps_used + 1)
-            # The step that was in flight is settled as the failed one; no step is left running on a finished turn.
-            in_flight = trace[-1] if trace and trace[-1].status == "RUNNING" else None
-            fresh = LoopTraceStep(step=steps_used + 1, title=_CRASHED_STEP_TITLE)
-            crashed = in_flight if in_flight is not None else fresh
-            crashed.title = _CRASHED_STEP_TITLE
+            # The fault belongs to the step that was in flight: still running, or a settled closing step that
+            # does not count towards the budget. Either way that one record is settled as failed, so a turn
+            # never holds two records for one step or a step left running.
+            last = trace[-1] if trace else None
+            if last is not None and (last.status == "RUNNING" or last.step == steps_used + 1):
+                crashed, same_step = last, True
+            else:
+                crashed, same_step = LoopTraceStep(step=steps_used + 1, title=_CRASHED_STEP_TITLE), False
+            if crashed.title == _NOMINATING_TITLE or not same_step:
+                crashed.title = _CRASHED_STEP_TITLE
             crashed.status = "FAILED"
             crashed.description = _CRASHED_STEP_DESCRIPTION
-            if in_flight is None:
+            if not same_step:
                 trace.append(crashed)
             with contextlib.suppress(Exception):
                 await emit(crashed)
@@ -505,20 +512,23 @@ class QueryLoopRunner:
     ) -> tuple[LoopNomination | None, str | None]:
         """One nomination call, recorded on the step it nominates; returns the failure code when the model failed."""
 
-        host, key, model = team_model_credentials(db, team_id)
-        output_mode = team_output_mode(db, team_id)
-        prompt = build_user_prompt(
-            question=question,
-            permission_codes=permission_codes,
-            wait=wait,
-            observations=observations,
-            mode=mode,
-            records=records,
-            preferences=preferences,
-            conventions=conventions,
-        )
         started = monotonic()
+        model = ""
         try:
+            # A team without a usable model configuration fails right here; that is the nomination's own
+            # typed failure, not a fault of the loop.
+            host, key, model = team_model_credentials(db, team_id)
+            output_mode = team_output_mode(db, team_id)
+            prompt = build_user_prompt(
+                question=question,
+                permission_codes=permission_codes,
+                wait=wait,
+                observations=observations,
+                mode=mode,
+                records=records,
+                preferences=preferences,
+                conventions=conventions,
+            )
             root = await self.transport.ainvoke_structured(
                 api_host=host,
                 api_key=key,
@@ -544,9 +554,7 @@ class QueryLoopRunner:
             )
             return None, exc.code.value
         step_record.model_calls.append(
-            LoopTraceModelCall(
-                stage="judge", model=model, duration_ms=_elapsed_ms(started), result="success"
-            )
+            LoopTraceModelCall(stage="judge", model=model, duration_ms=_elapsed_ms(started), result="success")
         )
         return nomination_from_flat(root.root), None
 
@@ -574,6 +582,7 @@ class QueryLoopRunner:
         step_record: LoopTraceStep,
         step_started: float,
         entry_public_id: str,
+        permission_codes: frozenset[str],
     ) -> LoopResult:
         from app.services.agent.data.contracts import ThresholdCandidatesQuery
 
@@ -598,22 +607,29 @@ class QueryLoopRunner:
             if _threshold_applies(ask.query, item.threshold)
         ]
         if not result.ok or candidates is None or len(usable) < 2:
+            # Candidates that were generated but do not fit this metric will not fit later either: the owner is
+            # not sent away to retry, only told how to go on.
+            unusable = result.ok and candidates is not None
+            why = "门槛候选不能用于这个指标" if unusable else "门槛候选暂时生成不了"
+            way = "可以直接说明门槛。" if unusable else "请稍后再试，或直接说明门槛。"
             step_record.status = "FAILED"
-            step_record.description = "门槛候选生成失败或不能用于这个指标，未执行计算。"
+            step_record.description = (
+                "门槛候选不能用于这个指标" if unusable else "门槛候选生成失败"
+            ) + "，未执行计算。"
             await emit(step_record)
             return LoopResult(
                 kind="cannot_answer",
-                text="门槛候选暂时生成不了，没有执行计算。",
+                text=f"{why}，没有执行计算。",
                 blocks=[
                     compose_notice(
-                        "门槛候选暂时生成不了，没有执行计算。请稍后再试，或直接说明门槛。",
+                        f"{why}，没有执行计算。{way}",
                         title="没能确认门槛",
                         tone="warning",
                     )
                 ],
                 process_steps=process_steps,
                 trace=trace,
-                suggested_actions=reanswer_actions(entry_public_id),
+                suggested_actions=[*_alternative_actions([], permission_codes), *reanswer_actions(entry_public_id)],
                 read_only=True,
             )
         record = IssuedLoopClarification(
@@ -630,7 +646,7 @@ class QueryLoopRunner:
         offered = "候选：" + "、".join(item.label for item in usable)
         step_record.description = offered
         if len(step_record.calls[0].conditions) < _CONDITION_LIMIT:
-            step_record.calls[0].conditions.append(offered)
+            step_record.calls[0].conditions.append(offered[:120])
         step_record.status = "COMPLETED"
         await emit(step_record)
         return LoopResult(
@@ -663,6 +679,7 @@ class QueryLoopRunner:
         step_record: LoopTraceStep,
         step_started: float,
         entry_public_id: str,
+        permission_codes: frozenset[str],
     ) -> LoopResult:
         entry = AMBIGUITY_REGISTRY.get(ask.ambiguity_key)
         step_record.title = _CALIBER_TITLE
@@ -683,7 +700,7 @@ class QueryLoopRunner:
                 ],
                 process_steps=process_steps,
                 trace=trace,
-                suggested_actions=reanswer_actions(entry_public_id),
+                suggested_actions=[*_alternative_actions([], permission_codes), *reanswer_actions(entry_public_id)],
                 read_only=True,
             )
         options = [
@@ -720,11 +737,12 @@ class QueryLoopRunner:
                 blocks=[compose_notice("这个口径卡暂时无法展示，请稍后再试。", title="口径卡不可用", tone="warning")],
                 process_steps=process_steps,
                 trace=trace,
-                suggested_actions=reanswer_actions(entry_public_id),
+                suggested_actions=[*_alternative_actions([], permission_codes), *reanswer_actions(entry_public_id)],
                 read_only=True,
             )
-        # The card is the wait itself; the step is recorded as waiting but not shown as a completed lookup.
+        # The card is the wait itself: the step is recorded and shown as waiting, never as a completed lookup.
         step_record.status = "WAITING"
+        await emit(step_record)
         return LoopResult(
             kind="ask",
             text=interaction.prompt,
@@ -910,6 +928,7 @@ def _answer_suggestions(nominated: list[AnswerSuggestion]) -> list[AnswerSuggest
         kept.append(AnswerSuggestion(label=label, write=item.write))
     return kept
 
+
 def _trace_calls(first_pass: list[LoopToolResult], final: list[LoopToolResult]) -> list[LoopTraceToolCall]:
     """Every attempt in nomination order: a retried call keeps its first failure ahead of its last attempt."""
 
@@ -1019,10 +1038,7 @@ def _ungrounded_numbers(text: str, results: list[Any]) -> bool:
 
     for result in results:
         walk(result)
-    return any(
-        token not in allowed
-        for token in _NUMBER_RE.findall(text.replace(",", ""))
-    )
+    return any(token not in allowed for token in _NUMBER_RE.findall(text.replace(",", "")))
 
 
 def _alternative_actions(alternatives: list[Any], permission_codes: frozenset[str]) -> list[AgentUIAction]:

@@ -84,7 +84,11 @@ const failure = computed<FeedbackError>(() => ({
   description: failureDetail.value,
   retryable: true,
 }))
-const isEmpty = computed(() => trace.value !== null && trace.value.steps.length === 0)
+/** Empty only when nothing at all is on record; unreadable records and earlier attempts are still something to look back at. */
+const isEmpty = computed(() => {
+  const current = trace.value
+  return current !== null && current.steps.length === 0 && current.invalid_steps === 0 && current.previous.length === 0
+})
 /** `N 步 · X 秒`, empty when nothing was recorded; the paper head shows it wide, the body repeats it on narrow viewports. */
 const stepSummary = computed<string>(() => (
   trace.value !== null && trace.value.steps.length > 0

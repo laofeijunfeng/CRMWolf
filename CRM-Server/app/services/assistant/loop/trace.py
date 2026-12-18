@@ -333,6 +333,7 @@ def read_stored_trace(raw: object) -> tuple[list[LoopTraceStep], int]:
             steps.append(LoopTraceStep.model_validate(trimmed))
         except ValidationError:
             invalid += 1
+            continue
         invalid += dropped
     return steps, invalid
 

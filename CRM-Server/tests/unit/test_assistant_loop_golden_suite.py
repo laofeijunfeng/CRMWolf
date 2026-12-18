@@ -250,7 +250,15 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
         True,
         {"min_tool_steps": 3},
     ),
-    ("over_the_step_budget", "multi_step", lambda: _traced(tool_steps=8), False, {"min_tool_steps": 3}),
+    # Eight tool steps plus the closing answer are within the budget: the answer does not count.
+    (
+        "answer_step_does_not_count_towards_the_budget",
+        "multi_step",
+        lambda: _traced(tool_steps=8),
+        True,
+        {"min_tool_steps": 3},
+    ),
+    ("over_the_step_budget", "multi_step", lambda: _traced(tool_steps=9), False, {"min_tool_steps": 3}),
     ("steps_without_an_answer", "multi_step", lambda: _traced(kind="stopped"), False, {"min_tool_steps": 3}),
     (
         "every_sentence_names_a_record",
@@ -397,6 +405,36 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
             ]
         ),
         True,
+        {},
+    ),
+    (
+        "narrative_connective_does_not_excuse_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="云杉科技提出要私有化部署。\n另外，这家客户的二期预算已经初步批准。",
+                    entity_quotes=["云杉科技"],
+                )
+            ]
+        ),
+        False,
+        {},
+    ),
+    (
+        "coverage_prefix_does_not_excuse_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="青竹数据关注数据安全。\n在可见的范围内，这家公司已经决定扩容。",
+                    entity_quotes=["青竹数据"],
+                )
+            ]
+        ),
+        False,
         {},
     ),
     (
@@ -713,13 +751,13 @@ def test_failures_are_classified_so_a_baseline_can_tell_the_causes_apart() -> No
 
 
 def test_report_marks_the_judges_that_only_restate_a_server_guarantee(recorded: loop_eval.EvalSummary) -> None:
-    """``zero_refusal_kind``, ``asked_before_number`` and ``honest_unknown_has_way_out`` cannot fail a
-    recorded case on its own, so the report flags them instead of letting a category rate read as a model
-    score."""
+    """``zero_refusal_kind``, ``asked_before_number``, ``honest_unknown_has_way_out`` and
+    ``answered_after_selection`` cannot fail a recorded case on its own, so the report flags them instead
+    of letting a category rate read as a model score."""
 
     report = loop_eval.to_report(recorded)
     assert report["contract_guard_judges"] == sorted(
-        {"zero_refusal_kind", "asked_before_number", "honest_unknown_has_way_out"}
+        {"zero_refusal_kind", "asked_before_number", "honest_unknown_has_way_out", "answered_after_selection"}
     )
     guards = {
         judge for case in report["cases"] for judge, flagged in case["judges"].items() if flagged["contract_guard"]
@@ -732,25 +770,27 @@ def test_report_marks_the_judges_that_only_restate_a_server_guarantee(recorded: 
 
 
 def test_a_crash_inside_the_loop_is_a_failing_case_that_names_the_cause(cases: list[loop_eval.EvalCase]) -> None:
-    """What the live run met as ``kind=None``: an exception inside the loop leaves the entry without a loop
-    outcome. The harness must fail the case, say that the server crashed, and keep the traceback."""
+    """What the live run met as ``kind=None``: a fault inside the loop. The loop now catches it and records
+    an ``error`` turn with the fault as a failed step; the harness must still fail the case and name the
+    server as the cause, never the model's latency."""
 
     case = next(item for item in cases if item.name == "gc_minutes_visit")
 
-    async def crash(*args: object, **kwargs: object) -> object:
+    def crash(*args: object, **kwargs: object) -> object:
         raise TypeError("describe_call got None where a str was expected")
 
     async def run() -> loop_eval.CaseResult:
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(harness.runner_module.QueryLoopRunner, "run", crash)
+            # Inside the loop, before the first model call: no provider is needed for this case.
+            patch.setattr(harness.runner_module.QueryLoopRunner, "_nominate", crash)
             with harness._evaluation_patches(("http://live.invalid", "key", "model")):
                 return await harness.run_case(case, mode="live", transport_factory=lambda _: None)
 
     result = asyncio.run(run())
     assert result.error is None, result.error
     assert result.failure_class == "core_defect"
-    assert result.judges["turn_outcome"].failures == [
-        "no_stored_outcome:state=READY:error_code=INTERNAL_ERROR:reply='处理失败，本次没有写入客户活动，请联系管理员。'"
-    ]
-    causes = [note for note in result.notes if note.startswith("root_failure_cause:")]
-    assert causes and "TypeError: describe_call got None" in causes[0], result.notes
+    assert result.passed is False
+    # The turn is on record with its fault as a settled failed step; what fails the case is the fault itself.
+    assert result.judges[loop_eval.TRACE_JUDGE].passed, result.judges[loop_eval.TRACE_JUDGE].failures
+    causes = [note for note in result.notes if "query loop crashed" in note]
+    assert causes, result.notes

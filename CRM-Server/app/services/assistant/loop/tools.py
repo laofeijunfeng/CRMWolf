@@ -109,8 +109,15 @@ class LoopToolExecutor:
                     asyncio.to_thread(self._sync_call, tool, call, call_context),
                     timeout=remaining,
                 )
-            # The record's name comes from the server's own resolver, never from the nomination's text.
-            subject_name = await asyncio.to_thread(_subject_name, call, call_context)
+            # The record's name comes from the server's own resolver, never from the nomination's text. The
+            # lookup is decoration: it shares what is left of the call's deadline and cannot fail the call.
+            try:
+                subject_name = await asyncio.wait_for(
+                    asyncio.to_thread(_subject_name, call, call_context),
+                    timeout=max(0.05, deadline_at - monotonic()),
+                )
+            except Exception:
+                subject_name = None
             described = describe_call(call, result, subject_name=subject_name)
             scope_clipped, scope_clip_reason = scope_of(result)
             return LoopToolResult(
@@ -176,7 +183,7 @@ def _subject_name(call: LoopToolCall, context: AgentToolContext) -> str | None:
     """The record's own name as the server resolves it for this caller; None when it cannot be confirmed."""
 
     from app.schemas.assistant_conversation import ConversationRecordRef
-    from app.services.assistant.context_records import UnviewableRecordError, resolve_records
+    from app.services.assistant.context_records import resolve_records
 
     query = getattr(call, "query", None)
     ref = getattr(query, "subject", None) or getattr(query, "related_to", None)
@@ -196,7 +203,7 @@ def _subject_name(call: LoopToolCall, context: AgentToolContext) -> str | None:
             ],
             permission_codes=context.permission_codes,
         )
-    except (UnviewableRecordError, ValueError):
+    except Exception:
         return None
     return resolved[0].name if resolved else None
 
