@@ -82,7 +82,7 @@ describe('SalesAssistant direct-create drafts', () => {
 
     expect(api.conversationCommand).toHaveBeenCalledTimes(1)
     expect(api.conversationCommand.mock.calls[0]?.[0]).toMatchObject({
-      task_public_id: 'task-contact', expected_version: 5,
+      conversation_id: 'conversation-1', task_public_id: 'task-contact', expected_version: 5,
       input: { kind: 'submit_form', form_revision: 2, choice: 'defer', action_id: 'act-contact', expected_version: 3 },
     })
     expect(sentInput()).not.toHaveProperty('values')
@@ -133,7 +133,7 @@ describe('SalesAssistant direct-create drafts', () => {
     await button('开票抬头 · 睿狐科技').trigger('click')
     await flushPromises()
 
-    expect(api.focusConversation).toHaveBeenCalledWith('task-invoice', 5)
+    expect(api.focusConversation).toHaveBeenCalledWith('task-invoice', 5, 'conversation-1')
     expect(api.pendingDrafts).toHaveBeenCalledTimes(2)
   })
 })

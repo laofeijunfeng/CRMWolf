@@ -18,6 +18,7 @@ from app.api import (
     acquisition_sources,
     approval_ai,
     approvals,
+    assistant_settings,
     auth,
     business_journeys,
     contracts,
@@ -162,6 +163,7 @@ api_router.include_router(license_application_router)  # 新增:License申请管
 # === AI 相关路由 ===
 api_router.include_router(ai_config_router)
 api_router.include_router(assistant_router)
+api_router.include_router(assistant_settings.router)
 api_router.include_router(im_bots_router)
 api_router.include_router(frontend_logs_router)
 

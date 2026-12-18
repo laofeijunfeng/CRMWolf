@@ -346,14 +346,7 @@ export interface ConversationStreamHandlers {
 }
 
 export async function conversationTextStream(
-  input: {
-    text: string
-    client_request_id: string
-    expected_version: number
-    mentioned_customer_public_id?: string | null | undefined
-    attachments?: ConversationAttachmentRef[] | undefined
-    explicit_action?: string | null | undefined
-  },
+  input: ConversationTextInput,
   handlers: ConversationStreamHandlers,
   options?: { signal?: AbortSignal | undefined }
 ): Promise<void> {
@@ -436,44 +429,57 @@ export async function conversationTextStream(
   }
 }
 
+/** A record the user pointed the assistant at: an `@` pick wins over the same kind carried in from the page. */
+export interface ConversationRecordRef {
+  kind: 'customer' | 'opportunity' | 'contract'
+  id: string
+  source: 'mention' | 'page'
+}
+
+/** One text send; every conversation request names the conversation it belongs to. */
+export interface ConversationTextInput {
+  conversation_id: string
+  text: string
+  client_request_id: string
+  expected_version: number
+  records?: ConversationRecordRef[] | undefined
+  attachments?: ConversationAttachmentRef[] | undefined
+  explicit_action?: string | null | undefined
+}
+
 export const assistantApi = {
+  /** Opens the owner's latest conversation, creating the first one; a named conversation is read with `getConversation`. */
   async openConversation(): Promise<ConversationView> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/open')
     return ConversationViewSchema.parse(payload)
   },
-  async getConversation(before?: number): Promise<ConversationView> {
+  async getConversation(conversationId: string, before?: number): Promise<ConversationView> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
-    const payload: unknown = await request.get('/v1/assistant/conversation', { params: { before } })
+    const payload: unknown = await request.get('/v1/assistant/conversation', { params: { conversation_id: conversationId, before } })
     return ConversationViewSchema.parse(payload)
   },
-  async conversationRequestStatus(clientRequestId: string): Promise<ConversationRequestStatus> {
+  async conversationRequestStatus(clientRequestId: string, conversationId: string): Promise<ConversationRequestStatus> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.get(
       `/v1/assistant/conversation/requests/${encodeURIComponent(clientRequestId)}`,
-      { timeout: CONVERSATION_STATUS_TIMEOUT_MS }
+      { params: { conversation_id: conversationId }, timeout: CONVERSATION_STATUS_TIMEOUT_MS }
     )
     return ConversationRequestStatusSchema.parse(payload)
   },
-  async conversationText(input: {
-    text: string
-    client_request_id: string
-    expected_version: number
-    mentioned_customer_public_id?: string | null | undefined
-    attachments?: ConversationAttachmentRef[] | undefined
-    explicit_action?: string | null | undefined
-  }): Promise<ConversationReply> {
+  async conversationText(input: ConversationTextInput): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/messages', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
   conversationTextStream,
-  async stopConversationEntry(entryId: string): Promise<{ stopped: boolean }> {
+  async stopConversationEntry(entryId: string, conversationId: string): Promise<{ stopped: boolean }> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- small closed response
-    const payload: unknown = await request.post(`/v1/assistant/conversation/entries/${encodeURIComponent(entryId)}/stop`)
+    const payload: unknown = await request.post(`/v1/assistant/conversation/entries/${encodeURIComponent(entryId)}/stop`, { conversation_id: conversationId })
     return z.object({ stopped: z.boolean() }).parse(payload)
   },
   async reanswer(input: {
+    conversation_id: string
     entry_id: string
     mode: 'again' | 'detailed' | 'brief'
     expected_version: number
@@ -484,6 +490,7 @@ export const assistantApi = {
     return ConversationReplySchema.parse(payload)
   },
   async createMetricRequest(input: {
+    conversation_id: string
     entry_id: string
     action_id: string
     client_request_id: string
@@ -513,11 +520,12 @@ export const assistantApi = {
       { responseType: 'blob' }
     )
     if (!(payload instanceof Blob)) {
-      throw new Error('Invalid attachment blob response')
+      throw new Error('Invalid attachment blob')
     }
     return window.URL.createObjectURL(payload)
   },
   async conversationPagination(input: {
+    conversation_id: string
     action_id: string
     expected_version: number
     client_request_id: string
@@ -527,6 +535,7 @@ export const assistantApi = {
     return ConversationReplySchema.parse(payload)
   },
   async conversationRefinement(input: {
+    conversation_id: string
     action_id: string
     expected_version: number
     client_request_id: string
@@ -536,6 +545,7 @@ export const assistantApi = {
     return ConversationReplySchema.parse(payload)
   },
   async conversationClarification(input: {
+    conversation_id: string
     submit_action_id: string
     value: string
     expected_version: number
@@ -545,28 +555,28 @@ export const assistantApi = {
     const payload: unknown = await request.post('/v1/assistant/conversation/clarification', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
-  async retryConversationEntry(entryId: string, expectedVersion: number): Promise<ConversationReply> {
+  async retryConversationEntry(entryId: string, conversationId: string, expectedVersion: number): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post(
       `/v1/assistant/conversation/entries/${encodeURIComponent(entryId)}/retry`,
-      { expected_version: expectedVersion },
+      { conversation_id: conversationId, expected_version: expectedVersion },
       { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS }
     )
     return ConversationReplySchema.parse(payload)
   },
-  async conversationChoice(input: { entry_id: string; choice: 'CONTINUE' | 'NEW' | 'CANCEL'; client_request_id: string; expected_version: number }): Promise<ConversationReply> {
+  async conversationChoice(input: { conversation_id: string; entry_id: string; choice: 'CONTINUE' | 'NEW' | 'CANCEL'; client_request_id: string; expected_version: number }): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/choices', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
-  async conversationCommand(input: { task_public_id: string; input: SubmitAssistantInput; expected_version: number }): Promise<ConversationReply> {
+  async conversationCommand(input: { conversation_id: string; task_public_id: string; input: SubmitAssistantInput; expected_version: number }): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/commands', input, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
-  async resumeConversation(): Promise<ConversationReply> {
+  async resumeConversation(conversationId: string): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
-    const payload: unknown = await request.post('/v1/assistant/conversation/resume', undefined, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
+    const payload: unknown = await request.post('/v1/assistant/conversation/resume', { conversation_id: conversationId }, { timeout: CONVERSATION_UNDERSTANDING_TIMEOUT_MS })
     return ConversationReplySchema.parse(payload)
   },
   /** Refetch on team switch; the fingerprint changes only when the visible list does. */
@@ -580,11 +590,11 @@ export const assistantApi = {
     const payload: unknown = await request.get('/v1/assistant/pending-drafts')
     return z.array(PendingEntityDraftSchema).parse(payload)
   },
-  /** Open one 「待补充」 draft as the conversation's live card. */
-  async focusConversation(taskPublicId: string, expectedVersion: number): Promise<ConversationReply> {
+  /** Open one waiting task of this conversation (a parked 「待补充」 draft or a pending card) as the live card. */
+  async focusConversation(taskPublicId: string, expectedVersion: number, conversationId: string): Promise<ConversationReply> {
     // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
     const payload: unknown = await request.post('/v1/assistant/conversation/focus', {
-      task_public_id: taskPublicId, expected_version: expectedVersion
+      conversation_id: conversationId, task_public_id: taskPublicId, expected_version: expectedVersion
     })
     return ConversationReplySchema.parse(payload)
   },

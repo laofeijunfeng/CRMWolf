@@ -384,7 +384,7 @@ async def test_composer_reply_to_unmatched_title_binds_that_customer_in_the_same
     ))
     initial = service.open(session, team_id=1, user_id=2)
 
-    response = await service.submit_text(session, team_id=1, user_id=2, request=text(initial.version, "睿狐科技"))
+    response = await service.submit_text(session, team_id=1, user_id=2, request=text(initial, "睿狐科技"))
 
     assert response.submission is not None and response.submission.task_public_id == task.public_id
     assert session.query(AssistantTask).count() == 1
@@ -724,7 +724,7 @@ async def test_supplement_never_fills_two_parked_drafts_at_once(db, monkeypatch)
     initial = service.open(session, team_id=1, user_id=2)
 
     response = await service.submit_text(
-        session, team_id=1, user_id=2, request=text(initial.version, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
+        session, team_id=1, user_id=2, request=text(initial, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
     )
 
     assert response.submission is None
@@ -748,7 +748,7 @@ async def test_opening_a_parked_draft_makes_it_the_live_card_once(db, monkeypatc
     initial = service.open(session, team_id=1, user_id=2)
 
     reply = service.focus(session, team_id=1, user_id=2, request=ConversationFocusRequest(
-        task_public_id=task.public_id, expected_version=initial.version,
+        conversation_id=initial.public_id, task_public_id=task.public_id, expected_version=initial.version,
     ))
 
     view = reply.conversation
@@ -757,11 +757,11 @@ async def test_opening_a_parked_draft_makes_it_the_live_card_once(db, monkeypatc
     assert (block.state, [option.value for option in block.options]) == ("ACTIVE", ["resume", "cancel"])
     with pytest.raises(ConversationConflict):
         service.focus(session, team_id=1, user_id=2, request=ConversationFocusRequest(
-            task_public_id=task.public_id, expected_version=initial.version,
+            conversation_id=initial.public_id, task_public_id=task.public_id, expected_version=initial.version,
         ))
     with pytest.raises(ConversationConflict):
         service.focus(session, team_id=1, user_id=9, request=ConversationFocusRequest(
-            task_public_id=task.public_id, expected_version=0,
+            conversation_id=initial.public_id, task_public_id=task.public_id, expected_version=0,
         ))
 
 
@@ -777,7 +777,7 @@ async def test_supplement_in_conversation_resumes_the_only_parked_draft(db, monk
     initial = service.open(session, team_id=1, user_id=2)
 
     response = await service.submit_text(
-        session, team_id=1, user_id=2, request=text(initial.version, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
+        session, team_id=1, user_id=2, request=text(initial, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
     )
 
     assert response.submission is not None and response.submission.task_public_id == task.public_id

@@ -32,11 +32,11 @@ describe('assistant retry API', () => {
       submission: null,
     })
 
-    await assistantApi.retryConversationEntry('acm_1', 3)
+    await assistantApi.retryConversationEntry('acm_1', 'asc_1', 3)
 
     expect(requestPost).toHaveBeenCalledWith(
       '/v1/assistant/conversation/entries/acm_1/retry',
-      { expected_version: 3 },
+      { conversation_id: 'asc_1', expected_version: 3 },
       { timeout: 190_000 },
     )
     const body = requestPost.mock.calls[0]?.[1] as Record<string, unknown>

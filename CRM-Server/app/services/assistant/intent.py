@@ -144,7 +144,14 @@ INTENT_FIELD = "intent"
 
 
 def open_verdict_task(
-    db: Session, *, team_id: int, user_id: int, key: str, goal: str, verdict: IntentVerdict
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    key: str,
+    goal: str,
+    verdict: IntentVerdict,
+    conversation_id: int | None = None,
 ) -> AssistantTask:
     """Accept the task a verdict names; an unsure create waits on one entity-vs-activity question."""
 
@@ -152,7 +159,10 @@ def open_verdict_task(
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
     from app.services.assistant.turns import accept_create
 
-    task = accept_create(db, team_id=team_id, user_id=user_id, key=key, goal=goal, task_kind=verdict.task_kind)
+    task = accept_create(
+        db, team_id=team_id, user_id=user_id, key=key, goal=goal, task_kind=verdict.task_kind,
+        conversation_id=conversation_id,
+    )
     if verdict.route != "intent_question" or task.version != 0:
         return task
     if verdict.task_kind == "customer_activity":

@@ -50,7 +50,7 @@ afterEach(() => {
 })
 
 describe('SalesAssistant @customer mention', () => {
-  it('searches customers after @, picks one with the keyboard, and sends it as the mentioned customer', async () => {
+  it('searches customers after @, picks one with the keyboard, and sends it as a mention record', async () => {
     const mounted = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
     wrapper = mounted
     await flushPromises()
@@ -60,7 +60,7 @@ describe('SalesAssistant @customer mention', () => {
     expect(mounted.get('[data-assistant-mention-popover]').attributes('role')).toBe('listbox')
     await vi.advanceTimersByTimeAsync(200)
     await flushPromises()
-    expect(getCustomers).toHaveBeenCalledWith({ search: '睿狐', limit: 8 })
+    expect(getCustomers).toHaveBeenCalledWith({ search: '睿狐', limit: 6 })
     const options = mounted.findAll('[data-assistant-mention-popover] [role="option"]')
     expect(options.map(option => option.text())).toEqual(['睿狐科技', '睿狐数据'])
     expect(options.map(option => option.attributes('aria-selected'))).toEqual(['true', 'false'])
@@ -82,8 +82,10 @@ describe('SalesAssistant @customer mention', () => {
     await flushPromises()
 
     expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({
-      text: '联系张总确认演示时间', mentioned_customer_public_id: 'cus_2',
+      text: '联系张总确认演示时间', conversation_id: 'asc_1',
+      records: [{ kind: 'customer', id: 'cus_2', source: 'mention' }],
     }))
+    expect(conversationText.mock.calls[0]?.[0]).not.toHaveProperty('mentioned_customer_public_id')
   })
 
   it('closes the popover on Escape without picking, and a picked customer can be removed before sending', async () => {
@@ -95,7 +97,7 @@ describe('SalesAssistant @customer mention', () => {
     await textarea.setValue('@')
     await vi.advanceTimersByTimeAsync(200)
     await flushPromises()
-    expect(getCustomers).toHaveBeenCalledWith({ limit: 8 })
+    expect(getCustomers).toHaveBeenCalledWith({ limit: 6 })
     await textarea.trigger('keydown', { key: 'Escape' })
     expect(mounted.find('[data-assistant-mention-popover]').exists()).toBe(false)
     expect(mounted.find('[data-assistant-mention-chip]').exists()).toBe(false)
@@ -111,7 +113,7 @@ describe('SalesAssistant @customer mention', () => {
     await textarea.setValue('联系张总')
     await mounted.get('button[aria-label="发送"]').trigger('click')
     await flushPromises()
-    expect(conversationText.mock.calls[0]?.[0]).not.toHaveProperty('mentioned_customer_public_id')
+    expect(conversationText.mock.calls[0]?.[0]).not.toHaveProperty('records')
   })
 
   it('keeps the popover open with the textarea focused after clicking the @ button, and closes on focus outside the composer', async () => {
@@ -146,8 +148,8 @@ describe('SalesAssistant @customer mention', () => {
     const popoverText = (): string => mounted.get('[data-assistant-mention-popover]').text()
 
     await textarea.setValue('@')
-    expect(popoverText()).toContain('正在搜索客户…')
-    expect(popoverText()).not.toContain('未找到匹配的客户')
+    expect(popoverText()).toContain('正在搜索…')
+    expect(popoverText()).not.toContain('没有找到匹配的记录')
     await vi.advanceTimersByTimeAsync(200)
     await flushPromises()
     expect(mounted.findAll('[role="option"]')).toHaveLength(2)
@@ -166,10 +168,10 @@ describe('SalesAssistant @customer mention', () => {
     getCustomers.mockResolvedValueOnce([])
     await textarea.setValue('@')
     expect(mounted.findAll('[role="option"]')).toHaveLength(0)
-    expect(popoverText()).toContain('正在搜索客户…')
+    expect(popoverText()).toContain('正在搜索…')
     await vi.advanceTimersByTimeAsync(200)
     await flushPromises()
-    expect(popoverText()).toContain('未找到匹配的客户')
-    expect(popoverText()).not.toContain('正在搜索客户…')
+    expect(popoverText()).toContain('没有找到匹配的记录')
+    expect(popoverText()).not.toContain('正在搜索…')
   })
 })

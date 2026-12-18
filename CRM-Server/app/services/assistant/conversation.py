@@ -7,7 +7,7 @@ import inspect
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from time import monotonic
-from typing import TYPE_CHECKING, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, cast
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -29,27 +29,35 @@ from app.schemas.assistant_conversation import (
     ConversationFocusRequest,
     ConversationKindRequest,
     ConversationLink,
+    ConversationListResponse,
     ConversationMessage,
     ConversationMessageAttachment,
-    ConversationMessageMention,
+    ConversationMessageRecord,
     ConversationPaginationRequest,
+    ConversationPendingCounts,
     ConversationProjection,
     ConversationReanswerRequest,
+    ConversationRecordRef,
     ConversationRefinementRequest,
     ConversationReply,
     ConversationRequestStatus,
+    ConversationSummary,
     ConversationTextRequest,
     ConversationView,
+    ConversationWaitingHint,
     PreparedSubmission,
 )
 from app.services import file_storage as file_storage_module
+from app.services.agent.bi.ambiguity_registry import AMBIGUITY_REGISTRY
 from app.services.agent.principal import AgentPrincipal
 from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_cursor
 from app.services.agent.query.result_sets import sign_query_results
 from app.services.agent.query.schemas import CRMQuerySpec, EntityRef
 from app.services.agent.semantic_plan import AgentSemanticPlan
 from app.services.agent.ui.schemas import AgentUIEnvelope, PaginationBlock, TurnUIPlan
+from app.services.assistant import loop_context, pending_summary
 from app.services.assistant.capability_registry import BY_KIND, capability, entity_capability, entity_kind_for
+from app.services.assistant.context_records import ResolvedRecord, UnviewableRecordError, resolve_records
 from app.services.assistant.contracts import (
     ENTITY_KINDS,
     AcceptedProposalReceipt,
@@ -79,7 +87,9 @@ from app.services.assistant.intent import (
     open_verdict_task,
     verdict_for_explicit_action,
 )
+from app.services.assistant.loop.contracts import LoopRecordContext, LoopResult, LoopTraceStep, LoopUserPreferences
 from app.services.assistant.model_transport import AssistantLLMError
+from app.services.assistant.preferences import registered_meaning
 from app.services.assistant.presentation import task_view
 from app.services.assistant.reply_cards import ReplyCategory, parse_reply_category
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT
@@ -104,6 +114,9 @@ from app.utils.time import business_now
 
 logger = get_logger(__name__)
 _LOOP_STOP_REQUESTS: set[str] = set()
+# The stored record context of a send: carried into a re-answer or a re-judged sentence so the loop and the
+# write intake see the same @ / page records the owner attached to the original question.
+_RECORD_CONTEXT_KEYS = ("records", "record_names", "mentioned_customer_public_id", "mentioned_customer_name")
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -114,6 +127,7 @@ if TYPE_CHECKING:
     from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
     from app.models.assistant_metric_request import AssistantMetricRequest
     from app.models.customer import Customer
+    from app.services.agent.bi.ambiguity_registry import AmbiguityCandidate
     from app.services.agent.bi.orchestrator import (
         AnalysisContextState,
         BIAnalyticsOrchestrator,
@@ -278,15 +292,93 @@ class ConversationService:
                         )
             except TaskStateConflictError:
                 db.rollback()
-        return self.read(db, team_id=team_id, user_id=user_id)
+        return self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id)
 
-    def read(self, db: Session, *, team_id: int, user_id: int, before: int | None = None) -> ConversationView:
-        conversation = crud.owned_conversation(db, team_id=team_id, user_id=user_id)
-        if conversation is None:
-            raise crud.ConversationConflict("请先打开销售助手会话。")
+    def create_conversation_summary(self, db: Session, *, team_id: int, user_id: int) -> ConversationSummary:
+        """Start a conversation for this owner and return its history-list row, the same shape the list returns.
+
+        The latest empty conversation is reused instead of piling up blanks.
+        """
+
+        latest = crud.latest_conversation(db, team_id=team_id, user_id=user_id)
+        conversation = (
+            latest
+            if latest is not None and not crud.has_entries(db, latest)
+            else crud.create_conversation(db, team_id=team_id, user_id=user_id)
+        )
+        counts = pending_summary.counts_by_conversation(pending_summary.collect(db, team_id=team_id, user_id=user_id))
+        return _conversation_summary(db, conversation, counts.get(conversation.id))
+
+    def list_conversations(
+        self, db: Session, *, team_id: int, user_id: int, q: str = "", cursor: str | None = None
+    ) -> ConversationListResponse:
+        """The owner's conversations, newest activity first; each row carries its own pending counts."""
+
+        rows, next_cursor = crud.list_conversations(db, team_id=team_id, user_id=user_id, q=q, cursor=cursor)
+        items = pending_summary.collect(db, team_id=team_id, user_id=user_id)
+        counts = pending_summary.counts_by_conversation(items)
+        return ConversationListResponse(
+            items=[_conversation_summary(db, row, counts.get(row.id)) for row in rows], next_cursor=next_cursor
+        )
+
+    def rename_conversation(
+        self, db: Session, *, team_id: int, user_id: int, public_id: str, title: str, expected_version: int
+    ) -> ConversationSummary:
+        conversation = self._conversation(db, team_id, user_id, public_id)
+        cleaned = " ".join(title.split())
+        if not cleaned:
+            raise crud.ConversationConflict("请输入会话标题。")
+        crud.rename_conversation(db, conversation, title=cleaned[:80], expected_version=expected_version)
+        counts = pending_summary.counts_by_conversation(pending_summary.collect(db, team_id=team_id, user_id=user_id))
+        return _conversation_summary(db, conversation, counts.get(conversation.id))
+
+    def delete_conversation(self, db: Session, *, team_id: int, user_id: int, public_id: str) -> None:
+        """Deleting is irreversible for the owner: unsent drafts are voided, written facts are untouched."""
+
+        from app.services.assistant.proposals import has_unresolved_proposal_claim
+        from app.services.assistant.task_state import InvalidTaskTransitionError, TaskStateConflictError
+        from app.services.assistant.turns import has_frozen_disposition_settlement
+
+        conversation = self._conversation(db, team_id, user_id, public_id)
+        if conversation.busy_entry_id is not None:
+            raise crud.ConversationConflict("这段对话还有正在处理的内容，处理完再删除。")
+        tasks = crud.active_tasks(db, conversation)
+        for task in tasks:
+            if task.active_turn_id is not None:
+                raise crud.ConversationConflict("这段对话还有正在处理的内容，处理完再删除。")
+            if (
+                activity_commit_is_unknown(task)
+                or has_unresolved_proposal_claim(db, task)
+                or has_frozen_disposition_settlement(task)
+            ):
+                raise crud.ConversationConflict("这段对话还有结果待核对的内容，核对后再删除。")
+        # Every draft goes first, in the same transaction as the delete: nothing is left half-deleted.
+        for task in tasks:
+            try:
+                apply_task_update(
+                    db,
+                    task,
+                    TaskUpdate(
+                        status="CANCELLED",
+                        clear_waiting=True,
+                        action_actor="USER",
+                        action_name="conversation_deleted",
+                        action_input={"source": "conversation_delete"},
+                    ),
+                )
+            except (InvalidTaskTransitionError, TaskStateConflictError) as exc:
+                db.rollback()
+                raise crud.ConversationConflict("这段对话里有暂时不能作废的草稿，处理后再删除。") from exc
+        crud.soft_delete_conversation(db, conversation)
+        db.commit()
+
+    def read(
+        self, db: Session, *, team_id: int, user_id: int, conversation_id: str, before: int | None = None
+    ) -> ConversationView:
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         db.refresh(conversation)
         rows, older = crud.page(db, conversation, before=before)
-        backfilled_customer_names = self._backfill_mentioned_customer_names(
+        backfilled_record_names = self._backfill_record_names(
             db, team_id=conversation.team_id, user_id=conversation.user_id, rows=rows
         )
         messages: list[ConversationMessage] = []
@@ -304,19 +396,13 @@ class ConversationService:
                     type(exc).__name__,
                 )
                 entry_messages = self._unavailable_messages(row)
-            if backfilled_customer_names:
+            if backfilled_record_names:
                 for msg in entry_messages:
-                    if (
-                        msg.role == "user"
-                        and msg.mentioned_customer is not None
-                        and msg.mentioned_customer.name is None
-                    ):
-                        resolved = backfilled_customer_names.get(msg.mentioned_customer.public_id)
-                        if resolved is not None:
-                            msg.mentioned_customer = ConversationMessageMention(
-                                public_id=msg.mentioned_customer.public_id,
-                                name=resolved,
-                            )
+                    if msg.role != "user":
+                        continue
+                    for record in msg.records:
+                        if record.name is None:
+                            record.name = backfilled_record_names.get(f"{record.kind}:{record.id}")
             messages.extend(entry_messages)
         focused = crud.owned_task(db, conversation, conversation.focused_task_public_id)
         pending = (
@@ -326,7 +412,13 @@ class ConversationService:
         )
         focused_view = task_view(focused, db) if focused else None
         pending_choice = (
-            ConversationBoundary(entry_id=pending.public_id, prompt=pending.reply_text or "是接着刚才，还是另记一件？")
+            ConversationBoundary(
+                entry_id=pending.public_id,
+                prompt=pending.reply_text or "是接着刚才，还是另记一件？",
+                kind="wait_assignment"
+                if pending.command_json.get("boundary_kind") == "wait_assignment"
+                else "task_boundary",
+            )
             if pending
             else None
         )
@@ -336,19 +428,21 @@ class ConversationService:
         return ConversationView(
             public_id=conversation.public_id,
             version=conversation.version,
+            title=conversation.title,
             focused_task=focused_view,
             pending_choice=pending_choice,
+            waiting_hint=_waiting_hint(db, conversation, focused_view),
             messages=messages,
             older_cursor=older,
             has_pending_request=conversation.busy_entry_id is not None,
         )
 
     def request_status(
-        self, db: Session, *, team_id: int, user_id: int, client_request_id: str
+        self, db: Session, *, team_id: int, user_id: int, conversation_id: str, client_request_id: str
     ) -> ConversationRequestStatus:
         """Answer whether a request whose response was lost landed. Never writes or schedules."""
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         entry = crud.request_entry(db, conversation, client_request_id)
         state: Literal["none", "running", "not_saved", "saved"]
         if entry is None:
@@ -361,7 +455,10 @@ class ConversationService:
             state = "not_saved" if resumable else "running"
         else:
             state = "running" if self._turn_in_flight(db, conversation, entry) else "saved"
-        return ConversationRequestStatus(state=state, conversation=self.read(db, team_id=team_id, user_id=user_id))
+        return ConversationRequestStatus(
+            state=state,
+            conversation=self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id),
+        )
 
     def _turn_in_flight(
         self, db: Session, conversation: AssistantConversation, entry: AssistantConversationEntry
@@ -379,8 +476,8 @@ class ConversationService:
         result: list[ConversationMessage] = []
         attachments = _message_attachments(row)
         explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
-        mentioned_customer = _message_mentioned_customer(row)
-        if row.user_text or attachments or explicit_action is not None or mentioned_customer is not None:
+        records = _message_records(row)
+        if row.user_text or attachments or explicit_action is not None or records:
             result.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -389,7 +486,7 @@ class ConversationService:
                     at=at,
                     attachments=attachments,
                     explicit_action=explicit_action,
-                    mentioned_customer=mentioned_customer,
+                    records=records,
                 )
             )
         owned = crud.owned_task(db, conversation, row.task_public_id)
@@ -573,7 +670,7 @@ class ConversationService:
                         for item in items
                         if isinstance(item, dict) and isinstance(item.get("item_id"), str) and item["item_id"].strip()
                     ]
-                    role = (
+                    role: Literal["NONE", "CURRENT", "FINAL"] = (
                         "FINAL"
                         if payload.get("status") == "DONE"
                         else "CURRENT"
@@ -602,8 +699,8 @@ class ConversationService:
         messages: list[ConversationMessage] = []
         attachments = _message_attachments(row)
         explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
-        mentioned_customer = _message_mentioned_customer(row)
-        if row.user_text or attachments or explicit_action is not None or mentioned_customer is not None:
+        records = _message_records(row)
+        if row.user_text or attachments or explicit_action is not None or records:
             messages.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -612,7 +709,7 @@ class ConversationService:
                     at=at,
                     attachments=attachments,
                     explicit_action=explicit_action,
-                    mentioned_customer=mentioned_customer,
+                    records=records,
                 )
             )
         messages.append(
@@ -653,10 +750,10 @@ class ConversationService:
                 pass  # The independently valid immutable actions remain readable.
         return messages
 
-    def _conversation(self, db: Session, team_id: int, user_id: int) -> AssistantConversation:
-        result = crud.owned_conversation(db, team_id=team_id, user_id=user_id)
+    def _conversation(self, db: Session, team_id: int, user_id: int, conversation_id: str) -> AssistantConversation:
+        result = crud.owned_conversation(db, team_id=team_id, user_id=user_id, public_id=conversation_id)
         if result is None:
-            raise crud.ConversationConflict("请先打开销售助手会话。")
+            raise crud.ConversationNotFound("这段对话不存在或已被删除，请刷新后重试。")
         db.refresh(result)
         return result
 
@@ -694,7 +791,9 @@ class ConversationService:
                 if turn.status in {"PENDING", "RUNNING"}:
                     schedule_turn(turn.id)
         return ConversationReply(
-            conversation=self.read(db, team_id=conversation.team_id, user_id=conversation.user_id),
+            conversation=self.read(
+                db, team_id=conversation.team_id, user_id=conversation.user_id, conversation_id=conversation.public_id
+            ),
             submission=submission,
         )
 
@@ -738,13 +837,31 @@ class ConversationService:
         on_step: StepCallback | None = None,
         on_accepted: Callable[[str, int], Awaitable[None]] | None = None,
     ) -> ConversationReply:
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         raw = request.text.strip()
         if not raw and not request.attachments and request.explicit_action not in ENTITY_KINDS:
             raise crud.ConversationConflict("请输入这次客户沟通的内容。")
         payload: dict[str, object] = {"operation": "text", "text": raw}
-        if request.mentioned_customer_public_id:
-            payload["mentioned_customer_public_id"] = request.mentioned_customer_public_id
+        mentioned_customer_id = _mentioned_customer_id(request.records)
+        if mentioned_customer_id:
+            payload["mentioned_customer_public_id"] = mentioned_customer_id
+        if request.records:
+            # Only what the client sent: the claim fingerprints this, and a resend must digest the same.
+            payload["records"] = [record.model_dump(mode="json") for record in request.records]
+        # A resend of a stored request answers from storage, so its records are not looked up again; a new send
+        # is rejected whole, before anything is claimed, when a record is missing or outside the caller's read scope.
+        resolved_records: list[ResolvedRecord] = []
+        if request.records and crud.request_entry(db, conversation, request.client_request_id) is None:
+            try:
+                resolved_records = resolve_records(
+                    db,
+                    team_id=team_id,
+                    user_id=user_id,
+                    records=request.records,
+                    permission_codes=frozenset(self._user_permission_codes(db, team_id=team_id, user_id=user_id)),
+                )
+            except UnviewableRecordError as exc:
+                raise crud.ConversationConflict(str(exc)) from exc
         if request.attachments:
             payload["attachments"] = [item.model_dump(mode="json") for item in request.attachments]
         if request.explicit_action:
@@ -762,26 +879,50 @@ class ConversationService:
             return self._reply(db, conversation, entry)
         if on_accepted is not None:
             await on_accepted(entry.public_id, conversation.version)
-        if request.mentioned_customer_public_id and not (
-            isinstance(entry.command_json.get("mentioned_customer_name"), str)
-            and str(entry.command_json.get("mentioned_customer_name")).strip()
-        ):
-            mentioned = self._resolve_mentioned_customer(
-                db,
-                team_id=team_id,
-                user_id=user_id,
-                public_id=request.mentioned_customer_public_id,
-                require_write=False,
-            )
-            if mentioned is not None and mentioned.account_name and mentioned.account_name.strip():
-                entry.command_json = {
-                    **entry.command_json,
-                    "mentioned_customer_name": mentioned.account_name.strip(),
-                }
-                db.commit()
+        self._store_record_names(db, entry, team_id=team_id, user_id=user_id, resolved=resolved_records)
         return await self._process_root_entry(
             db, conversation, entry, lease_version=lease_version, authorization=authorization, on_step=on_step
         )
+
+    def _store_record_names(
+        self,
+        db: Session,
+        entry: AssistantConversationEntry,
+        *,
+        team_id: int,
+        user_id: int,
+        resolved: list[ResolvedRecord],
+    ) -> None:
+        """Name the records of a stored send once, after the claim.
+
+        Names are server data: they never enter the request fingerprint, and a resend never rewrites the snapshot.
+        """
+
+        stored = entry.command_json.get("record_names")
+        names: dict[str, object] = dict(stored) if isinstance(stored, dict) else {}
+        for record in resolved:
+            current = names.get(f"{record.kind}:{record.id}")
+            if not (isinstance(current, str) and current.strip()):
+                names[f"{record.kind}:{record.id}"] = record.name
+        customer_id = entry.command_json.get("mentioned_customer_public_id")
+        customer_name = names.get(f"customer:{customer_id}") if isinstance(customer_id, str) else None
+        if not isinstance(customer_name, str) and isinstance(customer_id, str) and customer_id.strip():
+            # A send stored before CRM-294 carries only the customer id: name it under the same read check, once.
+            customer = self._resolve_mentioned_customer(
+                db, team_id=team_id, user_id=user_id, public_id=customer_id, require_write=False
+            )
+            if customer is not None and customer.account_name and customer.account_name.strip():
+                customer_name = customer.account_name.strip()
+                names[f"customer:{customer.public_id}"] = customer_name
+        if names == (stored if isinstance(stored, dict) else {}) and (
+            customer_name is None or entry.command_json.get("mentioned_customer_name") == customer_name
+        ):
+            return
+        command: dict[str, object] = {**entry.command_json, "record_names": names}
+        if isinstance(customer_name, str):
+            command["mentioned_customer_name"] = customer_name
+        entry.command_json = command
+        db.commit()
 
     async def retry_entry(
         self,
@@ -789,11 +930,12 @@ class ConversationService:
         *,
         team_id: int,
         user_id: int,
+        conversation_id: str,
         entry_id: str,
         expected_version: int,
         authorization: str | None = None,
     ) -> ConversationReply:
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         entry = crud.owned_entry(db, conversation, entry_id)
         if entry is None:
             raise crud.ConversationConflict("会话状态已变化，请刷新后重试。")
@@ -818,7 +960,7 @@ class ConversationService:
     ) -> ConversationReply:
         """Re-run one read-only answer as a new assistant message; the original stays untouched."""
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         source = crud.owned_entry(db, conversation, request.entry_id)
         if source is None or source.state != "READY":
             raise crud.ConversationConflict("原回答已不可重新回答，请刷新后重试。")
@@ -844,10 +986,11 @@ class ConversationService:
             **entry.command_json,
             "effective_text": _effective_text(source),
             "reanswer_source": source.public_id,
+            **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
         }
         crud.save(db, conversation, entry, lease_version=lease_version)
         tasks = crud.candidates(db, conversation)
-        recent = self.read(db, team_id=team_id, user_id=user_id).messages[-12:]
+        recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[-12:]
         recent_messages = [{"role": message.role, "text": message.text[:2000]} for message in recent]
         return await self._process_loop_entry(
             db,
@@ -869,12 +1012,13 @@ class ConversationService:
         *,
         team_id: int,
         user_id: int,
+        conversation_id: str,
         entry_id: str,
         action_id: str,
     ) -> AssistantMetricRequest:
         from app.services.assistant.metric_requests import create_from_action
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         entry = crud.owned_entry(db, conversation, entry_id)
         if entry is None:
             raise crud.ConversationConflict("这条回答已不可用，请刷新后重试。")
@@ -883,8 +1027,8 @@ class ConversationService:
         except ValueError as exc:
             raise crud.ConversationConflict(str(exc)) from exc
 
-    def stop_entry(self, db: Session, *, team_id: int, user_id: int, entry_id: str) -> bool:
-        conversation = self._conversation(db, team_id, user_id)
+    def stop_entry(self, db: Session, *, team_id: int, user_id: int, conversation_id: str, entry_id: str) -> bool:
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         entry = crud.owned_entry(db, conversation, entry_id)
         if entry is None or entry.state not in {"ROUTING", "ROUTED"}:
             return False
@@ -938,7 +1082,9 @@ class ConversationService:
                     lease_version=lease_version,
                 )
             tasks = crud.candidates(db, conversation)
-            recent = self.read(db, team_id=conversation.team_id, user_id=conversation.user_id).messages[-12:]
+            recent = self.read(
+                db, team_id=conversation.team_id, user_id=conversation.user_id, conversation_id=conversation.public_id
+            ).messages[-12:]
             recent_messages = [{"role": message.role, "text": message.text[:2000]} for message in recent]
             try:
                 attachments = _stored_attachments(entry.command_json.get("attachments"))
@@ -1043,18 +1189,24 @@ class ConversationService:
         recent_messages: list[dict[str, str]],
         allow_write: bool = True,
         mode: str = "answer",
+        force_new: bool = False,
     ) -> ConversationReply:
-        """3.0 entry: session-state-aware loop. The old root classifier is only a write-intake helper."""
+        """3.0 entry: session-state-aware loop. The old root classifier is only a write-intake helper.
 
-        permission_codes = frozenset(
-            self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
-        )
+        `force_new` is set only after the owner answered a wait-assignment card with 「另说一件事」: the write
+        nomination then opens its own task without asking again.
+        """
+
+        team_id, user_id = conversation.team_id, conversation.user_id
+        # Permissions are resolved first and never read a preference: a preference only shapes wording and defaults.
+        permission_codes = frozenset(self._user_permission_codes(db, team_id=team_id, user_id=user_id))
+        preferences = loop_context.build_loop_user_preferences(db, team_id=team_id, user_id=user_id)
         wait = self._current_wait(db, conversation, tasks)
         try:
             result = await self._loop.run(
                 db,
-                team_id=conversation.team_id,
-                user_id=conversation.user_id,
+                team_id=team_id,
+                user_id=user_id,
                 conversation_id=conversation.id,
                 question=text,
                 permission_codes=permission_codes,
@@ -1062,11 +1214,26 @@ class ConversationService:
                 wait=wait,
                 entry_public_id=entry.public_id,
                 mode=mode,
+                records=_stored_records(entry),
+                preferences=preferences,
+                conventions=loop_context.build_loop_team_conventions(db, team_id=team_id),
                 on_step=on_step,
                 stop_check=self._loop_stop_check(db, conversation, entry),
             )
         finally:
             _LOOP_STOP_REQUESTS.discard(entry.public_id)
+        if result.kind == "ask":
+            settled = await self._settle_by_preference(
+                db,
+                conversation,
+                entry,
+                result=result,
+                preferences=preferences,
+                lease_version=lease_version,
+                authorization=authorization,
+            )
+            if settled is not None:
+                return settled
         if result.kind == "handoff_write":
             if not allow_write:
                 return self._finish_message(
@@ -1087,6 +1254,8 @@ class ConversationService:
                 tasks=tasks,
                 recent_messages=recent_messages,
                 on_step=on_step,
+                wait=wait,
+                force_new=force_new,
             )
         if result.kind == "answer_wait":
             if wait is not None and (result.wait_answer or {}).get("target_wait_id") != wait.task_public_id:
@@ -1129,6 +1298,108 @@ class ConversationService:
             )
         return None
 
+    async def _settle_by_preference(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        result: LoopResult,
+        preferences: LoopUserPreferences,
+        lease_version: int,
+        authorization: str | None,
+    ) -> ConversationReply | None:
+        """ADR 0011 §3: a registered ambiguity the owner gave a default meaning is answered without a card.
+
+        It runs the same deterministic execution a click runs. When that fails the ordinary card stays
+        answerable, so the question is never lost. A threshold ask is never settled here.
+        """
+
+        from app.services.agent.bi.orchestrator import BIActionValidationError, validate_issued_clarification
+
+        target = _preference_target(result, preferences)
+        if target is None:
+            return None
+        record, option, candidate = target
+        try:
+            validate_issued_clarification(
+                record,
+                value=option.value,
+                conversation_id=conversation.id,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+            )
+        except BIActionValidationError:
+            return None
+        started = monotonic()
+        try:
+            orchestration = await self._run_clarification(
+                db, conversation, record=record, option=option, authorization=authorization
+            )
+        except Exception as exc:
+            db.rollback()
+            logger.warning(
+                "assistant preference caliber execution failed: entry=%s error_type=%s",
+                entry.public_id,
+                type(exc).__name__,
+            )
+            return None
+        elapsed_ms = int((monotonic() - started) * 1000)
+        term = AMBIGUITY_REGISTRY[record.ambiguity_key].term
+        label = candidate.label
+        caliber = f"「{term}」＝「{label}」"
+        trace = list(result.trace)
+        if trace and trace[-1].status == "WAITING":
+            # The card the owner never saw is recorded as skipped, not as something still waiting for them.
+            trace[-1] = trace[-1].model_copy(update={"status": "SKIPPED", "description": caliber})
+        trace.append(
+            LoopTraceStep(
+                step=len(trace) + 1,
+                title=_PREFERENCE_CALIBER_TITLE,
+                status="COMPLETED",
+                description=caliber,
+                tool_ms=elapsed_ms,
+            )
+        )
+        loop_steps: list[dict[str, object]] = [
+            *result.process_steps,
+            {
+                "key": f"loop_{len(trace)}",
+                "title": _PREFERENCE_CALIBER_TITLE,
+                "status": "COMPLETED",
+                "description": caliber,
+                "elapsed_ms": elapsed_ms,
+                "clipped": False,
+            },
+        ]
+        summary, elapsed = _process_summary([*loop_steps, *orchestration.process_steps])
+        settled = _settled_clarification(record, value=option.value, preference_default=True)
+        return self._finish_bi_orchestration(
+            db,
+            conversation,
+            entry,
+            orchestration,
+            lease_version=lease_version,
+            lead=_BiLead(
+                text=f"按你的偏好，「{term}」按「{label}」计算；可以在下方核对。",
+                steps=loop_steps,
+                command={
+                    "bi_clarification": settled,
+                    "loop_actions": {
+                        **result.loop_actions,
+                        "read_only": True,
+                        "bi_clarification": settled,
+                        "suggested_actions": [],
+                        "text_mentions": [],
+                    },
+                    "loop_trace": [step.model_dump(mode="json") for step in trace],
+                    "process_title": _PROCESS_TITLE,
+                    "process_summary": summary,
+                    "process_elapsed_ms": elapsed,
+                },
+            ),
+        )
+
     def _loop_stop_check(
         self, db: Session, conversation: AssistantConversation, entry: AssistantConversationEntry
     ) -> Callable[[], bool] | None:
@@ -1145,7 +1416,6 @@ class ConversationService:
         lease_version: int,
     ) -> ConversationReply:
         from app.services.assistant.loop.composer import compose_text_block
-        from app.services.assistant.loop.contracts import LoopResult
 
         assert isinstance(result, LoopResult)
         blocks = list(result.blocks)
@@ -1164,16 +1434,7 @@ class ConversationService:
             process_steps = [
                 {"key": "loop_1", "title": "理解问题", "status": "COMPLETED", "elapsed_ms": 0, "clipped": False}
             ]
-        elapsed_ms = sum(
-            int(value)
-            for step in process_steps
-            if isinstance(value := step.get("elapsed_ms"), int)
-        )
-        process_summary = (
-            f"查了 {len(process_steps)} 步 · 耗时 {max(0, round(elapsed_ms / 1000, 1))} 秒"
-            if elapsed_ms > 0
-            else f"查了 {len(process_steps)} 步"
-        )
+        process_summary, elapsed_ms = _process_summary(process_steps)
         query_ui: dict[str, object] = {
             "blocks": serialized_blocks,
             "suggested_actions": [],
@@ -1185,7 +1446,7 @@ class ConversationService:
             "query_ui": query_ui,
             "process_steps": process_steps,
             "loop_trace": [step.model_dump(mode="json") for step in result.trace],
-            "process_title": "查了什么",
+            "process_title": _PROCESS_TITLE,
             "process_summary": process_summary,
             "process_elapsed_ms": elapsed_ms,
             "links": list(result.links),
@@ -1226,6 +1487,8 @@ class ConversationService:
         tasks: list[AssistantTask],
         recent_messages: list[dict[str, str]],
         on_step: StepCallback | None,
+        wait: WaitContext | None = None,
+        force_new: bool = False,
     ) -> ConversationReply:
         """Transitional write handoff: the existing intake still decides the task; never a direct write."""
 
@@ -1245,7 +1508,15 @@ class ConversationService:
         entry.state = "ROUTED"
         crud.save(db, conversation, entry, lease_version=lease_version)
         plan = decision.semantic_plan
-        if plan.speech_act == "CORRECT" or decision.boundary == "AMBIGUOUS" or decision.route == "CLARIFY":
+        if wait is not None and not force_new and not (
+            decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY"
+        ):
+            # ADR 0011 §1: a write nomination never reaches the waiting task. Only a clearly separate
+            # record opens a new task; anything else asks once which one this sentence is about.
+            return self._ask_wait_assignment(db, conversation, entry, text=text, lease_version=lease_version)
+        if not force_new and (
+            plan.speech_act == "CORRECT" or decision.boundary == "AMBIGUOUS" or decision.route == "CLARIFY"
+        ):
             return await self._route(
                 db,
                 conversation,
@@ -1267,7 +1538,7 @@ class ConversationService:
                 db,
                 conversation,
                 entry,
-                target=target if decision.boundary == "CONTINUE" else None,
+                target=target if decision.boundary == "CONTINUE" and not force_new else None,
                 lease_version=lease_version,
             )
         if verdict.route in {"query", "bi_analytics"}:
@@ -1346,6 +1617,7 @@ class ConversationService:
     ) -> ConversationReply:
         from app.schemas.assistant_conversation import ActivityCorrection
         from app.services.assistant.loop.contracts import LoopResult
+
         del authorization
 
         assert isinstance(result, LoopResult)
@@ -1914,7 +2186,7 @@ class ConversationService:
     async def choose(
         self, db: Session, *, team_id: int, user_id: int, request: ConversationChoiceRequest
     ) -> ConversationReply:
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         previous = crud.request_entry(db, conversation, request.client_request_id)
         source = crud.owned_entry(db, conversation, request.entry_id)
         if source is None or (
@@ -1926,16 +2198,19 @@ class ConversationService:
             "entry_id": request.entry_id,
             "choice": request.choice,
         }
+        pointing = source.command_json.get("boundary_kind") == "wait_assignment"
         entry, execute, lease_version = crud.claim(
             db,
             conversation,
             key=request.client_request_id,
             payload=choice_payload,
-            text="接着刚才"
-            if request.choice == "CONTINUE"
-            else "算了，不记了"
-            if request.choice == "CANCEL"
-            else "另记一件",
+            text=(
+                ("回答上面的问题" if pointing else "接着刚才")
+                if request.choice == "CONTINUE"
+                else "算了，不记了"
+                if request.choice == "CANCEL"
+                else ("另说一件事" if pointing else "另记一件")
+            ),
             expected_version=request.expected_version,
             choice_id=source.public_id,
         )
@@ -1957,10 +2232,14 @@ class ConversationService:
                 "text": source_text,
                 "effective_text": source_text,
                 "choice_payload": choice_payload,
+                # The record context belongs to the sentence being re-judged, not to the answer itself.
+                **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
             }
             crud.save(db, conversation, entry, lease_version=lease_version)
             tasks = crud.candidates(db, conversation)
-            recent = self.read(db, team_id=team_id, user_id=user_id).messages[-12:]
+            recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[
+                -12:
+            ]
             recent_messages = [{"role": message.role, "text": message.text[:2000]} for message in recent]
             return await self._process_loop_entry(
                 db,
@@ -1973,6 +2252,8 @@ class ConversationService:
                 tasks=tasks,
                 recent_messages=recent_messages,
                 allow_write=request.choice == "NEW",
+                # ADR 0011 §1: 「另说一件事」 already answered which task this is about; never ask again.
+                force_new=request.choice == "NEW",
             )
         decision = ConversationDecision.model_validate(source.decision_json)
         target = crud.owned_task(db, conversation, decision.target_task_public_id)
@@ -2076,6 +2357,7 @@ class ConversationService:
                 user_id=conversation.user_id,
                 key=f"conv-create-{entry.public_id}",
                 goal=text,
+                conversation_id=conversation.id,
             )
             if source and target.version == 0:
                 authority = load_authority(source)
@@ -2224,6 +2506,7 @@ class ConversationService:
             key=f"conv-create-{entry.public_id}",
             goal=_effective_text(entry),
             verdict=verdict,
+            conversation_id=conversation.id,
         )
         if verdict.route == "intent_question":
             waiting = load_waiting(task)
@@ -2314,7 +2597,7 @@ class ConversationService:
     async def command(
         self, db: Session, *, team_id: int, user_id: int, request: ConversationCommandRequest
     ) -> ConversationReply:
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         payload = request.input
         if payload.kind == "text":
             raise crud.ConversationConflict("普通文本必须先判断这次沟通的归属。")
@@ -2357,19 +2640,30 @@ class ConversationService:
         return self._accept(db, conversation, entry, task, prepared, lease_version=lease_version)
 
     async def resume(
-        self, db: Session, *, team_id: int, user_id: int, authorization: str | None = None
+        self, db: Session, *, team_id: int, user_id: int, conversation_id: str, authorization: str | None = None
     ) -> ConversationReply:
         """Resume only this owner's persisted request, using its original idempotency key."""
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
         entry = crud.owned_entry(db, conversation, conversation.busy_entry_id) if conversation.busy_entry_id else None
         if entry is None:
-            return ConversationReply(conversation=self.read(db, team_id=team_id, user_id=user_id))
+            return ConversationReply(
+                conversation=self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id)
+            )
         stored = entry.command_json
-        common = {"client_request_id": entry.client_request_id, "expected_version": conversation.version}
+        common = {
+            "client_request_id": entry.client_request_id,
+            "expected_version": conversation.version,
+            "conversation_id": conversation.public_id,
+        }
         if stored.get("operation") == "text":
             text_payload: dict[str, object] = {**common, "text": entry.user_text}
-            if isinstance(stored.get("mentioned_customer_public_id"), str):
-                text_payload["mentioned_customer_public_id"] = stored["mentioned_customer_public_id"]
+            stored_records = stored.get("records")
+            if isinstance(stored_records, list):
+                text_payload["records"] = stored_records
+            elif isinstance(stored.get("mentioned_customer_public_id"), str):
+                text_payload["records"] = [
+                    {"kind": "customer", "id": stored["mentioned_customer_public_id"], "source": "mention"}
+                ]
             if isinstance(stored.get("attachments"), list):
                 text_payload["attachments"] = stored["attachments"]
             if isinstance(stored.get("explicit_action"), str):
@@ -2406,6 +2700,7 @@ class ConversationService:
                 user_id=user_id,
                 request=ConversationCommandRequest.model_validate(
                     {
+                        "conversation_id": conversation.public_id,
                         "expected_version": conversation.version,
                         "task_public_id": stored.get("task_public_id"),
                         "input": payload,
@@ -2424,15 +2719,17 @@ class ConversationService:
         raise crud.ConversationConflict("上次发送暂时无法恢复，请保留当前对话并联系管理员。")
 
     def focus(self, db: Session, *, team_id: int, user_id: int, request: ConversationFocusRequest) -> ConversationReply:
-        """Open a 「待补充」 draft: only focus moves; its current wait renders as the live card."""
+        """Open one waiting task of this conversation: only focus moves; its current wait renders as the live card."""
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         task = crud.owned_task(db, conversation, request.task_public_id)
-        parked = task is not None and task.task_kind != "customer_activity" and task.status == "ACTIVE"
-        if task is None or not parked or task.waiting_type is None:
-            raise crud.ConversationConflict("这份草稿已经处理完了，请刷新「待补充」。")
+        if task is None or task.status != "ACTIVE" or task.waiting_type is None:
+            raise crud.ConversationConflict("这张卡片已经处理完了，请刷新后重试。")
         crud.focus_task(db, conversation, task, expected_version=request.expected_version)
-        return ConversationReply(conversation=self.read(db, team_id=team_id, user_id=user_id), submission=None)
+        return ConversationReply(
+            conversation=self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id),
+            submission=None,
+        )
 
     def change_kind(
         self, db: Session, *, team_id: int, user_id: int, request: ConversationKindRequest
@@ -2441,7 +2738,7 @@ class ConversationService:
         from app.services.assistant.task_operations import reset_activity_kind
         from app.services.assistant.task_state import InvalidTaskTransitionError, TaskStateConflictError
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         previous = crud.request_entry(db, conversation, request.client_request_id)
         if previous is None and conversation.focused_task_public_id != request.task_public_id:
             raise crud.ConversationConflict("这张卡片不是当前沟通，请先接回对应沟通。")
@@ -2496,7 +2793,7 @@ class ConversationService:
     ) -> ConversationReply:
         """Re-run a server-issued page of an earlier query: deterministic, no model call."""
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         spec = self._lookup_pagination_action(db, conversation, request.action_id)
         raw_query = spec.get("query") if spec is not None else None
         cursor = spec.get("cursor") if spec is not None else None
@@ -2572,7 +2869,7 @@ class ConversationService:
         from app.services.agent.bi.orchestrator import validate_issued_refinement
         from app.services.agent.tools.base import AgentToolContext
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         source_entry, record = self._lookup_bi_refinement(db, conversation, request.action_id)
         validated = validate_issued_refinement(
             record,
@@ -2633,7 +2930,7 @@ class ConversationService:
 
         from app.services.agent.bi.orchestrator import BIActionValidationError, validate_issued_clarification
 
-        conversation = self._conversation(db, team_id, user_id)
+        conversation = self._conversation(db, team_id, user_id, request.conversation_id)
         loop_source, loop_record = self._lookup_loop_clarification(db, conversation, request.submit_action_id)
         if loop_record is not None:
             return await self._execute_loop_clarification(
@@ -2670,12 +2967,9 @@ class ConversationService:
         if not execute:
             return self._reply(db, conversation, entry)
         if source_entry is not None:
-            consumed_record = validated.model_copy(
-                update={"consumed_at": datetime.now(UTC).isoformat(), "selected_value": option.value}
-            )
             updated_cmd = {
                 **source_entry.command_json,
-                "bi_clarification": consumed_record.model_dump(mode="json"),
+                "bi_clarification": _settled_clarification(validated, value=option.value),
             }
             raw_query_ui = updated_cmd.get("query_ui")
             if isinstance(raw_query_ui, dict):
@@ -2881,25 +3175,10 @@ class ConversationService:
         """Run exactly the selected option: no model call, no new card, even on a retry."""
 
         from app.services.agent.query.executor import CRMQueryExecutionError
-        from app.services.agent.tools.base import AgentToolContext
 
         try:
-            codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
-            tool_context = AgentToolContext(
-                db=db,
-                team_id=conversation.team_id,
-                user_id=conversation.user_id,
-                session_id=conversation.id,
-                authorization=authorization or "",
-                permission_codes=frozenset(codes),
-                deadline_at=monotonic() + self._query_budget_seconds(),
-            )
-            orchestration = await self._bi_orchestrator_instance().execute_spec(
-                spec=option.query_spec,
-                tool_context=tool_context,
-                conversation_id=conversation.id,
-                previous_context=record.base_context,
-                locked_definitions={record.ambiguity_key: option.locked_definition},
+            orchestration = await self._run_clarification(
+                db, conversation, record=record, option=option, authorization=authorization
             )
         except CRMQueryExecutionError as exc:
             if exc.error.code in _CLARIFICATION_RETRYABLE_CODES:
@@ -2918,6 +3197,37 @@ class ConversationService:
                 db, conversation, entry, exc, lease_version=lease_version, process_status="FAILED"
             )
         return self._finish_bi_orchestration(db, conversation, entry, orchestration, lease_version=lease_version)
+
+    async def _run_clarification(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        *,
+        record: IssuedClarificationRecord,
+        option: BIClarificationOption,
+        authorization: str | None,
+    ) -> BIOrchestrationResult:
+        """Execute exactly one issued option under the caller's own read scope; raises whatever the query raised."""
+
+        from app.services.agent.tools.base import AgentToolContext
+
+        codes = self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
+        tool_context = AgentToolContext(
+            db=db,
+            team_id=conversation.team_id,
+            user_id=conversation.user_id,
+            session_id=conversation.id,
+            authorization=authorization or "",
+            permission_codes=frozenset(codes),
+            deadline_at=monotonic() + self._query_budget_seconds(),
+        )
+        return await self._bi_orchestrator_instance().execute_spec(
+            spec=option.query_spec,
+            tool_context=tool_context,
+            conversation_id=conversation.id,
+            previous_context=record.base_context,
+            locked_definitions={record.ambiguity_key: option.locked_definition},
+        )
 
     def _finish_clarification_retryable(
         self,
@@ -3036,6 +3346,7 @@ class ConversationService:
         orchestration: BIOrchestrationResult,
         *,
         lease_version: int,
+        lead: _BiLead | None = None,
     ) -> ConversationReply:
         from app.services.agent.ui._bi_evidence import (
             audit_bi_blocks,
@@ -3047,7 +3358,12 @@ class ConversationService:
             selected_bi_blocks,
         )
         from app.services.agent.ui.schemas import ChartBlock, InteractionBlock
+        from app.services.assistant.loop.composer import compose_text_block
         from app.services.assistant.ui_projection import project_assistant_message
+
+        # The server's own note stays ahead of the evidence; every other text block sorts after it.
+        lead_block = compose_text_block(lead.text, block_id="b_caliber_note").model_dump(mode="json") if lead else None
+        process_steps = [*lead.steps, *orchestration.process_steps] if lead else orchestration.process_steps
 
         composition = self._composer.compose_bi_result(orchestration)
         serialized_blocks = [block.model_dump(mode="json") for block in composition.body.blocks]
@@ -3055,8 +3371,12 @@ class ConversationService:
         clarification = authenticated_bi_clarification(orchestration)
         blocks = [block for block in blocks if block.get("type") != "interaction" or block == clarification]
         limitations = (*orchestration.limitations, *audit_limitations)
+
+        def display(items: list[dict[str, object]]) -> list[dict[str, object]]:
+            return [*([lead_block] if lead_block else []), *prioritized_bi_blocks(items, limitations)]
+
         query_ui_payload: dict[str, object] = {
-            "blocks": prioritized_bi_blocks(blocks, limitations),
+            "blocks": display(blocks),
             "suggested_actions": authenticated_bi_suggestions(orchestration, composition.body.suggested_actions),
             "result_set_id": composition.body.metadata.result_set_id,
             "route": "CLARIFY" if clarification is not None and clarification in blocks else "QUERY",
@@ -3070,10 +3390,10 @@ class ConversationService:
             message = ConversationMessage(
                 id=f"{entry.public_id}:reply",
                 role="assistant",
-                text=bi_plain_content(blocks),
+                text=bi_plain_content([lead_block, *blocks] if lead_block else blocks),
                 at=entry.created_time.isoformat(),
                 query_ui=query_ui_payload,
-                process_steps=orchestration.process_steps,
+                process_steps=process_steps,
             )
             envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
             return envelope if envelope is not None and envelope.metadata.route in {"QUERY", "CLARIFY"} else None
@@ -3089,7 +3409,7 @@ class ConversationService:
         if selected is None and not limitations:
             limitations = ("未能展示可核对的分析结果。",)
         query_ui_payload.update(
-            blocks=prioritized_bi_blocks(blocks, limitations),
+            blocks=display(blocks),
             suggested_actions=[action.model_dump(mode="json") for action in selected.suggested_actions]
             if selected
             else [],
@@ -3129,7 +3449,7 @@ class ConversationService:
         retained_ids.update(notice_action_ids(blocks))
         update: dict[str, object] = {
             "query_ui": query_ui_payload,
-            "process_steps": orchestration.process_steps,
+            "process_steps": process_steps,
         }
         if orchestration.analysis_context is not None:
             update["analysis_context"] = orchestration.analysis_context.model_dump(mode="json")
@@ -3145,8 +3465,9 @@ class ConversationService:
             update["bi_clarification"] = orchestration.issued_clarification.model_dump(mode="json")
             # The server projects the card as EXPIRED once this passes (CRM-286); replay needs no client clock.
             query_ui_payload["clarification_expires_at"] = orchestration.issued_clarification.expires_at
-        command = {**entry.command_json, **update}
-        if "bi_clarification" not in update:
+        extra = lead.command if lead is not None else {}
+        command = {**entry.command_json, **update, **extra}
+        if "bi_clarification" not in update and "bi_clarification" not in extra:
             command.pop("bi_clarification", None)
         # A finished (re)run is no longer a retryable clarification failure.
         command.pop("clarification_retryable", None)
@@ -3446,7 +3767,7 @@ class ConversationService:
         return customer
 
     @classmethod
-    def _backfill_mentioned_customer_names(
+    def _backfill_record_names(
         cls,
         db: Session,
         *,
@@ -3454,20 +3775,15 @@ class ConversationService:
         user_id: int,
         rows: list[AssistantConversationEntry],
     ) -> dict[str, str]:
-        """Batch-resolve readable customer names for legacy rows lacking a send-time snapshot."""
+        """Batch-resolve readable customer names for records whose send-time snapshot has none."""
         missing_ids: list[str] = []
         seen: set[str] = set()
         for row in rows:
-            raw_id = row.command_json.get("mentioned_customer_public_id")
-            if not isinstance(raw_id, str) or not raw_id.strip():
-                continue
-            raw_name = row.command_json.get("mentioned_customer_name")
-            if isinstance(raw_name, str) and raw_name.strip():
-                continue
-            public_id = raw_id.strip()
-            if public_id not in seen:
-                seen.add(public_id)
-                missing_ids.append(public_id)
+            for record in _message_records(row):
+                if record.kind != "customer" or record.name is not None or record.id in seen:
+                    continue
+                seen.add(record.id)
+                missing_ids.append(record.id)
         if not missing_ids:
             return {}
         from app.models.customer import Customer
@@ -3480,7 +3796,7 @@ class ConversationService:
             if not name:
                 continue
             if cls._can_view_customer(db, team_id=team_id, user_id=user_id, customer=customer, permission_codes=codes):
-                resolved[customer.public_id] = name
+                resolved[f"customer:{customer.public_id}"] = name
         return resolved
 
     @staticmethod
@@ -3567,7 +3883,6 @@ class ConversationService:
         db: Session, conversation: AssistantConversation, submit_action_id: str
     ) -> tuple[AssistantConversationEntry | None, IssuedClarificationRecord | None]:
         from app.models.assistant_conversation import AssistantConversationEntry
-        from app.services.agent.bi.orchestrator import IssuedClarificationRecord
 
         rows = (
             db.query(AssistantConversationEntry)
@@ -3583,10 +3898,7 @@ class ConversationService:
         for row in rows:
             raw = row.command_json.get("bi_clarification")
             if isinstance(raw, dict) and raw.get("submit_action_id") == submit_action_id:
-                try:
-                    return row, IssuedClarificationRecord.model_validate(raw)
-                except ValidationError:
-                    return row, None
+                return row, _issued_clarification(raw)
         return None, None
 
 
@@ -3596,18 +3908,59 @@ def _stored_explicit_action(raw: object) -> TaskKind | None:
     return None
 
 
-def _message_mentioned_customer(
+def _message_records(
     row: AssistantConversationEntry,
-    backfilled_customer_names: dict[str, str] | None = None,
-) -> ConversationMessageMention | None:
-    raw_id = row.command_json.get("mentioned_customer_public_id")
-    if not isinstance(raw_id, str) or not raw_id.strip():
-        return None
-    public_id = raw_id.strip()
-    raw_name = row.command_json.get("mentioned_customer_name")
-    stored_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
-    resolved_name = stored_name or (backfilled_customer_names.get(public_id) if backfilled_customer_names else None)
-    return ConversationMessageMention(public_id=public_id, name=resolved_name)
+    backfilled_names: dict[str, str] | None = None,
+) -> list[ConversationMessageRecord]:
+    """Record chips a sent message carries; rows from before CRM-294 expose their one customer mention."""
+
+    raw_records = row.command_json.get("records")
+    raw_names = row.command_json.get("record_names")
+    names = raw_names if isinstance(raw_names, dict) else {}
+    items: list[tuple[str, str, str | None]] = []
+    if isinstance(raw_records, list):
+        for raw in raw_records:
+            if not isinstance(raw, dict):
+                continue
+            kind, record_id = raw.get("kind"), raw.get("id")
+            if kind not in {"customer", "opportunity", "contract"} or not isinstance(record_id, str):
+                continue
+            if not record_id.strip():
+                continue
+            stored = names.get(f"{kind}:{record_id}")
+            items.append(
+                (str(kind), record_id.strip(), stored.strip() if isinstance(stored, str) and stored.strip() else None)
+            )
+    if not items:
+        legacy_id = row.command_json.get("mentioned_customer_public_id")
+        if isinstance(legacy_id, str) and legacy_id.strip():
+            raw_name = row.command_json.get("mentioned_customer_name")
+            items.append(
+                (
+                    "customer",
+                    legacy_id.strip(),
+                    raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None,
+                )
+            )
+    fallback = backfilled_names or {}
+    return [
+        ConversationMessageRecord(
+            kind=cast("Literal['customer', 'opportunity', 'contract']", kind),
+            id=record_id,
+            name=name or fallback.get(f"{kind}:{record_id}"),
+        )
+        for kind, record_id, name in items
+    ]
+
+
+def _mentioned_customer_id(records: list[ConversationRecordRef]) -> str | None:
+    """The customer the write intake binds: an `@` pick wins over the same kind carried in from the page."""
+
+    for source in ("mention", "page"):
+        for record in records:
+            if record.kind == "customer" and record.source == source:
+                return record.id
+    return None
 
 
 def _explicit_action_decision(action: TaskKind) -> ConversationDecision:
@@ -3663,3 +4016,127 @@ def _collect_stage_step(steps: dict[str, dict[str, object]], data: dict[str, obj
 def _draft_customer(task: AssistantTask) -> str | None:
     entity = load_draft(task).entity
     return entity.customer_name if entity is not None else None
+
+
+def _waiting_hint(
+    db: Session, conversation: AssistantConversation, task: AssistantTaskView | None
+) -> ConversationWaitingHint | None:
+    """The waiting tip above the composer: server copy for the focused task's wait, never a second card.
+
+    Only a confirmation wait counts the owner's other confirmations, so nothing is collected otherwise.
+    """
+
+    waiting = task.waiting if task is not None else None
+    if task is None or waiting is None:
+        return None
+    noun = pending_summary.task_noun(task)
+    if waiting.type in pending_summary.CONFIRM_WAITING_TYPES:
+        count = max(
+            1,
+            sum(
+                1
+                for item in pending_summary.collect(
+                    db, team_id=conversation.team_id, user_id=conversation.user_id
+                )
+                if item.kind == "confirm" and item.conversation_public_id == conversation.public_id
+            ),
+        )
+        text = f"有 {count} 条{noun}等你确认。期间可以继续问只读的问题；要记另一件事会另开一条，这条草稿保留。"
+    else:
+        text = f"这条{noun}还差一点没填完。可以先回答卡片上的问题，也可以继续问别的；要记另一件事会另开一条。"
+    return ConversationWaitingHint(text=text, task_public_id=task.public_id)
+
+
+def _conversation_summary(
+    db: Session, conversation: AssistantConversation, counts: ConversationPendingCounts | None
+) -> ConversationSummary:
+    """One row of the history list: what the owner named it, what they said first, what still waits there."""
+
+    return ConversationSummary(
+        public_id=conversation.public_id,
+        title=(conversation.title or "").strip() or "新会话",
+        preview=crud.first_user_text(db, conversation)[:60],
+        last_active_time=(conversation.last_active_time or conversation.created_time).isoformat(),
+        version=conversation.version,
+        pending=counts if counts is not None else ConversationPendingCounts(),
+    )
+
+
+def _stored_records(entry: AssistantConversationEntry) -> list[LoopRecordContext]:
+    """Records stored with a send, rebuilt as the loop's context; a missing name falls back to the id."""
+
+    return [
+        LoopRecordContext(kind=record.kind, id=record.id, name=(record.name or record.id)[:200])
+        for record in _message_records(entry)
+    ]
+
+
+def _process_summary(steps: list[dict[str, object]]) -> tuple[str, int]:
+    """``查了 N 步`` for the process block, with the measured seconds when any step timed itself."""
+
+    elapsed_ms = sum(int(value) for step in steps if isinstance(value := step.get("elapsed_ms"), int))
+    if elapsed_ms <= 0:
+        return f"查了 {len(steps)} 步", 0
+    return f"查了 {len(steps)} 步 · 耗时 {max(0, round(elapsed_ms / 1000, 1))} 秒", elapsed_ms
+
+
+_PROCESS_TITLE = "查了什么"
+_PREFERENCE_CALIBER_TITLE = "按你的偏好取口径"
+_PREFERENCE_DEFAULT = "preference_default"
+
+
+def _settled_clarification(
+    record: IssuedClarificationRecord, *, value: str, preference_default: bool = False
+) -> dict[str, object]:
+    """An issued caliber card as stored once it is settled: never answerable again, marked when no click settled it."""
+
+    payload: dict[str, object] = {
+        **record.model_dump(mode="json"),
+        "consumed_at": datetime.now(UTC).isoformat(),
+        "selected_value": value,
+    }
+    if preference_default:
+        payload[_PREFERENCE_DEFAULT] = True
+    return payload
+
+
+def _issued_clarification(raw: object) -> IssuedClarificationRecord | None:
+    """The issued record a stored card carries; the preference mark is history, not part of the contract."""
+
+    from app.services.agent.bi.orchestrator import IssuedClarificationRecord
+
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return IssuedClarificationRecord.model_validate(
+            {key: value for key, value in raw.items() if key != _PREFERENCE_DEFAULT}
+        )
+    except ValidationError:
+        return None
+
+
+def _preference_target(
+    result: LoopResult, preferences: LoopUserPreferences
+) -> tuple[IssuedClarificationRecord, BIClarificationOption, AmbiguityCandidate] | None:
+    """The registered-ambiguity card a saved default meaning already answers, with the registry entry it names.
+
+    A threshold ask carries no ``bi_clarification`` record and is never auto-answered.
+    """
+
+    record = _issued_clarification(result.loop_actions.get("bi_clarification"))
+    if record is None:
+        return None
+    value = preferences.default_meanings.get(record.ambiguity_key)
+    option = next((item for item in record.options if item.value == value), None)
+    candidate = registered_meaning(record.ambiguity_key, value) if value is not None else None
+    if option is None or candidate is None:
+        return None
+    return record, option, candidate
+
+
+class _BiLead(NamedTuple):
+    """Server-authored context ahead of a BI answer: a note, the steps that led here, extra stored fields."""
+
+    text: str
+    steps: list[dict[str, object]]
+    command: dict[str, object]

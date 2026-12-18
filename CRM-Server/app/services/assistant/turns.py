@@ -144,7 +144,14 @@ def replayed_create(db: Session, *, team_id: int, user_id: int, key: str, goal: 
 
 
 def accept_create(
-    db: Session, *, team_id: int, user_id: int, key: str, goal: str, task_kind: TaskKind = "customer_activity"
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    key: str,
+    goal: str,
+    task_kind: TaskKind = "customer_activity",
+    conversation_id: int | None = None,
 ) -> AssistantTask:
     from app.services.assistant.contracts import TaskDraft
 
@@ -158,6 +165,7 @@ def accept_create(
     task = AssistantTask(
         team_id=team_id,
         user_id=user_id,
+        conversation_id=conversation_id,
         status=AssistantTaskStatus.ACTIVE,
         task_kind=task_kind,
         goal=goal,

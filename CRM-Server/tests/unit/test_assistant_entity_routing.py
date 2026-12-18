@@ -23,7 +23,7 @@ from tests.unit.test_assistant_conversation import Classifier, db, decision, tex
 async def test_entity_create_opens_one_task_of_that_kind(db, obj, kind):  # noqa: F811
     service = ConversationService(classifier=Classifier(decision(speech="REQUEST_ACTION", obj=obj)))
     initial = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "帮我新建一下"))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "帮我新建一下"))
 
     assert response.submission is not None
     tasks = db.query(AssistantTask).all()
@@ -49,7 +49,7 @@ async def test_unsupported_write_points_at_its_page_and_writes_nothing(db, obj, 
         classifier=Classifier(decision(speech="REQUEST_ACTION", obj=obj, operation=operation))
     )
     initial = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
 
     assert response.submission is None
     assert db.query(AssistantTask).count() == db.query(AssistantTurn).count() == 0
@@ -63,7 +63,7 @@ async def test_unsure_create_asks_entity_or_activity_once(db):  # noqa: F811
     service = ConversationService(classifier=Classifier(unsure))
     initial = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "换了对接人，新的是陈涛")
+        db, team_id=1, user_id=2, request=text(initial, "换了对接人，新的是陈涛")
     )
 
     assert response.submission is None
@@ -78,7 +78,7 @@ async def test_unclear_sentence_lists_new_capabilities(db):  # noqa: F811
     unsure = decision().model_copy(update={"confidence": 0.3})
     service = ConversationService(classifier=Classifier(unsure))
     initial = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
 
     reply = response.conversation.messages[-1].text
     assert "新建联系人、开票抬头、部署信息、商机、客户" in reply

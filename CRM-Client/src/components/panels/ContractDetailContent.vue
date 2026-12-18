@@ -7,6 +7,7 @@
  */
 import { toast } from 'vue-sonner'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import {
   Ban,
@@ -26,6 +27,7 @@ import {
   Pencil,
   ReceiptText,
   RefreshCw,
+  Sparkles,
   User,
   Users,
   Wallet
@@ -107,6 +109,7 @@ import MobileAttributeCard, {
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import contractApi, {
   type ContractChangeResponse,
   type ContractResponse,
@@ -172,6 +175,7 @@ interface PaymentContractInfo {
 const userStore = useUserStore()
 const permissionStore = usePermissionStore()
 const { userInfo } = storeToRefs(userStore)
+const router = useRouter()
 
 const loading = ref(false)
 const contractInfo = ref<ContractResponse | null>(null)
@@ -203,6 +207,14 @@ const invoiceTitlesSourceId = ref<string | null>(null)
 const invoiceTitlesLoading = ref<boolean>(false)
 const invoiceTitlesError = ref<FeedbackError | null>(null)
 let invoiceTitlesRequestId = 0
+
+/** 带着当前合同进助手；合同只有数字 id，地址栏里转成字符串。 */
+const askAssistant = (): void => {
+  const contract = contractInfo.value
+  if (contract === null) return
+  stashContextRecord({ kind: 'contract', id: String(contract.id), name: contract.contract_name })
+  void router.push(askAssistantRoute({ kind: 'contract', id: String(contract.id) }))
+}
 
 const statusesWithPaymentPlans: readonly ContractStatus[] = [
   'SIGNED',
@@ -1038,6 +1050,17 @@ onBeforeUnmount((): void => {
       @back="embedded ? emit('back') : closeSheet()"
     >
       <template v-if="contractInfo" #right>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="mobile-detail-bar-action"
+          aria-label="问助手"
+          data-ask-assistant
+          @click="askAssistant"
+        >
+          <Sparkles aria-hidden="true" />
+        </Button>
         <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
         <DropdownMenu v-if="showContractRevokeEntry">
           <DropdownMenuTrigger as-child>
@@ -1113,6 +1136,17 @@ onBeforeUnmount((): void => {
         </template>
         <template v-if="contractInfo" #kpi>
           <div class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
+            <Button
+              v-if="!readonly"
+              type="button"
+              variant="outline"
+              size="sm"
+              data-ask-assistant
+              @click="askAssistant"
+            >
+              <Sparkles aria-hidden="true" />
+              问助手
+            </Button>
             <DetailSheetKpiBox label="合同总金额" :tone="isRevoked ? 'default' : 'brand'">
               <AmountText
                 :value="contractInfo.total_amount"

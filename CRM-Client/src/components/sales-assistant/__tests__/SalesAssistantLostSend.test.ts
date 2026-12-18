@@ -110,7 +110,7 @@ describe('SalesAssistant lost send response', () => {
 
     await vi.advanceTimersByTimeAsync(2_000)
     await flushPromises()
-    expect(api.conversationRequestStatus).toHaveBeenCalledWith(commandKey(0))
+    expect(api.conversationRequestStatus).toHaveBeenCalledWith(commandKey(0), 'conversation-1')
     expect(wrapper.text()).toContain('部署信息「正式环境」已保存')
     expect(wrapper.find('[data-assistant-lost-send]').exists()).toBe(false)
     expect(api.conversationCommand).toHaveBeenCalledTimes(1)

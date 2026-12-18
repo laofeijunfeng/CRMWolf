@@ -293,6 +293,7 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
         team_id=1,
         user_id=2,
         request=ConversationTextRequest(
+            conversation_id=opened.public_id,
             client_request_id="req-unclear-1",
             expected_version=opened.version,
             text="那个事弄一下",
@@ -310,7 +311,7 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
     entry = db.query(AssistantConversationEntry).filter_by(client_request_id="req-unclear-1").one()
     assert entry.command_json["reply_category"] == "unclear_intent"
 
-    reloaded = service.read(db, team_id=1, user_id=2)
+    reloaded = service.read(db, team_id=1, user_id=2, conversation_id=opened.public_id)
     reloaded_reply = reloaded.messages[-1]
     assert reloaded_reply.ui is not None
     assert [block.type for block in reloaded_reply.ui.blocks] == ["notice"]

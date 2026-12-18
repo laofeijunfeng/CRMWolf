@@ -71,6 +71,7 @@ import {
   type BusinessNavPath,
 } from '@/businessNavigation'
 import { useApprovalStore } from '@/stores/approval'
+import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { logger } from '@/utils/logger'
 import NavMain, { type NavMainGroup } from './NavMain.vue'
@@ -86,10 +87,18 @@ const { pendingCount: pendingApprovalCount } = storeToRefs(approvalStore)
 const confirmationStore = useFollowUpConfirmationStore()
 const { pendingCount: pendingConfirmationCount } = storeToRefs(confirmationStore)
 const { fetchPendingCount } = confirmationStore
+const assistantPendingStore = useAssistantPendingStore()
+const { pendingTotal: pendingAssistantTotal } = storeToRefs(assistantPendingStore)
+const { fetchSummary: fetchAssistantPendingSummary } = assistantPendingStore
 
 const pendingConfirmationBadge = computed<number | string | undefined>(() => {
   if (pendingConfirmationCount.value <= 0) return undefined
   return pendingConfirmationCount.value > 99 ? '99+' : pendingConfirmationCount.value
+})
+
+const pendingAssistantBadge = computed<number | string | undefined>(() => {
+  if (pendingAssistantTotal.value <= 0) return undefined
+  return pendingAssistantTotal.value > 99 ? '99+' : pendingAssistantTotal.value
 })
 
 const pendingApprovalBadge = computed<number | string | undefined>(() => {
@@ -114,6 +123,8 @@ async function refreshPendingConfirmationCount(): Promise<void> {
       fetchPendingCount().catch((error: unknown) => {
         logger.warn('[AppSidebar]', '待确认追踪数量加载失败', { error })
       }),
+      // 助手待处理汇总自己吞错，角标三处（侧栏、底栏、助手页）同源。
+      fetchAssistantPendingSummary(),
     ]
     if (canAccessApprovalCenter.value) {
       tasks.push(approvalStore.fetchPendingCount())
@@ -182,6 +193,12 @@ const navGroups = computed<NavMainGroup[]>(() => {
         ? {
             badge: pendingConfirmationBadge.value,
             badgeDescription: `待确认 ${pendingConfirmationBadge.value} 条`,
+          }
+        : {}),
+      ...(item.path === '/assistant' && pendingAssistantBadge.value !== undefined
+        ? {
+            badge: pendingAssistantBadge.value,
+            badgeDescription: `待处理 ${pendingAssistantBadge.value} 条`,
           }
         : {}),
       ...(item.path === APPROVALS_PATH && pendingApprovalBadge.value !== undefined

@@ -994,8 +994,9 @@ async def test_non_regex_temporal_wait_and_confirmation_supplement_route_through
                 team_id=1,
                 user_id=2,
                 request=ConversationTextRequest(
-                    client_request_id="req-non-regex-wait",
+                    conversation_id=opened.public_id,
                     expected_version=opened.version,
+                    client_request_id="req-non-regex-wait",
                     text="下下周三",
                 ),
             )
@@ -1071,6 +1072,7 @@ async def test_non_regex_temporal_wait_and_confirmation_supplement_route_through
                 team_id=1,
                 user_id=2,
                 request=ConversationTextRequest(
+                    conversation_id=state_before_corr.public_id,
                     client_request_id="req-confirm-corr-226",
                     expected_version=state_before_corr.version,
                     text="改为2/26",

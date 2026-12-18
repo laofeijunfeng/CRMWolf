@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import or_, update
+from sqlalchemy import ColumnElement, and_, func, or_, update
 from sqlalchemy.exc import IntegrityError
 
 from app.models.assistant import AssistantAction, AssistantTask
@@ -35,27 +35,65 @@ def _root_attempt(command: dict[str, object], now: datetime) -> tuple[dict[str, 
 class ConversationConflict(ValueError):
     """A request key, focus, or owned conversation lease has changed."""
 
+    status_code: int = 409
 
-def owned_conversation(db: Session, *, team_id: int, user_id: int) -> AssistantConversation | None:
-    return db.query(AssistantConversation).filter_by(team_id=team_id, user_id=user_id).one_or_none()
+
+class ConversationNotFound(ConversationConflict):
+    """The named conversation does not exist for this owner (never theirs, deleted, or unknown)."""
+
+    status_code = 404
+
+
+def latest_conversation(db: Session, *, team_id: int, user_id: int) -> AssistantConversation | None:
+    """The owner's most recently active live conversation, if any."""
+
+    return (
+        db.query(AssistantConversation)
+        .filter_by(team_id=team_id, user_id=user_id, deleted_time=None)
+        .order_by(_activity().desc(), AssistantConversation.id.desc())
+        .first()
+    )
+
+
+def owned_conversation(
+    db: Session, *, team_id: int, user_id: int, public_id: str
+) -> AssistantConversation | None:
+    """One live conversation of this owner; another owner's or a deleted id resolves to nothing."""
+
+    return (
+        db.query(AssistantConversation)
+        .filter_by(team_id=team_id, user_id=user_id, public_id=public_id, deleted_time=None)
+        .one_or_none()
+    )
+
+
+def create_conversation(db: Session, *, team_id: int, user_id: int) -> AssistantConversation:
+    conversation = AssistantConversation(team_id=team_id, user_id=user_id, last_active_time=business_now())
+    db.add(conversation)
+    db.flush()
+    # Tasks that never got a conversation (rows older than CRM-294) follow their owner into the first one.
+    db.execute(
+        update(AssistantTask)
+        .where(
+            AssistantTask.team_id == team_id,
+            AssistantTask.user_id == user_id,
+            AssistantTask.conversation_id.is_(None),
+        )
+        .values(conversation_id=conversation.id)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(conversation)
+    return conversation
 
 
 def open_conversation(db: Session, *, team_id: int, user_id: int) -> tuple[AssistantConversation, bool]:
-    previous = owned_conversation(db, team_id=team_id, user_id=user_id)
+    """Open the owner's latest conversation, creating the first one when there is none."""
+
+    previous = latest_conversation(db, team_id=team_id, user_id=user_id)
     if previous is not None:
         return previous, False
-    conversation = AssistantConversation(team_id=team_id, user_id=user_id)
-    db.add(conversation)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        previous = owned_conversation(db, team_id=team_id, user_id=user_id)
-        if previous is None:
-            raise
-        return previous, False
-    db.refresh(conversation)
-    return conversation, True
+    return create_conversation(db, team_id=team_id, user_id=user_id), True
 
 
 def owned_task(db: Session, conversation: AssistantConversation, public_id: str | None) -> AssistantTask | None:
@@ -64,8 +102,18 @@ def owned_task(db: Session, conversation: AssistantConversation, public_id: str 
     return (
         db.query(AssistantTask)
         .filter_by(public_id=public_id, team_id=conversation.team_id, user_id=conversation.user_id)
+        .filter(AssistantTask.conversation_id == conversation.id)
         .one_or_none()
     )
+
+
+def task_conversation(db: Session, task: AssistantTask) -> AssistantConversation | None:
+    """The live conversation a task's history belongs to: its own, else the owner's latest (rows predating CRM-294)."""
+
+    if task.conversation_id is not None:
+        own = db.get(AssistantConversation, task.conversation_id)
+        return own if own is not None and own.deleted_time is None else None
+    return latest_conversation(db, team_id=task.team_id, user_id=task.user_id)
 
 
 def deferred_entity_tasks(db: Session, conversation: AssistantConversation) -> list[AssistantTask]:
@@ -76,7 +124,7 @@ def deferred_entity_tasks(db: Session, conversation: AssistantConversation) -> l
         .filter(
             AssistantTask.team_id == conversation.team_id,
             AssistantTask.user_id == conversation.user_id,
-            AssistantTask.status == "ACTIVE",
+            AssistantTask.conversation_id == conversation.id,
             AssistantTask.task_kind != "customer_activity",
             AssistantTask.waiting_type == "ENTITY_DEFERRED",
         )
@@ -115,6 +163,7 @@ def candidates(db: Session, conversation: AssistantConversation) -> list[Assista
         .filter(
             AssistantTask.team_id == conversation.team_id,
             AssistantTask.user_id == conversation.user_id,
+            AssistantTask.conversation_id == conversation.id,
             or_(AssistantTask.status == "ACTIVE", AssistantTask.public_id == conversation.focused_task_public_id),
         )
         .order_by(AssistantTask.id.desc())
@@ -139,6 +188,7 @@ def referenced_candidates(
         .filter(
             AssistantTask.team_id == conversation.team_id,
             AssistantTask.user_id == conversation.user_id,
+            AssistantTask.conversation_id == conversation.id,
             AssistantTask.status == "ACTIVE",
             AssistantTask.draft_json["customer"]["value"].as_string().contains(reference, autoescape=True),
         )
@@ -221,7 +271,14 @@ def claim(
     digest = fingerprint(payload)
     previous = request_entry(db, conversation, key)
     if previous is not None:
-        if previous.input_fingerprint != digest:
+        # A send stored before CRM-294 has no `records` key: its digest covered the legacy payload only.
+        legacy_payload = "records" not in previous.command_json and "records" in payload
+        matched = digest == previous.input_fingerprint or (
+            legacy_payload
+            and fingerprint({key_: value for key_, value in payload.items() if key_ != "records"})
+            == previous.input_fingerprint
+        )
+        if not matched:
             raise ConversationConflict("这次发送的内容与原请求不一致，请刷新后重试。")
         if previous.state not in {"ROUTING", "ROUTED"}:
             return previous, False, conversation.version
@@ -244,6 +301,7 @@ def claim(
                 AssistantConversation.team_id == conversation.team_id,
                 AssistantConversation.user_id == conversation.user_id,
                 AssistantConversation.busy_entry_id == previous.public_id,
+                AssistantConversation.deleted_time.is_(None),
                 AssistantConversation.lease_expires_at <= now,
             )
             .values(version=AssistantConversation.version + 1, lease_expires_at=lease_expiry)
@@ -262,12 +320,9 @@ def claim(
             if conversation.pending_choice_id is not None
             else None
         )
-        if (
-            supersede_wait_choice
-            and choice_id is None
-            and pending is not None
-            and pending.command_json.get("boundary_kind") == "wait_assignment"
-        ):
+        # A boundary card (either kind) is a one-time question: the next sentence supersedes it
+        # and is judged afresh; the card stays in history as read-only (ADR 0011 §1).
+        if supersede_wait_choice and choice_id is None and pending is not None:
             clear_wait_choice = True
         else:
             raise ConversationConflict("请先回答当前这句的两个选择。")
@@ -281,6 +336,7 @@ def claim(
         "version": AssistantConversation.version + 1,
         "busy_entry_id": identifier,
         "lease_expires_at": lease_expiry,
+        "last_active_time": now,
     }
     if clear_wait_choice:
         values["pending_choice_id"] = None
@@ -292,6 +348,7 @@ def claim(
             AssistantConversation.user_id == conversation.user_id,
             AssistantConversation.version == expected_version,
             AssistantConversation.busy_entry_id.is_(None),
+            AssistantConversation.deleted_time.is_(None),
         )
         .values(**values)
         .execution_options(synchronize_session=False)
@@ -317,6 +374,7 @@ def claim(
         raise ConversationConflict("会话已在其他窗口更新，请刷新后再发送。") from exc
     db.refresh(conversation)
     db.refresh(entry)
+    derive_title(db, conversation, text)
     return entry, True, conversation.version
 
 
@@ -350,6 +408,7 @@ def save(
             AssistantConversation.user_id == conversation.user_id,
             AssistantConversation.busy_entry_id == entry.public_id,
             AssistantConversation.version == lease_version,
+            AssistantConversation.deleted_time.is_(None),
             AssistantConversation.lease_expires_at > now,
         )
         .values(**values)
@@ -520,7 +579,10 @@ def bootstrap_active(db: Session, conversation: AssistantConversation) -> None:
     """Keep the former resumable task without scanning all old completed history."""
     task = (
         db.query(AssistantTask)
-        .filter_by(team_id=conversation.team_id, user_id=conversation.user_id, status="ACTIVE")
+        .filter_by(
+            team_id=conversation.team_id, user_id=conversation.user_id, status="ACTIVE",
+            conversation_id=conversation.id,
+        )
         .order_by(AssistantTask.id.desc())
         .first()
     )
@@ -563,3 +625,177 @@ def bootstrap_active(db: Session, conversation: AssistantConversation) -> None:
     db.add(entry)
     db.commit()
     db.refresh(conversation)
+
+
+def _activity() -> ColumnElement[datetime]:
+    """Activity moment used for ordering; conversations created before CRM-294 fall back to creation time."""
+
+    return func.coalesce(AssistantConversation.last_active_time, AssistantConversation.created_time)
+
+
+def _escape_like(needle: str) -> str:
+    return needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _encode_cursor(conversation: AssistantConversation) -> str:
+    activity = conversation.last_active_time or conversation.created_time
+    return f"{activity.isoformat()}|{conversation.id}"
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, int]:
+    activity, _, raw_id = cursor.partition("|")
+    try:
+        return datetime.fromisoformat(activity), int(raw_id)
+    except ValueError as exc:
+        raise ConversationConflict("历史会话游标无效，请刷新后重试。") from exc
+
+
+def derive_title(db: Session, conversation: AssistantConversation, text: str) -> None:
+    """The first thing the owner says names the conversation until they rename it."""
+
+    cleaned = " ".join(text.split())
+    if not cleaned:
+        return
+    db.execute(
+        update(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation.id,
+            AssistantConversation.title.is_(None),
+            AssistantConversation.title_edited.is_(False),
+        )
+        .values(title=cleaned[:20])
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(conversation)
+
+
+def list_conversations(
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    q: str = "",
+    cursor: str | None = None,
+    limit: int = 20,
+) -> tuple[list[AssistantConversation], str | None]:
+    """The owner's live conversations, most recently active first.
+
+    `q` matches the title or anything the owner said in the conversation; the cursor is the
+    (activity, id) key of the last row already shown.
+    """
+
+    query = db.query(AssistantConversation).filter_by(team_id=team_id, user_id=user_id, deleted_time=None)
+    needle = q.strip()
+    if needle:
+        pattern = f"%{_escape_like(needle)}%"
+        said_in = db.query(AssistantConversationEntry.conversation_id).filter(
+            AssistantConversationEntry.team_id == team_id,
+            AssistantConversationEntry.user_id == user_id,
+            AssistantConversationEntry.user_text.like(pattern, escape="\\"),
+        )
+        query = query.filter(
+            or_(
+                AssistantConversation.title.like(pattern, escape="\\"),
+                AssistantConversation.id.in_(said_in),
+            )
+        )
+    if cursor:
+        activity, cursor_id = _decode_cursor(cursor)
+        query = query.filter(
+            or_(_activity() < activity, and_(_activity() == activity, AssistantConversation.id < cursor_id))
+        )
+    rows = query.order_by(_activity().desc(), AssistantConversation.id.desc()).limit(limit + 1).all()
+    page = rows[:limit]
+    next_cursor = _encode_cursor(page[-1]) if len(rows) > limit and page else None
+    return page, next_cursor
+
+
+def rename_conversation(
+    db: Session, conversation: AssistantConversation, *, title: str, expected_version: int
+) -> None:
+    """Set an owner-chosen title. The conversation version is not bumped: a title is not turn state."""
+
+    changed = db.execute(
+        update(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation.id,
+            AssistantConversation.team_id == conversation.team_id,
+            AssistantConversation.user_id == conversation.user_id,
+            AssistantConversation.deleted_time.is_(None),
+            AssistantConversation.version == expected_version,
+        )
+        .values(title=title, title_edited=True)
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        db.rollback()
+        raise ConversationConflict("会话已在其他窗口更新，请刷新后再试。")
+    db.commit()
+    db.refresh(conversation)
+
+
+def soft_delete_conversation(db: Session, conversation: AssistantConversation) -> None:
+    """Hide the conversation from its owner; the caller cancels its pending tasks in the same transaction."""
+
+    changed = db.execute(
+        update(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation.id,
+            AssistantConversation.team_id == conversation.team_id,
+            AssistantConversation.user_id == conversation.user_id,
+            AssistantConversation.deleted_time.is_(None),
+            # Fenced like every other write here: a send that claimed the conversation meanwhile wins.
+            AssistantConversation.busy_entry_id.is_(None),
+        )
+        .values(deleted_time=business_now())
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        raise ConversationConflict("这段对话还有正在处理的内容，处理完再删除。")
+
+
+def active_tasks(db: Session, conversation: AssistantConversation) -> list[AssistantTask]:
+    """Every active task of this conversation, newest first; deleting the conversation voids exactly these."""
+
+    return (
+        db.query(AssistantTask)
+        .filter(
+            AssistantTask.conversation_id == conversation.id,
+            AssistantTask.team_id == conversation.team_id,
+            AssistantTask.user_id == conversation.user_id,
+            AssistantTask.status == "ACTIVE",
+        )
+        .order_by(AssistantTask.id.desc())
+        .all()
+    )
+
+
+def first_user_text(db: Session, conversation: AssistantConversation) -> str:
+    """The first thing the owner said here, as the preview line of the history list."""
+
+    row = (
+        db.query(AssistantConversationEntry.user_text)
+        .filter(
+            AssistantConversationEntry.conversation_id == conversation.id,
+            AssistantConversationEntry.team_id == conversation.team_id,
+            AssistantConversationEntry.user_id == conversation.user_id,
+            AssistantConversationEntry.user_text != "",
+        )
+        .order_by(AssistantConversationEntry.id.asc())
+        .first()
+    )
+    return " ".join(row[0].split()) if row is not None else ""
+
+
+def has_entries(db: Session, conversation: AssistantConversation) -> bool:
+    return (
+        db.query(AssistantConversationEntry.id)
+        .filter(
+            AssistantConversationEntry.conversation_id == conversation.id,
+            AssistantConversationEntry.team_id == conversation.team_id,
+            AssistantConversationEntry.user_id == conversation.user_id,
+        )
+        .first()
+        is not None
+    )

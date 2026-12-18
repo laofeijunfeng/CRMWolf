@@ -89,7 +89,7 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
     >
       {{ block.caption }}
     </p>
-    <div v-if="rows.length > 0" class="w-full max-w-full overflow-x-auto">
+    <div v-if="rows.length > 0" class="w-full max-w-full overflow-x-auto max-[767px]:hidden">
       <DataTable
         embedded
         :fields="fields"
@@ -118,6 +118,43 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
         </template>
       </DataTable>
     </div>
+    <!-- 窄视口改卡片（画面 26）：首列作标题，其余列成对排列；可打开的记录仍是链接。 -->
+    <ul
+      v-if="rows.length > 0"
+      class="m-0 hidden list-none gap-space-2 p-0 max-[767px]:grid"
+      data-agent-ui-table-cards
+    >
+      <li
+        v-for="row in block.rows"
+        :key="row.id"
+        class="rounded-lg border border-hairline bg-card p-space-3"
+        :class="block.provenance ? 'shadow-1' : ''"
+      >
+        <div
+          v-for="(cell, cellIndex) in row.cells"
+          :key="cell.column_key"
+          class="flex min-w-0 items-start justify-between gap-space-3"
+          :class="cellIndex === 0 ? 'mb-space-1' : 'py-space-1'"
+        >
+          <span v-if="cellIndex > 0" class="shrink-0 text-caption text-muted-foreground">{{ block.columns[cellIndex]?.label }}</span>
+          <button
+            v-if="getOpenableEntityRef({ __rowId: row.id }, cell.column_key)"
+            type="button"
+            class="min-w-0 truncate text-right font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50 max-[767px]:min-h-touch-target"
+            :disabled="disabled === true"
+            data-agent-ui-table-card-link
+            @click="emit('open-entity', getOpenableEntityRef({ __rowId: row.id }, cell.column_key)!)"
+          >
+            {{ formatAgentUIValue(cell.value) ?? '-' }}
+          </button>
+          <span
+            v-else
+            class="min-w-0 text-right [overflow-wrap:anywhere]"
+            :class="cellIndex === 0 ? 'font-medium text-foreground' : 'text-foreground'"
+          >{{ formatAgentUIValue(cell.value) ?? '-' }}</span>
+        </div>
+      </li>
+    </ul>
     <p
       v-else
       class="m-0 text-caption text-muted-foreground"

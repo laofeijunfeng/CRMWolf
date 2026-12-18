@@ -404,7 +404,7 @@ describe('SalesAssistant failure recovery', () => {
     wrapper = mounted
     await flushPromises()
 
-    expect(api.resumeConversation).toHaveBeenCalledTimes(1)
+    expect(api.resumeConversation).toHaveBeenCalledWith('conversation-1')
     expect(mounted.find('[data-assistant-pending-resume="failed"]').text()).toContain('上一条发送尚未完成')
     expect(mounted.findAll('button').some((button) => button.text() === '继续处理')).toBe(true)
     expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)

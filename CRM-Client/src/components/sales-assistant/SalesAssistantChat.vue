@@ -4,9 +4,12 @@ import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { isAxiosError } from 'axios'
 import { assistantApi, parseStageEvent, StageNameSchema, submitInputStream } from '@/api/assistant'
-import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
-import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
+import { ArrowDown, ArrowUp, AtSign, ChevronDown, ImagePlus, Info, LoaderCircle, Lock, MessageSquare, Plus, RotateCcw, Slash, Square, X } from 'lucide-vue-next'
+import type { AssistantTurn, ConversationAttachmentRef, ConversationMessageAttachment, ConversationRecordRef, StageEvent, StageName, StageSegment, SubmitAssistantInput } from '@/api/assistant'
 import customerApi, { type CustomerResponse } from '@/api/customer'
+import { opportunityApi, type OpportunityListResponse } from '@/api/opportunity'
+import { contractApi, type ContractListResponse } from '@/api/contract'
+import { usePermissionStore } from '@/stores/permissions'
 import { getActivePinia } from 'pinia'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
@@ -34,13 +37,26 @@ import type { AgentUIEnvelope } from '@/schemas/agent-contracts/ui-envelope'
 import { flattenAgentUIBlocks, type AgentUIRenderableBlock } from '@/schemas/agent-contracts/ui-blocks'
 import type {
   AssistantCapabilities, AssistantTaskView, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
-  ConversationLink, ConversationMessageMention, PendingEntityDraft, TaskKind
+  ConversationLink, ConversationMessageRecord, ConversationRecordKind, PendingEntityDraft, TaskKind
 } from '@/schemas/assistant-contracts'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
-import { handOffAssistantTurn, reclaimAssistantTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
+import { handOffAssistantTurn, reclaimAssistantTurn, type BackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
+import { assistantApiErrorDetail } from '@/components/sales-assistant/assistantApiError'
 import { assistantCommandReplyLabel } from '@/components/sales-assistant/replyLabel'
 import type { InteractionBlock } from '@/components/sales-assistant/replyLabel'
 import { resolveInteractionCommand } from '@/components/sales-assistant/interactionCommand'
+import { useAssistantPendingStore } from '@/stores/assistantPending'
+import { assistantSettingsApi } from '@/api/assistantSettings'
+import { assistantConversationsApi } from '@/api/assistantConversations'
+import type { SavedQuestionView } from '@/schemas/assistantSettings'
+import { confirmDialog } from '@/utils/confirmDialog'
+import AssistantTopBar from '@/components/sales-assistant/AssistantTopBar.vue'
+import AssistantQuickQuestions from '@/components/sales-assistant/AssistantQuickQuestions.vue'
+import AssistantContextIndicator from '@/components/sales-assistant/AssistantContextIndicator.vue'
+import AssistantWaitingHint from '@/components/sales-assistant/AssistantWaitingHint.vue'
+import AssistantPendingSummary, { type AssistantPendingScope } from '@/components/sales-assistant/AssistantPendingSummary.vue'
+import SavedQuestionsDialog from '@/components/sales-assistant/SavedQuestionsDialog.vue'
+import { ASSISTANT_CONTEXT_RECORD_KEY, parseContextRecord, type AssistantContextRecord } from '@/components/sales-assistant/assistantContextRecord'
 import { cardNoticeKey, isSameWait, useInteractionCardState } from '@/components/sales-assistant/useInteractionCardState'
 import { useAssistantAutoScroll } from '@/components/sales-assistant/useAssistantAutoScroll'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -63,7 +79,8 @@ interface ChatEntry {
   attachments?: ConversationMessageAttachment[] | undefined
   projection?: ConversationProjection | null | undefined
   explicitAction?: string | null | undefined
-  mentionedCustomer?: ConversationMessageMention | null | undefined
+  /** Record chips a sent message pointed at (`@` picks and the record carried in from the page). */
+  records?: ConversationMessageRecord[] | undefined
 }
 
 const router = useRouter()
@@ -82,11 +99,48 @@ let viewRequestSequence = 0
 let appliedViewRequest = 0
 let historyExtended = false
 onUnmounted(() => { disposed = true })
-defineProps<{ optionalMarker?: boolean }>()
+
+const props = defineProps<{
+  optionalMarker?: boolean
+  /** The conversation to open; null opens the owner's latest one. */
+  conversationId?: string | null
+  contextRecord?: AssistantContextRecord | null
+  /** A waiting task to bring into view once the conversation has loaded. */
+  focusTaskId?: string | null
+}>()
 const emit = defineEmits<{
   (e: 'task-updated', task: AssistantTaskView, replyMessage: string): void
   (e: 'task-created', task: AssistantTaskView): void
+  (e: 'opened', conversationId: string): void
+  /** The rep asked for another conversation: the latest one, a named one, or a brand-new one. */
+  (e: 'switch-conversation', target: { kind: 'latest' } | { kind: 'id'; conversationId: string; taskPublicId?: string } | { kind: 'new' }): void
+  /** The rep removed the record carried in from the page. */
+  (e: 'context-dropped'): void
 }>()
+const permissionStore = getActivePinia() !== undefined ? usePermissionStore() : null
+const activeConversationId = (): string => conversation.value?.public_id ?? props.conversationId ?? ''
+/** The record stashed by the detail page the rep came from; read once, then it is this page's to drop. */
+const pageContextRecord = shallowRef<AssistantContextRecord | null>(null)
+const contextRecordLabel = computed(() => {
+  const record = pageContextRecord.value
+  return record === null ? '' : `当前：${record.name || RECORD_KIND_LABELS[record.kind]}`
+})
+const takeContextRecord = (): AssistantContextRecord | null => {
+  try {
+    const raw = window.sessionStorage.getItem(ASSISTANT_CONTEXT_RECORD_KEY)
+    if (raw === null) return props.contextRecord ?? null
+    window.sessionStorage.removeItem(ASSISTANT_CONTEXT_RECORD_KEY)
+    return parseContextRecord(JSON.parse(raw)) ?? props.contextRecord ?? null
+  } catch {
+    // Storage unavailable or malformed: the prop (from the URL) is the fallback.
+    return props.contextRecord ?? null
+  }
+}
+const dropContextRecord = (): void => {
+  pageContextRecord.value = null
+  emit('context-dropped')
+}
+
 // Wire snapshots are replaced, not deeply mutated. React only to list and entry changes.
 const entries = shallowRef<ChatEntry[]>(shallowReactive([]))
 const inputText = ref('')
@@ -224,18 +278,26 @@ interface CommandDispatch {
 }
 
 const OUT_OF_RANGE_KIND = '请从卡片给出的活动类型中选择'
-const EMPTY_CONVERSATION_TITLE = '把一次客户沟通交给我整理'
-const EMPTY_CONVERSATION_HINT = '发送一句话开始，例如「今天下午和睿狐科技开了个线上会议，聊了 POC 部署」。'
-const INPUT_LOCKED_HINT = '请先处理上方的待办卡片，处理完成后可以继续输入。'
+const EMPTY_CONVERSATION_TITLE = '问我客户、商机、合同、回款的任何事'
+const EMPTY_CONVERSATION_HINT = '也可以直接说一次刚发生的沟通。我会先整理给你确认，确认后才会写进 CRM。'
+const SAMPLE_CUSTOMER = '云杉科技'
 interface EmptySuggestion {
   label: string
   text: string
+  /** The card starts a recording, so it is marked like the write-type quick questions. */
+  write: boolean
 }
 const EMPTY_SUGGESTIONS: readonly EmptySuggestion[] = [
-  { label: '记会议纪要', text: '今天下午和睿狐科技开了线上会，聊了 POC 部署方案，下周三需要跟进报价' },
-  { label: '记电话跟进', text: '刚给华东制造的王总打了电话，客户确认下月预算已批，准备安排商务合同评审' },
-  { label: '查待跟进', text: '帮我查一下最近 7 天待跟进的重点商机和客户进展' },
+  { label: '问问进展', text: `${SAMPLE_CUSTOMER}最近三次跟进都聊了什么？`, write: false },
+  { label: '看看数字', text: '本月回款率比上月降了多少？哪些客户逾期了？', write: false },
+  { label: '记一次沟通', text: `今天下午和${SAMPLE_CUSTOMER}开了线上会，聊了 POC 部署，下周二上线`, write: true },
 ]
+/** Started from a record's detail page, the cards talk about that record instead of the sample customer. */
+const emptySuggestions = computed<readonly EmptySuggestion[]>(() => {
+  const customer = pageContextRecord.value?.kind === 'customer' ? pageContextRecord.value.name : ''
+  if (customer === '' || customer === SAMPLE_CUSTOMER) return EMPTY_SUGGESTIONS
+  return EMPTY_SUGGESTIONS.map((suggestion) => ({ ...suggestion, text: suggestion.text.split(SAMPLE_CUSTOMER).join(customer) }))
+})
 const LIVE_STAGE_STATUS: Record<LiveStage['status'], ProcessItemStatus> = {
   pending: 'PENDING',
   running: 'RUNNING',
@@ -272,7 +334,8 @@ const inputPlaceholder = computed(() => {
       ? '输入要存到的已有客户名称，或点击上方「新建客户」…'
       : '输入客户名称…'
   }
-  return '描述一次客户沟通，我来整理成跟进或会议纪要…'
+  if (waiting.value !== null) return '补充说明，或直接问别的问题…'
+  return hasAnswered.value ? '继续追问，或换个问题…' : '问任何事，或描述一次客户沟通…'
 })
 
 const EXPLICIT_ACTION_LABELS: Record<TaskKind, string> = {
@@ -299,7 +362,7 @@ const pushEntry = (
   animateEnter = role === 'assistant' && !replayed,
   meta?: {
     explicitAction?: string | null | undefined
-    mentionedCustomer?: ConversationMessageMention | null | undefined
+    records?: ConversationMessageRecord[] | undefined
   }
 ): void => {
   seq.value += 1
@@ -309,7 +372,7 @@ const pushEntry = (
       ? { attachments: attachments.map((ref) => ({ ...ref, expired: false })) }
       : {}),
     ...(meta?.explicitAction !== undefined ? { explicitAction: meta.explicitAction } : {}),
-    ...(meta?.mentionedCustomer !== undefined ? { mentionedCustomer: meta.mentionedCustomer } : {}),
+    ...(meta?.records !== undefined ? { records: meta.records } : {}),
   }))
   if (role === 'user') scrollToBottomForce()
   else scrollIfPinned()
@@ -1012,7 +1075,7 @@ const runPrepared = async (prepared: NonNullable<ConversationReply['submission']
 
 const submitText = async (): Promise<void> => {
   const text = inputText.value.trim()
-  if ((!text && pendingAttachments.value.length === 0 && !canSubmitWithAction.value) || sendingText.value || loadingConversation.value || busy.value || conversation.value === null || conversation.value.pending_choice !== null) return
+  if ((!text && pendingAttachments.value.length === 0 && !canSubmitWithAction.value) || sendingText.value || loadingConversation.value || busy.value || conversation.value === null) return
   reconcileNotWrittenNotice.value = ''
   stopWriteInProgressNotice.value = ''
   stoppedGeneration.value = null
@@ -1039,16 +1102,25 @@ const submitText = async (): Promise<void> => {
     }
     lastSubmittedText.value = text
     unacceptedText.value = text
-    const mentioned = mentionedCustomer.value
+    const picks = mentionedRecords.value
     const action = selectedAction.value
     const attachments = pendingAttachments.value
     const displayText = text || (action !== null ? `/${action.label}` : '')
-    const fingerprint = `text:${text}:${mentioned?.public_id ?? ''}:${action?.kind ?? ''}:${attachments.map((a) => a.file_name).join(',')}`
+    // A manual `@` pick outranks the record carried in from the page for the same kind.
+    const carried = pageContextRecord.value
+    const carriedNotPicked = carried !== null && !picks.some((pick) => pick.kind === carried.kind)
+    const records: ConversationRecordRef[] = [
+      ...picks.map((pick) => ({ kind: pick.kind, id: pick.id, source: 'mention' as const })),
+      ...(carriedNotPicked && carried !== null ? [{ kind: carried.kind, id: carried.id, source: 'page' as const }] : [])
+    ]
+    const shownRecords = carriedNotPicked && carried !== null ? [...picks, carried] : picks
+    const fingerprint = `text:${text}:${records.map((record) => `${record.kind}:${record.id}`).join(',')}:${action?.kind ?? ''}:${attachments.map((a) => a.file_name).join(',')}`
     const request = {
       text,
       client_request_id: requestKey(fingerprint),
+      conversation_id: conversation.value.public_id,
       expected_version: conversation.value.version,
-      ...(mentioned !== null ? { mentioned_customer_public_id: mentioned.public_id } : {}),
+      ...(records.length > 0 ? { records } : {}),
       ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
       ...(action !== null ? { explicit_action: action.kind } : {}),
     }
@@ -1061,10 +1133,10 @@ const submitText = async (): Promise<void> => {
     }
     pushEntry('user', text, null, false, uploadedAttachments, false, {
       explicitAction: action?.kind ?? null,
-      mentionedCustomer: mentioned !== null ? { public_id: mentioned.public_id, name: mentioned.account_name } : null,
+      records: shownRecords.map((pick) => ({ kind: pick.kind, id: pick.id, name: pick.name })),
     })
     inputText.value = ''
-    mentionedCustomer.value = null
+    mentionedRecords.value = []
     selectedAction.value = null
     pendingAttachments.value = []
     clearStoredDraft()
@@ -1074,7 +1146,7 @@ const submitText = async (): Promise<void> => {
       cardNotice: false,
       onNotSaved: () => {
         restoreUnacceptedText()
-        if (mentioned !== null && mentionedCustomer.value === null) mentionedCustomer.value = mentioned
+        if (picks.length > 0 && mentionedRecords.value.length === 0) mentionedRecords.value = picks
         if (action !== null && selectedAction.value === null) selectedAction.value = action
         if (attachments.length > 0 && pendingAttachments.value.length === 0) pendingAttachments.value = attachments
       }
@@ -1137,7 +1209,7 @@ const onComposerKeydown = (event: KeyboardEvent): void => {
     if ((event.key === 'Enter' || event.keyCode === 13) && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault()
       const selected = mentionResults.value[mentionActiveIndex.value]
-      if (selected !== undefined) selectMentionCustomer(selected)
+      if (selected !== undefined) selectMentionRecord(selected)
       return
     }
     if (event.key === 'Escape') {
@@ -1180,7 +1252,7 @@ const submit = async (
   const noticeKey = choice === null ? null : cardNoticeKey(source)
   const payload: SubmitAssistantInput = { ...input, client_request_id: clientRequestId,
     action_id: source?.action_id ?? undefined, expected_version: source?.expected_version ?? undefined }
-  const request = { task_public_id: task.value.public_id, input: payload, expected_version: conversation.value.version }
+  const request = { conversation_id: conversation.value.public_id, task_public_id: task.value.public_id, input: payload, expected_version: conversation.value.version }
   if (noticeKey !== null) clearCardNotice(noticeKey)
   pushEntry('user', displayText)
   inputText.value = ''
@@ -1222,7 +1294,7 @@ const retryRootFailure = async (entry: ChatEntry, actionId: string): Promise<voi
   submitting.value = true
   routing.value = true
   try {
-    const response = await assistantApi.retryConversationEntry(entryId, conversation.value.version)
+    const response = await assistantApi.retryConversationEntry(entryId, conversation.value.public_id, conversation.value.version)
     if (disposed || navigation !== navigationVersion || !applyConversation(response.conversation, false, requestOrder)) return
     routing.value = false
     if (response.submission !== null) await runPrepared(response.submission, '')
@@ -1256,7 +1328,7 @@ const readLostSend = async (lost: LostSend): Promise<CommandOutcome | null> => {
   const order = ++viewRequestSequence
   let status: ConversationRequestStatus
   try {
-    status = await assistantApi.conversationRequestStatus(lost.key)
+    status = await assistantApi.conversationRequestStatus(lost.key, activeConversationId())
   } catch {
     return null
   }
@@ -1364,8 +1436,9 @@ const dispatchConversationStream = async (
   request: {
     text: string
     client_request_id: string
+    conversation_id: string
     expected_version: number
-    mentioned_customer_public_id?: string | null | undefined
+    records?: ConversationRecordRef[] | undefined
     attachments?: ConversationAttachmentRef[] | undefined
     explicit_action?: string | null | undefined
   },
@@ -1443,7 +1516,7 @@ const chooseBoundary = async (entry: ChatEntry, choice: 'CONTINUE' | 'NEW'): Pro
   const boundary = entry.boundary
   if (!boundary || conversation.value?.pending_choice?.entry_id !== boundary.entry_id || busy.value) return
   const fingerprint = `choice:${boundary.entry_id}:${choice}`
-  const request = { entry_id: boundary.entry_id, choice, expected_version: conversation.value.version, client_request_id: requestKey(fingerprint) }
+  const request = { conversation_id: conversation.value.public_id, entry_id: boundary.entry_id, choice, expected_version: conversation.value.version, client_request_id: requestKey(fingerprint) }
   await dispatchConversation(() => assistantApi.conversationChoice(request), choice === 'CONTINUE' ? '接着刚才' : '另记一件', {
     key: request.client_request_id, fingerprint, cardNotice: false, onNotSaved: () => undefined
   })
@@ -1454,7 +1527,7 @@ const cancelTask = async (source: TaskWaiting | null = waiting.value): Promise<v
   const pending = conversation.value?.pending_choice
   if (pending && conversation.value) {
     const fingerprint = `choice:${pending.entry_id}:CANCEL`
-    const request = { entry_id: pending.entry_id, choice: 'CANCEL' as const, expected_version: conversation.value.version, client_request_id: requestKey(fingerprint) }
+    const request = { conversation_id: conversation.value.public_id, entry_id: pending.entry_id, choice: 'CANCEL' as const, expected_version: conversation.value.version, client_request_id: requestKey(fingerprint) }
     await dispatchConversation(() => assistantApi.conversationChoice(request), '算了，不记了', {
       key: request.client_request_id, fingerprint, cardNotice: false, onNotSaved: () => undefined
     })
@@ -1486,6 +1559,7 @@ const handlePagination = async (actionId: string): Promise<void> => {
   if (disposed || busy.value || conversation.value === null || actionId.trim() === '') return
   const fingerprint = `pagination:${actionId}`
   const request = {
+    conversation_id: conversation.value.public_id,
     action_id: actionId,
     expected_version: conversation.value.version,
     client_request_id: requestKey(fingerprint),
@@ -1503,6 +1577,7 @@ const handleRefinement = async (actionId: string): Promise<void> => {
   if (disposed || busy.value || conversation.value === null || actionId.trim() === '') return
   const fingerprint = `refinement:${actionId}`
   const request = {
+    conversation_id: conversation.value.public_id,
     action_id: actionId,
     expected_version: conversation.value.version,
     client_request_id: requestKey(fingerprint),
@@ -1530,6 +1605,7 @@ const handleClarification = async (submitActionId: string, value: string): Promi
   if (disposed || busy.value || conversation.value === null || submitActionId.trim() === '' || value.trim() === '') return
   const fingerprint = `clarification:${submitActionId}:${value}`
   const request = {
+    conversation_id: conversation.value.public_id,
     submit_action_id: submitActionId,
     value,
     expected_version: conversation.value.version,
@@ -1555,7 +1631,7 @@ const stopLoop = async (): Promise<void> => {
   const entryId = activeLoopEntryId.value
   if (entryId === null) return
   try {
-    await assistantApi.stopConversationEntry(entryId)
+    await assistantApi.stopConversationEntry(entryId, activeConversationId())
   } finally {
     loopAbortController?.abort()
     loopAbortController = null
@@ -1633,7 +1709,14 @@ const regenerateStopped = (): void => {
   void submitText()
 }
 
-// Module D: Composer Enhancements (D1 Local Draft, D2 @customer, D3 Multimodal Entry)
+// Module D: Composer Enhancements (D1 Local Draft, D2 @record, D3 Multimodal Entry)
+/** One record picked with `@`; at most one per kind, and a manual pick outranks the page-carried record. */
+interface ComposerRecordPick {
+  kind: ConversationRecordKind
+  id: string
+  name: string
+}
+/** Drafts saved before CRM-294 stored a single customer pick. */
 interface MentionedCustomer {
   public_id: string
   account_name: string
@@ -1646,14 +1729,16 @@ interface StoredSlashAction {
 }
 interface StoredAssistantDraft {
   text: string
-  mentionedCustomer: MentionedCustomer | null
+  records?: ComposerRecordPick[] | undefined
+  mentionedCustomer?: MentionedCustomer | null | undefined
   explicitAction?: StoredSlashAction | null
   updatedAt: string
 }
 // Server-issued per role and team, so a new entity reaches `/` without a client release.
 const capabilities = shallowRef<AssistantCapabilities | null>(null)
 const capabilitiesLoading = ref(false)
-const mentionedCustomer = shallowRef<MentionedCustomer | null>(null)
+/** Every `@` pick in the composer; a manual pick replaces the page-carried record of the same kind. */
+const mentionedRecords = shallowRef<ComposerRecordPick[]>([])
 const selectedAction = shallowRef<SlashAction | null>(null)
 // A restored pick waits for the list; a changed list drops it and keeps the text.
 let restoredAction: StoredSlashAction | null = null
@@ -1669,6 +1754,29 @@ const draftStorageKey = computed<string | null>(() => {
   return `crmwolf:assistant:draft:${teamId}:${userId}:${convId}`
 })
 
+/** Records a saved draft points at; drafts from before CRM-294 carry a single customer pick. */
+const parseSavedRecords = (raw: unknown, legacyCustomer: unknown): ComposerRecordPick[] => {
+  const picks: ComposerRecordPick[] = []
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item !== 'object' || item === null) continue
+      const record = item as Record<string, unknown>
+      const kind = record['kind']
+      if (kind !== 'customer' && kind !== 'opportunity' && kind !== 'contract') continue
+      if (typeof record['id'] === 'string' && typeof record['name'] === 'string') {
+        picks.push({ kind, id: record['id'], name: record['name'] })
+      }
+    }
+    return picks
+  }
+  if (typeof legacyCustomer === 'object' && legacyCustomer !== null) {
+    const record = legacyCustomer as Record<string, unknown>
+    if (typeof record['public_id'] === 'string' && typeof record['account_name'] === 'string') {
+      picks.push({ kind: 'customer', id: record['public_id'], name: record['account_name'] })
+    }
+  }
+  return picks
+}
 const formatDraftTime = (iso: string): string => {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -1702,13 +1810,13 @@ const applyRestoredAction = (): void => {
   if (saved.fingerprint === list.fingerprint) {
     selectedAction.value = list.actions.find((item) => item.kind === saved.kind) ?? null
   }
-  if (selectedAction.value === null && inputText.value.trim() === '' && mentionedCustomer.value === null) clearStoredDraft()
+  if (selectedAction.value === null && inputText.value.trim() === '' && mentionedRecords.value.length === 0) clearStoredDraft()
 }
 
 const clearDraft = (): void => {
   restoringDraft = true
   inputText.value = ''
-  mentionedCustomer.value = null
+  mentionedRecords.value = []
   selectedAction.value = null
   clearStoredDraft()
   restoringDraft = false
@@ -1723,17 +1831,17 @@ const scheduleDraftSave = (): void => {
     draftSaveTimer = null
     if (disposed || draftStorageKey.value !== key) return
     const text = inputText.value
-    const customer = mentionedCustomer.value
+    const records = mentionedRecords.value
     const action = selectedAction.value
     const list = capabilities.value
     const explicitAction = action !== null && list !== null ? { kind: action.kind, fingerprint: list.fingerprint } : restoredAction
     try {
-      if (text.trim() === '' && customer === null && explicitAction === null) {
+      if (text.trim() === '' && records.length === 0 && explicitAction === null) {
         window.localStorage.removeItem(key)
       } else {
         const payload: StoredAssistantDraft = {
           text,
-          mentionedCustomer: customer,
+          records,
           explicitAction,
           updatedAt: new Date().toISOString(),
         }
@@ -1745,7 +1853,7 @@ const scheduleDraftSave = (): void => {
   }, 300)
 }
 
-watch([inputText, mentionedCustomer, selectedAction], () => {
+watch([inputText, mentionedRecords, selectedAction], () => {
   scheduleDraftSave()
 })
 
@@ -1757,13 +1865,13 @@ watch(draftStorageKey, (nextKey, prevKey) => {
     }
     restoringDraft = true
     inputText.value = ''
-    mentionedCustomer.value = null
+    mentionedRecords.value = []
     selectedAction.value = null
     draftRestoredAt.value = null
     restoredAction = null
     restoringDraft = false
   }
-  if (nextKey === null || inputText.value !== '' || mentionedCustomer.value !== null || selectedAction.value !== null) return
+  if (nextKey === null || inputText.value !== '' || mentionedRecords.value.length > 0 || selectedAction.value !== null) return
   try {
     const raw = window.localStorage.getItem(nextKey)
     if (raw === null) return
@@ -1771,17 +1879,7 @@ watch(draftStorageKey, (nextKey, prevKey) => {
     if (typeof parsed !== 'object' || parsed === null) return
     const record = parsed as Record<string, unknown>
     const savedText = typeof record['text'] === 'string' ? record['text'] : ''
-    const savedCustomerRaw = record['mentionedCustomer']
-    let savedCustomer: MentionedCustomer | null = null
-    if (typeof savedCustomerRaw === 'object' && savedCustomerRaw !== null) {
-      const customerRecord = savedCustomerRaw as Record<string, unknown>
-      if (typeof customerRecord['public_id'] === 'string' && typeof customerRecord['account_name'] === 'string') {
-        savedCustomer = {
-          public_id: customerRecord['public_id'],
-          account_name: customerRecord['account_name'],
-        }
-      }
-    }
+    const savedRecords = parseSavedRecords(record['records'], record['mentionedCustomer'])
     const savedActionRaw = record['explicitAction']
     let savedAction: StoredSlashAction | null = null
     if (typeof savedActionRaw === 'object' && savedActionRaw !== null) {
@@ -1791,10 +1889,10 @@ watch(draftStorageKey, (nextKey, prevKey) => {
       }
     }
     const updatedAt = typeof record['updatedAt'] === 'string' ? record['updatedAt'] : ''
-    if (savedText.trim() === '' && savedCustomer === null && savedAction === null) return
+    if (savedText.trim() === '' && savedRecords.length === 0 && savedAction === null) return
     restoringDraft = true
     inputText.value = savedText
-    mentionedCustomer.value = savedCustomer
+    mentionedRecords.value = savedRecords
     restoredAction = savedAction
     draftRestoredAt.value = formatDraftTime(updatedAt) || '刚刚'
     restoringDraft = false
@@ -1838,15 +1936,34 @@ onUnmounted(() => {
   }
 })
 
-// D2: @customer quick mention
+// D2: @record quick mention. Customers are always searchable; opportunities and contracts only with the matching view scope.
+interface MentionItem {
+  kind: ConversationRecordKind
+  id: string
+  name: string
+}
+interface MentionGroup {
+  kind: ConversationRecordKind
+  label: string
+  items: MentionItem[]
+}
+const RECORD_KIND_LABELS: Record<ConversationRecordKind, string> = { customer: '客户', opportunity: '商机', contract: '合同' }
 const mentionOpen = ref(false)
 const mentionQuery = ref('')
-const mentionResults = shallowRef<CustomerResponse[]>([])
+const mentionGroups = shallowRef<MentionGroup[]>([])
+const mentionResults = computed<readonly MentionItem[]>(() => mentionGroups.value.flatMap((group) => group.items))
 const mentionLoading = ref(false)
 const mentionActiveIndex = ref(0)
 const mentionTriggerStart = ref<number | null>(null)
 let mentionDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let mentionRequestSeq = 0
+const canMentionOpportunities = computed(() => permissionStore?.hasAnyPermission(['opportunity:view:all', 'opportunity:view:own']) ?? false)
+const canMentionContracts = computed(() => permissionStore?.hasAnyPermission(['contract:view:all', 'contract:view:own']) ?? false)
+/** A list the server could not read shows nothing for that group; the other groups still answer the `@`. */
+const settledItems = <T>(result: PromiseSettledResult<T[] | { items: T[] }>): T[] => {
+  if (result.status === 'rejected') return []
+  return Array.isArray(result.value) ? result.value : result.value.items
+}
 
 const closeMentionPopover = (): void => {
   mentionOpen.value = false
@@ -1855,7 +1972,7 @@ const closeMentionPopover = (): void => {
   mentionActiveIndex.value = 0
   // 丢弃在途请求与旧结果：下次打开从加载态开始，不闪上次的列表
   mentionRequestSeq += 1
-  mentionResults.value = []
+  mentionGroups.value = []
   mentionLoading.value = false
   if (mentionDebounceTimer !== null) {
     clearTimeout(mentionDebounceTimer)
@@ -1863,17 +1980,34 @@ const closeMentionPopover = (): void => {
   }
 }
 
-const fetchMentionCustomers = async (search: string): Promise<void> => {
+const fetchMentionRecords = async (search: string): Promise<void> => {
   const reqId = ++mentionRequestSeq
   mentionLoading.value = true
   try {
     const trimmed = search.trim()
-    const res = await customerApi.getCustomers({ ...(trimmed !== '' ? { search: trimmed } : {}), limit: 8 })
+    const params = trimmed !== '' ? { search: trimmed } : {}
+    // 有一类记录读不到（比如合同接口超时）不丢掉其它已匹配的记录。
+    const [customers, opportunities, contracts] = await Promise.allSettled([
+      customerApi.getCustomers({ ...params, limit: 6 }),
+      canMentionOpportunities.value ? opportunityApi.getOpportunities({ ...params, limit: 4 }) : Promise.resolve([]),
+      canMentionContracts.value ? contractApi.getContracts({ ...params, limit: 4 }) : Promise.resolve([])
+    ])
     if (disposed || reqId !== mentionRequestSeq) return
-    mentionResults.value = Array.isArray(res) ? res : res.items
+    mentionGroups.value = [
+      {
+        kind: 'customer' as const, label: RECORD_KIND_LABELS.customer,
+        items: settledItems<CustomerResponse>(customers).map((item) => ({ kind: 'customer' as const, id: item.public_id, name: item.account_name }))
+      },
+      {
+        kind: 'opportunity' as const, label: RECORD_KIND_LABELS.opportunity,
+        items: settledItems<OpportunityListResponse>(opportunities).map((item) => ({ kind: 'opportunity' as const, id: item.public_id, name: item.opportunity_name }))
+      },
+      {
+        kind: 'contract' as const, label: RECORD_KIND_LABELS.contract,
+        items: settledItems<ContractListResponse>(contracts).map((item) => ({ kind: 'contract' as const, id: String(item.id), name: item.contract_name }))
+      }
+    ].filter((group) => group.items.length > 0)
     mentionActiveIndex.value = 0
-  } catch {
-    if (!disposed && reqId === mentionRequestSeq) mentionResults.value = []
   } finally {
     if (!disposed && reqId === mentionRequestSeq) mentionLoading.value = false
   }
@@ -1886,7 +2020,7 @@ const scheduleMentionSearch = (search: string): void => {
   mentionLoading.value = true
   mentionDebounceTimer = setTimeout(() => {
     mentionDebounceTimer = null
-    void fetchMentionCustomers(search)
+    void fetchMentionRecords(search)
   }, 200)
 }
 
@@ -1896,7 +2030,7 @@ const openMentionPopover = (): void => {
   mentionTriggerStart.value = null
   mentionQuery.value = ''
   mentionOpen.value = true
-  void fetchMentionCustomers('')
+  void fetchMentionRecords('')
   void nextTick(() => { getComposerEl()?.focus({ preventScroll: true }) })
 }
 
@@ -1925,8 +2059,9 @@ watch(inputText, () => {
   detectSlashTrigger()
 })
 
-const selectMentionCustomer = (customer: CustomerResponse): void => {
-  mentionedCustomer.value = { public_id: customer.public_id, account_name: customer.account_name }
+const selectMentionRecord = (item: MentionItem): void => {
+  // One pick per kind: picking a customer again replaces the earlier customer.
+  mentionedRecords.value = [...mentionedRecords.value.filter((record) => record.kind !== item.kind), item]
   const start = mentionTriggerStart.value
   if (start !== null) {
     const el = getComposerEl()
@@ -1940,9 +2075,10 @@ const selectMentionCustomer = (customer: CustomerResponse): void => {
   void nextTick(() => { getComposerEl()?.focus({ preventScroll: true }) })
 }
 
-const removeMentionedCustomer = (): void => {
-  mentionedCustomer.value = null
+const removeMentionedRecord = (kind: ConversationRecordKind): void => {
+  mentionedRecords.value = mentionedRecords.value.filter((record) => record.kind !== kind)
 }
+
 
 // / explicit action picker
 const slashOpen = ref(false)
@@ -2222,8 +2358,13 @@ const formatFileSize = (bytes: number): string => {
 
 const openPendingDraft = async (draft: PendingEntityDraft): Promise<void> => {
   const view = conversation.value
-  if (busy.value || view === null || view.pending_choice !== null) return
-  await dispatchConversation(() => assistantApi.focusConversation(draft.public_id, view.version), draft.label)
+  if (busy.value || view === null) return
+  // A draft parked in another conversation opens there; this one keeps its place.
+  if (draft.conversation_public_id != null && draft.conversation_public_id !== view.public_id) {
+    emit('switch-conversation', { kind: 'id', conversationId: draft.conversation_public_id, taskPublicId: draft.public_id })
+    return
+  }
+  await dispatchConversation(() => assistantApi.focusConversation(draft.public_id, view.version, view.public_id), draft.label)
 }
 
 // The server already holds this request (its original key); continuing cannot save it twice.
@@ -2394,7 +2535,7 @@ const tryAutoResumePending = async (forceOnOnline = false): Promise<void> => {
   autoResumingPending.value = true
   pendingResumeFailed.value = false
   try {
-    await dispatchConversation(() => assistantApi.resumeConversation(), '')
+    await dispatchConversation(() => assistantApi.resumeConversation(activeConversationId()), '')
     if (!disposed && canResumeConversation.value && processingRecovery.value === null && !reconciliationRequired.value) {
       pendingResumeFailed.value = true
     }
@@ -2410,7 +2551,7 @@ const retryPending = async (): Promise<void> => {
   }
   if (submitting.value || !showContinuePending.value) return
   pendingResumeFailed.value = false
-  await dispatchConversation(() => assistantApi.resumeConversation(), '')
+  await dispatchConversation(() => assistantApi.resumeConversation(activeConversationId()), '')
   if (!disposed && canResumeConversation.value && processingRecovery.value === null && !reconciliationRequired.value) {
     pendingResumeFailed.value = true
   }
@@ -2443,9 +2584,74 @@ const entrySpacing = (index: number): string => {
     ? 'mt-space-4'
     : 'mt-space-6'
 }
-// 等待待办卡片时输入框被禁用；用一行文字说明原因，不靠边框变色。
-const cardLocked = computed(() => conversation.value?.pending_choice != null)
-const inputDisabled = computed(() => loadingConversation.value || conversation.value === null || busy.value || conversation.value.pending_choice != null)
+// 等待确认不锁输入（CRM-294）：只有加载中、处理中、结果待核对、发送结果未知时才禁用；原因用一行文字说明，不靠边框变色。
+const inputDisabled = computed(() => loadingConversation.value || conversation.value === null || busy.value)
+const hasAnswered = computed(() => visibleEntries.value.some((entry) => entry.role === 'assistant' && !isSeparator(entry)))
+const waitingHint = computed(() => (busy.value ? null : conversation.value?.waiting_hint ?? null))
+// 快捷提问（画面 28）：最多 3 个，跟着语境变——空闲、回答后、等待中各不相同；带圆点的会触发写入，点了同样先出确认卡。
+interface QuickQuestion {
+  key: string
+  label: string
+  write: boolean
+  kind: 'send' | 'fill' | 'cancel'
+  /** Text put into the composer for a `fill` chip. */
+  fill?: string
+}
+const CONFIRM_WAITING_TYPES: readonly string[] = ['CONFIRMATION', 'CONFIRMATION_EDIT', 'PROPOSAL_FORM', 'FOLLOW_UP_DISPOSITION', 'PROFILE_PROPOSALS']
+const ASK_SOMETHING_ELSE = '另外，这个月回款率多少'
+const idleQuestions = computed<QuickQuestion[]>(() => {
+  // Fixed starters (idea §11); the carried customer's name replaces the sample one.
+  const carried = pageContextRecord.value?.kind === 'customer' ? pageContextRecord.value.name : ''
+  const customer = carried !== '' ? carried : SAMPLE_CUSTOMER
+  return [
+    { key: 'idle-progress', label: `${customer}最近三次跟进聊了什么`, write: false, kind: 'send' },
+    { key: 'idle-metric', label: '本月回款率比上月降了多少', write: false, kind: 'send' },
+    { key: 'idle-record', label: '记一条今天的沟通', write: true, kind: 'fill', fill: carried !== '' ? `今天和${carried}沟通了，` : '今天和客户沟通了，' }
+  ]
+})
+const answerQuestions = computed<QuickQuestion[]>(() => {
+  // Only the latest answer offers follow-ups, and only until the rep sends the next message.
+  for (let index = visibleEntries.value.length - 1; index >= 0; index -= 1) {
+    const entry = visibleEntries.value[index]
+    if (entry === undefined || isSeparator(entry)) continue
+    if (entry.role !== 'assistant' || entry.ui === null || entry.ui === undefined) return []
+    return entry.ui.suggested_actions
+      .filter((action): action is Extract<AgentUIAction, { type: 'ask_question' }> => action.type === 'ask_question')
+      .slice(0, 3)
+      .map((action) => ({ key: action.action_id, label: action.label, write: action.write === true, kind: 'send' as const }))
+  }
+  return []
+})
+const waitingQuestions = computed<QuickQuestion[]>(() => {
+  if (waiting.value === null) return []
+  const confirm = CONFIRM_WAITING_TYPES.includes(waiting.value.type)
+  return [
+    ...(confirm
+      ? [{ key: 'wait-edit', label: '把时间改成', write: false, kind: 'fill' as const, fill: '把这条的时间改成' }]
+      : []),
+    { key: 'wait-cancel', label: '取消这条', write: false, kind: 'cancel' },
+    { key: 'wait-else', label: ASK_SOMETHING_ELSE, write: false, kind: 'send' }
+  ]
+})
+const quickQuestions = computed<QuickQuestion[]>(() => {
+  // An empty conversation shows only the three start cards (idea Q2 = A); chips join once it has content.
+  if (visibleEntries.value.length === 0) return []
+  if (waiting.value !== null) return waitingQuestions.value
+  if (hasAnswered.value) return answerQuestions.value
+  return idleQuestions.value
+})
+const pickQuickQuestion = (question: QuickQuestion): void => {
+  if (inputDisabled.value) return
+  if (question.kind === 'cancel') {
+    void cancelTask()
+    return
+  }
+  if (question.kind === 'fill') {
+    applyEmptySuggestion(question.fill ?? question.label)
+    return
+  }
+  void askAssistantQuestion(question.label)
+}
 // Only recording an activity needs words; every create action opens its form empty.
 const canSubmitWithAction = computed(() => selectedAction.value !== null && selectedAction.value.business_action !== 'record_activity')
 const sendDisabled = computed(() => inputDisabled.value || (inputText.value.trim() === '' && pendingAttachments.value.length === 0 && !canSubmitWithAction.value))
@@ -2458,7 +2664,7 @@ const applyEmptySuggestion = (suggestion: string): void => {
     getComposerEl()?.focus({ preventScroll: true })
   })
 }
-const isMobileLockedPill = computed(() => cardLocked.value || reconciliationRequired.value)
+const isMobileLockedPill = computed(() => reconciliationRequired.value)
 const isMobileProcessingPill = computed(() => (
   !isMobileLockedPill.value && (
     sendingText.value
@@ -2477,9 +2683,9 @@ const hasComposerDraft = computed(() => (
   inputText.value.trim() !== ''
   || pendingAttachments.value.length > 0
   || selectedAction.value !== null
-  || mentionedCustomer.value !== null
+  || mentionedRecords.value.length > 0
 ))
-// 移动端输入区四态：pill 空闲胶囊 / draft 有草稿胶囊 / sheet 展开大框 / locked 待办锁定或处理中的单行胶囊。
+// 移动端输入区四态：pill 空闲胶囊 / draft 有草稿胶囊 / sheet 展开大框 / locked 结果待核对或处理中的单行胶囊。
 // locked 优先于 sheet；离开 locked 时回到胶囊，不会自动重新展开。桌面端为 null。
 type MobileComposerState = 'pill' | 'draft' | 'sheet' | 'locked'
 const mobileComposerState = computed((): MobileComposerState | null => {
@@ -2490,13 +2696,14 @@ const mobileComposerState = computed((): MobileComposerState | null => {
 })
 const isMobileComposerExpanded = computed(() => mobileComposerState.value === 'sheet')
 const showMobileCollapsedPill = computed(() => mobileComposerState.value !== null && mobileComposerState.value !== 'sheet')
-const mobileCollapsedPlaceholder = computed(() => (
-  waiting.value === null ? '描述一次客户沟通，或输入指令…' : inputPlaceholder.value
-))
+// The carried record floats one band above the collapsed pill; the root then tells the message list and the
+// transient stack to keep that band clear.
+const showMobileContext = computed(() => showMobileCollapsedPill.value && contextRecordLabel.value !== '')
+const MOBILE_PILL_PLACEHOLDER = '说一句话或打字…'
 const mobileDraftSummary = computed((): string => {
   const parts: string[] = []
   if (selectedAction.value !== null) parts.push(`/${selectedAction.value.label}`)
-  if (mentionedCustomer.value !== null) parts.push(`@${mentionedCustomer.value.account_name}`)
+  for (const record of mentionedRecords.value) parts.push(`@${record.name}`)
   const trimmed = inputText.value.trim()
   if (trimmed !== '') parts.push(trimmed)
   if (parts.length === 0 && pendingAttachments.value.length > 0) {
@@ -2504,9 +2711,7 @@ const mobileDraftSummary = computed((): string => {
   }
   return parts.join(' ')
 })
-const mobileLockedLabel = computed(() => (
-  reconciliationRequired.value ? RECONCILE_LOCKED_HINT : INPUT_LOCKED_HINT
-))
+const mobileLockedLabel = RECONCILE_LOCKED_HINT
 const mobileProcessingLabel = computed((): string => {
   if (lostSend.value?.phase === 'checking') return '保存中…'
   if (lostSend.value?.phase === 'unconfirmed') return lostSendNotice.value || '正在确认是否已保存…'
@@ -2548,17 +2753,21 @@ watch([isMobileLockedPill, isMobileProcessingPill], ([locked, proc]) => {
 watch([isMobileComposerExpanded, isMobileViewport, mobileKeyboardOpen], ([expanded, mobile, kb]) => {
   setMobileNavHidden(mobile && (expanded || kb))
 }, { immediate: true })
-let pendingUnlockFocus = false
-watch(cardLocked, (locked, prevLocked) => {
-  if (prevLocked && !locked) pendingUnlockFocus = true
-  if (locked) pendingUnlockFocus = false
-})
-watch([cardLocked, inputDisabled], ([locked, disabled]) => {
-  if (!pendingUnlockFocus || locked || disabled || reconciliationRequired.value) return
-  pendingUnlockFocus = false
-  if (isMobileViewport.value) return
+// 一轮处理或结果待核对把输入框锁住时如果焦点因此丢回页面，解锁后平滑交回输入框；等待期间用户去了别的控件
+// （历史浮层、卡片按钮）就不抢焦点。首次加载不算锁，所以打开或切换会话不会自动聚焦。待办卡片不再锁输入（CRM-294）。
+let inputLockObserved = false
+watch(inputDisabled, (disabled, wasDisabled) => {
+  if (disabled) {
+    inputLockObserved = true
+    return
+  }
+  if (!wasDisabled || !inputLockObserved || reconciliationRequired.value || isMobileViewport.value) return
+  inputLockObserved = false
   void nextTick(() => {
     if (inputDisabled.value) return
+    // A disabled control drops focus to the page (some browsers keep it on the control itself).
+    const active = document.activeElement
+    if (active !== document.body && active !== getComposerEl()) return
     getComposerEl()?.focus({ preventScroll: true })
   })
 })
@@ -2723,6 +2932,7 @@ const reanswerEntry = async (entry: ChatEntry, mode: 'again' | 'detailed' | 'bri
   if (entryId === null || conversation.value === null || busy.value) return
   const fingerprint = `reanswer:${entryId}:${mode}`
   const request = {
+    conversation_id: conversation.value.public_id,
     entry_id: entryId,
     mode,
     expected_version: conversation.value.version,
@@ -2754,6 +2964,7 @@ const requestMetricRegistration = async (entry: ChatEntry, actionId: string): Pr
   if (entryId === null || conversation.value === null || busy.value) return
   try {
     const created = await assistantApi.createMetricRequest({
+      conversation_id: conversation.value.public_id,
       entry_id: entryId,
       action_id: actionId,
       client_request_id: requestKey(`metric-request:${entryId}:${actionId}`)
@@ -2770,7 +2981,7 @@ const focusAssistantTask = async (actionId: string): Promise<void> => {
   if (!actionId.startsWith(prefix) || conversation.value === null || busy.value) return
   const taskId = actionId.slice(prefix.length)
   try {
-    const response = await assistantApi.focusConversation(taskId, conversation.value.version)
+    const response = await assistantApi.focusConversation(taskId, conversation.value.version, conversation.value.public_id)
     if (applyConversation(response.conversation, false, ++viewRequestSequence)) {
       await refreshConversation()
       scrollToBottomForce(true)
@@ -3114,7 +3325,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       existing.attachments = message.attachments
       existing.projection = message.projection ?? null
       existing.explicitAction = message.explicit_action ?? null
-      existing.mentionedCustomer = message.mentioned_customer ?? null
+      existing.records = message.records ?? []
       return existing
     }
     const animateEnter = !isInitialLoad && !older && message.role === 'assistant' && message.outcome !== 'task_completed'
@@ -3126,7 +3337,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       attachments: message.attachments,
       projection: message.projection ?? null,
       explicitAction: message.explicit_action ?? null,
-      mentionedCustomer: message.mentioned_customer ?? null,
+      records: message.records ?? [],
     })
   })
   ensureAttachmentPreviews(mapped)
@@ -3213,7 +3424,7 @@ const refreshConversation = async (attempt = 0): Promise<boolean> => {
   const order = ++viewRequestSequence
   const navigation = navigationVersion
   try {
-    const view = await assistantApi.getConversation()
+    const view = await assistantApi.getConversation(activeConversationId())
     if (navigation === navigationVersion) applyConversation(view, false, order)
     return true
   } catch (error) {
@@ -3227,7 +3438,7 @@ const loadOlder = async (): Promise<void> => {
   submitting.value = true
   const cursor = olderCursor.value
   try {
-    const page = await assistantApi.getConversation(cursor)
+    const page = await assistantApi.getConversation(activeConversationId(), cursor)
     historyExtended = true
     await preservePositionAcrossPrepend(() => {
       applyConversation(page, true)
@@ -3238,10 +3449,13 @@ const loadOlder = async (): Promise<void> => {
 }
 
 // Leaving the page never stops a turn: the layout announces the result, and coming back reads
-// the turn from its last event instead of restarting it.
-const inFlightTurn = (): { targetId: string; turnId: string } | null => {
+// the turn from its last event instead of restarting it. The hand-off names its conversation so the
+// announcement opens that conversation, not whichever one is newest.
+const inFlightTurn = (): BackgroundTurn | null => {
   const pending = processingRecovery.value ?? pendingRequest.value
-  return pending !== null && pending.turnId !== '' ? { targetId: pending.targetId, turnId: pending.turnId } : null
+  const conversationId = conversation.value?.public_id
+  if (pending === null || pending.turnId === '' || conversationId === undefined) return null
+  return { conversationId, targetId: pending.targetId, turnId: pending.turnId }
 }
 const reattachProcessingTurn = (): void => {
   if (disposed || processingRecovery.value === null) return
@@ -3267,7 +3481,9 @@ const onOnline = (): void => {
 }
 onActivated(() => {
   restoreScrollPosition()
-  reclaimAssistantTurn()
+  const activatedConversationId = conversation.value?.public_id
+  if (activatedConversationId !== undefined) reclaimAssistantTurn(activatedConversationId)
+  refreshPendingSummary()
   if (offlineSyncNeeded.value) void reloadConversationNow()
   reattachProcessingTurn()
 })
@@ -3285,15 +3501,28 @@ window.addEventListener('online', onOnline)
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('online', onOnline)
+  // Switching conversations remounts this component; work already accepted keeps running in the background.
+  const turn = inFlightTurn()
+  if (turn !== null) handOffAssistantTurn(turn)
 })
 
 // Retries keep the current screen and error in place; only the very first open shows the skeleton.
 const loadConversation = async (attempt = 0): Promise<boolean> => {
   const order = ++viewRequestSequence
   try {
-    const opened = await assistantApi.openConversation()
+    const opened = props.conversationId !== null && props.conversationId !== undefined
+      ? await assistantApi.getConversation(props.conversationId)
+      : await assistantApi.openConversation()
     if (!disposed) loadingConversation.value = false
     applyConversation(opened, false, order)
+    emit('opened', opened.public_id)
+    // This chat now owns the conversation's turn and shows its result itself (a keyed remount never
+    // reaches onActivated), so the layout must not announce it again later.
+    reclaimAssistantTurn(opened.public_id)
+    // The page context is consumed once per mount; a reload without the stash simply shows none.
+    pageContextRecord.value = takeContextRecord()
+    refreshPendingSummary()
+    if (props.focusTaskId !== undefined && props.focusTaskId !== null) void bringTaskIntoView(props.focusTaskId)
     if (processingRecovery.value !== null) await recoverProcessingTurn()
     else if (canResumeConversation.value && !reconciliationRequired.value && lostSend.value === null) {
       void tryAutoResumePending(false)
@@ -3317,11 +3546,165 @@ const runLoadFailureAction = async (): Promise<void> => {
   retryingLoad.value = true
   try { await reloadConversationNow() } finally { if (!disposed) retryingLoad.value = false }
 }
+// Module E: conversation frame (CRM-294) — pending summary, waiting hint, task navigation, saved questions, feedback.
+const pendingStore = getActivePinia() !== undefined ? useAssistantPendingStore() : null
+const refreshPendingSummary = (): void => {
+  void pendingStore?.fetchSummary()
+}
+// A write hand-off creates its card inside the request that claimed the send, so the conversation version
+// does not move again when the card appears: the focused card is the other signal that pending changed.
+watch(
+  [
+    (): number | undefined => conversation.value?.version,
+    (): string | null => conversation.value?.focused_task?.public_id ?? null,
+  ],
+  refreshPendingSummary
+)
+const onConversationRenamed = (title: string): void => {
+  if (conversation.value !== null) conversation.value = { ...conversation.value, title }
+}
+const scrollToTask = async (taskPublicId: string): Promise<void> => {
+  await nextTick()
+  const root = getComposerEl()?.closest('[data-assistant-root]')
+  root?.querySelector<HTMLElement>(`[data-assistant-task-id="${taskPublicId}"]`)
+    ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+const BUSY_CARD_HINT = '正在处理上一条，处理完再打开这张卡片。'
+const CARD_FOCUS_FAILED = '这张卡片暂时打不开，请稍后再试。'
+/** Bring one waiting card of this conversation into view: focus it first when it is not the live card. */
+const bringTaskIntoView = async (taskPublicId: string): Promise<void> => {
+  if (conversation.value === null) return
+  if (conversation.value.focused_task?.public_id !== taskPublicId) {
+    if (busy.value) {
+      toast.warning(BUSY_CARD_HINT)
+      return
+    }
+    try {
+      const response = await assistantApi.focusConversation(taskPublicId, conversation.value.version, conversation.value.public_id)
+      applyConversation(response.conversation, false, ++viewRequestSequence)
+    } catch (error) {
+      // The server refused (a stale version, a turn that just started): say why instead of scrolling to a dead card.
+      toast.error(assistantApiErrorDetail(error, CARD_FOCUS_FAILED))
+      await refreshConversation()
+    }
+  }
+  await scrollToTask(taskPublicId)
+}
+const openPendingScope = async (scope: AssistantPendingScope): Promise<void> => {
+  const summary = pendingStore?.summary ?? null
+  if (summary === null || conversation.value === null) return
+  const item = scope === 'all' ? summary.items[0] : summary.items.find((candidate) => candidate.kind === scope)
+  if (item === undefined) return
+  if (item.conversation_public_id !== conversation.value.public_id) {
+    emit('switch-conversation', { kind: 'id', conversationId: item.conversation_public_id, taskPublicId: item.task_public_id })
+    return
+  }
+  await bringTaskIntoView(item.task_public_id)
+}
+// 「我的问法」: personal saved questions, reached from the bottom half of the `/` menu.
+const savedQuestions = shallowRef<SavedQuestionView[]>([])
+const savedQuestionsLoading = ref(false)
+const savedQuestionsFailed = ref(false)
+const saveQuestionOpen = ref(false)
+const loadSavedQuestions = async (): Promise<void> => {
+  savedQuestionsLoading.value = true
+  try {
+    savedQuestions.value = await assistantSettingsApi.listSavedQuestions()
+    savedQuestionsFailed.value = false
+  } catch {
+    // Unlike a short list, a failed load says so and offers a retry, like the history popover.
+    savedQuestionsFailed.value = true
+  } finally {
+    if (!disposed) savedQuestionsLoading.value = false
+  }
+}
+watch(slashOpen, (open) => {
+  if (open && savedQuestions.value.length === 0 && !savedQuestionsLoading.value) void loadSavedQuestions()
+})
+const filteredSavedQuestions = computed<readonly SavedQuestionView[]>(() => {
+  const q = slashQuery.value.trim().toLowerCase()
+  if (q === '') return savedQuestions.value
+  return savedQuestions.value.filter((question) => question.title.toLowerCase().includes(q) || question.content.toLowerCase().includes(q))
+})
+const openSaveQuestion = (): void => {
+  closeSlashPopover()
+  saveQuestionOpen.value = true
+}
+/** The question to offer for saving: what is typed, else the last thing the rep asked. */
+const lastAskedText = computed(() => {
+  const typed = inputText.value.trim()
+  if (typed !== '') return typed
+  for (let index = visibleEntries.value.length - 1; index >= 0; index -= 1) {
+    const entry = visibleEntries.value[index]
+    if (entry !== undefined && entry.role === 'user' && entry.explicitAction === null && entry.text.trim() !== '') return entry.text.trim()
+  }
+  return ''
+})
+const onQuestionSaved = (question: SavedQuestionView): void => {
+  savedQuestionsFailed.value = false
+  savedQuestions.value = [question, ...savedQuestions.value.filter((item) => item.public_id !== question.public_id)]
+  toast.success(`已存为问法：${question.title}`)
+}
+const useSavedQuestion = (question: SavedQuestionView): void => {
+  closeSlashPopover()
+  applyEmptySuggestion(question.content)
+}
+const deleteSavedQuestion = async (question: SavedQuestionView): Promise<void> => {
+  const confirmed = await confirmDialog(`删掉问法「${question.title}」？`, '删除问法', { confirmText: '删除', cancelText: '取消', variant: 'destructive' })
+  if (!confirmed) return
+  try {
+    await assistantSettingsApi.deleteSavedQuestion(question.public_id)
+    savedQuestions.value = savedQuestions.value.filter((item) => item.public_id !== question.public_id)
+  } catch {
+    toast.error('问法没有删除成功，请稍后再试。')
+  }
+}
+// Answer feedback (CRM-294): 「每次问我」 asks before anything is shared; 「不分享」 never shares.
+const recordFeedback = async (entry: ChatEntry, rating: 'useful' | 'not_useful'): Promise<void> => {
+  const entryId = replyEntryId(entry)
+  const view = conversation.value
+  if (entryId === null || view === null) return
+  let shareConsent = false
+  if (rating === 'not_useful') {
+    try {
+      const preference = await assistantSettingsApi.getPreferences()
+      if (preference.feedback_sharing === 'ask') {
+        shareConsent = await confirmDialog('把这段对话分享给团队，用于改进助手？', '分享这段对话', { confirmText: '分享', cancelText: '不分享' })
+      }
+    } catch {
+      // The preference could not be read: keep the feedback private.
+    }
+  }
+  try {
+    await assistantConversationsApi.recordFeedback(entryId, { conversation_id: view.public_id, rating, share_consent: shareConsent })
+    toast.success(rating === 'useful' ? '已记下：有用' : '已记下：没用')
+  } catch {
+    toast.error('反馈没有提交成功，请稍后再试。')
+  }
+}
 void loadConversation()
 </script>
 
 <template>
-  <div class="mx-auto flex h-full min-h-0 w-full min-w-0 max-w-[var(--assistant-column)] flex-col overflow-hidden">
+  <div
+    class="mx-auto flex h-full min-h-0 w-full min-w-0 max-w-[var(--assistant-column)] flex-col overflow-hidden"
+    :class="{ 'assistant-root--mobile-context': showMobileContext }"
+    data-assistant-root
+  >
+    <AssistantTopBar
+      v-if="conversation !== null"
+      class="mb-space-2 shrink-0"
+      :conversation-id="conversation.public_id"
+      :title="conversation.title ?? null"
+      :version="conversation.version"
+      :pending-total="pendingStore?.summary?.total ?? 0"
+      @renamed="onConversationRenamed"
+      @deleted="emit('switch-conversation', { kind: 'latest' })"
+      @new-conversation="emit('switch-conversation', { kind: 'new' })"
+      @select="(publicId: string) => emit('switch-conversation', { kind: 'id', conversationId: publicId })"
+      @open-pending="openPendingScope"
+      @preferences-changed="void refreshConversation()"
+    />
     <FeedbackAlert
       v-if="historyErrorFeedback"
       class="mb-space-2 shrink-0"
@@ -3347,7 +3730,7 @@ void loadConversation()
           <DataViewStatePanel
             state="empty"
             :empty-title="EMPTY_CONVERSATION_TITLE"
-            :empty-description="isMobileViewport ? EMPTY_CONVERSATION_HINT : ''"
+            :empty-description="EMPTY_CONVERSATION_HINT"
           >
             <template #empty-media>
               <MessageSquare class="size-icon-lg text-muted-foreground" aria-hidden="true" />
@@ -3355,7 +3738,7 @@ void loadConversation()
           </DataViewStatePanel>
           <div class="grid w-full gap-space-2 sm:grid-cols-3" data-assistant-empty-suggestions>
             <Button
-              v-for="suggestion in EMPTY_SUGGESTIONS"
+              v-for="suggestion in emptySuggestions"
               :key="suggestion.label"
               type="button"
               variant="outline"
@@ -3363,7 +3746,14 @@ void loadConversation()
               :disabled="inputDisabled"
               @click="applyEmptySuggestion(suggestion.text)"
             >
-              <span class="text-caption text-muted-foreground" data-assistant-empty-suggestion-label>{{ suggestion.label }}</span>
+              <span class="text-caption text-muted-foreground" data-assistant-empty-suggestion-label>
+                <span
+                  v-if="suggestion.write"
+                  class="mr-space-1 inline-block h-space-2 w-space-2 rounded-full bg-brand align-middle"
+                  aria-hidden="true"
+                  data-assistant-suggestion-dot
+                ></span>{{ suggestion.label }}
+              </span>
               <span class="text-body" data-assistant-empty-suggestion-text>{{ suggestion.text }}</span>
             </Button>
           </div>
@@ -3380,10 +3770,10 @@ void loadConversation()
           </template>
         </DataViewStatePanel>
         <template v-for="(entry, index) in visibleEntries" :key="entry.id">
-          <div v-if="entry.role === 'user'" data-turn-anchor class="flex justify-end" :class="entrySpacing(index)">
+          <div v-if="entry.role === 'user'" data-turn-anchor class="flex justify-end" :class="entrySpacing(index)" :data-assistant-task-id="entry.ownTask?.public_id">
             <div class="grid max-w-[72%] gap-space-2 rounded-lg bg-secondary px-space-3 py-space-2 text-body text-secondary-foreground [overflow-wrap:anywhere] max-[767px]:max-w-[88%]">
               <div
-                v-if="entry.explicitAction || entry.mentionedCustomer"
+                v-if="entry.explicitAction || (entry.records && entry.records.length > 0)"
                 class="flex flex-wrap items-center gap-1.5"
                 data-assistant-user-chips
               >
@@ -3395,18 +3785,18 @@ void loadConversation()
                   <span class="shrink-0 font-semibold text-brand">/</span>
                   <span class="truncate">{{ explicitActionLabel(entry.explicitAction) }}</span>
                 </span>
-                <template v-if="entry.mentionedCustomer">
-                  <Tooltip v-if="entry.mentionedCustomer.name">
+                <template v-for="record in entry.records ?? []" :key="`${record.kind}:${record.id}`">
+                  <Tooltip v-if="record.name">
                     <TooltipTrigger as-child>
                       <span
                         class="inline-flex max-w-full cursor-default items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-caption leading-snug text-foreground"
                         data-assistant-user-mention-chip
                       >
                         <span class="shrink-0 font-semibold text-brand">@</span>
-                        <span class="max-w-[160px] truncate max-[767px]:max-w-[150px]">{{ entry.mentionedCustomer.name }}</span>
+                        <span class="max-w-[160px] truncate max-[767px]:max-w-[150px]">{{ record.name }}</span>
                       </span>
                     </TooltipTrigger>
-                    <TooltipContent>{{ entry.mentionedCustomer.name }}</TooltipContent>
+                    <TooltipContent>{{ record.name }}</TooltipContent>
                   </Tooltip>
                   <span
                     v-else
@@ -3415,7 +3805,7 @@ void loadConversation()
                     data-assistant-user-mention-degraded
                   >
                     <span class="shrink-0 font-semibold text-muted-foreground">@</span>
-                    <span>已关联客户</span>
+                    <span>已关联{{ RECORD_KIND_LABELS[record.kind] }}</span>
                   </span>
                 </template>
               </div>
@@ -3455,7 +3845,7 @@ void loadConversation()
             <span class="shrink-0 whitespace-nowrap text-caption text-muted-foreground">本次任务已完成</span>
             <span aria-hidden="true" class="min-w-0 flex-1 border-t border-border"></span>
           </div>
-          <div v-else class="flex items-start gap-space-2" :class="[entrySpacing(index), entry.animateEnter === true ? 'agent-message-enter' : '']">
+          <div v-else class="flex items-start gap-space-2" :class="[entrySpacing(index), entry.animateEnter === true ? 'agent-message-enter' : '']" :data-assistant-task-id="entry.ownTask?.public_id">
             <div
               v-if="showsAvatar(index)"
               class="grid h-space-6 w-space-6 shrink-0 place-items-center rounded-full bg-brand text-caption font-semibold leading-none text-brand-foreground select-none"
@@ -3493,6 +3883,9 @@ void loadConversation()
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy" @click="editReask(entry)">编辑重问</Button>
+                <span class="mx-space-1 h-space-4 w-px bg-border" aria-hidden="true"></span>
+                <Button type="button" variant="ghost" size="sm" class="px-space-1 text-muted-foreground" :disabled="busy" data-assistant-feedback="useful" @click="recordFeedback(entry, 'useful')">有用</Button>
+                <Button type="button" variant="ghost" size="sm" class="px-space-1 text-muted-foreground" :disabled="busy" data-assistant-feedback="not_useful" @click="recordFeedback(entry, 'not_useful')">没用</Button>
               </div>
               <div v-if="(entry.links?.length ?? 0) > 0" class="flex flex-wrap gap-space-2" data-assistant-links>
                 <Button
@@ -3572,6 +3965,19 @@ void loadConversation()
       class="assistant-transient-stack flex shrink-0 flex-col"
       :class="{ 'assistant-transient-stack--above-pill': showMobileCollapsedPill }"
     >
+    <AssistantWaitingHint
+      v-if="waitingHint !== null"
+      class="mt-space-3 shrink-0"
+      :text="waitingHint.text"
+      @go="() => { if (waitingHint !== null) void bringTaskIntoView(waitingHint.task_public_id) }"
+    />
+    <AssistantPendingSummary
+      v-if="pendingStore !== null && pendingStore.summary !== null"
+      class="mt-space-3 shrink-0"
+      :summary="pendingStore.summary"
+      :disabled="busy"
+      @open="openPendingScope"
+    />
     <Transition name="agent-process-card">
       <section v-if="liveLoopProcess !== null" class="mt-space-4 grid shrink-0 gap-space-2" aria-label="查了什么" data-assistant-loop-process>
         <AgentUIProcessBlock
@@ -3752,11 +4158,19 @@ void loadConversation()
       aria-hidden="true"
       @click="collapseMobileComposer"
     />
+    <!-- 当前带入的记录（画面 26）：独立于胶囊三态，始终贴在收起胶囊上方。 -->
+    <div
+      v-if="showMobileContext"
+      class="assistant-mobile-context"
+      data-assistant-mobile-context
+    >
+      <AssistantContextIndicator :label="contextRecordLabel" @remove="dropContextRecord" />
+    </div>
     <div
       v-if="showMobileCollapsedPill && isMobileLockedPill"
       class="assistant-mobile-pill assistant-mobile-pill--locked"
       data-assistant-mobile-composer="locked"
-      data-assistant-mobile-lock="card"
+      data-assistant-mobile-lock="reconcile"
     >
       <span class="assistant-mobile-pill__lock-icon" aria-hidden="true">
         <Lock class="size-icon-sm" />
@@ -3863,7 +4277,7 @@ void loadConversation()
           <span class="assistant-mobile-pill__draft-tag">[草稿]</span>
           <span class="truncate">{{ mobileDraftSummary }}</span>
         </template>
-        <span v-else class="truncate">{{ mobileCollapsedPlaceholder }}</span>
+        <span v-else class="truncate">{{ MOBILE_PILL_PLACEHOLDER }}</span>
       </button>
       <Button
         type="button"
@@ -3922,10 +4336,6 @@ void loadConversation()
         <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
         <span>{{ RECONCILE_LOCKED_HINT }}</span>
       </p>
-      <p v-else-if="cardLocked" class="mb-space-2 flex items-center gap-space-2 text-caption text-muted-foreground">
-        <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
-        <span>{{ INPUT_LOCKED_HINT }}</span>
-      </p>
       <div v-if="lostSend?.phase === 'checking'" class="mb-space-2 flex items-center gap-space-2 text-caption font-medium text-brand" role="status" data-assistant-lost-send="checking">
         <LoaderCircle class="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
         <span>保存中…</span>
@@ -3961,8 +4371,15 @@ void loadConversation()
       <p v-if="attachmentError !== ''" class="mb-space-2 text-caption text-tone-danger" role="alert" data-assistant-attachment-error>
         {{ attachmentError }}
       </p>
+      <AssistantQuickQuestions
+        v-if="quickQuestions.length > 0"
+        class="mb-space-2"
+        :items="quickQuestions"
+        :disabled="inputDisabled"
+        @pick="pickQuickQuestion"
+      />
       <div
-        v-if="selectedAction !== null || mentionedCustomer !== null || pendingAttachments.length > 0"
+        v-if="selectedAction !== null || mentionedRecords.length > 0 || pendingAttachments.length > 0"
         class="mb-space-2 flex flex-wrap items-center gap-space-2"
         data-assistant-composer-chips
       >
@@ -3987,21 +4404,22 @@ void loadConversation()
           </button>
         </span>
         <span
-          v-if="mentionedCustomer !== null"
+          v-for="record in mentionedRecords"
+          :key="record.kind"
           class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-secondary px-space-2 py-space-1 text-caption text-secondary-foreground"
           data-assistant-mention-chip
         >
           <Tooltip>
             <TooltipTrigger as-child>
-              <span class="max-w-[160px] truncate">@ {{ mentionedCustomer.account_name }}</span>
+              <span class="max-w-[160px] truncate">@ {{ record.name }}</span>
             </TooltipTrigger>
-            <TooltipContent>{{ mentionedCustomer.account_name }}</TooltipContent>
+            <TooltipContent>{{ record.name }}</TooltipContent>
           </Tooltip>
           <button
             type="button"
             class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-            aria-label="移除关联客户"
-            @click="removeMentionedCustomer"
+            :aria-label="`移除关联${RECORD_KIND_LABELS[record.kind]}`"
+            @click="removeMentionedRecord(record.kind)"
           >
             <X class="size-icon-sm" aria-hidden="true" />
           </button>
@@ -4044,6 +4462,12 @@ void loadConversation()
       />
       <div class="assistant-composer__actions mt-space-2 flex flex-wrap items-center justify-between gap-space-2">
         <div class="assistant-composer__tools flex flex-wrap items-center gap-space-1">
+          <AssistantContextIndicator
+            v-if="contextRecordLabel !== ''"
+            class="mr-space-1"
+            :label="contextRecordLabel"
+            @remove="dropContextRecord"
+          />
           <Tooltip>
             <TooltipTrigger as-child>
               <span class="inline-flex">
@@ -4052,7 +4476,7 @@ void loadConversation()
                   variant="ghost"
                   size="icon"
                   class="max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
-                  aria-label="@ 指定客户"
+                  aria-label="@ 指定客户、商机或合同"
                   :disabled="inputDisabled"
                   data-assistant-mention-trigger
                   @click="openMentionPopover"
@@ -4061,7 +4485,7 @@ void loadConversation()
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent>@ 指定客户</TooltipContent>
+            <TooltipContent>@ 指定客户、商机或合同</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger as-child>
@@ -4080,7 +4504,7 @@ void loadConversation()
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent>/ 指定操作</TooltipContent>
+            <TooltipContent>/ 操作与我的问法</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger as-child>
@@ -4138,39 +4562,45 @@ void loadConversation()
         <div
           v-if="mentionOpen"
           role="listbox"
-          aria-label="选择关联客户"
+          aria-label="选择关联记录"
           data-assistant-mention-popover
         >
           <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
-            选择关联客户 · 输入关键词筛选（↑↓ 选择，Enter 确认）
+            选择客户、商机或合同 · 输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
-          <div v-if="mentionLoading && mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索客户…</div>
-          <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">未找到匹配的客户</div>
-          <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
-            <li v-for="(customer, idx) in mentionResults" :key="customer.public_id">
-              <button
-                type="button"
-                role="option"
-                :aria-selected="idx === mentionActiveIndex"
-                class="flex w-full items-center justify-between rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
-                :class="idx === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
-                @mousedown.prevent="selectMentionCustomer(customer)"
-                @mouseenter="mentionActiveIndex = idx"
-              >
-                <span class="truncate">{{ customer.account_name }}</span>
-              </button>
-            </li>
-          </ul>
+          <div v-if="mentionLoading && mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索…</div>
+          <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">没有找到匹配的记录</div>
+          <div v-else class="m-0 grid max-h-64 gap-space-1 overflow-y-auto p-0">
+            <template v-for="group in mentionGroups" :key="group.kind">
+              <div class="px-space-2 pt-space-1 text-caption text-muted-foreground" aria-hidden="true">{{ group.label }}</div>
+              <ul class="m-0 grid list-none gap-space-1 p-0" :aria-label="group.label">
+                <li v-for="item in group.items" :key="`${item.kind}:${item.id}`">
+                  <button
+                    type="button"
+                    role="option"
+                    :aria-selected="mentionResults.indexOf(item) === mentionActiveIndex"
+                    class="flex w-full items-center justify-between rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
+                    :class="mentionResults.indexOf(item) === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+                    @mousedown.prevent="selectMentionRecord(item)"
+                    @mouseenter="mentionActiveIndex = mentionResults.indexOf(item)"
+                  >
+                    <span class="truncate">{{ item.name }}</span>
+                  </button>
+                </li>
+              </ul>
+            </template>
+          </div>
         </div>
         <div
           v-else-if="slashOpen"
           role="listbox"
-          aria-label="选择快捷操作"
+          aria-label="操作与我的问法"
           data-assistant-slash-popover
         >
           <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
-            选择快捷操作 · 输入关键词筛选（↑↓ 选择，Enter 确认）
+            输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
+          <div class="px-space-2 pb-space-1 text-caption text-muted-foreground" aria-hidden="true">操作</div>
           <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground" data-assistant-slash-empty>{{ slashEmptyText }}</div>
           <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
             <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
@@ -4185,13 +4615,59 @@ void loadConversation()
                 @mouseenter="slashActiveIndex = idx"
               >
                 <span class="shrink-0 font-medium">/ {{ action.label }}</span>
-                <span class="truncate text-caption text-muted-foreground">{{ action.description }}</span>
+                <span class="min-w-0 truncate text-caption text-muted-foreground">{{ action.description }}</span>
+                <span v-if="action.abbr" class="shrink-0 font-mono text-caption text-muted-foreground" data-assistant-slash-abbr>{{ action.abbr }}</span>
               </button>
             </li>
           </ul>
+          <div role="group" aria-label="我的问法">
+            <div class="mt-space-2 border-t border-hairline px-space-2 pt-space-2 text-caption text-muted-foreground" aria-hidden="true">我的问法</div>
+            <div v-if="savedQuestionsLoading" class="px-space-2 py-space-1 text-caption text-muted-foreground" role="status">正在加载…</div>
+            <div v-else-if="savedQuestionsFailed" class="flex items-center gap-space-2 px-space-2 py-space-1 text-caption text-tone-danger" role="alert" data-assistant-saved-error>
+              <span>问法加载失败</span>
+              <Button type="button" variant="ghost" size="sm" @click="loadSavedQuestions">重试</Button>
+            </div>
+            <div v-else-if="filteredSavedQuestions.length === 0" class="px-space-2 py-space-1 text-caption text-muted-foreground" data-assistant-saved-empty>
+              还没有问法
+            </div>
+            <ul v-else class="m-0 grid max-h-40 list-none gap-space-1 overflow-y-auto p-0">
+              <li v-for="question in filteredSavedQuestions" :key="question.public_id" class="flex items-center gap-space-1">
+                <!-- 按下时不把焦点从输入框抢走；动作交给 click，键盘 Enter / 空格同样可用。 -->
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-muted max-[767px]:min-h-touch-target"
+                  data-assistant-saved-question
+                  @mousedown.prevent
+                  @click="useSavedQuestion(question)"
+                >
+                  <span class="block truncate font-medium">{{ question.title }}</span>
+                  <span class="block truncate text-caption text-muted-foreground">{{ question.content }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
+                  :aria-label="`删除问法 ${question.title}`"
+                  @mousedown.prevent
+                  @click="deleteSavedQuestion(question)"
+                >
+                  <X class="size-icon-sm" aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
+            <button
+              type="button"
+              class="mt-space-2 flex w-full items-center gap-space-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-muted max-[767px]:min-h-touch-target"
+              data-assistant-save-question
+              @mousedown.prevent
+              @click="openSaveQuestion"
+            >
+              <Plus class="size-icon-sm" aria-hidden="true" />把这次提问存为问法
+            </button>
+          </div>
         </div>
       </PopoverContent>
     </Popover>
+    <SavedQuestionsDialog v-model:open="saveQuestionOpen" :initial-content="lastAskedText" @saved="onQuestionSaved" />
   </div>
 </template>
 
@@ -4256,15 +4732,20 @@ void loadConversation()
   }
 
   .assistant-message-list {
-    padding-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-4);
+    padding-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-4 + var(--assistant-context-band, 0px));
+  }
+
+  // 当前带入的记录悬在收起胶囊上方一行：消息区与输入区上方的常驻条都让出这一行。
+  .assistant-root--mobile-context {
+    --assistant-context-band: calc(var(--touch-target) + #{$space-2});
   }
 
   [data-assistant-scroll-bottom] {
-    bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-3);
+    bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-3 + var(--assistant-context-band, 0px));
   }
 
   .assistant-transient-stack--above-pill:not(:empty) {
-    margin-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-2);
+    margin-bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + 52px + $space-4 + $space-2 + var(--assistant-context-band, 0px));
   }
   .assistant-composer-backdrop {
     position: fixed;
@@ -4295,6 +4776,22 @@ void loadConversation()
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
     flex-shrink: 0;
+  }
+
+  // 当前带入的记录（画面 26）：贴在收起胶囊上方一行，点 × 本次不带。
+  .assistant-mobile-context {
+    position: fixed;
+    left: $space-3;
+    right: $space-3;
+    bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + $space-4 + var(--touch-target) + 2 * $space-1 + $space-2);
+    z-index: 94;
+    display: flex;
+    justify-content: flex-start;
+    pointer-events: none;
+
+    > * {
+      pointer-events: auto;
+    }
   }
 
   .assistant-mobile-pill--locked {

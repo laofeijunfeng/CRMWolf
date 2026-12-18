@@ -98,6 +98,8 @@ class Capability:
     # Role permission needed to start it; None when only object-level rights apply.
     create_permission: str | None = None
     create_denied: str = ""
+    # Pinyin initials shown at the right of the `/` row; the same letters already match while typing.
+    abbr: str = ""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -147,7 +149,7 @@ def _entity(
         kind=form.KIND, business_action=business_action, task_label=task_label or form.LABEL,
         slash_label=slash_label, description=description, keywords=keywords, intent=intent,
         fallback_prompt=f"{title}的表单暂时无法显示，请刷新后继续填写",
-        create_permission=create_permission, create_denied=create_denied,
+        create_permission=create_permission, create_denied=create_denied, abbr=keywords[-1],
         form=form, name_key=name_key, title=title, draft_label=title if title.startswith("补充") else form.LABEL,
         saved_title=saved_title or f"{form.LABEL}已保存",
         customer_right=customer_right, customer_denied=customer_denied,
@@ -164,6 +166,7 @@ ACTIVITY = Capability(
     keywords=("跟进", "记录", "activity", "followup", "jgj"),
     intent=Intent("ASSERT_EVENT", "CUSTOMER_ACTIVITY", "CREATE"),
     fallback_prompt="这条跟进的卡片暂时无法显示，请刷新后继续处理",
+    abbr="jgj",
 )
 _ENTITIES: tuple[EntityCapability, ...] = (
     _entity(
@@ -283,6 +286,7 @@ def compile_capabilities(permission_codes: Iterable[str]) -> CompiledCapabilitie
             "label": entry.slash_label,
             "description": entry.description,
             "keywords": list(entry.keywords),
+            "abbr": entry.abbr or None,
         }
         for entry in REGISTRY
         if entry.create_permission is None or entry.create_permission in codes

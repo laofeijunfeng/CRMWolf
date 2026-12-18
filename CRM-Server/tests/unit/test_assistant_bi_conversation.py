@@ -208,6 +208,24 @@ def bi_db(monkeypatch):
         engine.dispose()
 
 
+class _ConversationClient(TestClient):
+    """The owner's assistant panel: each conversation request names the conversation, as the Web host sends it."""
+
+    def post(self, url, **kwargs):
+        return super().post(url, **self._naming_conversation(url, kwargs))
+
+    def stream(self, method, url, **kwargs):
+        return super().stream(method, url, **self._naming_conversation(url, kwargs))
+
+    def _naming_conversation(self, url, kwargs):
+        """`open` finds the conversation; every other conversation request names the owner's latest."""
+        if not url.startswith("/api/v1/assistant/conversation/") or url == "/api/v1/assistant/conversation/open":
+            return kwargs
+        return {
+            **kwargs, "json": {"conversation_id": _open_conversation(self)["public_id"], **(kwargs.get("json") or {})},
+        }
+
+
 @pytest.fixture
 def bi_client(bi_db, monkeypatch):
     from app.core import deps
@@ -224,7 +242,7 @@ def bi_client(bi_db, monkeypatch):
     app.dependency_overrides[get_db] = _get_db
     original_service = api._conversation_service
     try:
-        yield TestClient(app, headers={"Authorization": "Bearer test-token"}), bi_db
+        yield _ConversationClient(app, headers={"Authorization": "Bearer test-token"}), bi_db
     finally:
         api._conversation_service = original_service
         app.dependency_overrides.pop(get_db, None)

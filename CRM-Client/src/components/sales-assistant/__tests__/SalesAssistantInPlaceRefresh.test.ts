@@ -83,7 +83,7 @@ describe('SalesAssistant in-place conversation refresh', () => {
     await submit[0]?.trigger('click')
     await flushPromises()
 
-    expect(api.getConversation).toHaveBeenCalledTimes(1)
+    expect(api.getConversation).toHaveBeenCalledWith('conversation-1')
     expect(wrapper.findAll('.agent-ui-message')).toHaveLength(1)
     expect(wrapper.get('.agent-ui-message').element).toBe(messageElement)
     expect(wrapper.get('[data-agent-ui-collapsed-form]').text()).toBe('姓名：王敏')

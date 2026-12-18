@@ -1,14 +1,28 @@
 import { beforeEach, vi } from 'vitest'
-import type { AssistantTaskView, ConversationReply, ConversationView, TaskWaiting } from '@/schemas/assistant-contracts'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
+import type { AgentUIAction, AssistantTaskView, ConversationReply, ConversationView, TaskWaiting } from '@/schemas/agent-contracts'
+import type { PendingSummary } from '@/schemas/assistantConversations'
+import type { TeamResponse } from '@/api/team'
+import type { UserResponse } from '@/schemas/auth'
 import type { SubmitStreamHandlers } from '@/api/assistant'
 import type * as AssistantApiModule from '@/api/assistant'
+import type * as AssistantSettingsModule from '@/api/assistantSettings'
+import type * as AssistantConversationsModule from '@/api/assistantConversations'
+import { usePermissionStore } from '@/stores/permissions'
+import { useTeamStore } from '@/stores/team'
+import { useUserStore } from '@/stores/user'
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(), get: vi.fn(), text: vi.fn(), choice: vi.fn(), command: vi.fn(),
   turn: vi.fn(), retry: vi.fn(), task: vi.fn(), resume: vi.fn(), stream: vi.fn(), retryEntry: vi.fn(), requestStatus: vi.fn(),
-  reconcile: vi.fn()
+  reconcile: vi.fn(), stopEntry: vi.fn(), focus: vi.fn(), capabilities: vi.fn(), pendingDrafts: vi.fn(),
+  // CRM-294 conversation frame: saved questions, feedback, history, pending summary.
+  savedQuestions: vi.fn(), createSavedQuestion: vi.fn(), deleteSavedQuestion: vi.fn(), getPreferences: vi.fn(),
+  listConversations: vi.fn(), recordFeedback: vi.fn(), fetchSummary: vi.fn(),
 }))
 export { mocks }
+/** The pending store as the chat sees it; the `@/stores/assistantPending` mock below makes it reactive. */
+const pending = vi.hoisted(() => ({ store: null as { summary: PendingSummary | null } | null }))
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
   assistantApi: {
@@ -17,10 +31,40 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
     resumeConversation: mocks.resume,
     conversationRequestStatus: mocks.requestStatus,
     retryConversationEntry: mocks.retryEntry,
-    getTurn: mocks.turn, retryTurn: mocks.retry, getTask: mocks.task, reconcileTask: mocks.reconcile
+    getTurn: mocks.turn, retryTurn: mocks.retry, getTask: mocks.task, reconcileTask: mocks.reconcile,
+    stopConversationEntry: mocks.stopEntry, focusConversation: mocks.focus,
+    capabilities: mocks.capabilities, pendingDrafts: mocks.pendingDrafts
   },
   submitInputStream: mocks.stream
 }))
+// Only the calls the chat frame makes are replaced; the rest of each module stays as shipped.
+vi.mock('@/api/assistantSettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantSettingsModule>()
+  return {
+    assistantSettingsApi: {
+      ...actual.assistantSettingsApi,
+      listSavedQuestions: mocks.savedQuestions, createSavedQuestion: mocks.createSavedQuestion,
+      deleteSavedQuestion: mocks.deleteSavedQuestion, getPreferences: mocks.getPreferences
+    }
+  }
+})
+vi.mock('@/api/assistantConversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantConversationsModule>()
+  return {
+    assistantConversationsApi: {
+      ...actual.assistantConversationsApi,
+      listConversations: mocks.listConversations, recordFeedback: mocks.recordFeedback
+    }
+  }
+})
+/** The pending store as the chat sees it: a reactive `summary` plus the refresh call it triggers. */
+vi.mock('@/stores/assistantPending', async () => {
+  // This factory is hoisted above the harness imports, so `reactive` cannot be a top-level binding here.
+  const { reactive } = await import('vue')
+  const store: { summary: PendingSummary | null } = reactive({ summary: null })
+  pending.store = store
+  return { useAssistantPendingStore: () => Object.assign(store, { fetchSummary: mocks.fetchSummary }) }
+})
 
 export const draft = {
   customer: { status: 'ACCEPTED' as const, value: '睿狐科技' },
@@ -207,9 +251,53 @@ export const drive = (callback: (handlers: SubmitStreamHandlers) => Promise<void
   mocks.stream.mockImplementation(async (_id: string, _input: unknown, handlers: SubmitStreamHandlers) => { await callback(handlers) })
 }
 
+export const team: TeamResponse = { id: 1, name: '演示', code: 'DEMO', owner_id: '12', created_at: '2026-01-01T00:00:00Z' }
+export const owner: UserResponse = {
+  id: 12, name: '所有者', email: 'owner@example.com', mobile: null, avatar_url: null, employee_no: null,
+  region: null, status: 'active', created_at: null, updated_at: null, roles: null,
+}
+/** One read-only answer with a server id, so feedback and quick questions can find it. */
+export const answer = (id: string, text: string, suggestedActions: readonly AgentUIAction[] = []): ConversationView['messages'][number] => {
+  const entry = message(id, text)
+  entry.ui = {
+    schema_version: 'crm.agent.ui.v1', message_id: 1, turn_id: id, role: 'assistant', state: 'final',
+    suggested_actions: [...suggestedActions], metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: text },
+    blocks: [{ id: `b_${id}`, type: 'text', format: 'plain', text }]
+  }
+  return entry
+}
+/**
+ * A pinia carrying the team and user the chat keys its drafts and `/` menu on, optionally with a
+ * confirmed permission snapshot. Pass it to `mount(SalesAssistantChat, { global: { plugins: [pinia] } })`.
+ */
+export const stores = (permissions: readonly string[] = []): Pinia => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useTeamStore(pinia).currentTeam = team
+  useUserStore(pinia).userInfo = owner
+  const store = usePermissionStore(pinia)
+  store.permissions = permissions.map((code, index) => ({
+    id: index + 1, code, name: code, resource: code.split(':')[0] ?? code, action: 'view', scope: null, description: null
+  }))
+  store.loadState = 'ready'
+  return pinia
+}
+/** What the pending store currently holds; the chat reads it through `useAssistantPendingStore`. */
+export const setPendingSummary = (value: PendingSummary | null): void => {
+  if (pending.store === null) throw new Error('the pending store stand-in was not installed')
+  pending.store.summary = value
+}
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset())
+  if (pending.store !== null) pending.store.summary = null
   show(view())
   mocks.command.mockResolvedValue(reply(view()))
   mocks.reconcile.mockRejectedValue(new Error('reconcile unavailable'))
+  mocks.pendingDrafts.mockResolvedValue([])
+  mocks.capabilities.mockResolvedValue({ team_id: 1, fingerprint: 'a'.repeat(64), actions: [] })
+  mocks.savedQuestions.mockResolvedValue([])
+  mocks.getPreferences.mockResolvedValue({
+    role_text: '', answer_style_text: '', default_meanings: [], feedback_sharing: 'never', updated_at: null
+  })
+  mocks.listConversations.mockResolvedValue({ items: [], next_cursor: null })
 })

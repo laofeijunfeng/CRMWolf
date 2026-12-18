@@ -8,6 +8,7 @@
  * 导航：使用 ContextTabs（Segmented Control 模式）放在 Header
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   DetailColumns,
   DetailGroup,
@@ -81,6 +82,7 @@ import {
   Server,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
   User,
   UserPlus,
@@ -113,6 +115,7 @@ import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { DetailContextNode } from '@/types/detailContext'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { useDetailContextStack } from '@/composables/useDetailContextStack'
+import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import { useCustomerTimeline, type CustomerTimelineFetchResult } from '@/composables/useCustomerTimeline'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
@@ -161,6 +164,7 @@ const isSourceMode = computed(() => props.sourceApproval !== null)
 const userStore = useUserStore()
 const permissionStore = usePermissionStore()
 const detailContextStack = useDetailContextStack()
+const router = useRouter()
 
 // ==================== State ====================
 const loading = ref(false)  // TODO: Task 3 - 加载客户详情数据时使用
@@ -565,6 +569,14 @@ const handleMobileAddSelect = async (id: string): Promise<void> => {
       await customerMembersPanelRef.value?.openCreate()
       break
   }
+}
+
+/** 带着当前客户进助手：本次会话默认带着它问答（写入入口只认客户）。 */
+const askAssistant = (): void => {
+  const current = customer.value
+  if (current === null) return
+  stashContextRecord({ kind: 'customer', id: current.public_id, name: current.account_name })
+  void router.push(askAssistantRoute({ kind: 'customer', id: current.public_id }))
 }
 
 // ==================== Data Loading ====================
@@ -1711,6 +1723,17 @@ const handleTeamMemberRemove = (person: CustomerTeamPerson): void => {
           @back="emit('update:visible', false)"
         >
           <template v-if="customer" #right>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="mobile-detail-bar-action"
+              aria-label="问助手"
+              data-ask-assistant
+              @click="askAssistant"
+            >
+              <Sparkles aria-hidden="true" />
+            </Button>
             <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
           </template>
         </MobileDetailBar>
@@ -1789,7 +1812,19 @@ const handleTeamMemberRemove = (person: CustomerTeamPerson): void => {
               </HoverInfo>
             </template>
             <template v-if="customer" #kpi>
-              <DetailSheetKpiBox label="合同总额" :value="formatCompactCurrency(customer.total_contract_amount ?? 0)" />
+              <div class="flex shrink-0 flex-col items-end gap-space-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-ask-assistant
+                  @click="askAssistant"
+                >
+                  <Sparkles aria-hidden="true" />
+                  问助手
+                </Button>
+                <DetailSheetKpiBox label="合同总额" :value="formatCompactCurrency(customer.total_contract_amount ?? 0)" />
+              </div>
             </template>
           </DetailHero>
           <!-- ContextTabs 导航 -->

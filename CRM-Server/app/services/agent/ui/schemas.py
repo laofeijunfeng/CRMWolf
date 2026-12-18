@@ -120,6 +120,8 @@ class AskQuestionAction(AgentUIActionBase):
     """Server-issued alternative question; clicking sends the label as a new message."""
 
     type: Literal["ask_question"]
+    # Marks that the question is expected to start a write; clicking still goes through the normal gates.
+    write: bool = False
 
 
 class ReanswerAction(AgentUIActionBase):

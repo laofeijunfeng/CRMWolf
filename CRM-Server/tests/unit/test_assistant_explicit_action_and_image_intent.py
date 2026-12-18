@@ -25,6 +25,8 @@ SAMPLE_ATTACHMENT = ConversationAttachmentRef(
     mime_type="image/png",
     size_bytes=12345,
 )
+# Schema-only checks never reach the store, so any well-formed conversation id will do.
+UNOPENED_CONVERSATION_ID = "asc_schema_only_1"
 
 
 class _CountingVision:
@@ -74,6 +76,7 @@ async def test_low_confidence_image_upload_offers_activity_or_cancel_and_cancel_
     initial = service.open(db, team_id=1, user_id=2)
 
     req = ConversationTextRequest(
+        conversation_id=initial.public_id,
         text="",
         client_request_id="req-img-low-conf-1",
         expected_version=initial.version,
@@ -129,6 +132,7 @@ async def test_low_confidence_image_upload_select_activity_executes_durable_turn
     initial = service.open(db, team_id=1, user_id=2)
 
     req = ConversationTextRequest(
+        conversation_id=initial.public_id,
         text="",
         client_request_id="req-img-low-conf-activity-1",
         expected_version=initial.version,
@@ -213,6 +217,7 @@ async def test_select_activity_retry_after_waiting_cleared_reprocesses_goal(db, 
         team_id=1,
         user_id=2,
         request=ConversationTextRequest(
+            conversation_id=initial.public_id,
             text="",
             client_request_id="req-img-retry-1",
             expected_version=initial.version,
@@ -293,6 +298,7 @@ async def test_select_activity_retry_after_waiting_cleared_reprocesses_goal(db, 
 )
 def test_explicit_entity_action_allows_empty_text_and_attachments(action: str):
     req = ConversationTextRequest(
+        conversation_id=UNOPENED_CONVERSATION_ID,
         text="",
         client_request_id="req-empty-entity-1",
         expected_version=0,
@@ -304,6 +310,7 @@ def test_explicit_entity_action_allows_empty_text_and_attachments(action: str):
 def test_explicit_activity_action_requires_text_or_attachments():
     with pytest.raises(ValidationError):
         ConversationTextRequest(
+            conversation_id=UNOPENED_CONVERSATION_ID,
             text="   ",
             client_request_id="req-empty-activity-1",
             expected_version=0,
@@ -314,6 +321,7 @@ def test_explicit_activity_action_requires_text_or_attachments():
 def test_explicit_action_rejects_unknown_value():
     with pytest.raises(ValidationError):
         ConversationTextRequest(
+            conversation_id=UNOPENED_CONVERSATION_ID,
             text="新建合同",
             client_request_id="req-bad-action-1",
             expected_version=0,
@@ -340,6 +348,7 @@ async def test_explicit_action_bypasses_root_classifier_and_opens_exact_task_kin
     initial = service.open(db, team_id=1, user_id=2)
 
     req = ConversationTextRequest(
+        conversation_id=initial.public_id,
         text="",
         client_request_id=f"req-explicit-{action}",
         expected_version=initial.version,
@@ -366,7 +375,7 @@ async def test_explicit_action_bypasses_root_classifier_and_opens_exact_task_kin
 async def test_explicit_action_starts_new_task_without_cancelling_existing_active_task(db):  # noqa: F811
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    first = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "今天和睿狐科技沟通了"))
+    first = await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "今天和睿狐科技沟通了"))
     first_task = db.query(AssistantTask).one()
 
     service_explicit = ConversationService(classifier=_FailIfCalledClassifier())
@@ -375,6 +384,7 @@ async def test_explicit_action_starts_new_task_without_cancelling_existing_activ
         team_id=1,
         user_id=2,
         request=ConversationTextRequest(
+            conversation_id=initial.public_id,
             text="",
             client_request_id="req-explicit-second-1",
             expected_version=first.conversation.version,

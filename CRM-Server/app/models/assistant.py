@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime  # noqa: TC003
 from typing import Final
 
-from sqlalchemy import JSON, BigInteger, DateTime, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -57,6 +57,10 @@ class AssistantTask(Base):
     )
     team_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="团队ID")
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="用户ID")
+    # The conversation this task belongs to (CRM-294). Legacy rows without one stay NULL.
+    conversation_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("crm_assistant_conversations.id"), nullable=True, comment="所属会话ID"
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, comment="任务状态")
     # Frozen business intent once first accepted; never rewritten afterwards.
     goal: Mapped[str] = mapped_column(
@@ -95,6 +99,7 @@ class AssistantTask(Base):
     __table_args__ = (
         Index("idx_assistant_task_owner_active", "team_id", "user_id", "status"),
         Index("idx_assistant_task_owner_kind", "team_id", "user_id", "status", "task_kind", "last_modified_time"),
+        Index("idx_assistant_task_conversation", "conversation_id", "status"),
         {"comment": "销售助手任务状态表（Agent 2.0 单一事实来源）"},
     )
 

@@ -7,6 +7,8 @@ export interface RenameDialogOptions {
   confirmText?: string
   cancelText?: string
   maxLength?: number
+  /** What the field is called; defaults to the saved-view wording. */
+  fieldLabel?: string
 }
 
 const renameDialogState = ref<{
@@ -22,6 +24,7 @@ const renameDialogState = ref<{
     confirmText: '保存',
     cancelText: '取消',
     maxLength: 100,
+    fieldLabel: '视图名称',
   },
   resolve: null,
 })
@@ -37,6 +40,7 @@ export function renameDialog(options: RenameDialogOptions): Promise<string | nul
         confirmText: options.confirmText ?? '保存',
         cancelText: options.cancelText ?? '取消',
         maxLength: options.maxLength ?? 100,
+        fieldLabel: options.fieldLabel ?? '视图名称',
       },
       resolve,
     }

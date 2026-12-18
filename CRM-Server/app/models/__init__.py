@@ -15,6 +15,12 @@ from app.models.assistant_follow_up_projection_job import (
 )
 from app.models.assistant_metric_request import AssistantMetricRequest
 from app.models.assistant_open_follow_up_suppression import AssistantOpenFollowUpSuppression
+from app.models.assistant_settings import (
+    AssistantEntryFeedback,
+    AssistantSavedQuestion,
+    AssistantTeamConvention,
+    AssistantUserPreference,
+)
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
@@ -161,13 +167,17 @@ __all__ = [
     "AssistantAction",
     "AssistantConversation",
     "AssistantConversationEntry",
+    "AssistantEntryFeedback",
     "AssistantMetricRequest",
     "AssistantOpenFollowUpSuppression",
     "AssistantRequest",
+    "AssistantSavedQuestion",
     "AssistantTask",
     "AssistantTaskStatus",
+    "AssistantTeamConvention",
     "AssistantTurn",
     "AssistantTurnEvent",
+    "AssistantUserPreference",
     "AssistantWaitingType",
     "CommandExecution",
     "CommandExecutionStatus",

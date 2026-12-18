@@ -83,7 +83,7 @@ describe('SalesAssistant root retry', () => {
     await flushPromises()
 
     expect(retryConversationEntry).toHaveBeenCalledTimes(1)
-    expect(retryConversationEntry).toHaveBeenCalledWith('acm_1', 7)
+    expect(retryConversationEntry).toHaveBeenCalledWith('acm_1', 'asc_1', 7)
     expect(wrapper.findAll('.justify-end')).toHaveLength(1)
   })
 

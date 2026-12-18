@@ -80,7 +80,8 @@ export const QueryRefinementActionSchema = z.object({
 export const StartWorkflowActionSchema = z.object({ ...ActionBaseShape, type: z.literal('start_workflow') }).strict()
 export const SubmitInteractionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('submit_interaction') }).strict()
 export const RetryActionSchema = z.object({ ...ActionBaseShape, type: z.literal('retry') }).strict()
-export const AskQuestionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('ask_question') }).strict()
+/** `write` marks a question that records or changes something; clicking it still ends at a confirmation card. */
+export const AskQuestionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('ask_question'), write: z.boolean().optional() }).strict()
 export const ReanswerActionSchema = z.object({
   ...ActionBaseShape,
   type: z.literal('reanswer'),

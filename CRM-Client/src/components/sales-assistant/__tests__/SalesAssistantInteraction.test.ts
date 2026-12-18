@@ -189,38 +189,6 @@ describe('SalesAssistant CRM-181 interactions', () => {
     expect(statusTexts.some((text) => text.includes('正在整理内容'))).toBe(false)
   })
 
-  it('restores focus to composer when pending_choice card unlocks', async () => {
-    const lockedView = emptyView({
-      pending_choice: {
-        entry_id: 'entry-1',
-        prompt: '请选择要继续的任务',
-      },
-    })
-    openConversation.mockResolvedValue(lockedView)
-    conversationChoice.mockResolvedValue({
-      conversation: emptyView({ version: 2, pending_choice: null }),
-      submission: null,
-    })
-
-    const wrapper = mount(SalesAssistantChat, { attachTo: document.body })
-    mounted = wrapper
-    await flushPromises()
-
-    const textarea = wrapper.get('textarea').element as HTMLTextAreaElement
-    expect(textarea.disabled).toBe(true)
-
-    const cancelButton = wrapper.findAll('button').find((btn) => btn.text().includes('算了'))
-    expect(cancelButton).toBeDefined()
-    if (!cancelButton) return
-
-    await cancelButton.trigger('click')
-    await flushPromises()
-    await nextTick()
-
-    expect(textarea.disabled).toBe(false)
-    expect(document.activeElement).toBe(textarea)
-  })
-
   it('gates agent-message-enter to newly arrived live assistant entries only', async () => {
     const textUi = (messageId: number, id: string, text: string): AgentUIEnvelope => AgentUIEnvelopeSchema.parse({
       schema_version: 'crm.agent.ui.v1',

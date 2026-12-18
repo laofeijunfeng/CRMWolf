@@ -27,7 +27,7 @@ describe('continuous conversation public interactions', () => {
     const current = makeTask({ public_id: 'ast_two', waiting: field() })
     mocks.text.mockResolvedValue(reply(view({ version: 1, focused_task: current, messages: [old, message('user2', '第二次电话', null, 'user'), message('new', '请补充客户名称', current)] })))
     await send(wrapper, '第二次电话')
-    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '第二次电话', expected_version: 0 }))
+    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '第二次电话', conversation_id: 'asc_one', expected_version: 0 }))
     expect(wrapper.text()).toContain('已写入')
     expect(wrapper.text()).toContain('第二次电话')
     expect(wrapper.text()).toContain('请补充客户名称')
@@ -40,16 +40,20 @@ describe('continuous conversation public interactions', () => {
     const wrapper = mount(SalesAssistantChat)
     await flushPromises()
     await send(wrapper, '河南双汇')
-    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '河南双汇' }))
+    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '河南双汇', conversation_id: 'asc_one' }))
     expect(mocks.command).not.toHaveBeenCalled()
   })
 
-  it('keeps the composer available while a confirmation is on the table', async () => {
+  it('keeps the composer available while a confirmation is on the table and sends beside it', async () => {
     const current = makeTask({ waiting: confirmation() })
-    show(view({ focused_task: current, messages: [message('one', '确认？', current)] }))
+    show(view({ version: 2, focused_task: current, messages: [message('one', '确认？', current)] }))
+    mocks.text.mockResolvedValue(reply(view({ version: 3 })))
     const wrapper = mount(SalesAssistantChat)
     await flushPromises()
     expect(wrapper.find('textarea').attributes('disabled')).toBeUndefined()
+    await send(wrapper, '这条确认前先问一下回款')
+    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '这条确认前先问一下回款', conversation_id: 'asc_one', expected_version: 2 }))
+    expect(mocks.command).not.toHaveBeenCalled()
   })
 
   it('sends only server-issued activity choices with current waiting identity', async () => {
@@ -59,7 +63,7 @@ describe('continuous conversation public interactions', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text().includes('线上会议'))?.trigger('click')
     await flushPromises()
-    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ kind: 'submit_field', choice: 'ONLINE_MEETING', action_id: 'action1', expected_version: 1 }) }))
+    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', input: expect.objectContaining({ kind: 'submit_field', choice: 'ONLINE_MEETING', action_id: 'action1', expected_version: 1 }) }))
   })
 
   it.each(['确认写入', '取消'])('preserves the frozen confirmation command for %s', async (label) => {
@@ -69,7 +73,7 @@ describe('continuous conversation public interactions', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text() === label)?.trigger('click')
     await flushPromises()
-    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ kind: 'confirm', choice: label === '确认写入' ? 'confirm' : 'reject', action_id: 'action1', expected_version: 1 }) }))
+    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', input: expect.objectContaining({ kind: 'confirm', choice: label === '确认写入' ? 'confirm' : 'reject', action_id: 'action1', expected_version: 1 }) }))
   })
 
   it('cancels only the current item and never clears existing history', async () => {
@@ -81,7 +85,7 @@ describe('continuous conversation public interactions', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text().endsWith('算了'))?.trigger('click')
     await flushPromises()
-    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ kind: 'cancel' }) }))
+    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', input: expect.objectContaining({ kind: 'cancel' }) }))
     expect(wrapper.text()).toContain('上一条结果')
     expect(wrapper.text()).toContain('当前这件已停下')
   })
@@ -96,7 +100,7 @@ describe('continuous conversation public interactions', () => {
     expect(wrapper.text().match(/这句是接着刚才的睿狐科技/g)).toHaveLength(1)
     await wrapper.findAll('button').find((b) => b.text() === '另记一件')?.trigger('click')
     await flushPromises()
-    expect(mocks.choice).toHaveBeenCalledWith(expect.objectContaining({ entry_id: 'acm_one', choice: 'NEW', expected_version: 3 }))
+    expect(mocks.choice).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', entry_id: 'acm_one', choice: 'NEW', expected_version: 3 }))
     expect(mocks.text).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('下面开始记这一件')
     expect(wrapper.findAll('button').filter((b) => b.text() === '另记一件' && b.attributes('disabled') === undefined)).toHaveLength(0)
@@ -111,7 +115,7 @@ describe('continuous conversation public interactions', () => {
     const enabled = wrapper.findAll('button').filter((b) => b.text() === '确认写入' && b.attributes('disabled') === undefined)
     expect(enabled).toHaveLength(1)
     await enabled[0]?.trigger('click')
-    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ action_id: 'action2', expected_version: 2 }) }))
+    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', input: expect.objectContaining({ action_id: 'action2', expected_version: 2 }) }))
   })
 })
 
@@ -126,7 +130,7 @@ describe('pending boundary cancellation', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text().endsWith('算了'))?.trigger('click')
     await flushPromises()
-    expect(mocks.choice).toHaveBeenCalledWith(expect.objectContaining({ entry_id: 'acm_pending', choice: 'CANCEL' }))
+    expect(mocks.choice).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', entry_id: 'acm_pending', choice: 'CANCEL' }))
     expect(mocks.command).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('已记录这条客户活动。')
     expect(wrapper.find('textarea').attributes('disabled')).toBeUndefined()
@@ -200,7 +204,7 @@ describe('customer name text input', () => {
     await submitCardText(wrapper, '  星河  科技  ')
     expect(mocks.command).toHaveBeenCalledTimes(1)
     expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({
-      expected_version: 0,
+      conversation_id: 'asc_one', expected_version: 0,
       input: expect.objectContaining({
         kind: 'submit_field',
         text: '星河  科技',
@@ -223,6 +227,7 @@ describe('customer name text input', () => {
     await flushPromises()
     await submitCardText(wrapper, '周三复盘')
     expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({
+      conversation_id: 'asc_one',
       input: expect.objectContaining({ kind: 'submit_field', text: '周三复盘', action_id: 'action1', expected_version: 1 })
     }))
   })

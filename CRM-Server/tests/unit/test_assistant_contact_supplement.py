@@ -414,7 +414,7 @@ async def test_routing_contact_transition_opens_contact_supplement_while_others_
         conv_db,
         team_id=1,
         user_id=2,
-        request=text(initial.version, "给瑞众人寿的孙自豪加一条备注：下周三技术评审"),
+        request=text(initial, "给瑞众人寿的孙自豪加一条备注：下周三技术评审"),
     )
 
     assert response.submission is not None

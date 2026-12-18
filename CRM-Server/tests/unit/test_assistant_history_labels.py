@@ -415,6 +415,7 @@ async def test_conversation_command_persists_profile_proposal_and_disposition_la
         team_id=1,
         user_id=2,
         request=ConversationCommandRequest(
+            conversation_id=state.public_id,
             task_public_id=proposal_task.public_id,
             expected_version=state.version,
             input=SubmitInputRequest(

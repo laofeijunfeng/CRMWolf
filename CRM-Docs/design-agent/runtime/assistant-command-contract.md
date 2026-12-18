@@ -4,7 +4,7 @@
 
 ## 请求、确认与账本
 
-- 接收按 `(team_id, user_id, client_request_id)` 和请求指纹去重。同键同载荷补读原任务、轮次及结果，在检查当前等待前识别重放；同键不同载荷报冲突。提交后的持久轮次才可发 SSE `accepted`；断流不取消已受理工作。
+- 接收按 `(team_id, user_id, client_request_id)` 和请求指纹去重。同键同载荷补读原任务、轮次及结果，在检查当前等待前识别重放；同键不同载荷报冲突。提交后的持久轮次才可发 SSE `accepted`；断流不取消已受理工作。`/conversation/messages/stream` 的后台任务自持数据库会话（请求级会话在流开始前已关闭），条目完成状态必须由该会话提交。
 - 写入仅由当前服务端签发的 `action_id`、`expected_version`、允许的动作和冻结载荷授权。任务按版本和预期状态原子更新（CAS）；过期、篡改、越权或不匹配的动作不写入，状态冲突返回最新投影。历史卡片只读。
 - 活动确认冻结团队、用户、客户、活动类型、原文、最终稿、最终评分、`submission_id` 和载荷指纹。确认不再调用模型、不重新评分；领域写服务复核当前用户权限及目标状态。
 - 活动经 `create_final_from_assistant2` 以 `ASSISTANT_2` 来源落库，`(team_id, submission_id)` 防重，复用记录必须匹配冻结指纹和目标。活动事实、冻结命令执行回执及任务结算同事务提交，不创建 AIJob 或交给旧 Agent 后处理。活动后的商机、阶段推进和任务处置各自独立；批量提交不合并各条命令事务，后续失败不撤销已成功原子。
@@ -27,8 +27,21 @@
 
 - 实体任务只接受 `ENTITY_FORM` 的 `submit_form{form_revision, values}` 写入；`choice=cancel|defer` 取消或搁置，文字只合并进表单。提交时服务端重新校验权限、字段与重复。
 - 数据库异常后只读一次效果：确定无效果则 `NO_EFFECT` 并重开表单，否则 `UNKNOWN`，交给命令核对。
-- `GET /v1/assistant/pending-drafts`：本人本团队 ACTIVE 的实体任务，最近修改优先，最多 50 条。
-- `POST /v1/assistant/conversation/focus`：带 `expected_version` 切换会话焦点到该任务；版本不符、有进行中的轮次或待选项、任务已结束时返回 409，不签发写入。
+- `GET /v1/assistant/pending-drafts`：本人本团队 ACTIVE 的实体任务（跨本人全部会话），最近修改优先，最多 50 条；每行带 `conversation_public_id`（草稿所在的会话，打开前先切到该会话；只有从未归入会话的旧任务为空）。
+- `POST /v1/assistant/conversation/focus`：带 `conversation_id`、`task_public_id` 与 `expected_version`，把会话焦点移到该会话里任一仍有等待的 ACTIVE 任务，其当前等待作为实时卡片显示；只移动焦点，不签发写入。版本不符、会话有进行中的请求或待选项、任务已结束或没有等待时返回 409。
+
+## 多会话与待处理
+
+一个用户可持有多段会话，任务归属一段会话；会话只对其 owner 可见，他人的、已删除的与不存在的会话同样对待。除 `POST /conversation/open` 外，每个 `/conversation/*` 请求都带 `conversation_id`。规则见 [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)。
+
+- `GET /v1/assistant/conversations`：本人会话按最近活动倒序，`q` 匹配标题与本人在该会话里说过的话，按活动键游标分页，每行带 `pending` 计数。`POST /conversations` 新建会话，最近一段空会话直接复用。
+- `PATCH /conversations/{public_id}`：重命名，要求 `expected_version`，不递增会话版本。
+- `DELETE /conversations/{public_id}`：软删除，对本人不可恢复。同一事务把该会话全部 ACTIVE 任务置为 `CANCELLED`（动作 `conversation_deleted`），已写入的业务事实、回执与效果记录不动；重复删除仍返回 204。会话有请求在处理中，或任一任务有活动轮次、提交结果未知、未决的提议 claim、冻结待结算的汇总处置时返回 409，不删除。
+- `GET /v1/assistant/pending-summary`：本人全部会话的 ACTIVE 任务按三类计数——`confirm`（CONFIRMATION、CONFIRMATION_EDIT、PROPOSAL_FORM、FOLLOW_UP_DISPOSITION、PROFILE_PROPOSALS）、`supplement`（FIELD、OBJECT_SELECTION、ACTIVITY_KIND、ENTITY_FORM、ENTITY_DEFERRED）、`reconcile`（提交结果未知或有未决的提议 claim）。侧边栏、移动端 Tab、顶栏、输入区摘要与历史列表同用这一份。
+- `POST /v1/assistant/conversation/entries/{entry_id}/feedback`：对本人已完成的只读回答评「有用 / 没用」（`useful` / `not_useful`）；是否分享按本人偏好 `always` / `ask` / `never` 由服务端决定，客户端的 `share_consent` 只在 `ask` 时生效。
+- 文本发送可带 `records[{kind, id, source}]`（客户 / 商机 / 合同，至多 3 条、每类至多 1 条）。服务端在受理前按时间线可见性规则逐条校验，不可见的整次发送返回 409、不存任何内容；`mention`（`@` 手选）优先于 `page`（页面带入）的同类记录，写入门禁的客户绑定取手选优先的客户。
+- 个人设置：`GET/PUT /v1/assistant/preferences`、`GET /v1/assistant/ambiguity-terms`、`GET /v1/assistant/conventions`（写入口需 `assistant:convention:manage:team`）、`GET/POST /v1/assistant/saved-questions` 与 `PATCH/DELETE /saved-questions/{public_id}`。偏好与约定只作为提示数据进入循环，不扩大权限、不替换登记口径、不跳过确认。
+- 迁移 [`189_assistant_multi_conversation`](../../../CRM-Server/migrations/versions/189_assistant_multi_conversation.py) 给 `crm_assistant_tasks` 加 `conversation_id` 并回填；任一用户持有多段会话或存在已删除会话时降级拒绝。迁移 [`190_assistant_settings`](../../../CRM-Server/migrations/versions/190_assistant_settings.py) 建偏好、约定、问法、反馈四张表并插入权限 `assistant:convention:manage:team`（目录 settings 分组、feature 类，进入团队所有者模板，不进 OPT_IN）：新团队随模板获得，既有团队在角色页同步模板后授予。
 
 ## 错误分类与恢复
 

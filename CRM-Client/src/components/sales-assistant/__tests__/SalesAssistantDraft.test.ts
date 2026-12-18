@@ -2,16 +2,23 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as AssistantApiModule from '@/api/assistant'
+import type * as AssistantConversationsModule from '@/api/assistantConversations'
 
 const openConversation = vi.hoisted(() => vi.fn())
 const conversationText = vi.hoisted(() => vi.fn())
 const pendingDrafts = vi.hoisted(() => vi.fn())
+const pendingSummary = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
   assistantApi: { openConversation, conversationText, pendingDrafts, getConversation: vi.fn(), resumeConversation: vi.fn() },
   submitInputStream: vi.fn(),
 }))
+// The top bar and pending line read this; nothing here needs the network.
+vi.mock('@/api/assistantConversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantConversationsModule>()
+  return { assistantConversationsApi: { ...actual.assistantConversationsApi, pendingSummary } }
+})
 
 import SalesAssistantChat from '../SalesAssistantChat.vue'
 import type { TeamResponse } from '@/api/team'
@@ -42,6 +49,7 @@ const mountAs = async (user: UserResponse, conversationId: string): Promise<VueW
   useTeamStore().currentTeam = team
   useUserStore().userInfo = user
   openConversation.mockResolvedValue(view(conversationId))
+  pendingSummary.mockResolvedValue({ total: 0, confirm: 0, supplement: 0, reconcile: 0, items: [] })
   const mounted = mount(SalesAssistantChat, { global: { plugins: [pinia] } })
   wrapper = mounted
   await flushPromises()
@@ -69,7 +77,7 @@ describe('SalesAssistant local composer draft', () => {
     await vi.advanceTimersByTimeAsync(299)
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
-    expect(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({ text: DRAFT_TEXT, mentionedCustomer: null })
+    expect(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({ text: DRAFT_TEXT, records: [] })
 
     const second = await mountAs(owner, 'asc_1')
     expect(composer(second).value).toBe(DRAFT_TEXT)
@@ -104,13 +112,12 @@ describe('SalesAssistant local composer draft', () => {
     await mounted.get('textarea').setValue(DRAFT_TEXT)
     await vi.advanceTimersByTimeAsync(300)
     expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull()
-
     conversationText.mockResolvedValue({ conversation: { ...view('asc_1'), version: 4 }, submission: null })
     await mounted.get('button[aria-label="发送"]').trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(300)
 
-    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: DRAFT_TEXT }))
+    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: DRAFT_TEXT, conversation_id: 'asc_1' }))
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull()
   })
 })

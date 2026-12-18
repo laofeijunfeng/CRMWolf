@@ -11,14 +11,16 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import get_settings
 from app.services.agent.data.tools import DataReadTools
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
-from app.services.assistant.loop.contracts import LoopToolCall
+from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall
+from app.services.assistant.loop_context import published_knowledge_body
 
 
 @dataclass(frozen=True)
@@ -56,9 +58,18 @@ class LoopToolError(RuntimeError):
     message: str
 
 
+class KnowledgeLoader(Protocol):
+    """Body of one published team knowledge doc by exact title; None when the team has none with that title."""
+
+    def __call__(self, db: Session, *, team_id: int, title: str) -> str | None: ...
+
+
 @dataclass
 class LoopToolExecutor:
     data_tools: DataReadTools = field(default_factory=DataReadTools)
+    # Injectable so a host can supply knowledge without the assistant tables; the default reads the team's
+    # published, enabled conventions through the executor's own session.
+    knowledge_loader: KnowledgeLoader | None = None
 
     async def execute(
         self,
@@ -120,7 +131,17 @@ class LoopToolExecutor:
             return self.data_tools.execute_sync("get_rules", call.query, context)
         if call.tool == "suggest_thresholds":
             return self.data_tools.execute_sync("suggest_thresholds", call.query, context)
+        if call.tool == "lookup_knowledge":
+            return self._lookup_knowledge(call, context)
         raise LoopToolError("QUERY_INVALID", f"未登记的同步工具：{tool}")
+
+    def _lookup_knowledge(self, call: LookupKnowledgeCall, context: AgentToolContext) -> dict[str, str]:
+        # Team scope comes from the server's execution context, never from the model's arguments.
+        loader = self.knowledge_loader or published_knowledge_body
+        body = loader(context.db, team_id=context.team_id, title=call.title)
+        if body is None:
+            raise LoopToolError("NOT_FOUND", "没有这份团队知识")
+        return {"title": call.title, "text": body[: int(get_settings().ASSISTANT_KNOWLEDGE_MAX_CHARS)]}
 
 
 def _summary(call: LoopToolCall) -> str:
@@ -200,4 +221,4 @@ def _failure(tool: str, code: str, message: str, started: float, arguments_summa
     )
 
 
-__all__ = ["LoopToolError", "LoopToolExecutor", "LoopToolResult"]
+__all__ = ["KnowledgeLoader", "LoopToolError", "LoopToolExecutor", "LoopToolResult"]

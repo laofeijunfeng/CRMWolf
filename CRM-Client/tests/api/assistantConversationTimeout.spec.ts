@@ -53,10 +53,10 @@ describe('assistant conversation understanding timeout', () => {
   })
 
   it('uses the same 190 seconds when resuming that understanding', async () => {
-    await assistantApi.resumeConversation()
+    await assistantApi.resumeConversation('conv_1')
     expect(requestMock.post).toHaveBeenCalledWith(
       '/v1/assistant/conversation/resume',
-      undefined,
+      { conversation_id: 'conv_1' },
       { timeout: 190_000 },
     )
   })

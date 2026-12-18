@@ -2,11 +2,16 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as AssistantApiModule from '@/api/assistant'
+import type * as AssistantSettingsModule from '@/api/assistantSettings'
+import type * as AssistantConversationsModule from '@/api/assistantConversations'
 
 const openConversation = vi.hoisted(() => vi.fn())
 const conversationText = vi.hoisted(() => vi.fn())
 const pendingDrafts = vi.hoisted(() => vi.fn())
 const submitInputStream = vi.hoisted(() => vi.fn())
+const reconcileTask = vi.hoisted(() => vi.fn())
+const pendingSummary = vi.hoisted(() => vi.fn())
+const listSavedQuestions = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
@@ -16,12 +21,22 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
     pendingDrafts,
     getConversation: vi.fn(),
     resumeConversation: vi.fn(),
+    reconcileTask,
   },
   submitInputStream,
 }))
+// The conversation frame (top bar, pending line) reads these; nothing here needs the network.
+vi.mock('@/api/assistantConversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantConversationsModule>()
+  return { assistantConversationsApi: { ...actual.assistantConversationsApi, pendingSummary } }
+})
+vi.mock('@/api/assistantSettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantSettingsModule>()
+  return { assistantSettingsApi: { ...actual.assistantSettingsApi, listSavedQuestions } }
+})
 
 import SalesAssistantChat from '../SalesAssistantChat.vue'
-import type { ConversationView } from '@/schemas/assistant-contracts'
+import type { AssistantTaskView, ConversationView } from '@/schemas/assistant-contracts'
 import { useHeaderStore } from '@/stores/header'
 
 const baseView = (overrides: Partial<ConversationView> = {}): ConversationView => ({
@@ -71,8 +86,12 @@ const mountChat = async (view: ConversationView = baseView(), mobile = true): Pr
 }
 
 beforeEach(() => {
-  for (const mock of [openConversation, conversationText, pendingDrafts, submitInputStream]) mock.mockReset()
+  for (const mock of [openConversation, conversationText, pendingDrafts, submitInputStream, reconcileTask]) mock.mockReset()
   pendingDrafts.mockResolvedValue([])
+  pendingSummary.mockResolvedValue({ total: 0, confirm: 0, supplement: 0, reconcile: 0, items: [] })
+  listSavedQuestions.mockResolvedValue([])
+  // An unknown result stays unknown for the whole test: the reconcile check never answers.
+  reconcileTask.mockImplementation(() => new Promise(() => undefined))
   localStorage.clear()
 })
 
@@ -88,6 +107,11 @@ afterEach(() => {
 })
 
 describe('SalesAssistantChat mobile composer states', () => {
+  it('shows one short line on the idle pill instead of the contextual placeholder', async () => {
+    const mounted = await mountChat()
+    expect(mounted.get('[data-assistant-mobile-expand]').text()).toBe('说一句话或打字…')
+  })
+
   it('toggles collapsed pill and expanded sheet, syncs mobileBottomNavHidden, and preserves draft', async () => {
     const mounted = await mountChat()
     const headerStore = useHeaderStore()
@@ -141,16 +165,37 @@ describe('SalesAssistantChat mobile composer states', () => {
     expect((mounted.get('[data-assistant-mobile-send]').element as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('renders locked pill when waiting on a confirmation card and keeps bottom nav visible', async () => {
-    const lockedView = baseView({
+  it('shows the idle pill, not a locked one, while a two-choice card is pending, and opens the composer', async () => {
+    const pendingView = baseView({
+      version: 3,
       pending_choice: {
         entry_id: 'entry-1',
         prompt: '请选择要继续的任务',
       },
     })
 
-    const mounted = await mountChat(lockedView)
-    expect(mounted.find('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="card"]').exists()).toBe(true)
+    const mounted = await mountChat(pendingView)
+    expect(mounted.find('[data-assistant-mobile-composer="pill"]').exists()).toBe(true)
+    expect(mounted.find('[data-assistant-mobile-composer="locked"]').exists()).toBe(false)
+    expect(mounted.text()).not.toContain('暂不可输入')
+
+    await mounted.get('[data-assistant-mobile-expand]').trigger('click')
+    await flushPromises()
+    expect(mounted.find('[data-assistant-mobile-composer="sheet"]').exists()).toBe(true)
+    expect((mounted.get('textarea').element as HTMLTextAreaElement).disabled).toBe(false)
+  })
+
+  it('locks the pill only while the previous save is being reconciled, and keeps bottom nav visible', async () => {
+    const unconfirmed: AssistantTaskView = {
+      public_id: 'ast_unconfirmed', status: 'ACTIVE', goal: '记录客户沟通', task_kind: 'customer_activity',
+      draft: { customer: { status: 'MISSING' }, content: { status: 'MISSING' }, next_action: { status: 'MISSING' }, next_follow_time: { status: 'MISSING' } },
+      committed: [], budget_steps: 1, budget_max_steps: 10, version: 2,
+      processing_turn_id: null, processing_turn_status: null, reprocess_turn_id: null, waiting: null, reconciliation_required: true,
+    }
+    const mounted = await mountChat(baseView({ version: 2, focused_task: unconfirmed }))
+
+    const pill = mounted.get('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="reconcile"]')
+    expect(pill.get('[data-assistant-reconcile-lock]').text()).toBe('正在核对上一条保存结果，暂不可输入')
     expect(mounted.find('[data-assistant-mobile-expand]').exists()).toBe(false)
     expect(useHeaderStore().mobileBottomNavHidden).toBe(false)
   })

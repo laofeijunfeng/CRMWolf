@@ -12,4 +12,5 @@
 | 写入与恢复 | [销售助手命令契约](runtime/assistant-command-contract.md) · [权限边界](governance/permission-boundary.md) |
 | 领域规则 | [客户活动实施规格](roadmap/customer-activity-workflow-parity-spec.md) · [ADR 0001](../../docs/adr/0001-customer-activity-workflow-parity.md) |
 | 3.0 规则与评审基准 | [ADR 0011](../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md) · [设计规范 v2.0（归档）](../requirements/2026-12-16-sales-assistant-3-design-spec-v2.0.md) · [PRD v1.6（归档）](../requirements/2026-12-16-sales-assistant-3-prd-v1.6.md) |
+| 多会话与输入区（CRM-294） | [ADR 0012](../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md) |
 | 文档与评审 | [治理规范](governance/README.md) |
