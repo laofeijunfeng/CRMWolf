@@ -40,6 +40,8 @@ class PendingEntityDraftView(BaseModel):
     waiting_type: str | None
     prompt: str | None
     last_modified_time: datetime
+    # The conversation the draft lives in; None only for legacy tasks that never got one.
+    conversation_public_id: str | None = None
 
 
 class AssistantCapabilityAction(BaseModel):
@@ -52,6 +54,8 @@ class AssistantCapabilityAction(BaseModel):
     label: str
     description: str
     keywords: list[str]
+    # Pinyin initials shown at the right of the `/` row and matched while typing.
+    abbr: str | None = None
 
 
 class AssistantCapabilitiesView(BaseModel):
@@ -156,6 +160,8 @@ class CreateTaskRequest(BaseModel):
     task_kind: TaskKind = Field(
         default="customer_activity", description="明确任务类型；纯文本分类改走 /conversation/messages"
     )
+    # The conversation the task belongs to; omitted, the owner's latest conversation takes it.
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 AssistantRejectReason = Literal["wrong_customer", "wrong_content", "should_not_record", "other"]

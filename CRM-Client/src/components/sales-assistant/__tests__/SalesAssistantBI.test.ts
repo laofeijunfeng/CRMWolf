@@ -200,7 +200,7 @@ describe('SalesAssistantChat BI interactions', () => {
 
     expect(conversationRefinement).toHaveBeenCalledTimes(1)
     expect(conversationRefinement).toHaveBeenCalledWith(expect.objectContaining({
-      action_id: 'refine_compare_q2',
+      conversation_id: 'asc_bi_1', action_id: 'refine_compare_q2',
       expected_version: 5,
     }))
 
@@ -209,7 +209,7 @@ describe('SalesAssistantChat BI interactions', () => {
 
     expect(conversationRefinement).toHaveBeenCalledTimes(2)
     expect(conversationRefinement).toHaveBeenLastCalledWith(expect.objectContaining({
-      action_id: 'refine_owner_u1',
+      conversation_id: 'asc_bi_1', action_id: 'refine_owner_u1',
       expected_version: 6,
     }))
 
@@ -240,7 +240,7 @@ describe('SalesAssistantChat BI interactions', () => {
 
     expect(conversationClarification).toHaveBeenCalledTimes(1)
     expect(conversationClarification).toHaveBeenCalledWith(expect.objectContaining({
-      submit_action_id: 'clarify_metric_01',
+      conversation_id: 'asc_bi_1', submit_action_id: 'clarify_metric_01',
       value: 'paid_amount',
       expected_version: 5,
     }))
@@ -319,7 +319,7 @@ describe('SalesAssistantChat BI interactions', () => {
 
     expect(conversationRefinement).toHaveBeenCalledTimes(1)
     expect(conversationRefinement).toHaveBeenCalledWith(expect.objectContaining({
-      action_id: 'ref_follow_1',
+      conversation_id: 'asc_bi_1', action_id: 'ref_follow_1',
       expected_version: 5,
     }))
   })

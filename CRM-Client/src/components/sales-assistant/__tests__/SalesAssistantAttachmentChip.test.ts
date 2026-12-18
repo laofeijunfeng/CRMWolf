@@ -98,7 +98,7 @@ it('allows image-only submission and renders the image preview inside the user b
 
   expect(uploadAttachment).toHaveBeenCalledTimes(1)
   expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({
-    text: '',
+    conversation_id: 'asc_1',
     attachments: [stored],
   }))
   expect(createUrl).toHaveBeenCalledTimes(1)

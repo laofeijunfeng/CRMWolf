@@ -360,7 +360,9 @@ test('s1 layout & idle state', async ({ page }) => {
   await awaitResumeSettled(page)
 
   await expect(page.locator('textarea').first()).toBeVisible()
-  await expect(page.locator('textarea').first()).toHaveAttribute('placeholder', '描述一次客户沟通，我来整理成跟进或会议纪要…')
+  // CRM-294: the placeholder follows the conversation instead of the old recording-only wording —
+  // the start line on an empty one, the follow-up line once it has an answer.
+  await expect(page.locator('textarea').first()).toHaveAttribute('placeholder', /^(问任何事，或描述一次客户沟通…|继续追问，或换个问题…)$/)
   // Cancelling a draft no longer clears the continuous transcript.
   await expect(page.locator('textarea').first()).toBeEnabled()
   await expect(page.getByRole('button', { name: '新任务', exact: true })).toHaveCount(0)

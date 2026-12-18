@@ -1,4 +1,4 @@
-"""Owned continuous conversation and durable routing references (assistant 2.0)."""
+"""Owned conversations and durable routing references (assistant 2.0, multi-conversation since CRM-294)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from app.utils.time import business_now
 
 
 class AssistantConversation(Base):
+    """One conversation owned by a single user; a user may hold any number of them."""
+
     __tablename__ = "crm_assistant_conversations"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     public_id: Mapped[str] = mapped_column(String(64), unique=True, default=lambda: generate_public_id("asc"))
@@ -25,7 +27,15 @@ class AssistantConversation(Base):
     busy_entry_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_time: Mapped[datetime] = mapped_column(DateTime, default=business_now, nullable=False)
-    __table_args__ = (UniqueConstraint("team_id", "user_id", name="uq_assistant_conversation_owner"),)
+    # Derived from the first user message until the owner renames (title_edited then wins).
+    title: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    title_edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_active_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Soft delete: rows stay for audit; no owner-facing read ever returns a deleted conversation.
+    deleted_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    __table_args__ = (
+        Index("idx_assistant_conversation_owner_list", "team_id", "user_id", "deleted_time", "last_active_time"),
+    )
 
 
 class AssistantConversationEntry(Base):

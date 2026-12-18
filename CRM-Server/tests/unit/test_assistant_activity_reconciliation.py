@@ -163,6 +163,13 @@ def _auth_headers(user_id: int, team_id: int = 1) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "X-Team-Id": str(team_id)}
 
 
+def _owner_conversation_id(db) -> int | None:
+    """A task created after the owner's first open belongs to that conversation; older rows are adopted by it."""
+
+    conversation = db.query(AssistantConversation).filter_by(team_id=1, user_id=2).one_or_none()
+    return None if conversation is None else conversation.id
+
+
 async def _freeze_task(db, customer: Customer) -> tuple[AssistantTask, dict[str, object]]:
     source = "王总明确说POC通过，周五发验收报告"
     canonical = {
@@ -190,6 +197,7 @@ async def _freeze_task(db, customer: Customer) -> tuple[AssistantTask, dict[str,
     task = AssistantTask(
         team_id=1,
         user_id=2,
+        conversation_id=_owner_conversation_id(db),
         status=AssistantTaskStatus.ACTIVE,
         goal="记录跟进",
         activity_kind="FOLLOW_UP",
@@ -482,7 +490,7 @@ async def test_reconcile_written_settles_receipt_creates_followup_and_entry_with
     assert entries[0].user_text == ""
     assert entries[0].turn_public_id == result.followup_turn_public_id
 
-    replayed = service.read(env.db, team_id=1, user_id=2)
+    replayed = service.read(env.db, team_id=1, user_id=2, conversation_id=conv_view.public_id)
     assert all(msg.text != "" for msg in replayed.messages if msg.role == "user")
     written_msgs = [msg for msg in replayed.messages if msg.outcome == "activity_written"]
     assert len(written_msgs) == 1
@@ -520,7 +528,7 @@ async def test_reconcile_not_written_restores_confirmation_waiting_and_clears_er
     env.db.refresh(unknown_action)
     assert unknown_action.result_json["status"] == "RECONCILED_NOT_WRITTEN"
 
-    replayed = service.read(env.db, team_id=1, user_id=2)
+    replayed = service.read(env.db, team_id=1, user_id=2, conversation_id=conv_view.public_id)
     assert replayed.focused_task is not None
     assert replayed.focused_task.reconciliation_required is False
     assert replayed.focused_task.waiting is not None

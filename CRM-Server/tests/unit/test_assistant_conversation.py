@@ -14,9 +14,16 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import BigInteger
 
 from app.core.database import Base
+from app.crud import assistant_conversation as crud
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_settings import (
+    AssistantEntryFeedback,
+    AssistantTeamConvention,
+    AssistantUserPreference,
+)
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
+from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
@@ -26,6 +33,7 @@ from app.schemas.assistant_conversation import (
     ConversationChoiceRequest,
     ConversationDecision,
     ConversationPaginationRequest,
+    ConversationRecordRef,
     ConversationTextRequest,
 )
 from app.services.agent.query.agent import CRMQueryAgentResponse, CRMQueryAgentResult, CRMQueryAgentTrace
@@ -60,9 +68,13 @@ def db(monkeypatch):
             Customer,
             CustomerMember,
             CustomerProduct,
+            AssistantEntryFeedback,
+            AssistantTeamConvention,
+            AssistantUserPreference,
             CustomerActivity,
             FollowUpTask,
             Opportunity,
+            Contract,
         )
     ]
     renamed_indexes = []
@@ -110,8 +122,25 @@ class Classifier:
         return self.value
 
 
-def text(version, content="今天和睿狐科技电话沟通了部署", key="request-001"):
-    return ConversationTextRequest(text=content, client_request_id=key, expected_version=version)
+def text(conversation, content="今天和睿狐科技电话沟通了部署", key="request-001"):
+    return ConversationTextRequest(
+        conversation_id=conversation.public_id,
+        text=content,
+        client_request_id=key,
+        expected_version=conversation.version,
+    )
+
+
+def owner_conversation(db, team_id=1, user_id=2):
+    """The owner's conversation row: every test here gives an owner at most one conversation."""
+
+    return crud.latest_conversation(db, team_id=team_id, user_id=user_id)
+
+
+def cid(db, team_id=1, user_id=2):
+    """The owner's conversation id: every conversation request names its conversation now."""
+
+    return owner_conversation(db, team_id, user_id).public_id
 
 
 def task(db, **changes):
@@ -125,6 +154,15 @@ def task(db, **changes):
         "committed_json": [],
     }
     data.update(changes)
+    # A task created once its owner has a conversation belongs to it; earlier rows are adopted by the first open.
+    conversation = (
+        db.query(AssistantConversation)
+        .filter_by(team_id=data["team_id"], user_id=data["user_id"])
+        .order_by(AssistantConversation.id.desc())
+        .first()
+    )
+    if conversation is not None and "conversation_id" not in data:
+        data["conversation_id"] = conversation.id
     result = AssistantTask(**data)
     db.add(result)
     db.commit()
@@ -235,20 +273,20 @@ async def test_new_turn_is_durable_and_retry_does_not_create_twice(db):
     classifier = Classifier(decision())
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    req = text(initial.version)
+    req = text(initial)
     first = await service.submit_text(db, team_id=1, user_id=2, request=req)
     second = await service.submit_text(db, team_id=1, user_id=2, request=req)
     assert first.submission.turn_id == second.submission.turn_id
     assert db.query(AssistantTask).count() == db.query(AssistantTurn).count() == 1
     assert len(classifier.calls) == 1
-    assert service.read(db, team_id=1, user_id=2).messages[0].text == req.text
+    assert service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).messages[0].text == req.text
 
 
 async def test_completed_task_does_not_swallow_next_communication(db):
     old = task(db, status="COMPLETED", committed_json=[{"kind": "customer_activity", "public_id": "act_old"}])
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
     assert result.submission.task_public_id != old.public_id
     db.refresh(old)
     assert old.status == "COMPLETED" and old.committed_json[0]["public_id"] == "act_old"
@@ -259,13 +297,14 @@ async def test_ambiguity_asks_once_without_writing_and_choice_consumes_original(
     classifier = Classifier(decision("AMBIGUOUS", old.public_id))
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    ambiguous = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    ambiguous = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
     assert ambiguous.submission is None
     assert ambiguous.conversation.pending_choice is not None
     assert db.query(AssistantTurn).count() == 0
     choice = ConversationChoiceRequest(
         entry_id=ambiguous.conversation.pending_choice.entry_id,
         choice="NEW",
+        conversation_id=ambiguous.conversation.public_id,
         expected_version=ambiguous.conversation.version,
         client_request_id="choice-001",
     )
@@ -293,7 +332,7 @@ async def test_query_and_unsupported_writes_never_create_activity_task(db, query
     )
     initial = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version), authorization="Bearer caller-token"
+        db, team_id=1, user_id=2, request=text(initial), authorization="Bearer caller-token"
     )
     assert response.submission is None
     assert db.query(AssistantTask).count() == db.query(AssistantTurn).count() == 0
@@ -313,7 +352,7 @@ async def test_root_cannot_route_to_another_team_task(db):
     foreign = task(db, team_id=9)
     service = ConversationService(classifier=Classifier(decision("CONTINUE", foreign.public_id)))
     initial = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
     assert response.submission is None
     assert db.query(AssistantTurn).count() == 0
     assert all(t["public_id"] != foreign.public_id for t in service.classifier.calls[0]["tasks"])
@@ -329,14 +368,15 @@ async def test_choice_recovers_crash_after_claim_without_reclassifying(db, monke
     classifier = Classifier(decision("AMBIGUOUS", old.public_id))
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
-    boundary = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    boundary = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     req = ConversationChoiceRequest(
         entry_id=boundary.conversation.pending_choice.entry_id,
         choice="NEW",
+        conversation_id=boundary.conversation.public_id,
         expected_version=boundary.conversation.version,
         client_request_id="choice-crash",
     )
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     crud.claim(
         db,
         conv,
@@ -352,17 +392,18 @@ async def test_choice_recovers_crash_after_claim_without_reclassifying(db, monke
     assert recovered.submission is not None
     assert db.query(AssistantTurn).count() == 1
     assert len(classifier.calls) == 1
-    assert crud.owned_conversation(db, team_id=1, user_id=2).busy_entry_id is None
+    assert owner_conversation(db).busy_entry_id is None
 
 
 async def test_cancel_pending_boundary_preserves_previous_task_and_history(db):
     old = task(db)
     service = ConversationService(classifier=Classifier(decision("AMBIGUOUS", old.public_id)))
     initial = service.open(db, team_id=1, user_id=2)
-    pending = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version))
+    pending = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
     req = ConversationChoiceRequest(
         entry_id=pending.conversation.pending_choice.entry_id,
         choice="CANCEL",
+        conversation_id=pending.conversation.public_id,
         expected_version=pending.conversation.version,
         client_request_id="choice-cancel",
     )
@@ -374,21 +415,20 @@ async def test_cancel_pending_boundary_preserves_previous_task_and_history(db):
     db.refresh(old)
     assert old.status == "ACTIVE"
     assert db.query(AssistantTurn).count() == 0
-    assert any(m.text == text(0).text for m in result.conversation.messages)
+    assert any(m.text == text(pending.conversation).text for m in result.conversation.messages)
 
 
 async def test_resume_completed_item_without_new_facts_does_not_create_empty_task(db):
-    from app.crud import assistant_conversation as crud
 
     old = task(db, status="COMPLETED", committed_json=[{"kind": "customer_activity", "public_id": "act_old"}])
     value = decision("CONTINUE", old.public_id).model_copy(update={"resume_only": True})
     service = ConversationService(classifier=Classifier(value))
     initial = service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     conv.focused_task_public_id = old.public_id
     db.commit()
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "回到刚才那条", "resume-old")
+        db, team_id=1, user_id=2, request=text(initial, "回到刚才那条", "resume-old")
     )
     assert response.submission is None
     assert db.query(AssistantTask).count() == 1
@@ -416,11 +456,11 @@ async def test_supplement_after_commit_inherits_only_authorized_customer_and_kee
     )
     service = ConversationService(classifier=Classifier(decision("CONTINUE", old.public_id, "PROVIDE_SUPPLEMENT")))
     initial = service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     conv.focused_task_public_id = old.public_id
     db.commit()
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "补充：POC下周部署", "supplement-01")
+        db, team_id=1, user_id=2, request=text(initial, "补充：POC下周部署", "supplement-01")
     )
     assert response.submission.task_public_id != old.public_id
     new = crud.owned_task(db, conv, response.submission.task_public_id)
@@ -445,14 +485,14 @@ async def test_field_reply_uses_current_signed_wait_but_new_event_keeps_old_draf
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state.version, "睿狐科技", "field-reply")
+        db, team_id=1, user_id=2, request=text(state, "睿狐科技", "field-reply")
     )
     assert response.submission.input.kind == "submit_field"
     assert response.submission.input.action_id == "signed-customer"
     assert response.submission.input.expected_version == 3
     classifier.value = decision()
     next_one = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(response.conversation.version, "今天与另一客户讨论采购", "another-event")
+        db, team_id=1, user_id=2, request=text(response.conversation, "今天与另一客户讨论采购", "another-event")
     )
     assert next_one.submission.task_public_id != old.public_id
     db.refresh(old)
@@ -464,11 +504,11 @@ async def test_stale_window_and_changed_retry_are_rejected_without_duplicate_tur
 
     service = ConversationService(classifier=Classifier(decision()))
     state = service.open(db, team_id=1, user_id=2)
-    await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     with pytest.raises(ConversationConflict):
-        await service.submit_text(db, team_id=1, user_id=2, request=text(state.version, "另一件", "stale-window"))
+        await service.submit_text(db, team_id=1, user_id=2, request=text(state, "另一件", "stale-window"))
     with pytest.raises(ConversationConflict):
-        await service.submit_text(db, team_id=1, user_id=2, request=text(state.version, "换掉内容"))
+        await service.submit_text(db, team_id=1, user_id=2, request=text(state, "换掉内容"))
     assert db.query(AssistantTurn).count() == 1
 
 
@@ -482,7 +522,7 @@ async def test_model_error_fails_closed_and_releases_conversation(db):
 
     service = ConversationService(classifier=Broken())
     state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     assert response.submission is None
     assert db.query(AssistantTask).count() == 0
     assert db.query(AssistantTurn).count() == 0
@@ -504,18 +544,17 @@ async def test_model_error_fails_closed_and_releases_conversation(db):
     assert bool(entry.error_retryable) is True
     assert entry.state == "READY"
     assert entry.decision_json == {}
-    refreshed = service.read(db, team_id=1, user_id=2)
+    refreshed = service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
     again = refreshed.messages[-1]
     assert again.ui is not None and again.ui.blocks[0].trace_id == entry.public_id
     assert "model down" not in again.text
 
 
 def test_history_paginates_more_than_fifty_entries_without_cross_owner_data(db):
-    from app.crud import assistant_conversation as crud
 
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     for i in range(65):
         db.add(
             AssistantConversationEntry(
@@ -543,7 +582,7 @@ def test_history_paginates_more_than_fifty_entries_without_cross_owner_data(db):
     all_messages = []
     cursor = None
     while True:
-        page = service.read(db, team_id=1, user_id=2, before=cursor)
+        page = service.read(db, team_id=1, user_id=2, conversation_id=cid(db), before=cursor)
         all_messages = page.messages + all_messages
         cursor = page.older_cursor
         if cursor is None:
@@ -560,7 +599,7 @@ async def test_reopen_recovers_persisted_text_after_process_crash(db):
     classifier = Classifier(decision())
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     crud.claim(
         db,
         conv,
@@ -572,7 +611,7 @@ async def test_reopen_recovers_persisted_text_after_process_crash(db):
     assert service.open(db, team_id=1, user_id=2).has_pending_request
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
-    response = await service.resume(db, team_id=1, user_id=2)
+    response = await service.resume(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert response.submission is not None
     assert not response.conversation.has_pending_request
     assert response.submission.input.text == "原句"
@@ -583,7 +622,6 @@ async def test_reopen_recovers_persisted_text_after_process_crash(db):
 async def test_command_recovers_after_acceptance_before_link_without_replaying_write(db, monkeypatch):
     from datetime import timedelta
 
-    from app.crud import assistant_conversation as crud
     from app.schemas.assistant import SubmitInputRequest
     from app.schemas.assistant_conversation import ConversationCommandRequest
     from app.utils.time import business_now
@@ -600,16 +638,17 @@ async def test_command_recovers_after_acceptance_before_link_without_replaying_w
     monkeypatch.setattr(module, "accept_submit", accept_then_crash)
     req = ConversationCommandRequest(
         task_public_id=old.public_id,
+        conversation_id=state.public_id,
         expected_version=state.version,
         input=SubmitInputRequest(kind="cancel", client_request_id="cancel-crash"),
     )
     with pytest.raises(RuntimeError):
         await service.command(db, team_id=1, user_id=2, request=req)
     monkeypatch.setattr(module, "accept_submit", original)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
-    response = await service.resume(db, team_id=1, user_id=2)
+    response = await service.resume(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert response.submission.turn_id == db.query(AssistantTurn).one().public_id
     assert db.query(AssistantTurn).count() == 1
     assert not response.conversation.has_pending_request
@@ -625,6 +664,7 @@ def test_kind_change_is_versioned_durable_and_idempotent(db):
         task_public_id=old.public_id,
         kind="ONLINE_MEETING",
         task_version=3,
+        conversation_id=state.public_id,
         expected_version=state.version,
         client_request_id="kind-001",
     )
@@ -647,6 +687,7 @@ def test_stale_kind_change_releases_lease_without_changing_draft(db):
         task_public_id=old.public_id,
         kind="ONLINE_MEETING",
         task_version=2,
+        conversation_id=state.public_id,
         expected_version=state.version,
         client_request_id="kind-stale",
     )
@@ -741,6 +782,7 @@ async def test_command_labels_never_expose_customer_or_kind_ids(db):
     state = service.open(db, team_id=1, user_id=2)
     request = ConversationCommandRequest(
         task_public_id=old.public_id,
+        conversation_id=state.public_id,
         expected_version=state.version,
         input=SubmitInputRequest(
             kind="submit_field",
@@ -770,7 +812,7 @@ async def test_general_supplement_is_not_forced_into_a_waiting_field(db, wait_ty
     service = ConversationService(classifier=Classifier(decision("CONTINUE", old.public_id, "PROVIDE_SUPPLEMENT")))
     state = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state.version, "补充一个背景：客户完成安全测评", "supplement-facts")
+        db, team_id=1, user_id=2, request=text(state, "补充一个背景：客户完成安全测评", "supplement-facts")
     )
     assert response.submission.task_public_id == old.public_id
     assert response.submission.input.kind == "text"
@@ -787,7 +829,7 @@ async def test_root_supplement_preserves_an_unknown_activity_wait_and_allows_new
     classifier = Classifier(decision("CONTINUE", old.public_id, "PROVIDE_SUPPLEMENT"))
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     assert response.submission is None
     assert response.conversation.focused_task.reconciliation_required
     db.refresh(old)
@@ -796,7 +838,7 @@ async def test_root_supplement_preserves_an_unknown_activity_wait_and_allows_new
 
     classifier.value = decision()
     new = await service.submit_text(db, team_id=1, user_id=2,
-                                    request=text(response.conversation.version, key="independent-request"))
+                                    request=text(response.conversation, key="independent-request"))
     assert new.submission.task_public_id != old.public_id
 
 
@@ -845,13 +887,12 @@ def test_bootstrapped_live_frozen_card_is_not_rendered_twice(db):
 
 
 def test_proposal_confirmation_does_not_forge_another_activity_written_receipt(db):
-    from app.crud import assistant_conversation as crud
     from app.services.assistant.presentation import task_view
 
     old = task(db, committed_json=[{"kind": "customer_activity", "public_id": "act_already"}])
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     for i, field_name in enumerate(["activity_write", "proposal:follow_up_task_create"]):
         request = AssistantRequest(
             team_id=1, user_id=2, client_request_id=f"event-req-{i}", input_fingerprint="x", task_id=old.id
@@ -894,20 +935,19 @@ def test_proposal_confirmation_does_not_forge_another_activity_written_receipt(d
             )
         )
     db.commit()
-    messages = service.read(db, team_id=1, user_id=2).messages
+    messages = service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).messages
     assert next(m for m in messages if m.text == "结果0").outcome == "activity_written"
     assert next(m for m in messages if m.text == "结果1").outcome is None
 
 
 def test_post_write_proposal_warning_is_not_normal_completion(db):
-    from app.crud import assistant_conversation as crud
     from app.services.assistant.presentation import task_view
 
     receipt = {"kind": "customer_activity", "public_id": "1"}
     row = task(db, committed_json=[receipt])
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     snapshot = task_view(row, db).model_dump(mode="json")
     previous = None
     for i, (kind, event_snapshot, message) in enumerate([
@@ -940,7 +980,7 @@ def test_post_write_proposal_warning_is_not_normal_completion(db):
         db.add(previous)
     db.commit()
 
-    messages = service.read(db, team_id=1, user_id=2).messages
+    messages = service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).messages
     assert any(m.outcome == "activity_written" for m in messages)
     assert not any(m.outcome in {"task_completed", "failure"} for m in messages)
     warning = next(m for m in messages if m.outcome == "proposal_unavailable")
@@ -952,7 +992,6 @@ def test_post_write_proposal_warning_is_not_normal_completion(db):
 
 
 def test_structured_disposition_event_preserves_batch_projection_and_activity_receipt(db):
-    from app.crud import assistant_conversation as crud
     from app.services.assistant.presentation import task_view
 
     old = task(
@@ -974,7 +1013,7 @@ def test_structured_disposition_event_preserves_batch_projection_and_activity_re
     )
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     request = AssistantRequest(
         team_id=1, user_id=2, client_request_id="projection-event", input_fingerprint="x", task_id=old.id
     )
@@ -1006,7 +1045,8 @@ def test_structured_disposition_event_preserves_batch_projection_and_activity_re
     )
     db.commit()
 
-    message = next(m for m in service.read(db, team_id=1, user_id=2).messages if m.text == "跟进结果")
+    history = service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).messages
+    message = next(m for m in history if m.text == "跟进结果")
     assert message.projection is not None
     assert message.projection.activity_public_id is None
     assert message.projection.disposition is not None
@@ -1030,33 +1070,32 @@ async def test_reclaimed_lease_fences_the_original_root_worker_before_task_dispa
     class ReclaimedRoot(Classifier):
         async def classify(self, session, **kwargs):
             deadlines.append(failure_contract.capture_attempt_deadline())
-            reclaimed_leases.append(crud.owned_conversation(session, team_id=1, user_id=2).lease_expires_at)
+            reclaimed_leases.append(owner_conversation(session).lease_expires_at)
             return await super().classify(session, **kwargs)
 
     class InterruptedRoot:
         async def classify(self, session, **kwargs):
-            conv = crud.owned_conversation(session, team_id=1, user_id=2)
+            conv = owner_conversation(session)
             deadlines.append(failure_contract.capture_attempt_deadline())
             conv.lease_expires_at = business_now() - timedelta(seconds=1)
             session.commit()
             restarted = ConversationService(classifier=ReclaimedRoot(decision()))
-            await restarted.resume(session, team_id=1, user_id=2)
+            await restarted.resume(session, team_id=1, user_id=2, conversation_id=cid(session))
             return decision("CONTINUE", old.public_id, "PROVIDE_SUPPLEMENT")
 
     service = ConversationService(classifier=InterruptedRoot())
     state = service.open(db, team_id=1, user_id=2)
     with pytest.raises(crud.ConversationConflict):
-        await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+        await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     assert db.query(AssistantTask).count() == 2
     assert db.query(AssistantTurn).count() == 1
-    assert not service.read(db, team_id=1, user_id=2).has_pending_request
+    assert not service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).has_pending_request
     original, reclaimed = deadlines
     assert original is not None and original == reclaimed
     assert reclaimed_leases == [original + timedelta(seconds=5)]
 
 
 async def test_expired_root_reclaim_does_not_restart_the_model(db):
-    from app.crud import assistant_conversation as crud
     from app.utils.time import business_now
 
     class InterruptedRoot:
@@ -1066,9 +1105,9 @@ async def test_expired_root_reclaim_does_not_restart_the_model(db):
     service = ConversationService(classifier=InterruptedRoot())
     state = service.open(db, team_id=1, user_id=2)
     with pytest.raises(asyncio.CancelledError):
-        await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+        await service.submit_text(db, team_id=1, user_id=2, request=text(state))
 
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     entry = db.query(AssistantConversationEntry).one()
     stages = entry.command_json["root_stages"]
     expired = (business_now() - timedelta(seconds=6)).isoformat()
@@ -1077,7 +1116,7 @@ async def test_expired_root_reclaim_does_not_restart_the_model(db):
     db.commit()
 
     classifier = Classifier(decision())
-    result = await ConversationService(classifier=classifier).resume(db, team_id=1, user_id=2)
+    result = await ConversationService(classifier=classifier).resume(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert classifier.calls == []
     assert result.submission is None
     assert result.conversation.messages[-1].error_code == "UPSTREAM_TIMEOUT"
@@ -1124,7 +1163,7 @@ async def test_explicit_customer_reference_resumes_older_than_recent_twenty(db, 
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
     result = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, f"接回{customer}那次沟通")
+        db, team_id=1, user_id=2, request=text(initial, f"接回{customer}那次沟通")
     )
     assert result.conversation.focused_task.public_id == old.public_id
     assert result.submission is None
@@ -1148,7 +1187,7 @@ async def test_missing_customer_reference_does_not_expose_foreign_drafts(db, for
     classifier = ReferencedDraftClassifier("外部客户")
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "接回外部客户那次沟通"))
+    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "接回外部客户那次沟通"))
     assert result.submission is None
     assert result.conversation.focused_task.public_id == own.public_id
     assert len(classifier.calls) == 1
@@ -1171,7 +1210,7 @@ async def test_reference_binding_still_rejects_root_invented_or_foreign_id(db):
     classifier.classify = foreign_after_retrieval
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "接回睿狐科技那次沟通"))
+    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "接回睿狐科技那次沟通"))
     assert len(classifier.calls) == 2
     assert result.submission is None
     assert result.conversation.focused_task.public_id not in {old.public_id, foreign.public_id}
@@ -1193,13 +1232,13 @@ async def test_retrieved_draft_binding_survives_process_loss_without_reclassifyi
 
     monkeypatch.setattr(service, "_route", process_loss)
     with pytest.raises(RuntimeError, match="process lost"):
-        await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "接回睿狐科技那次沟通"))
+        await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "接回睿狐科技那次沟通"))
     owned = db.query(AssistantConversation).filter_by(team_id=1, user_id=2).one()
     owned.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
     restarted_classifier = Classifier(decision())
     restarted = ConversationService(classifier=restarted_classifier)
-    result = await restarted.resume(db, team_id=1, user_id=2)
+    result = await restarted.resume(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert result.conversation.focused_task.public_id == old.public_id
     assert result.submission is None
     assert restarted_classifier.calls == []
@@ -1213,7 +1252,7 @@ async def test_reference_lookup_escapes_literal_sql_wildcards(db):
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
     result = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "接回客户%_科技那次沟通")
+        db, team_id=1, user_id=2, request=text(initial, "接回客户%_科技那次沟通")
     )
     assert len(classifier.calls) == 1
     assert result.submission is None
@@ -1235,7 +1274,7 @@ async def test_overfull_customer_reference_does_not_guess_from_truncated_drafts(
     classifier = ReferencedDraftClassifier("睿狐科技")
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, "接回睿狐科技那次沟通"))
+    result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial, "接回睿狐科技那次沟通"))
     assert len(classifier.calls) == 1
     assert result.submission is None
     assert result.conversation.focused_task.public_id == initial.focused_task.public_id
@@ -1256,9 +1295,9 @@ def test_first_open_does_not_import_another_windows_accepted_input_twice(db, mon
     def submit_from_second_window(session, conversation):
         nonlocal accepted_id
         with sessionmaker(bind=db.get_bind())() as second:
-            opened = service.read(second, team_id=1, user_id=2)
+            opened = service.read(second, team_id=1, user_id=2, conversation_id=cid(db))
             accepted = asyncio.run(
-                service.submit_text(second, team_id=1, user_id=2, request=text(opened.version, content))
+                service.submit_text(second, team_id=1, user_id=2, request=text(opened, content))
             )
             accepted_id = accepted.submission.task_public_id
         bootstrap(session, conversation)
@@ -1317,11 +1356,10 @@ def test_root_understanding_uses_remaining_budget_for_both_calls(monkeypatch):
 
 
 def test_single_broken_history_projection_keeps_other_entries_readable(db, monkeypatch):
-    from app.crud import assistant_conversation as crud
 
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     db.add_all(
         [
             AssistantConversationEntry(
@@ -1353,7 +1391,7 @@ def test_single_broken_history_projection_keeps_other_entries_readable(db, monke
         return original(self, session, conversation, row)
 
     monkeypatch.setattr(ConversationService, "_messages", project)
-    page = service.read(db, team_id=1, user_id=2)
+    page = service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert [message.text for message in page.messages][:2] == ["正常历史", "无法投影的原句"]
     assert len(page.messages) == 3
     assert page.messages[1].role == "user"
@@ -1363,11 +1401,10 @@ def test_single_broken_history_projection_keeps_other_entries_readable(db, monke
 def test_schema_mismatch_is_not_downgraded_to_a_broken_history_entry(db, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from app.crud import assistant_conversation as crud
 
     service = ConversationService(classifier=Classifier(decision()))
     service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     db.add(
         AssistantConversationEntry(
             conversation_id=conv.id,
@@ -1387,7 +1424,7 @@ def test_schema_mismatch_is_not_downgraded_to_a_broken_history_entry(db, monkeyp
     )
     monkeypatch.setattr(ConversationService, "_messages", lambda *args: (_ for _ in ()).throw(schema_error))
     with pytest.raises(OperationalError):
-        service.read(db, team_id=1, user_id=2)
+        service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
 
 
 MONTH_TEXT = "叶老师反馈本月底会完成；等 30 号再联系叶老师"
@@ -1468,13 +1505,16 @@ def month_ambiguity(db):
     return row, spec
 
 
-def temporal_command(version, public_id, key, *, choice=None, text_value=None, action_id="awa_month", task_version=3):
+def temporal_command(
+    conversation, public_id, key, *, choice=None, text_value=None, action_id="awa_month", task_version=3
+):
     from app.schemas.assistant import SubmitInputRequest
     from app.schemas.assistant_conversation import ConversationCommandRequest
 
     return ConversationCommandRequest(
+        conversation_id=conversation.public_id,
         task_public_id=public_id,
-        expected_version=version,
+        expected_version=conversation.version,
         input=SubmitInputRequest(
             kind="submit_field",
             choice=choice,
@@ -1526,7 +1566,7 @@ async def test_temporal_month_text_maps_through_the_message_entry(db, monkeypatc
     )
     state = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state.version, answer, f"month-text-{answer}")
+        db, team_id=1, user_id=2, request=text(state, answer, f"month-text-{answer}")
     )
     assert response.submission is not None
     assert response.submission.input.kind == "submit_field"
@@ -1548,7 +1588,7 @@ async def test_independent_action_supplement_does_not_answer_pending_date(db):
         db,
         team_id=1,
         user_id=2,
-        request=text(opened.version, "另外客户12月6号付款", "independent-customer-action"),
+        request=text(opened, "另外客户12月6号付款", "independent-customer-action"),
     )
     assert response.submission is not None
     assert response.submission.input.kind == "text"
@@ -1563,7 +1603,7 @@ async def test_temporal_month_button_enters_a_durable_turn_and_keeps_the_label(d
     choice_id = spec["candidates"][0]["id"]
     service = ConversationService(classifier=Classifier(decision()))
     state = service.open(db, team_id=1, user_id=2)
-    request = temporal_command(state.version, row.public_id, "month-button", choice=choice_id)
+    request = temporal_command(state, row.public_id, "month-button", choice=choice_id)
     response = await service.command(db, team_id=1, user_id=2, request=request)
     replay = await service.command(db, team_id=1, user_id=2, request=request)
     assert response.submission is not None and replay.submission is not None
@@ -1597,7 +1637,7 @@ async def test_temporal_choice_failures_do_not_write_a_date(db, monkeypatch):
             db,
             team_id=1,
             user_id=2,
-            request=temporal_command(state.version, row.public_id, key, **options),
+            request=temporal_command(state, row.public_id, key, **options),
         )
         assert response.submission is None
         assert any("这张卡片状态已变化" in message.text for message in response.conversation.messages)
@@ -1614,7 +1654,7 @@ async def test_temporal_choice_failures_do_not_write_a_date(db, monkeypatch):
     service = ConversationService(classifier=classifier)
     opened = service.open(db, team_id=1, user_id=2)
     unmapped = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(opened.version, "2026-10-30", "month-unmapped")
+        db, team_id=1, user_id=2, request=text(opened, "2026-10-30", "month-unmapped")
     )
     assert unmapped.submission is not None
     await execute_accepted_turn(db, monkeypatch, unmapped.submission.turn_id)
@@ -1646,7 +1686,7 @@ async def test_duplicate_temporal_labels_do_not_guess(db, monkeypatch):
         )
     )
     state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version, "本月30号", "month-dup"))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月30号", "month-dup"))
     assert response.submission is not None
     await execute_accepted_turn(db, monkeypatch, response.submission.turn_id)
     db.refresh(row)
@@ -1671,7 +1711,7 @@ async def test_other_waiting_inputs_keep_their_existing_constraints(db):
         team_id=1,
         user_id=2,
         request=temporal_command(
-            state.version,
+            state,
             content.public_id,
             "content-choice",
             choice="本月30号",
@@ -1690,9 +1730,8 @@ async def test_other_waiting_inputs_keep_their_existing_constraints(db):
         waiting_json={"action_id": "awa_kind", "payload": {"question_id": "q_kind", "prompt": "选择类型"}},
     )
     # The first open already focused the content task. Point the session at this card.
-    from app.crud import assistant_conversation as crud
 
-    conversation = crud.owned_conversation(db, team_id=1, user_id=2)
+    conversation = owner_conversation(db)
     conversation.focused_task_public_id = kind.public_id
     db.commit()
     state = service.open(db, team_id=1, user_id=2)
@@ -1701,7 +1740,7 @@ async def test_other_waiting_inputs_keep_their_existing_constraints(db):
         team_id=1,
         user_id=2,
         request=temporal_command(
-            state.version,
+            state,
             kind.public_id,
             "kind-with-text",
             choice="FOLLOW_UP",
@@ -1721,13 +1760,13 @@ async def test_other_waiting_inputs_keep_their_existing_constraints(db):
     )
     conversation.focused_task_public_id = action.public_id
     db.commit()
-    state = service.read(db, team_id=1, user_id=2)
+    state = service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
     accepted = await service.command(
         db,
         team_id=1,
         user_id=2,
         request=temporal_command(
-            state.version,
+            state,
             action.public_id,
             "explicit-none",
             choice="EXPLICITLY_NONE",
@@ -1755,7 +1794,7 @@ async def test_root_configuration_failure_has_no_retry_and_hides_provider_text(d
 
     service = ConversationService(classifier=Broken())
     state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     message = response.conversation.messages[-1]
     assert message.text == "模型配置暂不可用，本次没有写入客户活动，请联系管理员。"
     assert message.ui is not None
@@ -1778,7 +1817,7 @@ async def test_root_provider_rejection_keeps_code_and_denies_retry(db, code):
 
     service = ConversationService(classifier=Broken())
     state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     message = response.conversation.messages[-1]
     entry = db.query(AssistantConversationEntry).one()
     assert entry.error_code == message.error_code == code
@@ -1789,7 +1828,12 @@ async def test_root_provider_rejection_keeps_code_and_denies_retry(db, code):
     assert "secret.example" not in message.text and "sk-live" not in message.text
     with pytest.raises(ConversationConflict):
         await service.retry_entry(
-            db, team_id=1, user_id=2, entry_id=entry.public_id, expected_version=response.conversation.version
+            db,
+            team_id=1,
+            user_id=2,
+            conversation_id=cid(db),
+            entry_id=entry.public_id,
+            expected_version=response.conversation.version,
         )
     assert db.query(AssistantTask).count() == 0
 
@@ -1809,10 +1853,8 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
             self.deadlines = []
 
         async def classify(self, db, **kwargs):
-            from app.crud import assistant_conversation as crud
-
             self.calls += 1
-            conversation = crud.owned_conversation(db, team_id=1, user_id=2)
+            conversation = owner_conversation(db)
             self.leases.append(conversation.lease_expires_at)
             self.deadlines.append(failure_contract.capture_attempt_deadline())
             if self.calls == 1:
@@ -1822,7 +1864,7 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
     classifier = Once()
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
-    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version, key="same-key"))
+    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state, key="same-key"))
     entry = db.query(AssistantConversationEntry).one()
     original = (
         entry.public_id,
@@ -1833,7 +1875,12 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
     )
     assert failed.conversation.messages[-1].ui.suggested_actions[0].label == "重试"
     retried = await service.retry_entry(
-        db, team_id=1, user_id=2, entry_id=entry.public_id, expected_version=failed.conversation.version
+        db,
+        team_id=1,
+        user_id=2,
+        conversation_id=cid(db),
+        entry_id=entry.public_id,
+        expected_version=failed.conversation.version,
     )
     db.refresh(entry)
     assert db.query(AssistantConversationEntry).count() == 1
@@ -1852,7 +1899,12 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
     ]
     with pytest.raises(ConversationConflict):
         await service.retry_entry(
-            db, team_id=1, user_id=2, entry_id=entry.public_id, expected_version=retried.conversation.version
+            db,
+            team_id=1,
+            user_id=2,
+            conversation_id=cid(db),
+            entry_id=entry.public_id,
+            expected_version=retried.conversation.version,
         )
 
 
@@ -1866,10 +1918,15 @@ async def test_root_retry_failure_updates_the_original_entry(db):
 
     service = ConversationService(classifier=Always())
     state = service.open(db, team_id=1, user_id=2)
-    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     entry = db.query(AssistantConversationEntry).one()
     again = await service.retry_entry(
-        db, team_id=1, user_id=2, entry_id=entry.public_id, expected_version=failed.conversation.version
+        db,
+        team_id=1,
+        user_id=2,
+        conversation_id=cid(db),
+        entry_id=entry.public_id,
+        expected_version=failed.conversation.version,
     )
     db.refresh(entry)
     assert db.query(AssistantConversationEntry).count() == 1
@@ -1892,7 +1949,7 @@ async def test_lost_root_lease_is_not_stored_as_model_failure(db):
 
     service = ConversationService(classifier=Slow())
     state = service.open(db, team_id=1, user_id=2)
-    conversation = crud.owned_conversation(db, team_id=1, user_id=2)
+    conversation = owner_conversation(db)
 
     real_save = crud.save
 
@@ -1905,7 +1962,7 @@ async def test_lost_root_lease_is_not_stored_as_model_failure(db):
     monkeypatch.setattr(crud, "save", expire)
     try:
         with pytest.raises(crud.ConversationConflict):
-            await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+            await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     finally:
         monkeypatch.undo()
     entry = db.query(AssistantConversationEntry).one()
@@ -1932,7 +1989,7 @@ async def test_root_timeout_records_a_failed_route_stage_and_retry_replays_it(db
     classifier = Fails()
     service = ConversationService(classifier=classifier)
     state = service.open(db, team_id=1, user_id=2)
-    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state.version))
+    failed = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     entry = db.query(AssistantConversationEntry).one()
     assert failed.submission is None
     assert entry.command_json["root_stages"] == [
@@ -1941,7 +1998,12 @@ async def test_root_timeout_records_a_failed_route_stage_and_retry_replays_it(db
     ]
 
     retried = await service.retry_entry(
-        db, team_id=1, user_id=2, entry_id=entry.public_id, expected_version=failed.conversation.version
+        db,
+        team_id=1,
+        user_id=2,
+        conversation_id=cid(db),
+        entry_id=entry.public_id,
+        expected_version=failed.conversation.version,
     )
     db.refresh(entry)
     assert retried.submission is not None
@@ -1959,13 +2021,15 @@ async def test_request_status_answers_lost_response_without_writing(db):
     classifier = Classifier(decision())
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    req = text(initial.version, key="request-lost")
+    req = text(initial, key="request-lost")
 
-    unknown = service.request_status(db, team_id=1, user_id=2, client_request_id="request-lost")
+    unknown = service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost"
+    )
     assert unknown.state == "none"
     assert unknown.conversation.version == initial.version
 
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     crud.claim(
         db,
         conv,
@@ -1974,13 +2038,17 @@ async def test_request_status_answers_lost_response_without_writing(db):
         text=req.text,
         expected_version=req.expected_version,
     )
-    running = service.request_status(db, team_id=1, user_id=2, client_request_id="request-lost")
+    running = service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost"
+    )
     assert running.state == "running"
     assert running.conversation.has_pending_request
 
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
-    stalled = service.request_status(db, team_id=1, user_id=2, client_request_id="request-lost")
+    stalled = service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost"
+    )
     assert stalled.state == "not_saved"
     assert stalled.conversation.version == running.conversation.version
     assert classifier.calls == []
@@ -1992,11 +2060,13 @@ async def test_request_status_answers_lost_response_without_writing(db):
     assert db.query(AssistantConversationEntry).count() == 1
     turn = db.query(AssistantTurn).one()
     assert turn.status == "PENDING"
-    assert service.request_status(db, team_id=1, user_id=2, client_request_id="request-lost").state == "running"
+    assert service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost"
+    ).state == "running"
 
     turn.status = "SUCCEEDED"
     db.commit()
-    saved = service.request_status(db, team_id=1, user_id=2, client_request_id="request-lost")
+    saved = service.request_status(db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost")
     assert saved.state == "saved"
     assert saved.conversation.messages[0].text == req.text
     assert len(classifier.calls) == 1
@@ -2009,7 +2079,7 @@ async def test_request_status_never_offers_a_resend_the_server_would_refuse(db):
 
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    conv = crud.owned_conversation(db, team_id=1, user_id=2)
+    conv = owner_conversation(db)
     entry, _, _ = crud.claim(
         db,
         conv,
@@ -2020,13 +2090,17 @@ async def test_request_status_never_offers_a_resend_the_server_would_refuse(db):
     )
     conv.lease_expires_at = None
     db.commit()
-    assert service.request_status(db, team_id=1, user_id=2, client_request_id="request-orphan").state == "running"
+    assert service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-orphan"
+    ).state == "running"
 
     conv.busy_entry_id = None
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
     assert entry.state == "ROUTING"
-    assert service.request_status(db, team_id=1, user_id=2, client_request_id="request-orphan").state == "running"
+    assert service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-orphan"
+    ).state == "running"
 
 
 async def test_request_status_is_owner_scoped(db):
@@ -2034,13 +2108,27 @@ async def test_request_status_is_owner_scoped(db):
 
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, key="request-mine"))
-    service.open(db, team_id=1, user_id=3)
-    assert service.request_status(db, team_id=1, user_id=3, client_request_id="request-mine").state == "none"
-    service.open(db, team_id=2, user_id=2)
-    assert service.request_status(db, team_id=2, user_id=2, client_request_id="request-mine").state == "none"
+    await service.submit_text(db, team_id=1, user_id=2, request=text(initial, key="request-mine"))
+    foreign = service.open(db, team_id=1, user_id=3)
+    other_team = service.open(db, team_id=2, user_id=2)
+    for team_id, user_id, own in ((1, 3, foreign), (2, 2, other_team)):
+        # Another owner's conversation is not addressable at all, and the same key never existed in their own.
+        with pytest.raises(ConversationConflict):
+            service.request_status(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                conversation_id=initial.public_id,
+                client_request_id="request-mine",
+            )
+        state = service.request_status(
+            db, team_id=team_id, user_id=user_id, conversation_id=own.public_id, client_request_id="request-mine"
+        )
+        assert state.state == "none"
     with pytest.raises(ConversationConflict):
-        service.request_status(db, team_id=9, user_id=9, client_request_id="request-mine")
+        service.request_status(
+            db, team_id=9, user_id=9, conversation_id=initial.public_id, client_request_id="request-mine"
+        )
 
 
 async def test_stale_second_request_is_rejected_and_reports_none(db):
@@ -2049,21 +2137,23 @@ async def test_stale_second_request_is_rejected_and_reports_none(db):
 
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    await service.submit_text(db, team_id=1, user_id=2, request=text(initial.version, key="request-first"))
+    await service.submit_text(db, team_id=1, user_id=2, request=text(initial, key="request-first"))
     with pytest.raises(ConversationConflict):
         await service.submit_text(
-            db, team_id=1, user_id=2, request=text(initial.version, "另一件事", key="request-stale")
+            db, team_id=1, user_id=2, request=text(initial, "另一件事", key="request-stale")
         )
     db.rollback()
     assert db.query(AssistantConversationEntry).count() == 1
-    assert service.request_status(db, team_id=1, user_id=2, client_request_id="request-stale").state == "none"
+    assert service.request_status(
+        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-stale"
+    ).state == "none"
 
 
 async def test_double_click_with_same_key_saves_once(db):
     classifier = Classifier(decision())
     service = ConversationService(classifier=classifier)
     initial = service.open(db, team_id=1, user_id=2)
-    req = text(initial.version, key="request-double")
+    req = text(initial, key="request-double")
     results = await asyncio.gather(
         service.submit_text(db, team_id=1, user_id=2, request=req),
         service.submit_text(db, team_id=1, user_id=2, request=req),
@@ -2093,6 +2183,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
         user_id=2,
         request=ConversationTextRequest(
             text="查看我的客户列表",
+            conversation_id=initial.public_id,
             expected_version=initial.version,
             client_request_id="query-customers-001",
         ),
@@ -2123,6 +2214,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
 
     page2_request = ConversationPaginationRequest(
         action_id=pagination.next_action_id,
+        conversation_id=first.conversation.public_id,
         expected_version=first.conversation.version,
         client_request_id="query-customers-page2",
     )
@@ -2151,6 +2243,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
         user_id=2,
         request=ConversationPaginationRequest(
             action_id=page2_pagination.previous_action_id,
+            conversation_id=page2.conversation.public_id,
             expected_version=page2.conversation.version,
             client_request_id="query-customers-page1",
         ),
@@ -2168,6 +2261,7 @@ async def test_query_route_lists_customers_and_paginates_by_server_action(db, qu
             user_id=2,
             request=ConversationPaginationRequest(
                 action_id="pg_unknown_action",
+                conversation_id=page1.conversation.public_id,
                 expected_version=page1.conversation.version,
                 client_request_id="query-customers-invalid",
             ),
@@ -2198,9 +2292,10 @@ async def test_mentioned_customer_query_binds_selected_entity_and_attachments_va
         user_id=2,
         request=ConversationTextRequest(
             text="查看客户概览",
+            conversation_id=initial.public_id,
             expected_version=initial.version,
             client_request_id="query-mention-001",
-            mentioned_customer_public_id="cus_mention_01",
+            records=[ConversationRecordRef(kind="customer", id="cus_mention_01", source="mention")],
             attachments=[
                 ConversationAttachmentRef(
                     file_url="https://files.example.com/a.png",
@@ -2229,6 +2324,7 @@ async def test_mentioned_customer_query_binds_selected_entity_and_attachments_va
     with pytest.raises(ValidationError):
         ConversationTextRequest(
             text="too many",
+            conversation_id="asc_any",
             expected_version=0,
             client_request_id="attach-limit-001",
             attachments=[
@@ -2284,23 +2380,27 @@ async def test_query_carries_caller_permissions_and_hidden_mention_never_reaches
     service = query_service(agent)
     initial = service.open(db, team_id=1, user_id=2)
 
-    denied = await service.submit_text(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationTextRequest(
-            text="查看这个客户概览",
-            expected_version=initial.version,
-            client_request_id="perm-mention-denied-001",
-            mentioned_customer_public_id="cus_perm_hidden",
-        ),
-        authorization="Bearer caller-token",
-    )
-    denied_message = denied.conversation.messages[-1]
-    assert "暂无查看权限" in denied_message.text
-    assert "他人客户" not in denied_message.text
-    assert all(block.type != "entity_list" for block in denied_message.ui.blocks)
+    from app.crud.assistant_conversation import ConversationConflict
+
+    # A record outside the caller's read scope rejects the send whole: nothing is stored or asked of the engine.
+    with pytest.raises(ConversationConflict) as denied:
+        await service.submit_text(
+            db,
+            team_id=1,
+            user_id=2,
+            request=ConversationTextRequest(
+                text="查看这个客户概览",
+                conversation_id=initial.public_id,
+                expected_version=initial.version,
+                client_request_id="perm-mention-denied-001",
+                records=[ConversationRecordRef(kind="customer", id="cus_perm_hidden", source="mention")],
+            ),
+            authorization="Bearer caller-token",
+        )
+    assert "没有查看权限" in str(denied.value)
+    assert "他人客户" not in str(denied.value)
     assert agent.calls == []
+    assert db.query(AssistantConversationEntry).count() == 0
 
     await service.submit_text(
         db,
@@ -2308,9 +2408,10 @@ async def test_query_carries_caller_permissions_and_hidden_mention_never_reaches
         user_id=2,
         request=ConversationTextRequest(
             text="查看这个客户概览",
-            expected_version=denied.conversation.version,
+            conversation_id=initial.public_id,
+            expected_version=initial.version,
             client_request_id="perm-mention-member-001",
-            mentioned_customer_public_id="cus_perm_shared",
+            records=[ConversationRecordRef(kind="customer", id="cus_perm_shared", source="mention")],
         ),
         authorization="Bearer caller-token",
     )
@@ -2352,7 +2453,7 @@ async def test_query_failure_fails_closed_without_write_copy_or_error_code(
     service = query_service(agent)
     initial = service.open(db, team_id=1, user_id=2)
     reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "查看我的客户"), authorization=authorization
+        db, team_id=1, user_id=2, request=text(initial, "查看我的客户"), authorization=authorization
     )
     message = reply.conversation.messages[-1]
     assert message.ui is not None and message.ui.metadata.route == "QUERY"
@@ -2378,14 +2479,14 @@ async def test_query_clarification_answers_with_text_and_no_pagination(db, query
     service = query_service(QueryAgent(lambda _request: clarification))
     initial = service.open(db, team_id=1, user_id=2)
     reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(initial.version, "查看客户"), authorization="Bearer caller-token"
+        db, team_id=1, user_id=2, request=text(initial, "查看客户"), authorization="Bearer caller-token"
     )
     message = reply.conversation.messages[-1]
     assert message.text == "你想看哪个城市的客户？"
     assert [block.type for block in message.ui.blocks] == ["process", "text"]
 
 
-async def test_workflow_mention_does_not_bind_unauthorized_customer(db, monkeypatch):
+async def test_workflow_mention_of_unviewable_customer_rejects_the_send(db, monkeypatch):
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions",
         lambda *_args, **_kwargs: [SimpleNamespace(code="customer:view:own")],
@@ -2405,20 +2506,24 @@ async def test_workflow_mention_does_not_bind_unauthorized_customer(db, monkeypa
 
     service = ConversationService(classifier=Classifier(decision()))
     initial = service.open(db, team_id=1, user_id=2)
-    reply = await service.submit_text(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationTextRequest(
-            text="今天电话沟通了方案",
-            expected_version=initial.version,
-            client_request_id="perm-wf-mention-001",
-            mentioned_customer_public_id="cus_wf_hidden",
-        ),
-    )
-    assert reply.submission is not None
-    created_task = db.query(AssistantTask).filter_by(public_id=reply.submission.task_public_id).one()
-    assert created_task.authority_json.get("customer_public_id") is None
+    # The write intake rejects a customer the caller may not even read: nothing is claimed, so nothing is created.
+    from app.crud.assistant_conversation import ConversationConflict
+
+    with pytest.raises(ConversationConflict):
+        await service.submit_text(
+            db,
+            team_id=1,
+            user_id=2,
+            request=ConversationTextRequest(
+                text="今天电话沟通了方案",
+                conversation_id=initial.public_id,
+                expected_version=initial.version,
+                client_request_id="perm-wf-mention-001",
+                records=[ConversationRecordRef(kind="customer", id="cus_wf_hidden", source="mention")],
+            ),
+        )
+    assert db.query(AssistantTask).count() == 0
+    assert db.query(AssistantConversationEntry).count() == 0
 
 
 @pytest.mark.asyncio
@@ -2451,6 +2556,7 @@ async def test_loop_result_projects_process_and_reanswer_actions(db):
         user_id=2,
         request=ConversationTextRequest(
             text="本月回款多少",
+            conversation_id=conversation.public_id,
             expected_version=conversation.version,
             client_request_id="loop-projection-001",
         ),

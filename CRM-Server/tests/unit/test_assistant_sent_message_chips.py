@@ -37,6 +37,7 @@ async def test_entity_only_explicit_action_projects_user_message_on_reply_and_re
         team_id=1,
         user_id=2,
         request=ConversationTextRequest(
+            conversation_id=initial.public_id,
             text="",
             client_request_id="req-entity-only-1",
             expected_version=initial.version,
@@ -48,9 +49,9 @@ async def test_entity_only_explicit_action_projects_user_message_on_reply_and_re
     assert len(user_messages) == 1
     assert user_messages[0].text == ""
     assert user_messages[0].explicit_action == "contact_create"
-    assert user_messages[0].mentioned_customer is None
+    assert user_messages[0].records == []
 
-    reloaded = service.read(db, team_id=1, user_id=2)
+    reloaded = service.read(db, team_id=1, user_id=2, conversation_id=initial.public_id)
     reloaded_user = [m for m in reloaded.messages if m.role == "user"]
     assert len(reloaded_user) == 1
     assert reloaded_user[0].explicit_action == "contact_create"
@@ -69,41 +70,40 @@ async def test_mentioned_customer_snapshot_survives_rename_delete_and_idempotent
     initial = service.open(db, team_id=1, user_id=2)
 
     req = ConversationTextRequest(
+        conversation_id=initial.public_id,
         text="同步最新报价",
         client_request_id="req-snap-1",
         expected_version=initial.version,
         explicit_action="customer_activity",
-        mentioned_customer_public_id=customer.public_id,
+        records=[{"kind": "customer", "id": customer.public_id, "source": "mention"}],
     )
     reply = await service.submit_text(db, team_id=1, user_id=2, request=req)
 
     user_msg = next(m for m in reply.conversation.messages if m.role == "user")
     assert user_msg.explicit_action == "customer_activity"
-    assert user_msg.mentioned_customer is not None
-    assert user_msg.mentioned_customer.public_id == "cus_snap_1"
-    assert user_msg.mentioned_customer.name == "睿狐科技有限公司"
+    assert len(user_msg.records) == 1
+    assert user_msg.records[0].kind == "customer"
+    assert user_msg.records[0].id == "cus_snap_1"
+    assert user_msg.records[0].name == "睿狐科技有限公司"
 
     # Rename customer -> snapshot remains unchanged, and idempotent retry does not conflict.
     customer.account_name = "睿狐科技集团（已改名）"
     db.commit()
 
-    reloaded = service.read(db, team_id=1, user_id=2)
+    reloaded = service.read(db, team_id=1, user_id=2, conversation_id=initial.public_id)
     reloaded_msg = next(m for m in reloaded.messages if m.role == "user")
-    assert reloaded_msg.mentioned_customer is not None
-    assert reloaded_msg.mentioned_customer.name == "睿狐科技有限公司"
+    assert reloaded_msg.records == user_msg.records
 
     retry_reply = await service.submit_text(db, team_id=1, user_id=2, request=req)
     retry_msg = next(m for m in retry_reply.conversation.messages if m.role == "user")
-    assert retry_msg.mentioned_customer is not None
-    assert retry_msg.mentioned_customer.name == "睿狐科技有限公司"
+    assert retry_msg.records == user_msg.records
 
     # Delete customer -> snapshot still preserved.
     db.query(Customer).filter(Customer.id == customer.id).delete()
     db.commit()
-    after_delete = service.read(db, team_id=1, user_id=2)
+    after_delete = service.read(db, team_id=1, user_id=2, conversation_id=initial.public_id)
     after_delete_msg = next(m for m in after_delete.messages if m.role == "user")
-    assert after_delete_msg.mentioned_customer is not None
-    assert after_delete_msg.mentioned_customer.name == "睿狐科技有限公司"
+    assert after_delete_msg.records == user_msg.records
 
 
 def test_legacy_mention_backfill_checks_permission_and_degrades_without_leaking_name(db, monkeypatch):  # noqa: F811
@@ -116,7 +116,7 @@ def test_legacy_mention_backfill_checks_permission_and_degrades_without_leaking_
     _make_customer(db, public_id="cus_other_1", name="机密无权客户有限公司", owner_id="99")
 
     service = ConversationService(classifier=Classifier(decision()))
-    service.open(db, team_id=1, user_id=2)
+    opened = service.open(db, team_id=1, user_id=2)
     conv = db.query(AssistantConversation).one()
 
     for idx, (cid, text_val) in enumerate(
@@ -142,21 +142,22 @@ def test_legacy_mention_backfill_checks_permission_and_degrades_without_leaking_
         )
     db.commit()
 
-    view = service.read(db, team_id=1, user_id=2)
+    view = service.read(db, team_id=1, user_id=2, conversation_id=opened.public_id)
     by_text = {m.text: m for m in view.messages if m.role == "user"}
 
-    assert by_text["跟进可见客户"].mentioned_customer is not None
-    assert by_text["跟进可见客户"].mentioned_customer.name == "可见客户有限公司"
+    # A legacy entry that stored only mentioned_customer_public_id still projects one customer record.
+    assert {text: [(r.kind, r.id) for r in m.records] for text, m in by_text.items()} == {
+        "跟进可见客户": [("customer", "cus_own_1")],
+        "跟进无权客户": [("customer", "cus_other_1")],
+        "跟进已删客户": [("customer", "cus_deleted_1")],
+    }
+    assert by_text["跟进可见客户"].records[0].name == "可见客户有限公司"
 
     # Unauthorized customer must degrade to name=None (never leak "机密无权客户有限公司")
-    assert by_text["跟进无权客户"].mentioned_customer is not None
-    assert by_text["跟进无权客户"].mentioned_customer.public_id == "cus_other_1"
-    assert by_text["跟进无权客户"].mentioned_customer.name is None
+    assert by_text["跟进无权客户"].records[0].name is None
 
     # Deleted customer degrades to name=None
-    assert by_text["跟进已删客户"].mentioned_customer is not None
-    assert by_text["跟进已删客户"].mentioned_customer.public_id == "cus_deleted_1"
-    assert by_text["跟进已删客户"].mentioned_customer.name is None
+    assert by_text["跟进已删客户"].records[0].name is None
 
 
 def test_unavailable_messages_fallback_preserves_entity_only_user_chips(db):  # noqa: F811
@@ -187,6 +188,8 @@ def test_unavailable_messages_fallback_preserves_entity_only_user_chips(db):  # 
     assert len(msgs) == 2
     assert msgs[0].role == "user"
     assert msgs[0].explicit_action == "deployment_create"
-    assert msgs[0].mentioned_customer is not None
-    assert msgs[0].mentioned_customer.name == "星河科技"
+    assert len(msgs[0].records) == 1
+    assert msgs[0].records[0].kind == "customer"
+    assert msgs[0].records[0].id == "cus_u_1"
+    assert msgs[0].records[0].name == "星河科技"
     assert msgs[1].id == "acm_unavail_1:unavailable"

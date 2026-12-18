@@ -7,14 +7,16 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_
+from sqlalchemy.orm import sessionmaker
 
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team, security
+from app.crud import assistant_conversation as crud
 from app.crud.assistant_conversation import ConversationConflict
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_turn import AssistantTurn
@@ -39,20 +41,27 @@ from app.schemas.assistant_conversation import (
     ConversationEntryRetryRequest,
     ConversationFocusRequest,
     ConversationKindRequest,
+    ConversationListResponse,
     ConversationPaginationRequest,
     ConversationReanswerRequest,
     ConversationRefinementRequest,
+    ConversationRenameRequest,
     ConversationReply,
     ConversationRequestStatus,
+    ConversationResumeRequest,
+    ConversationStopRequest,
     ConversationStopResponse,
+    ConversationSummary,
     ConversationTextRequest,
     ConversationView,
+    PendingSummary,
 )
 from app.schemas.assistant_metric_request import (
     MetricRequestCreateRequest,
     MetricRequestDecisionRequest,
     MetricRequestView,
 )
+from app.schemas.assistant_settings import FeedbackRequest, FeedbackResponse
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
@@ -85,6 +94,7 @@ if TYPE_CHECKING:
     from fastapi.security import HTTPAuthorizationCredentials
     from sqlalchemy.orm import Session
 
+    from app.models.assistant_conversation import AssistantConversation
     from app.models.user import User
     from app.services.agent.bi.orchestrator import ProcessStepSnapshot
 
@@ -156,6 +166,27 @@ def _owned_task(db: Session, *, team_id: int, user_id: int, public_id: str) -> A
     return task
 
 
+def _conversation_for_task(db: Session, *, team_id: int, user_id: int, public_id: str | None) -> AssistantConversation:
+    """The conversation a directly created task belongs to: the named one, else the owner's latest or first."""
+
+    from app.crud import assistant_conversation as crud
+
+    if public_id is not None:
+        found = crud.owned_conversation(db, team_id=team_id, user_id=user_id, public_id=public_id)
+        if found is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="这段对话不存在或已被删除")
+        return found
+    found = crud.latest_conversation(db, team_id=team_id, user_id=user_id)
+    return found if found is not None else crud.create_conversation(db, team_id=team_id, user_id=user_id)
+
+
+def _require_conversation(db: Session, *, team_id: int, user_id: int, public_id: str) -> AssistantConversation:
+    conversation = crud.owned_conversation(db, team_id=team_id, user_id=user_id, public_id=public_id)
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="这段对话不存在或已被删除")
+    return conversation
+
+
 @router.post("/tasks", response_model=AssistantTaskView, status_code=status.HTTP_201_CREATED)
 async def create_task(
     request: CreateTaskRequest,
@@ -173,6 +204,9 @@ async def create_task(
                 route="activity" if request.task_kind == "customer_activity" else "entity",
                 task_kind=request.task_kind,
             )
+            conversation = _conversation_for_task(
+                db, team_id=team_id, user_id=current_user.id, public_id=request.conversation_id
+            )
             task = open_verdict_task(
                 db,
                 team_id=team_id,
@@ -180,6 +214,7 @@ async def create_task(
                 key=request.client_request_id,
                 goal=request.goal,
                 verdict=verdict,
+                conversation_id=conversation.id,
             )
     except AssistantRequestConflict as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -529,16 +564,18 @@ def read_turn(
     if close_overdue_turn(db, task, turn):
         db.refresh(turn)
         db.refresh(task)
-    return AssistantTurnView(
-        turn_id=turn.public_id,
-        status=turn.status,
-        lease_version=turn.lease_version,
-        reprocess_allowed=reprocess_allowed(db, task, turn),
-        events=[
-            AssistantTurnEventView(seq=event.seq, event=event.event, data=event.data_json)
-            for event in events_after(db, turn_id=turn.id, seq=max(after_seq, 0))
-        ],
-        task=task_view(task, db),
+    return AssistantTurnView.model_validate(
+        {
+            "turn_id": turn.public_id,
+            "status": turn.status,
+            "lease_version": turn.lease_version,
+            "reprocess_allowed": reprocess_allowed(db, task, turn),
+            "events": [
+                AssistantTurnEventView(seq=event.seq, event=event.event, data=event.data_json)
+                for event in events_after(db, turn_id=turn.id, seq=max(after_seq, 0))
+            ],
+            "task": task_view(task, db),
+        }
     )
 
 
@@ -762,20 +799,24 @@ def open_conversation(
 
 @router.get("/conversation", response_model=ConversationView)
 def get_conversation(
+    conversation_id: str = Query(min_length=1, max_length=64),
     before: int | None = None,
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> ConversationView:
     try:
-        return _conversation_service.read(db, team_id=team_id, user_id=int(current_user.id), before=before)
+        return _conversation_service.read(
+            db, team_id=team_id, user_id=int(current_user.id), conversation_id=conversation_id, before=before
+        )
     except ConversationConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.get("/conversation/requests/{client_request_id}", response_model=ConversationRequestStatus)
 def get_conversation_request(
     client_request_id: str = Path(min_length=8, max_length=128),
+    conversation_id: str = Query(min_length=1, max_length=64),
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
@@ -783,10 +824,14 @@ def get_conversation_request(
     """Read-only: whether a request whose response was lost landed. Never resends it."""
     try:
         return _conversation_service.request_status(
-            db, team_id=team_id, user_id=int(current_user.id), client_request_id=client_request_id
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
         )
     except ConversationConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/messages", response_model=ConversationReply)
@@ -808,7 +853,7 @@ async def conversation_text(
         )
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/choices", response_model=ConversationReply)
@@ -822,7 +867,7 @@ async def conversation_choice(
         return await _conversation_service.choose(db, team_id=team_id, user_id=int(current_user.id), request=request)
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/commands", response_model=ConversationReply)
@@ -836,7 +881,7 @@ async def conversation_command(
         return await _conversation_service.command(db, team_id=team_id, user_id=int(current_user.id), request=request)
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/entries/{entry_id}/retry", response_model=ConversationReply)
@@ -853,29 +898,69 @@ async def retry_conversation_entry(
             db,
             team_id=team_id,
             user_id=int(current_user.id),
+            conversation_id=request.conversation_id,
             entry_id=entry_id,
             expected_version=request.expected_version,
             authorization=f"Bearer {credentials.credentials}",
         )
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/entries/{entry_id}/stop", response_model=ConversationStopResponse)
 def stop_conversation_entry(
     entry_id: str,
+    request: ConversationStopRequest,
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> ConversationStopResponse:
-    return ConversationStopResponse(
-        stopped=_conversation_service.stop_entry(db, team_id=team_id, user_id=int(current_user.id), entry_id=entry_id)
-    )
+    try:
+        return ConversationStopResponse(
+            stopped=_conversation_service.stop_entry(
+                db,
+                team_id=team_id,
+                user_id=int(current_user.id),
+                conversation_id=request.conversation_id,
+                entry_id=entry_id,
+            )
+        )
+    except ConversationConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+
+
+@router.post("/conversation/entries/{entry_id}/feedback", response_model=FeedbackResponse)
+def rate_conversation_entry(
+    entry_id: str,
+    request: FeedbackRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> FeedbackResponse:
+    """Rate one of the owner's read-only answers; whether it is shared follows the owner's saved preference."""
+
+    from app.services.assistant import feedback
+
+    try:
+        return feedback.record(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            conversation_id=request.conversation_id,
+            entry_id=entry_id,
+            rating=request.rating,
+            share_consent=request.share_consent,
+        )
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/conversation/resume", response_model=ConversationReply)
 async def resume_conversation(
+    request: ConversationResumeRequest,
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
@@ -886,11 +971,12 @@ async def resume_conversation(
             db,
             team_id=team_id,
             user_id=int(current_user.id),
+            conversation_id=request.conversation_id,
             authorization=f"Bearer {credentials.credentials}",
         )
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/focus", response_model=ConversationReply)
@@ -904,7 +990,7 @@ def conversation_focus(
         return _conversation_service.focus(db, team_id=team_id, user_id=int(current_user.id), request=request)
     except ConversationConflict as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/change-kind", response_model=ConversationReply)
@@ -918,7 +1004,7 @@ def conversation_change_kind(
         return _conversation_service.change_kind(db, team_id=team_id, user_id=int(current_user.id), request=request)
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/pagination", response_model=ConversationReply)
@@ -939,7 +1025,7 @@ async def conversation_pagination(
         )
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/messages/stream")
@@ -955,6 +1041,10 @@ async def conversation_text_stream(
     from app.services.assistant.events import encode_sse
 
     _require_owned_attachments(request, team_id=team_id, user_id=int(current_user.id))
+    # The response outlives the request-scoped session (FastAPI closes `db` before streaming starts), so the
+    # background task owns its own session on the same engine; reusing `db` would detach the entry and its
+    # completion would never be written.
+    factory = sessionmaker(bind=db.get_bind(), autoflush=False)
     queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue()
 
     async def on_step(steps: list[ProcessStepSnapshot]) -> None:
@@ -981,9 +1071,10 @@ async def conversation_text_stream(
         await queue.put(("accepted", {"entry_id": entry_id, "version": version}))
 
     async def run_turn() -> None:
+        turn_db = factory()
         try:
             reply = await _conversation_service.submit_text(
-                db,
+                turn_db,
                 team_id=team_id,
                 user_id=int(current_user.id),
                 request=request,
@@ -993,13 +1084,14 @@ async def conversation_text_stream(
             )
             await queue.put(("reply", reply.model_dump(mode="json")))
         except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
-            db.rollback()
+            turn_db.rollback()
             await queue.put(("error", {"code": "CONFLICT", "message": str(exc)}))
         except Exception:
-            db.rollback()
+            turn_db.rollback()
             logger.exception("conversation_text_stream failed")
             await queue.put(("error", {"code": "INTERNAL_ERROR", "message": "处理失败，请重试。"}))
         finally:
+            turn_db.close()
             await queue.put(None)
 
     worker = asyncio.create_task(run_turn())
@@ -1041,7 +1133,7 @@ async def conversation_reanswer(
         )
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/refinement", response_model=ConversationReply)
@@ -1070,7 +1162,7 @@ async def conversation_refinement(
         ) from exc
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/conversation/clarification", response_model=ConversationReply)
@@ -1099,7 +1191,7 @@ async def conversation_clarification(
         ) from exc
     except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 def _require_metric_admin(db: Session, *, team_id: int, user_id: int) -> None:
@@ -1124,12 +1216,13 @@ def create_metric_request(
             db,
             team_id=team_id,
             user_id=int(current_user.id),
+            conversation_id=request.conversation_id,
             entry_id=request.entry_id,
             action_id=request.action_id,
         )
     except ConversationConflict as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
     return view(row)
 
 
@@ -1167,7 +1260,7 @@ def approve_metric_request(
             note=request.note,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
 @router.post("/metric-requests/{public_id}/reject", response_model=MetricRequestView)
@@ -1191,4 +1284,90 @@ def reject_metric_request(
             note=request.note,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+
+
+@router.post("/conversations", response_model=ConversationSummary, status_code=status.HTTP_201_CREATED)
+def create_conversation(
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ConversationSummary:
+    """Start a conversation and return its history-list row.
+
+    The latest empty conversation is reused instead of piling up blanks. A request body, if sent, is ignored.
+    """
+
+    return _conversation_service.create_conversation_summary(db, team_id=team_id, user_id=int(current_user.id))
+
+
+@router.get("/conversations", response_model=ConversationListResponse)
+def list_conversations(
+    q: str = Query(default="", max_length=100),
+    cursor: str | None = Query(default=None, max_length=80),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ConversationListResponse:
+    """The owner's conversations, newest activity first; `q` matches titles and anything the owner said."""
+
+    return _conversation_service.list_conversations(
+        db, team_id=team_id, user_id=int(current_user.id), q=q, cursor=cursor
+    )
+
+
+@router.patch("/conversations/{public_id}", response_model=ConversationSummary)
+def rename_conversation(
+    public_id: str,
+    request: ConversationRenameRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ConversationSummary:
+    _require_conversation(db, team_id=team_id, user_id=int(current_user.id), public_id=public_id)
+    try:
+        return _conversation_service.rename_conversation(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            public_id=public_id,
+            title=request.title,
+            expected_version=request.expected_version,
+        )
+    except ConversationConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+
+
+@router.delete("/conversations/{public_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(
+    public_id: str,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Irreversible for the owner: unsent drafts are voided, written facts stay. Repeated deletes are 204."""
+
+    conversation = crud.owned_conversation(db, team_id=team_id, user_id=int(current_user.id), public_id=public_id)
+    if conversation is not None:
+        try:
+            _conversation_service.delete_conversation(
+                db, team_id=team_id, user_id=int(current_user.id), public_id=public_id
+            )
+        except ConversationConflict as exc:
+            db.rollback()
+            raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/pending-summary", response_model=PendingSummary)
+def pending_summary(
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> PendingSummary:
+    """Everything that still waits for this owner across their conversations; one source for every badge."""
+
+    from app.services.assistant.pending_summary import build
+
+    return build(db, team_id=team_id, user_id=int(current_user.id))

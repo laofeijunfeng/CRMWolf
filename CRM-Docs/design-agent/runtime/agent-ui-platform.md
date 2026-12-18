@@ -3,7 +3,7 @@
 - **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
 - **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
 - **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结，澄清卡、回答状态与改问入口由[分析澄清契约](analytics-clarification-contract.md)冻结。
-- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效）
+- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定）
 
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
 
@@ -13,7 +13,7 @@
 
 ## 能力分路
 
-分路由 AI 结构化输出决定，不用关键词或正则；写入等待开启时仍先处理该等待（见[交互编排策略](interaction-policy.md)）。
+分路由 AI 结构化输出决定，不用关键词或正则；任务级等待开启时不锁输入，写入提名不落到等待中的任务——只读提问照常回答且等待保留，另开一条任务或只问一次（见[交互编排策略](interaction-policy.md#等待期间)）。
 
 | 分路 | `metadata.route` | 载体 |
 | --- | --- | --- |
@@ -44,6 +44,21 @@ P1 投影约定（接入后适用，不作验收声明）：
 | 汇总处置结算 | 展示逐条结果，区分已完成、保持、过期、失败或待核对；不以整体成功掩盖部分失败 |
 
 交互提交仍翻译成现有 assistant command / choice。时间消歧的手动日期仍走底部输入框和同一个等待。确认旁边的「修改内容」「改为线下 / 跟进」是次要命令，不是第二个交互块。
+
+## 会话与输入区的协议追加
+
+按 [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) 第 6 条在 `crm.agent.ui.v1` 内封闭追加，不新开版本；规则见 [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)。
+
+| 追加 | 含义与渲染位置 |
+| --- | --- |
+| `AskQuestionAction.write` | `suggested_actions` 里的追问带 `write` 标记（会发起写入）。`ask_question` 只渲染在输入框上方的快捷提问里，不再出现在回答下方；`write` 为真时前置圆点，点击仍先出确认卡 |
+| `ConversationView.title` / `waiting_hint` | 顶栏的会话标题；输入区上方的等待提示，`text` 是服务端文案，`task_public_id` 是「去确认」要滚到的任务 |
+| `ConversationMessage.records` | 用户消息带的记录标签：`kind`（客户 / 商机 / 合同）、`id` 与服务端解析的 `name` |
+| 能力动作 `abbr` | `/` 菜单操作行右侧的拼音首字母 |
+
+- 会话：`ConversationView.pending_choice` 里的两选一边界卡（`wait_assignment` 或 `task_boundary`）由宿主渲染，是一次性提问，被用户的下一句取代后只读。`ConversationSummary.pending` 与 `GET /v1/assistant/pending-summary` 是同一份分类，供历史列表、侧边栏与移动端 Tab 徽标、顶栏计数、输入区上方的待处理摘要。
+- 输入区四层自上而下：快捷提问、输入框、上下文指示（从详情页带入的记录）、工具与发送；每段会话是一个独立的组件实例。
+- 只读回答的动作栏带「有用 / 没用」；移动端断点下 `TableBlock` 改为卡片列表，交互的底部操作纵向堆叠、主操作在上。视觉规则见[助手页](../../design-system/patterns/assistant-page.md)。
 
 ## 查询与分析语义矩阵
 

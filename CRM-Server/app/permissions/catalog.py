@@ -283,6 +283,13 @@ PERMISSIONS: tuple[PermissionEntry, ...] = (
         "feature",
         description="核对团队助手命令的未知执行结果",
     ),
+    _p(
+        "assistant:convention:manage:team",
+        "维护团队约定",
+        "settings",
+        "feature",
+        description="维护销售助手的团队约定（指导与知识）",  # noqa: RUF001 -- Copy approved in the design.
+    ),
 )
 
 # 只能显式授予的权限: 团队所有者的“全部权限”模板不包含它们。

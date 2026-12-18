@@ -100,7 +100,7 @@ describe('SalesAssistant send button loading', () => {
     const older = wrapper.findAll('button').find((button) => button.text() === '查看更早对话')
     await older?.trigger('click')
     await flushPromises()
-    expect(getConversation).toHaveBeenCalledWith(1)
+    expect(getConversation).toHaveBeenCalledWith('asc_1', 1)
     expect(sendButton(wrapper).getAttribute('aria-busy')).toBeNull()
 
     resolvePage(view(null))
@@ -221,7 +221,7 @@ describe('SalesAssistant send button loading', () => {
     await flushPromises()
 
     expect(uploadAttachment).toHaveBeenCalledWith(file)
-    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: '客户发来的微信截图', attachments: [stored] }))
+    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: '客户发来的微信截图', conversation_id: 'asc_1', attachments: [stored] }))
     expect(wrapper.find('[data-assistant-attachment-chip]').exists()).toBe(false)
   })
 

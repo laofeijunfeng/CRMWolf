@@ -38,7 +38,7 @@ describe('durable processing and recovery in a continuous conversation', () => {
     const wrapper = mount(SalesAssistantChat)
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text().includes('睿狐集团'))?.trigger('click')
-    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ kind: 'submit_field', choice: 'cus_b', action_id: 'action1', expected_version: 1 }) }))
+    expect(mocks.command).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: 'asc_one', input: expect.objectContaining({ kind: 'submit_field', choice: 'cus_b', action_id: 'action1', expected_version: 1 }) }))
   })
 
   it('renders stage progress during an accepted text turn and settles on the server result', async () => {
@@ -900,7 +900,7 @@ describe('local process card after an authoritative result', () => {
       handlers.onWaiting({ task: result, message: '已处理新沟通', seq: 2 })
     })
     await send(wrapper, '继续这条新沟通')
-    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '继续这条新沟通', expected_version: 5 }))
+    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ text: '继续这条新沟通', conversation_id: 'asc_one', expected_version: 5 }))
     expect(mocks.stream).toHaveBeenCalledTimes(2)
     expect(mocks.stream).toHaveBeenLastCalledWith('ast_new', expect.objectContaining({ kind: 'text' }), expect.any(Object), expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(mocks.command).toHaveBeenCalledTimes(1)

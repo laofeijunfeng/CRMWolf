@@ -12,7 +12,14 @@ from typing import Annotated, get_args, get_origin
 import pytest
 from pydantic import BaseModel
 
-from app.schemas.assistant_conversation import ConversationReply, ConversationRequestStatus, ConversationView
+from app.schemas.assistant_conversation import (
+    ConversationListResponse,
+    ConversationReply,
+    ConversationRequestStatus,
+    ConversationTextRequest,
+    ConversationView,
+    PendingSummary,
+)
 from app.services.agent.ui.schemas import AgentUIEnvelope
 from app.services.assistant.contracts import TaskWaiting
 
@@ -21,6 +28,9 @@ _ROOTS: dict[str, type[BaseModel]] = {
     "conversation_view": ConversationView,
     "conversation_reply": ConversationReply,
     "conversation_request_status": ConversationRequestStatus,
+    "conversation_text_request": ConversationTextRequest,
+    "conversation_list": ConversationListResponse,
+    "pending_summary": PendingSummary,
 }
 # Guarded by tests/fixtures/agent_contracts instead.
 _OPAQUE: frozenset[type[BaseModel]] = frozenset({AgentUIEnvelope})

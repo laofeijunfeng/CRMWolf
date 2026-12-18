@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     ASSISTANT_LOOP_TOOL_TIMEOUT_SECONDS: float = 5.0
     ASSISTANT_LOOP_MAX_PARALLEL_READS: int = 4
     ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS: float = 25.0
+    # 助手设置 (CRM-294): 生效中的指导合计、单份知识正文、每人保存的问法条数; 服务端强制。
+    ASSISTANT_GUIDANCE_MAX_CHARS: int = 30000
+    ASSISTANT_KNOWLEDGE_MAX_CHARS: int = 100000
+    ASSISTANT_SAVED_QUESTIONS_MAX: int = 50
     LEGACY_PROFILE_PUBLICATION_ENABLED: bool = True
 
     # Redis 配置(用于限流)

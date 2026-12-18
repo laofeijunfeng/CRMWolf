@@ -1,6 +1,8 @@
 """/v1/assistant endpoint contracts: ownership and view projection."""
 # ruff: noqa: RUF001
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -1328,18 +1330,81 @@ def test_conversation_http_contract_persists_and_isolates_owner(client, db_sessi
     monkeypatch.setattr(conversation_module,'schedule_turn',lambda turn_id: None)
     opened = client.post('/api/v1/assistant/conversation/open')
     assert opened.status_code == 200
-    request = {'text':'HTTP入口记录客户沟通','client_request_id':'http-conversation-01','expected_version':opened.json()['version']}
+    opened_view = opened.json()
+    request = {'text':'HTTP入口记录客户沟通','client_request_id':'http-conversation-01',
+               'expected_version':opened_view['version'],'conversation_id':opened_view['public_id']}
     first = client.post('/api/v1/assistant/conversation/messages',json=request)
     retry = client.post('/api/v1/assistant/conversation/messages',json=request)
     assert first.status_code == retry.status_code == 200
     assert first.json()['submission']['turn_id'] == retry.json()['submission']['turn_id']
     assert db_session.query(AssistantTurn).count() == 1
-    assert client.get('/api/v1/assistant/conversation').json()['messages'][0]['text'] == request['text']
+    history = client.get('/api/v1/assistant/conversation',params={'conversation_id':opened_view['public_id']})
+    assert history.json()['messages'][0]['text'] == request['text']
     app.dependency_overrides[deps.get_current_active_user] = lambda: _make_user(team_id=1,user_id=3)
     other = client.post('/api/v1/assistant/conversation/open')
     assert other.status_code == 200
     assert other.json()['public_id'] != opened.json()['public_id']
     assert other.json()['messages'] == []
+
+
+
+def test_conversation_stream_persists_completion_after_request_session_closes(client, db_session, monkeypatch):
+    """The SSE worker outlives the request-scoped session: FastAPI closes it before the stream starts."""
+    from app.api import assistant as api
+    from app.core.database import get_db
+    from app.crud.permission import permission_crud
+    from app.services.assistant import loop_context
+    from app.services.assistant.conversation import ConversationService
+    from app.services.assistant.loop.contracts import LoopResult, LoopTeamConventions, LoopUserPreferences
+
+    class LoopStub:
+        async def run(self, *args, **kwargs):
+            # A real model call yields to the event loop, which lets the request dependency close its session.
+            await asyncio.sleep(0.05)
+            return LoopResult(kind="answer", text="本月回款率与上月持平。", read_only=True)
+
+    monkeypatch.setattr(permission_crud, "get_user_permissions", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(loop_context, "build_loop_user_preferences", lambda *_args, **_kwargs: LoopUserPreferences())
+    monkeypatch.setattr(loop_context, "build_loop_team_conventions", lambda *_args, **_kwargs: LoopTeamConventions())
+    monkeypatch.setattr(api, "_conversation_service", ConversationService(loop_runner=LoopStub()))
+    engine = db_session.get_bind()
+    previous = app.dependency_overrides.get(get_db)
+
+    def request_session():
+        session = sessionmaker(bind=engine, autoflush=False)()
+        yield session
+        session.close()
+
+    app.dependency_overrides[get_db] = request_session
+    try:
+        opened = client.post("/api/v1/assistant/conversation/open").json()
+        with client.stream(
+            "POST",
+            "/api/v1/assistant/conversation/messages/stream",
+            json={
+                "conversation_id": opened["public_id"],
+                "expected_version": opened["version"],
+                "text": "本月回款率多少",
+                "client_request_id": "stream-session-001",
+            },
+        ) as response:
+            body = "".join(response.iter_text())
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous
+    assert response.status_code == 200
+    assert "event: reply" in body
+    fresh = sessionmaker(bind=engine, autoflush=False)()
+    try:
+        entry = fresh.query(AssistantConversationEntry).filter_by(client_request_id="stream-session-001").one()
+        assert entry.state == "READY"
+        assert entry.reply_text == "本月回款率与上月持平。"
+        conversation = fresh.query(AssistantConversation).one()
+        assert conversation.busy_entry_id is None
+    finally:
+        fresh.close()
 
 
 def test_capabilities_list_only_the_actions_the_callers_role_may_start_in_the_current_team(client, monkeypatch):

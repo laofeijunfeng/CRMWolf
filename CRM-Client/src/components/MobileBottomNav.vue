@@ -42,6 +42,7 @@ import {
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useApprovalStore } from '@/stores/approval'
+import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
 import { canShowBusinessNavItem } from '@/businessNavigation'
@@ -61,10 +62,12 @@ const route = useRoute()
 const router = useRouter()
 const approvalStore = useApprovalStore()
 const followUpStore = useFollowUpConfirmationStore()
+const assistantPendingStore = useAssistantPendingStore()
 const permissionStore = usePermissionStore()
 
 const { pendingCount: approvalPendingCount } = storeToRefs(approvalStore)
 const { pendingCount: followUpPendingCount } = storeToRefs(followUpStore)
+const { pendingTotal: assistantPendingTotal } = storeToRefs(assistantPendingStore)
 
 const isPrimaryRoute = (path: string, prefix: string): boolean => {
   if (prefix === '/customers') {
@@ -85,7 +88,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     label: '助手',
     to: '/assistant',
     icon: Sparkles,
-    badge: 0,
+    badge: assistantPendingTotal.value,
     active: isPrimaryRoute(route.path, '/assistant'),
   },
   {

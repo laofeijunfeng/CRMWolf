@@ -30,7 +30,7 @@ const {
 
 <template>
   <footer
-    class="flex flex-wrap items-center justify-end gap-space-2 px-space-4 py-space-3"
+    class="flex flex-wrap items-center justify-end gap-space-2 px-space-4 py-space-3 max-[767px]:flex-col-reverse max-[767px]:items-stretch"
     :class="cancelReasonsOpen ? '' : 'border-t border-hairline'"
   >
     <p v-if="isActivityConfirmation && activityDisabledHint" class="m-0 min-w-0 flex-1 basis-full text-caption text-muted-foreground">

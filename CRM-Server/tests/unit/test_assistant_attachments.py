@@ -144,13 +144,14 @@ def _stored_files(root: Path) -> list[Path]:
 
 
 def _send_text(client: TestClient, attachment: dict[str, object], request_id: str, text: str = "看下这张微信截图"):
-    version = client.post("/api/v1/assistant/conversation/open").json()["version"]
+    conversation = client.post("/api/v1/assistant/conversation/open").json()
     return client.post(
         MESSAGES_URL,
         json={
+            "conversation_id": conversation["public_id"],
             "text": text,
             "client_request_id": request_id,
-            "expected_version": version,
+            "expected_version": conversation["version"],
             "attachments": [attachment],
         },
     )
@@ -334,8 +335,9 @@ def _age_entry(db_session, days: int) -> None:
 
 
 def _history_attachments(client: TestClient) -> list[dict[str, object]]:
-    messages = client.post("/api/v1/assistant/conversation/open").json()["messages"]
-    return [att for msg in messages if msg["role"] == "user" for att in msg["attachments"]]
+    opened = client.post("/api/v1/assistant/conversation/open").json()
+    view = client.get("/api/v1/assistant/conversation", params={"conversation_id": opened["public_id"]})
+    return [att for msg in view.json()["messages"] if msg["role"] == "user" for att in msg["attachments"]]
 
 
 @pytest.mark.parametrize(

@@ -918,12 +918,12 @@ def reconcile_unknown_activity(
         )
         followup = create_continue_proposals_followup_turn(db, settled)
         db.refresh(settled)
-        from app.crud.assistant_conversation import owned_conversation
+        from app.crud.assistant_conversation import task_conversation
         from app.models.assistant_conversation import AssistantConversationEntry
         from app.services.assistant.presentation import task_view
         from app.services.assistant.turns import fingerprint as conversation_fingerprint
 
-        conversation = owned_conversation(db, team_id=int(settled.team_id), user_id=int(settled.user_id))
+        conversation = task_conversation(db, settled)
         if conversation is not None:
             reconcile_command: dict[str, object] = {
                 "operation": "reconcile_activity",

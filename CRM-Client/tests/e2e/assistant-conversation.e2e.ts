@@ -49,6 +49,8 @@ async function isolatedConversation(page: Page) {
     if (path.endsWith('/teams/user-teams')) return json({ teams: [{ id: 1, name: '界面验证团队', code: 'UI', owner_id: 'fixture', created_at: at }], current_team_id: 1 })
     if (path.endsWith('/auth/me')) return json({ id: 2, name: '界面验证', email: 'fixture@example.invalid', status: 'ACTIVE', created_at: at, updated_at: at })
     if (path.endsWith('/follow-up-tasks/confirmation-cases/pending-count')) return json({ count: 0 })
+    // CRM-294: the top-bar count and the pending line read one summary for the signed-in rep.
+    if (path.endsWith('/assistant/pending-summary')) return json({ total: 0, confirm: 0, supplement: 0, reconcile: 0, items: [] })
     if (path.endsWith('/auth/me/roles')) return json([])
     if (path.endsWith('/auth/me/permissions')) return json({ permissions: [], total: 0, cached: false })
     if (path.endsWith('/assistant/conversation/open') || path.endsWith('/assistant/conversation')) return json(state)
@@ -146,7 +148,10 @@ test('restored history settles at the latest conversation', async ({ page }, tes
   await page.screenshot({ path: testInfo.outputPath('crm90-latest-user.png'), fullPage: true })
   state.messages = []
   await page.reload()
-  await expect(page.getByText('把一次客户沟通交给我整理', { exact: true })).toBeVisible()
+  await expect(page.getByText('问我客户、商机、合同、回款的任何事', { exact: true })).toBeVisible()
+  // The start cards are the only starters here: quick questions wait until the conversation has content.
+  await expect(page.locator('[data-assistant-empty-suggestions] button')).toHaveCount(3)
+  await expect(page.locator('[data-assistant-quick-questions]')).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '客户沟通内容' })).toBeEnabled()
 })
 

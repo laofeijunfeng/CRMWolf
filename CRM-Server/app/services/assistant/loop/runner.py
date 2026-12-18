@@ -49,6 +49,7 @@ from app.services.assistant.loop.composer import (
 )
 from app.services.assistant.loop.contracts import (
     AggregateCall,
+    AnswerSuggestion,
     AnswerWaitCall,
     AskNomination,
     CallToolsNomination,
@@ -58,10 +59,13 @@ from app.services.assistant.loop.contracts import (
     LoopAnswer,
     LoopNomination,
     LoopNominationRoot,
+    LoopRecordContext,
     LoopResult,
+    LoopTeamConventions,
     LoopToolCall,
     LoopTraceStep,
     LoopTraceToolCall,
+    LoopUserPreferences,
     RegisteredAmbiguityAsk,
     ThresholdAsk,
     WaitContext,
@@ -116,6 +120,9 @@ class QueryLoopRunner:
         wait: WaitContext | None,
         entry_public_id: str,
         mode: str = "answer",
+        records: list[LoopRecordContext] | None = None,
+        preferences: LoopUserPreferences | None = None,
+        conventions: LoopTeamConventions | None = None,
         on_step: Callable[[list[ProcessStepSnapshot]], Awaitable[None]] | None = None,
         stop_check: Callable[[], bool] | None = None,
     ) -> LoopResult:
@@ -196,6 +203,9 @@ class QueryLoopRunner:
                 wait=wait,
                 observations=observations,
                 mode=mode,
+                records=records,
+                preferences=preferences,
+                conventions=conventions,
                 timeout_seconds=min(float(self._settings.ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS), remaining),
                 trace=trace,
                 step=steps_used + 1,
@@ -406,6 +416,9 @@ class QueryLoopRunner:
         timeout_seconds: float,
         trace: list[LoopTraceStep],
         step: int,
+        records: list[LoopRecordContext] | None,
+        preferences: LoopUserPreferences | None,
+        conventions: LoopTeamConventions | None,
     ) -> LoopNomination | None:
         host, key, model = team_model_credentials(db, team_id)
         output_mode = team_output_mode(db, team_id)
@@ -415,6 +428,9 @@ class QueryLoopRunner:
             wait=wait,
             observations=observations,
             mode=mode,
+            records=records,
+            preferences=preferences,
+            conventions=conventions,
         )
         started = monotonic()
         try:
@@ -620,7 +636,15 @@ class QueryLoopRunner:
         blocks = _compose_results(results)
         mentions = _collect_mentions(text, results)
         blocks.insert(0, compose_text_block(text, mentions=mentions))
-        actions: list[AgentUIAction] = _reanswer_actions(entry_public_id)
+        suggestions = _answer_suggestions(nomination.suggestions)
+        actions: list[AgentUIAction] = [
+            AskQuestionAction(
+                type="ask_question", action_id=f"ask_{uuid4().hex[:12]}", label=item.label, write=item.write
+            )
+            for item in suggestions
+        ]
+        # The quick questions come first; the re-answer actions keep their place after them.
+        actions.extend(_reanswer_actions(entry_public_id))
         loop_actions: dict[str, object] = {"read_only": True}
         if last_threshold is not None:
             call, field = last_threshold
@@ -644,6 +668,7 @@ class QueryLoopRunner:
             process_steps=process_steps,
             trace=trace,
             suggested_actions=actions,
+            suggestions=suggestions,
             loop_actions=loop_actions,
             links=_links_from_results(results),
             read_only=True,
@@ -738,8 +763,22 @@ def _calls_title(calls: list[LoopToolCall]) -> str:
             return "查看口径规则"
         if call.tool == "suggest_thresholds":
             return "生成门槛候选"
+        if call.tool == "lookup_knowledge":
+            return "查团队知识"
     return f"并行查询 {len(calls)} 项数据"
 
+
+def _answer_suggestions(nominated: list[AnswerSuggestion]) -> list[AnswerSuggestion]:
+    """The model's follow-up questions after the server's cleanup: blank and repeated labels never reach the UI."""
+    kept: list[AnswerSuggestion] = []
+    seen: set[str] = set()
+    for item in nominated:
+        label = item.label.strip()
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        kept.append(AnswerSuggestion(label=label, write=item.write))
+    return kept
 
 def _calls_description(results: list[LoopToolResult]) -> str:
     parts: list[str] = []

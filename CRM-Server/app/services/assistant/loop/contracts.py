@@ -65,8 +65,21 @@ class SuggestThresholdsCall(QueryContractModel):
     query: ThresholdCandidatesQuery
 
 
+class LookupKnowledgeCall(QueryContractModel):
+    """Read one published team knowledge doc by its exact title; read-only and team-scoped."""
+
+    tool: Literal["lookup_knowledge"]
+    title: str = Field(min_length=1, max_length=100)
+
+
 LoopToolCall: TypeAlias = Annotated[
-    QueryRecordsCall | AggregateCall | GetTimelineCall | SearchContentCall | GetRulesCall | SuggestThresholdsCall,
+    QueryRecordsCall
+    | AggregateCall
+    | GetTimelineCall
+    | SearchContentCall
+    | GetRulesCall
+    | SuggestThresholdsCall
+    | LookupKnowledgeCall,
     Field(discriminator="tool"),
 ]
 
@@ -80,10 +93,21 @@ class TodayFocusCall(QueryContractModel):
     action: Literal["today_focus"]
 
 
+class AnswerSuggestion(BaseModel):
+    """A question the user may ask next; ``write`` only marks that it is expected to start a write."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=60)
+    write: bool = False
+
+
 class LoopAnswer(QueryContractModel):
     action: Literal["answer"]
     # Qualitative conclusion only. Numbers and entity links are validated/issued server-side.
     text: str = Field(min_length=1, max_length=4_000)
+    # Follow-up questions shown above the input; the server issues them as ask_question actions.
+    suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
 
 
 class ThresholdAsk(QueryContractModel):
@@ -165,6 +189,29 @@ ReanswerMode: TypeAlias = Literal["again", "detailed", "brief"]
 
 
 
+class LoopRecordContext(QueryContractModel):
+    """A record the user attached to this question; the server has already checked it is visible to them."""
+
+    kind: Literal["customer", "opportunity", "contract"]
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class LoopUserPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role_text: str = ""
+    answer_style_text: str = ""
+    # ambiguity_key -> registered candidate value. Resolved by the server, never handed to the model.
+    default_meanings: dict[str, str] = Field(default_factory=dict)
+
+
+class LoopTeamConventions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    guidance: list[dict[str, str]] = Field(default_factory=list)
+    knowledge: list[str] = Field(default_factory=list)
+
 
 class LoopNominationFlat(QueryContractModel):
     """Flat wire shape: one object, optional action-specific fields; much smaller JSON schema."""
@@ -192,6 +239,7 @@ class LoopNominationFlat(QueryContractModel):
     field: str | None = Field(default=None, max_length=64)
     value: str | None = Field(default=None, max_length=2_000)
     quote: str | None = Field(default=None, max_length=2_000)
+    suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def action_payload(self) -> Self:
@@ -218,7 +266,7 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
     if flat.action == "today_focus":
         return TodayFocusCall(action="today_focus")
     if flat.action == "answer":
-        return LoopAnswer(action="answer", text=flat.text or "")
+        return LoopAnswer(action="answer", text=flat.text or "", suggestions=flat.suggestions)
     if flat.action == "ask":
         if flat.ask_kind == "threshold":
             assert flat.query is not None
@@ -323,6 +371,8 @@ class LoopResult(BaseModel):
     handoff: dict[str, object] | None = None
     # A wait answer is executed by ConversationService using the existing task submit boundary.
     wait_answer: dict[str, object] | None = None
+    # The follow-up questions issued as ask_question actions in suggested_actions.
+    suggestions: list[AnswerSuggestion] = Field(default_factory=list)
 
 
 class WaitContext(BaseModel):
@@ -355,22 +405,27 @@ class IssuedLoopClarification(QueryContractModel):
 __all__ = [
     "AggregateCall",
     "AlternativeQuestion",
+    "AnswerSuggestion",
     "AnswerWaitCall",
     "AskNomination",
     "CallToolsNomination",
     "CannotAnswer",
     "GetRulesCall",
     "IssuedLoopClarification",
+    "LookupKnowledgeCall",
     "LoopAction",
     "LoopAnswer",
     "LoopAsk",
     "LoopNomination",
     "LoopNominationFlat",
     "LoopNominationRoot",
+    "LoopRecordContext",
     "LoopResult",
+    "LoopTeamConventions",
     "LoopToolCall",
     "LoopTraceStep",
     "LoopTraceToolCall",
+    "LoopUserPreferences",
     "QueryRecordsCall",
     "ReanswerMode",
     "RegisteredAmbiguityAsk",

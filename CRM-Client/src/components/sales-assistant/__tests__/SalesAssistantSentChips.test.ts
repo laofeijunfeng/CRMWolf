@@ -3,12 +3,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as AssistantApiModule from '@/api/assistant'
 import type * as CustomerApiModule from '@/api/customer'
+import type * as AssistantSettingsModule from '@/api/assistantSettings'
+import type * as AssistantConversationsModule from '@/api/assistantConversations'
 
 const openConversation = vi.hoisted(() => vi.fn())
 const conversationText = vi.hoisted(() => vi.fn())
 const pendingDrafts = vi.hoisted(() => vi.fn())
 const capabilities = vi.hoisted(() => vi.fn())
 const getCustomers = vi.hoisted(() => vi.fn())
+const pendingSummary = vi.hoisted(() => vi.fn())
+const listSavedQuestions = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
@@ -26,6 +30,15 @@ vi.mock('@/api/customer', async (importOriginal) => ({
   ...(await importOriginal<typeof CustomerApiModule>()),
   default: { getCustomers },
 }))
+// The conversation frame (top bar, `/` menu, pending line) reads these; nothing here needs the network.
+vi.mock('@/api/assistantConversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantConversationsModule>()
+  return { assistantConversationsApi: { ...actual.assistantConversationsApi, pendingSummary } }
+})
+vi.mock('@/api/assistantSettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantSettingsModule>()
+  return { assistantSettingsApi: { ...actual.assistantSettingsApi, listSavedQuestions } }
+})
 
 import SalesAssistantChat from '../SalesAssistantChat.vue'
 import type { CustomerResponse } from '@/api/customer'
@@ -75,6 +88,8 @@ const mountChat = async (overrides: Partial<ConversationView> = {}): Promise<Vue
   useUserStore().userInfo = owner
   openConversation.mockResolvedValue(baseView(overrides))
   pendingDrafts.mockResolvedValue([])
+  pendingSummary.mockResolvedValue({ total: 0, confirm: 0, supplement: 0, reconcile: 0, items: [] })
+  listSavedQuestions.mockResolvedValue([])
   capabilities.mockResolvedValue({ team_id: 1, fingerprint: 'a'.repeat(64), actions: ACTIONS })
   wrapper = mount(SalesAssistantChat, { global: { stubs: { Teleport: { template: '<slot />' } } } })
   await flushPromises()
@@ -141,7 +156,7 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
             outcome: null,
             ui: null,
             explicit_action: 'customer_activity',
-            mentioned_customer: { public_id: 'cus_1', name: '睿狐科技有限公司' },
+            records: [{ kind: 'customer', id: 'cus_1', name: '睿狐科技有限公司' }],
           },
         ],
       }),
@@ -169,7 +184,7 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
             outcome: null,
             ui: null,
             explicit_action: 'contact_create',
-            mentioned_customer: null,
+            records: [],
           },
         ],
       }),
@@ -202,7 +217,7 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
           outcome: null,
           ui: null,
           explicit_action: null,
-          mentioned_customer: { public_id: 'cus_gone', name: null },
+          records: [{ kind: 'customer', id: 'cus_gone', name: null }],
         },
         {
           id: 'acm_long:user',
@@ -214,7 +229,7 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
           outcome: null,
           ui: null,
           explicit_action: 'deployment_create',
-          mentioned_customer: { public_id: 'cus_long', name: longName },
+          records: [{ kind: 'customer', id: 'cus_long', name: longName }],
         },
       ],
     })
@@ -231,7 +246,7 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
     expect(longChip?.get('span.truncate').classes()).toContain('max-w-[160px]')
   })
 
-  it('validates normal and degraded mentions with strict ConversationMessageSchema', () => {
+  it('validates named and degraded record chips with the strict ConversationMessageSchema', () => {
     const base = {
       id: 'acm_schema:user',
       role: 'user' as const,
@@ -245,16 +260,21 @@ describe('SalesAssistantChat sent / action & @ customer chips (CRM-272)', () => 
     expect(ConversationMessageSchema.safeParse({
       ...base,
       explicit_action: 'contact_create',
-      mentioned_customer: { public_id: 'cus_1', name: '睿狐科技' },
+      records: [{ kind: 'customer', id: 'cus_1', name: '睿狐科技' }],
     }).success).toBe(true)
     expect(ConversationMessageSchema.safeParse({
       ...base,
       explicit_action: null,
-      mentioned_customer: { public_id: 'cus_1', name: null },
+      records: [{ kind: 'customer', id: 'cus_1', name: null }],
     }).success).toBe(true)
     expect(ConversationMessageSchema.safeParse({
       ...base,
-      mentioned_customer: { public_id: 'cus_1', name: '睿狐科技', extra: 1 },
+      records: [{ kind: 'customer', id: 'cus_1', name: '睿狐科技', extra: 1 }],
+    }).success).toBe(false)
+    // The retired single-customer field is no longer part of the wire contract.
+    expect(ConversationMessageSchema.safeParse({
+      ...base,
+      mentioned_customer: { public_id: 'cus_1', name: '睿狐科技' },
     }).success).toBe(false)
   })
 })

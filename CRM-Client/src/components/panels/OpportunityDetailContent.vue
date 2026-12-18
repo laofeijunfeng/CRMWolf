@@ -24,6 +24,7 @@ import {
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trophy,
   User,
   Users,
@@ -76,6 +77,7 @@ import approvalGenericApi from '@/api/approvalGeneric'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { customerDetailRoute } from '@/utils/customerRoutes'
+import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
@@ -188,6 +190,18 @@ const canViewDealJourney = computed(() => {
   const journeyId = opportunity.value?.deal_journey_id
   return typeof journeyId === 'string' && journeyId.length > 0
 })
+
+/** 带着当前商机进助手：本次会话默认带着它问答（商机带入只服务只读问答）。 */
+const askAssistantTarget = computed(() => (
+  opportunity.value === null ? null : askAssistantRoute({ kind: 'opportunity', id: opportunity.value.public_id })
+))
+
+/** 链接跳转前先把商机名称交给助手页；地址栏里只带 id。 */
+const stashOpportunityRecord = (): void => {
+  const current = opportunity.value
+  if (current === null) return
+  stashContextRecord({ kind: 'opportunity', id: current.public_id, name: current.opportunity_name })
+}
 
 function firstNonEmpty(...values: (string | null | undefined)[]): string {
   const value = values.find(item => item !== undefined && item !== null && item.trim() !== '')
@@ -566,7 +580,15 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       v-if="!readonly && !embedded"
       title="商机详情"
       @back="embedded ? emit('back') : emit('close')"
-    />
+    >
+      <template v-if="opportunity && askAssistantTarget !== null" #right>
+        <Button as-child variant="ghost" class="mobile-detail-bar-action" aria-label="问助手" data-ask-assistant>
+          <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
+            <Sparkles aria-hidden="true" />
+          </RouterLink>
+        </Button>
+      </template>
+    </MobileDetailBar>
 
     <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
     <DetailSheetHead>
@@ -602,8 +624,15 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
           <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
           <StatusBadge type="procurementType" :status="opportunity.purchase_type" />
         </template>
-        <template v-if="canViewDealJourney && !readonly" #stack>
+        <template v-if="!readonly && opportunity && (askAssistantTarget !== null || canViewDealJourney)" #stack>
+          <Button v-if="askAssistantTarget !== null" as-child variant="outline" size="sm" data-ask-assistant>
+            <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
+              <Sparkles aria-hidden="true" />
+              问助手
+            </RouterLink>
+          </Button>
           <Button
+            v-if="canViewDealJourney"
             type="button"
             variant="outline"
             size="sm"

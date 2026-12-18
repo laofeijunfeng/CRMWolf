@@ -77,7 +77,7 @@ describe('owned historical conversation projection', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text() === '查看更早对话')?.trigger('click')
     await flushPromises()
-    expect(mocks.get).toHaveBeenCalledWith(31)
+    expect(mocks.get).toHaveBeenCalledWith('asc_one', 31)
     expect(wrapper.text()).toContain('更早结果')
     expect(wrapper.text()).toContain('最近结果')
   })
@@ -213,7 +213,7 @@ describe('revision-bound sales assistant interactions', () => {
     await submit('old', 'action1', { opportunity_name: '过期值' })
     expect(mocks.command).not.toHaveBeenCalled()
     await submit('live', 'action1', { choice: 'cancel' })
-    expect(mocks.command.mock.calls[0]?.[0]).toEqual({ task_public_id: 'ast_one', expected_version: 9,
+    expect(mocks.command.mock.calls[0]?.[0]).toEqual({ conversation_id: 'asc_one', task_public_id: 'ast_one', expected_version: 9,
       input: { kind: 'submit_form', form_revision: 1, choice: 'cancel', action_id: 'action1',
         expected_version: 1, client_request_id: expect.any(String) } })
     wrapper.unmount()

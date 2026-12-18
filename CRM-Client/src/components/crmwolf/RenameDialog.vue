@@ -14,7 +14,8 @@ import { cancelRenameDialog, confirmRenameDialog, useRenameDialogState } from '@
 
 const state = useRenameDialogState()
 const draftName = ref('')
-const inputRef = ref<HTMLInputElement | null>(null)
+/** `Input` is a component; its single root is the native field. */
+const inputRef = ref<{ $el?: unknown } | null>(null)
 
 const normalizedName = computed(() => draftName.value.trim())
 const errorMessage = computed(() => {
@@ -44,8 +45,11 @@ watch(
     if (!visible) return
     draftName.value = state.value.options.initialName
     await nextTick()
-    inputRef.value?.focus()
-    inputRef.value?.select()
+    const field = inputRef.value?.$el
+    if (field instanceof HTMLInputElement) {
+      field.focus()
+      field.select()
+    }
   }
 )
 </script>
@@ -66,9 +70,9 @@ watch(
             ref="inputRef"
             v-model="draftName"
             :maxlength="state.options.maxLength"
-            aria-label="视图名称"
+            :aria-label="state.options.fieldLabel"
             :aria-invalid="errorMessage.length > 0"
-            placeholder="请输入视图名称"
+            :placeholder="`请输入${state.options.fieldLabel}`"
           />
           <p v-if="errorMessage" class="rename-dialog__error">{{ errorMessage }}</p>
         </div>

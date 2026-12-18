@@ -55,7 +55,10 @@ async def _send_correction(session, monkeypatch, *, task, decision, text=CORRECT
     conversation = service.open(session, team_id=1, user_id=2)
     reply = await service.submit_text(
         session, team_id=1, user_id=2,
-        request=ConversationTextRequest(text=text, client_request_id=key, expected_version=conversation.version),
+        request=ConversationTextRequest(
+            conversation_id=conversation.public_id, text=text, client_request_id=key,
+            expected_version=conversation.version,
+        ),
     )
     return service, reply
 

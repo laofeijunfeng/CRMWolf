@@ -5,14 +5,22 @@ import { assistantApi } from '@/api/assistant'
 import type { AssistantTurn } from '@/api/assistant'
 
 // A turn keeps running on the server after the chat unmounts; the layout watches it and
-// announces the result once, wherever the user is in the app.
+// announces the result once, wherever the user is in the app. There is one slot per conversation, so
+// switching to another conversation mid-turn never loses a hand-off, and the toast opens the conversation
+// that owns the turn.
 const ARMED_KEY = 'crmwolf.assistant.background-turn'
 const NOTIFIED_KEY = 'crmwolf.assistant.notified-turns'
 const POLL_MS = 5000
 const MAX_READ_FAILURES = 12
 
-const BackgroundTurnSchema = z.object({ targetId: z.string().min(1), turnId: z.string().min(1) })
-type BackgroundTurn = z.infer<typeof BackgroundTurnSchema>
+const BackgroundTurnSchema = z.object({
+  conversationId: z.string().min(1),
+  targetId: z.string().min(1),
+  turnId: z.string().min(1)
+})
+export type BackgroundTurn = z.infer<typeof BackgroundTurnSchema>
+const ArmedTurnsSchema = z.record(z.string(), BackgroundTurnSchema)
+type ArmedTurns = z.infer<typeof ArmedTurnsSchema>
 
 const readStored = (key: string): unknown => {
   try {
@@ -22,12 +30,23 @@ const readStored = (key: string): unknown => {
   }
 }
 
-export const handOffAssistantTurn = (turn: BackgroundTurn): void => {
-  sessionStorage.setItem(ARMED_KEY, JSON.stringify(turn))
+const readArmed = (): ArmedTurns => {
+  const parsed = ArmedTurnsSchema.safeParse(readStored(ARMED_KEY))
+  return parsed.success ? parsed.data : {}
 }
 
-export const reclaimAssistantTurn = (): void => {
-  sessionStorage.removeItem(ARMED_KEY)
+const writeArmed = (turns: ArmedTurns): void => {
+  if (Object.keys(turns).length === 0) sessionStorage.removeItem(ARMED_KEY)
+  else sessionStorage.setItem(ARMED_KEY, JSON.stringify(turns))
+}
+
+export const handOffAssistantTurn = (turn: BackgroundTurn): void => {
+  writeArmed({ ...readArmed(), [turn.conversationId]: turn })
+}
+
+/** The chat that owns the conversation takes its turn back, so the layout stops watching it. */
+export const reclaimAssistantTurn = (conversationId: string): void => {
+  writeArmed(Object.fromEntries(Object.entries(readArmed()).filter(([id]) => id !== conversationId)))
 }
 
 const claimNotice = (turnId: string): boolean => {
@@ -38,7 +57,7 @@ const claimNotice = (turnId: string): boolean => {
   return true
 }
 
-const announce = (turn: AssistantTurn, router: Router): void => {
+const announce = (turn: AssistantTurn, conversationId: string, router: Router): void => {
   const task = turn.task
   const disposition = task.follow_up_disposition
   const confirmable = task.waiting != null || disposition?.status === 'ACTIVE'
@@ -58,35 +77,44 @@ const announce = (turn: AssistantTurn, router: Router): void => {
     duration: 10_000,
     action: {
       label: turn.status === 'SUCCEEDED' && confirmable ? '去确认' : '去查看',
-      onClick: () => { void router.push('/assistant') }
+      onClick: () => { void router.push({ path: '/assistant', query: { c: conversationId } }) }
     }
   })
 }
 
 export const watchAssistantBackgroundTurn = (router: Router): (() => void) => {
   let reading = false
-  let failures = 0
-  let cursor = { turnId: '', seq: 0 }
+  /** Per conversation: the turn being read, the last event sequence read and the reads failed in a row. */
+  const progress = new Map<string, { turnId: string; seq: number; failures: number }>()
+  const watchTurn = async (turn: BackgroundTurn): Promise<void> => {
+    const previous = progress.get(turn.conversationId)
+    const cursor = previous !== undefined && previous.turnId === turn.turnId
+      ? previous
+      : { turnId: turn.turnId, seq: 0, failures: 0 }
+    progress.set(turn.conversationId, cursor)
+    try {
+      const result = await assistantApi.getTurn(turn.targetId, turn.turnId, cursor.seq)
+      cursor.failures = 0
+      cursor.seq = Math.max(cursor.seq, ...result.events.map((event) => event.seq))
+      if (result.status !== 'SUCCEEDED' && result.status !== 'FAILED') return
+      // Reclaimed or handed off again while this read was in flight: the result is not ours to announce.
+      if (readArmed()[turn.conversationId]?.turnId !== turn.turnId) return
+      reclaimAssistantTurn(turn.conversationId)
+      if (claimNotice(turn.turnId)) announce(result, turn.conversationId, router)
+    } catch {
+      // Fail closed: stop watching quietly; the chat shows the authoritative result on return.
+      cursor.failures += 1
+      if (cursor.failures >= MAX_READ_FAILURES) reclaimAssistantTurn(turn.conversationId)
+    }
+  }
   const tick = async (): Promise<void> => {
     // The chat page owns its own turn; it reclaims the hand-off when it mounts.
     if (reading || router.currentRoute.value.name === 'SalesAssistant') return
-    const armed = BackgroundTurnSchema.safeParse(readStored(ARMED_KEY))
-    if (!armed.success) return
-    const { targetId, turnId } = armed.data
-    if (cursor.turnId !== turnId) cursor = { turnId, seq: 0 }
+    const armed = Object.values(readArmed())
+    if (armed.length === 0) return
     reading = true
     try {
-      const turn = await assistantApi.getTurn(targetId, turnId, cursor.seq)
-      failures = 0
-      cursor.seq = Math.max(cursor.seq, ...turn.events.map((event) => event.seq))
-      if (turn.status !== 'SUCCEEDED' && turn.status !== 'FAILED') return
-      if (BackgroundTurnSchema.safeParse(readStored(ARMED_KEY)).data?.turnId !== turnId) return
-      reclaimAssistantTurn()
-      if (claimNotice(turnId)) announce(turn, router)
-    } catch {
-      // Fail closed: stop watching quietly; the chat shows the authoritative result on return.
-      failures += 1
-      if (failures >= MAX_READ_FAILURES) reclaimAssistantTurn()
+      await Promise.all(armed.map(turn => watchTurn(turn)))
     } finally {
       reading = false
     }

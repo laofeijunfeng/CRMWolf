@@ -2,11 +2,15 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as AssistantApiModule from '@/api/assistant'
+import type * as AssistantSettingsModule from '@/api/assistantSettings'
+import type * as AssistantConversationsModule from '@/api/assistantConversations'
 
 const openConversation = vi.hoisted(() => vi.fn())
 const conversationText = vi.hoisted(() => vi.fn())
 const pendingDrafts = vi.hoisted(() => vi.fn())
 const capabilities = vi.hoisted(() => vi.fn())
+const pendingSummary = vi.hoisted(() => vi.fn())
+const listSavedQuestions = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof AssistantApiModule>()),
@@ -20,11 +24,20 @@ vi.mock('@/api/assistant', async (importOriginal) => ({
   },
   submitInputStream: vi.fn(),
 }))
+// The conversation frame (top bar, `/` menu, pending line) reads these; nothing here needs the network.
+vi.mock('@/api/assistantConversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantConversationsModule>()
+  return { assistantConversationsApi: { ...actual.assistantConversationsApi, pendingSummary } }
+})
+vi.mock('@/api/assistantSettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof AssistantSettingsModule>()
+  return { assistantSettingsApi: { ...actual.assistantSettingsApi, listSavedQuestions } }
+})
 
 import SalesAssistantChat from '../SalesAssistantChat.vue'
 import type { TeamResponse } from '@/api/team'
 import type { UserResponse } from '@/schemas/auth'
-import type { AssistantCapabilities, ConversationView } from '@/schemas/assistant-contracts'
+import type { AssistantCapabilities, ConversationReply, ConversationView } from '@/schemas/assistant-contracts'
 import { useTeamStore } from '@/stores/team'
 import { useUserStore } from '@/stores/user'
 
@@ -70,6 +83,8 @@ const mountChat = async (overrides: Partial<ConversationView> = {}, attachTo?: H
   useUserStore().userInfo = owner
   openConversation.mockResolvedValue(baseView(overrides))
   pendingDrafts.mockResolvedValue([])
+  pendingSummary.mockResolvedValue({ total: 0, confirm: 0, supplement: 0, reconcile: 0, items: [] })
+  listSavedQuestions.mockResolvedValue([])
   conversationText.mockResolvedValue({
     conversation: baseView({ version: 4 }),
     submission: null,
@@ -194,7 +209,7 @@ describe('SalesAssistantChat / explicit action picker', () => {
     expect(conversationText).toHaveBeenCalledWith(
       expect.objectContaining({
         text: '和客户确认了排查进展',
-        explicit_action: 'customer_activity',
+        conversation_id: 'asc_1', explicit_action: 'customer_activity',
       })
     )
     expect(w.find('[data-assistant-slash-chip]').exists()).toBe(false)
@@ -209,7 +224,7 @@ describe('SalesAssistantChat / explicit action picker', () => {
     expect(conversationText).toHaveBeenCalledWith(
       expect.objectContaining({
         text: '',
-        explicit_action: 'contact_create',
+        conversation_id: 'asc_1', explicit_action: 'contact_create',
       })
     )
   })
@@ -260,7 +275,7 @@ describe('SalesAssistantChat / explicit action picker', () => {
     await w.find('[data-assistant-slash-option="visit_plan_create"]').trigger('mousedown')
     await w.find('button[aria-label="发送"]').trigger('click')
     await flushPromises()
-    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: '', explicit_action: 'visit_plan_create' }))
+    expect(conversationText).toHaveBeenCalledWith(expect.objectContaining({ text: '', conversation_id: 'asc_1', explicit_action: 'visit_plan_create' }))
   })
 
   it('says the role has no actions when the server issues an empty menu', async () => {
@@ -272,14 +287,20 @@ describe('SalesAssistantChat / explicit action picker', () => {
     expect(w.find('[data-assistant-slash-empty]').text()).toBe('当前角色暂无可用的快捷操作')
   })
 
-  it('disables / trigger when composer inputDisabled is true', async () => {
-    const w = await mountChat({
-      pending_choice: {
-        entry_id: 'e_1',
-        prompt: '请选择',
-      },
-    })
-    const trigger = w.find('[data-assistant-slash-trigger]')
+  it('keeps the / trigger available under a pending two-choice card and disables it only while a send is in flight', async () => {
+    const w = await mountChat({ pending_choice: { entry_id: 'e_1', prompt: '请选择' } })
+    const trigger = w.get('[data-assistant-slash-trigger]')
+    expect(trigger.attributes('disabled')).toBeUndefined()
+    await trigger.trigger('click')
+    expect(w.find('[data-assistant-slash-popover]').exists()).toBe(true)
+    await w.get('textarea[aria-label="客户沟通内容"]').trigger('keydown', { key: 'Escape' })
+
+    // This project targets ES2020, so Promise.withResolvers is not available.
+    conversationText.mockImplementation(() => new Promise<ConversationReply>(() => undefined))
+    await w.get('textarea[aria-label="客户沟通内容"]').setValue('先问一个别的问题')
+    await w.get('button[aria-label="发送"]').trigger('click')
+    await flushPromises()
+
     expect(trigger.attributes('disabled')).toBeDefined()
     await trigger.trigger('click')
     expect(w.find('[data-assistant-slash-popover]').exists()).toBe(false)

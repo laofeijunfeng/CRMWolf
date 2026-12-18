@@ -37,6 +37,13 @@ if TYPE_CHECKING:
     from app.services.agent.tools.base import AgentToolContext
 
 MAX_PER_SOURCE = 200
+
+# One sentence per supported subject; a missing record and a hidden one read the same to the caller.
+_SUBJECT_NOT_FOUND: dict[str, str] = {
+    "customer": "客户不存在或不在当前权限范围内",
+    "opportunity": "商机不存在或不在当前权限范围内",
+    "contract": "合同不存在或不在当前权限范围内",
+}
 _OPPORTUNITY_EVENTS = frozenset(
     {
         DealJourneyEventType.OPPORTUNITY_CREATED,
@@ -454,25 +461,62 @@ class TimelineEngine:
         subject: EntityRef,
     ) -> tuple[list[int], list[int], list[int], list[str]]:
         clipped: list[str] = []
-        if subject.resource == "customer":
-            customer = (
-                db.query(Customer).filter(Customer.team_id == team_id, Customer.public_id == subject.public_id).first()
-            )
-            if customer is None or not self._can_view_customer(db, team_id, uid, codes, customer):
-                raise _reject("PERMISSION_DENIED", "客户不存在或不在当前权限范围内")
+        found = self._visible_subject(db, team_id, uid, codes, subject)
+        if found is None:
+            if subject.resource not in _SUBJECT_NOT_FOUND:
+                raise _reject("QUERY_INVALID", f"时间线只支持客户、商机或合同，不支持 {subject.resource}")
+            raise _reject("PERMISSION_DENIED", _SUBJECT_NOT_FOUND[subject.resource])
+        if isinstance(found, Customer):
             opportunity_ids = [
                 int(row.id)
                 for row in db.query(Opportunity.id)
-                .filter(Opportunity.team_id == team_id, Opportunity.customer_id == customer.id)
+                .filter(Opportunity.team_id == team_id, Opportunity.customer_id == found.id)
                 .all()
             ]
             contract_ids = [
                 int(row.id)
                 for row in db.query(Contract.id)
-                .filter(Contract.team_id == team_id, Contract.customer_id == customer.id, Contract.deleted_at.is_(None))
+                .filter(Contract.team_id == team_id, Contract.customer_id == found.id, Contract.deleted_at.is_(None))
                 .all()
             ]
-            return [int(customer.id)], opportunity_ids, contract_ids, clipped
+            return [int(found.id)], opportunity_ids, contract_ids, clipped
+        if isinstance(found, Opportunity):
+            contract_ids = [
+                int(row.id)
+                for row in db.query(Contract.id)
+                .filter(
+                    Contract.team_id == team_id,
+                    Contract.opportunity_id == found.id,
+                    Contract.deleted_at.is_(None),
+                )
+                .all()
+            ]
+            return [int(found.customer_id)], [int(found.id)], contract_ids, clipped
+        contract_opportunity = (
+            db.query(Opportunity).filter(Opportunity.id == found.opportunity_id).first()
+            if found.opportunity_id
+            else None
+        )
+        return (
+            [int(found.customer_id)],
+            [int(contract_opportunity.id)] if contract_opportunity else [],
+            [int(found.id)],
+            clipped,
+        )
+
+    @staticmethod
+    def _visible_subject(
+        db: Session, team_id: int, uid: str, codes: frozenset[str], subject: EntityRef
+    ) -> Customer | Opportunity | Contract | None:
+        """The record a subject names when the caller may see it; None hides a missing one exactly like a hidden one."""
+
+        if subject.resource == "customer":
+            customer = (
+                db.query(Customer).filter(Customer.team_id == team_id, Customer.public_id == subject.public_id).first()
+            )
+            if customer is None or not TimelineEngine._can_view_customer(db, team_id, uid, codes, customer):
+                return None
+            return customer
         if subject.resource == "opportunity":
             opportunity = (
                 db.query(Opportunity)
@@ -480,7 +524,7 @@ class TimelineEngine:
                 .first()
             )
             if opportunity is None:
-                raise _reject("PERMISSION_DENIED", "商机不存在或不在当前权限范围内")
+                return None
             customer = db.query(Customer).filter(Customer.id == opportunity.customer_id).first()
             if (
                 "opportunity:view:all" not in codes
@@ -489,18 +533,8 @@ class TimelineEngine:
                     customer is not None and customer_member_crud.has_access(db, team_id, int(customer.id), uid, "VIEW")
                 )
             ):
-                raise _reject("PERMISSION_DENIED", "商机不存在或不在当前权限范围内")
-            contract_ids = [
-                int(row.id)
-                for row in db.query(Contract.id)
-                .filter(
-                    Contract.team_id == team_id,
-                    Contract.opportunity_id == opportunity.id,
-                    Contract.deleted_at.is_(None),
-                )
-                .all()
-            ]
-            return [int(opportunity.customer_id)], [int(opportunity.id)], contract_ids, clipped
+                return None
+            return opportunity
         if subject.resource == "contract":
             try:
                 contract_id = int(subject.public_id)
@@ -514,19 +548,9 @@ class TimelineEngine:
             if contract is None or not (
                 "contract:view:all" in codes or ("contract:view:own" in codes and contract.owner_id == uid)
             ):
-                raise _reject("PERMISSION_DENIED", "合同不存在或不在当前权限范围内")
-            contract_opportunity = (
-                db.query(Opportunity).filter(Opportunity.id == contract.opportunity_id).first()
-                if contract.opportunity_id
-                else None
-            )
-            return (
-                [int(contract.customer_id)],
-                [int(contract_opportunity.id)] if contract_opportunity else [],
-                [contract_id],
-                clipped,
-            )
-        raise _reject("QUERY_INVALID", f"时间线只支持客户、商机或合同，不支持 {subject.resource}")
+                return None
+            return contract
+        return None
 
     @staticmethod
     def _can_view_customer(db: Session, team_id: int, uid: str, codes: frozenset[str], customer: Customer) -> bool:
@@ -541,3 +565,23 @@ class TimelineEngine:
         if "customer:view:all" in codes:
             return "团队全部数据"
         return "仅本人" if all(c.owner_id == uid for c in customers.values()) else "本人参与的客户"
+
+
+def resolve_visible_subject(
+    db: Session,
+    *,
+    team_id: int,
+    user_id: str,
+    permission_codes: frozenset[str],
+    subject: EntityRef,
+) -> Customer | Opportunity | Contract:
+    """The customer, opportunity or contract itself when the caller may see it (CRM-294).
+
+    Raises PERMISSION_DENIED for anything the caller may not see, so callers never learn whether it exists.
+    Only visibility is decided here: the timeline's related-id lookups are not made.
+    """
+
+    found = TimelineEngine()._visible_subject(db, team_id, user_id, permission_codes, subject)
+    if found is None:
+        raise _reject("PERMISSION_DENIED", "记录不存在或不在当前权限范围内")
+    return found

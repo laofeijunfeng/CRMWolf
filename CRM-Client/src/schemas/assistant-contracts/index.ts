@@ -349,7 +349,9 @@ export const PendingEntityDraftSchema = z.object({
   customer_name: z.string().nullable(),
   waiting_type: z.string().nullable(),
   prompt: z.string().nullable(),
-  last_modified_time: z.string()
+  last_modified_time: z.string(),
+  /** The conversation the draft lives in; absent only for legacy tasks that never got one. */
+  conversation_public_id: z.string().min(1).nullable().optional()
 }).strict()
 export type PendingEntityDraft = z.infer<typeof PendingEntityDraftSchema>
 
@@ -359,7 +361,9 @@ export const AssistantCapabilitiesSchema = z.object({
   fingerprint: z.string().length(64),
   actions: z.array(z.object({
     kind: z.string().min(1), business_action: z.string().min(1),
-    label: z.string().min(1), description: z.string().min(1), keywords: z.array(z.string().min(1))
+    label: z.string().min(1), description: z.string().min(1), keywords: z.array(z.string().min(1)),
+    /** Pinyin initials shown at the right of the `/` row. */
+    abbr: z.string().min(1).nullable().optional()
   }).strict())
 }).strict()
 export type AssistantCapabilities = z.infer<typeof AssistantCapabilitiesSchema>
@@ -409,11 +413,15 @@ export const ConversationMessageAttachmentSchema = ConversationAttachmentRefSche
   expired: z.boolean(),
 }).strict()
 export type ConversationMessageAttachment = z.infer<typeof ConversationMessageAttachmentSchema>
-export const ConversationMessageMentionSchema = z.object({
-  public_id: z.string().min(1).max(64),
+export const ConversationRecordKindSchema = z.enum(['customer', 'opportunity', 'contract'])
+export type ConversationRecordKind = z.infer<typeof ConversationRecordKindSchema>
+/** One record a sent message points at (`@` pick or carried in from the page). */
+export const ConversationMessageRecordSchema = z.object({
+  kind: ConversationRecordKindSchema,
+  id: z.string().min(1).max(64),
   name: z.string().min(1).max(255).nullable(),
 }).strict()
-export type ConversationMessageMention = z.infer<typeof ConversationMessageMentionSchema>
+export type ConversationMessageRecord = z.infer<typeof ConversationMessageRecordSchema>
 export const ConversationMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'assistant']), text: z.string(), at: z.string(),
   task: AssistantTaskViewSchema.nullable(), boundary: ConversationBoundarySchema.nullable(),
@@ -422,11 +430,18 @@ export const ConversationMessageSchema = z.object({
   attachments: z.array(ConversationMessageAttachmentSchema).max(3).optional(),
   projection: ConversationProjectionSchema.nullable().optional(),
   explicit_action: TaskKindSchema.nullable().optional(),
-  mentioned_customer: ConversationMessageMentionSchema.nullable().optional()
+  records: z.array(ConversationMessageRecordSchema).max(3).optional()
 }).strict()
+export const ConversationWaitingHintSchema = z.object({
+  text: z.string().min(1),
+  task_public_id: z.string().min(1),
+}).strict()
+export type ConversationWaitingHint = z.infer<typeof ConversationWaitingHintSchema>
 export const ConversationViewSchema = z.object({
   public_id: z.string().min(1), version: z.number().int().nonnegative(),
+  title: z.string().nullable().optional(),
   focused_task: AssistantTaskViewSchema.nullable(), pending_choice: ConversationBoundarySchema.nullable(),
+  waiting_hint: ConversationWaitingHintSchema.nullable().optional(),
   has_pending_request: z.boolean().default(false),
   messages: z.array(ConversationMessageSchema), older_cursor: z.number().int().positive().nullable()
 }).strict()

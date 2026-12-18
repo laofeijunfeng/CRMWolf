@@ -97,6 +97,7 @@ def is_defer_text(text: str | None) -> bool:
 def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEntityDraftView]:
     """The owner's ACTIVE direct-create tasks, most recently touched first (D20)."""
 
+    from app.models.assistant_conversation import AssistantConversation
     from app.schemas.assistant import PendingEntityDraftView
 
     tasks = (
@@ -111,17 +112,41 @@ def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEn
         .limit(50)
         .all()
     )
+    # Each draft opens in its own conversation, so the list says which one to switch to.
+    conversation_ids = [task.conversation_id for task in tasks if task.conversation_id is not None]
+    conversation_public_ids = (
+        {
+            row.id: row.public_id
+            for row in db.query(AssistantConversation)
+            .filter(
+                AssistantConversation.id.in_(conversation_ids),
+                AssistantConversation.team_id == team_id,
+                AssistantConversation.user_id == user_id,
+                AssistantConversation.deleted_time.is_(None),
+            )
+            .all()
+        }
+        if conversation_ids
+        else {}
+    )
     views = []
     for task in tasks:
         waiting = load_waiting(task)
         entity = load_draft(task).entity
-        views.append(PendingEntityDraftView(
-            public_id=task.public_id, task_kind=task.task_kind, label=entity_capability(task.task_kind).draft_label,
-            customer_name=entity.customer_name if entity is not None else None,
-            waiting_type=waiting.type if waiting is not None else None,
-            prompt=waiting.prompt if waiting is not None else None,
-            last_modified_time=task.last_modified_time,
-        ))
+        views.append(
+            PendingEntityDraftView(
+                public_id=task.public_id,
+                task_kind=task.task_kind,
+                label=entity_capability(task.task_kind).draft_label,
+                customer_name=entity.customer_name if entity is not None else None,
+                waiting_type=waiting.type if waiting is not None else None,
+                prompt=waiting.prompt if waiting is not None else None,
+                last_modified_time=task.last_modified_time,
+                conversation_public_id=(
+                    conversation_public_ids.get(task.conversation_id) if task.conversation_id is not None else None
+                ),
+            )
+        )
     return views
 
 
@@ -1180,7 +1205,7 @@ def _attach_inline_customer(db: Session, parent: AssistantTask, receipt: dict[st
     db.add(AssistantTask(
         team_id=parent.team_id, user_id=parent.user_id, status=AssistantTaskStatus.COMPLETED,
         task_kind=CUSTOMER_CREATE, parent_task_id=parent.id, goal=parent.goal, draft_json={}, waiting_json={},
-        authority_json={}, committed_json=[receipt], version=0,
+        authority_json={}, committed_json=[receipt], version=0, conversation_id=parent.conversation_id,
     ))
     entity = _entity(parent).model_copy(update={
         "customer_public_id": receipt["public_id"], "customer_name": receipt["name"],
@@ -1204,7 +1229,7 @@ def open_profile_child(db: Session, parent: AssistantTask, item: ProfileProposal
     child = AssistantTask(
         team_id=parent.team_id, user_id=parent.user_id, status=AssistantTaskStatus.ACTIVE, task_kind=item.kind,
         parent_task_id=parent.id, goal=item.quote[:2000], draft_json=TaskDraft().model_dump(mode="json"),
-        waiting_json={}, authority_json={}, committed_json=[], version=0,
+        waiting_json={}, authority_json={}, committed_json=[], version=0, conversation_id=parent.conversation_id,
     )
     db.add(child)
     db.flush()
