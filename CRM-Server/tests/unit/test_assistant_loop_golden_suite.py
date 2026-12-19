@@ -376,6 +376,22 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
         {},
     ),
     (
+        # Only a missing model configuration has no model to name; any other failure still needs one.
+        "trace_model_call_without_model_but_with_another_code",
+        "trace_complete",
+        lambda: _obs(
+            loop_trace=[
+                _step(
+                    status="FAILED",
+                    calls=[],
+                    model_calls=[_model_call(model="", result="error", code="UPSTREAM_TIMEOUT")],
+                )
+            ]
+        ),
+        False,
+        {},
+    ),
+    (
         "trace_model_call_without_result",
         "trace_complete",
         lambda: _obs(loop_trace=[_step(model_calls=[_model_call(result=None)])]),

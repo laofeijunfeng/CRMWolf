@@ -220,17 +220,23 @@ def _inherit_question(target: AssistantConversationEntry, source: AssistantConve
         **target.command_json,
         "effective_text": _effective_text(source),
         **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
+        # What the owner typed, without what the server added for an image: only this goes back into the
+        # composer by「编辑重问」.
+        **({"reask_text": source.user_text} if source.user_text.strip() else {}),
     }
 
 
-def _reask_text(row: AssistantConversationEntry) -> str | None:
-    """What「编辑重问」puts back for a card's answer: the question behind the card, when it is not what the
-    owner's message shows (the option they picked)."""
+_CARD_CHOICE_OPERATIONS = frozenset({"bi_clarification", "loop_clarification"})
 
-    inherited = row.command_json.get("effective_text")
-    if isinstance(inherited, str) and inherited.strip() and inherited != row.user_text:
-        return inherited
-    return None
+
+def _reask_text(row: AssistantConversationEntry) -> str | None:
+    """What「编辑重问」puts back for a card's answer: the question behind the card, as the owner typed it.
+    Only a card choice's message carries it; every other message puts back its own text."""
+
+    if row.command_json.get("operation") not in _CARD_CHOICE_OPERATIONS:
+        return None
+    typed = row.command_json.get("reask_text")
+    return typed if isinstance(typed, str) and typed.strip() else None
 
 
 def _trace_from_process(process_steps: list[dict[str, object]]) -> list[LoopTraceStep]:
@@ -240,12 +246,15 @@ def _trace_from_process(process_steps: list[dict[str, object]]) -> list[LoopTrac
     for index, item in enumerate(process_steps, start=1):
         status = item.get("status")
         elapsed = item.get("elapsed_ms")
+        elapsed_ms = elapsed if isinstance(elapsed, int) and not isinstance(elapsed, bool) else 0
         steps.append(
             LoopTraceStep(
                 step=index,
                 title=str(item.get("title") or f"第 {index} 步"),
                 status=cast("LoopTraceStepStatus", status) if status in _TRACE_STEP_STATUSES else "COMPLETED",
-                elapsed_ms=elapsed if isinstance(elapsed, int) and not isinstance(elapsed, bool) else 0,
+                elapsed_ms=elapsed_ms,
+                # A pipeline step is execution only: whatever was measured belongs to the tool, never a model.
+                tool_ms=elapsed_ms,
             )
         )
     return steps
@@ -3614,6 +3623,24 @@ class ConversationService:
             # the pipeline's own steps become the trace, so「这一轮的记录」is never empty for it.
             from app.services.assistant.loop.runner import reanswer_actions
 
+            trace = _trace_from_process(process_steps)
+            answered = orchestration.analytics_result is not None and not orchestration.unanswered
+            outcome = "answer"
+            if not answered:
+                # Nothing to show for the question (no permission, over the limit, a result that could not be
+                # checked): the turn is on record as not answered, with the step that stopped it when the
+                # pipeline left none.
+                outcome = "cannot_answer"
+                if not trace:
+                    reason = next(
+                        (
+                            text
+                            for text in (*limitations, *(item.reason_text for item in orchestration.unanswered))
+                            if text
+                        ),
+                        "没有回答。",
+                    )
+                    trace = [LoopTraceStep(step=1, title="查询 CRM 数据", status="FAILED", description=reason[:2000])]
             extra = {
                 "loop_actions": {
                     "read_only": True,
@@ -3621,8 +3648,8 @@ class ConversationService:
                         action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
                     ],
                 },
-                "loop_trace": [step.model_dump(mode="json") for step in _trace_from_process(process_steps)],
-                "loop_outcome": {"kind": "answer", "reason": None},
+                "loop_trace": [step.model_dump(mode="json") for step in trace],
+                "loop_outcome": {"kind": outcome, "reason": None},
             }
         command = {**entry.command_json, **update, **extra}
         if "bi_clarification" not in update and "bi_clarification" not in extra:

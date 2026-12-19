@@ -1010,10 +1010,10 @@ def judge_case(
     stored no outcome, or a choice the server refused, is a failure that names its cause.
     """
 
-    # A threshold click runs through the loop's own executor, so its entry leaves a trace like any loop
-    # answer. A click on a registered-ambiguity card runs the BI path, which traces its steps differently.
+    # A click's answer is a turn of its own and leaves a trace like any other: a threshold through the loop's
+    # own executor, a caliber through the pipeline's steps.
     traces = [loop_eval.trace_complete(primary)]
-    if after is not None and case.select is not None and case.select.threshold is not None:
+    if after is not None and case.select is not None:
         traces.append(loop_eval.trace_complete(after))
     verdicts: dict[str, loop_eval.Verdict] = {
         loop_eval.TRACE_JUDGE: _merge(*traces),

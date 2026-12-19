@@ -34,8 +34,8 @@ interface TraceStepView {
   title: string
   status: string
   failed: boolean
-  /** `模型 1.2s · 工具 3.0s` */
-  timing: string
+  /** `模型 1.2s · 工具 3.0s`; null when the step was not timed, so no `0ms` is shown for it. */
+  timing: string | null
   hasDescription: boolean
   description: string | null
   calls: TraceCallBlock[]
@@ -103,7 +103,9 @@ const stepView = (step: LoopTraceStep, index: number): TraceStepView => ({
   title: `第 ${step.step} 步 · ${step.title}`,
   status: processStatusLabel(step.status),
   failed: step.status === 'FAILED',
-  timing: `模型 ${formatElapsed(step.model_ms)} · 工具 ${formatElapsed(step.tool_ms)}`,
+  timing: step.model_ms === 0 && step.tool_ms === 0
+    ? null
+    : `模型 ${formatElapsed(step.model_ms)} · 工具 ${formatElapsed(step.tool_ms)}`,
   hasDescription: step.description !== null && step.description !== '',
   description: step.description,
   calls: step.calls.flatMap((call, callIndex) => {
@@ -136,8 +138,10 @@ const modelCalls = computed<TraceModelCallView[]>(() => props.steps.flatMap((ste
             <XCircle class="size-icon-xs text-tone-danger" aria-hidden="true" />{{ step.status }}
           </span>
           <template v-else>{{ step.status }}</template>
-          <span aria-hidden="true">·</span>
-          <span class="tabular-nums">{{ step.timing }}</span>
+          <template v-if="step.timing !== null">
+            <span aria-hidden="true">·</span>
+            <span class="tabular-nums">{{ step.timing }}</span>
+          </template>
         </span>
       </template>
       <p

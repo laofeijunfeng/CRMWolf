@@ -17,6 +17,7 @@ from app.schemas.assistant_conversation import (
     ConversationMessage,
     ConversationReanswerRequest,
 )
+from app.services.agent.bi.orchestrator import BIOrchestrationResult
 from app.services.agent.data.contracts import (
     AggregateQuery,
     MeasureDefinition,
@@ -968,3 +969,68 @@ async def test_an_unreadable_step_counts_once_whatever_it_contained(db, http):
     ).json()
 
     assert (body["steps"], body["invalid_steps"]) == ([], 1)
+
+
+def test_only_a_card_choice_message_carries_the_question_to_put_back():
+    from app.services.assistant.conversation import _inherit_question, _reask_text
+
+    image_turn = AssistantConversationEntry(
+        public_id="acm_img",
+        user_text="本月回款多少",
+        command_json={
+            "operation": "text",
+            "effective_text": "本月回款多少\n\n[图片内容]\n图1：张总确认周五演示。",
+        },
+    )
+    # A question with an image puts back what the owner typed, never what the server read off the image.
+    assert _reask_text(image_turn) is None
+    card = AssistantConversationEntry(
+        public_id="acm_card", user_text="有效合同签约额", command_json={"operation": "bi_clarification"}
+    )
+    # A card answer stored before card answers kept their question has nothing to put back but the option.
+    assert _reask_text(card) is None
+    _inherit_question(card, image_turn)
+    assert card.command_json["effective_text"].startswith("本月回款多少\n\n[图片内容]")
+    assert _reask_text(card) == "本月回款多少"
+
+
+class _UnansweredBI(FakeBI):
+    """The pipeline stopping before any step ran: no permission for the chosen caliber."""
+
+    async def execute_spec(self, **kwargs):
+        from app.services.agent.bi.orchestrator import UnansweredItem
+
+        return BIOrchestrationResult(
+            kind="analytics",
+            unanswered=(UnansweredItem(item="有效合同签约额", reason="permission_denied"),),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_card_answer_that_did_not_answer_is_still_on_record(db):
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    record, ask = registered_ask(conversation.id)
+    service = loop_service(Loop(ask), bi_orchestrator=_UnansweredBI())
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "card-ask-unanswered"))
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+
+    await service.clarify(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationClarificationRequest(
+            conversation_id=conversation.public_id,
+            submit_action_id=record.submit_action_id,
+            value=record.options[0].value,
+            expected_version=view.version,
+            client_request_id="card-answer-unanswered",
+        ),
+    )
+
+    answer = db.query(AssistantConversationEntry).order_by(AssistantConversationEntry.id.desc()).first()
+    trace = build_entry_trace(answer)
+    # The turn is on record as not answered, with the step that stopped it and the reason the owner was given.
+    assert (trace.outcome, trace.outcome_reason) == ("cannot_answer", None)
+    assert [(step.step, step.title, step.status) for step in trace.steps] == [(1, "查询 CRM 数据", "FAILED")]
+    assert trace.steps[0].description and "有效合同签约额" in trace.steps[0].description

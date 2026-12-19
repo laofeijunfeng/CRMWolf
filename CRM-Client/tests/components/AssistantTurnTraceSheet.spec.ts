@@ -290,6 +290,34 @@ describe('AssistantTurnTraceSheet', () => {
     expect(rows.核对入口).toBe('去线索列表核对')
   })
 
+  it('shows no timing for a step recorded without one, instead of 0ms', async () => {
+    mocks.getEntryTrace.mockResolvedValue(trace({
+      outcome: 'cannot_answer',
+      steps: [
+        step({ title: '理解查询意图', elapsed_ms: 0, model_ms: 0, tool_ms: 0, calls: [], model_calls: [] }),
+        step({
+          step: 2,
+          title: '查询 CRM 数据',
+          status: 'FAILED',
+          description: '没有「有效合同签约额」的查看权限。',
+          elapsed_ms: 0,
+          model_ms: 0,
+          tool_ms: 0,
+          calls: [],
+          model_calls: [],
+        }),
+      ],
+    }))
+
+    const sheet = await mountOpen()
+
+    expect(sheet.findAll('[data-assistant-trace-steps] .grp__acts').map((acts) => acts.text())).toEqual([
+      '已完成',
+      '失败',
+    ])
+    expect(sheet.get('[data-assistant-trace-step-description]').text()).toBe('没有「有效合同签约额」的查看权限。')
+  })
+
   it('explains a failed read in the server\'s words and retries', async () => {
     mocks.getEntryTrace
       .mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 500'), {
