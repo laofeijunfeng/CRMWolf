@@ -129,6 +129,9 @@ class RegisteredAmbiguityAsk(QueryContractModel):
 LoopAsk: TypeAlias = Annotated[ThresholdAsk | RegisteredAmbiguityAsk, Field(discriminator="kind")]
 
 
+_ALTERNATIVE_LABEL_LIMIT = 200
+
+
 class AlternativeQuestion(QueryContractModel):
     label: str = Field(min_length=1, max_length=200)
     # Optional: the model may name an answerable replacement. The server validates it when present.
@@ -186,7 +189,6 @@ LoopNomination: TypeAlias = Annotated[
 ]
 
 ReanswerMode: TypeAlias = Literal["again", "detailed", "brief"]
-
 
 
 class LoopRecordContext(QueryContractModel):
@@ -251,6 +253,14 @@ class LoopNominationFlat(QueryContractModel):
             raise ValueError("ask requires ask_kind")
         if self.action == "ask" and self.ask_kind == "threshold" and self.query is None:
             raise ValueError("threshold ask requires query")
+        if self.action == "ask" and self.ask_kind == "threshold" and not (self.threshold_field or "").strip():
+            raise ValueError("threshold ask requires threshold_field")
+        if (
+            self.action == "ask"
+            and self.ask_kind == "registered_ambiguity"
+            and not (self.ambiguity_key or "").strip()
+        ):
+            raise ValueError("registered_ambiguity requires ambiguity_key")
         if self.action == "cannot_answer" and self.reason is None:
             raise ValueError("cannot_answer requires reason")
         if self.action == "answer_wait" and not (self.target_wait_id or "").strip():
@@ -286,7 +296,8 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
                 action="ask",
                 kind="registered_ambiguity",
                 ambiguity_key=flat.ambiguity_key or "",
-                phrase=flat.prompt,
+                # The card's wording comes from the registry; the model's phrase is only a fallback, kept short.
+                phrase=(flat.prompt or "")[:200],
             ),
         )
     if flat.action == "cannot_answer":
@@ -294,7 +305,12 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
             action="cannot_answer",
             reason=flat.reason or "not_in_crm",
             missing=flat.missing,
-            alternatives=[AlternativeQuestion(label=label) for label in flat.alternatives],
+            # The wire shape limits only the count; a blank or over-long alternative is dropped or cut here.
+            alternatives=[
+                AlternativeQuestion(label=label[: _ALTERNATIVE_LABEL_LIMIT])
+                for label in flat.alternatives
+                if label.strip()
+            ],
         )
     if flat.action == "handoff_write":
         return HandoffWriteCall(action="handoff_write", capability=flat.capability)
@@ -312,18 +328,47 @@ class LoopNominationRoot(RootModel[LoopNominationFlat]):
     """Root wrapper so ``ainvoke_structured`` gets a concrete response model."""
 
 
+LoopTraceCallStatus: TypeAlias = Literal["RUNNING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED"]
+LoopTraceStepStatus: TypeAlias = Literal["PENDING", "RUNNING", "COMPLETED", "WAITING", "FAILED", "CANCELLED", "SKIPPED"]
+
+
+class LoopTraceModelCall(BaseModel):
+    """One nomination call: stage, model, wall time and result. No prompt, no output, no reasoning."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    stage: str
+    model: str = ""
+    duration_ms: int = 0
+    result: Literal["success", "error"]
+    code: str | None = Field(default=None, max_length=64)
+
 
 class LoopTraceToolCall(BaseModel):
+    """What one executed call was and what it returned, in counts and words only: never result rows."""
+
     model_config = ConfigDict(extra="forbid")
 
     tool: str
+    # Position of the call inside its step's nomination; a retry repeats the index with attempt=2.
+    call_index: int = 0
+    attempt: int = 1
     arguments_summary: str = ""
-    status: Literal["RUNNING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED"] = "RUNNING"
+    # Server-authored description of the call: where the data came from and what it was narrowed to.
+    source: str = ""
+    conditions: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=8)
+    verify_route: str | None = Field(default=None, max_length=128)
+    status: LoopTraceCallStatus = "RUNNING"
     elapsed_ms: int = 0
     hits: int | None = None
+    empty: bool = False
+    # Legacy name: the result was truncated because it was too large. Permission clipping is scope_clipped.
     clipped: bool = False
-    error_code: str | None = None
-    error_message: str | None = None
+    scope_clipped: bool = False
+    scope_clip_reason: str | None = Field(default=None, max_length=500)
+    error_code: str | None = Field(default=None, max_length=64)
+    # User-facing sentence; raw exception text never reaches this field.
+    error_message: str | None = Field(default=None, max_length=300)
 
 
 class LoopTraceStep(BaseModel):
@@ -331,13 +376,15 @@ class LoopTraceStep(BaseModel):
 
     step: int
     title: str
-    status: Literal["PENDING", "RUNNING", "COMPLETED", "WAITING", "FAILED", "CANCELLED", "SKIPPED"] = "COMPLETED"
-    description: str | None = None
+    status: LoopTraceStepStatus = "COMPLETED"
+    description: str | None = Field(default=None, max_length=2000)
+    # Wall clock of the whole step: the nomination call plus the tool execution below.
+    elapsed_ms: int = 0
     model_ms: int = 0
     tool_ms: int = 0
     rejected: bool = False
     calls: list[LoopTraceToolCall] = Field(default_factory=list)
-    model_calls: list[dict[str, object]] = Field(default_factory=list)
+    model_calls: list[LoopTraceModelCall] = Field(default_factory=list)
 
 
 class LoopResult(BaseModel):
@@ -373,6 +420,13 @@ class LoopResult(BaseModel):
     wait_answer: dict[str, object] | None = None
     # The follow-up questions issued as ask_question actions in suggested_actions.
     suggestions: list[AnswerSuggestion] = Field(default_factory=list)
+    # Why the loop ended the way it did: the cannot_answer reason, with the model's own words on what is missing.
+    outcome_reason: str | None = None
+    outcome_detail: str = ""
+
+
+# The two「没覆盖的问题」reasons: what the data layer cannot express today, counted separately from the rest.
+UNCOVERED_REASONS: tuple[str, ...] = ("not_in_crm", "unsupported_combination")
 
 
 class WaitContext(BaseModel):
@@ -403,6 +457,7 @@ class IssuedLoopClarification(QueryContractModel):
 
 
 __all__ = [
+    "UNCOVERED_REASONS",
     "AggregateCall",
     "AlternativeQuestion",
     "AnswerSuggestion",
@@ -423,7 +478,10 @@ __all__ = [
     "LoopResult",
     "LoopTeamConventions",
     "LoopToolCall",
+    "LoopTraceCallStatus",
+    "LoopTraceModelCall",
     "LoopTraceStep",
+    "LoopTraceStepStatus",
     "LoopTraceToolCall",
     "LoopUserPreferences",
     "QueryRecordsCall",

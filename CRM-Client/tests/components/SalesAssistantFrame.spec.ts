@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Pinia } from 'pinia'
 import type * as ConfirmDialogModule from '@/utils/confirmDialog'
 import type { ConversationReply } from '@/schemas/assistant-contracts'
+import type { EntryTrace } from '@/schemas/assistantTrace'
 import type { ConversationSummary, PendingSummary } from '@/schemas/assistantConversations'
 import { answer, confirmation, makeTask, message, mocks, reply, setPendingSummary, show, stores, view } from './assistantChatHarness'
 import { handOffAssistantTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
@@ -252,6 +253,33 @@ describe('SalesAssistantChat answer feedback', () => {
     expect(plain.find('[data-assistant-feedback]').exists()).toBe(false)
   })
 
+  it('keeps re-answering in its own row: no second bar of 再答一次 / 更详细 / 更简短 under the answer', async () => {
+    const mounted = await mountChat(asked)
+    // The row is the one place that re-answers; the generic bar under an answer keeps only result-bound actions.
+    expect(mounted.findAll('[aria-label="可用操作"]')).toHaveLength(0)
+    expect(mounted.findAll('[data-assistant-reanswer]')).toHaveLength(1)
+    expect(mounted.findAll('[data-assistant-reanswer] button').map((button) => button.text())).toContain('重新回答')
+  })
+
+  it('puts back the question behind a card answer on 编辑重问, not the option that was picked', async () => {
+    const picked = { ...message('u2', '有效合同签约额', null, 'user' as const), reask_text: '本月业绩多少' }
+    const state = view({
+      version: 4,
+      messages: [
+        message('u1', '本月业绩多少', null, 'user'),
+        answer('acm_ask:reply', '「业绩」按哪个口径？'),
+        picked,
+        answer('acm_card:reply', '按你确认的「有效合同签约额」计算。', reanswers),
+      ],
+    })
+    const mounted = await mountChat(state)
+
+    await mounted.get('[data-assistant-edit-reask]').trigger('click')
+    await flushPromises()
+
+    expect((mounted.get('textarea[aria-label="客户沟通内容"]').element as HTMLTextAreaElement).value).toBe('本月业绩多少')
+  })
+
   it('records 有用 without reading the sharing preference', async () => {
     const mounted = await mountChat(asked)
     await mounted.get('[data-assistant-feedback="useful"]').trigger('click')
@@ -290,5 +318,32 @@ describe('SalesAssistantChat answer feedback', () => {
     await flushPromises()
     expect(confirmDialog).not.toHaveBeenCalled()
     expect(mocks.recordFeedback).toHaveBeenLastCalledWith('acm_a', { conversation_id: 'asc_one', rating: 'not_useful', share_consent: false })
+  })
+})
+
+describe('SalesAssistantChat turn trace', () => {
+  it('opens 这一轮的记录 for that answer and reads its trace in the same conversation', async () => {
+    const recorded: EntryTrace = {
+      entry_id: 'acm_a', outcome: 'answer', outcome_reason: null, created_time: '2026-10-23T14:00:05', elapsed_ms: 4200,
+      attempts: 1, invalid_steps: 0,
+      steps: [{
+        step: 1, title: '查询回款记录', status: 'COMPLETED', description: null, elapsed_ms: 4200, model_ms: 1200, tool_ms: 3000,
+        rejected: false, calls: [],
+        model_calls: [{ stage: 'nominate', model: 'glm-4.6', duration_ms: 1200, result: 'success', code: null }],
+      }],
+      previous: [],
+    }
+    mocks.getEntryTrace.mockResolvedValue(recorded)
+    const mounted = await mountChat(asked)
+
+    await mounted.get('[data-assistant-open-trace]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getEntryTrace).toHaveBeenCalledWith('acm_a', 'asc_one')
+    const sheet = new DOMWrapper(document.body).get('[data-assistant-trace-sheet]')
+    expect(sheet.text()).toContain('这一轮的记录')
+    expect(sheet.text()).toContain('1 步 · 4.2s')
+    expect(sheet.text()).toContain('模型调用 1 次')
+    expect(sheet.text()).toContain('第 1 步 · glm-4.6 · 1.2s · 成功')
   })
 })

@@ -22,6 +22,7 @@ from app.models.assistant_settings import (
     AssistantUserPreference,
 )
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
+from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
 from app.models.contract_change import ContractChangeRequest
@@ -177,6 +178,7 @@ __all__ = [
     "AssistantTeamConvention",
     "AssistantTurn",
     "AssistantTurnEvent",
+    "AssistantUncoveredQuestion",
     "AssistantUserPreference",
     "AssistantWaitingType",
     "CommandExecution",

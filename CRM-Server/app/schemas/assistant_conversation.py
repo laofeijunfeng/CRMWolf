@@ -116,6 +116,7 @@ class ConversationClarificationRequest(ConversationModel):
     expected_version: int = Field(ge=0)
     client_request_id: str = Field(min_length=8, max_length=128)
 
+
 class ConversationChoiceRequest(ConversationModel):
     conversation_id: str = Field(min_length=1, max_length=64)
     entry_id: str = Field(min_length=1, max_length=64)
@@ -153,7 +154,6 @@ class ConversationKindRequest(ConversationModel):
     client_request_id: str = Field(min_length=8, max_length=128)
 
 
-
 class ConversationReanswerRequest(ConversationModel):
     conversation_id: str = Field(min_length=1, max_length=64)
     entry_id: str = Field(min_length=1, max_length=64)
@@ -178,10 +178,12 @@ class ConversationRenameRequest(ConversationModel):
 class ConversationStopResponse(ConversationModel):
     stopped: bool
 
+
 class ConversationBoundary(ConversationModel):
     entry_id: str
     prompt: str
     kind: Literal["task_boundary", "wait_assignment"] | None = None
+
 
 class ConversationDispositionProjection(ConversationModel):
     task_public_id: str = Field(min_length=1)
@@ -197,12 +199,14 @@ class ConversationProjection(ConversationModel):
     activity_public_id: str | None = Field(default=None, min_length=1)
     disposition: ConversationDispositionProjection | None = None
 
+
 class ConversationLink(ConversationModel):
     """A server-signed in-app page a reply points at; the Web host owns the actual route."""
 
     page: Literal["leads", "payments", "invoices", "contracts", "customers", "follow_up_tasks"]
     label: str = Field(min_length=1, max_length=40)
     customer_public_id: str | None = Field(default=None, min_length=1, max_length=64)
+
 
 class ConversationMessageRecord(ConversationModel):
     """Sent record chip snapshot (name is None when the record can no longer be resolved)."""
@@ -212,7 +216,6 @@ class ConversationMessageRecord(ConversationModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
 
 
-
 class ConversationMessage(ConversationModel):
     id: str
     role: Literal["user", "assistant"]
@@ -220,15 +223,18 @@ class ConversationMessage(ConversationModel):
     at: str
     task: AssistantTaskView | None = None
     boundary: ConversationBoundary | None = None
-    outcome: Literal[
-        "activity_written", "failure", "follow_up_disposition", "task_completed", "proposal_unavailable"
-    ] | None = None
+    outcome: (
+        Literal["activity_written", "failure", "follow_up_disposition", "task_completed", "proposal_unavailable"] | None
+    ) = None
     ui: AgentUIEnvelope | None = None
     links: list[ConversationLink] = Field(default_factory=list, max_length=4)
     attachments: list[ConversationMessageAttachment] = Field(default_factory=list, max_length=3)
     projection: ConversationProjection | None = None
     explicit_action: TaskKind | None = None
     records: list[ConversationMessageRecord] = Field(default_factory=list, max_length=3)
+    # A card's answer stands for the question the card asked: editing it to ask again edits this question,
+    # not the option the owner picked. Only a user message that was a card choice carries it.
+    reask_text: str | None = Field(default=None, min_length=1, max_length=100_000)
     proposal_receipt: AcceptedProposalReceipt | None = Field(default=None, exclude=True)
     entity_receipt: EntityCreateReceipt | None = Field(default=None, exclude=True)
     # Read-model inputs. The Web UI uses ui.blocks, not these fields.

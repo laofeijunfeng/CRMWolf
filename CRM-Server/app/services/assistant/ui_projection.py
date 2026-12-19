@@ -50,6 +50,7 @@ from app.services.agent.ui.schemas import (
     PaginationBlock,
     ProcessBlock,
     ProcessItem,
+    ProcessItemCall,
     RetryAction,
     TableBlock,
     TextBlock,
@@ -2044,28 +2045,24 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
             key = f"step_{idx + 1}"
         if key in seen_keys:
             continue
+        # A step written through the trace projection is already plain and bounded. Re-projecting it would rewrite
+        # server text (a failure code loses its underscores) and make the reload differ from the live frame.
+        authored = "calls" in step or "model_ms" in step
         raw_title = step.get("title")
-        title = _clip(_plain(raw_title), 200) if isinstance(raw_title, str) and raw_title.strip() else ""
+        title = ""
+        if isinstance(raw_title, str) and raw_title.strip():
+            title = _clip(raw_title, 200) if authored else _clip(_plain(raw_title), 200)
         if not title:
             continue
         raw_status = step.get("status")
         status = raw_status if isinstance(raw_status, str) and raw_status in _PROCESS_STATUSES else "COMPLETED"
         raw_desc = step.get("description")
-        description = _clip(_plain(raw_desc), 2000) if isinstance(raw_desc, str) and raw_desc.strip() else None
-        elapsed = step.get("elapsed_ms")
+        description = None
+        if isinstance(raw_desc, str) and raw_desc.strip():
+            description = _clip(raw_desc, 2000) if authored else _clip(_plain(raw_desc), 2000)
         seen_keys.add(key)
         items.append(
-            ProcessItem(
-                key=key,
-                title=title,
-                status=cast(
-                    "Literal['PENDING', 'RUNNING', 'COMPLETED', 'WAITING', 'FAILED', 'CANCELLED', 'SKIPPED']",
-                    status,
-                ),
-                description=description,
-                elapsed_ms=elapsed if isinstance(elapsed, int) and elapsed >= 0 else None,
-                clipped=bool(step.get("clipped", False)),
-            )
+            _stored_process_item(step, key=key, title=title, status=status, description=description)
         )
         if len(items) == 20:
             break
@@ -2079,6 +2076,43 @@ def _process_block(message: ConversationMessage) -> ProcessBlock | None:
         summary=message.process_summary,
         elapsed_ms=message.process_elapsed_ms,
     )
+
+
+def _stored_process_item(
+    step: dict[str, object], *, key: str, title: str, status: str, description: str | None
+) -> ProcessItem:
+    """A stored step as the server wrote it: call details pass through; anything malformed is dropped, never guessed."""
+
+    elapsed = step.get("elapsed_ms")
+    model_ms = step.get("model_ms")
+    data: dict[str, object] = {
+        "key": key,
+        "title": title,
+        "status": status,
+        "description": description,
+        "elapsed_ms": elapsed if _is_count(elapsed) else None,
+        "clipped": bool(step.get("clipped", False)),
+    }
+    calls: list[ProcessItemCall] = []
+    raw_calls = step.get("calls")
+    if isinstance(raw_calls, list):
+        for raw_call in raw_calls[:4]:
+            if isinstance(raw_call, dict):
+                try:
+                    calls.append(ProcessItemCall.model_validate(raw_call))
+                except ValidationError:
+                    continue
+    if calls:
+        data["calls"] = calls
+    if _is_count(model_ms):
+        data["model_ms"] = model_ms
+    if step.get("rejected") is True:
+        data["rejected"] = True
+    return ProcessItem.model_validate(data)
+
+
+def _is_count(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 class _QueryUIProjection(NamedTuple):

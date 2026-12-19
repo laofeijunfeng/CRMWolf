@@ -319,8 +319,13 @@ class ProcessStepSnapshot:
     title: str
     status: Literal["PENDING", "RUNNING", "COMPLETED", "WAITING", "FAILED", "CANCELLED", "SKIPPED"]
     description: str | None = None
+    # The serialized ProcessItem when the producer owns the full record (loop steps). A consumer validates
+    # it as-is instead of rebuilding the item from the four legacy fields.
+    item: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
+        if self.item is not None:
+            return dict(self.item)
         payload: dict[str, object] = {
             "key": self.key,
             "title": self.title,

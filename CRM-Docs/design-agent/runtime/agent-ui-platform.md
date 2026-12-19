@@ -3,7 +3,7 @@
 - **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
 - **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
 - **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结，澄清卡、回答状态与改问入口由[分析澄清契约](analytics-clarification-contract.md)冻结。
-- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定）
+- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定） · [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)（每轮记录、重新回答动作与评测）
 
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
 
@@ -52,13 +52,23 @@ P1 投影约定（接入后适用，不作验收声明）：
 | 追加 | 含义与渲染位置 |
 | --- | --- |
 | `AskQuestionAction.write` | `suggested_actions` 里的追问带 `write` 标记（会发起写入）。`ask_question` 只渲染在输入框上方的快捷提问里，不再出现在回答下方；`write` 为真时前置圆点，点击仍先出确认卡 |
+| `ReanswerAction` / `ConversationMessage.reask_text` | `suggested_actions` 里的重新回答动作只出现在只读回答动作栏的「重新回答」菜单里，回答下方不再另出一行按钮；`reask_text` 只在点选口径卡或门槛卡的那条用户消息上出现（卡片背后的原问题），「编辑重问」回填它而不是所选项 |
 | `ConversationView.title` / `waiting_hint` | 顶栏的会话标题；输入区上方的等待提示，`text` 是服务端文案，`task_public_id` 是「去确认」要滚到的任务 |
 | `ConversationMessage.records` | 用户消息带的记录标签：`kind`（客户 / 商机 / 合同）、`id` 与服务端解析的 `name` |
 | 能力动作 `abbr` | `/` 菜单操作行右侧的拼音首字母 |
 
 - 会话：`ConversationView.pending_choice` 里的两选一边界卡（`wait_assignment` 或 `task_boundary`）由宿主渲染，是一次性提问，被用户的下一句取代后只读。`ConversationSummary.pending` 与 `GET /v1/assistant/pending-summary` 是同一份分类，供历史列表、侧边栏与移动端 Tab 徽标、顶栏计数、输入区上方的待处理摘要。
 - 输入区四层自上而下：快捷提问、输入框、上下文指示（从详情页带入的记录）、工具与发送；每段会话是一个独立的组件实例。
-- 只读回答的动作栏带「有用 / 没用」；移动端断点下 `TableBlock` 改为卡片列表，交互的底部操作纵向堆叠、主操作在上。视觉规则见[助手页](../../design-system/patterns/assistant-page.md)。
+- 只读回答的动作栏带「有用 / 没用 / 复制 / 重新回答 / 编辑重问 / 这一轮的记录」，是否出现以服务端签发的重新回答动作为准；移动端断点下 `TableBlock` 改为卡片列表，交互的底部操作纵向堆叠、主操作在上。视觉规则见[助手页](../../design-system/patterns/assistant-page.md)。
+
+## 过程块与追踪的协议追加
+
+按 [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md) 在 `crm.agent.ui.v1` 内封闭追加，不新开版本；过程块是追踪记录的唯一投影，实时与刷新后同源。
+
+| 追加 | 含义与渲染位置 |
+| --- | --- |
+| `ProcessItem.calls[]` | 步骤下每个工具调用的来源、条件、状态、耗时、命中、空结果、截断、权限裁剪及原因、是否重试、失败码与说明；渲染在该步骤的展开区。参数摘要不进这里，只在「这一轮的记录」抽屉里 |
+| `ProcessItem.model_ms` / `rejected` | 本步模型提名的用时；提名被服务端驳回。过程块不单独渲染这两个字段：步骤行显示整步耗时，被驳回的步骤靠步骤说明写明原因；模型与工具耗时的拆分见「这一轮的记录」 |
 
 ## 查询与分析语义矩阵
 

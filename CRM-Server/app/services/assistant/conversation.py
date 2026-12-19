@@ -7,7 +7,7 @@ import inspect
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from time import monotonic
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, cast, get_args
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -54,7 +54,7 @@ from app.services.agent.query.cursor import decode_offset_cursor, encode_offset_
 from app.services.agent.query.result_sets import sign_query_results
 from app.services.agent.query.schemas import CRMQuerySpec, EntityRef
 from app.services.agent.semantic_plan import AgentSemanticPlan
-from app.services.agent.ui.schemas import AgentUIEnvelope, PaginationBlock, TurnUIPlan
+from app.services.agent.ui.schemas import AgentErrorCode, AgentUIEnvelope, PaginationBlock, TurnUIPlan
 from app.services.assistant import loop_context, pending_summary
 from app.services.assistant.capability_registry import BY_KIND, capability, entity_capability, entity_kind_for
 from app.services.assistant.context_records import ResolvedRecord, UnviewableRecordError, resolve_records
@@ -87,7 +87,15 @@ from app.services.assistant.intent import (
     open_verdict_task,
     verdict_for_explicit_action,
 )
-from app.services.assistant.loop.contracts import LoopRecordContext, LoopResult, LoopTraceStep, LoopUserPreferences
+from app.services.assistant.loop.contracts import (
+    UNCOVERED_REASONS,
+    LoopRecordContext,
+    LoopResult,
+    LoopTraceStep,
+    LoopTraceStepStatus,
+    LoopUserPreferences,
+)
+from app.services.assistant.loop.trace import process_item_from_trace_step
 from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.preferences import registered_meaning
 from app.services.assistant.presentation import task_view
@@ -117,6 +125,8 @@ _LOOP_STOP_REQUESTS: set[str] = set()
 # The stored record context of a send: carried into a re-answer or a re-judged sentence so the loop and the
 # write intake see the same @ / page records the owner attached to the original question.
 _RECORD_CONTEXT_KEYS = ("records", "record_names", "mentioned_customer_public_id", "mentioned_customer_name")
+# The error block only accepts the closed error code set; a data-layer code outside it maps to the wire equivalent.
+_ERROR_BLOCK_CODES: frozenset[str] = frozenset(get_args(AgentErrorCode))
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -127,6 +137,7 @@ if TYPE_CHECKING:
     from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
     from app.models.assistant_metric_request import AssistantMetricRequest
     from app.models.customer import Customer
+    from app.schemas.assistant_trace import EntryTrace
     from app.services.agent.bi.ambiguity_registry import AmbiguityCandidate
     from app.services.agent.bi.orchestrator import (
         AnalysisContextState,
@@ -199,6 +210,60 @@ def _effective_text(entry: AssistantConversationEntry) -> str:
     if isinstance(raw, str) and raw.strip():
         return raw
     return compose_multimodal_text(entry.user_text, entry.command_json.get("vision_extract"))
+
+
+def _inherit_question(target: AssistantConversationEntry, source: AssistantConversationEntry) -> None:
+    """A turn that answers for an earlier question (a card's choice, a re-answer) keeps that question and its
+    records, so that re-answering it later re-asks the question and never the option's label."""
+
+    # What the owner typed, without what the server added for an image: only this goes back into the composer
+    # by「编辑重问」. A re-answer turn or a card answer has no text of its own, so the question it kept is used.
+    typed = source.command_json.get("reask_text")
+    if not (isinstance(typed, str) and typed.strip()):
+        typed = source.user_text
+    target.command_json = {
+        **target.command_json,
+        "effective_text": _effective_text(source),
+        **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
+        **({"reask_text": typed} if typed.strip() else {}),
+    }
+
+
+_CARD_CHOICE_OPERATIONS = frozenset({"bi_clarification", "loop_clarification"})
+
+
+def _reask_text(row: AssistantConversationEntry) -> str | None:
+    """What「编辑重问」puts back for a card's answer: the question behind the card, as the owner typed it.
+    Only a card choice's message carries it; every other message puts back its own text."""
+
+    if row.command_json.get("operation") not in _CARD_CHOICE_OPERATIONS:
+        return None
+    typed = row.command_json.get("reask_text")
+    return typed if isinstance(typed, str) and typed.strip() else None
+
+
+def _trace_from_process(process_steps: list[dict[str, object]]) -> list[LoopTraceStep]:
+    """The record of a turn the pipeline ran outside the loop: one trace step per process step it showed."""
+
+    steps: list[LoopTraceStep] = []
+    for index, item in enumerate(process_steps, start=1):
+        status = item.get("status")
+        elapsed = item.get("elapsed_ms")
+        elapsed_ms = elapsed if isinstance(elapsed, int) and not isinstance(elapsed, bool) else 0
+        steps.append(
+            LoopTraceStep(
+                step=index,
+                title=str(item.get("title") or f"第 {index} 步"),
+                status=cast("LoopTraceStepStatus", status) if status in _TRACE_STEP_STATUSES else "COMPLETED",
+                elapsed_ms=elapsed_ms,
+                # A pipeline step is execution only: whatever was measured belongs to the tool, never a model.
+                tool_ms=elapsed_ms,
+            )
+        )
+    return steps
+
+
+_TRACE_STEP_STATUSES = frozenset(get_args(LoopTraceStepStatus))
 
 
 _QUERY_PROCESS_TITLES = (("route", "理解查询意图"), ("query", "查询 CRM 数据"))
@@ -487,6 +552,7 @@ class ConversationService:
                     attachments=attachments,
                     explicit_action=explicit_action,
                     records=records,
+                    reask_text=_reask_text(row),
                 )
             )
         owned = crud.owned_task(db, conversation, row.task_public_id)
@@ -982,12 +1048,8 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
-        entry.command_json = {
-            **entry.command_json,
-            "effective_text": _effective_text(source),
-            "reanswer_source": source.public_id,
-            **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
-        }
+        entry.command_json = {**entry.command_json, "reanswer_source": source.public_id}
+        _inherit_question(entry, source)
         crud.save(db, conversation, entry, lease_version=lease_version)
         tasks = crud.candidates(db, conversation)
         recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[-12:]
@@ -1034,6 +1096,19 @@ class ConversationService:
             return False
         _LOOP_STOP_REQUESTS.add(entry.public_id)
         return True
+
+    def entry_trace(
+        self, db: Session, *, team_id: int, user_id: int, conversation_id: str, entry_id: str
+    ) -> EntryTrace:
+        """The stored trace of one of the owner's entries; another owner's entry reads as nonexistent."""
+
+        from app.services.assistant.trace import build_entry_trace
+
+        conversation = self._conversation(db, team_id, user_id, conversation_id)
+        entry = crud.owned_entry(db, conversation, entry_id)
+        if entry is None:
+            raise crud.ConversationNotFound("这条回答不存在或已被删除，请刷新后重试。")
+        return build_entry_trace(entry)
 
     async def _process_root_entry(
         self,
@@ -1222,6 +1297,7 @@ class ConversationService:
             )
         finally:
             _LOOP_STOP_REQUESTS.discard(entry.public_id)
+        self._record_loop_outcome(entry, result)
         if result.kind == "ask":
             settled = await self._settle_by_preference(
                 db,
@@ -1272,6 +1348,23 @@ class ConversationService:
             )
         return self._finish_loop_result(db, conversation, entry, result, lease_version=lease_version)
 
+    @staticmethod
+    def _record_loop_outcome(entry: AssistantConversationEntry, result: object) -> None:
+        """Every loop result leaves its trace and outcome on the entry, whichever path goes on to finish it."""
+
+        assert isinstance(result, LoopResult)
+        stored = entry.command_json if isinstance(entry.command_json, dict) else {}
+        trace = [step.model_dump(mode="json") for step in result.trace]
+        previous = stored.get("loop_trace")
+        if isinstance(previous, list) and previous and previous != trace:
+            # A second loop run on the same entry (a write handoff re-judged as a query) keeps the first one.
+            stored = crud.archive_loop_trace(stored)
+        entry.command_json = {
+            **stored,
+            "loop_trace": trace,
+            "loop_outcome": {"kind": result.kind, "reason": result.outcome_reason or None},
+        }
+
     def _current_wait(
         self, db: Session, conversation: AssistantConversation, tasks: list[AssistantTask]
     ) -> WaitContext | None:
@@ -1316,6 +1409,7 @@ class ConversationService:
         """
 
         from app.services.agent.bi.orchestrator import BIActionValidationError, validate_issued_clarification
+        from app.services.assistant.loop.runner import reanswer_actions
 
         target = _preference_target(result, preferences)
         if target is None:
@@ -1358,19 +1452,14 @@ class ConversationService:
                 title=_PREFERENCE_CALIBER_TITLE,
                 status="COMPLETED",
                 description=caliber,
+                elapsed_ms=elapsed_ms,
                 tool_ms=elapsed_ms,
             )
         )
+        # The whole trace goes through the same projection as every other step, so the block and the record
+        # stay one source: the waiting step now reads as skipped, and the preference step is added.
         loop_steps: list[dict[str, object]] = [
-            *result.process_steps,
-            {
-                "key": f"loop_{len(trace)}",
-                "title": _PREFERENCE_CALIBER_TITLE,
-                "status": "COMPLETED",
-                "description": caliber,
-                "elapsed_ms": elapsed_ms,
-                "clipped": False,
-            },
+            process_item_from_trace_step(step).model_dump(mode="json") for step in trace
         ]
         summary, elapsed = _process_summary([*loop_steps, *orchestration.process_steps])
         settled = _settled_clarification(record, value=option.value, preference_default=True)
@@ -1389,10 +1478,14 @@ class ConversationService:
                         **result.loop_actions,
                         "read_only": True,
                         "bi_clarification": settled,
-                        "suggested_actions": [],
+                        # A read-only answer like any other: the action row appears with it (ADR 0013 §4).
+                        "suggested_actions": [
+                            action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
+                        ],
                         "text_mentions": [],
                     },
                     "loop_trace": [step.model_dump(mode="json") for step in trace],
+                    "loop_outcome": {"kind": "answer", "reason": None},
                     "process_title": _PROCESS_TITLE,
                     "process_summary": summary,
                     "process_elapsed_ms": elapsed,
@@ -1418,6 +1511,8 @@ class ConversationService:
         from app.services.assistant.loop.composer import compose_text_block
 
         assert isinstance(result, LoopResult)
+        # Results built outside the loop (the threshold selection) reach the store only through here.
+        self._record_loop_outcome(entry, result)
         blocks = list(result.blocks)
         if not blocks and result.text:
             blocks = [compose_text_block(result.text)]
@@ -1445,7 +1540,7 @@ class ConversationService:
             **entry.command_json,
             "query_ui": query_ui,
             "process_steps": process_steps,
-            "loop_trace": [step.model_dump(mode="json") for step in result.trace],
+            "loop_outcome": {"kind": result.kind, "reason": result.outcome_reason or None},
             "process_title": _PROCESS_TITLE,
             "process_summary": process_summary,
             "process_elapsed_ms": elapsed_ms,
@@ -1464,6 +1559,19 @@ class ConversationService:
         if isinstance(bi_record, dict):
             command["bi_clarification"] = bi_record
             query_ui["clarification_expires_at"] = bi_record.get("expires_at")
+        if result.kind == "cannot_answer" and result.outcome_reason in UNCOVERED_REASONS:
+            # The copy already tells the owner this was noted; the row is what makes that true.
+            from app.services.assistant.uncovered_questions import record_uncovered_question
+
+            record_uncovered_question(
+                db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                conversation_id=conversation.id,
+                entry_public_id=entry.public_id,
+                reason=str(result.outcome_reason),
+                detail=result.outcome_detail,
+            )
         entry.command_json = command
         text = result.text or "已处理。"
         return self._finish_message(
@@ -1508,8 +1616,10 @@ class ConversationService:
         entry.state = "ROUTED"
         crud.save(db, conversation, entry, lease_version=lease_version)
         plan = decision.semantic_plan
-        if wait is not None and not force_new and not (
-            decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY"
+        if (
+            wait is not None
+            and not force_new
+            and not (decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY")
         ):
             # ADR 0011 §1: a write nomination never reaches the waiting task. Only a clearly separate
             # record opens a new task; anything else asks once which one this sentence is about.
@@ -2967,10 +3077,16 @@ class ConversationService:
         if not execute:
             return self._reply(db, conversation, entry)
         if source_entry is not None:
-            updated_cmd = {
-                **source_entry.command_json,
-                "bi_clarification": _settled_clarification(validated, value=option.value),
-            }
+            # The answer can be re-answered (ADR 0013 §4): it keeps the question the card asked.
+            _inherit_question(entry, source_entry)
+            crud.save(db, conversation, entry, lease_version=lease_version)
+            updated_cmd = _settle_waiting_step(
+                {
+                    **source_entry.command_json,
+                    "bi_clarification": _settled_clarification(validated, value=option.value),
+                },
+                f"已选：{option.label}",
+            )
             raw_query_ui = updated_cmd.get("query_ui")
             if isinstance(raw_query_ui, dict):
                 updated_cmd["query_ui"] = {
@@ -3027,11 +3143,19 @@ class ConversationService:
         record: object,
         authorization: str | None,
     ) -> ConversationReply:
+        from app.services.agent.data.contracts import MeasureResult
         from app.services.agent.data.tools import DataReadTools
         from app.services.agent.tools.base import AgentToolContext
         from app.services.agent.ui.schemas import RequestMetricRegistrationAction
         from app.services.assistant.loop.composer import compose_error, compose_measure_blocks, compose_text_block
-        from app.services.assistant.loop.contracts import IssuedLoopClarification, LoopResult
+        from app.services.assistant.loop.contracts import (
+            AggregateCall,
+            IssuedLoopClarification,
+            LoopResult,
+            LoopTraceStep,
+        )
+        from app.services.assistant.loop.runner import reanswer_actions
+        from app.services.assistant.loop.tools import LoopToolExecutor, LoopToolResult, trace_call
 
         assert isinstance(record, IssuedLoopClarification)
         if source_entry is None:
@@ -3070,6 +3194,8 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
+        # Re-answering this answer re-asks the question behind the card, not the threshold the owner picked.
+        _inherit_question(entry, source_entry)
         consumed = record.model_copy(
             update={
                 "consumed_at": datetime.now(UTC).isoformat(),
@@ -3080,15 +3206,19 @@ class ConversationService:
         updated_query_ui = dict(raw_query_ui) if isinstance(raw_query_ui, dict) else {}
         updated_query_ui["clarification_frozen"] = True
         updated_query_ui["clarification_selected_value"] = request.value
-        source_entry.command_json = {
-            **source_entry.command_json,
-            "loop_clarification": consumed.model_dump(mode="json"),
-            "query_ui": updated_query_ui,
-        }
+        source_entry.command_json = _settle_waiting_step(
+            {
+                **source_entry.command_json,
+                "loop_clarification": consumed.model_dump(mode="json"),
+                "query_ui": updated_query_ui,
+            },
+            f"已选：{candidate.label}",
+        )
         db.commit()
 
         query = record.query_template.model_copy(update={"threshold": candidate.threshold})
         codes = frozenset(self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id))
+        deadline_at = monotonic() + 5
         tool_context = AgentToolContext(
             db=db,
             team_id=conversation.team_id,
@@ -3096,12 +3226,36 @@ class ConversationService:
             session_id=conversation.id,
             authorization=authorization or "",
             permission_codes=codes,
-            deadline_at=monotonic() + 5,
+            deadline_at=deadline_at,
         )
+        # The same executor the loop uses, so the chosen threshold is traced and audited like any other call.
         try:
-            measure = await DataReadTools().aggregate(query, tool_context)
-        except Exception:
-            logger.exception("loop threshold calculation failed")
+            chosen = AggregateCall(tool="aggregate", query=query)
+        except ValidationError:
+            # A card issued before candidates were checked against the query contract cannot be computed.
+            chosen = None
+        executed = (
+            await LoopToolExecutor(DataReadTools()).execute(chosen, tool_context, deadline_at=deadline_at)
+            if chosen is not None
+            else LoopToolResult(
+                tool="aggregate",
+                ok=False,
+                error_code="QUERY_INVALID",
+                error_message="门槛只能用于占比，这个指标不能按门槛计算",
+            )
+        )
+        step = LoopTraceStep(
+            step=1,
+            title="按所选门槛计算",
+            status="COMPLETED" if executed.ok else "FAILED",
+            elapsed_ms=executed.elapsed_ms,
+            tool_ms=executed.elapsed_ms,
+            calls=[trace_call(executed, call_index=0)],
+        )
+        if not executed.ok or not isinstance(executed.result, MeasureResult):
+            logger.warning("loop threshold calculation failed: code=%s", executed.error_code)
+            reason = f"（{executed.error_message}）" if executed.error_message else ""
+            code = executed.error_code if executed.error_code in _ERROR_BLOCK_CODES else "UPSTREAM_UNAVAILABLE"
             return self._finish_loop_result(
                 db,
                 conversation,
@@ -3111,19 +3265,22 @@ class ConversationService:
                     text="按这个门槛计算失败，未给出数字；可以重新选择门槛或稍后再试。",
                     blocks=[
                         compose_error(
-                            code="QUERY_EXECUTION_FAILED",
+                            code=code,
                             title="按这个门槛计算失败",
-                            message="没有执行成功，未给出数字；可以重新选择门槛或稍后再试。",
+                            message=f"没有执行成功{reason}，未给出数字；可以重新选择门槛或稍后再试。",
                         )
                     ],
-                    process_steps=[{"key": "loop_1", "title": "按所选门槛计算", "status": "FAILED", "elapsed_ms": 0}],
+                    process_steps=[process_item_from_trace_step(step).model_dump(mode="json")],
+                    trace=[step],
+                    suggested_actions=reanswer_actions(entry.public_id),
                     read_only=True,
                 ),
                 lease_version=lease_version,
             )
+        measure = executed.result
         blocks = [
             compose_text_block(
-                f"按你确认的「{candidate.label}」计算；口径由你本次确认。",
+                f"按你确认的「{candidate.label}」计算；口径由你确认。",
                 block_id="b_threshold_text",
             ),
             *compose_measure_blocks(measure, block_id="b_threshold_measure"),
@@ -3131,23 +3288,17 @@ class ConversationService:
         action_id = f"metric_req_{uuid4().hex[:16]}"
         result = LoopResult(
             kind="answer",
-            text=f"按你确认的「{candidate.label}」计算；结果如下。",
+            text=f"按你确认的「{candidate.label}」计算；口径由你确认。",
             blocks=blocks,
-            process_steps=[
-                {
-                    "key": "loop_1",
-                    "title": "按所选门槛计算",
-                    "status": "COMPLETED",
-                    "elapsed_ms": 0,
-                    "clipped": False,
-                }
-            ],
+            process_steps=[process_item_from_trace_step(step).model_dump(mode="json")],
+            trace=[step],
             suggested_actions=[
+                *reanswer_actions(entry.public_id),
                 RequestMetricRegistrationAction(
                     type="request_metric_registration",
                     action_id=action_id,
                     label="把这个口径登记成常用指标",
-                )
+                ),
             ],
             loop_actions={
                 "read_only": True,
@@ -3269,11 +3420,14 @@ class ConversationService:
 
         submit_action_id = entry.command_json.get("submit_action_id")
         value = entry.command_json.get("value")
-        record = (
-            self._lookup_bi_clarification(db, conversation, submit_action_id)[1]
-            if isinstance(submit_action_id, str)
-            else None
-        )
+        source_entry: AssistantConversationEntry | None = None
+        record = None
+        if isinstance(submit_action_id, str):
+            source_entry, record = self._lookup_bi_clarification(db, conversation, submit_action_id)
+        if source_entry is not None and not isinstance(entry.command_json.get("effective_text"), str):
+            # An answer stored before card answers kept their question: its retry still re-asks the question.
+            _inherit_question(entry, source_entry)
+            crud.save(db, conversation, entry, lease_version=lease_version)
         option = (
             next((item for item in record.options if item.value == value), None)
             if record is not None and isinstance(value, str)
@@ -3466,6 +3620,40 @@ class ConversationService:
             # The server projects the card as EXPIRED once this passes (CRM-286); replay needs no client clock.
             query_ui_payload["clarification_expires_at"] = orchestration.issued_clarification.expires_at
         extra = lead.command if lead is not None else {}
+        if lead is None and entry.command_json.get("operation") == "bi_clarification":
+            # A caliber card's answer is a read-only answer like any other (ADR 0013 §4): it can be rated and
+            # re-answered, and the message action row appears with it. Its turn is on record like any other:
+            # the pipeline's own steps become the trace, so「这一轮的记录」is never empty for it.
+            from app.services.assistant.loop.runner import reanswer_actions
+
+            trace = _trace_from_process(process_steps)
+            answered = orchestration.analytics_result is not None and not orchestration.unanswered
+            outcome = "answer"
+            if not answered:
+                # Nothing to show for the question (no permission, over the limit, a result that could not be
+                # checked): the turn is on record as not answered, with the step that stopped it when the
+                # pipeline left none.
+                outcome = "cannot_answer"
+                if not trace:
+                    reason = next(
+                        (
+                            text
+                            for text in (*limitations, *(item.reason_text for item in orchestration.unanswered))
+                            if text
+                        ),
+                        "没有回答。",
+                    )
+                    trace = [LoopTraceStep(step=1, title="查询 CRM 数据", status="FAILED", description=reason[:2000])]
+            extra = {
+                "loop_actions": {
+                    "read_only": True,
+                    "suggested_actions": [
+                        action.model_dump(mode="json") for action in reanswer_actions(entry.public_id)
+                    ],
+                },
+                "loop_trace": [step.model_dump(mode="json") for step in trace],
+                "loop_outcome": {"kind": outcome, "reason": None},
+            }
         command = {**entry.command_json, **update, **extra}
         if "bi_clarification" not in update and "bi_clarification" not in extra:
             command.pop("bi_clarification", None)
@@ -4035,9 +4223,7 @@ def _waiting_hint(
             1,
             sum(
                 1
-                for item in pending_summary.collect(
-                    db, team_id=conversation.team_id, user_id=conversation.user_id
-                )
+                for item in pending_summary.collect(db, team_id=conversation.team_id, user_id=conversation.user_id)
                 if item.kind == "confirm" and item.conversation_public_id == conversation.public_id
             ),
         )
@@ -4069,6 +4255,33 @@ def _stored_records(entry: AssistantConversationEntry) -> list[LoopRecordContext
         LoopRecordContext(kind=record.kind, id=record.id, name=(record.name or record.id)[:200])
         for record in _message_records(entry)
     ]
+
+
+def _settle_waiting_step(command: dict[str, object], note: str) -> dict[str, object]:
+    """The caliber card was answered: the step that asked for it is settled on the entry that asked."""
+
+    raw = command.get("loop_trace")
+    if not isinstance(raw, list):
+        return command
+    trace: list[object] = [dict(step) if isinstance(step, dict) else step for step in raw]
+    settled = False
+    for step in trace:
+        if isinstance(step, dict) and step.get("status") == "WAITING":
+            step.update(status="COMPLETED", description=note)
+            settled = True
+    if not settled:
+        return command
+    # The process block is the trace's projection: its waiting step is settled the same way.
+    stored_steps = command.get("process_steps")
+    process_steps: list[object] = (
+        [dict(item) if isinstance(item, dict) else item for item in stored_steps]
+        if isinstance(stored_steps, list)
+        else []
+    )
+    for item in process_steps:
+        if isinstance(item, dict) and item.get("status") == "WAITING":
+            item.update(status="COMPLETED", description=note)
+    return {**command, "loop_trace": trace, "process_steps": process_steps}
 
 
 def _process_summary(steps: list[dict[str, object]]) -> tuple[str, int]:

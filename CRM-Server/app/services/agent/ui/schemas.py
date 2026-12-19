@@ -459,15 +459,60 @@ ProcessItemStatus: TypeAlias = Literal[
 ]
 
 
+class ProcessItemCall(AgentUIContractModel):
+    """One executed call under a process step: counts and server-authored words, never result rows."""
+
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {
+        "source": "",
+        "conditions": [],
+        "elapsed_ms": None,
+        "hits": None,
+        "empty": False,
+        "truncated": False,
+        "scope_clipped": False,
+        "scope_clip_reason": None,
+        "retried": False,
+        "error_code": None,
+        "error_message": None,
+    }
+
+    tool: str = Field(min_length=1, max_length=64)
+    source: str = Field(default="", max_length=120)
+    conditions: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=8)
+    status: Literal["RUNNING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED"]
+    elapsed_ms: int | None = Field(default=None, ge=0)
+    hits: int | None = Field(default=None, ge=0)
+    empty: bool = False
+    truncated: bool = False
+    scope_clipped: bool = False
+    scope_clip_reason: str | None = Field(default=None, max_length=200)
+    retried: bool = False
+    error_code: str | None = Field(default=None, max_length=64)
+    error_message: str | None = Field(default=None, max_length=300)
+
+
 class ProcessItem(AgentUIContractModel):
-    _omit_unused_extensions: ClassVar[dict[str, object]] = {"elapsed_ms": None, "clipped": False}
+    # ``model_ms`` is a duration, not a pydantic model field prefix.
+    model_config = ConfigDict(extra="forbid", strict=True, protected_namespaces=())
+
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {
+        "elapsed_ms": None,
+        "clipped": False,
+        "calls": [],
+        "model_ms": None,
+        "rejected": False,
+    }
 
     key: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_]*$")
     title: str = Field(min_length=1, max_length=200)
     status: ProcessItemStatus
     description: str | None = Field(default=None, max_length=2_000)
     elapsed_ms: int | None = Field(default=None, ge=0)
+    # Legacy flag written before step calls existed: it always meant "the result was truncated".
     clipped: bool = False
+    calls: list[ProcessItemCall] = Field(default_factory=list, max_length=4)
+    model_ms: int | None = Field(default=None, ge=0)
+    rejected: bool = False
 
 
 class ProcessBlock(AgentUIBlockBase):

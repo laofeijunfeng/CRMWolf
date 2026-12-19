@@ -62,6 +62,8 @@ from app.schemas.assistant_metric_request import (
     MetricRequestView,
 )
 from app.schemas.assistant_settings import FeedbackRequest, FeedbackResponse
+from app.schemas.assistant_trace import EntryTrace
+from app.schemas.assistant_uncovered import UncoveredWeekly
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
@@ -958,6 +960,29 @@ def rate_conversation_entry(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/conversation/entries/{entry_id}/trace", response_model=EntryTrace)
+def get_conversation_entry_trace(
+    entry_id: str,
+    conversation_id: str = Query(min_length=1, max_length=64),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> EntryTrace:
+    """Read-only trace of one of the owner's entries: every step, tool call and model call of that turn."""
+
+    try:
+        return _conversation_service.entry_trace(
+            db,
+            team_id=team_id,
+            user_id=int(current_user.id),
+            conversation_id=conversation_id,
+            entry_id=entry_id,
+        )
+    except ConversationConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+
+
 @router.post("/conversation/resume", response_model=ConversationReply)
 async def resume_conversation(
     request: ConversationResumeRequest,
@@ -1056,7 +1081,10 @@ async def conversation_text_stream(
             title="查了什么",
             summary=f"查了 {len(steps)} 步",
             items=[
-                ProcessItem(
+                # A loop step carries the exact item that will be persisted; legacy stage steps are rebuilt.
+                ProcessItem.model_validate(step.item)
+                if step.item is not None
+                else ProcessItem(
                     key=step.key,
                     title=step.title,
                     status=step.status,
@@ -1237,6 +1265,21 @@ def list_metric_requests(
     from app.services.assistant.metric_requests import list_for_team
 
     return list_for_team(db, team_id=team_id, status=status)
+
+
+@router.get("/uncovered-questions/weekly", response_model=UncoveredWeekly)
+def weekly_uncovered_questions(
+    weeks: int = Query(default=12, ge=1, le=52),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UncoveredWeekly:
+    """Uncovered questions of this team per ISO week: counts and the model's own words, never the user's sentence."""
+
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.uncovered_questions import weekly_uncovered_questions as weekly
+
+    return weekly(db, team_id=team_id, weeks=weeks)
 
 
 @router.post("/metric-requests/{public_id}/approve", response_model=MetricRequestView)

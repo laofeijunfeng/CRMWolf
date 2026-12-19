@@ -23,6 +23,7 @@ from app.models.assistant_settings import (
     AssistantUserPreference,
 )
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
+from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
 from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
@@ -71,6 +72,7 @@ def db(monkeypatch):
             AssistantEntryFeedback,
             AssistantTeamConvention,
             AssistantUserPreference,
+            AssistantUncoveredQuestion,
             CustomerActivity,
             FollowUpTask,
             Opportunity,
@@ -969,7 +971,10 @@ def test_post_write_proposal_warning_is_not_normal_completion(db):
         if previous is None:
             db.add(AssistantConversationEntry(
                 conversation_id=conv.id, team_id=1, user_id=2, client_request_id="proposal-entry",
-                input_fingerprint="x", user_text="确认", state="READY", command_json={"waiting_field": "activity_write"},
+                input_fingerprint="x",
+                user_text="确认",
+                state="READY",
+                command_json={"waiting_field": "activity_write"},
                 task_public_id=row.public_id, turn_public_id=turn.public_id,
             ))
         else:
@@ -1342,8 +1347,13 @@ def test_root_understanding_uses_remaining_budget_for_both_calls(monkeypatch):
         nonlocal elapsed
         token = failure_contract.bind_attempt_deadline(started_at)
         try:
-            kwargs = dict(team_id=1, text="下午和对方技术经理通了电话，说POC下周可以部署。", tasks=[],
-                          focused_task_public_id=None, recent_messages=[])
+            kwargs = {
+                "team_id": 1,
+                "text": "下午和对方技术经理通了电话，说POC下周可以部署。",
+                "tasks": [],
+                "focused_task_public_id": None,
+                "recent_messages": [],
+            }
             first = await classifier.classify(None, **kwargs)
             elapsed = 160
             second = await classifier.classify(None, **kwargs)
@@ -1844,7 +1854,6 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
     from app.crud.assistant_conversation import ConversationConflict
     from app.services.assistant.failure_contract import AssistantFailureCode
     from app.services.assistant.model_transport import AssistantLLMError
-    from app.utils.time import business_now
 
     class Once:
         def __init__(self):

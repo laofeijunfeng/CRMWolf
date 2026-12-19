@@ -8,7 +8,6 @@
 
 `stable` 契约满足[契约要求](../governance/component-lifecycle.md#契约要求)并经评审，可直接使用；`candidate` 已在用、契约缺失或未达标；`restricted` 仅允许在 `ui/**`、`crmwolf/**` 内使用；`deprecated` 不再新增引用；`remove` 计划删除；`removed` 已删除。契约列「待补」表示尚无组件契约。阶段 1 的 DataTable、DetailSheet、Field 系列、ConfirmDialog、DataViewStatePanel、StatusBadge 契约已补，评审通过后转 `stable`。本表只做索引与分层，规则以契约文档为准。
 ## 字段与输入
-
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |
 | --- | --- | --- | --- | --- | --- |
 | TouchInput | crmwolf | removed | 旧触控输入 | InputField | — |
@@ -84,6 +83,9 @@
 | --- | --- | --- | --- | --- | --- |
 | AgentUIMessage、AgentUIInteractionBlock、AgentUICompactTaskList、AgentUIProcessBlock | 业务组合 | candidate | 助手页：消息分发、待办卡片、选项、表单、执行过程 | — | [助手页](../patterns/assistant-page.md) |
 | AgentUIBanner、AgentUITextBlock、AgentUINoticeBlock、AgentUIErrorBlock、AgentUIActionResultBlock、AgentUITableBlock、AgentUIEntityListBlock、AgentUIEntityCardBlock、AgentUIMetricGroupBlock、AgentUITimelineBlock、AgentUIPaginationBlock、AgentUIActionBar | 业务组合 | candidate | 助手页：反馈条、文本与数据块 | — | [助手页](../patterns/assistant-page.md) |
+| AgentUIProcessCallDetail | 业务组合 | candidate | 助手页：过程块步骤展开后的调用详情（来源 / 条件 / 命中 / 耗时 / 结果） | 手写调用明细 | [助手页](../patterns/assistant-page.md) |
+| AssistantMessageActions | 业务组合 | candidate | 助手页：只读回答下方的操作行（有用 / 没用 / 复制 / 重新回答 / 编辑重问 / 这一轮的记录） | 宿主内联操作行 | [助手页](../patterns/assistant-page.md) |
+| AssistantTurnTraceSheet、AssistantTraceStepList | 业务组合 | candidate | 助手页：「这一轮的记录」右侧抽屉与每一步、每次调用的行列表 | 直接引用 `ui/sheet` | [助手页](../patterns/assistant-page.md) · [详情抽屉](detail-sheet.md) |
 ## 受限原件
 
 | 原件 | 状态 | 页面改用 |
@@ -93,8 +95,6 @@
 | `ui/table` | removed | DataTable |
 | `ui/form` | restricted | [`*Field` 系列](input.md#实现契约) |
 ## 已知问题
-
 - `crmwolf/index.ts` 导出通用 crmwolf 组件；`ui` 原件从 `@/components/ui/*` 直接引用；`crmwolf/chart/*` 为图表分析专用原语，按需直接引用。
 ## 删除清单
-
 以下组件已在阶段 3 与纸面抽屉改造后删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`、`DetailSheetSectionCard`。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。

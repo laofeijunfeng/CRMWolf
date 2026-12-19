@@ -430,7 +430,9 @@ export const ConversationMessageSchema = z.object({
   attachments: z.array(ConversationMessageAttachmentSchema).max(3).optional(),
   projection: ConversationProjectionSchema.nullable().optional(),
   explicit_action: TaskKindSchema.nullable().optional(),
-  records: z.array(ConversationMessageRecordSchema).max(3).optional()
+  records: z.array(ConversationMessageRecordSchema).max(3).optional(),
+  /** Only on a user message that answered a card: the question behind the card, for「编辑重问」. */
+  reask_text: z.string().min(1).max(100_000).nullable().optional()
 }).strict()
 export const ConversationWaitingHintSchema = z.object({
   text: z.string().min(1),

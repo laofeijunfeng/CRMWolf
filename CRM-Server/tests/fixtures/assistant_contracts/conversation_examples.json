@@ -270,7 +270,8 @@
             "id": "cus-1",
             "name": "杭州云栖科技"
           }
-        ]
+        ],
+        "reask_text": null
       },
       {
         "id": "entry-2",
@@ -493,7 +494,8 @@
           }
         },
         "explicit_action": null,
-        "records": []
+        "records": [],
+        "reask_text": null
       },
       {
         "id": "entry-3",
@@ -644,7 +646,8 @@
         "attachments": [],
         "projection": null,
         "explicit_action": null,
-        "records": []
+        "records": [],
+        "reask_text": null
       }
     ],
     "older_cursor": 41
