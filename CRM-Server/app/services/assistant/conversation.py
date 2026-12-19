@@ -216,13 +216,16 @@ def _inherit_question(target: AssistantConversationEntry, source: AssistantConve
     """A turn that answers for an earlier question (a card's choice, a re-answer) keeps that question and its
     records, so that re-answering it later re-asks the question and never the option's label."""
 
+    # What the owner typed, without what the server added for an image: only this goes back into the composer
+    # by「编辑重问」. A re-answer turn or a card answer has no text of its own, so the question it kept is used.
+    typed = source.command_json.get("reask_text")
+    if not (isinstance(typed, str) and typed.strip()):
+        typed = source.user_text
     target.command_json = {
         **target.command_json,
         "effective_text": _effective_text(source),
         **{key: source.command_json[key] for key in _RECORD_CONTEXT_KEYS if key in source.command_json},
-        # What the owner typed, without what the server added for an image: only this goes back into the
-        # composer by「编辑重问」.
-        **({"reask_text": source.user_text} if source.user_text.strip() else {}),
+        **({"reask_text": typed} if typed.strip() else {}),
     }
 
 

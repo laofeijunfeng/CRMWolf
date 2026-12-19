@@ -293,6 +293,7 @@ describe('AssistantTurnTraceSheet', () => {
   it('shows no timing for a step recorded without one, instead of 0ms', async () => {
     mocks.getEntryTrace.mockResolvedValue(trace({
       outcome: 'cannot_answer',
+      elapsed_ms: 0,
       steps: [
         step({ title: '理解查询意图', elapsed_ms: 0, model_ms: 0, tool_ms: 0, calls: [], model_calls: [] }),
         step({
@@ -316,6 +317,8 @@ describe('AssistantTurnTraceSheet', () => {
       '失败',
     ])
     expect(sheet.get('[data-assistant-trace-step-description]').text()).toBe('没有「有效合同签约额」的查看权限。')
+    // The head counts the steps and claims no time that was never measured.
+    expect(sheet.get('.hero__facts').text()).toBe('2 步')
   })
 
   it('explains a failed read in the server\'s words and retries', async () => {

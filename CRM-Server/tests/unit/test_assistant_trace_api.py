@@ -994,6 +994,47 @@ def test_only_a_card_choice_message_carries_the_question_to_put_back():
     assert _reask_text(card) == "本月回款多少"
 
 
+@pytest.mark.asyncio
+async def test_a_card_issued_after_a_reanswer_still_puts_back_the_original_question(db):
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    record, ask = registered_ask(conversation.id)
+    service = loop_service(Loop(answered("先答一次。"), ask), bi_orchestrator=FakeBI())
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月业绩多少", "card-after-reanswer"))
+    answered_entry = entry_of(db, conversation.id)
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+
+    # The re-answer turn has no text of its own; the card it issues still knows the question behind it.
+    await service.reanswer(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationReanswerRequest(
+            conversation_id=conversation.public_id,
+            entry_id=answered_entry.public_id,
+            mode="again",
+            expected_version=view.version,
+            client_request_id="reanswer-then-card",
+        ),
+    )
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    reply = await service.clarify(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationClarificationRequest(
+            conversation_id=conversation.public_id,
+            submit_action_id=record.submit_action_id,
+            value=record.options[0].value,
+            expected_version=view.version,
+            client_request_id="card-after-reanswer-pick",
+        ),
+    )
+
+    picked = reply.conversation.messages[-2]
+    assert (picked.role, picked.text, picked.reask_text) == ("user", record.options[0].label, "本月业绩多少")
+
+
 class _UnansweredBI(FakeBI):
     """The pipeline stopping before any step ran: no permission for the chosen caliber."""
 

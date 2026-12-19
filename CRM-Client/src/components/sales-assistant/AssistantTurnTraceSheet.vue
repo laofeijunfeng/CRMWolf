@@ -89,12 +89,14 @@ const isEmpty = computed(() => {
   const current = trace.value
   return current !== null && current.steps.length === 0 && current.invalid_steps === 0 && current.previous.length === 0
 })
-/** `N 步 · X 秒`, empty when nothing was recorded; the paper head shows it wide, the body repeats it on narrow viewports. */
-const stepSummary = computed<string>(() => (
-  trace.value !== null && trace.value.steps.length > 0
-    ? `${trace.value.steps.length} 步 · ${formatElapsed(trace.value.elapsed_ms)}`
-    : ''
-))
+/** `N 步 · X 秒`, or only `N 步` when the turn was not timed; empty when nothing was recorded. The paper head shows it wide, the body repeats it on narrow viewports. */
+const stepSummary = computed<string>(() => {
+  const current = trace.value
+  if (current === null || current.steps.length === 0) return ''
+  return current.elapsed_ms === 0
+    ? `${current.steps.length} 步`
+    : `${current.steps.length} 步 · ${formatElapsed(current.elapsed_ms)}`
+})
 const headFacts = computed<string[]>(() => (stepSummary.value === '' ? [] : [stepSummary.value]))
 </script>
 
