@@ -25,6 +25,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.models.customer import Contact
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
@@ -179,6 +180,11 @@ class ContactSupplementForm:
             "reports_to": reports_to,
         }
         return canonical, errors
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        # This form adds to a contact the owner already picked; there is no new record to duplicate.
+        del ctx, values
+        return None
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:
         from app.crud.customer import contact_crud

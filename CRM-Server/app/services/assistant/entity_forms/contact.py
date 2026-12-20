@@ -20,6 +20,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.models.customer import Contact
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
@@ -191,6 +192,18 @@ class ContactForm:
             "reports_to": reports_to,
             "remark": REMARK.text(submitted, errors),
         }, errors
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """A contact of this customer with the same normalized mobile; the key ``contact_crud.create`` guards."""
+
+        from app.crud.customer import contact_crud
+
+        assert ctx.customer is not None
+        raw = values.get("mobile")
+        return contact_crud.find_duplicate(
+            ctx.db, customer_id=ctx.customer.id, team_id=ctx.team_id,
+            mobile=str(raw) if raw is not None else None,
+        )
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:
         from pydantic import ValidationError

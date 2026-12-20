@@ -7,7 +7,6 @@ import { useInjectedAgentInteraction } from './useAgentInteractionState'
 
 const {
   block,
-  collapsedTitle,
   emit,
   interactionRef,
   reconciling
@@ -26,12 +25,13 @@ const {
   >
     <header class="flex items-start justify-between gap-space-3">
       <p :id="`${block.id}-prompt`" class="m-0 min-w-0 text-body font-semibold text-foreground [overflow-wrap:anywhere]">
-        {{ collapsedTitle }}
+        结果待核对
       </p>
       <StatusBadge class="shrink-0" status="warning" type="generic" size="small" label="待核对" />
     </header>
-    <p class="m-0 text-body text-foreground">
-      本次写入结果尚未确认，为避免重复写入已锁定提交。请先核对写入结果。
+    <!-- 待核对 (CRM-296)：不说已保存也不说没保存；唯一动作是核对，核对完成前不能再提交。 -->
+    <p class="m-0 text-body text-foreground" data-agent-ui-unknown-commit-copy>
+      已提交保存这条跟进，但没拿到确认回执，现在不能说已保存，也不能说没保存。不会重复提交，核对完成前不能再次提交这条。
     </p>
     <div class="flex flex-wrap items-center gap-space-2">
       <Button

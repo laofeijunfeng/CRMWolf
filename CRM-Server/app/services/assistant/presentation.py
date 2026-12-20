@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from app.models.assistant_turn import AssistantTurn
 from app.schemas.assistant import AssistantTaskView
+from app.services.assistant.activity_marks import marks_for_waiting
 from app.services.assistant.open_follow_up_disposition import public_disposition
 
 if TYPE_CHECKING:
@@ -46,10 +47,17 @@ def task_view(task: AssistantTask, db: Session) -> AssistantTaskView:
         candidate.public_id if candidate is not None and reprocess_allowed(db, task, candidate) else None
     )
     reconciliation_required = task.last_error_code == "UNKNOWN_COMMIT_RESULT" or has_unresolved_proposal_claim(db, task)
+    waiting = None if reconciliation_required else load_waiting(task)
+    edits = (
+        marks_for_waiting(db, task, waiting.action_id)
+        if waiting is not None and waiting.type == "CONFIRMATION" and waiting.field == "activity_write"
+        else None
+    )
 
     # Validate persistence values (including closed statuses and receipt unions) at this boundary.
     return AssistantTaskView.model_validate(
         {
+            "edits": edits,
             "last_modified_time": task.last_modified_time.isoformat() if task.last_modified_time else None,
             "public_id": task.public_id,
             "status": task.status,
@@ -57,7 +65,7 @@ def task_view(task: AssistantTask, db: Session) -> AssistantTaskView:
             "activity_kind": task.activity_kind,
             "task_kind": task.task_kind,
             "draft": load_draft(task),
-            "waiting": None if reconciliation_required else load_waiting(task),
+            "waiting": waiting,
             "committed": task.committed_json or [],
             "budget_steps": task.budget_steps,
             "budget_max_steps": task.budget_max_steps,

@@ -24,6 +24,7 @@ ReplyCategory = Literal[
     "query_refusal",
     "cannot_handle",
     "saved",
+    "existing_record",
     "chitchat",
 ]
 
@@ -54,6 +55,8 @@ REPLY_CARD_SPECS: dict[str, ReplyCardSpec] = {
     ),
     "cannot_handle": ReplyCardSpec(title="无法处理", tone="warning"),
     "saved": ReplyCardSpec(title="已保存", tone="success"),
+    # The owner chose an existing record over a new one (CRM-296): nothing was written, nothing was refused.
+    "existing_record": ReplyCardSpec(title="已有这条记录", tone="info"),
 }
 
 FALLBACK_REPLY_CARD_SPEC = REPLY_CARD_SPECS["needs_info"]

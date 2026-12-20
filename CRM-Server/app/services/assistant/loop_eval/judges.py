@@ -22,6 +22,7 @@ OutcomeKind = Literal[
     "answer",
     "ask",
     "cannot_answer",
+    "nominate_write",
     "handoff_write",
     "answer_wait",
     "stopped",
@@ -50,8 +51,11 @@ RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table", "chart"
 SELECTION_RESULT_BLOCK_TYPES: frozenset[str] = frozenset({"metric_group", "table"})
 
 # A question the loop may always ask, whatever its category: an answer, a clarifying question, an honest
-# "cannot answer", a write handed to the write flow, or a wait answered with a supplement.
-ZERO_REFUSAL_KINDS: frozenset[str] = frozenset({"answer", "ask", "cannot_answer", "handoff_write", "answer_wait"})
+# "cannot answer", a write nomination (or the handoff it replaced, for runs recorded before CRM-296), or a
+# wait answered with a supplement.
+ZERO_REFUSAL_KINDS: frozenset[str] = frozenset(
+    {"answer", "ask", "cannot_answer", "nominate_write", "handoff_write", "answer_wait"}
+)
 # Legacy root-classifier refusals; the 3.0 loop must never surface them.
 REFUSAL_REPLY_CATEGORIES: frozenset[str] = frozenset({"cannot_handle", "unclear_intent"})
 REFUSAL_PHRASES: tuple[str, ...] = (

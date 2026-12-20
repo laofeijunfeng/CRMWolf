@@ -500,7 +500,8 @@ async def test_reconcile_written_settles_receipt_creates_followup_and_entry_with
     assert task.draft_json["customer"] == {"status": "ACCEPTED", "value": customer.account_name}
     assert written_msgs[0].ui is not None
     result_block = next(block for block in written_msgs[0].ui.blocks if block.type == "action_result")
-    assert result_block.message == f"客户：{customer.account_name}\n活动类型：跟进"
+    assert result_block.title == f"已保存：{customer.account_name} · 跟进"
+    assert result_block.message == f"写到了客户追踪，{customer.account_name}的跟进记录，可以点开核对。"
 
 
 @pytest.mark.asyncio

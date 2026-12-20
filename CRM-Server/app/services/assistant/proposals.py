@@ -55,10 +55,10 @@ class _CommittedActivityMissing(ValueError):
 
 
 _PROMPTS = {
-    "opportunity_create": "根据这次活动，为客户创建商机吗？",
-    "opportunity_stage": "根据这次活动，推进这条商机到下一阶段吗？",
-    "opportunity_lose": "根据这次活动，将这条商机标记为输单吗？",
-    "follow_up_task_create": "根据这次活动，为你建立这项跟进任务吗？",
+    "opportunity_create": "要把这次沟通建成一条商机吗？",
+    "opportunity_stage": "要把这个商机推进到下一个阶段吗？",
+    "opportunity_lose": "要把这个商机标记为输单吗？",
+    "follow_up_task_create": "要把这件事建成一条跟进任务吗？",
 }
 
 

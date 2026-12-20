@@ -103,6 +103,8 @@ async def test_natural_language_correction_refreezes_exactly_one_version(confirm
     audit = session.query(AssistantAction).filter_by(action="correct_activity_draft").one()
     assert audit.input_json == {
         "fields": ["next_follow_time"], "values": {"next_follow_time": CORRECTION_QUOTE}, "quote": CORRECTION_QUOTE,
+        # CRM-296 Q2: the display value the old card showed, so the new card can strike it through.
+        "previous": {"next_follow_time": "2026年12月5日（周六）"},
     }
 
     stale = old_waiting

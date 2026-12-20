@@ -285,7 +285,7 @@ describe('SalesAssistant failure recovery', () => {
     api.reconcileTask.mockResolvedValue({
       outcome: 'NOT_WRITTEN',
       task: restoredTask,
-      message: '已核对：上次确认未写入客户活动，已恢复确认卡片，可继续确认、修改或取消。',
+      message: '核对完成：上次确认没有写入，已回到确认卡，可以继续确认、修改或取消。',
       followup_turn_id: null,
     })
     api.getConversation.mockResolvedValue(conversation(restoredTask))
@@ -324,7 +324,7 @@ describe('SalesAssistant failure recovery', () => {
     api.reconcileTask.mockResolvedValue({
       outcome: 'WRITTEN',
       task: followupTask,
-      message: '已核对：客户活动已写入，正在继续后续整理。',
+      message: '核对完成：已保存，这条跟进在客户追踪。正在继续后续整理。',
       followup_turn_id: 'turn-followup',
     })
     api.getConversation

@@ -448,8 +448,8 @@ def test_written_activity_is_a_result_block() -> None:
     result = envelope.blocks[0]
     assert result.type == "action_result"
     assert result.status == "SUCCESS"
-    assert result.title == "活动已写入"
-    assert result.message == "客户活动"
+    assert result.title == "已保存"
+    assert result.message == "写到了客户追踪，这家客户的跟进记录，可以点开核对。"
     assert result.message != result.title
 
 
@@ -466,8 +466,10 @@ def test_written_activity_lists_accepted_snapshot_facts_once() -> None:
     envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
     result = envelope.blocks[0]
     assert result.type == "action_result"
-    assert result.title == "活动已写入"
-    assert result.message == "客户：上海期货信息技术有限公司\n活动类型：微信跟进\n下一步：11 月 15 日跟进付款"
+    assert result.title == "已保存：上海期货信息技术有限公司 · 微信跟进"
+    assert result.message == (
+        "下一步：11 月 15 日跟进付款\n写到了客户追踪，上海期货信息技术有限公司的跟进记录，可以点开核对。"
+    )
     assert "活动已写入" not in result.message
     assert "不该出现的候选正文" not in result.message
 
@@ -1366,7 +1368,7 @@ def test_history_keeps_the_chosen_kind_submitted_and_read_only() -> None:
 
 
 def test_confirmation_names_the_chosen_kind_and_offers_only_its_family_inline() -> None:
-    """Meeting and follow-up content differ: crossing the family is 「修改内容」, never an inline kind tile."""
+    """Meeting and follow-up content differ: crossing the family is said in a sentence, never an inline tile."""
     preview = _preview(
         activity_kind="WECHAT_FOLLOW_UP",
         channel_status="recognized",
@@ -1386,9 +1388,11 @@ def test_confirmation_names_the_chosen_kind_and_offers_only_its_family_inline() 
     assert fact.status_label == "已选择"
     assert fact.source == "你选择：微信跟进"
     assert [option.value for option in fact.options] == list(FOLLOW_UP_KINDS)
-    assert interaction.secondary_action is not None and interaction.secondary_action.value == "request_edit"
+    # The only two commands are 「取消」 and 「确认写入」: a content change is typed, not a form (CRM-296).
+    assert interaction.secondary_action is None and interaction.form_revision == 1
     # The inline edit echoes form_revision; a card issued without one cannot offer it.
     legacy = project(_confirmation(preview, form_revision=None))
+    assert legacy.form_revision is None
     assert not next(item for item in legacy.facts if item.key == "activity_kind").options
 
 
@@ -1809,7 +1813,7 @@ def test_activity_edit_and_reject_reasons_are_active_only_without_adding_primary
     assert old.state == "READ_ONLY" and old.submit_action_id is None and old.secondary_action is None
     assert not old.cancel_reasons and not next(fact for fact in old.facts if fact.key == "activity_kind").options
     assert [option.value for option in live.options] == ["confirm", "cancel"] and live.options[0].disabled
-    assert live.secondary_action.value == "request_edit"
+    assert live.secondary_action is None and live.form_revision == wait.form_revision
     assert [reason.value for reason in live.cancel_reasons] == [
         "wrong_customer", "wrong_content", "should_not_record", "other",
     ]
@@ -2123,8 +2127,8 @@ def test_activity_written_replays_candidate_customer_name_when_activity_already_
     envelope = project_assistant_message(msg, active_waiting=False, active_boundary=False)
     assert envelope is not None
     result = next(block for block in envelope.blocks if block.type == "action_result")
-    assert result.title == "活动已写入"
-    assert result.message == "客户：示例保险股份有限公司\n活动类型：线上会议"
+    assert result.title == "已保存：示例保险股份有限公司 · 线上会议"
+    assert result.message == "写到了客户追踪，示例保险股份有限公司的会议纪要，可以点开核对。"
     assert result.entity_ref is not None
     assert result.entity_ref.display_name == "示例保险股份有限公司"
     assert result.subject is not None
@@ -2169,7 +2173,9 @@ def test_uncommitted_candidate_customer_is_not_treated_as_committed() -> None:
     envelope = project_assistant_message(msg, active_waiting=False, active_boundary=False)
     assert envelope is not None
     result = next(block for block in envelope.blocks if block.type == "action_result")
-    assert result.message == "活动类型：线上会议"
+    # An unaccepted customer never names the record; the kind alone is known.
+    assert result.title == "已保存 · 线上会议"
+    assert result.message == "写到了客户追踪，这家客户的会议纪要，可以点开核对。"
     assert result.entity_ref is None
 
 

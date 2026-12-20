@@ -132,8 +132,10 @@ async function assertNoOverflow(page: Page): Promise<void> {
 
 test('activity confirmation keeps facts visible and folds the basis', async ({ page }) => {
   await openWith(page, [activityBlock('ACTIVE')], null, '确认后写入这条客户活动？')
-  await expect(page.getByRole('heading', { name: '确认写入客户活动' })).toBeVisible()
-  await expect(page.getByText('待确认', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '确认后写入客户跟进' })).toBeVisible()
+  await expect(page.getByText('等你确认', { exact: true })).toBeVisible()
+  // CRM-296: the card has exactly two commands; a content change is typed, never a 「修改内容」 form.
+  await expect(page.getByRole('button', { name: '修改内容' })).toHaveCount(0)
   await expect(page.getByText('本次将写入 CRM')).toHaveCount(0)
   await expect(page.getByText('等待你确认')).toHaveCount(0)
   await expect(page.getByText('今天通过微信对齐了合同和发票。计划 11 月 15 日跟进付款。')).toBeVisible()

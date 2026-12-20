@@ -51,6 +51,7 @@ from app.services.agent.ui.schemas import (
     ProcessBlock,
     ProcessItem,
     ProcessItemCall,
+    ReopenConfirmationAction,
     RetryAction,
     TableBlock,
     TextBlock,
@@ -94,7 +95,9 @@ if TYPE_CHECKING:
     from app.services.agent.ui.schemas import CompositePart
     from app.services.assistant.contracts import (
         ActivityPreview,
+        ActivityWriteConfirmation,
         ProposalCandidate,
+        ProposalConfirmation,
         TaskDraft,
         TaskWaiting,
     )
@@ -232,6 +235,12 @@ def _message_links(message: ConversationMessage) -> list[ConversationLink]:
 
     links = list(message.links)
     task = message.task
+    if message.write_refused and message.write_reopenable and message.ui is not None:
+        # 「查看权限」 beside a write a permission change refused: the customers page shows responsibility.
+        link = ConversationLink(page="customers", label="查看权限")
+        if link not in links:
+            links.append(link)
+        return links
     if (
         message.ui is None or task is None or message.outcome == "failure" or message.error_code is not None
         or not isinstance(task.follow_up_disposition, dict)
@@ -669,14 +678,34 @@ def _project_message_blocks(
             projected_blocks.extend(_display_slot(query_projection.display_blocks))
         if query_projection.interaction is not None:
             projected_blocks.append(query_projection.interaction)
+        query_route: Literal["QUERY", "WORKFLOW", "CLARIFY"] = query_projection.route
+        waiting = message.task.waiting if message.task is not None else None
+        if query_projection.interaction is None and waiting is not None and message.query_ui is not None \
+                and message.query_ui.get("write_merge") is True:
+            # 先查再写: the answer nominated this wait, so its card closes the same message. The answer
+            # is already the prose, so the card contributes its interaction alone (one display, one card).
+            try:
+                projected_blocks.extend(
+                    _waiting_blocks(
+                        message, waiting, active=active_waiting, submitted_kind=submitted_kind,
+                        include_prose=False, handled=handled,
+                    )
+                )
+                query_route = "WORKFLOW"
+            except (ValidationError, ValueError):
+                return _envelope(message, _degraded_blocks(message, lead, result), route="WORKFLOW")
         return _envelope(
             message,
             tuple(projected_blocks),
-            route=query_projection.route,
+            route=query_route,
             actions=(*query_projection.actions, *_loop_actions(message)),
             result_set_id=query_projection.result_set_id,
             analysis_context_chips=query_projection.analysis_context_chips,
         )
+    if message.write_refused:
+        # 「没有写入」 for a permission change: why nothing was written, the way back to the card, and
+        # where to check access. The retired card itself is not rendered again until the owner returns.
+        return _envelope(message, (*lead, _write_refused_notice(message)), route="WORKFLOW")
     prefix = (*lead, result) if result is not None else lead
     if message.outcome == "proposal_unavailable":
         text = _plain(message.text) or _UNAVAILABLE
@@ -1059,6 +1088,29 @@ def _waiting_blocks(
     return tuple(blocks)
 
 
+def _write_refused_notice(message: ConversationMessage) -> NoticeBlock:
+    task = message.task
+    customer = (
+        _plain(task.draft.customer.value)
+        if task is not None and isinstance(task.draft.customer.value, str)
+        else ""
+    )
+    return NoticeBlock(
+        id="b_notice_reply_1",
+        type="notice",
+        tone="warning",
+        title=f"没有写入：你对{customer}的权限已变化" if customer else "没有写入：你的权限已变化",
+        text=dedupe_reply_text(REPLY_CARD_SPECS["cannot_handle"], _plain(message.text)),
+        # The server signs the card again on request and re-checks the permission on every confirm; the
+        # command is offered only while the task still qualifies (the read model checks the live task).
+        actions=[
+            ReopenConfirmationAction(
+                type="reopen_confirmation", action_id=f"reopen:{task.public_id}", label="回到确认卡"
+            )
+        ] if task is not None and message.write_reopenable else [],
+    )
+
+
 def _project_reply_block(message: ConversationMessage, text: str) -> TextBlock | NoticeBlock:
     """Project a standalone or waiting-attached prose reply; only explicit chitchat may be plain text."""
 
@@ -1228,6 +1280,8 @@ def _waiting_interaction(
                 if waiting.field == "intent"
                 else "select_contact"
                 if waiting.field == "contact_select"
+                else "use_existing_entity"
+                if waiting.field == "entity_duplicate"
                 else "resolve_contact_conflict"
                 if waiting.field == "contact_mobile_conflict"
                 else "select_customer"
@@ -1257,24 +1311,29 @@ def _confirmation(
     confirm_disabled = False
     if payload.kind == "activity_write":
         business_action = "confirm_activity_write"
-        # The inline kind edit echoes form_revision; a card issued without one only offers 「修改内容」.
+        # The inline kind edit echoes form_revision. The rows the owner's last edit moved keep the value
+        # they showed before it, whatever the card's state, because both come from this card's snapshot.
         facts = _activity_facts(
-            payload.preview, editable=active, revisable=active and waiting.form_revision is not None
+            payload.preview,
+            editable=active,
+            revisable=active and waiting.form_revision is not None,
+            edits=message.task.edits if message.task is not None else None,
         )
-        confirm_label = "确认写入"
         confirm_disabled = payload.preview.channel_status == "required"
     else:
         business_action = "confirm_proposal"
         facts = _proposal_facts(payload.candidate, message)
-        confirm_label = "确认"
+    confirm_label, cancel_label = _confirmation_labels(payload)
     edit_enabled = active and payload.kind == "activity_write"
+    # A card answered on this page keeps its outcome after a reload: 已确认 or 已取消, never 历史.
+    answered = not active and payload.kind == "activity_write" and message.card_outcome is not None
     return InteractionBlock(
         id="b_interaction_1",
         type="interaction",
         interaction_id=_interaction_id(message),
         interaction_type="confirmation",
         business_action=business_action,
-        state="ACTIVE" if active else "READ_ONLY",
+        state="ACTIVE" if active else "SUBMITTED" if answered else "READ_ONLY",
         prompt=prompt,
         facts=facts,
         options=[
@@ -1284,12 +1343,14 @@ def _confirmation(
                 disabled=not active or confirm_disabled,
                 description="先选择活动类型" if confirm_disabled else None,
             ),
-            InteractionOption(value="cancel", label="取消", disabled=not active),
+            InteractionOption(value="cancel", label=cancel_label, disabled=not active),
         ],
         selection_mode="single",
         submit_on_select=active,
+        submitted_values={"choice": message.card_outcome} if answered else None,
         submit_action_id=action_id if active else None,
-        secondary_action=InteractionOption(value="request_edit", label="修改内容") if edit_enabled else None,
+        # 「修改内容」 is retired (CRM-296): a change is said in a sentence and answered in place. The kind
+        # tiles keep echoing form_revision, and a cancellation may still say why.
         form_revision=waiting.form_revision if edit_enabled else None,
         cancel_reasons=[
             InteractionOption(value="wrong_customer", label="客户不对"),
@@ -1300,9 +1361,29 @@ def _confirmation(
     )
 
 
+# Each proposal names the act its two buttons perform, instead of a bare 「确认 / 取消」.
+_PROPOSAL_BUTTONS: dict[str, tuple[str, str]] = {
+    "opportunity_create": ("确认新建", "暂不新建"),
+    "opportunity_stage": ("确认推进", "暂不推进"),
+    "opportunity_lose": ("确认标记", "暂不标记"),
+    "follow_up_task_create": ("建任务", "先不用"),
+}
+
+
+def _confirmation_labels(payload: ActivityWriteConfirmation | ProposalConfirmation) -> tuple[str, str]:
+    if payload.kind == "activity_write":
+        return "确认写入", "取消"
+    return _PROPOSAL_BUTTONS.get(payload.proposal_kind, ("确认", "取消"))
+
+
 def _activity_facts(
-    preview: ActivityPreview, *, editable: bool, revisable: bool
+    preview: ActivityPreview, *, editable: bool, revisable: bool, edits: dict[str, str] | None = None
 ) -> list[InteractionConfirmationFact]:
+    moved = edits or {}
+
+    def previous(key: str) -> str | None:
+        return moved.get(key)
+
     facts: list[InteractionConfirmationFact] = []
     kind_label = _KIND_LABELS.get(preview.activity_kind or "", "") or "请选择本次活动的主渠道"
     _add_fact(facts, "customer", "客户", preview.customer_name, group="write")
@@ -1311,17 +1392,19 @@ def _activity_facts(
     from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
     summary_text = strip_internal_action_ids(preview.summary) if preview.summary else None
-    _add_fact(facts, "summary", "摘要", summary_text, group="write", preserve_markdown=True)
+    _add_fact(
+        facts, "summary", "摘要", summary_text, group="write", preserve_markdown=True, previous=previous("summary")
+    )
     participants = _participants(preview.content_json)
     summary_already_has_participants = bool(
         summary_text and ("**参会人员**" in summary_text or "参会人员：" in summary_text)
     )
     if not summary_already_has_participants:
-        _add_fact(facts, "participants", "参会角色", participants, group="write")
-    _add_communication_time_fact(facts, preview.content_json)
+        _add_fact(facts, "participants", "参会角色", participants, group="write", previous=previous("participants"))
+    _add_communication_time_fact(facts, preview.content_json, previous=previous("communication_time"))
     clean_next_action = strip_internal_action_ids(preview.next_action) if preview.next_action else ""
     if clean_next_action:
-        _add_fact(facts, "next_action", "下一步", clean_next_action, group="write")
+        _add_fact(facts, "next_action", "下一步", clean_next_action, group="write", previous=previous("next_action"))
     elif preview.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}:
         _add_fact(facts, "next_action", "下一步", "未提供行动项", group="write")
     from app.services.assistant.temporal_evidence import confirmation_time_labels
@@ -1331,16 +1414,18 @@ def _activity_facts(
     except ValidationError:
         commitment_line, follow_override = None, None
     _add_fact(facts, "customer_commitment", "客户承诺", commitment_line, group="write")
-    if not _add_follow_time_fact(facts, preview):
+    if not _add_follow_time_fact(facts, preview, previous=previous("next_follow_time")):
         follow_time = follow_override or preview.next_follow_time_text or preview.next_follow_time
-        _add_fact(facts, "next_follow_time", "跟进时间", follow_time, group="write")
+        _add_fact(
+            facts, "next_follow_time", "跟进时间", follow_time, group="write", previous=previous("next_follow_time")
+        )
     legacy_label = preview.channel_status_label or ""
     status_label = (
         "历史"
         if not editable and preview.activity_kind
         else ("已识别" if legacy_label in _LEGACY_ORIGINS else preview.channel_status_label)
     )
-    # Inline edits stay inside the meeting/follow-up family; crossing it is 「修改内容」 (rescored).
+    # Inline edits stay inside the meeting/follow-up family; crossing it means saying the change again.
     options = [
         InteractionOption(value=kind, label=_KIND_LABELS[kind])
         for kind in preview.channel_options
@@ -1355,6 +1440,7 @@ def _activity_facts(
         status_label=status_label,
         source=_kind_source(preview, legacy_label),
         options=options,
+        previous=previous("activity_kind"),
     )
     comparison = preview.comparison
     if comparison:
@@ -1369,6 +1455,14 @@ def _activity_facts(
         _add_fact(
             facts, "comparison_previous", "历史来源摘要", comparison.previous.quote,
             group="context", source=previous_source,
+        )
+        # 「和上次跟进相比」 shows the one change the server verified and its explanation, never a
+        # momentum signal (CRM-103): what moved, in the server's words, with the previous date it names.
+        if comparison.previous_date:
+            _add_fact(facts, "comparison_previous_date", "和上次跟进相比", comparison.previous_date, group="context")
+        _add_fact(
+            facts, "comparison_change", "变化", _COMPARISON_KIND_LABELS.get(comparison.kind, comparison.subject),
+            group="context", source=f"{comparison.subject}：{comparison.summary}",
         )
     elif preview.context_evidence:
         evidence = [
@@ -1387,9 +1481,24 @@ def _activity_facts(
     _add_fact(facts, "ignored_noise", "已忽略", preview.ignored_noise_summary, group="context")
     _add_fact(facts, "score", "内容质量", f"{preview.score} / 100", group="score")
     _add_fact(facts, "score_reason", "评分依据", preview.score_reason, group="score")
-    # At most ten business/type facts, three comparison facts and five detail facts.
-    # Optional notices share one fact; no terminal slice may discard frozen business data.
+    # The sentence the record was organized from, when the summary is not already that sentence.
+    raw_source = getattr(preview, "source_content", None)
+    source_quote = _plain(raw_source if isinstance(raw_source, str) else None)
+    if source_quote and source_quote != _plain(summary_text):
+        _add_fact(facts, "evidence_quote", "依据原话", _clip(source_quote, 200), group="context")
+    if len(facts) > 20:
+        # Frozen business facts and the edit marks are never dropped; the two conveniences are.
+        facts = [fact for fact in facts if fact.key not in {"evidence_quote", "comparison_previous_date"}]
+    if moved:
+        # Unchanged rows keep their order above; the rows the edit moved are grouped below them.
+        facts = [fact for fact in facts if fact.previous_value is None] + [
+            fact for fact in facts if fact.previous_value is not None
+        ]
     return facts
+
+
+# The server-verified change kinds as the card words them.
+_COMPARISON_KIND_LABELS: dict[str, str] = {"RESCHEDULE": "改期", "CUSTOMER_COMMITMENT": "客户承诺变化"}
 
 
 # Persisted previews carry the pre-CRM-78 recognition labels, which named the origin.
@@ -1419,7 +1528,9 @@ def _format_temporal_date(at: datetime, *, include_time: bool) -> str:
     return f"{label}{at:%H:%M}" if include_time else label
 
 
-def _add_communication_time_fact(facts: list[InteractionConfirmationFact], content_json: dict[str, object]) -> None:
+def _add_communication_time_fact(
+    facts: list[InteractionConfirmationFact], content_json: dict[str, object], *, previous: str | None = None
+) -> None:
     override = activity_edit_time(content_json, "communication_time")
     if override is not None:
         at, granularity = override
@@ -1431,6 +1542,7 @@ def _add_communication_time_fact(facts: list[InteractionConfirmationFact], conte
                 _format_temporal_date(at, include_time=granularity == "DATETIME"),
                 group="write",
                 source=None,
+                previous=previous,
             )
             return
         # A cleared override restores the original evidence, exactly as the write does.
@@ -1457,6 +1569,7 @@ def _add_communication_time_fact(facts: list[InteractionConfirmationFact], conte
             _format_temporal_date(mention.resolved_at, include_time=mention.granularity == "DATETIME"),
             group="write",
             source=f"原话：“{_plain(mention.raw_text)}”",
+            previous=previous,
         )
         return
 
@@ -1499,7 +1612,9 @@ def _follow_time_source(preview: ActivityPreview, raw: str) -> str | None:
     return "；".join(parts) or None
 
 
-def _add_follow_time_fact(facts: list[InteractionConfirmationFact], preview: ActivityPreview) -> bool:
+def _add_follow_time_fact(
+    facts: list[InteractionConfirmationFact], preview: ActivityPreview, *, previous: str | None = None
+) -> bool:
     """Show the frozen write instant itself; the spoken phrase is only its evidence."""
 
     if preview.next_follow_time is None or preview.next_follow_time_granularity not in {"DATE", "DATETIME"}:
@@ -1522,6 +1637,7 @@ def _add_follow_time_fact(facts: list[InteractionConfirmationFact], preview: Act
         group="write",
         status_label="默认时刻" if defaulted else None,
         source=_follow_time_source(preview, raw),
+        previous=previous,
     )
     return True
 
@@ -1747,7 +1863,7 @@ def _text_input(
             )
         ],
         allow_blank=False,
-        submit_label="提交",
+        submit_label="把勾选的标为已完成",
         submit_action_id=action_id if active else None,
         gate_stage=waiting.gate_stage,
     )
@@ -1827,7 +1943,7 @@ def _result_block(message: ConversationMessage) -> ActionResultBlock | None:
         title, detail, entity, subject = _entity_result(message)
         hook = entity_capability(message.entity_receipt.kind).result_hook
     elif message.outcome == "activity_written":
-        title, detail = "活动已写入", _result_message(message)
+        title, detail = _written_activity_receipt(message, customer_name)
         activity_id = message.projection.activity_public_id if message.projection else None
         activity = next((
             receipt for receipt in message.task.committed
@@ -1943,6 +2059,23 @@ def _committed_customer_name(task: AssistantTaskView | None) -> str:
     ):
         return _plain(task.draft.customer.value)
     return ""
+
+
+def _written_activity_receipt(message: ConversationMessage, customer_name: str | None) -> tuple[str, str]:
+    """The saved title (customer and kind) and where it landed; the success is said once."""
+
+    task = message.task
+    kind = _KIND_LABELS.get(task.activity_kind or "", "") if task is not None else ""
+    title = "已保存" + (f"：{customer_name}" if customer_name else "") + (f" · {kind}" if kind else "")
+    facts = [
+        line for line in _result_message(message).splitlines()
+        if not line.startswith(("客户：", "活动类型：")) and line != "客户活动"
+    ]
+    minutes = task is not None and task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}
+    facts.append(
+        f"写到了客户追踪，{customer_name or '这家客户'}的{'会议纪要' if minutes else '跟进记录'}，可以点开核对。"
+    )
+    return title, "\n".join(facts)
 
 
 def _result_message(message: ConversationMessage) -> str:
@@ -2300,6 +2433,7 @@ def _add_fact(
     source: str | None = None,
     options: list[InteractionOption] | None = None,
     preserve_markdown: bool = False,
+    previous: str | None = None,
 ) -> None:
     if value is None:
         return
@@ -2315,6 +2449,7 @@ def _add_fact(
             status_label=status_label,
             source=_clip(source, 1000) if source else None,
             options=options or [],
+            previous_value=_clip(previous, 10000) if previous else None,
         )
     )
 

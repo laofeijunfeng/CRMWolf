@@ -1,4 +1,6 @@
 # ruff: noqa: TC001 -- Pydantic resolves these contract imports at runtime.
+# ruff: noqa: RUF002, RUF003 -- Chinese docstrings and comments use native punctuation.
+
 """Structured nominations and internal results for the CRM-293 query loop.
 
 Every model is closed and strict: the model cannot add a tool, widen a scope, or invent an entity.
@@ -30,9 +32,12 @@ LoopAction: TypeAlias = Literal[
     "answer",
     "ask",
     "cannot_answer",
-    "handoff_write",
+    "nominate_write",
     "answer_wait",
 ]
+
+# Unopened writes: the model may only name a page target; copy and link come from the server table.
+PageKey: TypeAlias = Literal["leads", "payments", "contracts", "invoices", "customers", "follow_up_tasks"]
 
 
 class QueryRecordsCall(QueryContractModel):
@@ -108,6 +113,8 @@ class LoopAnswer(QueryContractModel):
     text: str = Field(min_length=1, max_length=4_000)
     # Follow-up questions shown above the input; the server issues them as ask_question actions.
     suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
+    # 先查再写：同一条回答里提名一个写入能力；服务端还要看到至少一次成功的只读调用才受理。
+    capability: str | None = Field(default=None, max_length=64)
 
 
 class ThresholdAsk(QueryContractModel):
@@ -154,12 +161,29 @@ class CannotAnswer(QueryContractModel):
     ]
     missing: str = Field(default="", max_length=1_000)
     alternatives: list[AlternativeQuestion] = Field(default_factory=list, max_length=3)
+    # 没开放的写入指向对应页面（封闭枚举）；文案与链接由服务端映射。
+    page: PageKey | None = None
 
 
-class HandoffWriteCall(QueryContractModel):
-    action: Literal["handoff_write"]
-    # Empty means the existing write intake decides; a named capability must be registered.
-    capability: str | None = Field(default=None, max_length=64)
+class NominateWriteCall(QueryContractModel):
+    """写入提名：只报哪一类写入；服务端裁决后开任务、出确认卡，不带字段值、评分或对象引用。"""
+
+    action: Literal["nominate_write"]
+    capability: str = Field(min_length=1, max_length=64)
+
+
+class LoopCorrection(QueryContractModel):
+    """修正待确认草稿的一项：字段、新值、以及原话里连续的引文。"""
+
+    field: str = Field(min_length=1, max_length=64)
+    value: str | None = Field(default=None, max_length=2_000)
+    quote: str = Field(min_length=1, max_length=2_000)
+
+    @model_validator(mode="after")
+    def quote_is_not_blank(self) -> Self:
+        if not self.quote.strip():
+            raise ValueError("correction requires a verbatim quote")
+        return self
 
 
 class AnswerWaitCall(QueryContractModel):
@@ -169,11 +193,21 @@ class AnswerWaitCall(QueryContractModel):
     field: str | None = Field(default=None, max_length=64)
     value: str | None = Field(default=None, max_length=2_000)
     quote: str | None = Field(default=None, max_length=2_000)
+    # 一句话改多项：1 到 6 项，每项都带原话引文；旧的单字段 field/value/quote 继续可用。
+    corrections: list[LoopCorrection] = Field(default_factory=list, max_length=6)
 
     @model_validator(mode="after")
     def correction_needs_quote(self) -> Self:
-        if self.answer_kind == "correction" and not (self.quote or "").strip():
-            raise ValueError("correction requires a verbatim quote")
+        if self.answer_kind == "correction":
+            single = bool((self.quote or "").strip())
+            if not single and not self.corrections:
+                raise ValueError("correction requires a verbatim quote")
+            if single and not self.field:
+                raise ValueError("correction requires a field")
+            if self.corrections and single:
+                raise ValueError("correction takes either corrections or field/value/quote")
+            if any(not item.field.strip() for item in self.corrections):
+                raise ValueError("correction requires a field")
         return self
 
 
@@ -183,7 +217,7 @@ LoopNomination: TypeAlias = Annotated[
     | LoopAnswer
     | AskNomination
     | CannotAnswer
-    | HandoffWriteCall
+    | NominateWriteCall
     | AnswerWaitCall,
     Field(discriminator="action"),
 ]
@@ -236,11 +270,13 @@ class LoopNominationFlat(QueryContractModel):
     missing: str = Field(default="", max_length=1_000)
     alternatives: list[str] = Field(default_factory=list, max_length=3)
     capability: str | None = Field(default=None, max_length=64)
+    page: PageKey | None = None
     target_wait_id: str | None = Field(default=None, max_length=64)
     answer_kind: Literal["field_value", "supplement", "correction", "confirm"] | None = None
     field: str | None = Field(default=None, max_length=64)
     value: str | None = Field(default=None, max_length=2_000)
     quote: str | None = Field(default=None, max_length=2_000)
+    corrections: list[LoopCorrection] = Field(default_factory=list, max_length=6)
     suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
@@ -263,10 +299,16 @@ class LoopNominationFlat(QueryContractModel):
             raise ValueError("registered_ambiguity requires ambiguity_key")
         if self.action == "cannot_answer" and self.reason is None:
             raise ValueError("cannot_answer requires reason")
+        if self.action == "nominate_write" and not (self.capability or "").strip():
+            raise ValueError("nominate_write requires capability")
         if self.action == "answer_wait" and not (self.target_wait_id or "").strip():
             raise ValueError("answer_wait requires target_wait_id")
-        if self.answer_kind == "correction" and not (self.quote or "").strip():
-            raise ValueError("correction requires a verbatim quote")
+        if self.answer_kind == "correction":
+            single = bool((self.quote or "").strip())
+            if not single and not self.corrections:
+                raise ValueError("correction requires a verbatim quote")
+            if self.corrections and single:
+                raise ValueError("correction takes either corrections or field/value/quote")
         return self
 
 
@@ -276,7 +318,9 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
     if flat.action == "today_focus":
         return TodayFocusCall(action="today_focus")
     if flat.action == "answer":
-        return LoopAnswer(action="answer", text=flat.text or "", suggestions=flat.suggestions)
+        return LoopAnswer(
+            action="answer", text=flat.text or "", suggestions=flat.suggestions, capability=flat.capability
+        )
     if flat.action == "ask":
         if flat.ask_kind == "threshold":
             assert flat.query is not None
@@ -311,9 +355,10 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
                 for label in flat.alternatives
                 if label.strip()
             ],
+            page=flat.page,
         )
-    if flat.action == "handoff_write":
-        return HandoffWriteCall(action="handoff_write", capability=flat.capability)
+    if flat.action == "nominate_write":
+        return NominateWriteCall(action="nominate_write", capability=(flat.capability or "").strip())
     return AnswerWaitCall(
         action="answer_wait",
         target_wait_id=flat.target_wait_id or "",
@@ -321,6 +366,7 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
         field=flat.field,
         value=flat.value,
         quote=flat.quote,
+        corrections=flat.corrections,
     )
 
 
@@ -394,7 +440,7 @@ class LoopResult(BaseModel):
         "answer",
         "ask",
         "cannot_answer",
-        "handoff_write",
+        "nominate_write",
         "answer_wait",
         "stopped",
         "budget_exhausted",
@@ -414,8 +460,8 @@ class LoopResult(BaseModel):
     error_code: str | None = None
     # A server-issued threshold clarification (serialized IssuedLoopClarification).
     clarification: dict[str, object] | None = None
-    # A write handoff is executed by ConversationService using the existing write intake.
-    handoff: dict[str, object] | None = None
+    # 写入提名（kind=nominate_write 或带能力的 answer）：服务端据此开任务、出确认卡，不直接写。
+    write_nomination: dict[str, object] | None = None
     # A wait answer is executed by ConversationService using the existing task submit boundary.
     wait_answer: dict[str, object] | None = None
     # The follow-up questions issued as ask_question actions in suggested_actions.
@@ -423,6 +469,8 @@ class LoopResult(BaseModel):
     # Why the loop ended the way it did: the cannot_answer reason, with the model's own words on what is missing.
     outcome_reason: str | None = None
     outcome_detail: str = ""
+    # The page an unopened write points to when the model named one (cannot_answer.page).
+    page_target: str | None = None
 
 
 # The two「没覆盖的问题」reasons: what the data layer cannot express today, counted separately from the rest.
@@ -471,6 +519,7 @@ __all__ = [
     "LoopAction",
     "LoopAnswer",
     "LoopAsk",
+    "LoopCorrection",
     "LoopNomination",
     "LoopNominationFlat",
     "LoopNominationRoot",
@@ -484,6 +533,8 @@ __all__ = [
     "LoopTraceStepStatus",
     "LoopTraceToolCall",
     "LoopUserPreferences",
+    "NominateWriteCall",
+    "PageKey",
     "QueryRecordsCall",
     "ReanswerMode",
     "RegisteredAmbiguityAsk",

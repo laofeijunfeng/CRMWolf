@@ -109,6 +109,9 @@ class AssistantTaskView(BaseModel):
     proposal_outcome: Literal["proposal_failed", "proposal_rejected"] | None = None
     reconciliation_required: bool = False
     profile_proposals: list[ProfileProposalRowView] | None = None
+    # The confirmation card's rows the owner's last edit moved, keyed by card fact, with the value each
+    # row showed before. Derived from the edit's audit row; absent on a card no edit produced.
+    edits: dict[str, str] | None = None
 
     @model_validator(mode="after")
     def match_processing_pointer(self) -> AssistantTaskView:
@@ -180,6 +183,8 @@ class SubmitInputRequest(BaseModel):
         "revise_confirmation_metadata",
         "submit_form",
         "request_edit",
+        # CRM-296: sign again the confirmation card of a write a permission change refused before writing.
+        "reopen_confirmation",
     ]
     text: str | None = Field(default=None, max_length=100_000)
     choice: str | None = Field(default=None, max_length=64)
@@ -216,6 +221,11 @@ class SubmitInputRequest(BaseModel):
                 raise ValueError("cancelling or deferring a form carries no values")
         if self.kind == "request_edit" and (self.choice is not None or self.text is not None):
             raise ValueError("request_edit takes no choice or text")
+        if self.kind == "reopen_confirmation" and (
+            self.choice is not None or self.text is not None or self.action_id is not None
+            or self.expected_version is not None
+        ):
+            raise ValueError("reopen_confirmation takes no choice, text, action or version")
         if (self.choices is not None or self.suppress_week) and self.kind != "submit_field":
             raise ValueError("choices/suppress_week are only valid for submit_field")
         if self.suppress_week and self.choices is None:

@@ -82,6 +82,8 @@ class AssistantInput(BaseModel):
     reason: str | None = None
     # Natural-language correction: the exact quote the model bound the change to.
     correction_quote: str | None = Field(default=None, max_length=2000)
+    # One sentence correcting several fields: every quote the model bound a change to.
+    correction_quotes: list[str] | None = Field(default=None, max_length=6)
 
 
 class CoordinatorReply(BaseModel):
@@ -194,6 +196,9 @@ class AssistantCoordinator:
 
         if waiting is not None:
             return await self._answer_waiting(db, task, waiting, user_input, reporter=reporter)
+
+        if user_input.kind == "reopen_confirmation":
+            return self._reopen_confirmation(db, task)
 
         if user_input.text:
             from app.services.assistant.temporal_evidence import (
@@ -1328,12 +1333,18 @@ class AssistantCoordinator:
         self, db: Session, task: AssistantTask, values: dict[str, JsonValue], *,
         reporter: ProgressReporter, correction: bool = False,
         submitted: dict[str, JsonValue] | None = None, quote: str | None = None,
+        quotes: list[str] | None = None,
     ) -> CoordinatorOutcome:
+        from app.services.assistant.activity_marks import changed_marks
         from app.utils.time import business_now
         self._require_editable_activity(task)
 
+        before_draft = load_draft(task)
+        previous: dict[str, str] = {}
         try:
-            draft, changed = apply_activity_edits(load_draft(task), values, anchor=business_now())
+            draft, changed = apply_activity_edits(before_draft, values, anchor=business_now())
+            # What the card showed before this edit; only the fields that moved get a strikethrough old value.
+            previous = changed_marks(before_draft, draft)
         except ActivityEditValidationError as exc:
             label = EDITABLE_ACTIVITY_FIELD_LABELS.get(exc.field, "这项")
             if correction:
@@ -1351,6 +1362,7 @@ class AssistantCoordinator:
         scored = await self._rescore_edited_draft(db, task, draft, reporter)
         if isinstance(scored, CoordinatorOutcome):
             return scored
+        cited = [item for item in (quotes or []) if item] or ([quote] if quote else [])
         return await self._prepare_confirmation(
             db,
             task,
@@ -1358,7 +1370,13 @@ class AssistantCoordinator:
             pending_draft=scored,
             edit_action="correct_activity_draft" if correction else "edit_activity_draft",
             # The audit trail keeps what the user said and what it replaced, as feedback corpus.
-            edit_input={"fields": list(values), "values": values, **({"quote": quote} if quote else {})},
+            edit_input={
+                "fields": list(values),
+                "values": values,
+                **({"previous": previous} if previous else {}),
+                **({"quote": cited[0]} if cited else {}),
+                **({"quotes": cited} if len(cited) > 1 else {}),
+            },
         )
 
     async def _answer_proposal_form(
@@ -1422,6 +1440,7 @@ class AssistantCoordinator:
             return await self._apply_activity_edit(
                 db, task, user_input.values or {}, reporter=reporter, correction=True,
                 quote=user_input.correction_quote,
+                quotes=user_input.correction_quotes,
             )
         if user_input.kind == "text" and user_input.text:
             from app.services.assistant.temporal_evidence import (
@@ -1473,8 +1492,17 @@ class AssistantCoordinator:
             _t0 = _time.monotonic()
             updated, message = await execute_confirmation(db, task, writer=self._writer)
             reporter.stage_done(mk_stage("write"), ms=int((_time.monotonic() - _t0) * 1000))
+            # A permission change refused the write before anything was written: the card is retired, the
+            # content stays, and the reply offers the way back to it (the server re-checks on confirm).
+            refused = updated.waiting_type is None and updated.last_error_code == "PERMISSION_DENIED"
             return CoordinatorOutcome(
-                reply=CoordinatorReply(task_public_id=updated.public_id, status=updated.status, message=message),
+                reply=CoordinatorReply(
+                    task_public_id=updated.public_id,
+                    status=updated.status,
+                    message=message,
+                    card="write_refused" if refused else None,
+                    reply_category="cannot_handle" if refused else None,
+                ),
                 task=updated,
                 start_followup=any(item.get("kind") == "customer_activity" for item in updated.committed_json or []),
             )
@@ -1493,11 +1521,20 @@ class AssistantCoordinator:
             CoordinatorReply(
                 task_public_id=result.task.public_id,
                 status=result.task.status,
-                message="未写入客户活动；可补充内容后重新整理。",
+                message="没有写入。需要时再说一次就行。",
                 reply_category="cancelled",
             ),
             result.task,
         )
+
+    def _reopen_confirmation(self, db: Session, task: AssistantTask) -> CoordinatorOutcome:
+        """「回到确认卡」: the same frozen content under a fresh card; nothing is re-organized here."""
+
+        from app.services.assistant.confirmation import reopen_activity_confirmation
+
+        updated, waiting = reopen_activity_confirmation(db, task)
+        # The card is the reply: its prompt is the message, so no second line of prose repeats it.
+        return self._waiting_outcome(updated, waiting.prompt)
 
     async def _answer_activity_kind(
         self,

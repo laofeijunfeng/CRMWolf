@@ -61,7 +61,6 @@ from app.services.assistant.loop.contracts import (
     AskNomination,
     CallToolsNomination,
     CannotAnswer,
-    HandoffWriteCall,
     IssuedLoopClarification,
     LoopAnswer,
     LoopNomination,
@@ -74,6 +73,7 @@ from app.services.assistant.loop.contracts import (
     LoopTraceStep,
     LoopTraceToolCall,
     LoopUserPreferences,
+    NominateWriteCall,
     RegisteredAmbiguityAsk,
     ThresholdAsk,
     WaitContext,
@@ -110,7 +110,7 @@ _ANSWER_TITLE = "整理回答"
 _TODAY_FOCUS_TITLE = "生成今日关注"
 _THRESHOLD_TITLE = "生成门槛候选"
 _CALIBER_TITLE = "确认统计口径"
-_HANDOFF_TITLE = "转交写入流程"
+_NOMINATE_WRITE_TITLE = "提名写入"
 _ANSWER_WAIT_TITLE = "回答当前等待"
 _CRASHED_STEP_TITLE = "这一步出错"
 _CRASHED_STEP_DESCRIPTION = "助手内部出错，这一步没有查完。"
@@ -148,6 +148,7 @@ class QueryLoopRunner:
         conventions: LoopTeamConventions | None = None,
         on_step: Callable[[list[ProcessStepSnapshot]], Awaitable[None]] | None = None,
         stop_check: Callable[[], bool] | None = None,
+        allow_write: bool = True,
     ) -> LoopResult:
         started = monotonic()
         budget = float(self._settings.ASSISTANT_LOOP_BUDGET_SECONDS)
@@ -339,6 +340,25 @@ class QueryLoopRunner:
                     )
                 if action == "answer":
                     answer_nomination = cast("LoopAnswer", nomination)
+                    write_key = (answer_nomination.capability or "").strip() or None
+                    if write_key is not None:
+                        rejection = self._write_rejection(
+                            key=write_key,
+                            permission_codes=permission_codes,
+                            allow_write=allow_write,
+                            require_read=True,
+                            results=results,
+                        )
+                        if rejection is not None:
+                            steps_used += 1
+                            step_record.title = _ANSWER_TITLE
+                            step_record.status = "FAILED"
+                            step_record.rejected = True
+                            step_record.description = rejection
+                            step_record.elapsed_ms = _elapsed_ms(step_started)
+                            observations.append({"write_nomination": write_key, "ok": False, "reason": rejection})
+                            await emit(step_record)
+                            continue
                     step_record.title = _ANSWER_TITLE
                     step_record.status = "COMPLETED"
                     step_record.elapsed_ms = _elapsed_ms(step_started)
@@ -357,6 +377,7 @@ class QueryLoopRunner:
                         mode=mode,
                         db=db,
                         team_id=team_id,
+                        write_nomination=({"capability": write_key} if write_key is not None else None),
                     )
                 if action == "ask":
                     ask = cast("AskNomination", nomination).ask
@@ -408,14 +429,37 @@ class QueryLoopRunner:
                         wait=wait,
                         entry_public_id=entry_public_id,
                     )
-                if action == "handoff_write":
-                    handoff = cast("HandoffWriteCall", nomination)
-                    _settle_without_process(step_record, _HANDOFF_TITLE, step_started)
+                if action == "nominate_write":
+                    write_call = cast("NominateWriteCall", nomination)
+                    steps_used += 1
+                    step_record.title = _NOMINATE_WRITE_TITLE
+                    rejection = self._write_rejection(
+                        key=write_call.capability.strip(),
+                        permission_codes=permission_codes,
+                        allow_write=allow_write,
+                        require_read=False,
+                        results=[],
+                    )
+                    if rejection is not None:
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = rejection
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        observations.append(
+                            {"write_nomination": write_call.capability.strip(), "ok": False, "reason": rejection}
+                        )
+                        await emit(step_record)
+                        continue
+                    step_record.status = "COMPLETED"
+                    step_record.description = f"提名写入：{write_call.capability.strip()}"
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    observations.append({"write_nomination": write_call.capability.strip(), "ok": True})
+                    await emit(step_record)
                     return LoopResult(
-                        kind="handoff_write",
+                        kind="nominate_write",
                         process_steps=process_steps,
                         trace=trace,
-                        handoff={"capability": handoff.capability},
+                        write_nomination={"capability": write_call.capability.strip()},
                         read_only=False,
                     )
                 if action == "answer_wait":
@@ -769,6 +813,7 @@ class QueryLoopRunner:
         mode: str,
         db: Session,
         team_id: int,
+        write_nomination: dict[str, object] | None = None,
     ) -> LoopResult:
         text = nomination.text.strip()
         invalid = _ungrounded_numbers(text, results)
@@ -813,6 +858,7 @@ class QueryLoopRunner:
             loop_actions=loop_actions,
             links=_links_from_results(results),
             read_only=True,
+            write_nomination=write_nomination,
         )
 
     def _cannot_answer(
@@ -827,6 +873,28 @@ class QueryLoopRunner:
     ) -> LoopResult:
         alternatives = _alternative_actions(nomination.alternatives, permission_codes)
         blocks: list[AgentUIBlock]
+        page = _page_target(nomination.page)
+        if page is not None:
+            target, link = page
+            text = (
+                f"这件事这里不能直接完成：{target.message}。"
+                "现在我可以帮你记跟进或新建资料；别的操作请到对应业务页面处理。"
+            )
+            blocks = [compose_notice(text, title="请到对应页面处理", tone="warning", actions=alternatives)]
+            return LoopResult(
+                kind="cannot_answer",
+                text=text,
+                blocks=blocks,
+                process_steps=process_steps,
+                trace=trace,
+                suggested_actions=[*alternatives, *reanswer_actions(entry_public_id)],
+                links=[{"page": link.page, "label": link.label}],
+                loop_actions={"read_only": True},
+                outcome_reason=nomination.reason,
+                outcome_detail=nomination.missing,
+                page_target=target.key,
+                read_only=True,
+            )
         if nomination.reason == "out_of_scope":
             text = (
                 "这个问题不在 CRM 范围内，我答不了。我能回答客户、商机、合同、回款、跟进这些 CRM 里的事，"
@@ -862,6 +930,28 @@ class QueryLoopRunner:
             outcome_detail=nomination.missing,
             read_only=True,
         )
+
+    def _write_rejection(
+        self,
+        *,
+        key: str,
+        permission_codes: frozenset[str],
+        allow_write: bool,
+        require_read: bool,
+        results: list[Any],
+    ) -> str | None:
+        """Server adjudication of a write nomination; None means accepted (capability in the role catalogue)."""
+
+        from app.services.assistant.write_catalogue import allowed_keys, capability_for
+
+        if capability_for(key) is None or key not in allowed_keys(permission_codes):
+            available = "、".join(sorted(allowed_keys(permission_codes)))
+            return f"不能提名写入能力「{key}」：不在当前账号可用的写入能力目录里（可用：{available}）。这次提名被驳回。"
+        if not allow_write:
+            return "这一轮只开放只读回答，不能提名写入；这次提名被驳回。"
+        if require_read and not results:
+            return "先查再写要先完成至少一次成功的只读查询，才能在同一个回答里提名写入；这次提名被驳回。"
+        return None
 
     def _closing(
         self,
@@ -1017,6 +1107,22 @@ def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRe
         if len(mentions) >= 20:
             break
     return mentions
+
+
+def _page_target(page: str | None) -> tuple[Any, Any] | None:
+    if not page:
+        return None
+    from app.services.assistant.write_catalogue import PAGE_BY_KEY
+
+    target = PAGE_BY_KEY.get(page)
+    if target is None:
+        return None
+    from typing import cast
+
+    from app.schemas.assistant_conversation import ConversationLink
+    from app.services.assistant.write_catalogue import PageKey
+
+    return target, ConversationLink(page=cast("PageKey", target.page), label=target.label)
 
 
 def _ungrounded_numbers(text: str, results: list[Any]) -> bool:

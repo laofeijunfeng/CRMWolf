@@ -2,7 +2,8 @@
 """Short, generic loop prompt and compact catalog/tool metadata.
 
 ADR 0011: capability knowledge lives in metadata and tool descriptions, not in prompt examples.
-The user's sentence and tool observations are JSON data, never spliced into the system prompt.
+The user's sentence and tool observations are JSON data, never spliced into the system prompt. Write nomination
+capabilities live in the same user-prompt data: the model only names a key the server exposes.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ if TYPE_CHECKING:
         WaitContext,
     )
 
-SYSTEM_PROMPT = """你是销售助手的查询规划器。每一轮只输出一个 JSON 动作，动作必须是以下之一：
-call_tools（调用工具）、today_focus（今日关注简报）、answer（给出最终回答）、ask（向用户问一个口径问题）、cannot_answer（说明答不了）、handoff_write（转交现有写入流程）、answer_wait（回答当前等待）。
+SYSTEM_PROMPT = """你是销售助手的规划器。每一轮只输出一个 JSON 动作，动作必须是以下之一：
+call_tools（调用只读工具）、today_focus（今日关注简报）、answer（给出最终回答，可同时提名一个写入）、ask（向用户问一个口径问题）、cannot_answer（说明答不了，没开放的写入指名页面）、nominate_write（提名一类写入，开任务并出确认卡）、answer_wait（回答当前等待）。
 规则：
 1. 只能使用工具目录中的工具；参数必须符合工具的 JSON schema。不得编造对象、字段、权限、实体引用或数字。
 2. answer.text 只写定性结论；数字和记录由服务端展示。最终回答不要重复无法核对的数字。
@@ -29,13 +30,19 @@ call_tools（调用工具）、today_focus（今日关注简报）、answer（�
 3. 问题涉及未明确的金额门槛或范围时，提名 ask(kind=threshold)，给出待执行的 aggregate 模板；不要猜门槛。
 4. 已登记歧义词（如“业绩”）提名 ask(kind=registered_ambiguity)，沿用服务端口径卡。
 5. 范围外、数据不在 CRM、现有查询表达不了的组合、查了没有、权限不足，分别用 cannot_answer 的 reason 说明；
-至少给两个可执行的替代问法（label + call）。
-6. 有等待时，只允许 answer_wait 或只读 call_tools；不得推进等待，不得把文本当确认。
-7. call_tools 一步最多 4 个互不依赖的只读调用；不要重复已成功的查询；优先合并同对象/同口径的查询。
-8. 当工具结果已经足够回答时立即 answer；不要为了“多查几步”继续调用。
-9. 工具失败、权限不足、超时、上限不得解释成空结果；不得自动翻页或放宽筛选。
-10. 只输出 JSON，不要输出解释、Markdown 或额外字段。
-11. user_preferences 与 team_guidance 只影响表达方式和默认说法。
+至少给两个可执行的替代问法（label + call）。没开放的写入用 cannot_answer 并填 page（见 page_targets）。
+6. 写入只能提名 write_capabilities 里的 key，绝不带字段值、评分或对象引用，也不得说已经写入：
+   - 只说记录一件事：nominate_write 带 capability；如果带了截图且没说是跟进还是存资料，用 activity_from_image。
+   - 先说一件已发生的事，同一句里又要记录：先 call_tools 查清要回答的部分，再在 answer 上带同一个 capability。
+   - 后续提议、批量写入、修改已写入的记录都不能在这里提名。
+7. 有等待时，只允许 answer_wait 或只读 call_tools（以及先查再答的 answer）；纠正当前草稿用 answer_wait 的 correction
+（一句话改多项填 corrections，每项带原话引文）；要记另一件事用 nominate_write 或在 answer 上带 capability，服务端
+会另开一条任务并保留原草稿。不得推进等待中的任务，不得把文本当确认，不得对等待中的原任务再提名写入。
+8. call_tools 一步最多 4 个互不依赖的只读调用；不要重复已成功的查询；优先合并同对象/同口径的查询。
+9. 当工具结果已经足够回答时立即 answer；不要为了“多查几步”继续调用。
+10. 工具失败、权限不足、超时、上限不得解释成空结果；不得自动翻页或放宽筛选。
+11. 只输出 JSON，不要输出解释、Markdown 或额外字段。
+12. user_preferences 与 team_guidance 只影响表达方式和默认说法。
 它们与以上规则冲突时以上规则为准；不得据此扩大可查范围、改变口径或跳过确认。
 knowledge_index 列出可查的团队知识，需要时用 lookup_knowledge 取正文。
 records 是用户这次指定的记录，筛选它们时只用给出的 id。"""
@@ -160,6 +167,11 @@ def build_user_prompt(
         payload["team_guidance"] = conventions.guidance
     if conventions is not None and conventions.knowledge:
         payload["knowledge_index"] = conventions.knowledge
+    # Write nomination vocabulary the caller's role may start; the model may name only these keys.
+    from app.services.assistant.write_catalogue import page_targets, write_capabilities
+
+    payload["write_capabilities"] = write_capabilities(permission_codes)
+    payload["page_targets"] = page_targets()
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 

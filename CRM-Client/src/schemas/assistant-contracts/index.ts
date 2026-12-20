@@ -334,6 +334,9 @@ export const AssistantTaskViewSchema = z.object({
     child_waiting_type: z.string().nullable().optional(),
     child_receipt: EntityCreateReceiptSchema.nullable().optional()
   }).strict()).nullable().optional(),
+  /** Card rows the owner's last edit moved, keyed by fact, each with the value it showed before. */
+  // Bounded like the card fact that shows the old value; a stricter bound would reject a long corrected summary.
+  edits: z.record(z.string().min(1).max(10_000)).nullable().optional()
 }).strict().superRefine((task, ctx) => {
   if ((task.processing_turn_id == null) !== (task.processing_turn_status == null)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['processing_turn_id'], message: '处理轮次 ID 和状态必须同时提供' })
@@ -368,7 +371,7 @@ export const AssistantCapabilitiesSchema = z.object({
 }).strict()
 export type AssistantCapabilities = z.infer<typeof AssistantCapabilitiesSchema>
 
-export const AssistantInputKindSchema = z.enum(['text', 'submit_field', 'confirm', 'cancel', 'revise_activity_kind', 'revise_confirmation_metadata', 'submit_form', 'request_edit'])
+export const AssistantInputKindSchema = z.enum(['text', 'submit_field', 'confirm', 'cancel', 'revise_activity_kind', 'revise_confirmation_metadata', 'submit_form', 'request_edit', 'reopen_confirmation'])
 export type AssistantInputKind = z.infer<typeof AssistantInputKindSchema>
 
 export const AssistantRejectReasonSchema = z.enum(['wrong_customer', 'wrong_content', 'should_not_record', 'other'])
@@ -432,7 +435,9 @@ export const ConversationMessageSchema = z.object({
   explicit_action: TaskKindSchema.nullable().optional(),
   records: z.array(ConversationMessageRecordSchema).max(3).optional(),
   /** Only on a user message that answered a card: the question behind the card, for「编辑重问」. */
-  reask_text: z.string().min(1).max(100_000).nullable().optional()
+  reask_text: z.string().min(1).max(100_000).nullable().optional(),
+  /** This answer nominated the write task in `task`; that task's first card is part of this same message. */
+  merged_write_card: z.boolean().optional()
 }).strict()
 export const ConversationWaitingHintSchema = z.object({
   text: z.string().min(1),

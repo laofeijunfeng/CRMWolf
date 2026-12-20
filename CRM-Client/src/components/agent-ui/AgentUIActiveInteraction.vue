@@ -15,6 +15,8 @@ import { useInjectedAgentInteraction } from './useAgentInteractionState'
 
 const {
   activityHistory,
+  activityQuality,
+  activityTitle,
   activityWaitingLabel,
   block,
   canCancel,
@@ -60,12 +62,19 @@ const {
     :aria-busy="submitting"
   >
     <header class="flex items-start justify-between gap-space-3 px-space-4 pt-space-4">
-      <h2
-        v-if="isActivityConfirmation"
-        :id="`${block.id}-prompt`"
-        class="m-0 min-w-0 text-body [overflow-wrap:anywhere]"
-        :class="readonly ? 'font-medium text-muted-foreground' : 'font-semibold text-foreground'"
-      >{{ activityHistory ? '客户活动' : '确认写入客户活动' }}</h2>
+      <div v-if="isActivityConfirmation" class="grid min-w-0 gap-space-1">
+        <h2
+          :id="`${block.id}-prompt`"
+          class="m-0 min-w-0 text-body [overflow-wrap:anywhere]"
+          :class="readonly ? 'font-medium text-muted-foreground' : 'font-semibold text-foreground'"
+        >{{ activityTitle }}</h2>
+        <!-- 冻结说明与质量行：确认前只说明将执行什么，内容不再变。 -->
+        <p
+          v-if="!activityHistory"
+          class="m-0 text-caption text-muted-foreground"
+          data-agent-ui-activity-frozen
+        >以下内容已冻结，不会再变。<template v-if="activityQuality"> · {{ activityQuality }}</template></p>
+      </div>
       <div v-else class="grid min-w-0 gap-space-1">
         <p
           :id="`${block.id}-prompt`"

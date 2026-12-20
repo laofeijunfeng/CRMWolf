@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from contextvars import ContextVar
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -216,6 +216,10 @@ def accept_submit(
             {"correction": prepared_metadata["correction"]}
             if prepared_metadata and "correction" in prepared_metadata else {}
         ),
+        **(
+            {"corrections": prepared_metadata["corrections"]}
+            if prepared_metadata and "corrections" in prepared_metadata else {}
+        ),
     }
     digest = fingerprint(normalized)
     previous = _request(db, team_id=task.team_id, user_id=task.user_id, key=key)
@@ -234,7 +238,24 @@ def accept_submit(
     choices = input_data.get("choices")
     values = input_data.get("values")
     correction = prepared_metadata.get("correction") if prepared_metadata else None
-    if correction is not None and (
+    corrections = prepared_metadata.get("corrections") if prepared_metadata else None
+    if corrections is not None:
+        if not (
+            isinstance(corrections, list) and corrections
+            and kind == "text" and choice is None and isinstance(text, str)
+            and waiting is not None and waiting.type in {"CONFIRMATION", "CONFIRMATION_EDIT"}
+            and waiting.field == "activity_write"
+        ):
+            raise AssistantStateConflict("当前没有可以修改的活动草稿")
+        for item in corrections:
+            quote = item.get("quote") if isinstance(item, dict) else None
+            if not isinstance(quote, str) or not quote.strip() or quote not in text:
+                raise AssistantStateConflict("修正内容不匹配原文")
+            field = item.get("field") if isinstance(item, dict) else None
+            if not isinstance(field, str) or not field.strip():
+                raise AssistantStateConflict("修正内容不匹配原文")
+        correction = corrections[0]
+    if correction is not None and corrections is None and (
         kind != "text" or choice is not None or not isinstance(text, str)
         or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
         or waiting.field != "activity_write"
@@ -396,13 +417,20 @@ def accept_submit(
                 if waiting.form_revision is None or input_data.get("form_revision") != waiting.form_revision:
                     raise AssistantStateConflict("确认卡已变化，请读取最新任务")
                 if preview is not None and crosses_activity_family(preview.activity_kind, choice):
-                    raise AssistantStateConflict("换成会议和跟进之间的类型需要重新整理内容，请点“修改内容”")
+                    raise AssistantStateConflict("会议和跟进之间不能在这里换类型；要换请取消后重新说一次")
         elif (
             correction is None
             and not temporal_supplement
             and (choice not in {"confirm", "reject"} or text is not None)
         ):
             raise AssistantStateConflict("请选择确认或拒绝当前动作")
+    elif waiting is None and kind == "reopen_confirmation":
+        # The only card that may be signed again: a write the permission check refused before anything
+        # was written. Any other closed wait stays closed (CONTEXT.md invariant 12).
+        from app.services.assistant.confirmation import reopenable_activity_refusal
+
+        if not reopenable_activity_refusal(task):
+            raise AssistantStateConflict("这张卡片不能重新确认；需要时请重新整理。")
     elif waiting is None and (
         action_id is not None
         or expected_version is not None
@@ -1284,7 +1312,30 @@ async def execute_turn(turn_id: int, *, factory: sessionmaker | None = None) -> 
             prior_proposal_keys = {receipt.get("proposal_key") for receipt in task.committed_json or []}
             prior_receipts = len(task.committed_json or [])
             input_data = {key: value for key, value in data.items() if key in AssistantInput.model_fields}
-            if isinstance(data.get("correction"), dict):
+            metadata = cast(
+                "dict[str, object]",
+                data.get("prepared_metadata") if isinstance(data.get("prepared_metadata"), dict) else metadata,
+            )
+            raw_corrections = metadata.get("corrections")
+            if isinstance(raw_corrections, list) and raw_corrections:
+                from app.schemas.assistant_conversation import ActivityCorrection
+
+                correction_text = input_data.get("text")
+                values: dict[str, object] = {}
+                quotes: list[str] = []
+                for item in raw_corrections[:6]:
+                    correction = ActivityCorrection.model_validate(item)
+                    if not isinstance(correction_text, str) or correction.quote not in correction_text:
+                        raise AssistantStateConflict("修正内容不匹配原文")
+                    values[correction.field] = correction.model_dump(mode="json")["new_value"]
+                    quotes.append(correction.quote)
+                if not values:
+                    raise AssistantStateConflict("修正内容不匹配原文")
+                input_data = {
+                    "kind": "correct_activity", "values": values,
+                    "correction_quote": quotes[0], "correction_quotes": quotes,
+                }
+            elif isinstance(data.get("correction"), dict):
                 from app.schemas.assistant_conversation import ActivityCorrection
 
                 correction = ActivityCorrection.model_validate(data["correction"])
@@ -1294,7 +1345,7 @@ async def execute_turn(turn_id: int, *, factory: sessionmaker | None = None) -> 
                 value = correction.model_dump(mode="json")["new_value"]
                 input_data = {
                     "kind": "correct_activity", "values": {correction.field: value},
-                    "correction_quote": correction.quote,
+                    "correction_quote": correction.quote, "correction_quotes": [correction.quote],
                 }
             reporter = DurableProgressReporter(
                 factory,

@@ -158,6 +158,7 @@ def _list_view(task: AssistantTask, db: Session) -> dict[str, object]:
             "proposal_outcome": None,
             "reconciliation_required": True,
             "profile_proposals": None,
+            "edits": None,
         }
 
 

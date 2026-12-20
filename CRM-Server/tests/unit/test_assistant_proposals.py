@@ -510,7 +510,7 @@ async def test_meeting_actions_create_distinct_real_tasks_and_events(crm_session
     candidate = offered.waiting_json["payload"]["confirmation_payload"]["candidate"]
     # The prompt and the card carry the resolved owner name, never the raw record id.
     assert candidate["payload"]["owner_name"] == "小李"
-    assert offered.waiting_json["payload"]["prompt"] == f"{action_a}：根据这次活动，为你建立这项跟进任务吗？"
+    assert offered.waiting_json["payload"]["prompt"] == f"{action_a}：要把这件事建成一条跟进任务吗？"
     settled, _, _ = await settle_proposal(
         crm_session, offered, accepted=True, executor=RealCRMProposalExecutor()
     )
@@ -534,7 +534,7 @@ def test_proposal_prompt_and_receipt_lead_with_server_resolved_names(db_session)
     bound = {"evidence_quote": "明年采购", "activity_id": 1, "customer_id": 7, "source_revision": 1}
     stage = {"kind": "opportunity_stage", "key": "k_stage", "target_public_id": "opp_raw", **bound,
              "payload": {"opportunity_name": "睿狐 CRM 项目", "stage_name": "方案", "current_stage_name": "接触"}}
-    assert proposals.proposal_waiting(task, stage).prompt == "睿狐 CRM 项目：根据这次活动，推进这条商机到下一阶段吗？"
+    assert proposals.proposal_waiting(task, stage).prompt == "睿狐 CRM 项目：要把这个商机推进到下一个阶段吗？"
     receipt = proposals._proposal_receipt(task, stage, {"public_id": "opp_raw"})
     assert (receipt["name"], receipt["detail"]) == ("睿狐 CRM 项目", "睿狐 CRM 项目：接触 → 方案")
     created = proposals._proposal_receipt(

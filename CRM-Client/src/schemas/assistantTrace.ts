@@ -53,8 +53,9 @@ export const LoopTraceStepSchema = z.object({
 }).strict()
 export type LoopTraceStep = z.infer<typeof LoopTraceStepSchema>
 
+// `handoff_write` stays readable for rows stored before CRM-296; no new result carries it.
 const LoopTraceOutcomeSchema = z.enum([
-  'answer', 'ask', 'cannot_answer', 'handoff_write', 'answer_wait', 'stopped', 'budget_exhausted', 'error'
+  'answer', 'ask', 'cannot_answer', 'nominate_write', 'handoff_write', 'answer_wait', 'stopped', 'budget_exhausted', 'error'
 ])
 const LoopTraceOutcomeReasonSchema = z.enum([
   'out_of_scope', 'not_in_crm', 'unsupported_combination', 'not_found', 'permission_denied'

@@ -469,6 +469,7 @@ class ConversationService:
                         if record.name is None:
                             record.name = backfilled_record_names.get(f"{record.kind}:{record.id}")
             messages.extend(entry_messages)
+        self._stamp_card_outcomes(messages, rows)
         focused = crud.owned_task(db, conversation, conversation.focused_task_public_id)
         pending = (
             crud.owned_entry(db, conversation, conversation.pending_choice_id)
@@ -533,6 +534,32 @@ class ConversationService:
             return False
         turn = crud.owned_turn(db, conversation, task, entry.turn_public_id)
         return turn is not None and turn.status in {"PENDING", "RUNNING"}
+
+    @staticmethod
+    def _stamp_card_outcomes(messages: list[ConversationMessage], rows: list[AssistantConversationEntry]) -> None:
+        """Remember how each confirmation card on this page was answered.
+
+        A card keeps its 「已确认 / 已取消」 after a reload only if the answer is read back from the entry
+        that carried it; the card's own snapshot still shows the wait it was issued for.
+        """
+
+        answered: dict[str, str] = {}
+        for row in rows:
+            command = row.command_json if isinstance(row.command_json, dict) else {}
+            prepared = command.get("prepared_input")
+            if not isinstance(prepared, dict):
+                continue
+            action_id = prepared.get("action_id")
+            choice = prepared.get("choice")
+            if prepared.get("kind") == "confirm" and isinstance(action_id, str) and choice in {"confirm", "reject"}:
+                answered[action_id] = str(choice)
+        if not answered:
+            return
+        for message in messages:
+            waiting = message.task.waiting if message.task is not None else None
+            if waiting is None or waiting.action_id not in answered:
+                continue
+            message.card_outcome = answered[waiting.action_id]
 
     def _messages(
         self, db: Session, conversation: AssistantConversation, row: AssistantConversationEntry
@@ -616,10 +643,21 @@ class ConversationService:
                     if isinstance(row.command_json.get("loop_actions"), dict)
                     else None,
                     reply_category=parse_reply_category(row.command_json.get("reply_category")),
+                    merged_write_card=row.command_json.get("write_merge") is True,
                 )
             )
         next_id = row.turn_public_id
         seen: set[str] = set()
+        # 先查再写 (CRM-296): the answer on this entry nominated one task; that task's first card is part of
+        # the same message (process + answer + card) and never a message of its own. Later turns stay separate.
+        from app.services.assistant.confirmation import reopenable_activity_refusal
+
+        command = row.command_json if isinstance(row.command_json, dict) else {}
+        merge_task_id = command.get("write_task_public_id") if command.get("write_merge") is True else None
+        reply_index = next(
+            (index for index, item in enumerate(result) if item.id == f"{row.public_id}:reply"), None
+        )
+        card_merged = False
         while owned and next_id and next_id not in seen and len(seen) < 50:
             seen.add(next_id)
             turn = crud.owned_turn(db, conversation, owned, next_id)
@@ -690,8 +728,24 @@ class ConversationService:
                             if any(step.get("key") != "route" for step in turn_stage_steps.values())
                             else [],
                             reply_category=parse_reply_category(data.get("reply_category")),
+                            # The way back is offered only while the task still qualifies: after the owner
+                            # returned to the card, or the task moved on, the old notice is history.
+                            write_refused=card == "write_refused",
+                            write_reopenable=card == "write_refused"
+                            and owned is not None
+                            and reopenable_activity_refusal(owned),
                         )
                     )
+                    if (
+                        not card_merged
+                        and event.event == "waiting"
+                        and snapshot is not None
+                        and snapshot.waiting is not None
+                        and reply_index is not None
+                        and merge_task_id == snapshot.public_id
+                    ):
+                        self._merge_write_card(result[reply_index], result.pop())
+                        card_merged = True
                     followup = data.get("next_turn_id")
                     next_id = followup if isinstance(followup, str) else None
                 except (ValidationError, ValueError, KeyError):
@@ -707,6 +761,29 @@ class ConversationService:
                         )
                     )
         return result
+
+    @staticmethod
+    def _merge_write_card(reply: ConversationMessage, card: ConversationMessage) -> None:
+        """Fold the nominated task's first card into the answer that nominated it (ADR 0011 §4).
+
+        The card is the frozen snapshot its waiting event stored, so it stays readable as history after the
+        owner answers it. The process block lists the read steps and the structuring stages in one sequence.
+        """
+
+        reply.task = card.task
+        reply.outcome = card.outcome
+        steps: list[dict[str, object]] = []
+        seen_keys: set[object] = set()
+        for step in (*reply.process_steps, *card.process_steps):
+            key = step.get("key")
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            steps.append(step)
+        reply.process_steps = steps
+        summary, elapsed_ms = _process_summary(steps)
+        reply.process_summary = summary
+        reply.process_elapsed_ms = elapsed_ms
 
     @staticmethod
     def _activity_projection(snapshot: AssistantTaskView | None) -> ConversationProjection | None:
@@ -888,7 +965,12 @@ class ConversationService:
             entry.command_json = {**entry.command_json, **command_updates}
         entry.task_snapshot_json = task_view(task, db).model_dump(mode="json") if task else None
         crud.save(
-            db, conversation, entry, finish=True, focus=task.public_id if task else None, lease_version=lease_version
+            db,
+            conversation,
+            entry,
+            finish=True,
+            focus=task.public_id if task is not None else None,
+            lease_version=lease_version,
         )
         return self._reply(db, conversation, entry)
 
@@ -1052,8 +1134,6 @@ class ConversationService:
         _inherit_question(entry, source)
         crud.save(db, conversation, entry, lease_version=lease_version)
         tasks = crud.candidates(db, conversation)
-        recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[-12:]
-        recent_messages = [{"role": message.role, "text": message.text[:2000]} for message in recent]
         return await self._process_loop_entry(
             db,
             conversation,
@@ -1063,7 +1143,6 @@ class ConversationService:
             on_step=None,
             text=_effective_text(source),
             tasks=tasks,
-            recent_messages=recent_messages,
             allow_write=False,
             mode=request.mode,
         )
@@ -1148,7 +1227,9 @@ class ConversationService:
     ) -> ConversationReply:
         if entry.state == "ROUTING":
             remaining = attempt_budget_remaining()
-            if remaining is not None and remaining <= 0:
+            if remaining is not None and remaining <= 0 and not self._resumes_stored_nomination(entry):
+                # A stored nomination is resumed below and starts its own budget, so an expired loop
+                # budget must not fail the entry before the task it already opened gets its turn.
                 return self._finish_root_failure(
                     db,
                     conversation,
@@ -1192,7 +1273,6 @@ class ConversationService:
                         on_step=on_step,
                         text=effective_text,
                         tasks=tasks,
-                        recent_messages=recent_messages,
                     )
                 else:
                     decision = await self._classify_root(
@@ -1261,43 +1341,50 @@ class ConversationService:
         on_step: StepCallback | None,
         text: str,
         tasks: list[AssistantTask],
-        recent_messages: list[dict[str, str]],
         allow_write: bool = True,
         mode: str = "answer",
-        force_new: bool = False,
     ) -> ConversationReply:
-        """3.0 entry: session-state-aware loop. The old root classifier is only a write-intake helper.
-
-        `force_new` is set only after the owner answered a wait-assignment card with 「另说一件事」: the write
-        nomination then opens its own task without asking again.
-        """
+        """3.0 entry: the session-aware loop. A write the model nominates opens its own task here; the old
+        root classifier only serves callers built without a loop runner."""
 
         team_id, user_id = conversation.team_id, conversation.user_id
         # Permissions are resolved first and never read a preference: a preference only shapes wording and defaults.
         permission_codes = frozenset(self._user_permission_codes(db, team_id=team_id, user_id=user_id))
         preferences = loop_context.build_loop_user_preferences(db, team_id=team_id, user_id=user_id)
         wait = self._current_wait(db, conversation, tasks)
-        try:
-            result = await self._loop.run(
-                db,
-                team_id=team_id,
-                user_id=user_id,
-                conversation_id=conversation.id,
-                question=text,
-                permission_codes=permission_codes,
-                authorization=authorization,
-                wait=wait,
-                entry_public_id=entry.public_id,
-                mode=mode,
-                records=_stored_records(entry),
-                preferences=preferences,
-                conventions=loop_context.build_loop_team_conventions(db, team_id=team_id),
-                on_step=on_step,
-                stop_check=self._loop_stop_check(db, conversation, entry),
+        # A nomination the server already accepted is durable on the entry. A lease-recovered re-run must
+        # not ask the model again: a different answer this time would strand the task the first run opened.
+        resumed = allow_write and self._resumes_stored_nomination(entry)
+        if resumed:
+            stored = cast("dict[str, object]", entry.command_json.get("write_nomination"))
+            result = LoopResult(
+                kind="answer" if stored.get("kind") == "answer" else "nominate_write",
+                write_nomination={"capability": str(stored.get("capability") or "")},
+                read_only=False,
             )
-        finally:
-            _LOOP_STOP_REQUESTS.discard(entry.public_id)
-        self._record_loop_outcome(entry, result)
+        else:
+            try:
+                result = await self._loop.run(
+                    db,
+                    team_id=team_id,
+                    user_id=user_id,
+                    conversation_id=conversation.id,
+                    question=text,
+                    permission_codes=permission_codes,
+                    authorization=authorization,
+                    wait=wait,
+                    entry_public_id=entry.public_id,
+                    mode=mode,
+                    records=_stored_records(entry),
+                    preferences=preferences,
+                    conventions=loop_context.build_loop_team_conventions(db, team_id=team_id),
+                    on_step=on_step,
+                    stop_check=self._loop_stop_check(db, conversation, entry),
+                    allow_write=allow_write,
+                )
+            finally:
+                _LOOP_STOP_REQUESTS.discard(entry.public_id)
+            self._record_loop_outcome(entry, result)
         if result.kind == "ask":
             settled = await self._settle_by_preference(
                 db,
@@ -1310,28 +1397,18 @@ class ConversationService:
             )
             if settled is not None:
                 return settled
-        if result.kind == "handoff_write":
-            if not allow_write:
-                return self._finish_message(
-                    db,
-                    conversation,
-                    entry,
-                    "这句话我没有识别成可以在这里记录的写入；可以换个说法，或到对应业务页面处理。",
-                    lease_version=lease_version,
-                    reply_category="cannot_handle",
-                )
-            return await self._handoff_write(
+        if result.write_nomination is not None:
+            # A write nomination (or an answer carrying one) opens its own task and signs its card here;
+            # an answer that came with it keeps its own message (ADR 0011 §4: answer first, then the card).
+            return await self._open_nominated_write(
                 db,
                 conversation,
                 entry,
+                result=result,
                 lease_version=lease_version,
-                authorization=authorization,
-                text=text,
-                tasks=tasks,
-                recent_messages=recent_messages,
-                on_step=on_step,
-                wait=wait,
-                force_new=force_new,
+                allow_write=allow_write,
+                permission_codes=permission_codes,
+                resumed=resumed,
             )
         if result.kind == "answer_wait":
             if wait is not None and (result.wait_answer or {}).get("target_wait_id") != wait.task_public_id:
@@ -1357,7 +1434,7 @@ class ConversationService:
         trace = [step.model_dump(mode="json") for step in result.trace]
         previous = stored.get("loop_trace")
         if isinstance(previous, list) and previous and previous != trace:
-            # A second loop run on the same entry (a write handoff re-judged as a query) keeps the first one.
+            # A second loop run on the same entry (a re-answer) keeps the first one.
             stored = crud.archive_loop_trace(stored)
         entry.command_json = {
             **stored,
@@ -1493,24 +1570,29 @@ class ConversationService:
             ),
         )
 
+    @staticmethod
+    def _resumes_stored_nomination(entry: AssistantConversationEntry) -> bool:
+        """Whether an earlier attempt of this entry already got a nomination accepted and no turn yet exists."""
+
+        return entry.turn_public_id is None and isinstance(entry.command_json.get("write_nomination"), dict)
+
     def _loop_stop_check(
         self, db: Session, conversation: AssistantConversation, entry: AssistantConversationEntry
     ) -> Callable[[], bool] | None:
         del db, conversation
         return lambda: entry.public_id in _LOOP_STOP_REQUESTS
 
-    def _finish_loop_result(
+    def _loop_result_command(
         self,
         db: Session,
         conversation: AssistantConversation,
         entry: AssistantConversationEntry,
-        result: object,
-        *,
-        lease_version: int,
-    ) -> ConversationReply:
+        result: LoopResult,
+    ) -> tuple[dict[str, object], str]:
+        """The stored command and reply text of one loop result; shared by the plain and the merged finish."""
+
         from app.services.assistant.loop.composer import compose_text_block
 
-        assert isinstance(result, LoopResult)
         # Results built outside the loop (the threshold selection) reach the store only through here.
         self._record_loop_outcome(entry, result)
         blocks = list(result.blocks)
@@ -1572,8 +1654,20 @@ class ConversationService:
                 reason=str(result.outcome_reason),
                 detail=result.outcome_detail,
             )
+        return command, (result.text or "已处理。")
+
+    def _finish_loop_result(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        result: object,
+        *,
+        lease_version: int,
+    ) -> ConversationReply:
+        assert isinstance(result, LoopResult)
+        command, text = self._loop_result_command(db, conversation, entry, result)
         entry.command_json = command
-        text = result.text or "已处理。"
         return self._finish_message(
             db,
             conversation,
@@ -1583,108 +1677,184 @@ class ConversationService:
             reply_category=None,
         )
 
-    async def _handoff_write(
+    async def _open_nominated_write(
         self,
         db: Session,
         conversation: AssistantConversation,
         entry: AssistantConversationEntry,
         *,
+        result: LoopResult,
         lease_version: int,
-        authorization: str | None,
-        text: str,
-        tasks: list[AssistantTask],
-        recent_messages: list[dict[str, str]],
-        on_step: StepCallback | None,
-        wait: WaitContext | None = None,
-        force_new: bool = False,
+        allow_write: bool,
+        permission_codes: frozenset[str],
+        resumed: bool = False,
     ) -> ConversationReply:
-        """Transitional write handoff: the existing intake still decides the task; never a direct write."""
+        """Server decision on a write nomination: open one task, ask for its card, never write here.
 
-        try:
-            decision = await self._classify_root(
-                db,
-                conversation,
-                entry,
-                lease_version=lease_version,
-                text=text,
-                tasks=tasks,
-                recent_messages=recent_messages,
-            )
-        except AssistantLLMError as exc:
-            return self._finish_root_failure(db, conversation, entry, exc, lease_version=lease_version)
-        entry.decision_json = decision.model_dump(mode="json")
-        entry.state = "ROUTED"
-        crud.save(db, conversation, entry, lease_version=lease_version)
-        plan = decision.semantic_plan
-        if (
-            wait is not None
-            and not force_new
-            and not (decision.boundary == "NEW" and plan.speech_act != "CORRECT" and decision.route != "CLARIFY")
-        ):
-            # ADR 0011 §1: a write nomination never reaches the waiting task. Only a clearly separate
-            # record opens a new task; anything else asks once which one this sentence is about.
-            return self._ask_wait_assignment(db, conversation, entry, text=text, lease_version=lease_version)
-        if not force_new and (
-            plan.speech_act == "CORRECT" or decision.boundary == "AMBIGUOUS" or decision.route == "CLARIFY"
-        ):
-            return await self._route(
-                db,
-                conversation,
-                entry,
-                lease_version=lease_version,
-                authorization=authorization,
-                on_step=on_step,
-            )
-        verdict = judge_intent(
-            plan,
-            decision.confidence,
-            has_attachments=bool(_stored_attachments(entry.command_json.get("attachments"))),
+        The capability key came from the model and is checked here again against the role catalogue, so the
+        decision never depends on the loop having done it. A sentence that also answered keeps its read-only
+        answer on this entry; the new task's first wait is projected into that same message (one display
+        slot, one interaction). ``resumed`` means an earlier attempt already stored this nomination on the
+        entry: its answer is on disk too, and only the task and its first turn are (re)created.
+        """
+
+        from app.services.assistant.failure_contract import (
+            ATTEMPT_DEADLINE_SECONDS,
+            bind_absolute_attempt_deadline,
         )
-        if verdict.route in {"entity", "intent_question"}:
-            return self._create_entity_task(db, conversation, entry, verdict, lease_version=lease_version)
-        if verdict.route == "activity":
-            target = crud.owned_task(db, conversation, decision.target_task_public_id)
-            return self._dispatch(
-                db,
-                conversation,
-                entry,
-                target=target if decision.boundary == "CONTINUE" and not force_new else None,
-                lease_version=lease_version,
-            )
-        if verdict.route in {"query", "bi_analytics"}:
-            return await self._process_loop_entry(
-                db,
-                conversation,
-                entry,
-                lease_version=lease_version,
-                authorization=authorization,
-                on_step=on_step,
-                text=text,
-                tasks=tasks,
-                recent_messages=recent_messages,
-                allow_write=False,
-            )
-        if verdict.route == "refuse":
-            message = verdict.message.replace("这次没有写入。", "").strip()
-            if "我可以记跟进" in message:
-                message = "这个操作暂时不能在这里完成；请到对应业务页面处理。"
+        from app.services.assistant.write_catalogue import allowed_keys, capability_for
+
+        nomination = result.write_nomination or {}
+        key = str(nomination.get("capability") or "").strip()
+        capability = capability_for(key)
+        if capability is None or not allow_write:
             return self._finish_message(
                 db,
                 conversation,
                 entry,
-                message,
+                "这句话我没有识别成可以在这里记录的写入；可以换个说法，或到对应业务页面处理。",
                 lease_version=lease_version,
-                links=verdict.links,
-                reply_category=verdict.reply_category,
+                reply_category="cannot_handle",
             )
-        return self._finish_message(
+        if key not in allowed_keys(permission_codes):
+            return self._finish_message(
+                db,
+                conversation,
+                entry,
+                "你没有新建这项记录的权限；这次没有开任务，也没有写入。",
+                lease_version=lease_version,
+                reply_category="cannot_handle",
+            )
+        merged = entry.command_json.get("write_merge") is True if resumed else bool((result.text or "").strip())
+        text = (entry.reply_text or "") if resumed else ""
+        if merged and not resumed:
+            # Keep this entry's own answer and steps; the card is merged into the same message later.
+            command, text = self._loop_result_command(db, conversation, entry, result)
+            command = {
+                **command,
+                "query_ui": {**cast("dict[str, object]", command["query_ui"]), "write_merge": True},
+                "write_capability": key,
+                "write_merge": True,
+                # With a card in the same message the follow-up questions are not offered (one main interaction).
+                "loop_actions": {
+                    **cast("dict[str, object]", command["loop_actions"]),
+                    "suggested_actions": [
+                        action
+                        for action in cast(
+                            "list[dict[str, object]]",
+                            cast("dict[str, object]", command["loop_actions"])["suggested_actions"],
+                        )
+                        if action.get("type") != "ask_question"
+                    ],
+                },
+            }
+            entry.command_json = command
+            entry.reply_text = text
+        # ADR 0011 §2: the 180 s task flow starts when the nomination is accepted, not when the sentence
+        # arrived, so the loop's own budget is never spent on organizing. The nomination itself is stored
+        # with it, which is what lets a lease-recovered re-run reopen the same task instead of asking again;
+        # such a re-run is the same acceptance, so it starts the task flow's budget afresh.
+        deadline = business_now() + timedelta(seconds=ATTEMPT_DEADLINE_SECONDS)
+        entry.command_json = {
+            **entry.command_json,
+            "root_deadline": deadline.isoformat(),
+            **({} if resumed else {"write_nomination": {"kind": result.kind, "capability": key}}),
+        }
+        bind_absolute_attempt_deadline(deadline)
+        crud.save(db, conversation, entry, lease_version=lease_version)  # lease fence before any task acceptance
+        task = self._open_nominated_task(db, conversation, entry, capability=capability)
+        if merged:
+            entry.command_json = {
+                **entry.command_json,
+                "write_task_public_id": task.public_id,
+                "query_ui": {
+                    **cast("dict[str, object]", entry.command_json["query_ui"]),
+                    "write_task_public_id": task.public_id,
+                },
+            }
+        own_wait = load_waiting(task)
+        if own_wait is not None:
+            # The screenshot case: the task itself first asks whether this is a record or a profile.
+            # With an answer on this entry the question's card is merged into that answer (one message,
+            # one interaction); the answer text and its blocks stay as they are.
+            return self._finish_message(
+                db,
+                conversation,
+                entry,
+                text if merged else own_wait.prompt,
+                task,
+                lease_version=lease_version,
+                reply_category=None if merged else "needs_info",
+            )
+        if merged:
+            # The reply message carries the nominated task from the start, so the read model and the Web
+            # host can tell which answer this task's first card belongs to.
+            entry.task_public_id = task.public_id
+            entry.task_snapshot_json = task_view(task, db).model_dump(mode="json")
+        return self._accept(
             db,
             conversation,
             entry,
-            "这句话我没有识别成可以在这里记录的写入；可以换个说法，或到对应业务页面处理。",
+            task,
+            SubmitInputRequest(
+                kind="text",
+                text=_effective_text(entry),
+                client_request_id=f"conv-turn-{entry.public_id}",
+            ),
             lease_version=lease_version,
-            reply_category="cannot_handle",
         )
+
+    def _open_nominated_task(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        capability: object,
+    ) -> AssistantTask:
+        """Open (or reuse after a lease-recovered retry) the one task this entry nominated."""
+
+        from app.services.assistant.intent import IntentVerdict, open_verdict_task
+
+        kind = str(getattr(capability, "task_kind", "customer_activity"))
+        needs_choice = bool(getattr(capability, "needs_choice", False))
+        key = f"conv-create-{entry.public_id}"
+        existing = crud.task_by_create_key(db, conversation, key)
+        if existing is not None:
+            return existing
+        route = "intent_question" if needs_choice else ("activity" if kind == "customer_activity" else "entity")
+        verdict = IntentVerdict(route=route, task_kind=kind)  # type: ignore[arg-type]
+        task = open_verdict_task(
+            db,
+            team_id=conversation.team_id,
+            user_id=conversation.user_id,
+            key=key,
+            goal=_effective_text(entry),
+            verdict=verdict,
+            conversation_id=conversation.id,
+        )
+        if load_authority(task).customer_public_id is None:
+            mentioned_id = entry.command_json.get("mentioned_customer_public_id")
+            mentioned = self._resolve_mentioned_customer(
+                db,
+                team_id=conversation.team_id,
+                user_id=conversation.user_id,
+                public_id=mentioned_id if isinstance(mentioned_id, str) else None,
+                require_write=True,
+            )
+            if mentioned is not None:
+                task = apply_task_update(
+                    db,
+                    task,
+                    TaskUpdate(
+                        draft=TaskDraft(customer=DraftField(status="ACCEPTED", value=str(mentioned.account_name))),
+                        authority=TaskAuthority(customer_public_id=str(mentioned.public_id)),
+                        action_actor="SYSTEM",
+                        action_name="bind_mentioned_customer",
+                    ),
+                ).task
+                db.commit()
+        return task
 
     def _ask_wait_assignment(
         self,
@@ -1773,8 +1943,7 @@ class ConversationService:
                 reply_category="needs_info",
             )
         if answer_kind == "correction":
-            quote = str(payload.get("quote") or "")
-            if not quote.strip() or quote not in text:
+            if waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"} or waiting.field != "activity_write":
                 return self._finish_message(
                     db,
                     conversation,
@@ -1784,12 +1953,65 @@ class ConversationService:
                     lease_version=lease_version,
                     reply_category="needs_info",
                 )
-            correction = ActivityCorrection(
-                field=str(payload.get("field") or "activity_write"),
-                new_value=cast("str | None", payload.get("value")),
-                quote=quote,
-            )
-            entry.command_json = {**entry.command_json, "correction": correction.model_dump(mode="json")}
+            items: list[ActivityCorrection] = []
+            raw_corrections = payload.get("corrections")
+            if isinstance(raw_corrections, list) and raw_corrections:
+                for item in raw_corrections[:6]:
+                    if not isinstance(item, dict):
+                        continue
+                    quote = str(item.get("quote") or "")
+                    field = str(item.get("field") or "")
+                    if not quote.strip() or quote not in text or not field:
+                        return self._finish_message(
+                            db,
+                            conversation,
+                            entry,
+                            waiting.prompt,
+                            task,
+                            lease_version=lease_version,
+                            reply_category="needs_info",
+                        )
+                    items.append(
+                        ActivityCorrection(
+                            field=field,
+                            new_value=cast("str | None", item.get("value")),
+                            quote=quote,
+                        )
+                    )
+            else:
+                quote = str(payload.get("quote") or "")
+                if not quote.strip() or quote not in text:
+                    return self._finish_message(
+                        db,
+                        conversation,
+                        entry,
+                        waiting.prompt,
+                        task,
+                        lease_version=lease_version,
+                        reply_category="needs_info",
+                    )
+                items.append(
+                    ActivityCorrection(
+                        field=str(payload.get("field") or "activity_write"),
+                        new_value=cast("str | None", payload.get("value")),
+                        quote=quote,
+                    )
+                )
+            if not items:
+                return self._finish_message(
+                    db,
+                    conversation,
+                    entry,
+                    waiting.prompt,
+                    task,
+                    lease_version=lease_version,
+                    reply_category="needs_info",
+                )
+            entry.command_json = {
+                **entry.command_json,
+                "correction": items[0].model_dump(mode="json"),
+                "corrections": [item.model_dump(mode="json") for item in items],
+            }
             return self._accept(
                 db,
                 conversation,
@@ -2347,10 +2569,6 @@ class ConversationService:
             }
             crud.save(db, conversation, entry, lease_version=lease_version)
             tasks = crud.candidates(db, conversation)
-            recent = self.read(db, team_id=team_id, user_id=user_id, conversation_id=conversation.public_id).messages[
-                -12:
-            ]
-            recent_messages = [{"role": message.role, "text": message.text[:2000]} for message in recent]
             return await self._process_loop_entry(
                 db,
                 conversation,
@@ -2360,10 +2578,7 @@ class ConversationService:
                 on_step=None,
                 text=source_text,
                 tasks=tasks,
-                recent_messages=recent_messages,
                 allow_write=request.choice == "NEW",
-                # ADR 0011 §1: 「另说一件事」 already answered which task this is about; never ask again.
-                force_new=request.choice == "NEW",
             )
         decision = ConversationDecision.model_validate(source.decision_json)
         target = crud.owned_task(db, conversation, decision.target_task_public_id)
@@ -2684,7 +2899,7 @@ class ConversationService:
                 expected_version=payload.expected_version,
                 prepared_metadata={
                     key: entry.command_json[key]
-                    for key in ("correction", "root_deadline", "root_stages")
+                    for key in ("correction", "corrections", "root_deadline", "root_stages")
                     if key in entry.command_json
                 },
             )

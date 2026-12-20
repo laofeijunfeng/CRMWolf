@@ -26,6 +26,7 @@
 ## 直接新建资料与待补充
 
 - 实体任务只接受 `ENTITY_FORM` 的 `submit_form{form_revision, values}` 写入；`choice=cancel|defer` 取消或搁置，文字只合并进表单。提交时服务端重新校验权限、字段与重复。
+- 发卡前查重（CRM-296）：表单签发前按 CRM 自己的重复键查一次（联系人手机号、开票抬头税号、部署服务器地址、客户名称；商机只在表单完整且命中同一条采购时）。命中签发 `OBJECT_SELECTION` 字段 `entity_duplicate`，候选只有 `use_existing`（用已有的，不新建）与 `cancel`；选 `use_existing` 时服务端再查一次，仍命中则以已有记录回执结束任务（`entity_existing`，不 claim、不写入），已不命中则回到表单。无权查看的已有客户不出这张卡，只以表单错误「已存在，请联系负责人」提示；查重查询失败时照常发卡。
 - 数据库异常后只读一次效果：确定无效果则 `NO_EFFECT` 并重开表单，否则 `UNKNOWN`，交给命令核对。
 - `GET /v1/assistant/pending-drafts`：本人本团队 ACTIVE 的实体任务（跨本人全部会话），最近修改优先，最多 50 条；每行带 `conversation_public_id`（草稿所在的会话，打开前先切到该会话；只有从未归入会话的旧任务为空）。
 - `POST /v1/assistant/conversation/focus`：带 `conversation_id`、`task_public_id` 与 `expected_version`，把会话焦点移到该会话里任一仍有等待的 ACTIVE 任务，其当前等待作为实时卡片显示；只移动焦点，不签发写入。版本不符、会话有进行中的请求或待选项、任务已结束或没有等待时返回 409。
@@ -43,9 +44,16 @@
 - 个人设置：`GET/PUT /v1/assistant/preferences`、`GET /v1/assistant/ambiguity-terms`、`GET /v1/assistant/conventions`（写入口需 `assistant:convention:manage:team`）、`GET/POST /v1/assistant/saved-questions` 与 `PATCH/DELETE /saved-questions/{public_id}`。偏好与约定只作为提示数据进入循环，不扩大权限、不替换登记口径、不跳过确认。
 - 迁移 [`189_assistant_multi_conversation`](../../../CRM-Server/migrations/versions/189_assistant_multi_conversation.py) 给 `crm_assistant_tasks` 加 `conversation_id` 并回填；任一用户持有多段会话或存在已删除会话时降级拒绝。迁移 [`190_assistant_settings`](../../../CRM-Server/migrations/versions/190_assistant_settings.py) 建偏好、约定、问法、反馈四张表并插入权限 `assistant:convention:manage:team`（目录 settings 分组、feature 类，进入团队所有者模板，不进 OPT_IN）：新团队随模板获得，既有团队在角色页同步模板后授予。
 
+## 写入提名、纠正与回到确认卡（CRM-296）
+
+- 循环模型只提名写入能力键：只记录用 `nominate_write{capability}`，先查再写在 `answer` 上带 `capability`（服务端要求此前至少一次成功的只读调用），截图没说清用 `activity_from_image`。服务端按登录人权限编出的目录裁决（不在目录、本轮只读、一步多于一个写入均驳回并计步），受理后把提名和新的 180 秒起点写回条目，以幂等键 `conv-create-{entry}` 开一条任务（活动、实体或截图选择），并在同一请求里以 `conv-turn-{entry}` 受理它的首个 `text` 轮次，进入原有整理、评分与确认流。开任务前再按登录人权限核对该能力对应的新建权限，没有则不开任务。租约过期后重发同一请求时复用已落盘的提名：不再问模型，也不重复开任务。`handoff_write` 转交动作与旧分类器在这条路径上的调用已删除。
+- 先查再写的回答消息带 `merged_write_card=true`：该任务的第一张等待卡并入这条消息（过程块 + 一个展示槽 + 一张卡），不另成一条消息；之后的轮次照常独立。
+- 有任务级等待时纠正草稿：循环提名 `answer_wait{answer_kind="correction", target_wait_id, corrections[]}`，每项 `{field, value, quote}` 且 `quote` 必须是原句里的连续片段（1 到 6 项）。服务端合成一次 `correct_activity{values, correction_quotes}`：一次重评、一次重签、版本只加一；任一引文对不上则原卡重显、任务不动。新卡的快照带 `edits`（改动事实键 → 旧值），事实行带可选 `previous_value`。
+- `reopen_confirmation`（经 `/conversation/commands`，不带 `action_id`、`expected_version`、文本或选项）：只对「ACTIVE、无等待、`last_error_code=PERMISSION_DENIED`、冻结命令为 REJECTED 且指纹有效、没有已写入回执」的活动任务受理；服务端把同一冻结命令重新置为 PENDING 并签发新卡（动作 `reopen_confirmation`），不重新整理、不重评。其余任务返回 `STATE_CONFLICT`。「回到确认卡」与「查看权限」只在任务此刻仍满足上述条件时出现在那条「没有写入」上（读模型查实时任务）；重新签发的卡沿用上一张卡的「已改」旧值。确认卡不再签发 `secondary_action=request_edit`；`request_edit` 输入种类与 `CONFIRMATION_EDIT` 处理路径只为发布瞬间正在修改的任务保留。
+
 ## 追踪记录与没覆盖的问题
 
-- 每种循环结果都在会话条目上写 `loop_trace`（一步一条：提名的模型调用挂在本步；每个工具调用带工具、参数摘要、来源、条件、核对入口、状态、耗时、命中、空结果、截断、权限裁剪及原因、失败码与面向用户的说明；只读重试保留第一次失败）与 `loop_outcome`（终态，答不了时带原因）。转交写入与回答等待同样留痕，但不叠加第二个过程块；同一条目再跑一次循环时，前一次的记录留在历史里。记录不含用户原句、结果明细与隐藏推理。
+- 每种循环结果都在会话条目上写 `loop_trace`（一步一条：提名的模型调用挂在本步；每个工具调用带工具、参数摘要、来源、条件、核对入口、状态、耗时、命中、空结果、截断、权限裁剪及原因、失败码与面向用户的说明；只读重试保留第一次失败）与 `loop_outcome`（终态，答不了时带原因）。写入提名（`nominate_write`，含先查再写回答上带的能力）与回答等待同样留痕，被驳回的提名也计一步；纯提名的任务流过程块由轮次阶段组成，先查再写则把循环步骤与阶段步骤并进同一条消息；同一条目再跑一次循环时，前一次的记录留在历史里。记录不含用户原句、结果明细与隐藏推理。
 - 来源与条件由服务端从已校验的调用和数据层的结果生成：实体的名称由服务端按登录人权限解析后写入，解析不到时只写记录类型，模型给的名称不进入；知识标题只在数据层匹配到已发布文档后写入。参数摘要是提名 JSON 的截断，按约定保留。
 - `GET /v1/assistant/conversation/entries/{entry_id}/trace?conversation_id=`：只读；会话或条目不属于当前登录人、已删除或不存在时返回 404。落库记录逐条校验，校验不过的步骤和不是记录的调用丢弃并计入 `invalid_steps`；切换前的记录按原样返回（没有 `call_index` 的并行调用按位置补上）。同一条目重试把已完成的记录留在 `previous[]`（最近 3 次），`attempts` 是 1 加保留的历史条数。
 - 过程块条目是追踪记录的唯一投影：实时事件发送的就是随后落库的 `process` 块条目（封闭追加 `ProcessItem.calls / model_ms / rejected`），刷新时原样读出、不再二次转写；参数摘要不进过程块。
@@ -59,7 +67,7 @@
 | 类别 | 处理 |
 | --- | --- |
 | 业务缺口、未找到、候选歧义 | 仅真实可补的缺口才补字段；歧义先选择，不凭名称杜撰或写入目标。 |
-| 权限拒绝、校验拒绝、配置错误 | 不报成功或假装内容缺失。已确定不可重试的业务拒绝退役确认；明确的用户拒绝和旧阶段变化导致的跳过不是技术失败。 |
+| 权限拒绝、校验拒绝、配置错误 | 不报成功或假装内容缺失。已确定不可重试的业务拒绝退役确认；唯一例外是写入前的权限复核被拒（确定没写）：卡片退役、冻结内容保留，可经 `reopen_confirmation` 重新签发。明确的用户拒绝和旧阶段变化导致的跳过不是技术失败。 |
 | `STATE_CONFLICT` | 补读最新权威状态，旧卡不可提交，不自动替用户确认。 |
 | `RETRYABLE_DEPENDENCY_FAILURE` 等已知安全失败 | 仅在服务端允许、原任务/轮次仍匹配、版本及租约有效且幂等门禁通过时重处理原轮次。不重发原文或签发替代写入。 |
 | `UNKNOWN_COMMIT_RESULT` | 可能已经提交但无足够证据；展示“结果待核对”而非成功或确定失败，保留先前的真实回执，不提供写入重试。 |

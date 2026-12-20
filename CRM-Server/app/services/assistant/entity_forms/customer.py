@@ -19,6 +19,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 SCALE_BANDS = ("1-50人", "51-200人", "201-500人", "501-1000人", "1000人以上")
@@ -214,6 +215,21 @@ class CustomerForm:
         canonical[INDUSTRY.key] = industry
         canonical[ADDRESS.key] = ADDRESS.text(submitted, errors)
         return canonical, errors
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """A customer of this team with the same name; the task decides what the owner may learn about it."""
+
+        from app.core.exceptions import DuplicateRecordError
+        from app.crud.customer import customer_crud
+
+        name = str(values.get(NAME.key) or "").strip()
+        existing = customer_crud.get_by_name(ctx.db, name, ctx.team_id) if name else None
+        if existing is None:
+            return None
+        return DuplicateRecordError(
+            entity="customer", existing_id=existing.id, existing_name=existing.account_name,
+            detail="客户名称已存在",
+        )
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:
         from pydantic import ValidationError

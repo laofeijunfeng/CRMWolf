@@ -18,15 +18,16 @@ from app.services.assistant.contracts import EntityDraft, EntityFieldValue, Enti
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from app.core.exceptions import DuplicateRecordError
     from app.models.assistant import AssistantTask
     from app.models.customer import Customer
     from app.models.user import User
 
 SOURCE_LABELS: dict[FieldSource, str] = {
-    "ORIGINAL": "来自原文",
+    "ORIGINAL": "原话",
     "DERIVED": "按原话",
-    "DEFAULT": "默认值",
-    "USER_CHOICE": "你选的",
+    "DEFAULT": "默认",
+    "USER_CHOICE": "匹配",
     "SUPPLEMENT": "刚补充",
     "NORMALIZED": "已整理",
     "AUTO_NAME": "自动生成",
@@ -202,6 +203,10 @@ class EntityFormModule(Protocol):
     def notices(self, ctx: FormContext, values: Mapping[str, EntityFieldValue]) -> list[str]: ...
 
     def validate(self, ctx: FormContext, submitted: Submitted) -> tuple[Canonical, dict[str, str]]: ...
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """The record the CRM's own repeat key would refuse to duplicate for these values; None if none."""
+        ...
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult: ...
 

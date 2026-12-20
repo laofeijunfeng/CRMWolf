@@ -401,7 +401,8 @@ async def test_inline_kind_edit_cannot_cross_into_meetings(confirmation_db, monk
     command = load_authority(task).frozen_activity_command
     meeting = next(kind for kind in command["channel_options"] if kind in MEETING_KINDS)
 
-    with pytest.raises(turns.AssistantStateConflict, match="修改内容"):
+    # 「修改内容」 is retired: the way to cross the family is to say the change in a sentence.
+    with pytest.raises(turns.AssistantStateConflict, match="取消后重新说一次"):
         turns.accept_submit(
             session, task=task, key="meta-cross", input_data=_metadata_input(meeting, waiting.form_revision),
             action_id=waiting.action_id, expected_version=waiting.expected_version,

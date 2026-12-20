@@ -2,9 +2,10 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import { Select, SelectContent, SelectItem } from '@/components/ui/select'
-import { InteractionBlockSchema, type AgentUIBlock } from '@/schemas/agent-contracts'
+import { AgentUIBlockSchema, InteractionBlockSchema, type AgentUIBlock } from '@/schemas/agent-contracts'
 
 import AgentUIInteractionBlock from '../AgentUIInteractionBlock.vue'
+import AgentUINoticeBlock from '../AgentUINoticeBlock.vue'
 import { FORM_CARRY_KEY, type FormCarry } from '../useAgentInteractionState'
 
 describe('AgentUIInteractionBlock', () => {
@@ -431,7 +432,6 @@ it('accepts empty normal disposition submissions and leaves archived results non
 })
 
 it.each([
-  ['修改内容', null, { choice: 'request_edit' }],
   ['取消', '客户不对', { choice: 'cancel', reason: 'wrong_customer' }],
   ['取消', '跳过原因', { choice: 'cancel' }],
 ])('submits only the chosen confirmation command (%s, %s)', async (command, reason, expected) => {
@@ -440,7 +440,6 @@ it.each([
     interaction_type: 'confirmation', state: 'ACTIVE', prompt: '确认写入？',
     options: [{ value: 'confirm', label: '确认' }, { value: 'cancel', label: '取消' }],
     selection_mode: 'single', submit_action_id: 'act_confirm',
-    secondary_action: { value: 'request_edit', label: '修改内容' },
     cancel_reasons: [{ value: 'wrong_customer', label: '客户不对' }],
   })
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
@@ -460,10 +459,11 @@ it('opens cancel reasons on the activity confirmation card without cancelling', 
     facts: [{ key: 'customer', label: '客户', value: '通力电梯', group: 'write' }],
     options: [{ value: 'confirm', label: '确认写入' }, { value: 'cancel', label: '取消' }],
     selection_mode: 'single', submit_on_select: true, submit_action_id: 'act_1',
-    secondary_action: { value: 'request_edit', label: '修改内容' },
     cancel_reasons: [{ value: 'wrong_customer', label: '客户不对' }],
   })
   const wrapper = mount(AgentUIInteractionBlock, { props: { block }, attachTo: document.body })
+  // The card has exactly two commands: a content change is typed, never a 「修改内容」 form (CRM-296).
+  expect(wrapper.findAll('button').map(button => button.text())).not.toContain('修改内容')
   const cancel = wrapper.findAll('button').find(button => button.text() === '取消')
   if (cancel === undefined) throw new Error('Expected the cancel button')
 
@@ -845,7 +845,7 @@ it('replays a historical activity confirmation without write actions', async () 
 
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
 
-  expect(wrapper.text()).toContain('确认写入客户活动 · 上海期货信息技术有限公司')
+  expect(wrapper.text()).toContain('客户跟进·上海期货信息技术有限公司')
   expect(wrapper.findAll('[role="status"]').filter(tag => tag.text() === '历史')).toHaveLength(1)
   expect(wrapper.text()).not.toContain('历史冻结')
   // 收敛为单行只读摘要条，没有任何操作按钮
@@ -1103,7 +1103,6 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
     selection_mode: 'single',
     submit_on_select: true,
     submit_action_id: 'act_kind_confirm',
-    secondary_action: { value: 'request_edit', label: '修改内容' },
     form_revision: 2
   })
 
@@ -1119,9 +1118,9 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
   const revisions = wrapper.findAll('[role="radio"]')
   expect(revisions.map(button => button.text())).toEqual(['电话跟进', '微信跟进'])
   expect(revisions.map(button => button.attributes('aria-checked'))).toEqual(['false', 'true'])
-  // Crossing to a meeting kind is not a tile: the hint points at the one 「修改内容」 button.
-  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('修改内容')
-  expect(wrapper.findAll('button').filter(button => button.text() === '修改内容')).toHaveLength(1)
+  // Crossing to a meeting kind is not a tile: the hint says to type the change; there is no form button.
+  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('取消后重新说一次')
+  expect(wrapper.findAll('button').filter(button => button.text() === '修改内容')).toHaveLength(0)
 
   await revisions[0]?.trigger('click')
   expect(wrapper.emitted('submit')?.[0]).toEqual(['act_kind_confirm', { revise_activity_kind: 'PHONE_FOLLOW_UP' }])
@@ -1640,4 +1639,115 @@ it('keeps what the user typed when chat re-issues the edit form, except the fiel
 
   // Submitting ends the draft: the next form starts from what the server issued.
   expect(inputValues(mountForm(editForm('act_r3', issued)))).toEqual(['发报价', '下周回复', ''])
+})
+
+// ---------------------------------------------------------------- CRM-296
+
+const ACTIVITY_CARD = {
+  id: 'b_crm296', type: 'interaction', interaction_id: 'ix_crm296',
+  interaction_type: 'confirmation', business_action: 'confirm_activity_write',
+  state: 'ACTIVE', prompt: '确认后写入这条客户活动？', fields: [], selection_mode: 'single',
+  submit_on_select: true, submit_action_id: 'act_crm296',
+  options: [
+    { value: 'confirm', label: '确认写入', disabled: false },
+    { value: 'cancel', label: '取消', disabled: false }
+  ]
+}
+
+it('titles the card by what gets written and states that the content is frozen', () => {
+  const followUp = InteractionBlockSchema.parse({
+    ...ACTIVITY_CARD,
+    facts: [
+      { key: 'customer', label: '客户', value: '云杉科技', group: 'write' },
+      { key: 'activity_kind', label: '活动类型', value: '电话跟进', group: 'activity_kind' },
+      { key: 'score', label: '内容质量', value: '86 / 100', group: 'score' }
+    ]
+  })
+  const meeting = InteractionBlockSchema.parse({
+    ...ACTIVITY_CARD,
+    facts: [{ key: 'activity_kind', label: '活动类型', value: '线上会议', group: 'activity_kind' }]
+  })
+  const followUpCard = mount(AgentUIInteractionBlock, { props: { block: followUp } })
+  const meetingCard = mount(AgentUIInteractionBlock, { props: { block: meeting } })
+
+  expect(followUpCard.get('h2').text()).toBe('确认后写入客户跟进')
+  expect(followUpCard.get('[data-agent-ui-activity-frozen]').text()).toBe('以下内容已冻结，不会再变。 · 质量 86 · 通过')
+  expect(followUpCard.findAll('[role="status"]').map(tag => tag.text())).toContain('等你确认')
+  expect(meetingCard.get('h2').text()).toBe('确认后写入会议纪要')
+  expect(meetingCard.get('[data-agent-ui-activity-frozen]').text()).toBe('以下内容已冻结，不会再变。')
+  followUpCard.unmount()
+  meetingCard.unmount()
+})
+
+it('groups the rows an edit moved below the unchanged ones with the old value struck through', () => {
+  const block = InteractionBlockSchema.parse({
+    ...ACTIVITY_CARD,
+    facts: [
+      { key: 'customer', label: '客户', value: '云杉科技', group: 'write' },
+      { key: 'summary', label: '摘要', value: 'POC 测试环境已就绪，客户确认下周二部署生产。', group: 'write' },
+      { key: 'next_follow_time', label: '跟进时间', value: '2026年12月7日（周一）', group: 'write', previous_value: '2026年12月5日（周六）' },
+      { key: 'next_action', label: '下一步', value: '12-17 前给出部署方案', group: 'write', previous_value: '12-19 前给出部署方案' },
+      { key: 'activity_kind', label: '活动类型', value: '电话跟进', group: 'activity_kind', status_label: '已改', previous_value: '微信跟进' },
+      { key: 'comparison_change', label: '变化', value: '改期', group: 'context' }
+    ]
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+
+  const changed = wrapper.get('[data-activity-changed]')
+  expect(changed.get('h3').text()).toBe('本次改动')
+  expect(changed.findAll('[data-activity-changed-prop]').map(row => row.attributes('data-activity-changed-prop')))
+    .toEqual(['next_follow_time', 'next_action'])
+  expect(changed.findAll('[data-activity-previous-value]').map(row => row.text()))
+    .toEqual(['2026年12月5日（周六）', '12-19 前给出部署方案'])
+  expect(changed.findAll('[data-activity-previous-value]').every(row => row.classes().includes('line-through'))).toBe(true)
+  expect(changed.text()).toContain('已改')
+  // The unchanged rows keep their places above; the moved rows left theirs.
+  expect(wrapper.find('[data-activity-meta]').exists()).toBe(false)
+  expect(wrapper.get('[data-activity-summary]').text()).toContain('POC 测试环境已就绪')
+  const kind = wrapper.get('[data-activity-group="activity_kind"]')
+  expect(kind.text()).toContain('微信跟进')
+  expect(kind.text()).toContain('电话跟进')
+  expect(kind.classes()).toContain('order-10')
+  // Grid order puts the moved rows below the unchanged ones and above the comparison section.
+  expect(changed.classes()).not.toContain('order-20')
+  expect(wrapper.get('[data-activity-change]').classes()).toContain('order-20')
+})
+
+it('shows only the server-verified change under 和上次跟进相比', () => {
+  const block = InteractionBlockSchema.parse({
+    ...ACTIVITY_CARD,
+    facts: [
+      { key: 'customer', label: '客户', value: '星河制造', group: 'write' },
+      { key: 'activity_kind', label: '活动类型', value: '电话跟进', group: 'activity_kind' },
+      { key: 'comparison_previous_date', label: '和上次跟进相比', value: '12-05', group: 'context' },
+      { key: 'comparison_change', label: '变化', value: '改期', group: 'context', source: '客户承诺用印时间：承诺时间后移，依据两次跟进的记录' },
+      { key: 'evidence_quote', label: '依据原话', value: '他说这周走完用印', group: 'context' }
+    ]
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+
+  const comparison = wrapper.get('[data-activity-change]')
+  expect(comparison.get('[data-activity-comparison-heading]').text()).toBe('和上次跟进（12-05）相比')
+  expect(comparison.text()).toContain('改期')
+  expect(comparison.text()).toContain('承诺时间后移，依据两次跟进的记录')
+  expect(wrapper.get('[data-activity-evidence]').text()).toContain('依据原话：「他说这周走完用印」')
+  expect(wrapper.find('[data-activity-changed]').exists()).toBe(false)
+})
+
+it('renders an issued 回到确认卡 as its own command, not as a question to ask instead', async () => {
+  const block = ({
+    id: 'b_refused', type: 'notice', tone: 'warning',
+    title: '没有写入：你对云杉科技的权限已变化',
+    text: '保存前复核时发现你已不负责这家客户，所以没有写入。整理好的内容还在；权限恢复后可以回到确认卡。',
+    actions: [{ type: 'reopen_confirmation', action_id: 'reopen:ast_one', label: '回到确认卡' }]
+  })
+  const parsed: AgentUIBlock = AgentUIBlockSchema.parse(block)
+  if (parsed.type !== 'notice') throw new Error('Expected a notice block')
+  const wrapper = mount(AgentUINoticeBlock, { props: { block: parsed } })
+
+  expect(wrapper.find('[data-agent-ui-notice-actions]').exists()).toBe(false)
+  const reopen = wrapper.get('[data-agent-ui-notice-commands]').findAll('button').find(button => button.text() === '回到确认卡')
+  expect(reopen).toBeDefined()
+  await reopen?.trigger('click')
+  expect(wrapper.emitted('action')).toEqual([['reopen:ast_one']])
 })
