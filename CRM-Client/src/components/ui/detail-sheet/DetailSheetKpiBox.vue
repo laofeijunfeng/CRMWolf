@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 <template>
   <div :class="cn('flex shrink-0 flex-col items-end gap-0 self-start', props.class)">
-    <span class="text-caption leading-4 text-muted-foreground">{{ label }}</span>
+    <span class="text-caption text-muted-foreground">{{ label }}</span>
     <div
       class="text-kpi tabular-nums"
       :data-tone="props.tone !== 'default' ? props.tone : undefined"

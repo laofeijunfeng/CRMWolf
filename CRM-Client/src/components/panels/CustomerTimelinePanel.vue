@@ -45,11 +45,17 @@ const props = withDefaults(defineProps<{
   /** Desktop inline composer; mobile keeps the 记跟进 dialog via `add`. */
   showQuickInput?: boolean
   journeys?: Pick<DealJourney, 'public_id' | 'name'>[]
+  /** 阅读器：手机端用居中弹窗；桌面端（v2）由宿主在右栏渲染，本面板只发 open-reading */
+  reader?: 'dialog' | 'external'
+  /** 右栏正在阅读的那一条；时间线里高亮 */
+  highlightedReadingId?: string | null
 }>(), {
   retryingIds: () => [],
   elevated: false,
   showQuickInput: false,
-  journeys: () => []
+  journeys: () => [],
+  reader: 'dialog',
+  highlightedReadingId: null
 })
 
 const emit = defineEmits<{
@@ -60,6 +66,7 @@ const emit = defineEmits<{
   delete: [activity: CustomerTimelineActivity]
   'view-journey': [journeyPublicId: string]
   'filter-change': []
+  'open-reading': [itemId: string, trigger?: HTMLElement]
 }>()
 
 const quickInput = ref<{ expand: (method?: string) => Promise<void> } | null>(null)
@@ -144,14 +151,15 @@ const getNodeVisual = (item: CustomerTimelineItem): TimelineNodeVisual => {
   if (item.kind === 'journey_event') {
     return {
       icon: JOURNEY_EVENT_ICONS[item.event_type] ?? CircleDot,
-      tone: JOURNEY_EVENT_TONES[item.event_type] ?? 'neutral',
+      // v2 颜色克制：节点平时中性，只有好 / 需关注 / 坏着色（info 类事件也中性）
+      tone: JOURNEY_EVENT_TONES[item.event_type] === 'info' ? undefined : JOURNEY_EVENT_TONES[item.event_type] ?? 'neutral',
       spinning: false
     }
   }
   if (isActivityProcessing(item.activity)) return { icon: Loader2, tone: undefined, spinning: true }
   return {
     icon: getActivityMethodIcon(item.activity),
-    tone: isActivityFailed(item.activity) ? 'danger' : 'brand',
+    tone: isActivityFailed(item.activity) ? 'danger' : undefined,
     spinning: false
   }
 }
@@ -200,6 +208,38 @@ const showPrevReading = (): void => {
   const prev = activityItems.value[readingIndex.value - 1]
   if (prev !== undefined) readingId.value = prev.id
 }
+
+const openReading = (itemId: string, trigger?: HTMLElement): void => {
+  readingId.value = itemId
+  if (props.reader === 'external') emit('open-reading', itemId, trigger)
+}
+
+const closeReading = (): void => {
+  readingId.value = null
+}
+
+const readingTotal = computed(() => activityItems.value.length)
+const readingCanDelete = computed(() => readingItem.value !== null && canDelete(readingItem.value.activity))
+const readingCanProcess = computed(() => readingItem.value !== null && canProcess(readingItem.value.activity))
+
+defineExpose({
+  readingItem,
+  readingIndex,
+  readingTotal,
+  readingCanDelete,
+  readingCanProcess,
+  readingHasNext,
+  showPrevReading,
+  showNextReading,
+  openReading,
+  closeReading,
+  processReading: (): void => {
+    if (readingItem.value !== null) handleProcess(readingItem.value.activity)
+  },
+  deleteReading: (): void => {
+    if (readingItem.value !== null) void handleDelete(readingItem.value.activity)
+  },
+})
 </script>
 
 <template>
@@ -301,8 +341,7 @@ const showPrevReading = (): void => {
     <DataViewStatePanel
       v-if="items.length === 0 && isFiltered"
       state="empty"
-      empty-title="没有符合筛选的动态"
-      :empty-description="filter.keyword !== '' ? `没有找到与“${filter.keyword}”相关的动态` : '换个筛选条件试试'"
+      :empty-title="filter.keyword !== '' ? `没有找到与“${filter.keyword}”相关的动态` : '没有符合筛选的动态'"
       density="compact"
       data-testid="timeline-filtered-empty"
     >
@@ -313,8 +352,7 @@ const showPrevReading = (): void => {
     <DataViewStatePanel
       v-else-if="items.length === 0"
       state="empty"
-      empty-title="暂无客户动态"
-      empty-description="添加跟进或推进业务旅程后，会在这里按时间展示"
+      empty-title="还没有客户动态"
       density="compact"
       data-testid="timeline-empty"
     >
@@ -353,11 +391,12 @@ const showPrevReading = (): void => {
               v-if="item.kind === 'activity'"
               :item="item"
               :expanded="expandedIds.has(item.id)"
+              :highlighted="highlightedReadingId === item.id"
               :can-delete="canDelete(item.activity)"
               :can-process="canProcess(item.activity)"
               :retrying="props.retryingIds.includes(item.activity.id)"
               @toggle="toggleExpanded(item.id)"
-              @open-reading="readingId = item.id"
+              @open-reading="openReading(item.id, $event)"
               @process="handleProcess(item.activity)"
               @delete="handleDelete(item.activity)"
               @view-journey="emit('view-journey', $event)"
@@ -389,6 +428,7 @@ const showPrevReading = (): void => {
     </template>
 
     <CustomerTimelineReadingDialog
+      v-if="reader === 'dialog'"
       :open="readingItem !== null"
       :item="readingItem"
       :has-prev="readingIndex > 0"
@@ -417,6 +457,13 @@ const showPrevReading = (): void => {
   padding: $space-4;
 }
 
+// 桌面（v2）：抽屉主体已有 24px 内边距，时间线贴着纸面，和别的页签同一列起点
+@media (min-width: $bp-sm) {
+  .customer-timeline {
+    padding: 0;
+  }
+}
+
 .customer-timeline__filters {
   display: flex;
   flex-wrap: wrap;
@@ -442,6 +489,47 @@ const showPrevReading = (): void => {
   padding: $space-2 $space-3;
   border-radius: var(--radius-md);
   font-size: var(--font-size-control-sm);
+}
+
+// 桌面（v2 图 67）：一条 12/16 的浅底提示条；需关注时换成需关注色底与文字；「已逾期」是右侧 20px 小胶囊
+@media (min-width: $bp-sm) {
+  .customer-timeline__band {
+    grid-auto-flow: column;
+    justify-content: start;
+    gap: $space-2;
+  }
+
+  .customer-timeline__band-row {
+    align-items: center;
+    gap: $space-2;
+    padding: $space-2 $space-3;
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-caption);
+    background: var(--surface-inset);
+    color: hsl(var(--foreground));
+  }
+
+  .customer-timeline__band-row[data-tone='warning'] {
+    background: color-mix(in srgb, hsl(var(--status-warning)) 10%, transparent);
+    color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
+  }
+
+  .customer-timeline__band-text {
+    color: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .customer-timeline__band-flag {
+    margin-left: auto;
+    height: 20px;
+    padding: 0 $space-2;
+    font-weight: 600;
+    line-height: 20px;
+    background: color-mix(in srgb, hsl(var(--status-warning)) 14%, transparent);
+    color: color-mix(in srgb, hsl(var(--status-warning)) var(--status-fg-mix), hsl(var(--foreground)));
+  }
 }
 
 .customer-timeline__band-label {
@@ -491,6 +579,24 @@ const showPrevReading = (): void => {
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-control-sm);
   font-weight: 500;
+}
+
+// 桌面（v2 图 67）：月份标题 14px 加粗；筛选分段与旅程下拉回到控件档（24px / 32px）
+@media (min-width: $bp-sm) {
+  .customer-timeline__month-label {
+    font-size: var(--font-size-body);
+    font-weight: 600;
+    color: hsl(var(--foreground));
+  }
+
+  .customer-timeline__type-trigger {
+    height: 24px;
+    font-size: var(--font-size-body);
+  }
+
+  .customer-timeline__search {
+    min-height: var(--control-h-md);
+  }
 }
 
 .customer-timeline__list {

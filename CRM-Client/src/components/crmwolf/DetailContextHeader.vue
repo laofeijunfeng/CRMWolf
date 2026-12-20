@@ -41,7 +41,9 @@ const objectTypeLabels: Record<DetailContextNode['type'], string> = {
   opportunity: '商机',
   contract: '合同',
   'payment-plan': '回款计划',
-  'payment-record': '回款记录'
+  'payment-record': '回款记录',
+  invoice: '发票',
+  license: '授权'
 }
 
 const getNodeLabel = (node: DetailContextNode): string => {

@@ -143,8 +143,7 @@ defineExpose({ expand })
         v-for="option in primaryMethodOptions"
         :key="option.value"
         type="button"
-        variant="secondary"
-        size="sm"
+        variant="outline"
         class="rounded-pill"
         :data-testid="`timeline-quick-input-start-${option.value}`"
         @click="expand(option.value)"
@@ -311,11 +310,36 @@ defineExpose({ expand })
   background: hsl(var(--card));
 }
 
+// 手机：折叠态透明
 .timeline-quick-input--collapsed {
   display: flex;
   align-items: center;
   gap: $space-2;
   padding: $space-2;
+  border: 0;
+  background: transparent;
+}
+
+// 桌面（图 68）：浅底一条 44px 的输入条，类型按钮是 --muted 底的描边小按钮（32px / 10px 圆角）
+@media (min-width: $bp-sm) {
+  .timeline-quick-input--collapsed {
+    gap: $space-3;
+    height: 44px;
+    padding: 0 $space-2 0 $space-3;
+    border-radius: var(--radius-lg);
+    background: var(--surface-inset);
+  }
+
+  .timeline-quick-input--collapsed :deep(.timeline-quick-input__chips > button) {
+    height: var(--control-h-md);
+    padding: 0 $space-3;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: hsl(var(--muted));
+    color: hsl(var(--foreground));
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+  }
 }
 
 .timeline-quick-input--expanded {
@@ -362,6 +386,13 @@ defineExpose({ expand })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// 桌面（图 68）：类型按钮靠右，和左侧的「记录一条客户跟进…」同一行
+@media (min-width: $bp-sm) {
+  .timeline-quick-input--collapsed .timeline-quick-input__chips {
+    margin-left: auto;
+  }
 }
 
 .timeline-quick-input__chips {

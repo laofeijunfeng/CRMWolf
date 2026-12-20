@@ -107,7 +107,7 @@ async function mountEditor(catalogResponse: Promise<ReminderObjectCatalog[]> = P
     SettingsContent: slot, Sheet: slot, DetailSheetContent: slot, SheetHeader: slot, SheetFooter: slot, SheetTitle: slot, SheetDescription: slot,
     Avatar: slot, AvatarFallback: slot,
     // 只读面板走真实纸面原语（信息条 / 内嵌分组 / 规格表 / 行列表），文本断言直接看渲染结果
-    DetailSheetHead: false, DetailHero: false, DetailColumns: false, DetailInfoStrip: false, DetailInfoCell: false, DetailGroup: false, SpecTable: false, DetailRowList: false,
+    DetailSheetHead: false, DetailHero: false, DetailInfoStrip: false, DetailInfoCell: false, DetailGroup: false, SpecTable: false, DetailRowList: false,
     Tabs: slot, TabsList: slot, TabsContent: slot, TabsTrigger: slot, Select, SelectItem, SelectField, InputField, MultiSelectField, TextareaField,
     MultiSelect, Input: defineComponent({ props: { modelValue: { type: [String, Number], default: undefined }, value: { type: String, default: undefined }, type: { type: String, default: undefined }, min: { type: String, default: undefined } }, emits: ['update:modelValue'], template: '<input :value="modelValue ?? value" :type="type" :min="min" @input="$emit(\'update:modelValue\', $event.target.value)" />' }),
     Button: defineComponent({ props: { disabled: { type: Boolean, default: false } }, template: '<button :disabled="disabled"><slot /></button>' }),

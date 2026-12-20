@@ -145,7 +145,6 @@ const showResubmitBtn = computed<boolean>(() => props.isSubmitter && canResubmit
 const showApproveBtns = computed<boolean>(() => props.canApprove && isPending.value)
 const hasAnyAction = computed<boolean>(() => showWithdrawBtn.value || showResubmitBtn.value || showApproveBtns.value)
 const shouldTeleportToMobileFooter = computed<boolean>(() => isMobile.value && props.mobileFooterTarget !== null)
-const actionButtonSize = computed<'default' | 'sm'>(() => (isMobile.value ? 'default' : 'sm'))
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
 // 抽屉紧凑形态：审批记录压成只读进度点
@@ -441,6 +440,25 @@ watch(
       </EmptyHeader>
     </Empty>
 
+    <!-- 紧凑形态（抽屉内，v2）：未提交是一行左对齐的「尚未提交审批 + 提交审批（描边）」，不居中、不带图标 -->
+    <div
+      v-else-if="compact && detail === null && notFound"
+      class="approval-process-generic__empty-row"
+      role="status"
+    >
+      <span class="approval-process-generic__empty-title">尚未提交审批</span>
+      <Button
+        v-if="isSubmitter && !isContractChange && canSubmit"
+        variant="outline"
+        data-testid="submit-approval-btn"
+        :disabled="actionPending"
+        :loading="actionPending"
+        @click="handleSubmit"
+      >
+        提交审批
+      </Button>
+    </div>
+
     <!-- 草稿空态（detail===null 且 404）：提交 CTA -->
     <Empty
       v-else-if="detail === null && notFound"
@@ -450,13 +468,12 @@ watch(
         <EmptyMedia variant="icon">
           <FileText aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle>尚未提交审批</EmptyTitle>
-        <EmptyDescription>提交后审批人将收到待办通知</EmptyDescription>
+        <!-- v2：标题回到字阶 14/600，不写说明句 -->
+        <EmptyTitle class="text-body-strong font-semibold">尚未提交审批</EmptyTitle>
       </EmptyHeader>
       <EmptyContent v-if="isSubmitter && !isContractChange">
         <Button
           v-if="canSubmit"
-          size="sm"
           data-testid="submit-approval-btn"
           :disabled="actionPending"
           :loading="actionPending"
@@ -516,8 +533,7 @@ watch(
           <Button
             v-if="showWithdrawBtn"
             variant="outline"
-            :size="actionButtonSize"
-            data-testid="withdraw-btn"
+                        data-testid="withdraw-btn"
             :disabled="actionPending || isLocked"
             :loading="actionPending"
             @click="openWithdrawDialog"
@@ -526,8 +542,7 @@ watch(
           </Button>
           <Button
             v-if="showResubmitBtn"
-            :size="actionButtonSize"
-            data-testid="resubmit-btn"
+                        data-testid="resubmit-btn"
             :disabled="actionPending || isLocked"
             :loading="actionPending"
             @click="handleResubmitAction"
@@ -536,8 +551,7 @@ watch(
           </Button>
           <Button
             v-if="showApproveBtns"
-            :size="actionButtonSize"
-            data-testid="approve-btn"
+                        data-testid="approve-btn"
             :disabled="actionPending || isLocked"
             :loading="actionPending"
             @click="handleApprove"
@@ -547,8 +561,7 @@ watch(
           <Button
             v-if="showApproveBtns"
             variant="destructive"
-            :size="actionButtonSize"
-            data-testid="reject-btn"
+                        data-testid="reject-btn"
             :disabled="actionPending || isLocked"
             @click="openRejectDialog"
           >
@@ -677,6 +690,21 @@ watch(
   margin-top: $space-1;
   padding-top: $space-2;
   border-top: 1px solid hsl(var(--border));
+}
+
+.approval-process-generic__empty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-3;
+  min-height: 32px;
+}
+
+.approval-process-generic__empty-title {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: 600;
+  color: hsl(var(--foreground));
 }
 
 .approval-process-generic__body--compact .approval-process-generic__header {

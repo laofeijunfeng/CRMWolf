@@ -83,6 +83,7 @@ from app.services.contract_revoke import (
     ContractRevokeError,
     contract_revoke_service,
 )
+from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.services.trade_party import trade_party_display_fields
@@ -1628,6 +1629,7 @@ def get_contract(
             }
     
     contract_dict = _contract_response_base(db, contract)
+    contract_dict.update(resolve_deal_journey_ref(db, contract.deal_journey_id, team_id) or {})
     pending_change = contract_change_service.get_pending(db, team_id, contract.id)
     change_history = contract_change_service.list_history(db, team_id, contract.id)
     from app.crud.permission import permission_crud

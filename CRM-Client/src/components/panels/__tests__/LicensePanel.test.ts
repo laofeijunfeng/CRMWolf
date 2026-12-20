@@ -114,7 +114,7 @@ describe('LicensePanel expiry display', () => {
       licenseApplications: [{ ...licenseApplication('ISSUED'), license_type: 'OFFICIAL', contract_id: 3, is_permanent: true, expiry_date: null }]
     })
 
-    expect(wrapper.text()).toContain('到期: 永久')
+    expect(wrapper.text()).toContain('永久')
     expect(wrapper.text()).not.toContain('已过期')
   })
 
@@ -131,7 +131,7 @@ describe('LicensePanel empty state', () => {
   it('shows the opportunity-scoped sentence when the opportunity has no application', () => {
     const wrapper = mountPanel({ licenseApplications: [] })
 
-    expect(wrapper.get('[role="status"]').text()).toBe('该商机暂无许可证申请')
+    expect(wrapper.get('[role="status"]').text()).toBe('还没有许可证申请')
     expect(wrapper.findAll('[role="status"]')).toHaveLength(1)
   })
 })

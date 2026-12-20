@@ -314,7 +314,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(healthyWrapper.findAll('.customer-analysis-summary__risk-trigger')).toHaveLength(0)
   })
 
-  it('deduplicates desktop footer across tabs, records desktop follow-ups inline in 客户动态, keeps mobile 记跟进', async () => {
+  it('keeps 编辑 in the desktop footer on every tab, records desktop follow-ups inline in 客户动态, keeps mobile 记跟进', async () => {
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
 
     const wrapper = mountSheet()
@@ -331,7 +331,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(footer.text()).not.toContain('新建抬头')
     expect(footer.text()).not.toContain('新建部署')
 
-    // followup tab: desktop records via the inline composer (no tab-bar button), desktop footer hidden, mobile footer keeps 记跟进
+    // followup tab: desktop records via the inline composer (no tab-bar button); v2 底栏三个页签都是「编辑」，手机保留 记跟进
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
     const panel = wrapper.find('[data-testid="customer-timeline-panel"]')
@@ -339,14 +339,16 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(panel.attributes('data-show-quick-input')).toBe('true')
     expect(wrapper.find('[data-testid="customer-detail-add-activity"]').exists()).toBe(false)
     const followupFooter = wrapper.find('.customer-detail-sheet__footer')
-    expect(followupFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(followupFooter.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(followupFooter.text()).toContain('编辑')
     expect(followupFooter.text()).toContain('记跟进')
 
-    // journeys tab: desktop footer hidden, mobile footer keeps 新建商机
+    // journeys tab: same 编辑 footer; mobile keeps 新建商机
     await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
     await flushPromises()
     const journeysFooter = wrapper.find('.customer-detail-sheet__footer')
-    expect(journeysFooter.classes()).toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(journeysFooter.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
+    expect(journeysFooter.text()).toContain('编辑')
     expect(journeysFooter.text()).toContain('新建商机')
   })
 

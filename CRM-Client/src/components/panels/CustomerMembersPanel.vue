@@ -208,7 +208,7 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
     >
       <DetailRowList
         :items="members"
-        empty-text="暂无协作成员"
+        empty-text="还没有协作成员"
         plain-rows
         :row-actions="memberRowActions"
       >

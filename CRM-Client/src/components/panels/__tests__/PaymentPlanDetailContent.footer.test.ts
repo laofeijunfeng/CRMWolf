@@ -4,6 +4,8 @@ import { defineComponent, h, type Component, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import paymentApi, { type PaymentPlanResponse } from '@/api/payment'
+import { Button } from '@/components/ui/button'
+import { DetailSheetFooter } from '@/components/ui/detail-sheet'
 
 const makePaymentPlan = (overrides: Partial<PaymentPlanResponse> = {}): PaymentPlanResponse => ({
   id: 1,
@@ -31,7 +33,7 @@ const passthroughStub = (name: string): Component =>
     },
   })
 
-describe('PaymentPlanDetailContent desktop footer deduplication', () => {
+describe('PaymentPlanDetailContent footer recipe', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -73,22 +75,20 @@ describe('PaymentPlanDetailContent desktop footer deduplication', () => {
       },
     })
 
-  it('hides desktop footer when only register-payment action exists while keeping mobile register button', async () => {
+  it('shows register-payment as the desktop primary action when it is the only footer action', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlanDetail').mockResolvedValue(makePaymentPlan())
 
     const wrapper = mountContent()
     await flushPromises()
 
-    const footer = wrapper.find('.payment-sheet-footer')
-    expect(footer.exists()).toBe(true)
-    expect(footer.classes()).toContain('payment-sheet-footer--desktop-empty')
+    const buttons = wrapper.findComponent(DetailSheetFooter).findAllComponents(Button)
+    expect(buttons.map((button) => button.text())).toEqual(['登记回款'])
 
-    const registerBtn = footer.findAll('button').find((btn) => btn.text().includes('登记回款'))
-    expect(registerBtn).toBeDefined()
-    expect(registerBtn?.classes()).toContain('sm:hidden')
+    expect(buttons[0]?.classes()).not.toContain('sm:hidden')
+    expect(buttons[0]?.props('variant')).toBe('default')
   })
 
-  it('keeps desktop footer visible when approval action exists while keeping register button mobile-only', async () => {
+  it('keeps register-payment primary and outlines submit approval once a record awaits submission', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlanDetail').mockResolvedValue(
       makePaymentPlan({
         payment_records: [
@@ -106,15 +106,11 @@ describe('PaymentPlanDetailContent desktop footer deduplication', () => {
     const wrapper = mountContent()
     await flushPromises()
 
-    const footer = wrapper.find('.payment-sheet-footer')
-    expect(footer.exists()).toBe(true)
-    expect(footer.classes()).not.toContain('payment-sheet-footer--desktop-empty')
+    const buttons = wrapper.findComponent(DetailSheetFooter).findAllComponents(Button)
+    expect(buttons.map((button) => button.text())).toEqual(['登记回款', '提交审批'])
 
-    const submitBtn = footer.findAll('button').find((btn) => btn.text().includes('提交审批'))
-    expect(submitBtn).toBeDefined()
-
-    const registerBtn = footer.findAll('button').find((btn) => btn.text().includes('登记回款'))
-    expect(registerBtn).toBeDefined()
-    expect(registerBtn?.classes()).toContain('sm:hidden')
+    expect(buttons[0]?.classes()).not.toContain('sm:hidden')
+    expect(buttons[0]?.props('variant')).toBe('default')
+    expect(buttons[1]?.props('variant')).toBe('outline')
   })
 })

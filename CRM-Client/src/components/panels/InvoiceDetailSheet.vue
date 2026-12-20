@@ -14,7 +14,6 @@ import {
   Loader2,
   MapPin,
   MoreHorizontal,
-  Pencil,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -26,7 +25,6 @@ import {
   Wallet,
 } from 'lucide-vue-next'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -36,7 +34,6 @@ import {
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   DetailSheetSurface,
-  DetailSheetTitle,
   FileRow,
   InfoRow,
   MobileDetailBar,
@@ -66,7 +63,6 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import FilePreviewDialog from '@/components/crmwolf/FilePreviewDialog.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
@@ -84,6 +80,7 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import InvoiceMarkIssuedDialog from '@/components/dialogs/InvoiceMarkIssuedDialog.vue'
 import InvoiceTypeSegmentedControl from '@/components/invoice/InvoiceTypeSegmentedControl.vue'
+import { toDealJourneyLink, toDealJourneyLinkPayload, type DealJourneyLinkPayload } from '@/components/panels/journeyLink'
 import invoiceApi, {
   type InvoiceApplicationResponse,
   type InvoiceRedOffsetResponse,
@@ -139,6 +136,8 @@ interface Props {
   embedded?: boolean
   /** 从审批详情下钻时传入：只读查看，隐藏所有操作与审批组件 */
   sourceApproval?: ApprovalSourceContext | null
+  /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
+  hideJourneyLink?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -151,6 +150,7 @@ const emit = defineEmits<{
   'update:visible': [value: boolean]
   refresh: []
   back: []
+  'view-journey': [payload: DealJourneyLinkPayload]
 }>()
 
 const isSourceMode = computed<boolean>(() => props.sourceApproval !== null)
@@ -1133,16 +1133,21 @@ const invoiceKpiValue = computed<string>(() => {
   return formatCurrency(Number(info.invoice_amount))
 })
 
+/** 抬头标题（v2 图 80）：「{回款期次}发票」；没有期次就叫「发票申请」 */
+const invoiceHeroTitle = computed<string>(() => {
+  const stage = invoiceInfo.value?.payment_plan_stage_name?.trim()
+  return stage !== undefined && stage !== '' ? `${stage}发票` : '发票申请'
+})
+
+/** 事实行（v2 图 80）：编号（等宽、可复制）· 客户；类型在信息条，合同与期次在「开票信息」 */
 const invoiceHeroFacts = computed<string[]>(() => {
   const info = invoiceInfo.value
-  if (info === null) return [loading.value ? '正在加载发票申请' : '查看申请、审批与发票文件']
-  return [
-    getInvoiceTypeText(info.invoice_type),
-    info.customer_name ?? '',
-    info.contract_name ?? '',
-    info.payment_plan_stage_name ?? '',
-  ]
+  if (info === null) return []
+  return [info.customer_name ?? ''].filter((fact) => fact !== '')
 })
+
+/** 抬头「所属旅程」：申请归属的旅程及其客户对当前用户可见时才有链接 */
+const journeyLink = computed(() => (invoiceInfo.value === null ? null : toDealJourneyLink(invoiceInfo.value)))
 
 const invoiceInfoItems = computed<DetailInfoItem[]>(() => {
   const info = invoiceInfo.value
@@ -1542,14 +1547,12 @@ onBeforeUnmount((): void => {
       </MobileDetailBar>
       <!-- 桌面顶栏：抽屉本体即唯一白卡，申请编号等宽即标题（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>
-        <DetailHero
-          :initial="invoiceInfo?.application_number.charAt(0) || '票'"
-          :facts="invoiceHeroFacts"
-        >
-          <template #title>
-            <DetailSheetTitle class="invoice-sheet-title">
-              {{ invoiceInfo?.application_number ?? '发票申请详情' }}
-            </DetailSheetTitle>
+        <DetailHero :title="invoiceHeroTitle" :initial="invoiceHeroTitle.charAt(0)">
+          <template v-if="invoiceInfo?.application_number" #facts>
+            <span class="contents">
+              <CopyableText :value="invoiceInfo.application_number" label="申请单号" />
+            </span>
+            <span v-for="fact in invoiceHeroFacts" :key="fact">{{ fact }}</span>
           </template>
           <template v-if="invoiceInfo" #badge>
             <StatusBadge
@@ -1567,6 +1570,17 @@ onBeforeUnmount((): void => {
               :status="invoiceInfo.reissue_status"
             />
           </template>
+          <template v-if="journeyLink !== null && !isSourceMode && !hideJourneyLink" #journey>
+            <Button
+              variant="link"
+              type="button"
+              data-testid="invoice-journey-link"
+              :aria-label="`所属旅程 ${journeyLink.journeyName}`"
+              @click="emit('view-journey', toDealJourneyLinkPayload(journeyLink))"
+            >
+              所属旅程 ›
+            </Button>
+          </template>
           <template v-if="invoiceInfo" #kpi>
             <DetailSheetKpiBox label="开票金额" :value="invoiceKpiValue" />
           </template>
@@ -1574,8 +1588,9 @@ onBeforeUnmount((): void => {
       </DetailSheetHead>
 
       <ScrollArea class="flex-1" :class="{ 'min-h-0': isSourceMode }">
+        <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+        <RefreshProgressBar :active="loading && Boolean(invoiceInfo)" label="正在刷新发票详情…" />
         <div class="invoice-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
-          <RefreshProgressBar :active="loading && Boolean(invoiceInfo)" label="正在刷新发票详情…" />
           <template v-if="loading && !invoiceInfo">
             <DetailSheetSkeleton :cards="2" />
           </template>
@@ -1783,281 +1798,273 @@ onBeforeUnmount((): void => {
               </template>
             </MobileAttributeCard>
 
-            <!-- 桌面纸面骨架：信息条 + 两等栏分组（移动端由上方属性卡承担） -->
+            <!-- 桌面纸面骨架（v2 单栏）：信息条 + 分组纵向排布——开票信息 → 商品明细 → 审批进度 → 记录（发票文件 / 重开记录 / 冲红记录，有才出现）→ 档案（移动端由上方属性卡承担） -->
             <template v-if="!isMobile">
               <DetailInfoStrip :items="invoiceInfoItems" />
 
-              <DetailColumns>
-                <template #main>
-                  <DetailGroup title="开票信息" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
-                    <TitleCard :name="invoiceInfo.invoice_title_text || '-'" :flag="invoiceTitleTypeLabel">
-                      <InfoRow
-                        v-for="field in invoiceBillingRows"
-                        :key="field.key"
+              <div class="flex min-w-0 flex-col">
+                <DetailGroup title="开票信息" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
+                  <TitleCard :name="invoiceInfo.invoice_title_text || '-'" :flag="invoiceTitleTypeLabel">
+                    <InfoRow
+                      v-for="field in invoiceBillingRows"
+                      :key="field.key"
+                      :label="field.label"
+                      :tax="field.key === 'invoice_taxpayer_id'"
+                    >
+                      <CopyableText
+                        v-if="field.key === 'invoice_taxpayer_id' && field.copyValue !== ''"
+                        :value="field.copyValue"
+                        label="税号"
+                      />
+                      <CopyableText
+                        v-else-if="invoiceBillingCopyableKeys.has(field.key) && field.copyValue !== ''"
+                        :value="field.copyValue"
                         :label="field.label"
-                        :tax="field.key === 'invoice_taxpayer_id'"
+                      />
+                      <template v-else>{{ field.displayValue }}</template>
+                    </InfoRow>
+                  </TitleCard>
+                </DetailGroup>
+
+                <DetailGroup title="商品明细">
+                  <SpecTable :items="invoiceItemRows" :columns="3" />
+                </DetailGroup>
+
+                <DetailGroup v-if="!isSourceMode" title="审批进度">
+                  <ApprovalProcessGeneric
+                    entity-type="INVOICE"
+                    :entity-id="invoiceInfo.id"
+                    title="原发票审批进度"
+                    :is-submitter="isSubmitterGeneric"
+                    compact
+                    @submitted="handleApprovalChanged"
+                    @approved="handleApprovalChanged"
+                    @rejected="handleApprovalChanged"
+                    @withdrawn="handleApprovalChanged"
+                  />
+                </DetailGroup>
+
+                <DetailGroup
+                  v-if="invoiceFile !== null"
+                  title="发票文件"
+                  :action-label="invoiceFileDownloadable ? '下载' : undefined"
+                  @action="handleDownloadWithFeedback()"
+                >
+                  <FileRow>
+                    <template #icon>
+                      <component :is="getFileIcon(invoiceFile)" aria-hidden="true" />
+                    </template>
+                    <template #name>
+                      <span class="flex min-w-0 flex-col">
+                        <span class="truncate text-body font-medium text-foreground">{{ invoiceFile.name }}</span>
+                        <span
+                          v-if="invoiceFile.description"
+                          class="truncate text-caption text-muted-foreground"
+                        >{{ invoiceFile.description }}</span>
+                      </span>
+                    </template>
+                    <template #actions>
+                      <button
+                        v-if="canPreviewFile(invoiceFile)"
+                        type="button"
+                        :aria-label="`预览${invoiceFile.name}`"
+                        @click="openDesktopPreview(invoiceFile, handleDownloadWithFeedback)"
                       >
-                        <CopyableText
-                          v-if="field.key === 'invoice_taxpayer_id' && field.copyValue !== ''"
-                          :value="field.copyValue"
-                          label="税号"
-                        />
-                        <CopyableText
-                          v-else-if="invoiceBillingCopyableKeys.has(field.key) && field.copyValue !== ''"
-                          :value="field.copyValue"
-                          :label="field.label"
-                        />
-                        <template v-else>{{ field.displayValue }}</template>
-                      </InfoRow>
-                    </TitleCard>
-                  </DetailGroup>
+                        <Eye class="size-icon-sm" aria-hidden="true" />
+                      </button>
+                      <button v-if="originalInvoiceBlocked" type="button" disabled aria-label="不能下载">
+                        <Download class="size-icon-sm" aria-hidden="true" />
+                      </button>
+                      <button
+                        v-else
+                        type="button"
+                        :aria-label="`下载${invoiceFile.name}`"
+                        @click="handleDownloadWithFeedback(invoiceFile)"
+                      >
+                        <Download class="size-icon-sm" aria-hidden="true" />
+                      </button>
+                    </template>
+                  </FileRow>
+                </DetailGroup>
 
-                  <DetailGroup title="商品明细">
-                    <SpecTable :items="invoiceItemRows" :columns="3" />
-                  </DetailGroup>
-
-                  <DetailGroup
-                    title="发票文件"
-                    :action-label="invoiceFileDownloadable ? '下载' : undefined"
-                    @action="handleDownloadWithFeedback()"
-                  >
-                    <FileRow v-if="invoiceFile !== null">
-                      <template #icon>
-                        <component :is="getFileIcon(invoiceFile)" aria-hidden="true" />
-                      </template>
-                      <template #name>
-                        <span class="flex min-w-0 flex-col">
-                          <span class="truncate text-body font-medium text-foreground">{{ invoiceFile.name }}</span>
-                          <span
-                            v-if="invoiceFile.description"
-                            class="truncate text-caption text-muted-foreground"
-                          >{{ invoiceFile.description }}</span>
-                        </span>
-                      </template>
-                      <template #actions>
-                        <button
-                          v-if="canPreviewFile(invoiceFile)"
-                          type="button"
-                          :aria-label="`预览${invoiceFile.name}`"
-                          @click="openDesktopPreview(invoiceFile, handleDownloadWithFeedback)"
+                <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :count="reissueRows.length">
+                  <DetailRowList :items="reissueRows" plain-rows>
+                    <template #itemMain="{ item }">
+                      <div class="flex flex-col gap-space-1 py-space-1">
+                        <PlanRow :date="formatDateOnly(item.card.reissue.completed_time ?? item.card.reissue.created_time)">
+                          <template #no>
+                            <span class="flex w-space-6 items-center justify-center text-muted-foreground">
+                              <RotateCcw class="size-icon-xs" aria-hidden="true" />
+                            </span>
+                          </template>
+                          <template #name>
+                            <div class="reissue-card-actions">
+                              <span class="reissue-card-meta reissue-card-meta--title">{{ item.card.heading }}</span>
+                            </div>
+                          </template>
+                          <template #amount>
+                            <AmountText class="w-full" :value="item.card.reissue.invoice_amount" size="sm" tone="warning" />
+                          </template>
+                          <template #status><span /></template>
+                          <template v-if="!isSourceMode && canCompleteReissue(item.card.reissue)" #actions>
+                            <button
+                              type="button"
+                              aria-label="完成重开"
+                              @click="handleOpenCompleteReissue(item.card.reissue)"
+                            >
+                              <Stamp class="size-icon-sm" aria-hidden="true" />
+                            </button>
+                          </template>
+                        </PlanRow>
+                        <SpecTable :items="buildReissueDetailItems(item.card)" class="px-space-2">
+                          <template #value-invoice_taxpayer_id>
+                            <CopyableText
+                              v-if="item.card.reissue.invoice_taxpayer_id"
+                              :value="item.card.reissue.invoice_taxpayer_id"
+                              label="税号"
+                            />
+                            <template v-else>-</template>
+                          </template>
+                          <template #value-new_invoice_number>
+                            <span :class="{ 'reissue-number--current': item.card.isCurrent }">
+                              {{ formatText(item.card.reissue.new_invoice_number) }}
+                            </span>
+                          </template>
+                        </SpecTable>
+                        <FileRow
+                          v-for="file in getReissueInvoiceFiles(item.card)"
+                          :key="file.id"
                         >
-                          <Eye class="size-icon-sm" aria-hidden="true" />
-                        </button>
-                        <button v-if="originalInvoiceBlocked" type="button" disabled aria-label="不能下载">
-                          <Download class="size-icon-sm" aria-hidden="true" />
-                        </button>
-                        <button
-                          v-else
-                          type="button"
-                          :aria-label="`下载${invoiceFile.name}`"
-                          @click="handleDownloadWithFeedback(invoiceFile)"
+                          <template #icon>
+                            <component :is="getFileIcon(file)" aria-hidden="true" />
+                          </template>
+                          <template #name>
+                            <span class="flex min-w-0 flex-col">
+                              <span class="truncate text-body font-medium text-foreground">{{ file.name }}</span>
+                              <span
+                                v-if="file.description"
+                                class="truncate text-caption"
+                                :class="file.descriptionTone === 'success' ? 'text-tone-success' : 'text-muted-foreground'"
+                              >{{ file.description }}</span>
+                            </span>
+                          </template>
+                          <template #actions>
+                            <button
+                              v-if="canPreviewFile(file)"
+                              type="button"
+                              :aria-label="`预览${file.name}`"
+                              @click="openDesktopPreview(file, (target) => handleDownloadReissueAttachment(item.card.reissue, target))"
+                            >
+                              <Eye class="size-icon-sm" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              :aria-label="`下载${file.name}`"
+                              @click="handleDownloadReissueAttachment(item.card.reissue, file)"
+                            >
+                              <Download class="size-icon-sm" aria-hidden="true" />
+                            </button>
+                          </template>
+                        </FileRow>
+                        <ApprovalProcessGeneric
+                          v-if="!isSourceMode"
+                          class="px-space-2"
+                          entity-type="INVOICE_REISSUE"
+                          :entity-id="item.card.reissue.id"
+                          title="发票重开审批进度"
+                          :is-submitter="item.card.reissue.applicant_id === currentUserId"
+                          :allow-resubmit="canReviseReissue(item.card.reissue, invoiceInfo.reissue_applications)"
+                          compact
+                          @submitted="handleApprovalChanged"
+                          @approved="handleApprovalChanged"
+                          @rejected="handleApprovalChanged"
+                          @withdrawn="handleApprovalChanged"
+                          @resubmit="handleEditReissue(item.card.reissue)"
+                        />
+                      </div>
+                    </template>
+                  </DetailRowList>
+                </DetailGroup>
+
+                <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :count="manualRedOffsets.length">
+                  <DetailRowList :items="manualRedOffsets" plain-rows>
+                    <template #itemMain="{ item: redOffset }">
+                      <div class="flex flex-col gap-space-1 py-space-1">
+                        <PlanRow name="红字发票" :date="formatDateOnly(redOffset.red_offset_time)" amount="">
+                          <template #no>
+                            <span class="flex w-space-6 items-center justify-center text-muted-foreground">
+                              <Stamp class="size-icon-xs" aria-hidden="true" />
+                            </span>
+                          </template>
+                          <template #status>
+                            <StatusBadge type="invoiceEffectiveStatus" status="RED_OFFSET" size="small" />
+                          </template>
+                        </PlanRow>
+                        <SpecTable :items="buildRedOffsetDetailItems(redOffset)" class="px-space-2" />
+                        <FileRow
+                          v-for="file in getRedOffsetFiles(redOffset)"
+                          :key="file.id"
                         >
-                          <Download class="size-icon-sm" aria-hidden="true" />
-                        </button>
-                      </template>
-                    </FileRow>
-                    <Empty v-else density="compact" role="status">
-                      <EmptyHeader>
-                        <EmptyTitle>开票后生成</EmptyTitle>
-                      </EmptyHeader>
-                    </Empty>
-                  </DetailGroup>
+                          <template #icon>
+                            <component :is="getFileIcon(file)" aria-hidden="true" />
+                          </template>
+                          <template #name>
+                            <span class="flex min-w-0 flex-col">
+                              <span class="truncate text-body font-medium text-foreground">{{ file.name }}</span>
+                              <span
+                                v-if="file.description"
+                                class="truncate text-caption text-muted-foreground"
+                              >{{ file.description }}</span>
+                            </span>
+                          </template>
+                          <template #actions>
+                            <button
+                              v-if="canPreviewFile(file)"
+                              type="button"
+                              :aria-label="`预览${file.name}`"
+                              @click="openDesktopPreview(file, (target) => handleDownloadRedOffsetAttachment(redOffset, target))"
+                            >
+                              <Eye class="size-icon-sm" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              :aria-label="`下载${file.name}`"
+                              @click="handleDownloadRedOffsetAttachment(redOffset, file)"
+                            >
+                              <Download class="size-icon-sm" aria-hidden="true" />
+                            </button>
+                          </template>
+                        </FileRow>
+                      </div>
+                    </template>
+                  </DetailRowList>
+                </DetailGroup>
 
-                  <DetailGroup v-if="!isSourceMode" title="审批进度">
-                    <ApprovalProcessGeneric
-                      entity-type="INVOICE"
-                      :entity-id="invoiceInfo.id"
-                      title="原发票审批进度"
-                      :is-submitter="isSubmitterGeneric"
-                      compact
-                      @submitted="handleApprovalChanged"
-                      @approved="handleApprovalChanged"
-                      @rejected="handleApprovalChanged"
-                      @withdrawn="handleApprovalChanged"
-                    />
-                  </DetailGroup>
-
-                  <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :count="reissueRows.length">
-                    <DetailRowList :items="reissueRows" plain-rows>
-                      <template #itemMain="{ item }">
-                        <div class="flex flex-col gap-space-1 py-space-1">
-                          <PlanRow :date="formatDateOnly(item.card.reissue.completed_time ?? item.card.reissue.created_time)">
-                            <template #no>
-                              <span class="flex w-space-6 items-center justify-center text-muted-foreground">
-                                <RotateCcw class="size-icon-xs" aria-hidden="true" />
-                              </span>
-                            </template>
-                            <template #name>
-                              <div class="reissue-card-actions">
-                                <span class="reissue-card-meta reissue-card-meta--title">{{ item.card.heading }}</span>
-                              </div>
-                            </template>
-                            <template #amount>
-                              <AmountText class="w-full" :value="item.card.reissue.invoice_amount" size="sm" tone="warning" />
-                            </template>
-                            <template #status><span /></template>
-                            <template v-if="!isSourceMode && canCompleteReissue(item.card.reissue)" #actions>
-                              <button
-                                type="button"
-                                aria-label="完成重开"
-                                @click="handleOpenCompleteReissue(item.card.reissue)"
-                              >
-                                <Stamp class="size-icon-sm" aria-hidden="true" />
-                              </button>
-                            </template>
-                          </PlanRow>
-                          <SpecTable :items="buildReissueDetailItems(item.card)" class="px-space-2">
-                            <template #value-invoice_taxpayer_id>
-                              <CopyableText
-                                v-if="item.card.reissue.invoice_taxpayer_id"
-                                :value="item.card.reissue.invoice_taxpayer_id"
-                                label="税号"
-                              />
-                              <template v-else>-</template>
-                            </template>
-                            <template #value-new_invoice_number>
-                              <span :class="{ 'reissue-number--current': item.card.isCurrent }">
-                                {{ formatText(item.card.reissue.new_invoice_number) }}
-                              </span>
-                            </template>
-                          </SpecTable>
-                          <FileRow
-                            v-for="file in getReissueInvoiceFiles(item.card)"
-                            :key="file.id"
-                          >
-                            <template #icon>
-                              <component :is="getFileIcon(file)" aria-hidden="true" />
-                            </template>
-                            <template #name>
-                              <span class="flex min-w-0 flex-col">
-                                <span class="truncate text-body font-medium text-foreground">{{ file.name }}</span>
-                                <span
-                                  v-if="file.description"
-                                  class="truncate text-caption"
-                                  :class="file.descriptionTone === 'success' ? 'text-tone-success' : 'text-muted-foreground'"
-                                >{{ file.description }}</span>
-                              </span>
-                            </template>
-                            <template #actions>
-                              <button
-                                v-if="canPreviewFile(file)"
-                                type="button"
-                                :aria-label="`预览${file.name}`"
-                                @click="openDesktopPreview(file, (target) => handleDownloadReissueAttachment(item.card.reissue, target))"
-                              >
-                                <Eye class="size-icon-sm" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                :aria-label="`下载${file.name}`"
-                                @click="handleDownloadReissueAttachment(item.card.reissue, file)"
-                              >
-                                <Download class="size-icon-sm" aria-hidden="true" />
-                              </button>
-                            </template>
-                          </FileRow>
-                          <ApprovalProcessGeneric
-                            v-if="!isSourceMode"
-                            class="px-space-2"
-                            entity-type="INVOICE_REISSUE"
-                            :entity-id="item.card.reissue.id"
-                            title="发票重开审批进度"
-                            :is-submitter="item.card.reissue.applicant_id === currentUserId"
-                            :allow-resubmit="canReviseReissue(item.card.reissue, invoiceInfo.reissue_applications)"
-                            compact
-                            @submitted="handleApprovalChanged"
-                            @approved="handleApprovalChanged"
-                            @rejected="handleApprovalChanged"
-                            @withdrawn="handleApprovalChanged"
-                            @resubmit="handleEditReissue(item.card.reissue)"
-                          />
-                        </div>
-                      </template>
-                    </DetailRowList>
-                  </DetailGroup>
-
-                  <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :count="manualRedOffsets.length">
-                    <DetailRowList :items="manualRedOffsets" plain-rows>
-                      <template #itemMain="{ item: redOffset }">
-                        <div class="flex flex-col gap-space-1 py-space-1">
-                          <PlanRow name="红字发票" :date="formatDateOnly(redOffset.red_offset_time)" amount="">
-                            <template #no>
-                              <span class="flex w-space-6 items-center justify-center text-muted-foreground">
-                                <Stamp class="size-icon-xs" aria-hidden="true" />
-                              </span>
-                            </template>
-                            <template #status>
-                              <StatusBadge type="invoiceEffectiveStatus" status="RED_OFFSET" size="small" />
-                            </template>
-                          </PlanRow>
-                          <SpecTable :items="buildRedOffsetDetailItems(redOffset)" class="px-space-2" />
-                          <FileRow
-                            v-for="file in getRedOffsetFiles(redOffset)"
-                            :key="file.id"
-                          >
-                            <template #icon>
-                              <component :is="getFileIcon(file)" aria-hidden="true" />
-                            </template>
-                            <template #name>
-                              <span class="flex min-w-0 flex-col">
-                                <span class="truncate text-body font-medium text-foreground">{{ file.name }}</span>
-                                <span
-                                  v-if="file.description"
-                                  class="truncate text-caption text-muted-foreground"
-                                >{{ file.description }}</span>
-                              </span>
-                            </template>
-                            <template #actions>
-                              <button
-                                v-if="canPreviewFile(file)"
-                                type="button"
-                                :aria-label="`预览${file.name}`"
-                                @click="openDesktopPreview(file, (target) => handleDownloadRedOffsetAttachment(redOffset, target))"
-                              >
-                                <Eye class="size-icon-sm" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                :aria-label="`下载${file.name}`"
-                                @click="handleDownloadRedOffsetAttachment(redOffset, file)"
-                              >
-                                <Download class="size-icon-sm" aria-hidden="true" />
-                              </button>
-                            </template>
-                          </FileRow>
-                        </div>
-                      </template>
-                    </DetailRowList>
-                  </DetailGroup>
-                </template>
-
-                <template #aside>
-                  <DetailGroup title="档案">
-                    <SpecTable :items="invoiceArchiveItems">
-                      <template #value-applicant>
-                        <PersonAvatar
-                          :name="invoiceInfo.applicant_name"
-                          :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
-                        />
-                      </template>
-                      <template #value-reviewer>
-                        <PersonAvatar
-                          :name="invoiceInfo.reviewer_name"
-                          :seed="invoiceInfo.reviewer_id ?? invoiceInfo.reviewer_name"
-                        />
-                      </template>
-                      <template #value-invoice_number>
-                        <CopyableText
-                          v-if="invoiceNumberText !== ''"
-                          :value="invoiceNumberText"
-                          label="发票号码"
-                        />
-                        <template v-else>-</template>
-                      </template>
-                    </SpecTable>
-                  </DetailGroup>
-                </template>
-              </DetailColumns>
+                <DetailGroup title="档案">
+                  <SpecTable :items="invoiceArchiveItems" :columns="4">
+                    <template #value-applicant>
+                      <PersonAvatar
+                        :name="invoiceInfo.applicant_name"
+                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
+                      />
+                    </template>
+                    <template #value-reviewer>
+                      <PersonAvatar
+                        :name="invoiceInfo.reviewer_name"
+                        :seed="invoiceInfo.reviewer_id ?? invoiceInfo.reviewer_name"
+                      />
+                    </template>
+                    <template #value-invoice_number>
+                      <CopyableText
+                        v-if="invoiceNumberText !== ''"
+                        :value="invoiceNumberText"
+                        label="发票号码"
+                      />
+                      <template v-else>-</template>
+                    </template>
+                  </SpecTable>
+                </DetailGroup>
+              </div>
             </template>
 
           </template>
@@ -2079,48 +2086,44 @@ onBeforeUnmount((): void => {
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canMarkIssued && !canCreateReissue }"
       >
-        <div v-if="canDelete || canRedOffset" class="invoice-sheet-footer__secondary">
-          <Button
-            v-if="canDelete"
-            variant="destructive"
-            type="button"
-            :disabled="deleting"
-            @click="handleDelete"
-          >
-            <Loader2 v-if="deleting" class="h-3.5 w-3.5 animate-spin" data-icon="inline-start" aria-hidden="true" />
-            <Trash2 v-else class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-            {{ deleting ? '删除中...' : '删除' }}
-          </Button>
-          <Button
-            v-if="canRedOffset"
-            variant="destructive"
-            type="button"
-            :disabled="redOffsetting"
-            @click="handleOpenRedOffset"
-          >
-            <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-            冲红
-          </Button>
-        </div>
-        <Button v-if="canEdit" variant="outline" type="button" @click="handleEdit">
-          <Pencil class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
-          编辑
-        </Button>
         <Button
           v-if="canMarkIssued"
+          variant="default"
           type="button"
           @click="handleMarkIssued"
         >
-          <Stamp class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           开票
         </Button>
         <Button
           v-if="canCreateReissue"
+          variant="default"
           type="button"
           @click="handleCreateReissue"
         >
-          <RotateCcw class="h-3.5 w-3.5" data-icon="inline-start" aria-hidden="true" />
           申请重开
+        </Button>
+        <div v-if="canRedOffset || canDelete" class="invoice-sheet-footer__secondary">
+          <Button
+            v-if="canRedOffset"
+            variant="outline-danger"
+            type="button"
+            :disabled="redOffsetting"
+            @click="handleOpenRedOffset"
+          >
+            冲红
+          </Button>
+          <Button
+            v-if="canDelete"
+            variant="outline-danger"
+            type="button"
+            :disabled="deleting"
+            @click="handleDelete"
+          >
+            {{ deleting ? '删除中...' : '删除' }}
+          </Button>
+        </div>
+        <Button v-if="canEdit" variant="outline" type="button" class="sm:ml-auto" @click="handleEdit">
+          编辑
         </Button>
       </DetailSheetFooter>
       <ApprovalSourceFooter v-if="isSourceMode" @back="emit('back')" />
@@ -2436,17 +2439,6 @@ $invoice-border-width: 1px;
 $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 
 // 申请编号即抽屉标题：等宽、可断行
-.invoice-sheet-title {
-  min-width: 0;
-  color: hsl(var(--foreground));
-  font-family: var(--font-mono);
-  font-size: var(--font-size-title);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: var(--line-height-title);
-  overflow-wrap: anywhere;
-}
-
 .type-badge,
 .title-type-badge {
   display: inline-flex;
@@ -2535,22 +2527,23 @@ $invoice-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   font-weight: 500;
 }
 
+// v2 底栏配方：左区（黑色下一步 → 描边红字危险操作）靠左，「编辑」靠 `sm:ml-auto` 贴右
 .invoice-sheet-footer {
-  padding: $space-4;
+  padding: $space-4 $space-6;
   border-top: $invoice-border-width solid var(--hairline);
   display: flex;
   flex-direction: row;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: $space-2;
   flex-wrap: wrap;
 }
 
+// 冲红 / 删除同属左区；< 768px 收口到顶栏 `···`（见文末媒体查询）
 .invoice-sheet-footer__secondary {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: $space-2;
-  margin-right: auto;
 }
 
 .dialog-form {

@@ -6,8 +6,7 @@ import { getText } from '@/utils/activityPrimaryContent'
 import {
   JOURNEY_EVENT_LABELS,
   JOURNEY_EVENT_PILL_TONES,
-  formatTimelineTime,
-  getJourneyColorVar
+  formatTimelineTime
 } from '@/utils/customerTimeline'
 import CustomerTimelinePill from './CustomerTimelinePill.vue'
 
@@ -34,7 +33,7 @@ const operator = computed(() => getText(props.item.operator_name))
     <div class="timeline-journey-row__meta">
       <CustomerTimelinePill
         :label="item.journey.name"
-        :dot-color="getJourneyColorVar(item.journey.public_id)"
+        capsule
         :interactive="item.journey.status !== 'ARCHIVED'"
         @click="emit('view-journey', item.journey.public_id)"
       />

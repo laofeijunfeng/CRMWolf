@@ -93,7 +93,7 @@ const title = computed(() => isUnknown.value ? `approval: ${presentation.value.t
   border-radius: var(--radius-pill);
   font-size: var(--font-size-caption);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: var(--line-height-caption);
   white-space: nowrap;
   vertical-align: middle;
 

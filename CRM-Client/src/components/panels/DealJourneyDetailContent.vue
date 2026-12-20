@@ -3,30 +3,33 @@
  * DealJourneyDetailContent.vue - 业务旅程履约工作台（纸面抽屉）
  *
  * 唯一内容契约：仅 DealJourneyDetailHost 可渲染并编排本组件；Sheet 与客户详情都复用该 Host。
- * 桌面骨架：DetailSheetHead + DetailHero（旅程名 / 阶段徽标 / 事实行 / 预计金额）→ 信息条 → 两等栏
- * （商机进度 + 关联面板 ｜ 基本信息 + 审批进度）。页脚只有复制；编辑 / 赢单 / 输单在商机行内 icon 上。
- * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤。
+ * 桌面骨架（v2 单栏）：DetailSheetHead + DetailHero（旅程名 / 阶段徽标 / 客户 / 预计金额）→ 摘要四格
+ * （阶段 / 赢率 / 合同 / 回款）→ 阶段进度 → 入口行（商机 / 合同 / 回款计划 / 发票 / 授权）→ 基本信息 → 审批进度。
+ * 流转与编辑在底栏：推进阶段（黑）/ 赢单 / 输单 / 编辑；复制常驻在商机入口行。
+ * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
-import { getStatusPresentation, type StatusTone } from '@/utils/statusPresentation'
+import { getStatusPresentation, type StatusPresentation, type StatusTone } from '@/utils/statusPresentation'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetAddMenu,
+  DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
+  EntryRow,
+  EntryRecordRow,
   MobileDetailBar,
   SpecTable,
   type DetailInfoItem,
@@ -47,6 +50,7 @@ import {
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Skeleton } from '@/components/ui/skeleton'
 import OpportunityStageStepper from '@/components/OpportunityStageStepper.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
@@ -102,6 +106,14 @@ interface CustomerContext {
   customerName?: string | undefined
 }
 
+/** 入口行能原地展开的四类记录 */
+type JourneyRecordKind = 'contract' | 'payment-plan' | 'invoice' | 'license'
+
+interface JourneyActiveRecord {
+  kind: JourneyRecordKind
+  id: number | string
+}
+
 interface Props {
   elevated?: boolean
   journeyId: string
@@ -111,6 +123,8 @@ interface Props {
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
   canEditCustomerBilling?: boolean | null
+  /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
+  activeRecord?: JourneyActiveRecord | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -118,7 +132,8 @@ const props = withDefaults(defineProps<Props>(), {
   embedded: false,
   showBreadcrumb: true,
   customerContext: null,
-  canEditCustomerBilling: null
+  canEditCustomerBilling: null,
+  activeRecord: null
 })
 
 const emit = defineEmits<{
@@ -131,6 +146,9 @@ const emit = defineEmits<{
   'delete-contract': [contract: ContractListResponse]
   'view-contract': [contract: ContractListResponse]
   'view-payment-plan': [planId: number, plan: PaymentPlanResponse]
+  'view-invoice': [application: InvoiceApplicationResponse]
+  'view-license': [application: LicenseApplicationResponse]
+  'view-opportunity': [opportunity: Opportunity]
   'create-contract': [{
     opportunityId: string
     customerId: string
@@ -273,7 +291,7 @@ const hasPrimaryOpportunity = computed(() => journeyDetail.value?.primary_opport
 const canCopyOpportunity = computed(() =>
   canCreateOpportunity.value && hasPrimaryOpportunity.value && opportunity.value !== null,
 )
-const emptyPrimaryOpportunityText = '该旅程暂无主商机'
+const emptyPrimaryOpportunityText = '还没有主商机'
 const opportunityRowItems = computed<Opportunity[]>(() => opportunity.value === null ? [] : [opportunity.value])
 const opportunityRowActions = (): ActionConfig[] => [
   { id: 'edit', label: '编辑', icon: Pencil, visible: canShowOpportunityEdit.value, handler: (): void => { handleEdit() } },
@@ -359,16 +377,8 @@ const isPaymentPlanAmountComplete = computed(() =>
 // 信息条只接受 brand / success / warning / danger / info，neutral 走默认色
 const toInfoTone = (tone: StatusTone): DetailInfoTone | undefined => (tone === 'neutral' ? undefined : tone)
 
-const journeyFacts = computed<string[]>(() => {
-  const data = opportunity.value
-  const ownerName = data?.owner_info?.name?.trim()
-  const product = data === null ? '' : formatOpportunityProductSummary(data)
-  return [
-    displayCustomerName.value,
-    data === null ? '' : (ownerName !== undefined && ownerName !== '' ? ownerName : '待分配'),
-    product === '-' ? '' : product,
-  ]
-})
+// 抬头事实行只写客户；产品、负责人在「基本信息」
+const journeyFacts = computed<string[]>(() => [displayCustomerName.value])
 
 const paidPaymentAmount = computed(() =>
   paymentPlans.value.reduce((total, plan) => total + Number(plan.paid_amount ?? 0), 0),
@@ -379,34 +389,52 @@ const pendingStageSub = computed(() => {
   return phase === undefined ? undefined : getStatusPresentation('approvalPhase', phase).label
 })
 
-// 第二格与 stageProgressText 的切换逻辑一致：驳回旅程强制 0%，只有审批通过后才展示赢率
+// 合同格与合同入口行共用的状态文案
+const contractStatusLabel = computed<string | null>(() => {
+  const contract = relatedContract.value
+  return contract === null ? null : getStatusPresentation('contract', mapContractStatus(contract.status)).label
+})
+
+// 摘要四格：阶段 / 赢率 / 合同 / 回款。赢率格与 stageProgressText 的切换逻辑一致：驳回旅程强制 0%，只有审批通过后才展示赢率
 const journeyInfoItems = computed<DetailInfoItem[]>(() => {
-  const items: DetailInfoItem[] = [{ key: 'amount', label: '预计金额', value: formatCurrency(displayJourneyAmount.value) }]
   const data = opportunity.value
-  if (isJourneyApprovalRejected.value) {
-    items.push({ key: 'stage', label: '阶段进度', value: '0%', tone: toInfoTone(rejectedStageTone), sub: '暂停销售推进' })
+  const journey = journeyDetail.value
+  const rejected = isJourneyApprovalRejected.value
+  const items: DetailInfoItem[] = []
+  if (journey !== null) {
+    items.push(rejected
+      ? { key: 'stage', label: '阶段', value: journey.current_board_stage_label, tone: toInfoTone(rejectedStageTone), sub: '暂停销售推进' }
+      : {
+          key: 'stage',
+          label: '阶段',
+          value: journey.current_board_stage_label,
+          sub: `进度 ${journey.cumulative_progress_percent}%`,
+          progress: journey.cumulative_progress_percent,
+        })
+  }
+  if (rejected) {
+    items.push({ key: 'win_rate', label: '赢率', value: '0%', tone: toInfoTone(rejectedStageTone) })
   } else if (data !== null && isApprovalApproved.value) {
     const stageName = data.stage_name?.trim()
     items.push({
-      key: 'stage',
-      label: '阶段进度',
+      key: 'win_rate',
+      label: '赢率',
       value: stageProgressText.value,
-      tone: isStageComplete.value ? 'success' : 'info',
+      // v2 调色板没有 info：未完成时中性，完成才是好色
+      tone: isStageComplete.value ? 'success' : undefined,
       sub: stageName !== undefined && stageName !== '' ? stageName : undefined,
-      progress: Math.min(100, Math.max(0, stageWinProbability.value)),
     })
   } else {
-    items.push({ key: 'stage', label: '阶段进度', value: '-', sub: pendingStageSub.value })
+    items.push({ key: 'win_rate', label: '赢率', value: '-', sub: pendingStageSub.value })
   }
   // 合同金额（CRM-301）：合同状态与编号放次行
   const contract = relatedContract.value
-  const contractPresentation = contract === null ? null : getStatusPresentation('contract', mapContractStatus(contract.status))
-  const contractSub = contract === null || contractPresentation === null
+  const contractSub = contract === null || contractStatusLabel.value === null
     ? undefined
-    : [contractPresentation.label, contract.contract_number].filter(Boolean).join(' · ')
+    : [contractStatusLabel.value, contract.contract_number].filter(Boolean).join(' · ')
   items.push(journeyContractAmountText.value === null
-    ? { key: 'contract', label: '合同金额', value: '-', sub: contractSub, subClass: 'truncate' }
-    : { key: 'contract', label: '合同金额', value: journeyContractAmountText.value, sub: contractSub, subClass: 'truncate' })
+    ? { key: 'contract', label: '合同', value: '-', sub: contractSub, subClass: 'truncate' }
+    : { key: 'contract', label: '合同', value: journeyContractAmountText.value, sub: contractSub, subClass: 'truncate' })
   // 回款：已回款金额 + 回款进度条（CRM-301），次行待回款金额与百分比
   const paymentProgress = journeyMetrics.value.paymentProgress
   const paymentSub = [
@@ -456,6 +484,162 @@ const journeySpecItems = computed<SpecTableItem[]>(() => {
     ...(data.status === 2 ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(data.loss_reason), wide: true }] : []),
   ]
 })
+
+// ==================== 入口行（桌面单栏）====================
+// 合同 / 回款计划 / 发票 / 授权（v3 方案 A，图 86–92）：≥ 2 份点行原地向下展开记录行（不是下拉浮层），
+// 展开块里点一份换右栏；只有 1 份点行直接换右栏；还没有则整行可点 = 添加。
+// 同一时间只展开一个入口行（档案同一组）；展开状态放在这里，随宿主 v-show 保留，‹ 回旅程时还在。
+type JourneyEntryKind = JourneyRecordKind | 'archive'
+
+const expandedEntry = ref<JourneyEntryKind | null>(null)
+const toggleEntry = (kind: JourneyEntryKind): void => {
+  expandedEntry.value = expandedEntry.value === kind ? null : kind
+}
+const isEntryExpanded = (kind: JourneyEntryKind): boolean => expandedEntry.value === kind
+const isRecordActive = (kind: JourneyRecordKind, id: number | string): boolean =>
+  props.activeRecord?.kind === kind && String(props.activeRecord.id) === String(id)
+const isEntryActive = (kind: JourneyRecordKind): boolean => props.activeRecord?.kind === kind
+
+// 右栏打开了某条记录 → 它所在的入口行保持展开（‹ 回旅程时展开块还在、那行高亮）
+watch(() => props.activeRecord, (active) => {
+  if (active !== null && active !== undefined) expandedEntry.value = active.kind
+}, { immediate: true })
+
+// 换到别的旅程：全部收起（首次挂载不算）
+watch(() => [props.customerId, props.journeyId] as const, () => {
+  expandedEntry.value = null
+})
+
+// 展开块里的记录随旅程一起加载；刷新超过 300ms 才出两行骨架
+const recordsLoading = computed<boolean>(() => contractLoading.value || relationLoading.value)
+const recordsSkeletonVisible = ref(false)
+let recordsSkeletonTimer: ReturnType<typeof setTimeout> | undefined
+watch(recordsLoading, (isLoading) => {
+  clearTimeout(recordsSkeletonTimer)
+  recordsSkeletonVisible.value = false
+  if (isLoading) {
+    recordsSkeletonTimer = setTimeout(() => { recordsSkeletonVisible.value = true }, 300)
+  }
+})
+
+// 档案 = 入口行 + 原地展开的字段网格（图 72，默认收起）
+const toggleArchive = (): void => toggleEntry('archive')
+const isArchiveExpanded = computed<boolean>(() => isEntryExpanded('archive'))
+
+const opportunityEntrySummary = computed<string>(() => {
+  const data = opportunity.value
+  if (data === null) return NO_PRIMARY_OPPORTUNITY_COPY
+  // 图 72：「商机名 · 赢率 80%」；与信息条赢率格同口径（驳回强制 0%，审批通过前显示阶段）
+  if (isJourneyApprovalRejected.value) return `${data.opportunity_name} · 赢率 0%`
+  if (!isApprovalApproved.value) {
+    const stageName = data.stage_name?.trim()
+    return stageName !== undefined && stageName !== '' ? `${data.opportunity_name} · ${stageName}` : data.opportunity_name
+  }
+  return `${data.opportunity_name} · 赢率 ${stageProgressText.value}`
+})
+
+const contractEntrySummary = computed<string>(() => {
+  const contract = relatedContract.value
+  if (contract === null) return '还没有合同'
+  return `${firstNonEmpty(contract.contract_name)} · ${formatCurrency(contract.total_amount)} · ${contractStatusLabel.value ?? '-'}`
+})
+
+const paymentPlanEntrySummary = computed<string>(() => {
+  const plans = paymentPlans.value
+  if (plans.length === 0) return '还没有回款计划'
+  return `${plans.length} 期 · 已回 ${formatCurrency(paidPaymentAmount.value)} · 待回 ${journeyRemainingAmountText.value ?? '-'}`
+})
+
+/** 摘要「已开票 1 · 待审批 1」：按状态分组计数，顺序取首次出现 */
+function summarizeByStatus<T>(items: T[], emptyText: string, labelOf: (item: T) => string): string {
+  if (items.length === 0) return emptyText
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const label = labelOf(item)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return [...counts].map(([label, count]) => `${label} ${count}`).join(' · ')
+}
+
+const invoiceEntrySummary = computed<string>(() => summarizeByStatus(
+  invoiceApplications.value,
+  '还没有发票申请',
+  application => getStatusPresentation('invoiceApplication', application.status).label,
+))
+
+const licenseEntrySummary = computed<string>(() => (licenseApplicationsLoadError.value
+  ? '加载失败'
+  : summarizeByStatus(
+      licenseApplications.value,
+      '还没有授权',
+      application => getStatusPresentation('licenseApplication', application.status).label,
+    )))
+
+// 入口行可点：有记录（带箭头）或可添加（整行 = 添加，没有箭头）；无权限也不可添加时不可点、没有「＋」
+const contractRecords = computed<boolean>(() => relatedContracts.value.length > 0)
+const paymentPlanRecords = computed<boolean>(() => paymentPlans.value.length > 0)
+const invoiceRecords = computed<boolean>(() => invoiceApplications.value.length > 0)
+const licenseRecords = computed<boolean>(() => licenseApplications.value.length > 0)
+// ≥ 2 份：点行原地展开；授权加载失败时也能展开（块里一行「加载失败」+「重试」）
+const contractExpandable = computed<boolean>(() => relatedContracts.value.length > 1)
+const planExpandable = computed<boolean>(() => paymentPlans.value.length > 1)
+const invoiceExpandable = computed<boolean>(() => invoiceApplications.value.length > 1)
+const licenseExpandable = computed<boolean>(() => licenseApplications.value.length > 1 || licenseApplicationsLoadError.value)
+const countLabel = (count: number): string => `${count} 份`
+
+// 记录行（40px）：名称在左；右边灰字「编号 · 金额」+ 状态文字（按语义色，不用徽标）
+const contractRecordMeta = (contract: ContractListResponse): string =>
+  [firstNonEmpty(contract.contract_number), formatCurrency(contract.total_amount)].join(' · ')
+const contractRecordStatus = (contract: ContractListResponse): StatusPresentation =>
+  getStatusPresentation('contract', mapContractStatus(contract.status))
+const planRecordMeta = (plan: PaymentPlanResponse): string =>
+  [formatDate(plan.due_date), formatCurrency(plan.planned_amount)].join(' · ')
+const planRecordStatus = (plan: PaymentPlanResponse): StatusPresentation =>
+  getStatusPresentation('paymentPlan', plan.status.toLowerCase())
+const invoiceRecordName = (application: InvoiceApplicationResponse): string =>
+  firstNonEmpty(application.invoice_number, application.application_number)
+const invoiceRecordMeta = (application: InvoiceApplicationResponse): string =>
+  [formatCurrency(application.invoice_amount), application.customer_name ?? application.invoice_title_text].join(' · ')
+const invoiceRecordStatus = (application: InvoiceApplicationResponse): StatusPresentation =>
+  getStatusPresentation('invoiceApplication', application.status)
+const licenseRecordName = (application: LicenseApplicationResponse): string =>
+  firstNonEmpty(application.application_number)
+const licenseRecordMeta = (application: LicenseApplicationResponse): string =>
+  [firstNonEmpty(application.product_name, application.deployment_name, '未关联'), application.is_permanent ? '永久' : formatDate(application.expiry_date)].join(' · ')
+const licenseRecordStatus = (application: LicenseApplicationResponse): StatusPresentation =>
+  getStatusPresentation('licenseApplication', application.status)
+
+// 展开块里点一条 → 右栏换成这份
+const viewContract = (contract: ContractListResponse): void => emit('view-contract', contract)
+const viewPaymentPlan = (plan: PaymentPlanResponse): void => emit('view-payment-plan', plan.id, plan)
+const viewInvoice = (application: InvoiceApplicationResponse): void => emit('view-invoice', application)
+const viewLicense = (application: LicenseApplicationResponse): void => emit('view-license', application)
+
+// 入口行点击：只有一份直接打开；还没有 = 添加
+const handleContractEntryClick = (): void => {
+  const contract = relatedContracts.value[0]
+  if (contract !== undefined) viewContract(contract)
+  else handleCreateContract()
+}
+const handlePaymentPlanEntryClick = (): void => {
+  const plan = paymentPlans.value[0]
+  if (plan !== undefined) viewPaymentPlan(plan)
+  else handleCreatePaymentPlan()
+}
+const handleInvoiceEntryClick = (): void => {
+  const application = invoiceApplications.value[0]
+  if (application !== undefined) viewInvoice(application)
+  else handleCreateInvoiceApplication()
+}
+const handleLicenseEntryClick = (): void => {
+  const application = licenseApplications.value[0]
+  if (application !== undefined) viewLicense(application)
+  else handleApplyLicense()
+}
+const handleOpportunityEntryClick = (): void => {
+  if (opportunity.value !== null) emit('view-opportunity', opportunity.value)
+}
+
 
 const canCreatePaymentPlan = computed(() =>
   isRelatedContractApproved.value
@@ -1119,7 +1303,8 @@ function retryFetchJourneyDetail(): void {
 }
 
 defineExpose({
-  refresh: fetchJourneyDetail
+  refresh: fetchJourneyDetail,
+  canDeleteLicenseApplication
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -1192,6 +1377,24 @@ watch(approvalPhase, phase => {
 })
 
 const isMobile = useMobileViewport()
+
+// ==================== 底栏（桌面）====================
+/** OpportunityStageStepper 经 defineExpose 暴露给底栏的接口（模板引用拿到的实例已把 ref 解包） */
+interface StageStepperApi {
+  advanceToNext: () => Promise<void>
+  canAdvanceToNext: boolean
+}
+
+const stageStepperRef = ref<StageStepperApi | null>(null)
+const canAdvanceStage = computed<boolean>(() => stageStepperRef.value?.canAdvanceToNext === true)
+const hasDesktopFooterActions = computed<boolean>(() =>
+  canAdvanceStage.value || canShowOpportunityWin.value || canShowOpportunityLose.value || canShowOpportunityEdit.value
+)
+// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示。
+// 手机端底栏与 v1 完全一致：只有「复制」一个自然宽度的按钮
+const showJourneyFooter = computed<boolean>(() =>
+  isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
+)
 
 const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!opportunity.value) return []
@@ -1315,14 +1518,15 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <StatusBadge v-if="displayPurchaseType" type="procurementType" :status="displayPurchaseType" />
         </template>
         <template v-if="journeyDetail" #kpi>
-          <DetailSheetKpiBox label="预计金额" tone="brand" :value="formatCurrency(displayJourneyAmount)" />
+          <DetailSheetKpiBox label="预计金额" :value="formatCurrency(displayJourneyAmount)" />
         </template>
       </DetailHero>
     </DetailSheetHead>
 
     <ScrollArea class="flex-1">
+      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+      <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
       <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-4 p-space-6">
-        <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
         <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <!-- 错误态：普通卡片容器承载，不走分组骨架 -->
@@ -1438,278 +1642,612 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <!-- 桌面信息条（< 768px 由移动 hero 的 KPI 承担） -->
           <DetailInfoStrip v-if="!isMobile" :items="journeyInfoItems" />
 
-          <!-- 两等栏分组：桌面纸面骨架；< 768px 收成单列并沿用移动卡片皮肤 -->
-          <DetailColumns class="deal-journey-columns" aside-first-on-narrow>
-            <template #main>
-              <DetailGroup title="商机进度" mobile-card>
-                <template v-if="isJourneyApprovalRejected" #headerExtra>
-                  <Badge variant="status" class="status-badge tabular-nums" :data-tone="rejectedStageTone">
-                    0%
-                  </Badge>
+
+          <!-- 桌面单栏（v2）：阶段进度 → 入口行（商机 / 合同 / 回款计划 / 发票 / 授权 / 档案）→ 审批进度 -->
+          <div v-if="!isMobile" class="flex min-w-0 flex-col">
+            <!-- 阶段进度（图 72）：信息条下面直接是一根细轨，没有分组标题；驳回时只留 0% 与暂停说明 -->
+            <div
+              v-if="opportunity && (isApprovalApproved || isJourneyApprovalRejected)"
+              class="deal-journey-stages"
+              data-testid="deal-journey-stages"
+            >
+              <p v-if="isJourneyApprovalRejected" class="deal-journey-note m-0 text-body text-muted-foreground">
+                <Badge variant="status" class="status-badge tabular-nums mr-space-2" :data-tone="rejectedStageTone">
+                  0%
+                </Badge>
+                暂停销售推进，修改并重新提交审批通过后继续。
+              </p>
+
+              <OpportunityStageStepper
+                v-if="isApprovalApproved"
+                ref="stageStepperRef"
+                :opportunity-id="opportunity.id"
+                embedded
+                :can-advance="canAdvanceOpportunityStage"
+                @advanced="handleStageAdvanced"
+                @stage-status-change="handleStageStatusChange"
+              />
+            </div>
+
+            <!-- 入口行（v2 图 72）：商机 / 合同 / 回款计划 / 发票 / 授权 / 档案；添加在各自行尾「＋」；
+                 商机点行进商机详情；合同 / 回款计划 / 发票 / 授权：一份点了直接换右栏单据，
+                 多于一份在行下原地展开记录行（v3 方案 A，图 86–92） -->
+            <section class="deal-journey-entry">
+              <EntryRow :icon="Target" label="商机" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
+                <template v-if="canCopyOpportunity" #actions>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        class="h-7 w-7"
+                        data-testid="copy-deal-journey-opportunity-entry"
+                        :aria-label="`复制商机 ${opportunity?.opportunity_name ?? ''}`"
+                        @click="copyDialogOpen = true"
+                      >
+                        <Copy class="w-4 h-4" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>复制商机</TooltipContent>
+                  </Tooltip>
                 </template>
+              </EntryRow>
+            </section>
 
-                <p v-if="isJourneyApprovalRejected" class="deal-journey-note m-0 text-body text-muted-foreground">
-                  暂停销售推进，修改并重新提交审批通过后继续。
-                </p>
-                <p v-else-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
-                  {{ NO_PRIMARY_OPPORTUNITY_COPY }}
-                </p>
-
-                <template v-if="opportunity">
-                  <!-- 手机上阶段步骤超出卡片宽度时允许横向滚动，避免被卡片 overflow 裁掉 -->
-                  <div v-if="isApprovalApproved" class="deal-journey-stepper">
-                    <OpportunityStageStepper
-                      :opportunity-id="opportunity.id"
-                      embedded
-                      :can-advance="canAdvanceOpportunityStage"
-                      @advanced="handleStageAdvanced"
-                      @stage-status-change="handleStageStatusChange"
-                    />
-                  </div>
-
-                  <DetailRowList
-                    :items="opportunityRowItems"
-                    :row-actions="isMobile && isApprovalApproved ? opportunityRowActions : undefined"
+            <!-- 合同 / 回款计划 / 发票：赢单后才出现 -->
+            <template v-if="opportunity && isStageComplete">
+            <section v-if="canViewContracts" class="deal-journey-entry">
+              <EntryRow
+                :icon="FileText"
+                label="合同"
+                :summary="contractEntrySummary"
+                :addable="canCreateRelatedContract"
+                add-label="添加合同"
+                :interactive="contractRecords || canCreateRelatedContract"
+                :highlighted="isEntryActive('contract')"
+                :expandable="contractExpandable"
+                :expanded="isEntryExpanded('contract')"
+                :count-label="countLabel(relatedContracts.length)"
+                :records-scrollable="relatedContracts.length > 8"
+                @add="handleCreateContract"
+                @click="handleContractEntryClick"
+                @toggle="toggleEntry('contract')"
+              >
+                <template #records>
+                  <template v-if="recordsSkeletonVisible && relatedContracts.length === 0">
+                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
+                  </template>
+                  <EntryRecordRow
+                    v-for="contract in relatedContracts"
+                    :key="contract.id"
+                    :icon="FileText"
+                    :label="contract.contract_name"
+                    :meta="contractRecordMeta(contract)"
+                    :status="contractRecordStatus(contract).label"
+                    :tone="contractRecordStatus(contract).tone"
+                    :highlighted="isRecordActive('contract', contract.id)"
+                    :data-testid="`journey-record-contract-${contract.id}`"
+                    @open="viewContract(contract)"
                   >
-                    <template #itemMain="{ item }">
-                      <span class="font-medium text-foreground truncate">
-                        {{ item.opportunity_name }}
-                      </span>
+                    <template v-if="canEditContractRow(contract) || canDeleteContractRow(contract)" #actions>
+                      <Button
+                        v-if="canEditContractRow(contract)"
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        class="h-7 w-7"
+                        aria-label="编辑合同"
+                        @click="handleEditContract(contract)"
+                      >
+                        <Pencil class="w-4 h-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        v-if="canDeleteContractRow(contract)"
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        class="h-7 w-7 text-tone-danger"
+                        aria-label="删除合同"
+                        @click="handleDeleteContract(contract)"
+                      >
+                        <Trash2 class="w-4 h-4" aria-hidden="true" />
+                      </Button>
                     </template>
-                    <template #itemMeta="{ item }">
-                      <AmountText :value="item.total_amount" size="sm" tone="primary" />
-                      <span> · {{ item.stage_name ?? '-' }}</span>
-                      <span> · {{ formatOpportunityProductSummary(item) }}</span>
-                      <span> · 预计成交: <span class="tabular-nums">{{ formatDate(item.expected_closing_date) }}</span></span>
-                    </template>
-                    <template #itemBadges="{ item }">
-                      <StatusBadge
-                        :status="mapOpportunityStatus(item.status)"
-                        type="opportunity"
-                        size="small"
-                      />
-                    </template>
-                    <template #itemActions="{ item }">
-                      <div class="opportunity-actions" data-testid="journey-opportunity-actions" @click.stop>
-                        <Tooltip v-if="canShowOpportunityEdit">
-                          <TooltipTrigger as-child>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              class="opportunity-action-button opportunity-action-button--primary"
-                              :aria-label="`编辑商机 ${item.opportunity_name}`"
-                              @click="handleEdit"
-                            >
-                              <Pencil class="w-4 h-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>编辑</TooltipContent>
-                        </Tooltip>
-                        <Tooltip v-if="canShowOpportunityWin">
-                          <TooltipTrigger as-child>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              class="opportunity-action-button opportunity-action-button--primary"
-                              :aria-label="`赢单 ${item.opportunity_name}`"
-                              @click="winDialogOpen = true"
-                            >
-                              <Trophy class="w-4 h-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>赢单</TooltipContent>
-                        </Tooltip>
-                        <Tooltip v-if="canShowOpportunityLose && !lossUnavailableReason">
-                          <TooltipTrigger as-child>
+                  </EntryRecordRow>
+                </template>
+              </EntryRow>
+            </section>
+              <template v-if="isRelatedContractApproved">
+            <section v-if="canViewPayments" class="deal-journey-entry">
+              <EntryRow
+                :icon="Wallet"
+                label="回款计划"
+                :summary="paymentPlanEntrySummary"
+                :addable="canCreatePaymentPlan"
+                add-label="添加回款计划"
+                :interactive="paymentPlanRecords || canCreatePaymentPlan"
+                :highlighted="isEntryActive('payment-plan')"
+                :expandable="planExpandable"
+                :expanded="isEntryExpanded('payment-plan')"
+                :count-label="countLabel(paymentPlans.length)"
+                :records-scrollable="paymentPlans.length > 8"
+                @add="handleCreatePaymentPlan"
+                @click="handlePaymentPlanEntryClick"
+                @toggle="toggleEntry('payment-plan')"
+              >
+                <template #records>
+                  <template v-if="recordsSkeletonVisible && paymentPlans.length === 0">
+                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
+                  </template>
+                  <EntryRecordRow
+                    v-for="plan in paymentPlans"
+                    :key="plan.id"
+                    :icon="Wallet"
+                    :label="plan.stage_name || firstNonEmpty(plan.plan_number)"
+                    :meta="planRecordMeta(plan)"
+                    :status="planRecordStatus(plan).label"
+                    :tone="planRecordStatus(plan).tone"
+                    :highlighted="isRecordActive('payment-plan', plan.id)"
+                    :data-testid="`journey-record-plan-${plan.id}`"
+                    @open="viewPaymentPlan(plan)"
+                  />
+                </template>
+              </EntryRow>
+            </section>
+            <section v-if="canViewInvoices" class="deal-journey-entry">
+              <EntryRow
+                :icon="ReceiptText"
+                label="发票"
+                :summary="invoiceEntrySummary"
+                :addable="canCreateInvoice"
+                add-label="添加发票"
+                :interactive="invoiceRecords || canCreateInvoice"
+                :highlighted="isEntryActive('invoice')"
+                :expandable="invoiceExpandable"
+                :expanded="isEntryExpanded('invoice')"
+                :count-label="countLabel(invoiceApplications.length)"
+                :records-scrollable="invoiceApplications.length > 8"
+                @add="handleCreateInvoiceApplication"
+                @click="handleInvoiceEntryClick"
+                @toggle="toggleEntry('invoice')"
+              >
+                <template #records>
+                  <template v-if="recordsSkeletonVisible && invoiceApplications.length === 0">
+                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
+                  </template>
+                  <EntryRecordRow
+                    v-for="application in invoiceApplications"
+                    :key="application.id"
+                    :icon="ReceiptText"
+                    :label="invoiceRecordName(application)"
+                    :meta="invoiceRecordMeta(application)"
+                    :status="invoiceRecordStatus(application).label"
+                    :tone="invoiceRecordStatus(application).tone"
+                    :highlighted="isRecordActive('invoice', application.id)"
+                    :data-testid="`journey-record-invoice-${application.id}`"
+                    @open="viewInvoice(application)"
+                  />
+                </template>
+              </EntryRow>
+            </section>
+              </template>
+            </template>
+
+            <!-- 许可证申请：入口恒渲染（无主商机时仍可见） -->
+            <section class="deal-journey-entry">
+              <EntryRow
+                :icon="KeyRound"
+                label="授权"
+                :summary="licenseEntrySummary"
+                :addable="canCreateLicenseApplication && hasPrimaryOpportunity"
+                add-label="添加授权"
+                :interactive="licenseRecords || (canCreateLicenseApplication && hasPrimaryOpportunity)"
+                :highlighted="isEntryActive('license')"
+                :expandable="licenseExpandable"
+                :expanded="isEntryExpanded('license')"
+                :count-label="countLabel(licenseApplications.length)"
+                :records-scrollable="licenseApplications.length > 8"
+                @add="handleApplyLicense"
+                @click="handleLicenseEntryClick"
+                @toggle="toggleEntry('license')"
+              >
+                <template #records>
+                  <template v-if="recordsSkeletonVisible && licenseApplications.length === 0 && !licenseApplicationsLoadError">
+                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
+                  </template>
+                  <div v-else-if="licenseApplicationsLoadError" class="deal-journey-entry__error" role="status">
+                    <span>加载失败</span>
+                    <Button type="button" variant="outline" size="sm" data-testid="journey-license-retry" @click="fetchJourneyDetail">重试</Button>
+                  </div>
+                  <EntryRecordRow
+                    v-for="application in licenseApplications"
+                    :key="application.id"
+                    :icon="KeyRound"
+                    :label="licenseRecordName(application)"
+                    :meta="licenseRecordMeta(application)"
+                    :status="licenseRecordStatus(application).label"
+                    :tone="licenseRecordStatus(application).tone"
+                    :highlighted="isRecordActive('license', application.id)"
+                    :data-testid="`journey-record-license-${application.id}`"
+                    @open="viewLicense(application)"
+                  />
+                </template>
+              </EntryRow>
+            </section>
+
+            <!-- 档案：入口行展开旅程的字段网格 -->
+            <section v-if="opportunity" class="deal-journey-entry">
+              <EntryRow
+                :icon="FolderOpen"
+                label="档案"
+                summary="负责人、创建时间等"
+                interactive
+                :expandable="true"
+                :expanded="isArchiveExpanded"
+                @toggle="toggleArchive"
+              >
+              <template #records>
+                <div class="deal-journey-entry__records deal-journey-entry__records--archive">
+                <SpecTable :items="journeySpecItems" :columns="4">
+                <template #value-approval_phase>
+                  <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
+                </template>
+                <template #value-owner>
+                  <PersonAvatar
+                    v-if="opportunity"
+                    :name="opportunity.owner_info?.name"
+                    :avatar-url="opportunity.owner_info?.avatar_url"
+                    :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
+                    empty-text="待分配"
+                  />
+                </template>
+                <template #value-unit_price>
+                  <span v-if="opportunity" class="tabular-nums">{{ formatCurrency(opportunity.unit_price) }}</span>
+                </template>
+                <template #value-procurement>
+                  <Badge
+                    v-if="opportunity?.current_stage_snapshot?.procurement_method?.name"
+                    variant="status"
+                    class="status-badge"
+                    data-tone="info"
+                  >
+                    {{ opportunity.current_stage_snapshot.procurement_method.name }}
+                  </Badge>
+                  <span v-else>-</span>
+                </template>
+                </SpecTable>
+                </div>
+              </template>
+              </EntryRow>
+            </section>
+
+            <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
+            <DetailGroup title="审批进度">
+              <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
+                {{ NO_PRIMARY_OPPORTUNITY_COPY }}
+              </p>
+              <div v-else class="deal-journey-approval">
+                <ApprovalProcessGeneric
+                  :key="`${opportunity.id}-${approvalProcessReloadKey}`"
+                  entity-type="OPPORTUNITY"
+                  :entity-id="opportunity.id"
+                  :is-submitter="canSubmitApproval"
+                  compact
+                  @submitted="fetchJourneyDetail"
+                  @approved="fetchJourneyDetail"
+                  @rejected="fetchJourneyDetail"
+                  @withdrawn="fetchJourneyDetail"
+                  @resubmit="handleResubmitEdit"
+                />
+              </div>
+            </DetailGroup>
+          </div>
+
+          <!-- 手机（< 768px）：沿用原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板），皮肤不变 -->
+          <div v-else class="deal-journey-mobile-groups">
+            <!-- 基本信息：有主商机时由上方 MobileAttributeCard 承担 -->
+            <DetailGroup v-if="!hasPrimaryOpportunity || opportunity === null" title="基本信息" mobile-card>
+              <p v-if="!hasPrimaryOpportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
+                {{ NO_PRIMARY_OPPORTUNITY_COPY }}
+              </p>
+            </DetailGroup>
+
+            <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
+            <DetailGroup title="审批进度" mobile-card>
+              <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
+                {{ NO_PRIMARY_OPPORTUNITY_COPY }}
+              </p>
+              <div v-else class="deal-journey-approval">
+                <ApprovalProcessGeneric
+                  :key="`${opportunity.id}-${approvalProcessReloadKey}`"
+                  entity-type="OPPORTUNITY"
+                  :entity-id="opportunity.id"
+                  :is-submitter="canSubmitApproval"
+                  :compact="!isMobile"
+                  @submitted="fetchJourneyDetail"
+                  @approved="fetchJourneyDetail"
+                  @rejected="fetchJourneyDetail"
+                  @withdrawn="fetchJourneyDetail"
+                  @resubmit="handleResubmitEdit"
+                />
+              </div>
+            </DetailGroup>
+
+            <DetailGroup title="商机进度" mobile-card>
+              <template v-if="isJourneyApprovalRejected" #headerExtra>
+                <Badge variant="status" class="status-badge tabular-nums" :data-tone="rejectedStageTone">
+                  0%
+                </Badge>
+              </template>
+
+              <p v-if="isJourneyApprovalRejected" class="deal-journey-note m-0 text-body text-muted-foreground">
+                暂停销售推进，修改并重新提交审批通过后继续。
+              </p>
+              <p v-else-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
+                {{ NO_PRIMARY_OPPORTUNITY_COPY }}
+              </p>
+
+              <template v-if="opportunity">
+                <!-- 手机上阶段步骤超出卡片宽度时允许横向滚动，避免被卡片 overflow 裁掉 -->
+                <div v-if="isApprovalApproved" class="deal-journey-stepper">
+                  <OpportunityStageStepper
+                    :opportunity-id="opportunity.id"
+                    embedded
+                    :can-advance="canAdvanceOpportunityStage"
+                    @advanced="handleStageAdvanced"
+                    @stage-status-change="handleStageStatusChange"
+                  />
+                </div>
+
+                <DetailRowList
+                  :items="opportunityRowItems"
+                  :row-actions="isMobile && isApprovalApproved ? opportunityRowActions : undefined"
+                >
+                  <template #itemMain="{ item }">
+                    <span class="font-medium text-foreground truncate">
+                      {{ item.opportunity_name }}
+                    </span>
+                  </template>
+                  <template #itemMeta="{ item }">
+                    <AmountText :value="item.total_amount" size="sm" tone="primary" />
+                    <span> · {{ item.stage_name ?? '-' }}</span>
+                    <span> · {{ formatOpportunityProductSummary(item) }}</span>
+                    <span> · 预计成交: <span class="tabular-nums">{{ formatDate(item.expected_closing_date) }}</span></span>
+                  </template>
+                  <template #itemBadges="{ item }">
+                    <StatusBadge
+                      :status="mapOpportunityStatus(item.status)"
+                      type="opportunity"
+                      size="small"
+                    />
+                  </template>
+                  <template #itemActions="{ item }">
+                    <div class="opportunity-actions" data-testid="journey-opportunity-actions" @click.stop>
+                      <Tooltip v-if="canShowOpportunityEdit">
+                        <TooltipTrigger as-child>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            class="opportunity-action-button opportunity-action-button--primary"
+                            :aria-label="`编辑商机 ${item.opportunity_name}`"
+                            @click="handleEdit"
+                          >
+                            <Pencil class="w-4 h-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>编辑</TooltipContent>
+                      </Tooltip>
+                      <Tooltip v-if="canShowOpportunityWin">
+                        <TooltipTrigger as-child>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            class="opportunity-action-button opportunity-action-button--primary"
+                            :aria-label="`赢单 ${item.opportunity_name}`"
+                            @click="winDialogOpen = true"
+                          >
+                            <Trophy class="w-4 h-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>赢单</TooltipContent>
+                      </Tooltip>
+                      <Tooltip v-if="canShowOpportunityLose && !lossUnavailableReason">
+                        <TooltipTrigger as-child>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            class="opportunity-action-button opportunity-action-button--danger"
+                            :aria-label="`输单 ${item.opportunity_name}`"
+                            @click="loseDialogOpen = true"
+                          >
+                            <XCircle class="w-4 h-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>输单</TooltipContent>
+                      </Tooltip>
+                      <Tooltip v-else-if="canShowOpportunityLose">
+                        <TooltipTrigger as-child>
+                          <span
+                            class="inline-flex items-center"
+                            tabindex="0"
+                            role="group"
+                            :aria-label="`输单不可用：${lossUnavailableReason}`"
+                          >
                             <Button
                               variant="ghost"
                               size="icon"
                               class="opportunity-action-button opportunity-action-button--danger"
-                              :aria-label="`输单 ${item.opportunity_name}`"
-                              @click="loseDialogOpen = true"
+                              disabled
+                              :aria-label="`输单（${lossUnavailableReason}）`"
                             >
                               <XCircle class="w-4 h-4" />
                             </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>输单</TooltipContent>
-                        </Tooltip>
-                        <Tooltip v-else-if="canShowOpportunityLose">
-                          <TooltipTrigger as-child>
-                            <span
-                              class="inline-flex items-center"
-                              tabindex="0"
-                              role="group"
-                              :aria-label="`输单不可用：${lossUnavailableReason}`"
-                            >
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                class="opportunity-action-button opportunity-action-button--danger"
-                                disabled
-                                :aria-label="`输单（${lossUnavailableReason}）`"
-                              >
-                                <XCircle class="w-4 h-4" />
-                              </Button>
-                              <span class="sr-only">{{ lossUnavailableReason }}</span>
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{{ lossUnavailableReason }}</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </template>
-                  </DetailRowList>
-                </template>
-              </DetailGroup>
+                            <span class="sr-only">{{ lossUnavailableReason }}</span>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ lossUnavailableReason }}</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </template>
+                </DetailRowList>
+              </template>
+            </DetailGroup>
 
-              <!-- 关联合同 / 回款 / 发票：面板自带分组标题与创建入口（赢单后才出现） -->
-              <template v-if="opportunity && isStageComplete">
-                <ContractsPanel
-                  v-if="canViewContracts"
+            <!-- 关联合同 / 回款 / 发票：面板自带分组标题与创建入口（赢单后才出现） -->
+            <template v-if="opportunity && isStageComplete">
+              <ContractsPanel
+                v-if="canViewContracts"
+                :customer-id="opportunity.customer_id"
+                :contracts="relatedContracts"
+                :loading="contractLoading"
+                :show-add="canCreateRelatedContract"
+                :can-edit="canEditContractRow"
+                :can-submit-approval="canSubmitContractApproval"
+                :can-withdraw-approval="canWithdrawContractApproval"
+                :can-delete="canDeleteContractRow"
+                @add="handleCreateContract"
+                @view="handleViewContract"
+                @edit="handleEditContract"
+                @submit-approval="handleSubmitContractApproval"
+                @withdraw-approval="handleWithdrawContractApproval"
+                @delete="handleDeleteContract"
+              />
+
+              <template v-if="isRelatedContractApproved">
+                <PaymentsPanel
+                  v-if="canViewPayments"
                   :customer-id="opportunity.customer_id"
-                  :contracts="relatedContracts"
-                  :loading="contractLoading"
-                  :show-add="canCreateRelatedContract"
-                  :can-edit="canEditContractRow"
-                  :can-submit-approval="canSubmitContractApproval"
-                  :can-withdraw-approval="canWithdrawContractApproval"
-                  :can-delete="canDeleteContractRow"
-                  @add="handleCreateContract"
-                  @view="handleViewContract"
-                  @edit="handleEditContract"
-                  @submit-approval="handleSubmitContractApproval"
-                  @withdraw-approval="handleWithdrawContractApproval"
-                  @delete="handleDeleteContract"
+                  :payments="paymentPlans"
+                  :loading="relationLoading"
+                  :show-add="canCreatePaymentPlan"
+                  :can-record="canRecordPaymentPlan"
+                  :can-edit="canEditPaymentPlan"
+                  :can-delete="canDeletePaymentPlan"
+                  @add="handleCreatePaymentPlan"
+                  @record="handleRecordPayment"
+                  @view="handleViewPaymentPlan"
+                  @edit="handleEditPaymentPlan"
+                  @delete="handleRequestDeletePaymentPlan"
                 />
 
-                <template v-if="isRelatedContractApproved">
-                  <PaymentsPanel
-                    v-if="canViewPayments"
-                    :customer-id="opportunity.customer_id"
-                    :payments="paymentPlans"
-                    :loading="relationLoading"
-                    :show-add="canCreatePaymentPlan"
-                    :can-record="canRecordPaymentPlan"
-                    :can-edit="canEditPaymentPlan"
-                    :can-delete="canDeletePaymentPlan"
-                    @add="handleCreatePaymentPlan"
-                    @record="handleRecordPayment"
-                    @view="handleViewPaymentPlan"
-                    @edit="handleEditPaymentPlan"
-                    @delete="handleRequestDeletePaymentPlan"
-                  />
-
-                  <InvoicesPanel
-                    v-if="canViewInvoices"
-                    :customer-id="opportunity.customer_id"
-                    :invoice-titles="[]"
-                    :invoice-applications="invoiceApplications"
-                    :downloading-application-id="downloadingInvoiceApplicationId"
-                    :show-invoice-titles="false"
-                    :show-add-application="canCreateInvoice"
-                    @add="handleAddInvoiceTitle"
-                    @add-application="handleCreateInvoiceApplication"
-                    @edit="handleInvoiceTitleAction"
-                    @delete="handleInvoiceTitleAction"
-                    @set-default="handleInvoiceTitleAction"
-                    @apply="handleInvoiceTitleAction"
-                    @download-application="handleDownloadInvoiceApplication"
-                  />
-                </template>
+                <InvoicesPanel
+                  v-if="canViewInvoices"
+                  :customer-id="opportunity.customer_id"
+                  :invoice-titles="[]"
+                  :invoice-applications="invoiceApplications"
+                  :downloading-application-id="downloadingInvoiceApplicationId"
+                  :show-invoice-titles="false"
+                  :show-add-application="canCreateInvoice"
+                  @add="handleAddInvoiceTitle"
+                  @add-application="handleCreateInvoiceApplication"
+                  @edit="handleInvoiceTitleAction"
+                  @delete="handleInvoiceTitleAction"
+                  @set-default="handleInvoiceTitleAction"
+                  @apply="handleInvoiceTitleAction"
+                  @download-application="handleDownloadInvoiceApplication"
+                />
               </template>
-
-              <!-- 许可：恒渲染（无主商机时仍可见） -->
-              <LicensePanel
-                :customer-id="customerId"
-                :customer-name="displayCustomerName"
-                :license-applications="licenseApplications"
-                :deployments="deployments"
-                :load-error="licenseApplicationsLoadError"
-                :show-deployments="false"
-                :show-apply="canCreateLicenseApplication && hasPrimaryOpportunity"
-                :can-delete-application="canDeleteLicenseApplication"
-                @add-deployment="handleAddDeployment"
-                @delete-application="handleDeleteLicenseApplication"
-                @apply="handleApplyLicense"
-              />
             </template>
 
-            <template #aside>
-              <!-- 基本信息：有主商机时桌面用规格表，< 768px 由 MobileAttributeCard 承担 -->
-              <DetailGroup v-if="!isMobile || !hasPrimaryOpportunity || opportunity === null" title="基本信息" mobile-card>
-                <SpecTable v-if="!isMobile" :items="journeySpecItems">
-                  <template #value-approval_phase>
-                    <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
-                  </template>
-                  <template #value-owner>
-                    <PersonAvatar
-                      v-if="opportunity"
-                      :name="opportunity.owner_info?.name"
-                      :avatar-url="opportunity.owner_info?.avatar_url"
-                      :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
-                      empty-text="待分配"
-                    />
-                  </template>
-                  <template #value-unit_price>
-                    <AmountText v-if="opportunity" :value="opportunity.unit_price" tone="primary" class="tabular-nums" />
-                  </template>
-                  <template #value-procurement>
-                    <Badge
-                      v-if="opportunity?.current_stage_snapshot?.procurement_method?.name"
-                      variant="status"
-                      class="status-badge"
-                      data-tone="info"
-                    >
-                      {{ opportunity.current_stage_snapshot.procurement_method.name }}
-                    </Badge>
-                    <span v-else>-</span>
-                  </template>
-                </SpecTable>
-                <p v-if="!hasPrimaryOpportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
-                  {{ NO_PRIMARY_OPPORTUNITY_COPY }}
-                </p>
-              </DetailGroup>
-
-              <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-              <DetailGroup title="审批进度" mobile-card>
-                <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
-                  {{ NO_PRIMARY_OPPORTUNITY_COPY }}
-                </p>
-                <div v-else class="deal-journey-approval">
-                  <ApprovalProcessGeneric
-                    :key="`${opportunity.id}-${approvalProcessReloadKey}`"
-                    entity-type="OPPORTUNITY"
-                    :entity-id="opportunity.id"
-                    :is-submitter="canSubmitApproval"
-                    :compact="!isMobile"
-                    @submitted="fetchJourneyDetail"
-                    @approved="fetchJourneyDetail"
-                    @rejected="fetchJourneyDetail"
-                    @withdrawn="fetchJourneyDetail"
-                    @resubmit="handleResubmitEdit"
-                  />
-                </div>
-              </DetailGroup>
-            </template>
-          </DetailColumns>
+            <!-- 许可：恒渲染（无主商机时仍可见） -->
+            <LicensePanel
+              :customer-id="customerId"
+              :customer-name="displayCustomerName"
+              :license-applications="licenseApplications"
+              :deployments="deployments"
+              :load-error="licenseApplicationsLoadError"
+              :show-deployments="false"
+              :show-apply="canCreateLicenseApplication && hasPrimaryOpportunity"
+              :can-delete-application="canDeleteLicenseApplication"
+              @add-deployment="handleAddDeployment"
+              @delete-application="handleDeleteLicenseApplication"
+              @apply="handleApplyLicense"
+            />
+          </div>
         </template>
       </div>
     </ScrollArea>
 
-    <footer
-      v-if="!embedded && canCopyOpportunity"
-      class="deal-journey-detail-footer flex shrink-0 items-center justify-end gap-space-2 border-t border-hairline bg-card px-space-6 py-space-4"
+    <!-- 底栏：左 推进阶段（黑，有下一阶段才出现）/ 赢单 / 输单 ｜ 右 编辑；手机只留「复制」 -->
+    <DetailSheetFooter
+      v-if="showJourneyFooter"
+      class="deal-journey-detail-footer shrink-0 items-center gap-space-2 border-t border-hairline bg-card px-space-6 py-space-4"
+      :class="isMobile ? 'flex-row justify-end' : 'mobile-detail-sheet-footer'"
       data-testid="deal-journey-detail-footer"
     >
+      <div v-if="hasDesktopFooterActions" class="mr-auto hidden items-center gap-space-2 sm:flex">
+        <Button
+          v-if="canAdvanceStage"
+          type="button"
+          variant="default"
+          data-testid="advance-deal-journey-stage"
+          @click="stageStepperRef?.advanceToNext()"
+        >
+          推进阶段
+        </Button>
+        <Button
+          v-if="canShowOpportunityWin"
+          type="button"
+          variant="outline"
+          :aria-label="`赢单 ${opportunity?.opportunity_name ?? ''}`"
+          @click="winDialogOpen = true"
+        >
+          赢单
+        </Button>
+        <Tooltip v-if="canShowOpportunityLose && lossUnavailableReason">
+          <TooltipTrigger as-child>
+            <span
+              class="inline-flex items-center"
+              tabindex="0"
+              role="group"
+              :aria-label="`输单不可用：${lossUnavailableReason}`"
+            >
+              <Button
+                type="button"
+                variant="outline-danger"
+                disabled
+                :aria-label="`输单（${lossUnavailableReason}）`"
+              >
+                输单
+              </Button>
+              <span class="sr-only">{{ lossUnavailableReason }}</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{{ lossUnavailableReason }}</TooltipContent>
+        </Tooltip>
+        <Button
+          v-else-if="canShowOpportunityLose"
+          type="button"
+          variant="outline-danger"
+          :aria-label="`输单 ${opportunity?.opportunity_name ?? ''}`"
+          @click="loseDialogOpen = true"
+        >
+          输单
+        </Button>
+      </div>
       <Button
+        v-if="canShowOpportunityEdit"
         type="button"
         variant="outline"
+        class="hidden sm:inline-flex"
+        :aria-label="`编辑商机 ${opportunity?.opportunity_name ?? ''}`"
+        @click="handleEdit"
+      >
+        编辑
+      </Button>
+      <Button
+        v-if="canCopyOpportunity"
+        type="button"
+        variant="outline"
+        class="sm:hidden"
         data-testid="copy-deal-journey-opportunity"
         @click="copyDialogOpen = true"
       >
         <Copy class="h-3.5 w-3.5" aria-hidden="true" />
         复制
       </Button>
-    </footer>
+    </DetailSheetFooter>
 
     <!-- 赢单弹窗 -->
     <OpportunityWinDialog v-bind="elevated ? { elevated: true } : {}"
@@ -1843,7 +2381,10 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   display: none;
 }
 
-.deal-journey-stepper {
+.deal-journey-stages {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
   min-width: 0;
 }
 
@@ -1855,7 +2396,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   min-width: 0;
 }
 
-// 行内操作与行型库同规格：桌面 28px 悬停显现，移动端撑到触控目标
+// 商机行内操作图标（只有手机分支渲染；桌面流转在底栏）：与行型库同规格 28px，移动端撑到触控目标
 .opportunity-action-button {
   width: 28px;
   height: 28px;
@@ -1871,6 +2412,48 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 .opportunity-action-button--danger {
   &:hover {
     color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
+  }
+}
+
+.deal-journey-entry {
+  display: flex;
+  flex-direction: column;
+}
+
+// 入口行之间发丝线：每个入口行各占一个 section，EntryRow 自带的 border-top 落不到这里
+.deal-journey-entry + .deal-journey-entry {
+  border-top: 1px solid var(--hairline);
+}
+
+// 展开块里的两行骨架 / 失败行：与记录行同高，不画线
+.deal-journey-entry__skeleton {
+  height: var(--entry-record-h);
+  margin: 0 8px;
+  border-radius: var(--radius-md);
+}
+
+.deal-journey-entry__error {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  min-height: var(--entry-record-h);
+  padding: 0 8px;
+  font-size: var(--font-size-body);
+  color: hsl(var(--muted-foreground));
+}
+
+// 只有「档案」在行下原地展开字段网格（其余入口行的展开块由 EntryRow 画发丝线与平铺记录行）
+.deal-journey-entry__records {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: $space-2;
+
+  :deep(.grp__head) {
+    display: none;
+  }
+
+  :deep(.grp) {
+    padding: 0;
   }
 }
 
@@ -1900,14 +2483,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     gap: var(--mobile-tile-gap);
   }
 
-  // 两栏收成单列（asideFirstOnNarrow 让「基本信息 / 审批进度」仍排在「商机进度」之前）；
-  // 卡片间距与旧移动端一致（--mobile-section-gap），两栏撑满宽度
-  .deal-journey-detail-content__body .deal-journey-columns {
-    :deep(.cols2__grid),
-    :deep(.cols2__col) {
-      gap: var(--mobile-section-gap);
-      align-items: stretch;
-    }
+  // 原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板）；卡片间距与旧移动端一致
+  .deal-journey-mobile-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mobile-section-gap);
   }
 
   // 手机卡皮肤与改造前一致（原 .info-card / 手风琴 / :deep(.list-card) 覆盖）：无边框、20px 圆角、移动端阴影

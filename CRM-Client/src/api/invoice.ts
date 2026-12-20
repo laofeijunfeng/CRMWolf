@@ -149,6 +149,11 @@ export interface InvoiceApplicationResponse {
   customer_id: string
   contract_id: number | null
   opportunity_id: number | null
+  /** 所属业务旅程（v2 抬头链接）；详情接口返回，未归属旅程或不可见时为空 */
+  deal_journey_public_id?: string | null
+  deal_journey_name?: string | null
+  deal_journey_customer_public_id?: string | null
+  deal_journey_customer_name?: string | null
   payment_plan_id: number | null
   invoice_title_id: number
   invoice_type: InvoiceType

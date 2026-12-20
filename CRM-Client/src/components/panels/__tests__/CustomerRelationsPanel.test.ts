@@ -33,7 +33,7 @@ describe('CustomerRelationsPanel', () => {
     const empty = wrapper.get('[data-slot="empty"]')
     expect(empty.attributes('data-density')).toBe('compact')
     expect(empty.attributes('role')).toBe('status')
-    expect(empty.text()).toContain('暂无关联客户')
+    expect(empty.text()).toContain('还没有关联客户')
   })
 
   it('renders relation row details, accessible action buttons, and emits events', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h, nextTick } from 'vue'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailContent.vue'
 import { LicenseType, OpportunityStatus, PurchaseType, type Opportunity } from '@/api/opportunity'
 import type { DealJourney } from '@/api/dealJourney'
@@ -42,6 +42,10 @@ const toast = vi.hoisted(() => ({
   warning: vi.fn(),
   info: vi.fn(),
 }))
+const stageStepper = vi.hoisted(() => ({
+  advanceToNext: vi.fn(),
+  setCanAdvance: (_canAdvance: boolean): void => {},
+}))
 
 vi.mock('vue-router', () => ({
   RouterLink: defineComponent({
@@ -52,7 +56,7 @@ vi.mock('vue-router', () => ({
 }))
 vi.mock('@/api/dealJourney', () => ({ dealJourneyApi, default: dealJourneyApi }))
 vi.mock('@/api/opportunity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/api/opportunity')>()
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
     opportunityApi,
@@ -158,20 +162,49 @@ vi.mock('@/components/ui/alert-dialog', () => {
     AlertDialogTitle: passthrough('AlertDialogTitle'),
   }
 })
-vi.mock('@/components/OpportunityStageStepper.vue', () => ({
-  default: defineComponent({ name: 'OpportunityStageStepper', setup: () => () => h('div', 'stage stepper') }),
-}))
+vi.mock('@/components/OpportunityStageStepper.vue', () => {
+  // 与真实组件一致：defineExpose 暴露的 ref 经组件实例代理解包成布尔
+  const canAdvanceToNext = ref(true)
+  stageStepper.setCanAdvance = (canAdvance: boolean): void => {
+    canAdvanceToNext.value = canAdvance
+  }
+  return {
+    default: defineComponent({
+      name: 'OpportunityStageStepper',
+      setup(_, { expose }) {
+        expose({ advanceToNext: stageStepper.advanceToNext, canAdvanceToNext })
+        return () => h('div', 'stage stepper')
+      },
+    }),
+  }
+})
 vi.mock('@/components/ApprovalProcessGeneric.vue', () => ({
   default: defineComponent({ name: 'ApprovalProcessGeneric', setup: () => () => h('div', 'approval') }),
 }))
 vi.mock('@/components/dialogs/OpportunityFormDialog.vue', () => ({
-  default: defineComponent({ name: 'OpportunityFormDialog', setup: () => () => null }),
+  default: defineComponent({
+    name: 'OpportunityFormDialog',
+    props: { open: Boolean, copySource: { type: Object, default: null } },
+    setup: (props) => () => h('div', {
+      'data-testid': 'opportunity-form-dialog',
+      'data-mode': props.copySource === null ? 'edit' : 'copy',
+      'data-open': String(props.open),
+    }),
+  }),
 }))
 vi.mock('@/components/dialogs/OpportunityWinDialog.vue', () => ({
-  default: defineComponent({ name: 'OpportunityWinDialog', setup: () => () => null }),
+  default: defineComponent({
+    name: 'OpportunityWinDialog',
+    props: { open: Boolean },
+    setup: (props) => () => h('div', { 'data-testid': 'opportunity-win-dialog', 'data-open': String(props.open) }),
+  }),
 }))
 vi.mock('@/components/dialogs/OpportunityLoseDialog.vue', () => ({
-  default: defineComponent({ name: 'OpportunityLoseDialog', setup: () => () => null }),
+  default: defineComponent({
+    name: 'OpportunityLoseDialog',
+    props: { open: Boolean },
+    setup: (props) => () => h('div', { 'data-testid': 'opportunity-lose-dialog', 'data-open': String(props.open) }),
+  }),
 }))
 vi.mock('@/components/dialogs/PaymentPlanFormDialog.vue', () => ({
   default: defineComponent({ name: 'PaymentPlanFormDialog', setup: () => () => null }),
@@ -219,14 +252,15 @@ const contractViewPayload = vi.hoisted(() => ({
 vi.mock('@/components/panels/ContractsPanel.vue', () => ({
   default: defineComponent({
     name: 'ContractsPanel',
-    props: { contracts: { type: Array, default: () => [] } },
-    emits: ['view'],
-    setup: (_, { emit }) => () => h('div', { 'data-testid': 'contracts-panel' }, [
+    props: { contracts: { type: Array, default: () => [] }, showAdd: { type: Boolean, default: true } },
+    emits: ['view', 'add'],
+    setup: (props, { emit }) => () => h('div', { 'data-testid': 'contracts-panel' }, [
       h('button', {
         type: 'button',
         'data-testid': 'contracts-view',
         onClick: () => emit('view', contractViewPayload.id),
       }, 'view contract'),
+      ...(props.showAdd ? [h('button', { type: 'button', 'data-testid': 'contracts-add', onClick: () => emit('add') }, 'add contract')] : []),
     ]),
   }),
 }))
@@ -318,8 +352,9 @@ const detailFixture = (journey: DealJourney = journeyFixture(), primaryOpportuni
   primary_opportunity: primaryOpportunity,
 })
 
-async function mountDetail(props: Record<string, unknown> = {}) {
+async function mountDetail(props: Record<string, unknown> = {}, options: { attachTo?: boolean } = {}) {
   const wrapper = mount(DealJourneyDetailContent, {
+    ...(options.attachTo ? { attachTo: document.body } : {}),
     props: {
       journeyId: JOURNEY_PUBLIC_ID,
       customerId: CUSTOMER_PUBLIC_ID,
@@ -333,17 +368,26 @@ async function mountDetail(props: Record<string, unknown> = {}) {
   return wrapper
 }
 
-function namedFooterButtons(wrapper: { findAll: (selector: string) => Array<{ text: () => string }> }) {
-  return wrapper.findAll('button').filter((button) => {
-    const text = button.text().replace(/\s+/g, '')
-    return text === '赢单' || text === '输单' || text === '编辑'
-  })
-}
+const addLabels = (wrapper: VueWrapper): (string | undefined)[] =>
+  wrapper.findAll('button[aria-label^="添加"]').map((button) => button.attributes('aria-label'))
 
+const stubMobileViewport = (): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
 
 describe('DealJourneyDetailContent fulfillment workbench', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    stageStepper.setCanAdvance(true)
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture())
     contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
     customerApi.getCustomerDetail.mockResolvedValue({
@@ -372,7 +416,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).toContain('上海测试客户')
   })
 
-  it('shows board stage and purchase type in the header, not win/lose footer', async () => {
+  it('shows board stage and purchase type in the header and keeps win/lose text out of it', async () => {
     const wrapper = await mountDetail()
 
     const root = wrapper.get('[data-testid="deal-journey-detail"]')
@@ -383,9 +427,8 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(header.text()).not.toContain('跟进中')
     expect(header.text()).not.toContain('赢单')
     expect(header.text()).not.toContain('输单')
-    expect(namedFooterButtons(wrapper)).toHaveLength(0)
+    // v2 图 72：阶段轨没有分组标题（轨本身的断言在 OpportunityStageStepper.rail.spec.ts）
     expect(root.text()).toContain('审批进度')
-    expect(root.text()).toContain('商机进度')
     expect(root.text()).not.toContain('审批流程')
     expect(root.text()).not.toContain('采购阶段')
   })
@@ -407,17 +450,235 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).not.toContain('80%')
   })
 
-  it('renders opportunity row action icons when approved and following', async () => {
+  it('summarises stage, win rate, contract and payment in the four summary cells', async () => {
     const wrapper = await mountDetail()
 
-    const actions = wrapper.get('[data-testid="journey-opportunity-actions"]').findAll('button')
-    expect(actions.map((button) => button.attributes('aria-label'))).toEqual([
-      '编辑商机 CRM 升级项目',
+    const cells = wrapper.findAll('.strip__cell').map((cell) => cell.text().replace(/\s+/g, ''))
+    expect(cells).toHaveLength(4)
+    expect(cells[0]).toContain('阶段即将签约进度75%')
+    expect(cells[1]).toContain('赢率50%方案沟通')
+    expect(cells[2]).toContain('合同')
+    expect(cells[3]).toContain('回款')
+  })
+
+  it('moves opportunity actions into the footer: advance / win / lose on the left, edit far right', async () => {
+    const wrapper = await mountDetail()
+
+    expect(wrapper.find('[data-testid="journey-opportunity-actions"]').exists()).toBe(false)
+    // 手机专用的「复制」仍留在 DOM（≥768px 由样式隐藏）；桌面底栏是其余四个按钮
+    const footer = wrapper.get('[data-testid="deal-journey-detail-footer"]')
+    expect(footer.get('[data-testid="copy-deal-journey-opportunity"]').classes()).toContain('sm:hidden')
+    const buttons = footer.findAll('button').filter((button) => button.attributes('data-testid') !== 'copy-deal-journey-opportunity')
+    expect(buttons.map((button) => button.text())).toEqual(['推进阶段', '赢单', '输单', '编辑'])
+    expect(buttons.map((button) => button.classes())).toEqual([
+      expect.arrayContaining(['default']),
+      expect.arrayContaining(['outline']),
+      expect.arrayContaining(['outline-danger']),
+      expect.arrayContaining(['outline']),
+    ])
+    expect(buttons.map((button) => button.attributes('aria-label'))).toEqual([
+      undefined,
       '赢单 CRM 升级项目',
       '输单 CRM 升级项目',
+      '编辑商机 CRM 升级项目',
     ])
-    expect(actions[0]?.attributes('class') ?? '').toContain('ghost')
+
+    await buttons[1]?.trigger('click')
+    await buttons[2]?.trigger('click')
+    await buttons[3]?.trigger('click')
+    expect(wrapper.get('[data-testid="opportunity-win-dialog"]').attributes('data-open')).toBe('true')
+    expect(wrapper.get('[data-testid="opportunity-lose-dialog"]').attributes('data-open')).toBe('true')
+    expect(wrapper.get('[data-testid="opportunity-form-dialog"][data-mode="edit"]').attributes('data-open')).toBe('true')
   })
+
+  it('advances the stage through the stepper and hides the button once no stage is left', async () => {
+    const wrapper = await mountDetail()
+
+    await wrapper.get('[data-testid="advance-deal-journey-stage"]').trigger('click')
+    expect(stageStepper.advanceToNext).toHaveBeenCalledTimes(1)
+
+    stageStepper.setCanAdvance(false)
+    await nextTick()
+    expect(wrapper.find('[data-testid="advance-deal-journey-stage"]').exists()).toBe(false)
+  })
+
+  it('keeps copy on the opportunity entry row and opens the copy dialog from there', async () => {
+    const wrapper = await mountDetail()
+
+    const copyButton = wrapper.get('[data-testid="copy-deal-journey-opportunity-entry"]')
+    expect(copyButton.attributes('aria-label')).toBe('复制商机 CRM 升级项目')
+    const opportunityRow = wrapper.findAll('.entry').find((row) => row.text().includes('商机'))
+    if (opportunityRow === undefined) throw new Error('Expected the opportunity entry row')
+    // v2 图 72：商机入口行摘要 = 商机名 · 赢率（审批通过后）
+    expect(opportunityRow.text()).toContain('CRM 升级项目 · 赢率 50%')
+
+    await copyButton.trigger('click')
+    expect(wrapper.get('[data-testid="opportunity-form-dialog"][data-mode="copy"]').attributes('data-open')).toBe('true')
+    // 复制按钮自己处理点击，不冒泡成「打开商机」
+    expect(wrapper.emitted('view-opportunity')).toBeUndefined()
+  })
+
+  it('the opportunity entry row opens the opportunity itself (v3 图 86: 点行直接进商机详情)', async () => {
+    const wrapper = await mountDetail()
+    const opportunityRow = wrapper.findAll('.entry').find((row) => row.text().includes('商机'))
+    if (opportunityRow === undefined) throw new Error('Expected the opportunity entry row')
+
+    expect(opportunityRow.attributes('role')).toBe('button')
+    await opportunityRow.trigger('click')
+    expect(wrapper.emitted('view-opportunity')?.[0]?.[0]).toMatchObject({ id: OPPORTUNITY_PUBLIC_ID, opportunity_name: 'CRM 升级项目' })
+  })
+
+  it('an entry row with exactly one record opens that document directly (图 75)', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ win_probability: 100 }),
+    ))
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    const wrapper = await mountDetail()
+
+    const contractRow = wrapper.findAll('.entry').find((row) => row.text().includes('合同'))
+    if (contractRow === undefined) throw new Error('Expected the contract entry row')
+    expect(contractRow.text()).toContain('旅程合同 · ¥320,000.00 · 已签署')
+    // 一份记录：不是展开开关（没有 aria-expanded），行下也没有原地的记录清单
+    expect(contractRow.attributes('aria-expanded')).toBeUndefined()
+    expect(wrapper.find('[data-testid^="journey-record-"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="contracts-panel"]').exists()).toBe(false)
+
+    await contractRow.trigger('click')
+    expect(wrapper.emitted('view-contract')).toEqual([[contractViewPayload]])
+  })
+
+  it('an entry row with several records expands in place: pick a record and the host swaps the pane (v3 方案 A)', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+    ))
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    paymentApi.getPaymentPlans.mockResolvedValue([
+      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
+      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
+    ])
+    const wrapper = await mountDetail()
+
+    const planRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
+    if (planRow === undefined) throw new Error('Expected the payment plan entry row')
+    expect(planRow.attributes('aria-expanded')).toBe('false')
+    expect(planRow.text()).toContain('2 期')
+    // 收起时记录行在 DOM 里但不可聚焦（inert）
+    expect(planRow.element.nextElementSibling?.firstElementChild?.getAttribute('inert')).toBe('true')
+
+    // 点行只切换展开，不直接换右栏
+    await planRow.trigger('click')
+    expect(wrapper.emitted('view-payment-plan')).toBeUndefined()
+    expect(planRow.attributes('aria-expanded')).toBe('true')
+    // 展开时摘要换成数量；记录信息只在记录行出现一次
+    expect(planRow.text()).toContain('2 份')
+    expect(planRow.text()).not.toContain('2 期')
+    expect(planRow.element.nextElementSibling?.firstElementChild?.getAttribute('inert')).toBe('false')
+
+    // 行下原地平铺记录行（不是浮层）：名称 | 日期 · 金额 | 状态文字
+    const rows = wrapper.findAll('[data-testid^="journey-record-plan-"]')
+    expect(rows.map((row) => row.text())).toEqual([
+      '首款2026-09-30 · ¥200,000.00已登记',
+      '尾款2026-12-31 · ¥120,000.00待登记',
+    ])
+    expect(rows[0]?.get('.erecord__status').attributes('data-tone')).toBe('success')
+    expect(rows[1]?.get('.erecord__status').attributes('data-tone')).toBe('warning')
+    expect(rows[0]?.find('[class*="badge"]').exists()).toBe(false)
+    // 单份记录的合同行仍是普通导航行
+    expect(wrapper.findAll('.entry').find((row) => row.text().includes('合同'))?.attributes('aria-expanded')).toBeUndefined()
+
+    await rows[1]?.trigger('click')
+    expect(wrapper.emitted('view-payment-plan')).toHaveLength(1)
+    const [planId, plan] = wrapper.emitted('view-payment-plan')?.[0] ?? []
+    expect(planId).toBe(42)
+    expect(plan.stage_name).toBe('尾款')
+    // 选了一条以后展开块保持（‹ 回旅程时还在）
+    expect(planRow.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('only one entry row is expanded at a time; the active record keeps its block open and highlighted', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+    ))
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    paymentApi.getPaymentPlans.mockResolvedValue([
+      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
+      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
+    ])
+    invoiceApi.getInvoiceApplications.mockResolvedValue({
+      items: [
+        { id: 71, application_number: 'INV-71', invoice_number: null, invoice_amount: '1000', invoice_title_text: '上海测试客户', status: 'PENDING', invoice_type: 'VAT_NORMAL' },
+        { id: 72, application_number: 'INV-72', invoice_number: 'NO-2026-0072', invoice_amount: '2000', invoice_title_text: '上海测试客户', status: 'ISSUED', invoice_type: 'VAT_NORMAL' },
+      ],
+      total: 2, page: 1, page_size: 100,
+    })
+    // 右栏已经打开了「尾款」：路径末段是它，‹ 回旅程时展开块保留、那行高亮
+    const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: 42 } }, { attachTo: true })
+    const entryRow = (label: string) => {
+      const row = wrapper.findAll('.entry').find((candidate) => candidate.text().includes(label))
+      if (row === undefined) throw new Error(`Expected the ${label} entry row`)
+      return row
+    }
+    expect(entryRow('回款计划').attributes('aria-expanded')).toBe('true')
+    expect(entryRow('回款计划').attributes('aria-current')).toBe('true')
+    const tailRow = wrapper.get('[data-testid="journey-record-plan-42"]')
+    expect(tailRow.attributes('aria-current')).toBe('true')
+    expect(wrapper.get('[data-testid="journey-record-plan-41"]').attributes('aria-current')).toBeUndefined()
+
+    // 展开别的入口行：回款计划收起
+    await entryRow('发票').trigger('click')
+    expect(entryRow('发票').attributes('aria-expanded')).toBe('true')
+    expect(entryRow('回款计划').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-testid="journey-record-invoice-72"]').text()).toBe('NO-2026-0072¥2,000.00 · 上海测试客户已开票')
+
+    // 焦点在展开块里按 Esc：先收起展开块，焦点回到入口行
+    await wrapper.get('[data-testid="journey-record-invoice-72"]').trigger('keydown', { key: 'Escape' })
+    expect(entryRow('发票').attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(entryRow('发票').element)
+  })
+
+
+  it('collapses every expanded entry row when the journey changes', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+    ))
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    paymentApi.getPaymentPlans.mockResolvedValue([
+      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
+      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
+    ])
+    const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: 42 } })
+    const planRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
+    if (planRow === undefined) throw new Error('Expected the payment plan entry row')
+    expect(planRow.attributes('aria-expanded')).toBe('true')
+
+    await wrapper.setProps({ journeyId: 'djy_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' })
+    await flushPromises()
+    const reloadedPlanRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
+    if (reloadedPlanRow === undefined) throw new Error('Expected the payment plan entry row after the journey change')
+    expect(reloadedPlanRow.attributes('aria-expanded')).toBe('false')
+    expect(reloadedPlanRow.text()).toContain('2 期')
+  })
+
+  it('keeps the add buttons in the section titles under the same gates the panels used', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+    ))
+
+    // 赢单且尚无合同：可以添加合同与授权
+    const withoutContract = await mountDetail()
+    expect(addLabels(withoutContract)).toEqual(['添加合同', '添加授权'])
+
+    // 已有生效合同：合同不再可添加，回款计划与发票出现
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    const withContract = await mountDetail()
+    expect(addLabels(withContract)).toEqual(['添加回款计划', '添加发票', '添加授权'])
+  })
+
   it('keeps loss enabled for a won opportunity without an active contract', async () => {
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
       journeyFixture(),
@@ -469,35 +730,59 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(opportunityApi.getOpportunity).not.toHaveBeenCalled()
     expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
     expect(licenseApplicationApi.list).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('该旅程暂无主商机')
+    expect(wrapper.text()).toContain('还没有主商机')
     expect(wrapper.find('[data-testid="journey-opportunity-actions"]').exists()).toBe(false)
-    const licensePanel = wrapper.get('[data-testid="journey-license-panel"]')
-    expect(licensePanel.attributes('data-customer-id')).toBe(CUSTOMER_PUBLIC_ID)
+    // 许可证申请入口恒渲染（无主商机时仍可见）；没有记录时不再铺面板自己的空态
+    // v2：入口行没有分组标题，许可证申请在入口行里叫「授权」
+    expect(wrapper.findAll('.entry__label').some((label) => label.text() === '授权')).toBe(true)
+    expect(wrapper.text()).toContain('还没有授权')
+    expect(wrapper.find('[data-testid="journey-license-panel"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="添加授权"]').exists()).toBe(false)
   })
 
-  it('shows the applications the server returns for the primary opportunity', async () => {
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    licenseApplicationApi.list.mockResolvedValue([
-      { id: 7, application_number: 'LIC-7', status: 'ISSUED', contract_id: 999 },
-    ])
-
-    const wrapper = await mountDetail()
-
-    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID, OPPORTUNITY_PUBLIC_ID)
-    expect(wrapper.get('[data-testid="journey-license-panel"]').attributes('data-license-count')).toBe('1')
-    expect(wrapper.get('[data-testid="journey-license-dialog"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
-  })
-
-  it('emits the full contract row on view-contract instead of only the numeric id', async () => {
+  it('the single license application opens directly and the invoice entry opens the invoice', async () => {
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
       journeyFixture(),
       opportunityFixture({ win_probability: 100 })
     ))
     contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    licenseApplicationApi.list.mockResolvedValue([
+      { id: 7, application_number: 'LIC-7', status: 'ISSUED', contract_id: 999 },
+    ])
+    invoiceApi.getInvoiceApplications.mockResolvedValue({
+      items: [{ id: 9, application_number: 'INV-9', invoice_type: 'VAT_SPECIAL', invoice_amount: '288000', status: 'ISSUED', customer_name: '上海测试客户' }],
+      total: 1, page: 1, page_size: 100,
+    })
     const wrapper = await mountDetail()
 
-    await wrapper.get('[data-testid="contracts-view"]').trigger('click')
+    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID, OPPORTUNITY_PUBLIC_ID)
+    expect(wrapper.get('[data-testid="journey-license-dialog"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
 
-    expect(wrapper.emitted('view-contract')).toEqual([[contractViewPayload]])
+    const rowOf = (label: string) => {
+      const row = wrapper.findAll('.entry').find((item) => item.find('.entry__label').text() === label)
+      if (row === undefined) throw new Error(`Expected the ${label} entry row`)
+      return row
+    }
+    await rowOf('授权').trigger('click')
+    expect(wrapper.emitted('view-license')?.[0]?.[0]).toMatchObject({ id: 7 })
+
+    await rowOf('发票').trigger('click')
+    expect(wrapper.emitted('view-invoice')?.[0]?.[0]).toMatchObject({ id: 9 })
+  })
+
+  it('keeps the mobile layout untouched: inline opportunity actions, approval before progress, no footer while embedded', async () => {
+    stubMobileViewport()
+    const wrapper = await mountDetail()
+
+    expect(wrapper.findAll('.entry')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="deal-journey-detail-footer"]').exists()).toBe(false)
+    const actions = wrapper.get('[data-testid="journey-opportunity-actions"]').findAll('button')
+    expect(actions.map((button) => button.attributes('aria-label'))).toEqual([
+      '编辑商机 CRM 升级项目',
+      '赢单 CRM 升级项目',
+      '输单 CRM 升级项目',
+    ])
+    const titles = wrapper.findAll('h3').map((title) => title.text())
+    expect(titles.findIndex((text) => text.includes('审批进度'))).toBeLessThan(titles.findIndex((text) => text.includes('商机进度')))
   })
 })

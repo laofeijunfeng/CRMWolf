@@ -1,6 +1,6 @@
 # 纸面抽屉骨架与行型库
 
-- **用途：**规定详情抽屉的纸面骨架（顶栏、信息条、两栏分组）与行型库的选型规则。
+- **用途：**规定详情抽屉的纸面骨架（顶栏、信息条、单栏分组、入口清单、纸面清单）与行型库的选型规则。
 - **适用范围：**`CRM-Client/src/components/ui/detail-sheet`；所有页面级详情抽屉、内嵌详情面板与审批中心/客户追踪的详情区。
 - **权威性：**本主题是抽屉骨架与行型的唯一事实来源；外壳分档见[浮层表面](overlay.md)，抽屉契约见[详情抽屉](detail-sheet.md)，数值见[令牌数值](../foundations/token-values.md#间距与布局)。
 - **相关规范：**[组件索引](README.md) · [组件选型](registry.md) · [详情抽屉](detail-sheet.md) · [列表卡片](list-card.md) · [详情页](../patterns/detail-page.md) · [令牌数值](../foundations/token-values.md)
@@ -9,14 +9,14 @@
 
 抽屉本体是**唯一白卡**；正文自上而下只有四段，顺序不得调换：
 
-1. `DetailSheetHead` → `DetailHero`：圆形首字头像 + 名称（标题档）+ 状态徽标 + 等宽编号；事实行（客户、编号、日期等）由 `facts` 数组给出，分隔点由组件生成；右侧至多一个 `DetailSheetKpiBox`（无盒子，KPI 数值档）。`#stack` 槽放头像栈。
-2. `DetailInfoStrip`：4 格等分，标签 `text-caption`、值 `text-body-strong`、次行 `text-caption`；格间发丝线；至多一格带进度条（`progress`）。容器或视口变窄时 2 列。
-3. `DetailColumns`：`#main` / `#aside` 两等栏（间距见[令牌数值](../foundations/token-values.md#间距与布局)），容器或视口变窄时单列。
-4. 组内行；抽屉底栏由宿主提供。
+1. `DetailSheetHead` → `DetailHero`：圆形首字头像 + 名称（标题档）+ 状态徽标 + 等宽编号；事实行只放编号与客户，由 `facts` 数组给出；`#journey` 槽放「所属旅程 ›」链接；右侧至多一个 `DetailSheetKpiBox`（无盒子，KPI 数值档）。
+2. `DetailInfoStrip`：4 格等分，标签 `text-caption`、值 `text-body-strong`、次行 `text-caption`；格间发丝线；至多一格带进度条（`progress`）。容器或视口变窄时 2 × 2。
+3. 自己的信息：`SpecTable :columns="4"` 字段网格（见下）；客户页此处是入口清单（`EntryRow`），交易单据是字段网格。
+4. 记录（附件、回款记录、变更记录、凭证、发票文件、阶段进度……有才出现）→ 档案（创建人、创建时间、最后修改）→ 抽屉底栏由宿主提供。
 
-骨架按**容器宽度**收列（容器查询），所以同一套原语嵌在审批中心下钻这类窄面板里也能自适应；顶栏的徽标与编号在放不下时换到标题下一行。
+正文只有**一栏**：原 `DetailColumns` 两栏容器已退役，分组自上而下排列。骨架按**容器宽度**收列（容器查询），所以同一套原语嵌在并排右栏或审批中心这类窄面板里也能自适应；顶栏的徽标与编号在放不下时换到标题下一行。并排断点为宽视口 1280 起（`SPLIT_DRAWER_QUERY`，数值见[令牌数值](../foundations/token-values.md#间距与布局)），768–1279 原地替换，`< $bp-sm` 保持整块替换。
 
-`DetailGroup` 是唯一的组容器：小标题 `text-caption` 字重 500 + 内联 `· N` 计数 + 可选图标/帮助，右侧文字按钮（`actionLabel` 或 `#action`）；组间发丝线；**不得**再给组套卡片、边框或阴影。`contained` 变体（`--surface-inset`）只用于移动端面板行与设置页只读块；桌面与移动共用的面板分组设 `mobileCard`，窄视口回到旧子面板卡片皮肤（标题入卡、计数胶囊、隐藏文字按钮）。
+`DetailGroup` 是唯一的组容器：桌面标题 `text-body` 字重 600 + 内联 `· N` 计数（`text-caption` 500 次要色）+ 可选图标/帮助，右侧 `--control-h-sm` 图标按钮（`#action`，`Button size="icon-sm"` + Tooltip「添加××」）；组间发丝线；**不得**再给组套卡片、边框或阴影。`contained` 变体（`--surface-inset`）只用于移动端面板行与设置页只读块；桌面与移动共用的面板分组设 `mobileCard`，窄视口回到旧子面板卡片皮肤（标题入卡、计数胶囊、隐藏文字按钮）。
 
 ## 行型选型
 
@@ -30,6 +30,13 @@
 | 部署环境 | `EnvRow` | 名称、地址（等宽）、环境标记 |
 | 关联客户、交易主体 | `RelationRow` | 名称 + 城市/抬头数等元信息 |
 | 审批节点 | `ProgressDots` | 只读进度点；需要可交互流程用 `ApprovalProcessStepper` |
+| 采购阶段进度（商机 / 业务旅程） | `OpportunityStageStepper`（嵌入形态） | 一根细轨：小圆节点 + `text-caption` 阶段名（尺寸见[令牌数值](../foundations/token-values.md#间距与布局)），已过黑色、当前品牌色、未到空心；不显示百分比，推进在底栏 |
+| 入口（客户信息的授权/联系人/成员…、旅程页签的每条旅程、旅程里的商机/合同/回款计划/发票/授权） | `EntryRow` | `--control-h-md` 图标底块 + 名称 `text-body` 600 + 一句摘要 `text-body` 400 次要色（空写「还没有」）+ 行尾 `--control-h-sm`「＋」（`addable` + `addLabel`，无权限不传）+ 箭头；名称列宽见[令牌数值](../foundations/token-values.md#间距与布局)，`layout="flow"` 用于名称很长的旅程行；`interactive` 整行 `role=button`，Enter/Space 打开；`highlighted` 为右栏已打开的那一行；有自己的一串记录时给 `expandable` + `#records`，整行是原地展开开关（`aria-expanded`，箭头朝右 ↔ 朝下；展开时摘要换成 `countLabel`「N 份」），展开块随内容撑开 ≤ 200ms 只动高度，收起时块内 `inert`；焦点在块内按 Esc 先收起、焦点回行 |
+| 入口行展开块里的记录（旅程的合同 / 回款计划 / 发票 / 授权） | `EntryRecordRow` | `--entry-record-h` 行：`--entry-record-icon` 小图标片 + 名称 `text-body` 500 + 右侧灰字「编号 · 金额」+ 状态文字（按语义色 `data-tone`，不用徽标）+ 箭头（与入口行箭头同一列）；不套框、不缩进、行间不画线；`highlighted` 为右栏正打开的那条；`#actions` 悬停或聚焦才出现并顶替灰字与状态 |
+
+旅程详情的 合同 / 回款计划 / 发票 / 授权 入口行（v3 图 86–92，方案 A）：≥ 2 份点行原地向下展开记录行（不是下拉浮层：没有遮罩，把下面的入口行整体推开；同一时间只展开一个入口行，最多 8 行超过在块内滚动；入口行底部一条发丝线，记录行与入口行同宽同列同底色）；展开块里点一条换右栏，路径末段是记录名（合同名 / 期次 / 发票号 / 申请编号）；只有 1 份点行直接换右栏；还没有则整行可点 = 添加（没有箭头）；无权限不可点、没有「＋」。「‹」回旅程时展开块保留、那行 `--wash-selected` 高亮；换到别的旅程全部收起。加载超过 300ms 才出两行骨架；失败一行「加载失败」+「重试」（描边），入口行不收起。
+
+`PaperList` 是右栏清单：一行列名（`--control-h-lg` 高，`text-caption` 600 muted）+ 按同样列对齐的行（行高见[令牌数值](../foundations/token-values.md#间距与布局)），发丝线分隔，列宽由 `columns[].width` 给出，不用 DataTable；整行可点时 `role=button`，行内编辑/更多悬停或聚焦才出现；空清单中间留白，添加靠抬头的「＋」（抬头一级的图标按钮是 `--control-h-md`）。
 
 `DetailRowList` 是行型集合容器：`role="list"`、整行可点（`rowInteractive`）时进入键盘可达、超过 `collapse`（默认 4）折叠为「还有 N 个」、空态用紧凑 `Empty`。窄视口行操作收进「···」菜单（`rowActions`）。行内容是行型原语时经 `#itemMain` 放入并开启 `plainRows`：桌面由行型承担内边距与悬停底，列表只提供结构；纯文本行不开启。
 
@@ -37,9 +44,9 @@
 
 ## 字段展示
 
-- 属性对（标签 + 值）用 `SpecTable`：默认单列（标签固定列宽见[令牌数值](../foundations/token-values.md#间距与布局)，值可换行），商品明细用 `columns="3"`。
+- 属性对（标签 + 值）用 `SpecTable`：标签 `text-caption` 400、值 `text-body` 400（`tabular-nums`）；默认单列（标签固定列宽见[令牌数值](../foundations/token-values.md#间距与布局)，值可换行）；交易单据的「自己的信息」与档案用 `:columns="4"` 字段网格（宽时 4 列，容器变窄收成 3 列、再窄单列，断点见[令牌数值](../foundations/token-values.md#间距与布局)；长值 `wide` 独占一行），商品明细用 `:columns="3"`。
 - 不可枚举的长文本行用 `DetailInfoStrip` 或 `InfoRow`；`InfoRow` 的 `tax` 变体承载税号等可复制值，`mini` 变体带顶部分隔线。
-- 电话、邮箱、税号、编号在桌面端一律 `CopyableText`（主色 + 虚线 + 复制图标 + Toast）；**桌面不得出现 `tel:` 链接**，拨号只在窄视口保留。
+- 电话、邮箱、税号、编号在桌面端一律 `CopyableText`（品牌色 + 虚线下划线 + Toast，**不带复制图标**）；**桌面不得出现 `tel:` 链接**，拨号只在窄视口保留。
 - 抽屉内唯一的盒子是 `TitleCard`（`--surface-inset`，无边框无阴影），承载开票抬头这类「信息块」；其余区块不得加盒子。
 
 ## 使用约束
@@ -47,5 +54,6 @@
 - 骨架原语位于 `ui` 层，不得引用 `crmwolf/**`：`CopyableText`、`AmountText`、`StatusBadge`、`PersonAvatar`、`FieldHelpTip`、刷新条与业务动作类型一律由宿主经插槽传入。
 - 抽屉内不再使用 `ListCard` 与 `DetailSheetSectionCard`；`ListCard` 仅保留给完整列表页等非抽屉场景，见[列表卡片](list-card.md)。
 - 同一抽屉内的信息条格数固定 4；数据缺失时删除该格，不得留空值占位或用假数据补齐。
+- 颜色只表达「好 / 需关注 / 坏」：阶段、类型不配色；时间线的旅程标签是中性胶囊（白底 + 发丝线 + 地图图标），`--chart-*` 只用于图表。
 
 [返回组件契约](README.md)

@@ -12,16 +12,12 @@ import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.
 import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
-import { customerDetailRoute } from '@/utils/customerRoutes'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 
 interface OpportunityDetailContentExpose {
   refresh: () => Promise<boolean>
-}
-
-interface ViewJourneyPayload {
-  customerId: string
-  journeyPublicId: string
 }
 
 interface Props {
@@ -65,12 +61,9 @@ async function refresh(): Promise<boolean> {
   return opportunityDetailContentRef.value?.refresh() ?? false
 }
 
-function handleViewJourney(payload: ViewJourneyPayload): void {
+function handleViewJourney(payload: DealJourneyLinkPayload): void {
   if (isSourceMode.value) return
-  void router.push(customerDetailRoute(payload.customerId, {
-    tab: 'journeys',
-    journeyId: payload.journeyPublicId,
-  }))
+  void router.push(dealJourneyRoute(payload))
   closeSheet()
 }
 

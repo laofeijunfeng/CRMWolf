@@ -22,7 +22,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
   <DropdownMenuCheckboxItem
     v-bind="omitUndefined(forwarded)"
     :class=" cn(
-      'relative flex min-h-control cursor-default select-none items-center rounded-sm pl-space-8 pr-space-2 text-body font-medium outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-disabled',
+      'relative flex min-h-menu-row cursor-default select-none items-center rounded-sm pl-space-8 pr-space-2 text-body font-medium outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-disabled',
       props.class,
     )"
   >

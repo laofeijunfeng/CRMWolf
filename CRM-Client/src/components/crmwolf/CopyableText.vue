@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Copy } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { copyToClipboard } from '@/utils/clipboard'
 
@@ -33,7 +32,7 @@ const handleClick = (): void => {
         :aria-label="`复制${props.label} ${props.value}`"
         @click.stop="handleClick"
       >
-        {{ props.value }}<Copy class="ml-1 inline-block size-3 shrink-0 align-[-0.125em] opacity-60" aria-hidden="true" />
+        {{ props.value }}
       </button>
     </TooltipTrigger>
     <TooltipContent>点击复制{{ props.label }}</TooltipContent>

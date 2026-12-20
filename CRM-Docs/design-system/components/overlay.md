@@ -26,7 +26,7 @@
 - 遮罩使用语义令牌：抽屉类（Sheet / DetailSheet）用 `--scrim-sheet`，模态弹窗（Dialog / AlertDialog）用 `--scrim-modal`，禁止使用高不透明纯黑遮罩。
 - 数值见[令牌数值](../foundations/token-values.md#圆角与阴影)。
 
-Menu 容器使用紧凑内边距；Panel 容器默认使用 `$space-3` 统一内边距（若内容分 header/body/footer 三段时，各段水平内边距亦对齐 `$space-3`）。标题使用正文半粗，菜单项使用正文中等，辅助信息使用说明字号，均见[排版](../foundations/typography.md)。图标使用 `--icon-sm`，与文字间距使用关联元素间距。
+Menu 容器使用紧凑内边距，菜单项行高 `--menu-row-h`（单行）/ `--menu-row-h-double`（双行），触发器上 `aria-haspopup=menu`，关闭后焦点回到触发器；Panel 容器默认使用 `$space-3` 统一内边距（若内容分 header/body/footer 三段时，各段水平内边距亦对齐 `$space-3`）。标题使用正文半粗，菜单项使用正文中等，辅助信息使用说明字号，均见[排版](../foundations/typography.md)。图标使用 `--icon-sm`，与文字间距使用关联元素间距。
 Panel 标题栏的 X 只关闭浮层，不清空内容。清空、恢复默认放在底栏次按钮。底栏主次按钮只用文字，不加装饰图标；添加条件可以保留加号。表单控件高度跟随输入。内容型 Hover 的标题和留白跟随 Panel，金额与阶段可以保留更高密度。
 
 ## 落地边界

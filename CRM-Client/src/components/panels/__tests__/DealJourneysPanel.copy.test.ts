@@ -28,7 +28,7 @@ const makeJourney = (overrides: Partial<DealJourney> = {}): DealJourney => ({
   ...overrides,
 })
 
-describe('DealJourneysPanel copy action', () => {
+describe('DealJourneysPanel', () => {
   it('shows copy action only for journeys with primary_opportunity when canCopy is true, and stops click propagation', async () => {
     const withOpp = makeJourney({ id: 'dj_1', public_id: 'dj_1' })
     const withoutOpp = makeJourney({ id: 'dj_2', public_id: 'dj_2', name: '无主商机旅程', primary_opportunity: null })
@@ -43,6 +43,7 @@ describe('DealJourneysPanel copy action', () => {
 
     const copyButtons = wrapper.findAll('[data-testid="copy-customer-journey-opportunity"]')
     expect(copyButtons).toHaveLength(1)
+    expect(copyButtons[0]?.attributes('aria-label')).toBe('复制 CRM 采购项目 的商机')
 
     const copyButton = copyButtons[0]
     if (copyButton === undefined) throw new Error('Expected copy button')
@@ -61,5 +62,59 @@ describe('DealJourneysPanel copy action', () => {
     })
 
     expect(wrapper.findAll('[data-testid="copy-customer-journey-opportunity"]')).toHaveLength(0)
+  })
+
+  it('renders each journey as an entry row (stage · amount · progress) that opens it on click or Enter', async () => {
+    const journey = makeJourney()
+    const wrapper = mount(DealJourneysPanel, {
+      props: { customerId: 'cus_1', journeys: [journey] },
+    })
+
+    const row = wrapper.get('[role="button"]')
+    expect(row.attributes('data-list-card-row-id')).toBe('dj_1')
+    expect(row.attributes('aria-label')).toBe('CRM 采购项目，推进中 · ¥120,000.00 · 进度 50%')
+    expect(row.text()).toContain('推进中 · ¥120,000.00 · 进度 50%')
+
+    await row.trigger('click')
+    await row.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('view')).toEqual([['dj_1'], ['dj_1']])
+  })
+
+  it('collapses past four journeys behind「还有 N 个」unless the highlighted journey is among them', async () => {
+    const journeys = Array.from({ length: 5 }, (_, index): DealJourney => makeJourney({
+      id: `dj_${index}`,
+      public_id: `dj_${index}`,
+      name: `旅程 ${index}`,
+    }))
+
+    const wrapper = mount(DealJourneysPanel, { props: { customerId: 'cus_1', journeys } })
+    expect(wrapper.findAll('[role="button"]')).toHaveLength(4)
+    const more = wrapper.get('[data-testid="deal-journeys-more"]')
+    expect(more.text()).toBe('还有 1 个')
+
+    await more.trigger('click')
+    expect(wrapper.findAll('[role="button"]')).toHaveLength(5)
+    expect(wrapper.find('[data-testid="deal-journeys-more"]').exists()).toBe(false)
+
+    const highlighted = mount(DealJourneysPanel, {
+      props: { customerId: 'cus_1', journeys, highlightedJourneyId: 'dj_4' },
+    })
+    expect(highlighted.findAll('[role="button"]')).toHaveLength(5)
+    expect(highlighted.get('[data-list-card-row-id="dj_4"]').attributes('aria-current')).toBe('true')
+  })
+
+  it('moves add into a title-row icon button reading「添加商机」and writes「还没有业务旅程」when empty', async () => {
+    const wrapper = mount(DealJourneysPanel, {
+      props: { customerId: 'cus_1', journeys: [], showAdd: true },
+    })
+
+    const addButton = wrapper.get('[aria-label="添加商机"]')
+    expect(addButton.text()).toBe('')
+    await addButton.trigger('click')
+    expect(wrapper.emitted('add')).toHaveLength(1)
+    expect(wrapper.get('[role="status"]').text()).toBe('还没有业务旅程')
+
+    const readOnly = mount(DealJourneysPanel, { props: { customerId: 'cus_1', journeys: [] } })
+    expect(readOnly.find('[aria-label="添加商机"]').exists()).toBe(false)
   })
 })

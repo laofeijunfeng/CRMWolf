@@ -12,7 +12,7 @@
 import { Pencil, Send, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import AmountText from '@/components/crmwolf/AmountText.vue'
+import { formatCurrency } from '@/utils/format'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -146,7 +146,7 @@ const formatDate = (dateStr: string | null): string => {
   >
     <DetailRowList
       :items="contracts"
-      empty-text="暂无合同"
+      empty-text="还没有合同"
       :loading="loading === true"
       row-interactive
       plain-rows
@@ -155,15 +155,12 @@ const formatDate = (dateStr: string | null): string => {
     >
       <template #itemMain="{ item }">
         <EntityRow v-if="!isMobile" :name="item.contract_name">
-          <!-- 名称 + 编号 · 金额 · 签署日期 -->
+          <!-- 名称 + 编号 · 金额 · 签署 日期（v2：一行短摘要，不带字段冒号） -->
           <template #name>
             <div class="flex min-w-0 flex-col">
               <span class="truncate text-body font-medium text-foreground">{{ item.contract_name }}</span>
-              <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                <span>{{ item.contract_number }}</span>
-                <span> · </span>
-                <AmountText :value="item.total_amount" size="sm" />
-                <span> · 签署日期: {{ formatDate(item.signing_date) }}</span>
+              <span class="block min-w-0 truncate text-caption text-muted-foreground tabular-nums">
+                {{ item.contract_number }} · {{ formatCurrency(item.total_amount) }} · 签署 {{ formatDate(item.signing_date) }}
               </span>
             </div>
           </template>

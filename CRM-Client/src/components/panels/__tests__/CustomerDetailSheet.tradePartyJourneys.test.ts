@@ -23,6 +23,14 @@ const passthroughStub = (name: string): Component =>
     },
   })
 
+/** 并排容器：把目录和焦点两个插槽都渲染出来（shallowMount 默认会吞掉插槽内容） */
+const splitSheetStub = defineComponent({
+  name: 'DetailSplitSheet',
+  setup(_, { slots }) {
+    return (): VNode => h('div', [...(slots['directory']?.() ?? []), ...(slots['focus']?.() ?? [])])
+  },
+})
+
 const customer = {
   id: 'cust-1',
   public_id: 'cust-1',
@@ -120,6 +128,7 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
       global: {
         stubs: {
           DetailSheetSurface: passthroughStub('DetailSheetSurface'),
+          DetailSplitSheet: splitSheetStub,
           SheetHeader: passthroughStub('SheetHeader'),
           DetailSheetHead: passthroughStub('DetailSheetHead'),
           ScrollArea: passthroughStub('ScrollArea'),

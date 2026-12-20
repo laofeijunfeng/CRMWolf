@@ -7,12 +7,14 @@
  * 传入 sourceApproval 时为审批下钻只读模式：顶部来源提示 + 底部返回审批详情。
  */
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
-import type { PaymentPlanResponse } from '@/api/payment'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 
 interface Props {
   contractId: number | null
@@ -34,7 +36,6 @@ const emit = defineEmits<{
   'approve': [contractId: number]
   'reject': [contractId: number]
   'refresh': []
-  'view-payment-plan': [plan: PaymentPlanResponse]
   'back': []
 }>()
 
@@ -54,6 +55,15 @@ defineExpose({ refresh })
 
 function closeSheet(): void {
   emit('update:visible', false)
+}
+
+const router = useRouter()
+
+/** 抬头「所属旅程」：审批只读模式不跳；否则关掉合同，去客户页的旅程页签 */
+function handleViewJourney(payload: DealJourneyLinkPayload): void {
+  if (props.sourceApproval !== null) return
+  void router.push(dealJourneyRoute(payload))
+  closeSheet()
 }
 </script>
 
@@ -77,7 +87,7 @@ function closeSheet(): void {
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
         @refresh="emit('refresh')"
-        @view-payment-plan="emit('view-payment-plan', $event)"
+        @view-journey="handleViewJourney"
       />
       <ApprovalSourceFooter v-if="sourceApproval" @back="emit('back')" />
   </DetailSheetSurface>

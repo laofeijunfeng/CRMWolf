@@ -4,7 +4,7 @@
   基于 V2 设计规范重构：
   - TopBar 集成 ContextTabs（待我审批/我已处理/我提交的，权限驱动）+ Badge 显示待办数
   - DataTable 工具栏筛选（单据类型）
-  - DataTable（桌面端表格）+ 键盘快捷键（J/K 上下行、Enter 开 DetailSheet、Esc 关 DetailSheet）
+  - DataTable（桌面端表格）+ 键盘快捷键（J/K 上下行、Enter 开 DetailSheet、Esc 先退来源单据再关 DetailSheet）
   - 移动端卡片列表 + 快速审批按钮（Touch Target ≥44pt）
   - DetailSheetContent（统一详情抽屉样式）
   - V2 Design Tokens 统一样式
@@ -268,9 +268,20 @@
 
     <!-- 详情 Sheet -->
     <DetailSheet v-model:open="sheetVisible">
-      <DetailSheetContent aria-describedby="" @close-auto-focus="restoreListFocus">
+      <DetailSheetContent aria-describedby="" :split="splitMode === 'split'" @close-auto-focus="restoreListFocus" @escape-key-down="handleSheetEscape">
         <DetailSheetTitle v-if="drillTarget === 'customer' || drillTarget === 'opportunity'" class="sr-only">{{ drillTarget === 'customer' ? '客户详情' : '商机详情' }}</DetailSheetTitle>
-        <div v-show="drillTarget === null" class="flex flex-1 flex-col min-h-0 min-w-0">
+        <!-- v2：桌面并排——审批单留在左栏，来源单据在右栏（≥1280 并排，768–1279 整屏替换）；手机沿用下方原地替换 -->
+        <DetailSplitSheet
+          :mode="splitMode"
+          :path="splitPath"
+          back-label="返回审批详情"
+          close-label="关闭审批详情"
+          @back="closeDrilldown"
+          @navigate="closeDrilldown"
+          @close="sheetVisible = false"
+        >
+        <template #directory>
+        <div v-show="drillTarget === null || splitMode === 'split'" class="flex flex-1 flex-col min-h-0 min-w-0">
         <MobileDetailBar
           title="审批详情"
           @back="sheetVisible = false"
@@ -414,7 +425,7 @@
                   </section>
                 </template>
               </MobileAttributeCard>
-              <!-- 桌面纸面骨架：信息条 + 两等栏分组（< 768px 由上方属性卡与下方移动卡片承担） -->
+              <!-- 桌面纸面骨架：信息条 + 单栏分组（< 768px 由上方属性卡与下方移动卡片承担） -->
               <template v-else>
                 <DetailInfoStrip v-if="approvalInfoItems.length > 0" :items="approvalInfoItems">
                   <template v-for="field in approvalStripFields" :key="field.key" #[`value-${field.key}`]>
@@ -447,123 +458,120 @@
                   </template>
                 </DetailInfoStrip>
 
-                <DetailColumns>
-                  <template #main>
-                    <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息">
-                      <SpecTable :items="approvalSpecItems">
-                        <template v-for="field in approvalSpecFields" :key="field.key" #[`value-${field.key}`]>
-                          <CopyableText
-                            v-if="field.type === 'copy' && hasFieldValue(field.value)"
-                            :value="String(field.value)"
-                            :label="field.label"
-                          />
-                          <button
-                            v-else-if="field.type === 'link' && hasFieldDrilldown(field)"
-                            type="button"
-                            class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline"
-                            @click="openFieldDrilldown(field)"
-                          >
-                            {{ displayFieldValue(field.value) }}
-                          </button>
-                          <AmountText v-else-if="field.type === 'amount'" :value="field.value" tone="warning" />
-                          <StatusBadge
-                            v-else-if="field.statusDomain"
-                            :type="field.statusDomain"
-                            :status="field.value?.toString() ?? ''"
-                          />
-                          <StatusBadge
-                            v-else-if="field.type === 'status'"
-                            type="generic"
-                            :status="field.value?.toString() ?? ''"
-                            :label="displayFieldValue(field.value)"
-                          />
-                          <template v-else>{{ displayFieldValue(field.value) }}</template>
-                        </template>
-                      </SpecTable>
-                    </DetailGroup>
-                    <!-- 开票信息抬头卡：唯一的盒子；抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制 -->
-                    <DetailGroup
-                      v-if="invoiceBillingType && invoiceBillingDisplayFields.length > 0"
-                      :title="invoiceBillingGroupTitle"
-                      action-label="复制全部开票信息"
-                      action-aria-label="复制全部开票信息"
-                      @action="copyAllInvoiceBilling"
-                    >
-                      <TitleCard :name="invoiceBillingTitleName" :flag="invoiceBillingTitleFlag">
-                        <InfoRow
-                          v-for="field in invoiceBillingRowFields"
-                          :key="field.key"
+                <!-- 单栏：先单据信息 / 开票信息，再变更附件 / 关联客户；分组之间靠 DetailGroup 自带的发丝线 -->
+                <div class="flex min-w-0 flex-col">
+                  <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息">
+                    <SpecTable :items="approvalSpecItems">
+                      <template v-for="field in approvalSpecFields" :key="field.key" #[`value-${field.key}`]>
+                        <CopyableText
+                          v-if="field.type === 'copy' && hasFieldValue(field.value)"
+                          :value="String(field.value)"
                           :label="field.label"
-                          :tax="field.key === 'invoice_taxpayer_id'"
+                        />
+                        <button
+                          v-else-if="field.type === 'link' && hasFieldDrilldown(field)"
+                          type="button"
+                          class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline"
+                          @click="openFieldDrilldown(field)"
                         >
-                          <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
-                          <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
-                          <CopyableText
-                            v-else-if="field.copyValue !== ''"
-                            :value="field.copyValue"
-                            :label="invoiceBillingCopyLabel(field)"
-                            :mono="isInvoiceBillingMono(field.key)"
-                          />
-                          <template v-else>-</template>
-                          <span v-if="field.changed" class="block text-caption text-muted-foreground">
-                            原：<span class="line-through">{{ field.originalValue }}</span>
-                          </span>
-                        </InfoRow>
-                        <template v-if="invoiceBillingOriginalTitle !== ''" #footer>
-                          <InfoRow mini label="原抬头">
-                            <Badge variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
-                            <span class="line-through">{{ invoiceBillingOriginalTitle }}</span>
-                          </InfoRow>
-                        </template>
-                      </TitleCard>
-                    </DetailGroup>
-                  </template>
-                  <template #aside>
-                    <DetailGroup v-if="contractChangeFiles.length > 0" :title="contractChangeFilesTitle">
-                      <DetailRowList :items="contractChangeFiles" plain-rows>
-                        <template #itemMain="{ item }">
-                          <FileRow :name="item.name" :meta="formatFileSize(item.size)">
-                            <template #icon>
-                              <component :is="getFileIcon(item)" aria-hidden="true" />
-                            </template>
-                            <template #actions>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                class="h-7 w-7"
-                                :aria-label="`预览${item.name}`"
-                                @click="handleSelectedAttachmentPreview(item)"
-                              >
-                                <Eye class="h-3.5 w-3.5" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                class="h-7 w-7"
-                                :aria-label="`下载${item.name}`"
-                                @click="handleSelectedAttachmentDownload(item)"
-                              >
-                                <Download class="h-3.5 w-3.5" aria-hidden="true" />
-                              </Button>
-                            </template>
-                          </FileRow>
-                        </template>
-                      </DetailRowList>
-                    </DetailGroup>
-                    <DetailGroup v-if="approvalCustomerInfo" title="关联客户">
-                      <EntityRow
-                        :name="approvalCustomerInfo.account_name || '-'"
-                        interactive
-                        @click="openDrilldown('customer', approvalCustomerInfo.id)"
+                          {{ displayFieldValue(field.value) }}
+                        </button>
+                        <AmountText v-else-if="field.type === 'amount'" :value="field.value" tone="warning" />
+                        <StatusBadge
+                          v-else-if="field.statusDomain"
+                          :type="field.statusDomain"
+                          :status="field.value?.toString() ?? ''"
+                        />
+                        <StatusBadge
+                          v-else-if="field.type === 'status'"
+                          type="generic"
+                          :status="field.value?.toString() ?? ''"
+                          :label="displayFieldValue(field.value)"
+                        />
+                        <template v-else>{{ displayFieldValue(field.value) }}</template>
+                      </template>
+                    </SpecTable>
+                  </DetailGroup>
+                  <!-- 开票信息抬头卡：唯一的盒子；抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制 -->
+                  <DetailGroup
+                    v-if="invoiceBillingType && invoiceBillingDisplayFields.length > 0"
+                    :title="invoiceBillingGroupTitle"
+                    action-label="复制全部开票信息"
+                    action-aria-label="复制全部开票信息"
+                    @action="copyAllInvoiceBilling"
+                  >
+                    <TitleCard :name="invoiceBillingTitleName" :flag="invoiceBillingTitleFlag">
+                      <InfoRow
+                        v-for="field in invoiceBillingRowFields"
+                        :key="field.key"
+                        :label="field.label"
+                        :tax="field.key === 'invoice_taxpayer_id'"
                       >
-                        <template #icon>
-                          <Building2 class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        </template>
-                      </EntityRow>
-                      <SpecTable :items="approvalCustomerSpecItems" />
-                    </DetailGroup>
-                  </template>
-                </DetailColumns>
+                        <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
+                        <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
+                        <CopyableText
+                          v-else-if="field.copyValue !== ''"
+                          :value="field.copyValue"
+                          :label="invoiceBillingCopyLabel(field)"
+                          :mono="isInvoiceBillingMono(field.key)"
+                        />
+                        <template v-else>-</template>
+                        <span v-if="field.changed" class="block text-caption text-muted-foreground">
+                          原：<span class="line-through">{{ field.originalValue }}</span>
+                        </span>
+                      </InfoRow>
+                      <template v-if="invoiceBillingOriginalTitle !== ''" #footer>
+                        <InfoRow mini label="原抬头">
+                          <Badge variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
+                          <span class="line-through">{{ invoiceBillingOriginalTitle }}</span>
+                        </InfoRow>
+                      </template>
+                    </TitleCard>
+                  </DetailGroup>
+                  <DetailGroup v-if="contractChangeFiles.length > 0" :title="contractChangeFilesTitle">
+                    <DetailRowList :items="contractChangeFiles" plain-rows>
+                      <template #itemMain="{ item }">
+                        <FileRow :name="item.name" :meta="formatFileSize(item.size)">
+                          <template #icon>
+                            <component :is="getFileIcon(item)" aria-hidden="true" />
+                          </template>
+                          <template #actions>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              class="h-7 w-7"
+                              :aria-label="`预览${item.name}`"
+                              @click="handleSelectedAttachmentPreview(item)"
+                            >
+                              <Eye class="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              class="h-7 w-7"
+                              :aria-label="`下载${item.name}`"
+                              @click="handleSelectedAttachmentDownload(item)"
+                            >
+                              <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </template>
+                        </FileRow>
+                      </template>
+                    </DetailRowList>
+                  </DetailGroup>
+                  <DetailGroup v-if="approvalCustomerInfo" title="关联客户">
+                    <EntityRow
+                      :name="approvalCustomerInfo.account_name || '-'"
+                      interactive
+                      @click="openDrilldown('customer', approvalCustomerInfo.id)"
+                    >
+                      <template #icon>
+                        <Building2 class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      </template>
+                    </EntityRow>
+                    <SpecTable :items="approvalCustomerSpecItems" />
+                  </DetailGroup>
+                </div>
               </template>
             </template>
 
@@ -678,7 +686,23 @@
           class="mobile-detail-sheet-footer border-t border-border"
         />
         </div>
-        <div v-if="drillTarget !== null" ref="drillSurface" class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
+        </template>
+        <template #focus>
+        <div
+          v-if="drillTarget !== null"
+          ref="drillSurface"
+          class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden sm:[&_.approval-source-header__nav]:hidden sm:[&_.approval-source-footer]:!hidden"
+        >
+          <ContractDetailSheet v-if="drillTarget === 'contract'" :contract-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
+          <PaymentRecordDetailSheet v-else-if="drillTarget === 'payment'" :record-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
+          <InvoiceDetailSheet v-else-if="drillTarget === 'invoice'" :invoice-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
+          <OpportunityDetailSheet v-else-if="drillTarget === 'opportunity'" :opportunity-id="String(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
+          <CustomerDetailSheet v-else-if="drillTarget === 'customer'" :customer-id="String(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
+        </div>
+        </template>
+        </DetailSplitSheet>
+        <!-- 手机：原地替换——正文只是 v-show 隐藏，来源单据接在后面 -->
+        <div v-if="isMobile && drillTarget !== null" ref="drillSurface" class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
           <ContractDetailSheet v-if="drillTarget === 'contract'" :contract-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
           <PaymentRecordDetailSheet v-else-if="drillTarget === 'payment'" :record-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
           <InvoiceDetailSheet v-else-if="drillTarget === 'invoice'" :invoice-id="Number(drillId)" :visible="true" embedded :source-approval="approvalSource" @update:visible="handleDrillVisibleChange" @back="closeDrilldown" />
@@ -716,6 +740,7 @@
       :auto-edit-reissue-id="selectedApproval?.business_type === 'INVOICE_REISSUE' ? selectedApproval.business_id : null"
       @update:visible="handleInvoiceDetailSheetVisibleChange"
       @refresh="handleInvoiceDetailRefresh"
+      @view-journey="handleInvoiceViewJourney"
     />
 
     <LicenseIssueDialog
@@ -797,7 +822,10 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onUnmounted, ref, watch, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { toast } from 'vue-sonner'
+import { useMediaQuery } from '@vueuse/core'
 import {
   BellRing,
   Briefcase,
@@ -832,7 +860,6 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { Button } from '@/components/ui/button'
 import {
-  DetailColumns,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -843,13 +870,17 @@ import {
   DetailSheetHead,
   DetailSheetSkeleton,
   DetailSheetTitle,
+  DetailSplitSheet,
   EntityRow,
   FileRow,
   InfoRow,
   MobileDetailBar,
+  SPLIT_DRAWER_QUERY,
   SpecTable,
   TitleCard,
   type DetailInfoItem,
+  type DetailSplitMode,
+  type DetailSplitPathSegment,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -921,6 +952,12 @@ const headerStore = useHeaderStore()
 const { pendingCount, currentApprovalDetail } = storeToRefs(store)
 const route = useRoute()
 const router = useRouter()
+
+/** 发票抬头「所属旅程」：关掉发票，去客户页的旅程页签 */
+const handleInvoiceViewJourney = (payload: DealJourneyLinkPayload): void => {
+  void router.push(dealJourneyRoute(payload))
+  handleInvoiceDetailSheetVisibleChange(false)
+}
 const isMobile = useMobileViewport()
 const approvalMobileFooterRef = ref<HTMLElement | null>(null)
 const activeTab = ref<Tab>(ApprovalTabSchema.safeParse(route.query['tab']).data ?? 'pending')
@@ -1001,6 +1038,34 @@ const approvalSource = computed<ApprovalSourceContext | null>(() => {
     approvalLabel: `${businessTypeLabel(approval.business_type)}审批`,
     applicationNumber: approval.application_number,
   }
+})
+
+// ==================== v2 并排：左栏审批单、右栏来源单据 ====================
+const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
+
+/** ≥1280 左右并排；768–1279 来源单据整屏替换（带路径抬头）；没下钻或手机为 single（手机沿用原地替换） */
+const splitMode = computed<DetailSplitMode>(() => {
+  if (drillTarget.value === null || isMobile.value) return 'single'
+  return isWideViewport.value ? 'split' : 'replace'
+})
+
+const DRILL_SUBJECT_LABELS: Record<ApprovalSubjectLinkTarget, string> = {
+  contract: '合同详情',
+  payment: '回款详情',
+  invoice: '发票详情',
+  opportunity: '商机详情',
+  customer: '客户详情',
+}
+
+/** 路径两段：审批单（可点，回到审批正文）› 来源单据；与各单据 ApprovalSourceHeader 的 subjectLabel 同口径 */
+const splitPath = computed<DetailSplitPathSegment[]>(() => {
+  const target = drillTarget.value
+  if (target === null) return []
+  const number = selectedApproval.value?.application_number?.trim()
+  return [
+    { label: number !== undefined && number !== '' ? `审批单 ${number}` : '审批详情', clickable: true },
+    { label: DRILL_SUBJECT_LABELS[target] },
+  ]
 })
 // 合同编辑弹窗状态
 const contractEditVisible = ref<boolean>(false)
@@ -1896,6 +1961,13 @@ const closeDrilldown = (): void => {
 
 const handleDrillVisibleChange = (visible: boolean): void => {
   if (!visible) closeDrilldown()
+}
+
+/** Esc（桌面）：开着来源单据就先退它，不让抽屉整个关掉；没开或手机端则放行，抽屉照常关闭 */
+const handleSheetEscape = (event: KeyboardEvent): void => {
+  if (isMobile.value || drillTarget.value === null) return
+  event.preventDefault()
+  closeDrilldown()
 }
 
 watch([sheetVisible, (): number | undefined => selectedApproval.value?.id], (): void => {

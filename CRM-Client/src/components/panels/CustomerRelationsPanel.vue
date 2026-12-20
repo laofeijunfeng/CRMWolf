@@ -98,7 +98,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
     <DetailRowList
       :items="relations"
       :loading="Boolean(loading)"
-      empty-text="暂无关联客户"
+      empty-text="还没有关联客户"
       plain-rows
     >
       <template #itemMain="{ item }">

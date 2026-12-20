@@ -228,7 +228,7 @@ const formatDate = (value: string | null): string => {
 
       <DetailRowList
         :items="invoiceTitles"
-        empty-text="暂无发票抬头"
+        empty-text="还没有开票信息"
         :row-actions="invoiceTitleRowActions"
       >
         <template #itemMain="{ item }">
@@ -340,21 +340,18 @@ const formatDate = (value: string | null): string => {
     >
       <DetailRowList
         :items="invoiceApplications"
-        empty-text="暂无发票申请"
+        empty-text="还没有发票申请"
         plain-rows
         :row-actions="invoiceApplicationRowActions"
       >
         <template #itemMain="{ item }">
           <EntityRow v-if="!isMobile" :name="getApplicationCompanyName(item)">
-            <!-- 名称 + 类型 · 金额 · 合同 · 申请时间 · 发票号 -->
+            <!-- 名称 / 类型 · 金额 · 申请日期 · 发票号（v2：合同名在旅程里重复，不再写） -->
             <template #name>
               <div class="flex min-w-0 flex-col">
                 <span class="truncate text-body font-medium text-foreground">{{ getApplicationCompanyName(item) }}</span>
-                <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                  <span>{{ getInvoiceTypeLabel(item.invoice_type) }}</span>
-                  <span> · {{ formatCurrency(item.invoice_amount) }}</span>
-                  <span v-if="item.contract_name"> · {{ item.contract_name }}</span>
-                  <span> · 申请于 {{ formatDate(item.created_time) }}</span>
+                <span class="block min-w-0 truncate text-caption text-muted-foreground tabular-nums">
+                  {{ getInvoiceTypeLabel(item.invoice_type) }} · {{ formatCurrency(item.invoice_amount) }} · {{ formatDate(item.created_time) }}
                   <span v-if="item.invoice_number"> · 发票号 {{ item.invoice_number }}</span>
                 </span>
               </div>

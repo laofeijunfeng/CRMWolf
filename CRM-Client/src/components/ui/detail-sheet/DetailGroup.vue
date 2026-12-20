@@ -122,6 +122,25 @@ const emit = defineEmits<{
   color: hsl(var(--muted-foreground));
 }
 
+// 桌面（v2）：分组标题 14/20 600 前景色，计数保持次要色；<768px 沿用旧皮肤。
+@media (min-width: $bp-sm) {
+  .grp__title {
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    font-weight: 600;
+    color: hsl(var(--foreground));
+  }
+
+  // 计数「· N」整体回到 12/16 次要色（设计稿：标题 14/600，计数 12/500 muted）
+  .grp__dot,
+  .grp__count {
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-caption);
+    font-weight: 500;
+    color: hsl(var(--muted-foreground));
+  }
+}
+
 .grp__icon {
   width: var(--icon-xs);
   height: var(--icon-xs);

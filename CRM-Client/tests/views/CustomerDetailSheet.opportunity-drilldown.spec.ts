@@ -68,6 +68,12 @@ vi.mock('@/api/customerProfile', () => ({
 }))
 vi.mock('@/utils/errorHandler', () => ({ handleApiError }))
 vi.mock('vue-sonner', () => ({ toast }))
+// v2 并排抽屉只改桌面：手机仍是整块替换的下钻栈，这个 spec 守的就是那条手机路径。
+// vi.mock 工厂被提升到 import 之上，拿不到顶层 import 的绑定，只能在工厂里动态 import。
+vi.mock('@/composables/useMobileViewport', async () => {
+  const { ref } = await import('vue')
+  return { useMobileViewport: () => ref(true) }
+})
 
 vi.mock('@/components/crmwolf', () => ({
   InputField: defineComponent({

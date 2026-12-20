@@ -16,9 +16,21 @@ const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
 }))
+
+const viewport = vi.hoisted(() => ({ mobile: false }))
 const approvalStore = vi.hoisted(() => ({
   submitEntity: vi.fn(),
 }))
+
+// v2 只改桌面版面：桌面不再有「查看客户 / 查看合同」互链，手机路径（原地替换下钻）仍保留这两个入口。
+// vi.mock 被提升到静态 import 之前，工厂里只能动态取 vue 的 ref。
+vi.mock('@/composables/useMobileViewport', async () => {
+  const { ref } = await import('vue')
+  return { useMobileViewport: () => ref(viewport.mobile) }
+})
+
+// 抬头「所属旅程」由外层 Sheet 负责路由；这里只断言内容组件把载荷交给宿主
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 vi.mock('@/api/payment', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/payment')>()
@@ -285,6 +297,7 @@ vi.mock('@/components/dialogs/EditRecordDialog.vue', () => ({
 }))
 
 import PaymentPlanDetailSheet from '@/components/panels/PaymentPlanDetailSheet.vue'
+import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 
 const paymentRecordFixture = (): PaymentRecordInfo => ({
   id: 501,
@@ -334,6 +347,7 @@ describe('PaymentPlanDetailSheet', () => {
     paymentApi.resolvePaymentRecordWithRetry.mockResolvedValue({ id: 601 })
     setActivePinia(createPinia())
     approvalStore.submitEntity.mockResolvedValue({ approval_id: 100, status: 'PENDING' })
+    viewport.mobile = false
   })
 
   it('loads and renders the payment plan single-panel sheet foundation', async () => {
@@ -360,7 +374,37 @@ describe('PaymentPlanDetailSheet', () => {
     expect(wrapper.get('[data-testid="payment-record-list"]').attributes('data-record-count')).toBe('1')
   })
 
-  it('emits navigation seams (view-customer, view-contract, record-click) without routing', async () => {
+  it('drops the customer / contract interlinks on desktop and hands record-click plus the journey link to the host', async () => {
+    const plan = paymentPlanFixture({
+      deal_journey_public_id: 'dj-1',
+      deal_journey_name: '星衡云平台年度授权采购',
+      deal_journey_customer_public_id: 'cus_303',
+      deal_journey_customer_name: '上海测试客户',
+    })
+    paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
+    const wrapper = mount(PaymentPlanDetailSheet, {
+      props: {
+        visible: true,
+        planId: 101,
+      },
+    })
+
+    await flushPromises()
+
+    // 单据之间不互链：客户、合同只以文字出现，跳转经所属业务旅程
+    expect(wrapper.find('[aria-label="查看客户 上海测试客户"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="查看合同 年度服务合同"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="record-click"]').trigger('click')
+    await wrapper.get('[data-testid="payment-plan-journey-link"]').trigger('click')
+
+    expect(wrapper.emitted('record-click')?.[0]).toEqual([plan.payment_records[0]])
+    const content = wrapper.findComponent(PaymentPlanDetailContent)
+    expect(content.emitted('view-journey')?.[0]).toEqual([{ customerId: 'cus_303', journeyPublicId: 'dj-1' }])
+  })
+
+  it('keeps the customer / contract navigation seams on the mobile path', async () => {
+    viewport.mobile = true
     const plan = paymentPlanFixture()
     paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
     const wrapper = mount(PaymentPlanDetailSheet, {
@@ -374,11 +418,11 @@ describe('PaymentPlanDetailSheet', () => {
 
     await wrapper.get('[aria-label="查看客户 上海测试客户"]').trigger('click')
     await wrapper.get('[aria-label="查看合同 年度服务合同"]').trigger('click')
-    await wrapper.get('[data-testid="record-click"]').trigger('click')
 
-    expect(wrapper.emitted('view-customer')?.[0]).toEqual(['303', plan])
-    expect(wrapper.emitted('view-contract')?.[0]).toEqual([202, plan])
-    expect(wrapper.emitted('record-click')?.[0]).toEqual([plan.payment_records[0]])
+    // 外层 Sheet 不再转发这两个入口，手机路径的互链止于内容组件
+    const content = wrapper.findComponent(PaymentPlanDetailContent)
+    expect(content.emitted('view-customer')?.[0]).toEqual(['303', plan])
+    expect(content.emitted('view-contract')?.[0]).toEqual([202, plan])
   })
 
   it('opens register dialog on register click and submits payment record', async () => {
@@ -393,8 +437,8 @@ describe('PaymentPlanDetailSheet', () => {
 
     await flushPromises()
 
-    // Click register button
-    await wrapper.get('[data-testid="record-register"]').trigger('click')
+    // 桌面登记入口在抽屉底栏（分组头不再重复）
+    await getButtonByText(wrapper, '登记回款').trigger('click')
     await flushPromises()
 
     // Dialog should be open
@@ -568,6 +612,7 @@ describe('PaymentPlanDetailSheet', () => {
   })
 
   it('does not render or emit the customer navigation seam when customer_id is null', async () => {
+    viewport.mobile = true
     paymentApi.getPaymentPlanDetail.mockResolvedValue(paymentPlanFixture({
       customer_id: null,
       customer_name: '上海测试客户',
@@ -583,7 +628,7 @@ describe('PaymentPlanDetailSheet', () => {
 
     expect(wrapper.find('[aria-label="查看客户 上海测试客户"]').exists()).toBe(false)
     expect(wrapper.findAll('button').some((button) => button.text().includes('上海测试客户'))).toBe(false)
-    expect(wrapper.emitted('view-customer')).toBeUndefined()
+    expect(wrapper.findComponent(PaymentPlanDetailContent).emitted('view-customer')).toBeUndefined()
   })
 
   it('does not render the register payment action without a loaded plan', () => {
@@ -651,7 +696,7 @@ describe('PaymentPlanDetailSheet', () => {
     await flushPromises()
 
     // Trigger all the actions that used to emit seam events
-    await wrapper.get('[data-testid="record-register"]').trigger('click')
+    await getButtonByText(wrapper, '登记回款').trigger('click')
     await getButtonByText(wrapper, '提交审批').trigger('click')
 
     // These seam events should NOT be emitted

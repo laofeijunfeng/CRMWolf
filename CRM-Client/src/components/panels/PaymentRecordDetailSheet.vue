@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
+import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 import type {
   ApprovalInfo,
   ApprovalInfoLite,
@@ -58,6 +61,15 @@ const visibleModel = computed<boolean>({
 const closeSheet = (): void => {
   emit('update:visible', false)
 }
+
+const router = useRouter()
+
+/** 抬头「所属旅程」：审批只读模式不跳；否则关掉记录，去客户页的旅程页签 */
+const handleViewJourney = (payload: DealJourneyLinkPayload): void => {
+  if (props.sourceApproval !== null) return
+  void router.push(dealJourneyRoute(payload))
+  closeSheet()
+}
 </script>
 
 <template>
@@ -80,6 +92,7 @@ const closeSheet = (): void => {
         @refresh="emit('refresh')"
         @edit="emit('edit')"
         @resubmit="emit('resubmit')"
+        @view-journey="handleViewJourney"
         @close="closeSheet"
       />
       <ApprovalSourceFooter v-if="sourceApproval" @back="emit('back')" />

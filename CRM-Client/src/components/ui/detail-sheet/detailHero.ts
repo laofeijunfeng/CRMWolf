@@ -2,4 +2,6 @@
 export interface DetailHeroFact {
   text: string
   tone?: 'brand' | 'success' | 'warning' | 'danger' | 'info'
+  /** 等宽（编号、单号），v2 事实行：编号（等宽）· 客户 */
+  mono?: boolean
 }

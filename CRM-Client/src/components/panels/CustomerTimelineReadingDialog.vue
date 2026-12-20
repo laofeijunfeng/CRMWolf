@@ -18,8 +18,7 @@ import {
   formatTimelineDateTime,
   getActivityScoreBadge,
   getActivityStatusNotice,
-  getActivityTypePill,
-  getJourneyColorVar
+  getActivityTypePill
 } from '@/utils/customerTimeline'
 import CustomerTimelinePill from './CustomerTimelinePill.vue'
 
@@ -75,7 +74,7 @@ const meta = computed(() => {
             <CustomerTimelinePill
               v-if="item.journey !== null"
               :label="item.journey.name"
-              :dot-color="getJourneyColorVar(item.journey.public_id)"
+              capsule
               :interactive="item.journey.status !== 'ARCHIVED'"
               @click="emit('view-journey', item.journey.public_id)"
             />

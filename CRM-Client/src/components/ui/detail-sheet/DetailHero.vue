@@ -57,12 +57,17 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
       </div>
       <div v-if="$slots['facts'] || visibleFacts.length > 0" class="hero__facts">
         <slot name="facts">
-          <span v-for="(fact, index) in visibleFacts" :key="index" :data-tone="fact.tone">{{ fact.text }}</span>
+          <span
+            v-for="(fact, index) in visibleFacts"
+            :key="index"
+            :data-tone="fact.tone"
+            :class="fact.mono ? 'hero__fact--mono' : undefined"
+          >{{ fact.text }}</span>
         </slot>
       </div>
     </div>
-    <div v-if="$slots['stack']" class="stack">
-      <slot name="stack" />
+    <div v-if="$slots['journey']" class="hero__journey">
+      <slot name="journey" />
     </div>
     <slot name="kpi" />
     </div>
@@ -169,13 +174,20 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
   }
 }
 
-.stack {
+.hero__fact--mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.hero__journey {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   flex: none;
   align-self: flex-start;
   margin-top: 4px;
+  max-width: 40%;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
 }
 
 // 容器很窄（审批中心下钻面等）：文字列保住最小宽度，头像栈 / KPI 换到下一行。
