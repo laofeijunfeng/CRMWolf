@@ -79,6 +79,8 @@ export const QueryRefinementActionSchema = z.object({
 }).strict()
 export const StartWorkflowActionSchema = z.object({ ...ActionBaseShape, type: z.literal('start_workflow') }).strict()
 export const SubmitInteractionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('submit_interaction') }).strict()
+/** Sign again the confirmation card a permission change retired; the host sends `reopen_confirmation`. */
+export const ReopenConfirmationActionSchema = z.object({ ...ActionBaseShape, type: z.literal('reopen_confirmation') }).strict()
 export const RetryActionSchema = z.object({ ...ActionBaseShape, type: z.literal('retry') }).strict()
 /** `write` marks a question that records or changes something; clicking it still ends at a confirmation card. */
 export const AskQuestionActionSchema = z.object({ ...ActionBaseShape, type: z.literal('ask_question'), write: z.boolean().optional() }).strict()
@@ -102,7 +104,8 @@ export const AgentUIActionSchema = z.discriminatedUnion('type', [
   AskQuestionActionSchema,
   ReanswerActionSchema,
   RequestMetricRegistrationActionSchema,
-  FocusTaskActionSchema
+  FocusTaskActionSchema,
+  ReopenConfirmationActionSchema
 ])
 
 export type AgentUIValue = z.infer<typeof AgentUIValueSchema>

@@ -112,6 +112,12 @@ class SubmitInteractionAction(AgentUIActionBase):
     type: Literal["submit_interaction"]
 
 
+class ReopenConfirmationAction(AgentUIActionBase):
+    """Sign again the confirmation card a permission change retired; the host sends reopen_confirmation."""
+
+    type: Literal["reopen_confirmation"]
+
+
 class RetryAction(AgentUIActionBase):
     type: Literal["retry"]
 
@@ -146,7 +152,8 @@ AgentUIAction: TypeAlias = Annotated[
     | AskQuestionAction
     | ReanswerAction
     | RequestMetricRegistrationAction
-    | FocusTaskAction,
+    | FocusTaskAction
+    | ReopenConfirmationAction,
     Field(discriminator="type"),
 ]
 
@@ -638,6 +645,8 @@ class InteractionField(AgentUIContractModel):
 
 
 class InteractionConfirmationFact(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {"previous_value": None}
+
     key: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_]*$")
     label: str = Field(min_length=1, max_length=200)
     value: str = Field(min_length=1, max_length=10_000)
@@ -645,6 +654,9 @@ class InteractionConfirmationFact(AgentUIContractModel):
     status_label: str | None = Field(default=None, max_length=40)
     source: str | None = Field(default=None, max_length=1000)
     options: list[InteractionOption] = Field(default_factory=list, max_length=10)
+    # What this row showed before the owner's last edit. Only a row that edit moved carries it; the card
+    # then groups the moved rows below the unchanged ones and strikes the old value through.
+    previous_value: str | None = Field(default=None, min_length=1, max_length=10_000)
 
 
 class OpenFollowUpDispositionCardItem(AgentUIContractModel):

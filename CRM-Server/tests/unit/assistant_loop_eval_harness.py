@@ -999,7 +999,7 @@ def judge_case(
     *,
     recorded: bool,
     selected: Sequence[str] = (),
-    handoff_accepted: bool | None = None,
+    write_accepted: bool | None = None,
     turn_missing: str | None = None,
     choice_error: str | None = None,
 ) -> dict[str, loop_eval.Verdict]:
@@ -1025,8 +1025,8 @@ def judge_case(
         kind = primary.kind
         matched = kind == case.expect.kind
         outcome = loop_eval.Verdict(matched, [] if matched else [f"kind:{kind}"])
-        if kind == "handoff_write" and handoff_accepted is False:
-            outcome = _merge(outcome, loop_eval.Verdict(False, ["handoff_not_accepted"]))
+        if kind == "nominate_write" and write_accepted is False:
+            outcome = _merge(outcome, loop_eval.Verdict(False, ["write_nomination_not_accepted"]))
         verdicts["script_outcome"] = outcome
 
     if recorded and not case.expect.allow_failed_calls:
@@ -1241,16 +1241,17 @@ async def run_case(
                     choice_error = f"{type(exc).__name__}: {exc}"[:360]
                 if choice_error is not None:
                     _note(f"choice_submission_failed:{choice_error}")
-            handoff_accepted = None
-            if primary.kind == "handoff_write":
-                handoff_accepted = reply.submission is not None or entry.state == "CHOICE"
+            # A nomination is accepted when the server opened the task's turn (or asked which task it belongs to).
+            write_accepted = None
+            if primary.kind == "nominate_write":
+                write_accepted = reply.submission is not None or entry.state == "CHOICE"
             verdicts = judge_case(
                 case,
                 primary,
                 after,
                 recorded=mode == "recorded",
                 selected=selected,
-                handoff_accepted=handoff_accepted,
+                write_accepted=write_accepted,
                 turn_missing=turn_missing,
                 choice_error=choice_error,
             )

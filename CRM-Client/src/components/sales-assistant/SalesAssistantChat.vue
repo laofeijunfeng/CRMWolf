@@ -84,6 +84,8 @@ interface ChatEntry {
   records?: ConversationMessageRecord[] | undefined
   /** A card choice's message: the question behind the card, which「编辑重问」puts back instead of the option. */
   reaskText?: string | undefined
+  /** This answer nominated `ownTask`; that task's first card closes this same message (先查再写). */
+  mergedWriteCard?: boolean | undefined
 }
 
 const router = useRouter()
@@ -901,7 +903,14 @@ const publishTask = (updated: AssistantTaskView, message?: string, allowCompleti
         && projection.batch_id === updated.follow_up_disposition?.batch_id
     })
     : undefined
-  if (proposalUnavailable) {
+  // 先查再写 (CRM-296): the card of a task this answer nominated belongs inside that answer message.
+  // Only the server projects the two together, so the first wait re-reads instead of pushing a second card.
+  const mergedWriteAnchor = updated.waiting != null
+    ? entries.value.find((entry) => entry.mergedWriteCard === true && entry.ownTask?.public_id === updated.public_id && entry.waiting == null)
+    : undefined
+  if (mergedWriteAnchor !== undefined) {
+    void refreshConversation()
+  } else if (proposalUnavailable) {
     // The conversation read model owns the warning envelope, including on recovery.
     void refreshConversation()
   } else if (dispositionAnchor !== undefined) {
@@ -2884,6 +2893,14 @@ const onAssistantInteraction = (entry: ChatEntry, actionId: string, values: Json
   })
 }
 
+/** 「回到确认卡」: the server signs the refused write's card again; nothing is re-organized or written here. */
+const reopenConfirmation = async (entry: ChatEntry): Promise<void> => {
+  // The notice is read back from the server after the refused turn (so it is 「replayed」), yet it is the
+  // live way back: the gate is the focused task, and the server re-checks that the task still qualifies.
+  if (busy.value || task.value?.public_id !== entry.ownTask?.public_id) return
+  await submit({ kind: 'reopen_confirmation' }, null)
+}
+
 const openAssistantEntity = (entity: EntityRef): void => {
   const target = assistantEntityDetailRoute(entity)
   if (target !== null) void router?.push(target)
@@ -3032,6 +3049,10 @@ const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
   const action = findAssistantAction(entry, actionId)
   if (action?.type === 'query_refinement' || inlineRefinementAction(entry, actionId)) {
     void handleRefinement(actionId)
+    return
+  }
+  if (action?.type === 'reopen_confirmation') {
+    void reopenConfirmation(entry)
     return
   }
   if (action?.type === 'ask_question') {
@@ -3344,6 +3365,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       existing.explicitAction = message.explicit_action ?? null
       existing.records = message.records ?? []
       existing.reaskText = message.reask_text ?? undefined
+      existing.mergedWriteCard = message.merged_write_card
       return existing
     }
     const animateEnter = !isInitialLoad && !older && message.role === 'assistant' && message.outcome !== 'task_completed'
@@ -3357,6 +3379,7 @@ const applyConversation = (view: ConversationView, older = false, requestOrder =
       explicitAction: message.explicit_action ?? null,
       records: message.records ?? [],
       reaskText: message.reask_text ?? undefined,
+      mergedWriteCard: message.merged_write_card,
     })
   })
   ensureAttachmentPreviews(mapped)

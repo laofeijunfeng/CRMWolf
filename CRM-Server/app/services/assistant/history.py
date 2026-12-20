@@ -125,6 +125,8 @@ def command_label(
         return f"取消（{reason}）" if reason else "取消"
     if payload.kind == "request_edit":
         return "修改内容"
+    if payload.kind == "reopen_confirmation":
+        return "回到确认卡"
     if payload.kind == "submit_form":
         if payload.choice == "cancel":
             return "取消修改" if waiting is not None and waiting.type == "CONFIRMATION_EDIT" else "取消"

@@ -29,7 +29,7 @@
 | 普通回复 | TextBlock |
 | 边界选择、客户/商机/活动类型、时间候选 | choice InteractionBlock |
 | 缺字段 | text_input InteractionBlock，可另附已确认事实 |
-| 活动或提案确认 | confirmation InteractionBlock，事实只来自冻结预览 |
+| 活动或提案确认 | confirmation InteractionBlock，事实只来自冻结预览；被纠正改过的事实行带可选 `previous_value`（旧值），排在未改行下方 |
 | 活动、商机或任务操作已提交 | ActionResultBlock，展示权威回执；可用时附 `entity_ref`，创建商机进入审批时标注“待审批” |
 | 已分类失败 | ErrorBlock，标题看错误码，不看句子 |
 | 未知提交结果 | NoticeBlock，不提供盲目重试 |
@@ -43,7 +43,7 @@ P1 投影约定（接入后适用，不作验收声明）：
 | 未完成任务汇总处置 | `selection_mode="multiple"` 的 choice InteractionBlock；单次提交，逐条复核与独立提交 |
 | 汇总处置结算 | 展示逐条结果，区分已完成、保持、过期、失败或待核对；不以整体成功掩盖部分失败 |
 
-交互提交仍翻译成现有 assistant command / choice。时间消歧的手动日期仍走底部输入框和同一个等待。确认旁边的「修改内容」「改为线下 / 跟进」是次要命令，不是第二个交互块。
+交互提交仍翻译成现有 assistant command / choice。时间消歧的手动日期仍走底部输入框和同一个等待。确认里的「改为…」类型选项是行内次要命令，不是第二个交互块；「修改内容」表单按钮与 `request_edit` 的客户端映射已删除（CRM-296），改内容直接打字说。
 
 ## 会话与输入区的协议追加
 
@@ -56,6 +56,9 @@ P1 投影约定（接入后适用，不作验收声明）：
 | `ConversationView.title` / `waiting_hint` | 顶栏的会话标题；输入区上方的等待提示，`text` 是服务端文案，`task_public_id` 是「去确认」要滚到的任务 |
 | `ConversationMessage.records` | 用户消息带的记录标签：`kind`（客户 / 商机 / 合同）、`id` 与服务端解析的 `name` |
 | 能力动作 `abbr` | `/` 菜单操作行右侧的拼音首字母 |
+| `ConversationMessage.merged_write_card` | 这条回答提名了 `task` 里的写入任务，该任务的第一张卡并入同一条消息；宿主在该等待到来时重读会话，不另推一张卡 |
+| `ReopenConfirmationAction` | 「没有写入」提示条里的「回到确认卡」：宿主发送 `reopen_confirmation`，不是追问，不与「可以改问：」同行 |
+| `AssistantTaskView.edits` | 当前确认卡上被最近一次纠正改动的事实行（键 → 旧值），只读 |
 
 - 会话：`ConversationView.pending_choice` 里的两选一边界卡（`wait_assignment` 或 `task_boundary`）由宿主渲染，是一次性提问，被用户的下一句取代后只读。`ConversationSummary.pending` 与 `GET /v1/assistant/pending-summary` 是同一份分类，供历史列表、侧边栏与移动端 Tab 徽标、顶栏计数、输入区上方的待处理摘要。
 - 输入区四层自上而下：快捷提问、输入框、上下文指示（从详情页带入的记录）、工具与发送；每段会话是一个独立的组件实例。

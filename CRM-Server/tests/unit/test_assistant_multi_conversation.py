@@ -97,6 +97,26 @@ def loop_service(loop, classifier=None, **kwargs):
     )
 
 
+def nominated(capability="activity"):
+    """The loop nominates one write capability; the server, not the model, decides what opens."""
+    return LoopResult(kind="nominate_write", write_nomination={"capability": capability}, read_only=False)
+
+
+def stray_wait_answer():
+    """A wait answer whose target is not the waiting task: the one case that still asks once."""
+    return LoopResult(
+        kind="answer_wait",
+        wait_answer={
+            "target_wait_id": "acm_other_task",
+            "answer_kind": "correction",
+            "field": "next_follow_time",
+            "value": "下午三点",
+            "quote": "把时间改成下午三点",
+        },
+        read_only=False,
+    )
+
+
 def all_blocks(block):
     yield block
     for child in getattr(block, "blocks", None) or []:
@@ -460,8 +480,9 @@ def test_conversation_endpoints_over_http(db, http):
 async def test_new_text_supersedes_a_boundary_card_and_never_reapplies_the_old_sentence(db, card):
     waiting = confirmation_task(db)
     if card == "wait_assignment":
-        loop = Loop(LoopResult(kind="handoff_write"), answered("新问题的回答"))
-        service = loop_service(loop, Classifier(decision("CONTINUE", waiting.public_id)))
+        # A wait answer the server cannot bind to the waiting task asks once; a write nomination never does.
+        loop = Loop(stray_wait_answer(), answered("新问题的回答"))
+        service = loop_service(loop)
     else:
         loop = Loop(answered("新问题的回答"))
         classifier = Classifier(decision("AMBIGUOUS", waiting.public_id))
@@ -497,7 +518,7 @@ async def test_new_text_supersedes_a_boundary_card_and_never_reapplies_the_old_s
 
 async def test_a_write_nomination_under_a_wait_opens_a_separate_task_and_leaves_the_waiting_one_alone(db):
     waiting = confirmation_task(db)
-    service = loop_service(Loop(LoopResult(kind="handoff_write")))
+    service = loop_service(Loop(nominated()))
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
@@ -511,7 +532,8 @@ async def test_a_write_nomination_under_a_wait_opens_a_separate_task_and_leaves_
 
 
 @pytest.mark.parametrize("verdict", ["CONTINUE", "AMBIGUOUS", "CORRECT", "CLARIFY"])
-async def test_an_unclear_write_nomination_under_a_wait_asks_once_without_touching_the_task(db, verdict):
+async def test_a_write_nomination_under_a_wait_never_asks_which_task_it_is_about(db, verdict):
+    """CRM-296 Q1=A: the nomination itself opens the new task; the old classifier has no say in it."""
     waiting = confirmation_task(db)
     choices = {
         "CONTINUE": decision("CONTINUE", waiting.public_id),
@@ -519,24 +541,67 @@ async def test_an_unclear_write_nomination_under_a_wait_asks_once_without_touchi
         "CORRECT": decision("CONTINUE", waiting.public_id, "CORRECT"),
         "CLARIFY": decision("CONTINUE", waiting.public_id).model_copy(update={"route": "CLARIFY"}),
     }
-    service = loop_service(Loop(LoopResult(kind="handoff_write")), Classifier(choices[verdict]))
+    classifier = Classifier(choices[verdict])
+    service = loop_service(Loop(nominated()), classifier)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
     reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "不对，时间是下午三点", f"ask-once-{verdict}")
+        db, team_id=1, user_id=2, request=text(state, "另外和客户约了下周演示", f"direct-open-{verdict}")
     )
 
-    assert reply.submission is None
-    assert reply.conversation.messages[-1].text == ASK_ONCE
-    assert reply.conversation.pending_choice is not None
-    assert reply.conversation.pending_choice.kind == "wait_assignment"
-    card = next(b for b in reply.conversation.messages[-1].ui.blocks if isinstance(b, InteractionBlock))
+    assert reply.submission is not None and reply.submission.task_public_id != waiting.public_id
+    assert reply.conversation.pending_choice is None
+    assert all(ASK_ONCE not in message.text for message in reply.conversation.messages)
+    assert db.query(AssistantTask).count() == 2 and db.query(AssistantTurn).count() == 1
+    assert snapshot(waiting) == before
+    assert classifier.calls == []
+
+
+@pytest.mark.parametrize("kind", ["answer", "cannot_answer"])
+async def test_a_wait_answer_aimed_at_another_task_asks_once_without_touching_the_waiting_one(db, kind):
+    waiting = confirmation_task(db)
+    # 「回答上面的问题」 re-runs the sentence and lets the read-only loop answer it.
+    later = answered("新问题的回答") if kind == "answer" else LoopResult(
+        kind="cannot_answer", text="这个问题不在 CRM 范围内。", read_only=True,
+        outcome_reason="out_of_scope",
+    )
+    service = loop_service(Loop(stray_wait_answer(), later))
+    state = service.open(db, team_id=1, user_id=2)
+    before = snapshot(waiting)
+
+    asked = await service.submit_text(
+        db, team_id=1, user_id=2, request=text(state, "把时间改成下午三点", f"stray-wait-answer-{kind}")
+    )
+
+    assert asked.submission is None
+    assert asked.conversation.messages[-1].text == ASK_ONCE
+    assert asked.conversation.pending_choice is not None
+    assert asked.conversation.pending_choice.kind == "wait_assignment"
+    card = next(b for b in asked.conversation.messages[-1].ui.blocks if isinstance(b, InteractionBlock))
     labels = card.model_dump_json()
     assert "回答上面的问题" in labels and "另说一件事" in labels
     assert db.query(AssistantTask).count() == 1 and db.query(AssistantTurn).count() == 0
     assert snapshot(waiting) == before
-    assert reply.conversation.waiting_hint.task_public_id == waiting.public_id
+    assert asked.conversation.waiting_hint.task_public_id == waiting.public_id
+
+    chosen = await service.choose(
+        db,
+        team_id=1,
+        user_id=2,
+        request=ConversationChoiceRequest(
+            entry_id=asked.conversation.pending_choice.entry_id,
+            choice="CONTINUE",
+            conversation_id=state.public_id,
+            expected_version=asked.conversation.version,
+            client_request_id=f"stray-wait-answer-{kind}-choice",
+        ),
+    )
+
+    assert chosen.conversation.pending_choice is None
+    assert chosen.submission is None
+    assert db.query(AssistantTask).count() == 1
+    assert snapshot(waiting) == before
 
 
 async def test_saying_confirm_only_shows_the_waiting_prompt_again(db):
@@ -652,7 +717,7 @@ async def test_a_viewable_record_is_named_stored_and_echoed_as_a_chip(db):
 
 async def test_a_page_carried_customer_is_the_write_intake_customer(db):
     customer(db, "cus_page", "睿狐科技有限公司")
-    service = loop_service(Loop(LoopResult(kind="handoff_write")))
+    service = loop_service(Loop(nominated()))
     state = service.open(db, team_id=1, user_id=2)
 
     reply = await service.submit_text(
@@ -981,10 +1046,11 @@ def test_capabilities_carry_their_abbreviation():
 async def test_saying_something_else_after_the_ask_once_card_opens_a_new_task_without_asking_again(db):
     customer(db, "cus_at", "睿狐科技有限公司")
     waiting = confirmation_task(db)
-    # The loop nominates the same write again when the sentence is re-run after the choice.
-    loop = Loop(LoopResult(kind="handoff_write"), LoopResult(kind="handoff_write"))
-    # A CONTINUE verdict would ask again; the owner just answered, so it must not.
-    service = loop_service(loop, Classifier(decision("CONTINUE", waiting.public_id)))
+    # The first run cannot bind the wait answer and asks once; the re-run after 「另说一件事」 nominates a write.
+    loop = Loop(stray_wait_answer(), nominated())
+    # A CONTINUE verdict would have asked again under the old handoff; the owner just answered, so it must not.
+    classifier = Classifier(decision("CONTINUE", waiting.public_id))
+    service = loop_service(loop, classifier)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
     asked = await service.submit_text(
@@ -1022,6 +1088,7 @@ async def test_saying_something_else_after_the_ask_once_card_opens_a_new_task_wi
     assert created.authority_json["customer_public_id"] == "cus_at"
     assert db.query(AssistantTask).count() == 2
     assert snapshot(waiting) == before
+    assert classifier.calls == []
 
 
 async def test_history_finds_a_renamed_conversation_by_what_was_said_in_it(db):

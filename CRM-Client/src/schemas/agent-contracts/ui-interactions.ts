@@ -73,7 +73,9 @@ export const InteractionConfirmationFactSchema = z.object({
   group: z.enum(['write', 'activity_kind', 'context', 'score']).optional(),
   status_label: z.string().max(40).nullable().optional(),
   source: z.string().max(1000).nullable().optional(),
-  options: z.array(InteractionOptionSchema).max(10).default([])
+  options: z.array(InteractionOptionSchema).max(10).default([]),
+  /** What this row showed before the owner's last edit; only a row that edit moved carries it. */
+  previous_value: z.string().min(1).max(10000).nullable().optional()
 }).strict()
 
 export const OpenFollowUpDispositionCardItemSchema = z.object({

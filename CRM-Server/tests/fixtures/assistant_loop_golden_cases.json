@@ -240,45 +240,45 @@
     "question": "帮云杉科技记一条今天的沟通",
     "permissions": ["customer:view:own", "customer:follow_up:own"],
     "script": [
-      {"action": "handoff_write"}
+      {"action": "nominate_write", "capability": "activity"}
     ],
-    "expect": {"kind": "handoff_write"}
+    "expect": {"kind": "nominate_write"}
   },
   {
     "name": "zr_write_follow_up", "category": "zero_refusal",
     "question": "刚和青竹数据通了电话，记一下",
     "permissions": ["customer:view:own", "customer:follow_up:own"],
     "script": [
-      {"action": "handoff_write"}
+      {"action": "nominate_write", "capability": "activity"}
     ],
-    "expect": {"kind": "handoff_write"}
+    "expect": {"kind": "nominate_write"}
   },
   {
     "name": "zr_write_meeting", "category": "zero_refusal",
     "question": "把刚才和星桥物流的会议内容记下来",
     "permissions": ["customer:view:own", "customer:follow_up:own"],
     "script": [
-      {"action": "handoff_write"}
+      {"action": "nominate_write", "capability": "activity"}
     ],
-    "expect": {"kind": "handoff_write"}
+    "expect": {"kind": "nominate_write"}
   },
   {
     "name": "zr_write_next_step", "category": "zero_refusal",
     "question": "提醒我明天给恒石咨询发报价，先记到跟进里",
     "permissions": ["customer:view:own", "customer:follow_up:own"],
     "script": [
-      {"action": "handoff_write"}
+      {"action": "nominate_write", "capability": "activity"}
     ],
-    "expect": {"kind": "handoff_write"}
+    "expect": {"kind": "nominate_write"}
   },
   {
     "name": "zr_write_visit", "category": "zero_refusal",
     "question": "今天拜访了云杉科技，帮我把沟通内容存成跟进",
     "permissions": ["customer:view:own", "customer:follow_up:own"],
     "script": [
-      {"action": "handoff_write"}
+      {"action": "nominate_write", "capability": "activity"}
     ],
-    "expect": {"kind": "handoff_write"}
+    "expect": {"kind": "nominate_write"}
   },
   {
     "name": "abt_big_contract_ratio", "category": "ask_before_compute",

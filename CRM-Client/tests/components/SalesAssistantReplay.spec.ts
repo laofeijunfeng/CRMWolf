@@ -29,7 +29,7 @@ describe('owned historical conversation projection', () => {
     const wrapper = mount(SalesAssistantChat)
     await flushPromises()
     const meeting = wrapper.findAllComponents({ name: 'AgentUIMessage' })[0]
-    expect(meeting?.text()).toContain('确认写入客户活动')
+    expect(meeting?.text()).toContain('·原客户')
     expect(meeting?.text()).toContain('原客户')
     expect(meeting?.text()).not.toContain('新客户')
   })
@@ -252,19 +252,19 @@ describe('revision-bound sales assistant interactions', () => {
     }
   })
 
-  it('keeps confirmation edit and reasoned rejection distinct', async () => {
+  it('sends no command for the retired edit choice and keeps a reasoned rejection distinct', async () => {
     const current = makeTask({ waiting: confirmation() })
     const card = interactionMessage('confirm', current, {
       interaction_type: 'confirmation', selection_mode: 'single',
       options: [{ value: 'confirm', label: '确认' }, { value: 'cancel', label: '取消' }],
-      secondary_action: { value: 'request_edit', label: '修改内容' },
       cancel_reasons: [{ value: 'wrong_content', label: '内容不对' }]
     })
     const { wrapper, submit } = await loadInteractions([card])
+    // 「修改内容」 is retired (CRM-296): a change is typed as a sentence, so an old client's click is no command.
     await submit('confirm', 'action1', { choice: 'request_edit' })
+    expect(mocks.command).not.toHaveBeenCalled()
     await submit('confirm', 'action1', { choice: 'cancel', reason: 'wrong_content' })
     expect(mocks.command.mock.calls.map(([request]) => request.input)).toEqual([
-      { kind: 'request_edit', action_id: 'action1', expected_version: 1, client_request_id: expect.any(String) },
       { kind: 'confirm', choice: 'reject', reason: 'wrong_content', action_id: 'action1', expected_version: 1,
         client_request_id: expect.any(String) }
     ])
@@ -296,5 +296,119 @@ describe('revision-bound sales assistant interactions', () => {
     await second.submit('settling', 'action1', { choices: [item.item_id], suppress_week: false })
     expect(mocks.command).not.toHaveBeenCalled()
     second.wrapper.unmount()
+  })
+})
+
+// ---------------------------------------------------------------- CRM-296 先查再写
+
+describe('read-then-write: the nominated card joins the answer message', () => {
+  const QUESTION = '看一下上周聊到哪了，然后记一条今天的沟通'
+  const ANSWER = '上周五你们过了 POC 测试环境。下面是整理好的今天的沟通，确认后才会写入。'
+  const REPLY_ID = 'acm_query:reply'
+
+  const answerOnly = (task: NonNullable<ConversationView['focused_task']>): ConversationView['messages'][number] => ({
+    ...message(REPLY_ID, ANSWER, task),
+    merged_write_card: true,
+    ui: AgentUIEnvelopeSchema.parse({
+      schema_version: 'crm.agent.ui.v1', message_id: 1, turn_id: REPLY_ID, role: 'assistant', state: 'final',
+      suggested_actions: [], metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: ANSWER },
+      blocks: [{ id: 'b_text_1', type: 'text', format: 'plain', text: ANSWER }]
+    })
+  })
+
+  // What the server projects after the nominated task starts waiting: the answer block and its card.
+  const answerWithCard = (task: NonNullable<ConversationView['focused_task']>): ConversationView['messages'][number] => {
+    const waiting = task.waiting
+    if (waiting == null) throw new Error('The nominated task must be waiting')
+    return {
+      ...message(REPLY_ID, ANSWER, task),
+      merged_write_card: true,
+      ui: AgentUIEnvelopeSchema.parse({
+        schema_version: 'crm.agent.ui.v1', message_id: 1, turn_id: REPLY_ID, role: 'assistant', state: 'final',
+        suggested_actions: [], metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: ANSWER },
+        blocks: [
+          { id: 'b_text_1', type: 'text', format: 'plain', text: ANSWER },
+          {
+            id: 'b_interaction_1', type: 'interaction', interaction_id: `ix:${REPLY_ID}`, prompt: waiting.prompt,
+            interaction_type: 'confirmation', business_action: 'confirm_activity_write',
+            state: 'ACTIVE', submit_action_id: waiting.action_id, selection_mode: 'single', submit_on_select: true,
+            facts: [{ key: 'customer', label: '客户', value: '云杉科技', group: 'write' }],
+            options: [{ value: 'confirm', label: '确认写入' }, { value: 'cancel', label: '取消' }]
+          }
+        ]
+      })
+    }
+  }
+
+  it('re-reads the conversation instead of pushing a second card when the nominated task starts waiting', async () => {
+    const nominated = makeTask({ public_id: 'ast_nominated', goal: QUESTION })
+    const waitingCard = makeTask({
+      public_id: 'ast_nominated', goal: QUESTION, version: 2,
+      waiting: confirmation({ action_id: 'awa_card', expected_version: 2 })
+    })
+    const before = view({ version: 1, focused_task: nominated, messages: [message('u', QUESTION, null, 'user'), answerOnly(nominated)] })
+    // The server projects answer + first card as one message; only a re-read carries that projection.
+    const after = view({ version: 2, focused_task: waitingCard, messages: [message('u', QUESTION, null, 'user'), answerWithCard(waitingCard)] })
+    show(before)
+    mocks.text.mockResolvedValue(reply(before, prepared(nominated)))
+    mocks.get.mockResolvedValue(after)
+    drive((handlers) => { handlers.onWaiting({ task: waitingCard, message: waitingCard.waiting?.prompt ?? '' }) })
+    const page = { render: () => null }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/assistant', component: page }] })
+    await router.push('/assistant')
+    const wrapper = mount(SalesAssistantChat, { global: { plugins: [router] } })
+    await flushPromises()
+    const readsBefore = mocks.get.mock.calls.length
+
+    await wrapper.find('textarea').setValue(QUESTION)
+    await wrapper.find('textarea').trigger('keydown.enter', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mocks.get.mock.calls.length).toBeGreaterThan(readsBefore)
+    const cards = wrapper.findAll('.agent-ui-interaction')
+    // One message, one card: the stream's waiting frame never became a second message of its own.
+    expect(cards).toHaveLength(1)
+    expect(wrapper.text()).toContain(ANSWER)
+    expect(wrapper.findAllComponents(AgentUIMessage).filter((item) => item.text().includes('确认后写入客户跟进'))).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
+
+describe('permission change: the way back to the confirmation card (CRM-296)', () => {
+  const REFUSAL = '保存前复核时发现你已不负责这家客户，所以没有写入。整理好的内容还在；权限恢复后可以回到确认卡。'
+
+  it('sends reopen_confirmation from the notice read back from the server, without a card action id', async () => {
+    const refused = makeTask({ public_id: 'ast_refused', status: 'ACTIVE', waiting: null, goal: '记一条沟通' })
+    const notice = {
+      ...message('acm_refused:atn:7', REFUSAL, refused),
+      ui: AgentUIEnvelopeSchema.parse({
+        schema_version: 'crm.agent.ui.v1', message_id: 1, turn_id: 'acm_refused:atn:7', role: 'assistant', state: 'final',
+        suggested_actions: [], metadata: { display: 'MESSAGE', route: 'WORKFLOW', accessibility_label: '没有写入' },
+        blocks: [{
+          id: 'b_notice_reply_1', type: 'notice', tone: 'warning', title: '没有写入：你对睿狐科技的权限已变化', text: REFUSAL,
+          actions: [{ type: 'reopen_confirmation', action_id: 'reopen:ast_refused', label: '回到确认卡' }]
+        }]
+      })
+    }
+    const state = view({ version: 4, focused_task: refused, messages: [message('u', '记一条沟通', null, 'user'), notice] })
+    show(state)
+    mocks.command.mockResolvedValue(reply(state))
+    const page = { render: () => null }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/assistant', component: page }] })
+    await router.push('/assistant')
+    const wrapper = mount(SalesAssistantChat, { global: { plugins: [router] } })
+    await flushPromises()
+
+    const reopen = wrapper.findAll('button').find((button) => button.text() === '回到确认卡')
+    expect(reopen).toBeDefined()
+    await reopen?.trigger('click')
+    await flushPromises()
+
+    expect(mocks.command).toHaveBeenCalledTimes(1)
+    expect(mocks.command.mock.calls[0]?.[0].input).toEqual({
+      kind: 'reopen_confirmation', client_request_id: expect.any(String)
+    })
+    expect(mocks.command.mock.calls[0]?.[0].task_public_id).toBe('ast_refused')
+    wrapper.unmount()
   })
 })

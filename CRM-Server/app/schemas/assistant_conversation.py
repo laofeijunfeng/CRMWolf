@@ -235,6 +235,8 @@ class ConversationMessage(ConversationModel):
     # A card's answer stands for the question the card asked: editing it to ask again edits this question,
     # not the option the owner picked. Only a user message that was a card choice carries it.
     reask_text: str | None = Field(default=None, min_length=1, max_length=100_000)
+    # This answer nominated the write task in `task`; that task's first card is part of this same message.
+    merged_write_card: bool = False
     proposal_receipt: AcceptedProposalReceipt | None = Field(default=None, exclude=True)
     entity_receipt: EntityCreateReceipt | None = Field(default=None, exclude=True)
     # Read-model inputs. The Web UI uses ui.blocks, not these fields.
@@ -248,6 +250,12 @@ class ConversationMessage(ConversationModel):
     process_elapsed_ms: int | None = Field(default=None, exclude=True)
     loop_actions: dict[str, object] | None = Field(default=None, exclude=True)
     reply_category: ReplyCategory | None = Field(default=None, exclude=True)
+    # A permission change refused this write before anything was written; its card may be signed again.
+    write_refused: bool = Field(default=False, exclude=True)
+    # …and the task still qualifies right now, so 「回到确认卡」 is a command, not history.
+    write_reopenable: bool = Field(default=False, exclude=True)
+    # How the card on this message was answered on this page: "confirm" or "reject" (None while it waits).
+    card_outcome: str | None = Field(default=None, exclude=True)
 
 
 class ConversationWaitingHint(ConversationModel):

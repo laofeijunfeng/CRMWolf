@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 卡片底部操作区：确认 / 取消 / 稍后 / 修改
+// 卡片底部操作区：确认 / 取消 / 稍后
 import { Button } from '@/components/ui/button'
 
 import { useInjectedAgentInteraction } from './useAgentInteractionState'
@@ -13,7 +13,6 @@ const {
   cancel,
   cancelReasons,
   cancelReasonsOpen,
-  confirmationEdit,
   confirmationOptions,
   controlsDisabled,
   defer,
@@ -22,7 +21,6 @@ const {
   isActivityConfirmation,
   isGenericConfirmation,
   submit,
-  submitConfirmationEdit,
   submitsOnOptionClick,
   submitting
 } = useInjectedAgentInteraction()
@@ -106,15 +104,6 @@ const {
         {{ block.submit_label }}
       </Button>
     </template>
-    <Button
-      v-if="confirmationEdit"
-      type="button"
-      variant="outline"
-      class="max-sm:min-h-touch-target"
-      :disabled="controlsDisabled || confirmationEdit.disabled"
-      @click="submitConfirmationEdit"
-    >
-      {{ confirmationEdit.label }}
-    </Button>
+    <!-- 「修改内容」 is retired (CRM-296): a change is typed as a sentence and answered in place. -->
   </footer>
 </template>

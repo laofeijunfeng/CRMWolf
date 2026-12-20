@@ -250,7 +250,9 @@ async def test_invalid_submission_keeps_the_form_open_with_field_error(db, monke
 
 
 @pytest.mark.asyncio
-async def test_existing_mobile_is_reported_not_duplicated(db, monkeypatch):
+async def test_an_existing_mobile_is_offered_before_the_card_and_use_existing_never_writes(db, monkeypatch):
+    """CRM-296 Q3: the CRM's repeat key is checked before the card; a hit offers only 「用已有的」."""
+
     session, _, _ = db
     customer = session.query(Customer).filter_by(public_id="cus_ruihu").one()
     session.add(Contact(team_id=1, customer_id=customer.id, name="王敏（旧）", mobile="13800138000", is_primary=0))
@@ -258,14 +260,54 @@ async def test_existing_mobile_is_reported_not_duplicated(db, monkeypatch):
     existing = session.query(Contact).one()
     task = await _start(db, monkeypatch, _extraction())
 
-    await _save(db, task)
+    waiting = load_waiting(task)
+    assert (waiting.type, waiting.field) == ("OBJECT_SELECTION", entity_tasks.DUPLICATE_FIELD)
+    assert [(item["id"], item["label"]) for item in waiting.candidates] == [
+        (entity_tasks.USE_EXISTING, "用已有的，不新建"), ("cancel", "取消"),
+    ]
+    assert "王敏（旧）" in waiting.prompt, "the hit names the record the owner may see"
+    assert session.query(AssistantCRMEffect).count() == 0 and _claims(session) == []
+
+    await _submit(db, task, "use-existing", {"kind": "submit_field", "choice": entity_tasks.USE_EXISTING})
 
     assert session.query(Contact).count() == 1
     assert session.query(AssistantCRMEffect).count() == 0
-    assert _claims(session) == ["NO_EFFECT"]
+    assert _claims(session) == [], "using the existing record claims no CRM command"
     assert task.status == AssistantTaskStatus.COMPLETED
-    receipt = task.committed_json[-1]
-    assert (receipt["outcome"], receipt["public_id"]) == ("existing", f"contact:{existing.id}")
+    receipt = EntityCreateReceipt.model_validate(task.committed_json[-1])
+    assert (receipt.outcome, receipt.public_id) == ("existing", f"contact:{existing.id}")
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_duplicate_card_closes_the_task_without_a_record(db, monkeypatch):
+    session, _, _ = db
+    customer = session.query(Customer).filter_by(public_id="cus_ruihu").one()
+    session.add(Contact(team_id=1, customer_id=customer.id, name="王敏（旧）", mobile="13800138000", is_primary=0))
+    session.commit()
+    task = await _start(db, monkeypatch, _extraction())
+
+    await _submit(db, task, "cancel-duplicate", {"kind": "submit_field", "choice": "cancel"})
+
+    assert task.status == AssistantTaskStatus.CANCELLED
+    assert session.query(Contact).count() == 1 and task.committed_json == []
+
+
+def test_the_customer_form_finds_an_existing_customer_by_its_own_name_key(db):
+    """保存前查重 uses the CRM's own repeat key; an unfinished or different draft finds nothing."""
+
+    from app.services.assistant.contracts import EntityDraft
+    from app.services.assistant.entity_forms import FormContext
+    from app.services.assistant.entity_forms.customer import FORM
+
+    session, _, _ = db
+    existing = session.query(Customer).filter_by(public_id="cus_ruihu").one()
+    task = AssistantTask(team_id=1, user_id=2, status="ACTIVE", task_kind="customer_create", goal="新建客户")
+    ctx = FormContext(db=session, task=task, user=session.get(User, 2), customer=None, draft=EntityDraft(kind="customer_create"))
+
+    found = FORM.find_existing(ctx, {"account_name": "睿狐科技"})
+    assert found is not None and (found.existing_id, found.existing_name) == (existing.id, "睿狐科技")
+    assert FORM.find_existing(ctx, {"account_name": "没有这家"}) is None
+    assert FORM.find_existing(ctx, {"account_name": None}) is None
 
 
 @pytest.mark.asyncio

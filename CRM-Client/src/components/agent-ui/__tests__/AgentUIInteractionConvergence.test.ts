@@ -46,9 +46,24 @@ it('collapses the activity confirmation card to a one-line summary once the serv
   expect(transition.attributes('appear')).toBe('false')
 
   const summary = wrapper.get('[data-agent-ui-submitted-choice]')
-  expect(summary.text()).toBe('确认写入客户活动 · 已选「确认写入」 · 通力电梯')
+  expect(summary.text()).toBe('客户跟进·通力电梯 · 已确认')
   expect(summary.classes()).toContain('truncate')
   expect(wrapper.findAll('button')).toHaveLength(0)
   expect(wrapper.text()).not.toContain('电话沟通了二期电梯维保续约。')
   expect(wrapper.text()).toContain('已处理')
+})
+
+it('reads a cancelled card back from history as 已取消, not as history (CRM-296)', () => {
+  // The server stamps the answer on the card's snapshot: a rejection travels as choice=reject.
+  const wrapper = mount(AgentUIInteractionBlock, {
+    props: {
+      block: InteractionBlockSchema.parse({
+        ...activityBlock, state: 'SUBMITTED', submit_action_id: null, submitted_values: { choice: 'reject' },
+      }),
+    },
+  })
+  const summary = wrapper.get('[data-agent-ui-submitted-choice]')
+  expect(summary.text()).toBe('客户跟进·通力电梯 · 已取消')
+  expect(wrapper.text()).not.toContain('历史')
+  expect(wrapper.findAll('button')).toHaveLength(0)
 })

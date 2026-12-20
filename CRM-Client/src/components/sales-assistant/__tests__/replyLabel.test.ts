@@ -249,10 +249,10 @@ describe('assistantCommandReplyLabel', () => {
       '取消（其他）',
     ],
     [
-      'request_edit',
-      { kind: 'request_edit' },
-      makeWaiting('CONFIRMATION', { field: 'activity_write' }),
-      '修改内容',
+      'reopen_confirmation',
+      { kind: 'reopen_confirmation' },
+      null,
+      '回到确认卡',
     ],
     [
       'cancel',
@@ -462,7 +462,7 @@ describe('SalesAssistantChat optimistic user reply bubbles', () => {
     expect(conversationCommand).toHaveBeenCalledTimes(1)
   })
 
-  it('echoes 确认写入, 修改内容, 取消（客户不对）, and 改为电话跟进 for activity confirmation actions', async () => {
+  it('echoes 确认写入, 取消（客户不对）, and 改为电话跟进 for activity confirmation actions', async () => {
     const waiting = makeWaiting('CONFIRMATION', {
       field: 'activity_write',
       prompt: '请确认写入这条沟通记录',
@@ -510,7 +510,6 @@ describe('SalesAssistantChat optimistic user reply bubbles', () => {
           { value: 'confirm', label: '确认写入' },
           { value: 'cancel', label: '取消' },
         ],
-        secondary_action: { value: 'request_edit', label: '修改内容' },
         cancel_reasons: [
           { value: 'wrong_customer', label: '客户不对' },
           { value: 'wrong_content', label: '内容不对' },
@@ -530,16 +529,11 @@ describe('SalesAssistantChat optimistic user reply bubbles', () => {
     expect(userBubbleTexts(mounted)).toContain('确认写入')
     mounted.unmount()
 
-    // 2) Request edit -> 修改内容 (not 修改活动内容)
+    // 2) 「修改内容」 is retired (CRM-296): the card offers no edit button, so no echo can arise from it.
     openConversation.mockResolvedValue(makeConfirmView())
     mounted = mount(SalesAssistantChat)
     await flushPromises()
-    const editBtn = mounted.findAll('button').find((button) => button.text().trim() === '修改内容')
-    expect(editBtn).toBeDefined()
-    await editBtn?.trigger('click')
-    await flushPromises()
-    expect(userBubbleTexts(mounted)).toContain('修改内容')
-    expect(userBubbleTexts(mounted)).not.toContain('修改活动内容')
+    expect(mounted.findAll('button').some((button) => button.text().trim() === '修改内容')).toBe(false)
     mounted.unmount()
 
     // 3) Reject with reason -> 取消（客户不对）

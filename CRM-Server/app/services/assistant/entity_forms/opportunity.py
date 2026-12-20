@@ -26,6 +26,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
     from app.services.assistant.opportunity_form import _FormOptions
 
@@ -287,6 +288,36 @@ class OpportunityForm:
             return {}, {"total_amount": "预计总金额与用户数计算出的标准单价超出有效范围"}
         create.opportunity_name = opportunity_crud._build_opportunity_name(create, ctx.customer)
         return create.model_dump(mode="json"), {}
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """An opportunity of this customer that is the same purchase, by the rule the write itself applies.
+
+        The rule needs a complete, valid form; an unfinished draft has no answer yet and stays distinct here.
+        """
+
+        from pydantic import ValidationError
+
+        from app.core.exceptions import DuplicateRecordError
+        from app.schemas.opportunity import OpportunityCreate
+        from app.services.assistant.opportunity_target_matching import match_opportunity_target
+
+        assert ctx.customer is not None
+        from typing import cast
+
+        canonical, errors = self.validate(ctx, cast("Submitted", dict(values)))
+        if errors:
+            return None
+        try:
+            data = OpportunityCreate.model_validate(canonical)
+        except ValidationError:
+            return None
+        match = match_opportunity_target(db=ctx.db, team_id=ctx.team_id, customer_id=ctx.customer.id, data=data)
+        if match.status != "DUPLICATE" or not match.target_public_ids:
+            return None
+        return DuplicateRecordError(
+            entity="opportunity", existing_id=0, existing_name=str(data.opportunity_name or self.LABEL),
+            detail="已存在相同或无法区分的商机",
+        )
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:  # noqa: ARG002
         # The CRM commits an opportunity together with its approval; entity_tasks awaits it separately.

@@ -186,7 +186,6 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     skip: '已跳过', failed: '处理失败', unknown: '结果待核对',
   }
   const cancelReasons = computed(() => props.block.cancel_reasons ?? [])
-  const confirmationEdit = computed(() => props.block.secondary_action?.value === 'request_edit' ? props.block.secondary_action : null)
   const weeklySuppression = computed(() => props.block.secondary_action?.value === 'suppress_week' ? props.block.secondary_action : null)
   const compactCompletionOption = computed(() => props.block.options[0])
   const compactCompletionSucceeded = computed(() => props.block.state === 'SUBMITTED')
@@ -306,6 +305,17 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   const activityContextStatus = computed(() => activityFact('context_status'))
   const activityLegacyContext = computed(() => activityFact('change_signal'))
   const activityTimeFact = computed(() => activityFact('next_follow_time'))
+  const activityComparisonDate = computed(() => activityFact('comparison_previous_date'))
+  const activityComparisonChange = computed(() => activityFact('comparison_change'))
+  const activityEvidenceQuote = computed(() => activityFact('evidence_quote'))
+  // CRM-296 Q2: a row the owner's last edit moved leaves its slot and is listed below with its old value.
+  // The type row keeps its box, where its options live, and only takes the badge there.
+  const activityChangedFacts = computed(() => props.block.facts.filter(fact => fact.previous_value != null && fact.key !== 'activity_kind'))
+  const activityChangedKeys = computed(() => new Set(props.block.facts.filter(fact => fact.previous_value != null).map(fact => fact.key)))
+  const activityFactUnchanged = (key: string): InteractionBlock['facts'][number] | undefined => {
+    const fact = activityFact(key)
+    return fact !== undefined && fact.previous_value == null ? fact : undefined
+  }
   const activityOpportunity = computed(() => activityFact('opportunity'))
   const activityEvidence = computed(() => activityFact('context_evidence'))
   const activityEvidenceLines = computed(() => (activityEvidence.value?.value ?? '').split('；').map(line => line.trim()).filter(line => line !== ''))
@@ -361,7 +371,17 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
 
   const activityWaitingLabel = computed(() => {
     if (activityHistory.value) return '历史'
-    return activityKindFact.value?.status_label === '未识别 · 需要确认' ? '等待选择类型' : '待确认'
+    return activityKindFact.value?.status_label === '未识别 · 需要确认' ? '等待选择类型' : '等你确认'
+  })
+  // Follow-ups and meeting minutes differ in what gets written; the title names which one this card saves.
+  const activityIsMeeting = computed(() => ['线上会议', '线下会议'].includes(activityKindFact.value?.value ?? ''))
+  const activityTitle = computed(() => {
+    if (activityHistory.value) return activityIsMeeting.value ? '会议纪要' : '客户跟进'
+    return activityIsMeeting.value ? '确认后写入会议纪要' : '确认后写入客户跟进'
+  })
+  const activityQuality = computed(() => {
+    const score = /^(\d+)\s*\/\s*100$/.exec(activityScoreFact.value?.value ?? '')
+    return score === null ? '' : `质量 ${score[1] ?? ''} · ${Number(score[1]) >= 60 ? '通过' : '未通过'}`
   })
   const activityActionOptions = computed(() => {
     const cancel = props.block.options.find(option => option.value === 'cancel')
@@ -401,20 +421,30 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   // 所有不再待处理的交互（含 confirm_activity_write）统一原地收敛为单行只读摘要条。
   // 确认卡里选了「取消」也算已处理，但不该配成功色的对勾。
   const isDeclinedConfirmation = computed(() => (
-    props.block.interaction_type === 'confirmation' && submittedChoiceValue.value === 'cancel'
+    props.block.interaction_type === 'confirmation' && ['cancel', 'reject'].includes(submittedChoiceValue.value ?? '')
   ))
-  const collapsedTitle = computed(() => (
-    isActivityConfirmation.value ? '确认写入客户活动' : props.block.prompt
-  ))
+  const collapsedCustomerName = computed<string | null>(() => {
+    const name = subject.value?.display_name ?? activityFact('customer')?.value ?? null
+    return name !== null && name.trim() !== '' ? name.trim() : null
+  })
+  // 收起后的活动卡：写成「客户跟进·客户」或「会议纪要·客户」，和确认时的标题同一套说法。
+  const collapsedTitle = computed(() => {
+    if (!isActivityConfirmation.value) return props.block.prompt
+    const customer = collapsedCustomerName.value
+    const noun = activityIsMeeting.value ? '会议纪要' : '客户跟进'
+    return customer === null ? noun : `${noun}·${customer}`
+  })
   const collapsedActionLabel = computed<string | null>(() => {
+    if (isActivityConfirmation.value && submittedChoiceValue.value === 'confirm') return '已确认'
+    // A card from history has no submitted value; the server marks it cancelled when its task was cancelled.
+    // A card read back from history carries the answer the server stamped on it (「取消」 is sent as reject).
+    if (isActivityConfirmation.value && ['cancel', 'reject'].includes(submittedChoiceValue.value ?? '')) {
+      return '已取消'
+    }
     if ((submittedChoiceOption.value?.label ?? '') !== '') return submittedChoiceOption.value?.label ?? null
     if (submittedChoiceValue.value === 'confirm') return '确认写入'
     if (submittedChoiceValue.value === 'cancel') return '取消'
     return submittedChoiceValue.value
-  })
-  const collapsedCustomerName = computed<string | null>(() => {
-    const name = subject.value?.display_name ?? activityFact('customer')?.value ?? null
-    return name !== null && name.trim() !== '' ? name.trim() : null
   })
   const collapsedSummary = computed(() => {
     if (submittedTextField.value !== null) {
@@ -427,7 +457,8 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     const title = collapsedTitle.value.trim()
     if (title !== '') parts.push(title)
     if (collapsedActionLabel.value !== null && collapsedActionLabel.value !== '') {
-      parts.push(`已选「${collapsedActionLabel.value}」`)
+      const settled = isActivityConfirmation.value && ['已确认', '已取消'].includes(collapsedActionLabel.value)
+      parts.push(settled ? collapsedActionLabel.value : `已选「${collapsedActionLabel.value}」`)
     }
     if (collapsedCustomerName.value !== null && !title.includes(collapsedCustomerName.value)) {
       parts.push(collapsedCustomerName.value)
@@ -512,13 +543,6 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     selectedValues.value = [value]
     submitting.value = true
     emit('submit', actionId, { choice: value })
-  }
-
-  const submitConfirmationEdit = (): void => {
-    const actionId = props.block.submit_action_id
-    if (controlsDisabled.value || actionId === null || !confirmationEdit.value || confirmationEdit.value.disabled) return
-    submitting.value = true
-    emit('submit', actionId, { choice: 'request_edit' })
   }
 
   const submitDisposition = (suppressWeek: boolean): void => {
@@ -774,7 +798,6 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     dispositionGroups,
     dispositionStateLabels,
     cancelReasons,
-    confirmationEdit,
     weeklySuppression,
     compactCompletionOption,
     compactCompletionSucceeded,
@@ -797,7 +820,16 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     activityScoreFact,
     activityScoreReason,
     activityChangeSummary,
+    activityChangedFacts,
+    activityChangedKeys,
+    activityComparisonChange,
     activityComparisonCurrent,
+    activityComparisonDate,
+    activityEvidenceQuote,
+    activityFactUnchanged,
+    activityIsMeeting,
+    activityQuality,
+    activityTitle,
     activityComparisonPrevious,
     activityContextStatus,
     activityLegacyContext,
@@ -843,7 +875,6 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     reviseActivityKind,
     submitConfirmationCancel,
     handleOptionClick,
-    submitConfirmationEdit,
     submitDisposition,
     completeCompactTask,
     updateFieldValue,

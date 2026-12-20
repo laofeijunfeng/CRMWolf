@@ -637,7 +637,7 @@ def test_every_refusal_phrase_is_caught_wherever_it_appears(phrase: str) -> None
             failure.startswith(f"refusal_phrase:{phrase}@") for failure in verdict.failures
         ), verdict.failures
         assert not verdict.passed
-    for kind in ("answer", "ask", "cannot_answer", "handoff_write", "answer_wait"):
+    for kind in ("answer", "ask", "cannot_answer", "nominate_write", "answer_wait"):
         assert loop_eval.zero_refusal_kind(_obs(loop_outcome=_outcome(kind))).passed
     for kind in ("stopped", "budget_exhausted", "error"):
         assert not loop_eval.zero_refusal_kind(_obs(loop_outcome=_outcome(kind))).passed

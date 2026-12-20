@@ -394,7 +394,8 @@ test('s3 follow-up confirmation card', async ({ page }) => {
   const checks = {
     confirm: await page.getByRole('button', { name: '确认写入' }).last().isVisible({ timeout: 3_000 }).catch(() => false),
     cancel: await page.getByRole('button', { name: '取消', exact: true }).last().isVisible().catch(() => false),
-    edit: await page.getByRole('button', { name: '修改内容' }).first().isVisible().catch(() => false),
+    // CRM-296: 「修改内容」 is retired; the card must not offer it.
+    edit: !(await page.getByRole('button', { name: '修改内容' }).first().isVisible().catch(() => false)),
     changeKind: await page.getByRole('button', { name: /改为线下/ }).first().isVisible().catch(() => false),
     draft: await page.getByText('整理稿', { exact: true }).first().isVisible().catch(() => false),
     original: await page.getByText('对照原文').first().isVisible().catch(() => false),
@@ -408,8 +409,8 @@ test('s3 follow-up confirmation card', async ({ page }) => {
   record({
     id: 's3',
     scene: '跟进整理稿确认卡',
-    expected: '跟进徽章、整理稿、锁定字段、评分、对照原文、确认写入 / 修改内容 / 取消、改为线下 / 跟进。',
-    actual: `到达=${reached} 整理稿=${checks.draft} 锁标=${checks.lock} 评分=${checks.score} 原文=${checks.original} 确认=${checks.confirm} 修改内容=${checks.edit} 改类型=${checks.changeKind} 取消=${checks.cancel}`,
+    expected: '跟进徽章、整理稿、锁定字段、评分、对照原文、确认写入 / 取消、改为线下 / 跟进；没有「修改内容」按钮。',
+    actual: `到达=${reached} 整理稿=${checks.draft} 锁标=${checks.lock} 评分=${checks.score} 原文=${checks.original} 确认=${checks.confirm} 无修改内容按钮=${checks.edit} 改类型=${checks.changeKind} 取消=${checks.cancel}`,
     verdict: reached && checks.confirm && checks.draft && checks.lock && checks.score && checks.original && checks.cancel && checks.edit && checks.changeKind
       ? 'pass' : reached ? 'gap' : 'blocked',
     expectedShot: 'screenshots/expected-s3.png',
@@ -474,7 +475,7 @@ test('s4 meeting confirmation card', async ({ page }) => {
     score: await page.getByText(/\/ 100/).first().isVisible().catch(() => false),
     bound: await page.getByText('已绑定', { exact: true }).first().isVisible().catch(() => false),
     changeKind: await page.getByRole('button', { name: /改为线下/ }).first().isVisible().catch(() => false),
-    edit: await page.getByRole('button', { name: '修改内容' }).first().isVisible().catch(() => false),
+    edit: !(await page.getByRole('button', { name: '修改内容' }).first().isVisible().catch(() => false)),
     confirm: await page.getByRole('button', { name: '确认写入' }).last().isVisible().catch(() => false)
   }
   const reached = snap?.waiting?.type === 'CONFIRMATION' && snap.waiting.field === 'activity_write'
@@ -483,7 +484,7 @@ test('s4 meeting confirmation card', async ({ page }) => {
     id: 's4',
     scene: '会议纪要确认卡',
     expected: '线上会议徽章、主题、背景、关键讨论、参会角色、行动项、已绑定、评分、确认/修改/取消、改为线下 / 跟进。',
-    actual: `到达=${reached} kind=${snap?.activity_kind ?? ''} 线上=${checks.kind} 背景=${checks.background} 讨论=${checks.discuss} 参会=${checks.people} 行动项=${checks.actions} 评分=${checks.score} 绑定=${checks.bound} 修改内容=${checks.edit} 改类型=${checks.changeKind} 确认=${checks.confirm}`,
+    actual: `到达=${reached} kind=${snap?.activity_kind ?? ''} 线上=${checks.kind} 背景=${checks.background} 讨论=${checks.discuss} 参会=${checks.people} 行动项=${checks.actions} 评分=${checks.score} 绑定=${checks.bound} 无修改内容按钮=${checks.edit} 改类型=${checks.changeKind} 确认=${checks.confirm}`,
     verdict: reached && checks.confirm && checks.kind && checks.discuss && checks.people && checks.actions && checks.score && checks.bound && checks.background && checks.changeKind
       ? 'pass' : reached ? 'gap' : 'blocked',
     expectedShot: 'screenshots/expected-s4.png',

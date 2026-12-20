@@ -434,7 +434,14 @@ def test_build_user_prompt_adds_the_context_keys_only_when_present() -> None:
         )
 
     bare = payload()
-    assert sorted(bare) == ["catalog", "mode", "mode_instruction", "observations", "question", "tools", "wait"]
+    # The write catalogue and page targets are always present: an empty list is the model's evidence
+    # that this role may not nominate any write, and never-null keeps the prompt shape stable.
+    assert sorted(bare) == [
+        "catalog", "mode", "mode_instruction", "observations", "page_targets", "question", "tools",
+        "wait", "write_capabilities",
+    ]
+    assert {"activity", "contact_create"} <= {item["key"] for item in bare["write_capabilities"]}
+    assert len(bare["page_targets"]) > 0
     assert "records" not in payload(records=[])
     assert "user_preferences" not in payload(preferences=LoopUserPreferences())
     only_role = payload(preferences=LoopUserPreferences(role_text="销售"))

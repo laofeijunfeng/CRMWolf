@@ -245,6 +245,31 @@ def request_entry(db: Session, conversation: AssistantConversation, key: str) ->
     )
 
 
+def task_by_create_key(
+    db: Session, conversation: AssistantConversation, key: str
+) -> AssistantTask | None:
+    """The task a write nomination already opened under this create key, if any (lease-recovered retry)."""
+
+    from app.models.assistant_turn import AssistantRequest
+
+    request = (
+        db.query(AssistantRequest)
+        .filter_by(
+            team_id=conversation.team_id, user_id=conversation.user_id, client_request_id=key,
+        )
+        .one_or_none()
+    )
+    if request is None:
+        return None
+    return (
+        db.query(AssistantTask)
+        .filter_by(
+            id=request.task_id, team_id=conversation.team_id, user_id=conversation.user_id,
+        )
+        .one_or_none()
+    )
+
+
 def page(
     db: Session, conversation: AssistantConversation, *, before: int | None = None, limit: int = 30
 ) -> tuple[list[AssistantConversationEntry], int | None]:

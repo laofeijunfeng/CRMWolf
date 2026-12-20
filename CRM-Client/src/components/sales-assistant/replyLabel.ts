@@ -139,7 +139,7 @@ export function assistantCommandReplyLabel(
     const reason = input.reason !== undefined ? REJECT_REASON_LABELS[input.reason] : undefined
     return reason !== undefined ? `取消（${reason}）` : '取消'
   }
-  if (input.kind === 'request_edit') return '修改内容'
+  if (input.kind === 'reopen_confirmation') return '回到确认卡'
   if (input.kind === 'submit_form') {
     if (input.choice === 'cancel') {
       return waiting?.type === 'CONFIRMATION_EDIT' ? '取消修改' : '取消'

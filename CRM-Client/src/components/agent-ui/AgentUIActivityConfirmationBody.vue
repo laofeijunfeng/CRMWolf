@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 活动记录确认卡正文：事实、类型、依据
+// 活动记录确认卡正文：事实、类型、已改行、和上次跟进相比、依据
+import { computed } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
@@ -11,11 +12,16 @@ import { useInjectedAgentInteraction } from './useAgentInteractionState'
 
 const {
   activityChangeSummary,
+  activityChangedFacts,
+  activityChangedKeys,
+  activityComparisonChange,
   activityComparisonCurrent,
+  activityComparisonDate,
   activityComparisonPrevious,
   activityContextStatus,
   activityEvidenceLines,
-  activityFact,
+  activityEvidenceQuote,
+  activityFactUnchanged,
   activityHistory,
   activityHistoryHeadingRef,
   activityIgnoredNoise,
@@ -29,7 +35,6 @@ const {
   activityTimeFact,
   basisOpen,
   block,
-  confirmationEdit,
   controlsDisabled,
   isActive,
   kindEditorOpen,
@@ -42,59 +47,136 @@ const {
   showActivityHistory,
   showActivityOrganizingBasis
 } = useInjectedAgentInteraction()
+
+const customerFact = computed(() => activityFactUnchanged('customer'))
+const communicationTimeFact = computed(() => activityFactUnchanged('communication_time'))
+const participantsFact = computed(() => activityFactUnchanged('participants'))
+const summaryFact = computed(() => activityFactUnchanged('summary'))
+const nextActionFact = computed(() => activityFactUnchanged('next_action'))
+const commitmentFact = computed(() => activityFactUnchanged('customer_commitment'))
+const followTimeFact = computed(() => activityFactUnchanged('next_follow_time'))
+const metaVisible = computed(() => Boolean(
+  commitmentFact.value || nextActionFact.value || followTimeFact.value
+))
+const peopleVisible = computed(() => Boolean(communicationTimeFact.value || participantsFact.value))
+const kindChanged = computed(() => activityChangedKeys.value.has('activity_kind'))
+// 改动集中的行排在未改行下方；类型行改动时整块下移，选项编辑器跟着走。
+const kindSectionClass = computed(() => (kindChanged.value ? 'order-10' : ''))
+// 「和上次跟进相比」只展示服务端核对过的那一条变化；旧卡只有说明文字时照旧显示说明。
+const showActivityComparison = computed(() => Boolean(activityComparisonChange.value || activityChangeSummary.value))
+const evidenceParts = computed(() => {
+  const parts: string[] = []
+  if ((activityEvidenceQuote.value?.value ?? '') !== '') parts.push(`依据原话：「${activityEvidenceQuote.value?.value ?? ''}」`)
+  const kindBasis = activitySourceFolded.value
+  if (kindBasis !== '' && activityKindFact.value !== undefined) parts.push(`类型依据：${kindBasis}`)
+  return parts
+})
 </script>
 
 <template>
   <div class="grid min-w-0 gap-space-3 px-space-4 pb-space-4 pt-space-3">
     <section class="grid min-w-0 gap-space-3" data-activity-group="write">
       <p
-        v-if="activityFact('customer')"
+        v-if="customerFact"
         class="m-0 flex flex-wrap items-center gap-space-1 text-body"
         data-activity-customer
       >
-        <b class="font-medium text-foreground">{{ activityFact('customer')?.value }}</b>
+        <b class="font-medium text-foreground">{{ customerFact.value }}</b>
         <span class="text-muted-foreground" aria-hidden="true">/</span>
         <span class="text-muted-foreground">客户活动</span>
       </p>
-      <div v-if="activityFact('summary')" data-activity-summary>
-        <ActivityMarkdownContent :content="activityFact('summary')?.value ?? ''" />
+      <!-- 时间与参与人：确认前能核对这次沟通发生在何时、和谁。 -->
+      <dl
+        v-if="peopleVisible"
+        class="m-0 grid gap-space-1 border-t border-hairline pt-space-3"
+        data-activity-people
+      >
+        <div
+          v-if="communicationTimeFact"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="communication_time"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">时间</dt>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">
+            {{ communicationTimeFact.value }}<span v-if="communicationTimeFact.status_label" class="text-muted-foreground">（{{ communicationTimeFact.status_label }}）</span>
+          </dd>
+        </div>
+        <div
+          v-if="participantsFact"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="participants"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">参与人</dt>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ participantsFact.value }}</dd>
+        </div>
+      </dl>
+      <div v-if="summaryFact" data-activity-summary>
+        <ActivityMarkdownContent :content="summaryFact.value" />
       </div>
       <dl
-        v-if="activityFact('next_action') || activityFact('customer_commitment') || activityFact('next_follow_time')"
+        v-if="metaVisible"
         class="m-0 grid gap-space-1 border-t border-hairline pt-space-3"
         data-activity-meta
       >
         <div
-          v-if="activityFact('customer_commitment')"
+          v-if="commitmentFact"
           class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
           data-activity-prop="customer_commitment"
         >
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">客户承诺</dt>
-          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('customer_commitment')?.value }}</dd>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ commitmentFact.value }}</dd>
         </div>
         <div
-          v-if="activityFact('next_action')"
+          v-if="nextActionFact"
           class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
           data-activity-prop="next_action"
         >
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">下一步</dt>
-          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ activityFact('next_action')?.value }}</dd>
+          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ nextActionFact.value }}</dd>
         </div>
         <div
-          v-if="activityFact('next_follow_time')"
+          v-if="followTimeFact"
           class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
           data-activity-prop="next_follow_time"
         >
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">跟进时间</dt>
           <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">
-            <span data-activity-time-value>{{ activityFact('next_follow_time')?.value }}</span><span v-if="activityTimeFact?.status_label" class="text-muted-foreground">（{{ activityTimeFact.status_label }}）</span>
+            <span data-activity-time-value>{{ followTimeFact.value }}</span><span v-if="followTimeFact.status_label" class="text-muted-foreground">（{{ followTimeFact.status_label }}）</span>
           </dd>
         </div>
       </dl>
     </section>
+
+    <!-- 本次改动：未改字段在上，刚改的集中排在下方，旧值划掉。 -->
+    <section
+      v-if="activityChangedFacts.length > 0"
+      class="grid min-w-0 gap-space-1 border-t border-hairline pt-space-2"
+      data-activity-changed
+    >
+      <h3 class="m-0 text-caption font-semibold text-foreground">本次改动</h3>
+      <dl class="m-0 grid gap-space-1">
+        <div
+          v-for="fact in activityChangedFacts"
+          :key="fact.key"
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          :data-activity-changed-prop="fact.key"
+        >
+          <dt class="flex flex-wrap items-center gap-space-1 text-caption leading-[var(--line-height-body)] text-muted-foreground">
+            {{ fact.label }}
+            <StatusBadge status="已改" type="agentFact" size="small" />
+          </dt>
+          <dd class="m-0 grid min-w-0 gap-space-0.5 text-body [overflow-wrap:anywhere]">
+            <span class="text-muted-foreground line-through" :data-activity-previous-value="fact.key">{{ fact.previous_value }}</span>
+            <span class="font-medium text-foreground">{{ fact.value }}</span>
+          </dd>
+        </div>
+      </dl>
+    </section>
+
     <section
       v-if="activityKindFact"
       class="grid min-w-0 gap-space-2 rounded-md bg-muted p-space-3"
+      :class="kindSectionClass"
       data-activity-group="activity_kind"
     >
       <dl class="m-0">
@@ -105,9 +187,20 @@ const {
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">活动类型</dt>
           <dd class="m-0 min-w-0">
             <div class="flex flex-wrap items-center gap-space-2">
+              <span
+                v-if="kindChanged"
+                class="text-body text-muted-foreground line-through"
+                data-activity-previous-value="activity_kind"
+              >{{ activityKindFact.previous_value }}</span>
               <span class="text-body font-medium text-foreground">{{ activityKindFact.value }}</span>
               <StatusBadge
-                v-if="activityKindFact.status_label && !activityHistory"
+                v-if="kindChanged"
+                status="已改"
+                type="agentFact"
+                size="small"
+              />
+              <StatusBadge
+                v-else-if="activityKindFact.status_label && !activityHistory"
                 :status="activityKindFact.status_label"
                 type="agentFact"
                 size="small"
@@ -148,13 +241,31 @@ const {
         />
       </div>
       <p
-        v-if="kindOptionsVisible(activityKindFact) && confirmationEdit && activityKindFact.status_label !== '未识别 · 需要确认'"
+        v-if="kindOptionsVisible(activityKindFact) && activityKindFact.status_label !== '未识别 · 需要确认'"
         class="m-0 text-caption text-muted-foreground"
         data-agent-ui-kind-family-hint
-      >会议和跟进之间换类型需要重新整理内容，请点下方“修改内容”。</p>
+      >会议和跟进之间不能在这里换类型；要换请取消后重新说一次。</p>
     </section>
-    <section v-if="activityChangeSummary" class="grid gap-space-1" data-activity-change>
-      <p class="m-0 text-body text-foreground">{{ activityChangeSummary.value }}</p>
+
+    <section
+      v-if="showActivityComparison"
+      class="grid gap-space-1 border-t border-hairline pt-space-2 order-20"
+      data-activity-change
+      data-activity-group="comparison"
+    >
+      <h3 class="m-0 text-caption font-semibold text-foreground" data-activity-comparison-heading>
+        和上次跟进{{ activityComparisonDate ? `（${activityComparisonDate.value}）` : '' }}相比
+      </h3>
+      <dl v-if="activityComparisonChange" class="m-0">
+        <div class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]">
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">变化</dt>
+          <dd class="m-0 grid min-w-0 gap-space-0.5">
+            <span class="text-body text-foreground">{{ activityComparisonChange.value }}</span>
+            <p v-if="activityComparisonChange.source" class="m-0 text-caption text-muted-foreground">{{ activityComparisonChange.source }}</p>
+          </dd>
+        </div>
+      </dl>
+      <p v-else-if="activityChangeSummary" class="m-0 text-body text-foreground">{{ activityChangeSummary.value }}</p>
       <Button
         type="button"
         variant="link"
@@ -166,10 +277,17 @@ const {
         查看对比依据
       </Button>
     </section>
+
+    <p
+      v-if="evidenceParts.length > 0"
+      class="m-0 border-t border-hairline pt-space-2 text-caption text-muted-foreground order-20 [overflow-wrap:anywhere]"
+      data-activity-evidence
+    >{{ evidenceParts.join(' · ') }}</p>
+
     <Collapsible
       v-if="showActivityBasis"
       v-model:open="basisOpen"
-      class="grid gap-0 border-t border-hairline pt-space-1"
+      class="grid gap-0 border-t border-hairline pt-space-1 order-20"
       data-activity-basis
       data-activity-group="context"
     >

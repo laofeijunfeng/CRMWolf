@@ -192,30 +192,31 @@ async def test_the_trace_reads_back_only_for_its_owner(db, http):
 
 
 @pytest.mark.asyncio
-async def test_handoff_and_wait_answers_keep_their_loop_trace(db):
+async def test_write_nominations_and_wait_answers_keep_their_loop_trace(db):
     handoff = LoopResult(
-        kind="handoff_write",
+        kind="nominate_write",
+        write_nomination={"capability": "activity"},
+        read_only=False,
         trace=[
             LoopTraceStep(
                 step=1,
-                title="转交写入流程",
+                title="提名写入",
                 status="COMPLETED",
                 elapsed_ms=3,
                 model_ms=3,
                 model_calls=[LoopTraceModelCall(stage="judge", model="team-model", duration_ms=3, result="success")],
             )
         ],
-        read_only=False,
     )
     service = loop_service(Loop(handoff))
     state = service.open(db, team_id=1, user_id=2)
-    await service.submit_text(db, team_id=1, user_id=2, request=text(state, "帮我记一条今天的沟通", "trace-handoff"))
+    await service.submit_text(db, team_id=1, user_id=2, request=text(state, "帮我记一条今天的沟通", "trace-write"))
 
     stored = entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
     view = build_entry_trace(stored)
-    assert view.outcome == "handoff_write" and view.attempts == 1
-    assert [(step.title, step.model_calls[0].model) for step in view.steps] == [("转交写入流程", "team-model")]
-    # A write handoff keeps the write flow's own stage card; the loop steps are not added as a second block.
+    assert view.outcome == "nominate_write" and view.attempts == 1
+    assert [(step.title, step.model_calls[0].model) for step in view.steps] == [("提名写入", "team-model")]
+    # A nominated write keeps the write flow's own stage card; the loop steps are not added as a second block.
     assert stored.command_json.get("process_steps") is None
 
 

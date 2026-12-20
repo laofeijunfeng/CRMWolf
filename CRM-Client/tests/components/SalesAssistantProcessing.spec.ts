@@ -138,7 +138,7 @@ describe('durable processing and recovery in a continuous conversation', () => {
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text() === '确认写入')?.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('写入客户活动')
+    expect(wrapper.text()).toContain('确认后写入客户跟进')
     expect(wrapper.text()).not.toContain('判断活动类型')
     finish?.()
     await flushPromises()

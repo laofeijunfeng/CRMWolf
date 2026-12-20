@@ -207,6 +207,7 @@
       "reprocess_turn_id": "turn-9",
       "follow_up_disposition": null,
       "proposal_outcome": "proposal_rejected",
+      "edits": null,
       "reconciliation_required": false,
       "profile_proposals": [
         {
@@ -271,6 +272,7 @@
             "name": "杭州云栖科技"
           }
         ],
+        "merged_write_card": false,
         "reask_text": null
       },
       {
@@ -406,6 +408,7 @@
           "reprocess_turn_id": null,
           "follow_up_disposition": null,
           "proposal_outcome": null,
+          "edits": null,
           "reconciliation_required": false,
           "profile_proposals": null
         },
@@ -495,6 +498,7 @@
         },
         "explicit_action": null,
         "records": [],
+        "merged_write_card": false,
         "reask_text": null
       },
       {
@@ -636,6 +640,7 @@
           "reprocess_turn_id": null,
           "follow_up_disposition": null,
           "proposal_outcome": null,
+          "edits": null,
           "reconciliation_required": false,
           "profile_proposals": null
         },
@@ -647,6 +652,7 @@
         "projection": null,
         "explicit_action": null,
         "records": [],
+        "merged_write_card": false,
         "reask_text": null
       }
     ],
@@ -747,6 +753,7 @@
         "reprocess_turn_id": null,
         "follow_up_disposition": null,
         "proposal_outcome": null,
+        "edits": null,
         "reconciliation_required": false,
         "profile_proposals": null
       },
@@ -875,6 +882,7 @@
         "reprocess_turn_id": null,
         "follow_up_disposition": null,
         "proposal_outcome": null,
+        "edits": null,
         "reconciliation_required": false,
         "profile_proposals": null
       },

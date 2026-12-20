@@ -27,7 +27,7 @@ export function resolveInteractionCommand(block: InteractionBlock, source: TaskW
     if (suppressWeek !== undefined && typeof suppressWeek !== 'boolean') return null
     return send({ kind: 'submit_field', choices, ...(suppressWeek !== undefined ? { suppress_week: suppressWeek } : {}) })
   }
-  if (block.secondary_action?.value === 'request_edit' && choice === 'request_edit') return send({ kind: 'request_edit' })
+  // 「修改内容」 is retired: no command maps to it any more, and an old client's click is not a command.
   if (choice === 'request_edit') return null
   if (typeof values['revise_activity_kind'] === 'string') {
     // 行内改类型只换元数据：回带确认卡的 form_revision，服务端据此拒绝过期的卡。

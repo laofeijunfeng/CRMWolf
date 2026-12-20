@@ -20,6 +20,7 @@ from app.services.assistant.entity_forms import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 NAME = FieldSpec("deployment_name", "部署名称", required=True, max_length=100)
@@ -95,6 +96,18 @@ class DeploymentForm:
         if address is not None and not _SCHEME.match(address):
             errors["server_address"] = "服务器地址要以 http:// 或 https:// 开头"
         return {"deployment_name": name, "server_address": address, "is_default": DEFAULT.flag(submitted)}, errors
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """A deployment of this customer with the same normalized server address."""
+
+        from app.crud.crud_deployment import deployment_info_crud
+
+        assert ctx.customer is not None
+        raw = values.get("server_address")
+        return deployment_info_crud.find_duplicate(
+            ctx.db, customer_id=ctx.customer.id, team_id=ctx.team_id,
+            server_address=clean_address(str(raw)) if raw else None,
+        )
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:
         from pydantic import ValidationError

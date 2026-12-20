@@ -35,8 +35,13 @@ if TYPE_CHECKING:
 # ruff: noqa: RUF001
 
 CONFIRM_PROMPT = "确认后写入这条客户活动？"
-RECONCILE_WRITTEN_MESSAGE = "已核对：客户活动已写入，正在继续后续整理。"
-RECONCILE_NOT_WRITTEN_MESSAGE = "已核对：上次确认未写入客户活动，已恢复确认卡片，可继续确认、修改或取消。"
+# A permission change is the one refusal that is known to have written nothing: the check runs before the
+# write. The organized content stays, and the card can be signed again once the owner is back in charge.
+PERMISSION_REFUSED_MESSAGE = (
+    "保存前复核时发现你已不负责这家客户，所以没有写入。整理好的内容还在；权限恢复后可以回到确认卡。"
+)
+RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存，这条跟进在客户追踪。正在继续后续整理。"
+RECONCILE_NOT_WRITTEN_MESSAGE = "核对完成：上次确认没有写入，已回到确认卡，可以继续确认、修改或取消。"
 RECONCILE_NOOP_MESSAGE = "当前任务无需核对。"
 ActivityReconcileOutcome = Literal["WRITTEN", "NOT_WRITTEN", "STILL_UNKNOWN", "NOOP"]
 
@@ -361,18 +366,25 @@ async def execute_confirmation(
         raise ValueError("confirmation does not match the frozen activity")
     write = await writer.write_activity(db, task=task, command=command)
     if not write.success:
+        code = write.error_code or "ACTIVITY_WRITE_FAILED"
         result = apply_task_update(
             db,
             task,
             TaskUpdate(
                 clear_waiting=True,
-                error_code=write.error_code or "ACTIVITY_WRITE_FAILED",
+                error_code=code,
+                # The frozen content is kept as is; only its right to be confirmed is withdrawn here.
                 authority=TaskAuthority(frozen_activity_command={**command, "execution_status": "REJECTED"}),
                 action_actor="SYSTEM",
                 action_name="reject_activity_write",
-                action_result={"accepted": False, "code": write.error_code},
+                action_result={
+                    "accepted": False, "code": code,
+                    **({"reopenable": True, "confirmation": waiting} if code == "PERMISSION_DENIED" else {}),
+                },
             ),
         )
+        if code == "PERMISSION_DENIED":
+            return result.task, PERMISSION_REFUSED_MESSAGE
         return result.task, "本次确认未写入客户活动；请检查客户权限或重新整理稿件。"
     settled, receipt_message = settle_activity_confirmation_receipt(
         db,
@@ -592,6 +604,117 @@ def revise_frozen_activity_kind(
             },
             event_type="user_choice",
             event_key=f"kind:{updated['fingerprint'][:24]}",
+            correlation_id=waiting.action_id,
+        ),
+    )
+    return result.task, TaskWaiting.model_validate(
+        {
+            **waiting.model_dump(),
+            "action_id": result.task.waiting_json["action_id"],
+            "expected_version": result.task.version,
+        }
+    )
+
+
+def refused_card_marks(db: Session, task: AssistantTask) -> dict[str, str]:
+    """Edit marks of the card a permission change retired: what its own last edit had moved."""
+
+    from app.models.assistant import AssistantAction
+    from app.services.assistant.activity_marks import EDIT_FACT_KEYS
+
+    refused = (
+        db.query(AssistantAction)
+        .filter(
+            AssistantAction.team_id == task.team_id,
+            AssistantAction.task_id == task.id,
+            AssistantAction.action == "reject_activity_write",
+        )
+        .order_by(AssistantAction.id.desc())
+        .first()
+    )
+    confirmation = (refused.result_json or {}).get("confirmation") if refused is not None else None
+    refused_action_id = confirmation.get("action_id") if isinstance(confirmation, dict) else None
+    if not isinstance(refused_action_id, str):
+        return {}
+    edits = (
+        db.query(AssistantAction)
+        .filter(
+            AssistantAction.team_id == task.team_id,
+            AssistantAction.task_id == task.id,
+            # A card re-signed after a refusal carries the marks of the card it restored.
+            AssistantAction.action.in_(("edit_activity_draft", "correct_activity_draft", "reopen_confirmation")),
+        )
+        .order_by(AssistantAction.id.desc())
+        .limit(20)
+        .all()
+    )
+    for row in edits:
+        result = row.result_json or {}
+        signed = result.get("confirmation")
+        if not isinstance(signed, dict) or signed.get("action_id") != refused_action_id:
+            continue
+        previous = (row.input_json or {}).get("previous")
+        if not isinstance(previous, dict):
+            return {}
+        return {key: str(value)[:10000] for key, value in previous.items() if key in EDIT_FACT_KEYS.values() and value}
+    return {}
+
+
+def reopenable_activity_refusal(task: AssistantTask) -> bool:
+    """Whether ``reopen_confirmation`` may sign this task's card again.
+
+    True only for a pending activity whose card a permission change retired after the server verified,
+    before anything was written, that nothing would be. Every other closed card stays closed.
+    """
+
+    command = load_authority(task).frozen_activity_command
+    if not (
+        task.status == AssistantTaskStatus.ACTIVE
+        and task.task_kind == "customer_activity"
+        and task.waiting_type is None
+        and task.last_error_code == "PERMISSION_DENIED"
+        and isinstance(command, dict)
+        and command.get("execution_status") == "REJECTED"
+        and isinstance(command.get("fingerprint"), str)
+        and not any(item.get("kind") == "customer_activity" for item in task.committed_json or [])
+    ):
+        return False
+    return command["fingerprint"] == command_fingerprint(command)
+
+
+def reopen_activity_confirmation(db: Session, task: AssistantTask) -> tuple[AssistantTask, TaskWaiting]:
+    """Sign again the card a permission change retired; the frozen content is not rebuilt or re-scored.
+
+    The new card carries the same command, customer, source provenance and business ``draft_version``
+    under a fresh action id, so confirming it re-checks the permission exactly as the first card did.
+    """
+
+    command = load_authority(task).frozen_activity_command
+    if not isinstance(command, dict) or not reopenable_activity_refusal(task):
+        raise ValueError("only an activity refused by a permission change can be confirmed again")
+    fingerprint = str(command["fingerprint"])
+    restored = {**command, "execution_status": "PENDING"}
+    waiting = build_confirmation_waiting_from_command(task, restored)
+    result = apply_task_update(
+        db,
+        task,
+        TaskUpdate(
+            clear_error_code=True,
+            waiting=waiting,
+            authority=load_authority(task).model_copy(update={"frozen_activity_command": restored}),
+            action_actor="USER",
+            action_name="reopen_confirmation",
+            # The card is the same content, so the rows the owner's edit moved keep their marks.
+            action_input={"previous": refused_card_marks(db, task)},
+            action_result={
+                "reopened": True, "fingerprint": fingerprint, "confirmation": waiting.model_dump(mode="json"),
+            },
+            event_type=(
+                "meeting_card"
+                if task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}
+                else "follow_up_card"
+            ),
+            event_key=f"card:{waiting.action_id}",
             correlation_id=waiting.action_id,
         ),
     )

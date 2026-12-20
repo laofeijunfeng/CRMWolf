@@ -3,7 +3,7 @@
 The coordinator hands every non-activity task here; activity intake never sees entity tasks.
 Text never writes: only a submitted form claims, writes and records one attributable CRM effect.
 """
-# ruff: noqa: RUF001 -- Chinese user-facing copy uses native punctuation.
+# ruff: noqa: RUF001, RUF002, RUF003 -- Chinese copy, docstrings and comments use native punctuation.
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import json
 import logging
 import re
 from time import monotonic
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from sqlalchemy import update as sql_update
@@ -23,6 +23,7 @@ from app.services.assistant.capability_registry import (
     CONTACT_CREATE,
     CONTACT_SUPPLEMENT,
     CUSTOMER_CREATE,
+    DEPLOYMENT_CREATE,
     ENTITIES,
     INVOICE_TITLE_CREATE,
     OPPORTUNITY_CREATE,
@@ -62,6 +63,8 @@ from app.services.assistant.task_state import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from sqlalchemy.orm import Session
 
     from app.core.exceptions import DuplicateRecordError
@@ -70,6 +73,7 @@ if TYPE_CHECKING:
     from app.schemas.assistant import PendingEntityDraftView
     from app.services.assistant.contracts import ProfileProposalItem
     from app.services.assistant.coordinator import AssistantInput, CoordinatorOutcome
+    from app.services.assistant.entity_forms import Submitted
     from app.services.assistant.events import ProgressReporter
     from app.services.assistant.reply_cards import ReplyCategory
 
@@ -77,6 +81,17 @@ logger = logging.getLogger(__name__)
 
 CUSTOMER_FIELD = "customer"
 NEW_CUSTOMER = "new_customer"
+# 保存前查重 (CRM-296 Q3): a hit on the CRM's own repeat key offers only 「用已有的，不新建」 or cancel.
+DUPLICATE_FIELD = "entity_duplicate"
+USE_EXISTING = "use_existing"
+_DUPLICATE_CANCEL = "cancel"
+_DUPLICATE_KEYS: dict[str, str] = {
+    CONTACT_CREATE: "手机号",
+    INVOICE_TITLE_CREATE: "税号",
+    DEPLOYMENT_CREATE: "服务器地址",
+    CUSTOMER_CREATE: "名称",
+    OPPORTUNITY_CREATE: "名称与产品",
+}
 CONTACT_FIELD = "contact_select"
 CONTACT_CONFLICT_FIELD = "contact_mobile_conflict"
 CREATE_NEW_CONTACT = "create_new_contact"
@@ -355,6 +370,8 @@ async def handle_entity_task(
         # Typed beside the candidates (or answering 「存到哪个客户」): the name to look up next.
         entity = _entity(task).model_copy(update={"customer_name": (user_input.text or "").strip()[:200]})
         return _resolve_customer(db, task, module, user, entity)
+    if waiting.field == DUPLICATE_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
+        return _use_existing(db, task, module, user, user_input.choice)
     if waiting.field == CONTACT_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
         return _select_contact(db, task, module, user, user_input.choice)
     if waiting.field == CONTACT_CONFLICT_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
@@ -740,6 +757,12 @@ def _issue_form(
         prompt = f"新建{form.LABEL}"
     revision = task.version
     submitted = entity.submitted.get(form.KIND)
+    if errors is None:
+        # 保存前查重: the repeat key is checked before the card, so the owner never fills a form the
+        # CRM would refuse. A correction round is left alone; the write-time guard still applies.
+        existing = _prepared_duplicate(form, ctx, values, submitted)
+        if existing is not None:
+            return _offer_existing(db, task, module, form, user, entity, existing, inline=inline, fence=fence)
     form_fields = form.fields(ctx, values, submitted, errors or {})[:20]
     if flag_cleared:
         # Options that disappeared since the draft was parked are cleared by render; say so (D20).
@@ -760,6 +783,149 @@ def _issue_form(
         action_result={"errors": sorted(errors)} if errors else {},
     ))
     return _outcome(result.task, prompt)
+
+
+def _prepared_duplicate(
+    form: EntityFormModule, ctx: FormContext, values: Mapping[str, EntityFieldValue],
+    submitted: dict[str, JsonValue] | None,
+) -> DuplicateRecordError | None:
+    """The record the CRM would refuse to duplicate for what the form shows now; a failed lookup fails open."""
+
+    if form.KIND != CUSTOMER_CREATE and ctx.customer is None:
+        return None
+    raw: dict[str, object] = {key: item.value for key, item in values.items()}
+    if submitted:
+        raw.update(cast("dict[str, object]", {key: item for key, item in submitted.items() if key in form.FIELD_KEYS}))
+    try:
+        return form.find_existing(ctx, raw)
+    except SQLAlchemyError:
+        logger.warning(
+            "assistant entity pre-save duplicate check failed task=%s kind=%s", ctx.task.public_id, form.KIND,
+            exc_info=True,
+        )
+        return None
+
+
+def _offer_existing(
+    db: Session, task: AssistantTask, module: EntityFormModule, form: EntityFormModule, user: User,
+    entity: EntityDraft, existing: DuplicateRecordError, *, inline: bool, fence: bool,
+) -> CoordinatorOutcome:
+    """A hit offers only 「用已有的，不新建」 (or cancel): no path leads to a write the CRM would refuse.
+
+    An existing customer the owner may not view is never named or offered; they only learn it exists.
+    """
+
+    if form.KIND == CUSTOMER_CREATE:
+        from app.models.customer import Customer
+
+        row = db.query(Customer).filter(
+            Customer.team_id == task.team_id, Customer.id == existing.existing_id,
+        ).one_or_none()
+        if row is None or not _can_view_customer(db, task, user, row):
+            return _issue_form(db, task, module, user, entity, inline=inline,
+                               errors={"account_name": "已存在，请联系负责人"}, action_name="entity_duplicate_hidden")
+        prompt = f"客户「{row.account_name}」已存在"
+    else:
+        key = _DUPLICATE_KEYS.get(form.KIND, "重复项")
+        prompt = f"已经有这条{form.LABEL}了（{key}相同）：{existing.existing_name}"
+    waiting = TaskWaiting(
+        type=AssistantWaitingType.OBJECT_SELECTION, field=DUPLICATE_FIELD,
+        question_id=f"q_duplicate_{task.public_id}_{task.version}", prompt=prompt[:2000],
+        hint="选「用已有的」不会新建，也不会改动已有的那条",
+        candidates=[{"id": USE_EXISTING, "label": "用已有的，不新建"}, {"id": _DUPLICATE_CANCEL, "label": "取消"}],
+    )
+    result = apply_task_update(db, task, TaskUpdate(
+        require_no_active_turn=fence, draft=_with_entity(task, entity), waiting=waiting,
+        action_actor="SYSTEM", action_name="offer_existing_entity",
+        action_result={"kind": form.KIND, "existing_id": existing.existing_id},
+    ))
+    return _outcome(result.task, prompt)
+
+
+def _use_existing(
+    db: Session, task: AssistantTask, module: EntityFormModule, user: User, choice: str | None,
+) -> CoordinatorOutcome:
+    """The answer to the duplicate card, re-checked against the CRM at answer time; nothing is written."""
+
+    from app.models.customer import Customer
+
+    entity = _entity(task)
+    # A customer being created inside another entity's task issues its own inline form.
+    inline = (
+        task.task_kind != CUSTOMER_CREATE and entity.customer_public_id is None
+        and "account_name" in entity.customer_fields
+    )
+    form = entity_capability(CUSTOMER_CREATE).form if inline else module
+    if choice == _DUPLICATE_CANCEL:
+        return cancel_entity_task(db, task)
+    if choice != USE_EXISTING:
+        raise InvalidTaskTransitionError("请选择是否用已有的记录")
+    customer = None if form.KIND == CUSTOMER_CREATE else _customer(db, task, entity.customer_public_id)
+    if form.KIND != CUSTOMER_CREATE and customer is None:
+        return _ask_customer(db, task, entity.model_copy(update={"customer_public_id": None}), "存到哪个客户？")
+    ctx = FormContext(db, task, user, customer, entity)
+    values = entity.customer_fields if inline else entity.fields
+    existing = _prepared_duplicate(form, ctx, values, entity.submitted.get(form.KIND))
+    if existing is None:
+        return _issue_form(db, task, module, user, entity, inline=inline,
+                           hint="刚才那条记录已不在，可以直接新建", action_name="issue_entity_form")
+    if form.KIND == CUSTOMER_CREATE:
+        row = db.query(Customer).filter(
+            Customer.team_id == task.team_id, Customer.id == existing.existing_id,
+        ).one_or_none()
+        if row is None or not _can_view_customer(db, task, user, row):
+            return _issue_form(db, task, module, user, entity, inline=inline,
+                               errors={"account_name": "已存在，请联系负责人"}, action_name="entity_duplicate_hidden")
+        if inline:
+            bound = entity.model_copy(update={
+                "customer_public_id": row.public_id, "customer_name": row.account_name[:200],
+            })
+            return _bind_and_issue(db, task, module, user, bound, row)
+    if form.KIND == OPPORTUNITY_CREATE:
+        return _use_existing_opportunity(db, task, module, user, ctx, values)
+    canonical, _ = module.validate(
+        ctx, cast("Submitted", {key: item.value for key, item in values.items()})
+    )
+    return _settle_duplicate(db, task, module, form, user, canonical, existing, inline=False, chosen=True)
+
+
+def _use_existing_opportunity(
+    db: Session, task: AssistantTask, module: EntityFormModule, user: User, ctx: FormContext,
+    values: Mapping[str, EntityFieldValue],
+) -> CoordinatorOutcome:
+    """The same purchase already exists: the task ends with that opportunity's receipt, never a new one."""
+
+    from pydantic import ValidationError
+
+    from app.schemas.opportunity import OpportunityCreate
+    from app.services.assistant.opportunity_target_matching import match_opportunity_target
+
+    assert ctx.customer is not None
+
+    def reissue() -> CoordinatorOutcome:
+        # Built only when it is the outcome: issuing a form is a state transition and an audit row.
+        return _issue_form(db, task, module, user, _entity(task), hint="现在可以新建这个商机了",
+                           action_name="issue_entity_form")
+
+    canonical, errors = module.validate(ctx, cast("Submitted", {key: item.value for key, item in values.items()}))
+    if errors:
+        return reissue()
+    try:
+        data = OpportunityCreate.model_validate(canonical)
+    except ValidationError:
+        return reissue()
+    match = match_opportunity_target(db=ctx.db, team_id=task.team_id, customer_id=ctx.customer.id, data=data)
+    if match.status != "DUPLICATE" or not match.target_public_ids:
+        return reissue()
+    target = match.target_public_ids[0]
+    name = str(data.opportunity_name or module.LABEL)[:200]
+    receipt = _receipt(module.KIND, target, name, ctx.draft.customer_public_id, "existing")
+    updated = apply_task_update(db, task, TaskUpdate(
+        append_committed=[receipt], status=AssistantTaskStatus.COMPLETED,  # type: ignore[arg-type]
+        clear_waiting=True, action_actor="USER", action_name="entity_existing",
+        action_result={"kind": module.KIND, "public_id": target},
+    )).task
+    return _outcome(updated, f"已用已有的商机“{name}”，没有新建；请到商机页查看", reply_category="existing_record")
 
 
 def _submitted(module: EntityFormModule, values: dict[str, JsonValue] | None) -> dict[str, JsonValue]:
@@ -1268,7 +1434,7 @@ def _can_view_customer(db: Session, task: AssistantTask, user: User, customer: C
 
 def _settle_duplicate(
     db: Session, task: AssistantTask, module: EntityFormModule, form: EntityFormModule, user: User,
-    canonical: Canonical, exc: DuplicateRecordError, *, inline: bool,
+    canonical: Canonical, exc: DuplicateRecordError, *, inline: bool, chosen: bool = False,
 ) -> CoordinatorOutcome:
     """An existing record is never overwritten or duplicated; the user learns only what they may see."""
 
@@ -1299,6 +1465,10 @@ def _settle_duplicate(
         action_actor="USER", action_name="entity_existing",
         action_result={"kind": form.KIND, "public_id": receipt["public_id"]},
     ))
+    if chosen:
+        # The owner picked 「用已有的」 on the pre-save card: this is the existing record's receipt.
+        message = "；".join(part for part in (f"已用已有的{form.LABEL}“{name}”，没有新建", detail) if part)
+        return _outcome(result.task, message, reply_category="existing_record")
     message = "；".join(part for part in (f"{form.LABEL}“{name}”已存在，未重复创建", detail) if part)
     return _outcome(result.task, message, reply_category="cannot_handle")
 

@@ -20,6 +20,7 @@ from app.utils.dedupe_normalizer import normalize_taxpayer_id
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.exceptions import DuplicateRecordError
     from app.services.assistant.contracts import EntityFieldValue, EntityKind, EntityQuote
 
 TITLE_TYPE = FieldSpec("title_type", "抬头类型", "select", required=True)
@@ -127,6 +128,18 @@ class InvoiceTitleForm:
             "address": ADDRESS.text(submitted, errors),
             "phone": PHONE.text(submitted, errors),
         }, errors
+
+    def find_existing(self, ctx: FormContext, values: Mapping[str, object]) -> DuplicateRecordError | None:
+        """A title of this customer with the same normalized taxpayer id, exactly as the write would guard."""
+
+        from app.crud.invoice import invoice_title_crud
+
+        assert ctx.customer is not None
+        raw = values.get("taxpayer_id")
+        return invoice_title_crud.find_duplicate(
+            ctx.db, customer_id=ctx.customer.id, team_id=ctx.team_id,
+            taxpayer_id=normalize_taxpayer_id(str(raw)) if raw else None,
+        )
 
     def write(self, ctx: FormContext, values: Canonical) -> WriteResult:
         from pydantic import ValidationError

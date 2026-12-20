@@ -12,6 +12,8 @@ LoopOutcome: TypeAlias = Literal[
     "answer",
     "ask",
     "cannot_answer",
+    "nominate_write",
+    # Readable for rows stored before CRM-296; no new result carries it.
     "handoff_write",
     "answer_wait",
     "stopped",
@@ -30,6 +32,7 @@ LOOP_OUTCOMES: frozenset[str] = frozenset(
         "answer",
         "ask",
         "cannot_answer",
+        "nominate_write",
         "handoff_write",
         "answer_wait",
         "stopped",
