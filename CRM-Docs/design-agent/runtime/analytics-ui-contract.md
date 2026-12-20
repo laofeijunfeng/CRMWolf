@@ -2,7 +2,7 @@
 
 - **用途：**冻结 `/assistant` 只读分析结果在 `crm.agent.ui.v1` 中的字段、类型、长度与枚举。
 - **适用范围：**`ChartBlock`、`ProvenanceMetadata`、`AnalysisContextBlock`、`QueryRefinementAction`，以及 `MetricGroupBlock` / `TableBlock` 的口径字段。澄清卡生命周期、`NoticeBlock.actions` 与回答状态见[分析澄清契约](analytics-clarification-contract.md)。
-- **权威性：**本文件拥有上述字段契约；分路与载体见 [Agent UI 平台边界](agent-ui-platform.md)，底座不变量见 [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)。
+- **权威性：**本文件拥有上述字段契约；回答类型与载体见 [Agent UI 平台边界](agent-ui-platform.md)，底座不变量见 [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md)。
 - **相关规范：**[交互编排策略](interaction-policy.md) · [权限边界](../governance/permission-boundary.md) · [颜色 Token](../../design-system/foundations/color-tokens.md)
 
 ## 通用规则

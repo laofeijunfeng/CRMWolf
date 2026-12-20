@@ -1,4 +1,5 @@
 """Assistant readiness is certified only after all contracts pass for one saved config."""
+# ruff: noqa: RUF001 -- Chinese user-facing copy uses native punctuation.
 
 from copy import deepcopy
 
@@ -8,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.models.ai_config import AIConfig
-from app.schemas.assistant_conversation import ConversationDecision
 from app.services.assistant.failure_contract import AssistantFailureCode
 from app.services.assistant.llm_contracts import StructuredActivity
+from app.services.assistant.loop.contracts import LoopNominationRoot
 from app.services.assistant.model_capabilities import (
     CAPABILITY_SAMPLE,
     AssistantModelCapabilities,
@@ -70,7 +71,7 @@ def _meeting(*, week_offset: int | None = 2, weekday: int | None = 3) -> Structu
 
 
 class CapabilityTransport:
-    def __init__(self, *, quality=None, failure=None, on_quality=None, plan_confidence=1, meeting=None):
+    def __init__(self, *, quality=None, failure=None, on_quality=None, nomination=None, meeting=None):
         self.quality = quality or {
             "score": 82, "reason": "事实完整",
             "principle_scores": [{"name": "客户反馈", "score": 18, "max_score": 20, "comment": "清晰"}],
@@ -78,7 +79,10 @@ class CapabilityTransport:
         }
         self.failure = failure
         self.on_quality = on_quality
-        self.plan_confidence = plan_confidence
+        # What the model nominates for the sample: one write the role may start.
+        self.nomination = nomination if nomination is not None else {
+            "action": "nominate_write", "capability": "activity",
+        }
         self.meeting = meeting
         self.modes = []
 
@@ -87,14 +91,8 @@ class CapabilityTransport:
         if self.failure is not None:
             failure, self.failure = self.failure, None
             raise failure
-        if kwargs["response_model"] is ConversationDecision:
-            return ConversationDecision.model_validate({
-                "semantic_plan": {
-                    "speech_act": "ASSERT_EVENT", "business_object": "CUSTOMER_ACTIVITY", "operation": "CREATE",
-                    "confidence": self.plan_confidence,
-                },
-                "task_relation": "NEW_TASK", "route": "WORKFLOW", "boundary": "NEW", "confidence": 1,
-            })
+        if kwargs["response_model"] is LoopNominationRoot:
+            return LoopNominationRoot.model_validate({**self.nomination, "suggestions": []})
         if kwargs["response_model"] is StructuredActivity:
             return self.meeting if self.meeting is not None else _meeting()
         if self.on_quality:
@@ -109,9 +107,22 @@ async def test_schema_fallback_is_explicit_and_certifies_the_actual_protocol(con
     result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
     saved = configured_db.get(AIConfig, 1)
     assert result.success
+    assert result.stage == "COMPLETE"
+    assert result.message == "销售助手能力验证通过：问答提名、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。"
     assert transport.modes == ["json_schema", "json_object", "json_object", "json_object"]
     assert saved.structured_output_mode == "json_object"
     assert assistant_verification_is_current(saved, "sk-test")
+
+
+def test_a_contract_with_an_open_map_authorizes_the_json_object_fallback():
+    """The loop nomination carries an open attribute map: no provider can take it as a strict schema, so the
+    capability check must be allowed to certify the JSON object protocol instead of failing every team."""
+    from app.services.assistant.model_transport import _strict_json_schema
+
+    with pytest.raises(AssistantLLMError) as rejected:
+        _strict_json_schema(LoopNominationRoot.model_json_schema())
+    assert rejected.value.code == AssistantFailureCode.REQUEST_PROTOCOL_ERROR
+    assert rejected.value.schema_protocol_rejected is True
 
 
 async def test_authentication_failure_never_falls_back_or_certifies(configured_db):
@@ -126,12 +137,20 @@ async def test_authentication_failure_never_falls_back_or_certifies(configured_d
     assert not assistant_verification_is_current(configured_db.get(AIConfig, 1), "sk-test")
 
 
-async def test_low_confidence_root_plan_is_not_certified(configured_db):
-    # Production routing refuses this decision, so the capability check must too.
-    transport = CapabilityTransport(plan_confidence=0.5)
+@pytest.mark.parametrize(
+    "nomination",
+    [
+        {"action": "answer", "text": "好的，已经记下了。"},
+        {"action": "nominate_write", "capability": "opportunity_create"},
+    ],
+    ids=["not-a-write-nomination", "write-the-role-may-not-start"],
+)
+async def test_anything_but_the_allowed_write_nomination_is_not_certified(configured_db, nomination):
+    # The sample only records a communication; the loop's contract for it is one write the role may start.
+    transport = CapabilityTransport(nomination=nomination)
     result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
     assert not result.success
-    assert result.stage == "ROOT_DECISION"
+    assert result.stage == "LOOP_NOMINATION"
     assert result.code == "MODEL_OUTPUT_INVALID"
     assert not assistant_verification_is_current(configured_db.get(AIConfig, 1), "sk-test")
 

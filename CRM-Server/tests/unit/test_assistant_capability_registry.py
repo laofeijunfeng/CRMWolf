@@ -1,5 +1,4 @@
 """Capability Registry: the single declaration every assistant write surface reads."""
-# ruff: noqa: RUF001
 
 from __future__ import annotations
 
@@ -8,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from app.services.assistant import intent
 from app.services.assistant.capability_registry import ENTITIES, REGISTRY, compile_capabilities
 from app.services.assistant.contracts import ENTITY_KINDS
 from app.services.assistant.entity_forms import FieldSpec, opportunity
@@ -22,18 +20,6 @@ def test_registry_declares_exactly_the_contract_entity_kinds_once():
     assert set(ENTITIES) == ENTITY_KINDS
     assert set(kinds) == {*ENTITY_KINDS, "customer_activity"}
     assert len({entry.business_action for entry in REGISTRY}) == len(REGISTRY)
-
-
-def test_derived_copy_matches_the_pre_registry_wording():
-    assert intent.CAPABILITIES == "我可以记跟进，也可以新建联系人、开票抬头、部署信息、商机、客户"
-    assert {kind: (entry.title, entry.draft_label, entry.saved_title) for kind, entry in ENTITIES.items()} == {
-        "contact_create": ("新建联系人", "联系人", "联系人已保存"),
-        "contact_supplement": ("补充联系人资料", "补充联系人资料", "联系人资料已保存"),
-        "invoice_title_create": ("新建开票抬头", "开票抬头", "开票抬头已保存"),
-        "deployment_create": ("新建部署信息", "部署信息", "部署信息已保存"),
-        "opportunity_create": ("新建商机", "商机", "商机已保存"),
-        "customer_create": ("新建客户", "客户", "客户已创建"),
-    }
 
 
 def _required_keys(kind: str) -> set[str]:

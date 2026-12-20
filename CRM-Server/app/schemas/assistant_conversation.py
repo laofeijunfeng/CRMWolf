@@ -7,7 +7,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.assistant import AssistantTaskView, SubmitInputRequest  # noqa: TC001 -- Pydantic runtime models.
-from app.services.agent.semantic_plan import AgentSemanticPlan  # noqa: TC001 -- Pydantic runtime model.
 from app.services.agent.ui.schemas import AgentUIEnvelope, TurnUIPlan  # noqa: TC001 -- Pydantic runtime models.
 from app.services.assistant.contracts import (
     ENTITY_KINDS,
@@ -33,17 +32,6 @@ class ActivityCorrection(ConversationModel):
     new_value: str | CorrectedParticipants | None
     quote: str = Field(min_length=1, max_length=2000)
 
-
-class ConversationDecision(ConversationModel):
-    semantic_plan: AgentSemanticPlan
-    task_relation: Literal["NEW_TASK", "CONTINUE_TASK", "SWITCH_TASK"]
-    route: Literal["QUERY", "WORKFLOW", "CLARIFY"]
-    boundary: Literal["NEW", "CONTINUE", "AMBIGUOUS"]
-    target_task_public_id: str | None = Field(default=None, max_length=64)
-    resume_only: bool = False
-    field_answer: bool = False
-    confidence: float = Field(ge=0, le=1)
-    correction: ActivityCorrection | None = None
 
 
 class ConversationAttachmentRef(ConversationModel):

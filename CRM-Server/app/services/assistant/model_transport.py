@@ -38,7 +38,7 @@ _STAGE_BY_ERROR_PREFIX = {
     "客户活动评分": "quality_gate",
     "动作选择": "judge",
     "商机提名": "propose",
-    "销售助手根决策验证": "capability",
+    "销售助手问答提名验证": "capability",
     "销售助手会议流式验证": "capability",
     "销售助手质量流式验证": "capability",
 }
@@ -317,8 +317,10 @@ def _strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     if result.get("type") == "object":
         properties = result.get("properties")
         if not isinstance(properties, dict) or result.get("additionalProperties", False) is not False:
+            # The contract itself cannot travel as a strict schema on any provider, so this is a protocol
+            # rejection like any other: capability verification may fall back to the JSON object protocol.
             raise AssistantLLMError("此输出契约含开放对象，无法使用严格 schema 协议",
-                                    code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR)
+                                    code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR, schema_protocol_rejected=True)
         result["additionalProperties"] = False
         result["required"] = list(properties)
     return result

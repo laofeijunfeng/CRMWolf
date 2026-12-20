@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 StructuredOutputMode = Literal["json_object", "json_schema"]
 AssistantVerificationStage = Literal[
-    "CONFIGURATION", "ROOT_DECISION", "MEETING_STREAM", "QUALITY_STREAM", "SAVE_VERIFICATION", "COMPLETE",
+    "CONFIGURATION", "LOOP_NOMINATION", "MEETING_STREAM", "QUALITY_STREAM", "SAVE_VERIFICATION", "COMPLETE",
 ]
 AssistantVerificationCode = Literal[
     "CONFIGURATION_ERROR", "REQUEST_PROTOCOL_ERROR", "AUTHENTICATION_ERROR",

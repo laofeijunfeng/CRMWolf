@@ -22,13 +22,14 @@ from app.main import app
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
-from app.schemas.assistant_conversation import ConversationAttachmentRef, ConversationDecision
+from app.schemas.assistant_conversation import ConversationAttachmentRef
 from app.services import file_storage as file_storage_module
 from app.services.assistant import conversation as conversation_module
 from app.services.assistant import turns
 from app.services.assistant import vision as vision_module
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.failure_contract import AssistantFailureCode
+from app.services.assistant.loop.contracts import LoopResult, LoopTeamConventions, LoopUserPreferences
 from app.services.assistant.vision import (
     VISION_UNSUPPORTED_MESSAGE,
     OpenAIAttachmentVisionExtractor,
@@ -48,22 +49,16 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
 
 
 class _Root:
-    def __init__(self) -> None:
-        self.seen_texts: list[str] = []
+    """The loop for a send with a screenshot: it nominates a write capability and keeps the text it judged."""
 
-    async def classify(self, db, **kwargs):
-        self.seen_texts.append(kwargs["text"])
-        return ConversationDecision(
-            semantic_plan={
-                "speech_act": "ASSERT_EVENT",
-                "business_object": "CUSTOMER_ACTIVITY",
-                "operation": "CREATE",
-                "confidence": 0.95,
-            },
-            task_relation="NEW_TASK",
-            route="WORKFLOW",
-            boundary="NEW",
-            confidence=0.95,
+    def __init__(self, capability: str = "activity_from_image") -> None:
+        self.seen_texts: list[str] = []
+        self.capability = capability
+
+    async def run(self, db, **kwargs):
+        self.seen_texts.append(kwargs["question"])
+        return LoopResult(
+            kind="nominate_write", write_nomination={"capability": self.capability}, read_only=False
         )
 
 
@@ -128,9 +123,25 @@ def client(db_session, upload_dir, root_classifier, fake_vision, monkeypatch):
     monkeypatch.setattr(
         api,
         "_conversation_service",
-        ConversationService(classifier=root_classifier, vision_extractor=fake_vision),
+        ConversationService(loop_runner=root_classifier, vision_extractor=fake_vision),
     )
     monkeypatch.setattr(conversation_module, "schedule_turn", lambda turn_id: None)
+    # The loop entry reads the caller's permissions, preferences and team conventions before it runs.
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(code="customer:view:all"),
+            SimpleNamespace(code="customer:follow_up:own"),
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_user_preferences",
+        lambda *_args, **_kwargs: LoopUserPreferences(),
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_team_conventions",
+        lambda *_args, **_kwargs: LoopTeamConventions(),
+    )
     app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=2, team_id=1)
     app.dependency_overrides[deps.get_current_user_team] = lambda: 1
     app.dependency_overrides[get_db] = _get_db_override
@@ -189,7 +200,9 @@ def test_upload_rejects_image_over_10mb(client, upload_dir):
     assert _stored_files(upload_dir) == []
 
 
-def test_text_accepts_own_uploaded_attachment(client, db_session):
+def test_text_accepts_own_uploaded_attachment(client, db_session, root_classifier):
+    # A sentence that says what to record goes straight to the activity intake.
+    root_classifier.capability = "activity"
     uploaded = client.post(UPLOAD_URL, files={"file": ("wechat.png", PNG_BYTES, "image/png")}).json()
 
     response = _send_text(client, uploaded, "attachment-own-0001")
@@ -259,7 +272,10 @@ def test_image_only_message_runs_vision_and_exposes_user_attachments(client, db_
     assert len(user_messages) == 1
     assert user_messages[0]["text"] == ""
     assert user_messages[0]["attachments"] == [uploaded | {"expired": False}]
-    assert db_session.query(AssistantTurn).count() == 1
+    task = db_session.query(AssistantTask).one()
+    # The screenshot intake first asks record-or-profile on its own task; nothing runs until that is answered.
+    assert (task.waiting_type, task.waiting_field) == ("OBJECT_SELECTION", "intent")
+    assert db_session.query(AssistantTurn).count() == 0
 
 
 def test_vision_unsupported_error_surfaces_actionable_copy(client, db_session, fake_vision):

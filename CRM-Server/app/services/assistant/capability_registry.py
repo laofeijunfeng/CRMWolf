@@ -36,7 +36,6 @@ from app.services.assistant.entity_forms import (
 
 if TYPE_CHECKING:
     from app.schemas.assistant_conversation import ConversationMessage
-    from app.services.agent.semantic_plan import BusinessObject, Operation, SpeechAct
     from app.services.agent.ui.schemas import ActionResultBlock
     from app.services.assistant.contracts import EntityKind, TaskKind
 
@@ -51,15 +50,6 @@ CUSTOMER_CREATE: Final = "customer_create"
 CustomerRight = Literal["view", "contact", "billing"]
 # 80/20 escape hatch (server half): a capability may reshape its own result block, never add block types.
 ResultHook = Callable[["ConversationMessage", "ActionResultBlock"], "ActionResultBlock"]
-
-
-@dataclass(frozen=True)
-class Intent:
-    """The semantic-plan triple that names this capability (explicit `/` actions replay it)."""
-
-    speech_act: SpeechAct
-    business_object: BusinessObject
-    operation: Operation
 
 
 @dataclass(frozen=True)
@@ -92,7 +82,6 @@ class Capability:
     slash_label: str
     description: str
     keywords: tuple[str, ...]
-    intent: Intent
     # Shown instead of model prose whenever the compiler had to prune this capability's blocks.
     fallback_prompt: str
     # Role permission needed to start it; None when only object-level rights apply.
@@ -130,7 +119,6 @@ def _entity(
     *,
     business_action: str,
     name_key: str,
-    intent: Intent,
     slash: tuple[str, str, tuple[str, ...]],
     customer_right: CustomerRight | None,
     receipt: Receipt,
@@ -147,7 +135,7 @@ def _entity(
     slash_label, description, keywords = slash
     return EntityCapability(
         kind=form.KIND, business_action=business_action, task_label=task_label or form.LABEL,
-        slash_label=slash_label, description=description, keywords=keywords, intent=intent,
+        slash_label=slash_label, description=description, keywords=keywords,
         fallback_prompt=f"{title}的表单暂时无法显示，请刷新后继续填写",
         create_permission=create_permission, create_denied=create_denied, abbr=keywords[-1],
         form=form, name_key=name_key, title=title, draft_label=title if title.startswith("补充") else form.LABEL,
@@ -164,14 +152,12 @@ ACTIVITY = Capability(
     kind=CUSTOMER_ACTIVITY, business_action="record_activity", task_label="跟进",
     slash_label="记跟进", description="记录客户沟通、技术排查或会议跟进",
     keywords=("跟进", "记录", "activity", "followup", "jgj"),
-    intent=Intent("ASSERT_EVENT", "CUSTOMER_ACTIVITY", "CREATE"),
     fallback_prompt="这条跟进的卡片暂时无法显示，请刷新后继续处理",
     abbr="jgj",
 )
 _ENTITIES: tuple[EntityCapability, ...] = (
     _entity(
         contact.FORM, business_action="create_contact", name_key="name",
-        intent=Intent("REQUEST_ACTION", "CONTACT", "CREATE"),
         slash=("新建联系人", "为客户新增联系人信息", ("联系人", "新建", "contact", "lxr")),
         customer_right="contact", customer_denied=_CONTACT_DENIED,
         receipt=Receipt("联系人已保存", "联系人", "contacts"),
@@ -184,7 +170,6 @@ _ENTITIES: tuple[EntityCapability, ...] = (
     ),
     _entity(
         contact_supplement.FORM, business_action="supplement_contact", name_key="name",
-        intent=Intent("REQUEST_ACTION", "CONTACT", "TRANSITION"),
         slash=("补充联系人", "为已有联系人补充电话、职位等资料",
                ("补充", "联系人", "contact", "supplement", "bclxr")),
         customer_right="contact", customer_denied=_CONTACT_DENIED, title="补充联系人资料",
@@ -196,7 +181,6 @@ _ENTITIES: tuple[EntityCapability, ...] = (
     ),
     _entity(
         invoice_title.FORM, business_action="create_invoice_title", name_key="title",
-        intent=Intent("REQUEST_ACTION", "INVOICE_TITLE", "CREATE"),
         slash=("新建开票抬头", "登记客户开票抬头与税号", ("开票", "抬头", "发票", "invoice", "kp")),
         customer_right="billing", customer_denied=_BILLING_DENIED,
         create_permission="invoice:title:create", create_denied="你没有新建开票抬头的权限",
@@ -209,7 +193,6 @@ _ENTITIES: tuple[EntityCapability, ...] = (
     ),
     _entity(
         deployment.FORM, business_action="create_deployment", name_key="deployment_name",
-        intent=Intent("REQUEST_ACTION", "DEPLOYMENT_INFO", "CREATE"),
         slash=("新建部署信息", "记录客户环境或部署配置", ("部署", "环境", "deployment", "bs")),
         customer_right="billing", customer_denied=_BILLING_DENIED,
         receipt=Receipt("部署信息已保存", "部署信息", "deployments"),
@@ -221,7 +204,6 @@ _ENTITIES: tuple[EntityCapability, ...] = (
     ),
     _entity(
         opportunity.FORM, business_action="create_opportunity", name_key="opportunity_name",
-        intent=Intent("REQUEST_ACTION", "OPPORTUNITY", "CREATE"),
         slash=("新建商机", "为客户创建新的销售商机", ("商机", "机会", "opportunity", "sj")),
         customer_right="view", customer_denied="你没有查看客户“{name}”的权限",
         create_permission="opportunity:create", create_denied="你没有新建商机的权限",
@@ -230,7 +212,6 @@ _ENTITIES: tuple[EntityCapability, ...] = (
     ),
     _entity(
         customer.FORM, business_action="create_customer", name_key="account_name",
-        intent=Intent("REQUEST_ACTION", "CUSTOMER", "CREATE"),
         slash=("新建客户", "录入新客户档案", ("客户", "新建", "customer", "kh")),
         customer_right=None, create_permission="customer:create", create_denied="你没有新建客户的权限",
         receipt=Receipt("客户已创建", "客户", None), saved_title="客户已创建",
@@ -249,21 +230,6 @@ def capability(kind: str) -> Capability:
 
 def entity_capability(kind: str) -> EntityCapability:
     return ENTITIES[kind]
-
-
-def entity_kind_for(business_object: str, operation: str) -> EntityKind | None:
-    """The direct-create entity a semantic plan names, if any."""
-
-    for entry in _ENTITIES:
-        if entry.intent.business_object == business_object and entry.intent.operation == operation:
-            return entry.kind
-    return None
-
-
-def creatable_labels() -> tuple[str, ...]:
-    """Entity nouns for 「也可以新建…」, in registry order."""
-
-    return tuple(entry.task_label for entry in _ENTITIES if entry.intent.operation == "CREATE")
 
 
 @dataclass(frozen=True)

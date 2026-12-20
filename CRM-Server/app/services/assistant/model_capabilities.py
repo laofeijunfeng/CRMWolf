@@ -14,14 +14,16 @@ from pydantic import ValidationError
 from app.crud.ai_config import ai_config_crud
 from app.models.ai_config import AIConfig
 from app.schemas.ai_config import AssistantCapabilityResponse, AssistantVerificationStage, StructuredOutputMode
-from app.schemas.assistant_conversation import ConversationDecision
-from app.services.assistant.conversation_router import ROOT_SYSTEM_PROMPT
 from app.services.assistant.failure_contract import AssistantFailureCode, root_failure_presentation
 from app.services.assistant.llm import STRUCTURE_ACTIVITY_PROMPT, _require_complete_content
 from app.services.assistant.llm_contracts import StructuredActivity
+from app.services.assistant.loop.contracts import LoopNominationRoot, NominateWriteCall, nomination_from_flat
+from app.services.assistant.loop.prompt import SYSTEM_PROMPT as LOOP_SYSTEM_PROMPT
+from app.services.assistant.loop.prompt import build_user_prompt
 from app.services.assistant.model_transport import AssistantLLMError, AssistantModelTransport
 from app.services.assistant.quality_gate import AssistantQualityResponse, quality_system_prompt
 from app.services.assistant.temporal_evidence import validate_temporal_quotes
+from app.services.assistant.write_catalogue import allowed_keys
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -31,6 +33,8 @@ CAPABILITY_SAMPLE = (
     "与示例客户开线上会议，客户王经理与我方李经理参加，讨论产品评估。"
     "客户王经理承诺11月完成评估，我方李经理下下周三发送方案。"
 )
+# The role the nomination probe runs as: enough to record a follow-up, nothing it could not start.
+_PROBE_PERMISSIONS = frozenset({"customer:view:all", "customer:follow_up:own"})
 _CAPABILITY_TIMEOUT_SECONDS = 300
 
 
@@ -80,15 +84,15 @@ class AssistantModelCapabilities:
             return self._failure("CONFIGURATION", AssistantFailureCode.CONFIGURATION_ERROR)
         # A failed recheck must never leave an old successful readiness claim behind.
         ai_config_crud.mark_assistant_unverified(db, team_id=team_id)
-        stage: AssistantVerificationStage = "ROOT_DECISION"
+        stage: AssistantVerificationStage = "LOOP_NOMINATION"
         deadline = monotonic() + _CAPABILITY_TIMEOUT_SECONDS
         output_mode: StructuredOutputMode = "json_schema"
         try:
             async with asyncio.timeout(_CAPABILITY_TIMEOUT_SECONDS):
                 while True:
                     try:
-                        stage = "ROOT_DECISION"
-                        await self._verify_root(snapshot, output_mode, deadline)
+                        stage = "LOOP_NOMINATION"
+                        await self._verify_nomination(snapshot, output_mode, deadline)
                         stage = "MEETING_STREAM"
                         meeting = await self._verify_meeting(snapshot, output_mode, deadline)
                         stage = "QUALITY_STREAM"
@@ -135,34 +139,34 @@ class AssistantModelCapabilities:
         return AssistantCapabilityResponse(
             success=True,
             stage="COMPLETE",
-            message="销售助手能力验证通过：根决策、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。",
+            message="销售助手能力验证通过：问答提名、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。",
             output_mode=probe.output_mode,
             verified_at=verified_at,
         )
 
-    async def _verify_root(self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float) -> None:
-        decision = await self.transport.ainvoke_structured(
+    async def _verify_nomination(
+        self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float
+    ) -> None:
+        """The sample only records one communication, so the loop's contract for it is exactly one write
+        nomination naming a capability the server exposes; anything else is not the loop's protocol."""
+
+        root = await self.transport.ainvoke_structured(
             api_host=snapshot.api_host, api_key=snapshot.api_key, model=snapshot.model,
-            temperature=0.0, system_prompt=ROOT_SYSTEM_PROMPT,
-            user_prompt=json.dumps({
-                "text": CAPABILITY_SAMPLE, "focused_task_public_id": None,
-                "tasks": [], "recent_messages": [],
-            }, ensure_ascii=False),
-            response_model=ConversationDecision, error_prefix="销售助手根决策验证",
+            temperature=0.0, system_prompt=LOOP_SYSTEM_PROMPT,
+            user_prompt=build_user_prompt(
+                question=CAPABILITY_SAMPLE, permission_codes=_PROBE_PERMISSIONS, wait=None, observations=[],
+                mode="answer",
+            ),
+            response_model=LoopNominationRoot, error_prefix="销售助手问答提名验证",
             timeout_seconds=min(150, max(0.001, deadline - monotonic())),
             stream=False, retry_timeouts=False, output_mode=mode,
         )
-        decision = ConversationDecision.model_validate(decision)
+        nomination = nomination_from_flat(LoopNominationRoot.model_validate(root).root)
         if (
-            # Production routing (conversation._route) rejects decisions below this confidence.
-            min(decision.confidence, decision.semantic_plan.confidence) < 0.8
-            or decision.route != "WORKFLOW" or decision.boundary != "NEW"
-            or decision.task_relation != "NEW_TASK"
-            or decision.semantic_plan.speech_act != "ASSERT_EVENT"
-            or decision.semantic_plan.business_object != "CUSTOMER_ACTIVITY"
-            or decision.semantic_plan.operation != "CREATE"
+            not isinstance(nomination, NominateWriteCall)
+            or nomination.capability not in allowed_keys(_PROBE_PERMISSIONS)
         ):
-            raise AssistantLLMError("根决策未通过样例校验", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
+            raise AssistantLLMError("问答提名未通过样例校验", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
 
     async def _verify_meeting(
         self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float,

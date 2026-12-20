@@ -76,7 +76,7 @@ from app.services.assistant.loop.contracts import LoopNominationRoot
 from app.services.assistant.model_transport import AssistantLLMError, AssistantModelTransport
 from app.services.assistant.reply_cards import parse_reply_category
 from app.utils.time import business_today
-from tests.unit.test_assistant_conversation import Classifier, _NoopVisionExtractor, decision
+from tests.unit.test_assistant_conversation import _NoopVisionExtractor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -1189,7 +1189,6 @@ async def run_case(
             seed_dataset(db)
             conversation = crud.create_conversation(db, team_id=TEAM_ID, user_id=USER_ID)
             service = ConversationService(
-                classifier=Classifier(decision()),
                 loop_runner=runner_module.QueryLoopRunner(
                     transport=transport_factory(case), data_tools=DataReadTools()
                 ),

@@ -32,7 +32,7 @@ export interface AITestResponse {
   message: string
   ai_response: string | null
 }
-export type AssistantVerificationStage = 'CONFIGURATION' | 'ROOT_DECISION' | 'MEETING_STREAM' | 'QUALITY_STREAM' | 'SAVE_VERIFICATION' | 'COMPLETE'
+export type AssistantVerificationStage = 'CONFIGURATION' | 'LOOP_NOMINATION' | 'MEETING_STREAM' | 'QUALITY_STREAM' | 'SAVE_VERIFICATION' | 'COMPLETE'
 export type AssistantVerificationCode =
   | 'CONFIGURATION_ERROR'
   | 'REQUEST_PROTOCOL_ERROR'
@@ -70,7 +70,7 @@ const AIConfigResponseSchema = z.object({
 const AIConfigEnvelopeSchema = z.object({ code: z.number(), message: z.string(), data: AIConfigResponseSchema.nullable() })
 const AIConfigSaveEnvelopeSchema = z.object({ code: z.number(), message: z.string(), data: AIConfigResponseSchema })
 const AssistantCapabilityResultSchema = z.object({
-  success: z.boolean(), stage: z.enum(['CONFIGURATION', 'ROOT_DECISION', 'MEETING_STREAM', 'QUALITY_STREAM', 'SAVE_VERIFICATION', 'COMPLETE']),
+  success: z.boolean(), stage: z.enum(['CONFIGURATION', 'LOOP_NOMINATION', 'MEETING_STREAM', 'QUALITY_STREAM', 'SAVE_VERIFICATION', 'COMPLETE']),
   code: z.enum(['CONFIGURATION_ERROR', 'REQUEST_PROTOCOL_ERROR', 'AUTHENTICATION_ERROR', 'UPSTREAM_UNAVAILABLE', 'UPSTREAM_TIMEOUT', 'MODEL_OUTPUT_INVALID', 'INTERNAL_ERROR', 'CONFIGURATION_CHANGED']).nullable(),
   message: z.string(), output_mode: z.enum(['json_object', 'json_schema']).nullable(), verified_at: z.string().nullable(),
 })

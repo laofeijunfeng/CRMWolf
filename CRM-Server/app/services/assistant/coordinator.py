@@ -18,8 +18,6 @@ from app.services.assistant.activity_edit import (
     ActivityEditValidationError,
     activity_edit_time,
     apply_activity_edits,
-    editable_activity_channel_options,
-    editable_activity_fields,
 )
 from app.services.assistant.confirmation import (
     build_activity_confirmation,
@@ -348,10 +346,11 @@ class AssistantCoordinator:
             reporter = NullProgressReporter()
         """Waiting replies patch exactly one field; no model call happens."""
 
-        if waiting.type == AssistantWaitingType.CONFIRMATION:
-            return await self._answer_confirmation(db, task, user_input, reporter=reporter)
         if waiting.type == AssistantWaitingType.CONFIRMATION_EDIT:
-            return await self._answer_activity_edit(db, task, waiting, user_input, reporter=reporter)
+            # The「修改内容」form is gone (CRM-296): a task still parked on one is answered on its card.
+            task = restore_activity_confirmation(db, task, action_name="retire_activity_edit_form")[0]
+        if waiting.type in {AssistantWaitingType.CONFIRMATION, AssistantWaitingType.CONFIRMATION_EDIT}:
+            return await self._answer_confirmation(db, task, user_input, reporter=reporter)
         if waiting.type == AssistantWaitingType.PROPOSAL_FORM:
             return await self._answer_proposal_form(db, task, waiting, user_input, reporter=reporter)
         if waiting.type == AssistantWaitingType.ACTIVITY_KIND:
@@ -1168,118 +1167,6 @@ class AssistantCoordinator:
                 )
         return await self._prepare_confirmation(db, updated, reporter=reporter)
 
-    def _activity_edit_form(
-        self, db: Session, task: AssistantTask, *,
-        error: ActivityEditValidationError | None = None,
-        submitted: dict[str, JsonValue] | None = None,
-    ) -> CoordinatorOutcome:
-        self._require_editable_activity(task)
-        draft = load_draft(task)
-        values = editable_activity_fields(draft)
-        fields: list[dict[str, object]] = []
-        contacts = values.get("participants")
-        for key, label, limit in (
-            ("communication_time", "沟通时间（日期或日期时间）", 64),
-            ("internal_participants", "我方参会人（每行一位）", 2000),
-            ("customer_participants", "客户参会人（每行一位）", 2000),
-            ("summary", "摘要", 300),
-            ("next_action", "下一步", 2000),
-            ("next_follow_time", "下次跟进时间（日期或日期时间）", 64),
-        ):
-            # A rejected submission comes back exactly as typed, not as the frozen default.
-            value = submitted[key] if submitted is not None and key in submitted else values.get(key)
-            if (submitted is None or key not in submitted) and key.endswith("_participants") and isinstance(contacts, dict):
-                names = contacts.get(key.removesuffix("_participants"))
-                value = "\n".join(str(name) for name in names) if isinstance(names, list) else None
-            failed = error is not None and (
-                error.field == key or (error.field == "participants" and key.endswith("_participants"))
-            )
-            fields.append({
-                "key": key, "label": label, "field_type": "textarea" if limit > 64 else "text",
-                "min_length": 1 if key == "summary" else 0, "max_length": limit,
-                "required": key == "summary", "default_value": value,
-                "error_message": self._edit_error_text(error) if failed else None,
-                "placeholder": "例如 2026-11-24 或 2026-11-24T15:00" if limit == 64 else None,
-            })
-        from app.services.customer_activity_kinds import get_activity_kind_meta
-
-        fields.insert(1, {
-            "key": "channel_kind", "label": "沟通方式", "field_type": "select",
-            "default_value": submitted.get("channel_kind") if submitted and "channel_kind" in submitted
-            else values.get("channel_kind"),
-            "options": [{"value": kind, "label": get_activity_kind_meta(kind)["label"]}
-                        for kind in editable_activity_channel_options(draft)],
-            "error_message": self._edit_error_text(error) if error and error.field == "channel_kind" else None,
-        })
-        old = load_waiting(task)
-        # The edit form counts its own revisions; the confirmation's revision is the task version.
-        revision = (old.form_revision if old and old.type == "CONFIRMATION_EDIT" else None) or 0
-        waiting = TaskWaiting(
-            type="CONFIRMATION_EDIT", field="activity_write",
-            question_id=f"q_edit_{task.public_id}_{revision + 1}",
-            prompt="修改活动内容", form_revision=revision + 1, form_fields=fields,
-            hint="请检查标记的字段；这次没有写入。" if error else "客户、评分和执行状态不能在这里修改。",
-        )
-        result = apply_task_update(db, task, TaskUpdate(
-            waiting=waiting, preserve_version=True, action_actor="USER",
-            action_name="reject_activity_edit" if error else "request_activity_edit",
-            action_result={"field": error.field} if error else {},
-        ))
-        return self._waiting_outcome(result.task, waiting.prompt)
-
-    def _correct_activity_edit_form(
-        self, db: Session, task: AssistantTask, waiting: TaskWaiting, values: dict[str, JsonValue],
-    ) -> CoordinatorOutcome:
-        """Re-issue the open edit form with the corrected field as its new default.
-
-        Nothing reaches the draft: the user still submits the form. Other defaults stay as
-        issued, so earlier chat corrections survive; the client keeps fields the user typed.
-        """
-
-        from app.utils.time import business_now
-        self._require_editable_activity(task)
-        (field,) = values
-        label = EDITABLE_ACTIVITY_FIELD_LABELS.get(field, "这项")
-        try:
-            corrected, _ = apply_activity_edits(load_draft(task), values, anchor=business_now())
-        except ActivityEditValidationError as exc:
-            return self._waiting_outcome(task, f"{label}没有修改：{exc.message}这次没有写入。")
-        value = editable_activity_fields(corrected)[field]
-        if field == "participants":
-            contacts = value if isinstance(value, dict) else {}
-            defaults: dict[str, object] = {}
-            for group in ("internal", "customer"):
-                names = contacts.get(group)
-                defaults[f"{group}_participants"] = (
-                    "\n".join(str(name) for name in names) if isinstance(names, list) else None
-                )
-        else:
-            defaults = {field: value}
-        fields = [
-            {**item, "default_value": defaults[key], "error_message": None}
-            if isinstance(key := item.get("key"), str) and key in defaults else item
-            for item in waiting.form_fields or []
-        ]
-        revision = (waiting.form_revision or 0) + 1
-        patched = TaskWaiting(
-            type="CONFIRMATION_EDIT", field="activity_write",
-            question_id=f"q_edit_{task.public_id}_{revision}",
-            prompt=waiting.prompt, form_revision=revision, form_fields=fields,
-            hint=f"已按你的话更新{label}；提交后才会写入。",
-        )
-        result = apply_task_update(db, task, TaskUpdate(
-            waiting=patched, preserve_version=True, action_actor="USER",
-            action_name="correct_activity_form", action_input={"fields": [field], "values": values},
-        ))
-        return self._waiting_outcome(result.task, f"已更新表单里的{label}，提交后才会写入。")
-
-    @staticmethod
-    def _edit_error_text(error: ActivityEditValidationError) -> str:
-        """Name the field the way the form does; the internal key never reaches the user."""
-
-        label = EDITABLE_ACTIVITY_FIELD_LABELS.get(error.field, "这项")
-        return f"{label}：{error.message}"[:500]
-
     @staticmethod
     def _waiting_outcome(task: AssistantTask, message: str) -> CoordinatorOutcome:
         return CoordinatorOutcome(
@@ -1298,43 +1185,12 @@ class AssistantCoordinator:
         ):
             raise InvalidTaskTransitionError("activity is no longer editable")
 
-    async def _answer_activity_edit(
-        self, db: Session, task: AssistantTask, waiting: TaskWaiting, user_input: AssistantInput,
-        *, reporter: ProgressReporter,
-    ) -> CoordinatorOutcome:
-        if user_input.kind == "correct_activity":
-            return self._correct_activity_edit_form(db, task, waiting, user_input.values or {})
-        if user_input.kind != "submit_form" or user_input.form_revision != waiting.form_revision:
-            raise InvalidTaskTransitionError("activity edit is no longer current")
-        if user_input.choice == "cancel":
-            restored, frozen = restore_activity_confirmation(db, task)
-            return self._waiting_outcome(restored, frozen.prompt)
-        submitted = dict(user_input.values or {})
-        values = dict(submitted)
-        groups = {"internal_participants": "internal", "customer_participants": "customer"}
-        if values.keys() & groups.keys():
-            current = editable_activity_fields(load_draft(task))["participants"]
-            contacts = dict(current) if isinstance(current, dict) else {}
-            for key, group in groups.items():
-                if key not in values:
-                    continue
-                raw = values.pop(key)
-                if raw is not None and not isinstance(raw, str):
-                    return self._activity_edit_form(db, task, submitted=submitted, error=ActivityEditValidationError(
-                        "participants", "联系人必须为姓名列表。",
-                    ))
-                contacts[group] = [name.strip() for name in (raw or "").splitlines() if name.strip()]
-            values["participants"] = contacts
-        return await self._apply_activity_edit(
-            db, task, values, reporter=reporter, submitted=submitted,
-        )
-
-    async def _apply_activity_edit(
+    async def _apply_activity_correction(
         self, db: Session, task: AssistantTask, values: dict[str, JsonValue], *,
-        reporter: ProgressReporter, correction: bool = False,
-        submitted: dict[str, JsonValue] | None = None, quote: str | None = None,
-        quotes: list[str] | None = None,
+        reporter: ProgressReporter, quote: str | None = None, quotes: list[str] | None = None,
     ) -> CoordinatorOutcome:
+        """Apply what the owner said to the frozen draft, rescore it once and sign the card again."""
+
         from app.services.assistant.activity_marks import changed_marks
         from app.utils.time import business_now
         self._require_editable_activity(task)
@@ -1347,9 +1203,7 @@ class AssistantCoordinator:
             previous = changed_marks(before_draft, draft)
         except ActivityEditValidationError as exc:
             label = EDITABLE_ACTIVITY_FIELD_LABELS.get(exc.field, "这项")
-            if correction:
-                return self._waiting_outcome(task, f"{label}没有修改：{exc.message}这次没有写入。")
-            return self._activity_edit_form(db, task, error=exc, submitted=submitted)
+            return self._waiting_outcome(task, f"{label}没有修改：{exc.message}这次没有写入。")
         if not changed:
             restored, frozen = restore_activity_confirmation(db, task, action_name="no_change_activity_edit")
             return self._waiting_outcome(restored, frozen.prompt)
@@ -1368,7 +1222,7 @@ class AssistantCoordinator:
             task,
             reporter=reporter,
             pending_draft=scored,
-            edit_action="correct_activity_draft" if correction else "edit_activity_draft",
+            edit_action="correct_activity_draft",
             # The audit trail keeps what the user said and what it replaced, as feedback corpus.
             edit_input={
                 "fields": list(values),
@@ -1434,11 +1288,9 @@ class AssistantCoordinator:
                 reporter=reporter,
             )
             return self._waiting_outcome(updated, message)
-        if user_input.kind == "request_edit":
-            return self._activity_edit_form(db, task)
         if user_input.kind == "correct_activity":
-            return await self._apply_activity_edit(
-                db, task, user_input.values or {}, reporter=reporter, correction=True,
+            return await self._apply_activity_correction(
+                db, task, user_input.values or {}, reporter=reporter,
                 quote=user_input.correction_quote,
                 quotes=user_input.correction_quotes,
             )

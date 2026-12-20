@@ -1,26 +1,26 @@
 # CRM Agent UI 平台边界
 
-- **用途：**定义 `/assistant` 各能力分路的可见载体、主交互和历史回放边界。
-- **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染，含 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS`。
+- **用途：**定义 `/assistant` 各类回答与卡片的可见载体、主交互和历史回放边界。
+- **适用范围：**`crm.agent.ui.v1` 在 `/assistant` 的投影与渲染：问答回答、口径卡、分析结果、写入确认卡；`WRITE` / `DETAIL_QUERY` / `BI_ANALYTICS` 是旧对话里 `metadata.route` 的历史取值。
 - **权威性：**本文件拥有语义到载体的映射；分析类字段由[分析结果 UI 契约](analytics-ui-contract.md)冻结，澄清卡、回答状态与改问入口由[分析澄清契约](analytics-clarification-contract.md)冻结。
-- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则，切换后生效） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定） · [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)（每轮记录、重新回答动作与评测）
+- **相关规范：**[销售助手命令契约](assistant-command-contract.md) · [交互编排策略](interaction-policy.md) · [ADR 0010](../../../docs/adr/0010-bi-semantic-layer-and-scope-intersection.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md)（3.0 入口规则与清理标准） · [ADR 0012](../../../docs/adr/0012-sales-assistant-multi-conversation-and-input-area.md)（会话、输入区与偏好约定） · [ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)（每轮记录、重新回答动作与评测）
 
 `/assistant` 的销售助手任务表仍是业务权威。Web 只渲染 `crm.agent.ui.v1` 的 blocks，入口是 `AgentUIMessage`。`ConversationMessage.text` 继续保存，供搜索和没有界面时回看，页面不再把它和卡片一起画出来。
 
 投影在读取对话时完成，不另写一份任务状态。一条助手消息只有一个需要回应的交互：
 
-写入确认前只说明将执行什么，不得声称已完成；确认后也必须以服务端权威回执为准。一条最终回复只能有一个主确认目标：需要确认活动时，不同时展示等待决策的后续建议。确认/取消和同一确认目标的次要编辑命令不构成多个主交互。
+写入确认前只说明将执行什么，不得声称已完成；确认后也必须以服务端权威回执为准。一条最终回复只能有一个主确认目标：需要确认活动时，不同时展示等待决策的后续建议。确认 / 取消是同一张卡的两个命令，不构成多个主交互（「修改内容」表单已随 CRM-296 删除，改内容直接打字说）。
 
-## 能力分路
+## 回答类型
 
-分路由 AI 结构化输出决定，不用关键词或正则；任务级等待开启时不锁输入，写入提名不落到等待中的任务——只读提问照常回答且等待保留，另开一条任务或只问一次（见[交互编排策略](interaction-policy.md#等待期间)）。
+一句话得到哪种回答由服务端按本轮结果决定，不由模型分路，也不用关键词或正则（CRM-297 起旧的一次分类入口已删除）；任务级等待开启时不锁输入，写入提名不落到等待中的任务——只读提问照常回答且等待保留，另开一条任务或只问一次（见[交互编排策略](interaction-policy.md#等待期间)）。
 
-| 分路 | `metadata.route` | 载体 |
+| 本轮结果 | `metadata.route` | 载体 |
 | --- | --- | --- |
-| `WRITE` | `WORKFLOW` | 下方写入表，确认与门禁规则不变 |
-| `DETAIL_QUERY` | `QUERY` | `TableBlock`，或既有 `EntityListBlock` + 分页 |
-| `BI_ANALYTICS` | `QUERY` | `MetricGroupBlock` / `ChartBlock` / `TableBlock`，均带 `provenance` |
-| 需要澄清 | `CLARIFY` | choice InteractionBlock |
+| 写入提名开出任务 | `WORKFLOW` | 下方写入表，确认与门禁规则不变 |
+| 问答回答 | `QUERY` | 文字、过程块，`MetricGroupBlock` / `ChartBlock` / `TableBlock`（带 `provenance`）或 `EntityListBlock` + 分页 |
+| 口径卡 | `CLARIFY` | choice InteractionBlock |
+| 旧对话里的明细查询（历史回看） | `QUERY` | `TableBlock`，或既有 `EntityListBlock` + 分页 |
 
 ## 写入载体
 

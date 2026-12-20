@@ -1,6 +1,8 @@
-# ruff: noqa: F811 -- the shared confirmation fixture is imported under its fixture name.
+
 """CRM-296 at the public seam: the model nominates one write capability; the server adjudicates and opens its task."""
+# ruff: noqa: F811 -- the shared confirmation fixture is imported under its fixture name
 # ruff: noqa: RUF001 -- The tests use the exact Chinese UI copy.
+
 
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from app.services.agent.ui.schemas import AgentUIEnvelope, InteractionBlock, Pro
 from app.services.assistant import conversation as conversation_module
 from app.services.assistant import turns
 from app.services.assistant.activity_marks import edit_fields, marks_for_waiting
-from app.services.assistant.contracts import TaskDraft
+from app.services.assistant.contracts import TaskDraft, TaskWaiting
 from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
 from app.services.assistant.loop import runner as runner_module
 from app.services.assistant.loop.composer import compose_text_block
@@ -37,7 +39,7 @@ from app.services.assistant.loop.contracts import (
 )
 from app.services.assistant.presentation import task_view
 from app.services.assistant.real_writer import RealActivityWriter
-from app.services.assistant.task_state import load_authority, load_waiting
+from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_authority, load_waiting
 from app.services.assistant.ui_projection import project_assistant_message
 from app.services.assistant.write_catalogue import capability_for, write_capabilities
 from app.utils.time import business_now
@@ -573,6 +575,45 @@ async def test_a_correction_quote_that_is_not_in_the_sentence_changes_nothing(co
     assert (task.version, session.query(AssistantTurn).count()) == before
 
 
+@pytest.mark.asyncio
+async def test_a_task_still_waiting_on_the_removed_edit_form_is_corrected_on_its_card(confirmation_db, monkeypatch):
+    """The「修改内容」form is gone (CRM-296, retired in CRM-297): a task parked on one is answered on its card."""
+    session, factory, _permissions = confirmation_db
+    task, _coordinator, _gate, _original = await persisted_temporal_confirmation(confirmation_db, monkeypatch)
+    # The waiting the removed form used to issue: no command of its own, the frozen command stays in authority.
+    apply_task_update(
+        session,
+        task,
+        TaskUpdate(
+            waiting=TaskWaiting(
+                type="CONFIRMATION_EDIT", field="activity_write",
+                question_id=f"q_edit_{task.public_id}_1", prompt="修改活动内容",
+                form_revision=1, form_fields=[], hint="客户、评分和执行状态不能在这里修改。",
+            ),
+            preserve_version=True, action_actor="USER", action_name="request_activity_edit",
+        ),
+    )
+    session.commit()
+    session.refresh(task)
+    assert load_waiting(task).type == "CONFIRMATION_EDIT"
+    _quiet_loop_context(monkeypatch)
+    service = loop_service(_correction_loop(task.public_id))
+    state = service.open(session, team_id=1, user_id=2)
+
+    reply = await service.submit_text(
+        session, team_id=1, user_id=2, request=text(state, "下次跟进时间是2026年12月7日", "edit-form-parked")
+    )
+    turn = session.query(AssistantTurn).filter_by(public_id=reply.submission.turn_id).one()
+    await turns.execute_turn(turn.id, factory=factory)
+    session.expire_all()
+    session.refresh(task)
+
+    waiting = load_waiting(task)
+    assert session.get(AssistantTurn, turn.id).status == "SUCCEEDED"
+    assert waiting is not None and waiting.type == "CONFIRMATION"
+    assert load_authority(task).frozen_activity_command["next_follow_time"] == "2026-12-07T09:00:00"
+
+
 def test_changed_fields_come_from_the_applied_edit_not_from_the_raw_input():
     from app.services.assistant.activity_edit import apply_activity_edits
 
@@ -678,9 +719,9 @@ async def test_returning_to_the_card_keeps_the_rows_the_owners_edit_moved(confir
 
     session, factory, permissions = confirmation_db
     task, coordinator, _gate, _original = await persisted_temporal_confirmation(confirmation_db, MonkeyPatch())
-    edited = await coordinator._apply_activity_edit(
+    edited = await coordinator._apply_activity_correction(
         session, task, {"next_action": "下周三前给方案"}, reporter=NullProgressReporter(),
-        correction=True, quote="下周三前给方案",
+        quote="下周三前给方案",
     )
     session.commit()
     assert task_view(edited.task, session).edits == {"next_action": "发方案"}
@@ -750,7 +791,9 @@ def test_an_answered_card_keeps_its_outcome_after_a_reload(db):
         id="acm_two:atn:1", role="assistant", at="2026-01-01T00:00:00", text="其它", task=None
     )
     rows = [
-        SimpleNamespace(command_json={"prepared_input": {"kind": "confirm", "choice": "reject", "action_id": "awa_wait"}}),
+        SimpleNamespace(
+            command_json={"prepared_input": {"kind": "confirm", "choice": "reject", "action_id": "awa_wait"}}
+        ),
         SimpleNamespace(command_json={"prepared_input": {"kind": "text", "action_id": None}}),
     ]
     ConversationService._stamp_card_outcomes([card, untouched], rows)  # type: ignore[arg-type]

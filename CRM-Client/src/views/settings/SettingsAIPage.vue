@@ -64,7 +64,7 @@ const formSnapshot = (): string => JSON.stringify([values.api_host, values.api_k
 const hasUnsavedChanges = computed(() => formSnapshot() !== savedForm.value)
 const assistantReady = computed(() => !hasUnsavedChanges.value && configInfo.value?.assistant_verification_state === 'VERIFIED')
 const assistantStageLabels: Record<AssistantVerificationStage, string> = {
-  CONFIGURATION: '配置检查', ROOT_DECISION: '根决策', MEETING_STREAM: '会议流式结构化',
+  CONFIGURATION: '配置检查', LOOP_NOMINATION: '问答提名', MEETING_STREAM: '会议流式结构化',
   QUALITY_STREAM: '质量流式评估',
   SAVE_VERIFICATION: '保存验证结果', COMPLETE: '全部完成',
 }
@@ -425,7 +425,7 @@ watch(hasAccess, (ok) => {
               <CardTitle>销售助手能力验证</CardTitle>
               <FieldHelpTip v-if="!isMobile" label="销售助手能力验证说明">使用固定无害样例验证，不会写入 CRM</FieldHelpTip>
             </div>
-            <CardDescription class="sm:hidden">使用固定无害样例验证根决策、完整会议流式输出与质量评估；不会写入 CRM。</CardDescription>
+            <CardDescription class="sm:hidden">使用固定无害样例验证问答提名、完整会议流式输出与质量评估；不会写入 CRM。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="text-sm" aria-live="polite">
