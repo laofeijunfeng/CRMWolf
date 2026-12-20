@@ -23,7 +23,6 @@ from app.models.opportunity import Opportunity
 from app.models.sales_commitment import FollowUpTask
 from app.schemas.assistant import AssistantTaskView
 from app.schemas.assistant_conversation import (
-    ConversationDecision,
     ConversationMessage,
     ConversationTextRequest,
 )
@@ -34,6 +33,7 @@ from app.services.assistant.contracts import (
     TaskWaiting,
 )
 from app.services.assistant.conversation import ConversationService
+from app.services.assistant.loop.contracts import LoopResult, LoopTeamConventions, LoopUserPreferences
 from app.services.assistant.reply_cards import (
     FALLBACK_REPLY_CARD_SPEC,
     REPLY_CARD_SPECS,
@@ -260,33 +260,28 @@ def test_parse_reply_category_rejects_unknown_values() -> None:
     assert parse_reply_category("unknown_category") is None
     assert parse_reply_category(None) is None
     assert parse_reply_category(123) is None
-class _StaticClassifier:
-    def __init__(self, decision: ConversationDecision) -> None:
-        self._decision = decision
+class _StrayWaitAnswer:
+    """A wait answer that names no waiting task: the server answers on the card's state, category `cannot_handle`."""
 
-    async def classify(self, _db, **_kwargs):
-        return self._decision
+    async def run(self, db, **kwargs):
+        return LoopResult(
+            kind="answer_wait",
+            wait_answer={"target_wait_id": "ast_none", "answer_kind": "supplement"},
+            read_only=False,
+        )
 
 
 @pytest.mark.asyncio
-async def test_persisted_reply_category_matches_between_live_submit_and_reload(db) -> None:
-    service = ConversationService(
-        classifier=_StaticClassifier(
-            ConversationDecision(
-                semantic_plan={
-                    "speech_act": "UNKNOWN",
-                    "business_object": "UNKNOWN",
-                    "operation": "UNKNOWN",
-                    "confidence": 0.3,
-                },
-                task_relation="NEW_TASK",
-                route="WORKFLOW",
-                boundary="NEW",
-                target_task_public_id=None,
-                confidence=0.3,
-            )
-        )
+async def test_persisted_reply_category_matches_between_live_submit_and_reload(db, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_user_preferences",
+        lambda *_args, **_kwargs: LoopUserPreferences(),
     )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_team_conventions",
+        lambda *_args, **_kwargs: LoopTeamConventions(),
+    )
+    service = ConversationService(loop_runner=_StrayWaitAnswer())
     opened = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(
         db,
@@ -294,9 +289,9 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
         user_id=2,
         request=ConversationTextRequest(
             conversation_id=opened.public_id,
-            client_request_id="req-unclear-1",
+            client_request_id="req-cannot-handle-1",
             expected_version=opened.version,
-            text="那个事弄一下",
+            text="把时间改成下午三点",
         ),
     )
 
@@ -304,12 +299,12 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
     assert live_reply.ui is not None
     assert [block.type for block in live_reply.ui.blocks] == ["notice"]
     live_card = live_reply.ui.blocks[0]
-    assert live_card.title == "没太明白要做什么"
-    assert live_card.tone == "info"
-    assert not live_card.text.startswith("没太明白要做什么")
+    assert live_card.title == "无法处理"
+    assert live_card.tone == "warning"
+    assert not live_card.text.startswith("无法处理")
 
-    entry = db.query(AssistantConversationEntry).filter_by(client_request_id="req-unclear-1").one()
-    assert entry.command_json["reply_category"] == "unclear_intent"
+    entry = db.query(AssistantConversationEntry).filter_by(client_request_id="req-cannot-handle-1").one()
+    assert entry.command_json["reply_category"] == "cannot_handle"
 
     reloaded = service.read(db, team_id=1, user_id=2, conversation_id=opened.public_id)
     reloaded_reply = reloaded.messages[-1]

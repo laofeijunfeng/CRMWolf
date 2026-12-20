@@ -16,16 +16,12 @@ from app.services.assistant.contact_matching import (
     merge_contact_remark,
 )
 from app.services.assistant.contracts import EntityCreateReceipt
-from app.services.assistant.conversation import ConversationService
 from app.services.assistant.entity_tasks import EntityExtraction
 from app.services.assistant.presentation import task_view
 from app.services.assistant.profile_proposals import ProfileExtraction
 from app.services.assistant.task_state import load_waiting
 from tests.unit.test_assistant_conversation import (
-    Classifier,
     db as conv_db,  # noqa: F401 -- pytest fixture
-    decision,
-    text,
 )
 from tests.unit.test_assistant_entity_create import (
     _answer,
@@ -402,24 +398,6 @@ async def test_entry_b_mobile_conflict_requires_confirmation_and_never_overwrite
 # ---------------------------------------------------------------------------
 # AC5: Direct routing for CONTACT + TRANSITION
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_routing_contact_transition_opens_contact_supplement_while_others_refuse(conv_db):  # noqa: F811
-    service = ConversationService(
-        classifier=Classifier(decision(speech="REQUEST_ACTION", obj="CONTACT", operation="TRANSITION"))
-    )
-    initial = service.open(conv_db, team_id=1, user_id=2)
-    response = await service.submit_text(
-        conv_db,
-        team_id=1,
-        user_id=2,
-        request=text(initial, "给瑞众人寿的孙自豪加一条备注：下周三技术评审"),
-    )
-
-    assert response.submission is not None
-    tasks = conv_db.query(AssistantTask).all()
-    assert [t.task_kind for t in tasks] == ["contact_supplement"]
 
 
 # ---------------------------------------------------------------------------

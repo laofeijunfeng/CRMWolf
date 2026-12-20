@@ -42,9 +42,7 @@ from app.services.assistant.loop.prompt import build_user_prompt
 from app.services.assistant.turns import fingerprint
 from app.utils.time import business_now
 from tests.unit.test_assistant_conversation import (
-    Classifier,
     _NoopVisionExtractor,
-    decision,
     task,
     text,
 )
@@ -88,9 +86,8 @@ def answered(value):
     )
 
 
-def loop_service(loop, classifier=None, **kwargs):
+def loop_service(loop, **kwargs):
     return ConversationService(
-        classifier=classifier or Classifier(decision()),
         loop_runner=loop,
         vision_extractor=_NoopVisionExtractor(),
         **kwargs,
@@ -476,33 +473,25 @@ def test_conversation_endpoints_over_http(db, http):
 # ----------------------------------------------------------- boundary cards
 
 
-@pytest.mark.parametrize("card", ["task_boundary", "wait_assignment"])
-async def test_new_text_supersedes_a_boundary_card_and_never_reapplies_the_old_sentence(db, card):
+async def test_new_text_supersedes_a_boundary_card_and_never_reapplies_the_old_sentence(db):
     waiting = confirmation_task(db)
-    if card == "wait_assignment":
-        # A wait answer the server cannot bind to the waiting task asks once; a write nomination never does.
-        loop = Loop(stray_wait_answer(), answered("新问题的回答"))
-        service = loop_service(loop)
-    else:
-        loop = Loop(answered("新问题的回答"))
-        classifier = Classifier(decision("AMBIGUOUS", waiting.public_id))
-        service = ConversationService(classifier=classifier)
+    # A wait answer the server cannot bind to the waiting task asks once; a write nomination never does.
+    loop = Loop(stray_wait_answer(), answered("新问题的回答"))
+    service = loop_service(loop)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
     asked = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "把时间改成下午三点", f"card-{card}")
+        db, team_id=1, user_id=2, request=text(state, "把时间改成下午三点", "card-wait_assignment")
     )
     assert asked.conversation.pending_choice is not None
-    assert asked.conversation.pending_choice.kind == card
+    assert asked.conversation.pending_choice.kind == "wait_assignment"
     card_entry = asked.conversation.pending_choice.entry_id
     tasks_before = db.query(AssistantTask).count()
-    if card == "task_boundary":
-        classifier.value = decision(speech="REQUEST_ACTION", obj="PAYMENT_RECORD", operation="CREATE")
 
     # The card is a one-time question: the next sentence is judged afresh instead of being refused.
     moved_on = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(asked.conversation, "这个月回款多少", f"after-{card}")
+        db, team_id=1, user_id=2, request=text(asked.conversation, "这个月回款多少", "after-wait_assignment")
     )
     assert moved_on.conversation.pending_choice is None
     assert db.query(AssistantTask).count() == tasks_before
@@ -531,23 +520,15 @@ async def test_a_write_nomination_under_a_wait_opens_a_separate_task_and_leaves_
     assert reply.conversation.waiting_hint is None
 
 
-@pytest.mark.parametrize("verdict", ["CONTINUE", "AMBIGUOUS", "CORRECT", "CLARIFY"])
-async def test_a_write_nomination_under_a_wait_never_asks_which_task_it_is_about(db, verdict):
-    """CRM-296 Q1=A: the nomination itself opens the new task; the old classifier has no say in it."""
+async def test_a_write_nomination_under_a_wait_never_asks_which_task_it_is_about(db):
+    """CRM-296 Q1=A: the nomination itself opens the new task; nothing re-judges the sentence first."""
     waiting = confirmation_task(db)
-    choices = {
-        "CONTINUE": decision("CONTINUE", waiting.public_id),
-        "AMBIGUOUS": decision("AMBIGUOUS", waiting.public_id),
-        "CORRECT": decision("CONTINUE", waiting.public_id, "CORRECT"),
-        "CLARIFY": decision("CONTINUE", waiting.public_id).model_copy(update={"route": "CLARIFY"}),
-    }
-    classifier = Classifier(choices[verdict])
-    service = loop_service(Loop(nominated()), classifier)
+    service = loop_service(Loop(nominated()))
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
 
     reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "另外和客户约了下周演示", f"direct-open-{verdict}")
+        db, team_id=1, user_id=2, request=text(state, "另外和客户约了下周演示", "direct-open-under-wait")
     )
 
     assert reply.submission is not None and reply.submission.task_public_id != waiting.public_id
@@ -555,7 +536,6 @@ async def test_a_write_nomination_under_a_wait_never_asks_which_task_it_is_about
     assert all(ASK_ONCE not in message.text for message in reply.conversation.messages)
     assert db.query(AssistantTask).count() == 2 and db.query(AssistantTurn).count() == 1
     assert snapshot(waiting) == before
-    assert classifier.calls == []
 
 
 @pytest.mark.parametrize("kind", ["answer", "cannot_answer"])
@@ -993,7 +973,7 @@ async def test_feedback_follows_the_sharing_preference_and_only_rates_read_only_
     assert feedback.record(db, **scope, rating="useful", share_consent=True).shared is False
     assert db.query(AssistantEntryFeedback).count() == 1
 
-    write = ConversationService(classifier=Classifier(decision()))
+    write = ConversationService(loop_runner=nominated())
     write_view = write.create_conversation_summary(db, team_id=1, user_id=2)
     written = await write.submit_text(
         db,
@@ -1048,9 +1028,8 @@ async def test_saying_something_else_after_the_ask_once_card_opens_a_new_task_wi
     waiting = confirmation_task(db)
     # The first run cannot bind the wait answer and asks once; the re-run after 「另说一件事」 nominates a write.
     loop = Loop(stray_wait_answer(), nominated())
-    # A CONTINUE verdict would have asked again under the old handoff; the owner just answered, so it must not.
-    classifier = Classifier(decision("CONTINUE", waiting.public_id))
-    service = loop_service(loop, classifier)
+    # The owner just answered the one question; the re-run must not ask again.
+    service = loop_service(loop)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
     asked = await service.submit_text(
@@ -1088,7 +1067,6 @@ async def test_saying_something_else_after_the_ask_once_card_opens_a_new_task_wi
     assert created.authority_json["customer_public_id"] == "cus_at"
     assert db.query(AssistantTask).count() == 2
     assert snapshot(waiting) == before
-    assert classifier.calls == []
 
 
 async def test_history_finds_a_renamed_conversation_by_what_was_said_in_it(db):

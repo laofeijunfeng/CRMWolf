@@ -287,13 +287,14 @@ def accept_submit(
             "CONFIRMATION": "confirm",
             "FOLLOW_UP_DISPOSITION": "submit_field",
             "PROPOSAL_FORM": "submit_form",
-            "CONFIRMATION_EDIT": "submit_form",
             "ENTITY_FORM": "submit_form",
             "ENTITY_DEFERRED": "submit_field",
             "PROFILE_PROPOSALS": "submit_field",
         }
+        if waiting.type == "CONFIRMATION_EDIT" and kind == "submit_form":
+            # The edit form is gone (CRM-296); a page still showing it cannot submit it, the card answers.
+            raise AssistantStateConflict("表单已变化，请读取最新任务")
         revising = waiting.type == "CONFIRMATION" and kind in {"revise_activity_kind", "revise_confirmation_metadata"}
-        editing = waiting.type == "CONFIRMATION" and waiting.field == "activity_write" and kind == "request_edit"
         # Typed text on an entity form supplements it (D18) or parks it; it never writes.
         entity_text = (
             waiting.type in {"ENTITY_FORM", "ENTITY_DEFERRED"}
@@ -322,9 +323,8 @@ def accept_submit(
                 and temporal_supplement_target(load_draft(task)) is not None
             )
         if (
-            kind != allowed[waiting.type]
+            kind != allowed.get(waiting.type)
             and not revising
-            and not editing
             and not temporal_supplement
             and not entity_text
             and correction is None
@@ -371,10 +371,8 @@ def accept_submit(
                 raise AssistantStateConflict("请选择当前签发的历史任务处理")
         elif entity_text:
             pass
-        elif correction is not None and waiting.type == "CONFIRMATION_EDIT":
-            # Checked above: the correction re-issues the edit form and never submits it.
-            pass
-        elif waiting.type in FORM_WAITING_TYPES:
+        elif waiting.type in FORM_WAITING_TYPES and waiting.type != "CONFIRMATION_EDIT":
+            # A CONFIRMATION_EDIT wait has no form any more: its only live input is a correction, admitted above.
             # Entity forms may also be parked ("defer") instead of cancelled.
             choices_allowed = {"cancel", "defer"} if waiting.type == "ENTITY_FORM" else {"cancel"}
             if (input_data.get("form_revision") != waiting.form_revision or text is not None
@@ -385,9 +383,6 @@ def accept_submit(
             issued = {candidate.get("id") for candidate in waiting.candidates}
             if not isinstance(choice, str) or choice not in issued or text is not None:
                 raise AssistantStateConflict("请选择当前签发的操作")
-        elif editing:
-            if text is not None or choice is not None:
-                raise AssistantStateConflict("修改动作不接受其他回复")
         elif waiting.type == "FIELD" and waiting.field == "temporal_choice":
             offered: set[str] = set()
             for candidate in waiting.candidates:
@@ -436,7 +431,6 @@ def accept_submit(
         or expected_version is not None
         or kind in {
             "confirm", "submit_field", "revise_activity_kind", "revise_confirmation_metadata", "submit_form",
-            "request_edit",
         }
     ):
         raise AssistantStateConflict("没有待回复的动作")

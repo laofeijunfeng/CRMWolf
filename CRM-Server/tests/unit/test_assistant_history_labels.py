@@ -13,7 +13,7 @@ from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.schemas.assistant import SubmitInputRequest
-from app.schemas.assistant_conversation import ConversationCommandRequest, ConversationDecision
+from app.schemas.assistant_conversation import ConversationCommandRequest
 from app.services.assistant import conversation as conversation_module
 from app.services.assistant.contracts import (
     ActivityPreview,
@@ -26,6 +26,7 @@ from app.services.assistant.contracts import (
 )
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.history import command_label
+from app.services.assistant.loop.contracts import LoopResult
 
 
 @compiles(BigInteger, "sqlite")
@@ -57,21 +58,13 @@ def db(monkeypatch):
     engine.dispose()
 
 
-class _StubClassifier:
-    async def classify(self, db, **kwargs):
-        return ConversationDecision(
-            semantic_plan={
-                "speech_act": "ASSERT_EVENT",
-                "business_object": "CUSTOMER_ACTIVITY",
-                "operation": "CREATE",
-                "confidence": 0.95,
-            },
-            task_relation="NEW_TASK",
-            route="WORKFLOW",
-            boundary="NEW",
-            target_task_public_id=None,
-            confidence=0.95,
+class _StubLoop:
+    async def run(self, db, **kwargs):
+        return LoopResult(
+            kind="nominate_write", write_nomination={"capability": "activity"}, read_only=False
         )
+
+
 
 
 def _req(**kwargs) -> SubmitInputRequest:
@@ -408,7 +401,7 @@ async def test_conversation_command_persists_profile_proposal_and_disposition_la
     db.add(proposal_task)
     db.commit()
 
-    service = ConversationService(classifier=_StubClassifier())
+    service = ConversationService(loop_runner=_StubLoop())
     state = service.open(db, team_id=1, user_id=2)
     reply = await service.command(
         db,

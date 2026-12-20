@@ -24,6 +24,6 @@
 
 ## 生效说明
 
-本文件自 ADR 0011 接受起是评审口径，不是运行时说明。3.0 入口切换前，运行时仍是 2.0：一句话先经一次分类进入 `WRITE`、`DETAIL_QUERY`、`BI_ANALYTICS` 之一，落不到登记能力时返回指令式拒绝并以「这次没有写入」收尾；明细查询只覆盖 6 类对象，指标逐个登记；写入由入口分类发起，不经写入提名工具；待办卡片打开时输入框锁定，实体表单打开时打字只并入表单。排障按 ADR 0010 与现行代码。
+本文件自 ADR 0011 接受起是评审口径。运行时已切到 3.0（CRM-293 至 CRM-296），2.0 入口代码已删除（CRM-297）：仓库里只有一条入口链路，任何一句话进问答循环，写入只经提名工具发起；`metadata.route` 的历史取值只为回看旧对话保留。排障按 ADR 0011 与 `CONTEXT.md`「销售助手旧入口清理（CRM-297）」。
 
 相关规范：[销售助手命令契约](../runtime/assistant-command-contract.md) · [客户活动实施规格](../roadmap/customer-activity-workflow-parity-spec.md) · [ADR 0011](../../../docs/adr/0011-sales-assistant-3-loop-and-write-nomination.md) · [设计规范 v2.0](../../requirements/2026-12-16-sales-assistant-3-design-spec-v2.0.md)

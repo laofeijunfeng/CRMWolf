@@ -32,6 +32,7 @@ from app.services.assistant.temporal_evidence import (
     temporal_waiting,
     validate_temporal_quotes,
 )
+from tests.unit.test_assistant_conversation import FieldAnswerLoop
 
 ANCHOR = datetime(2026, 11, 26, 10, 0)
 
@@ -820,7 +821,7 @@ async def test_non_regex_temporal_wait_and_confirmation_supplement_route_through
     )
     from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
     from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
-    from app.schemas.assistant_conversation import ConversationDecision, ConversationTextRequest
+    from app.schemas.assistant_conversation import ConversationTextRequest
     from app.services.assistant import conversation as conv_module
     from app.services.assistant import turns as turns_module
     from app.services.assistant.contracts import (
@@ -857,13 +858,26 @@ async def test_non_regex_temporal_wait_and_confirmation_supplement_route_through
     )
     monkeypatch.setattr(conv_module, "schedule_turn", lambda turn_id: None)
     monkeypatch.setattr(business_time, "business_now", lambda: ANCHOR)
+    from types import SimpleNamespace
 
-    class _Classifier:
-        def __init__(self, decision: ConversationDecision):
-            self.decision = decision
+    from app.services.assistant.loop.contracts import LoopTeamConventions, LoopUserPreferences
 
-        async def classify(self, db, **kwargs):
-            return self.decision
+    # The loop entry reads the caller's permissions, preferences and team conventions before it answers a wait.
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(code="customer:view:all"),
+            SimpleNamespace(code="customer:follow_up:own"),
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_user_preferences",
+        lambda *_args, **_kwargs: LoopUserPreferences(),
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_team_conventions",
+        lambda *_args, **_kwargs: LoopTeamConventions(),
+    )
 
     class _Structurer:
         def __init__(self):
@@ -972,22 +986,8 @@ async def test_non_regex_temporal_wait_and_confirmation_supplement_route_through
             session.add(task)
             session.commit()
 
-            # ConversationService routes "下下周三" as submit_field even when decision.field_answer is False.
-            conv_decision = ConversationDecision(
-                semantic_plan={
-                    "speech_act": "PROVIDE_SUPPLEMENT",
-                    "business_object": "CUSTOMER_ACTIVITY",
-                    "operation": "CREATE",
-                    "confidence": 0.95,
-                },
-                task_relation="CONTINUE_TASK",
-                route="WORKFLOW",
-                boundary="CONTINUE",
-                target_task_public_id=task.public_id,
-                confidence=0.95,
-                field_answer=False,
-            )
-            service = ConversationService(classifier=_Classifier(conv_decision))
+            # The loop answers the field wait with the sentence itself: "下下周三" enters as submit_field.
+            service = ConversationService(loop_runner=FieldAnswerLoop(task.public_id))
             opened = service.open(session, team_id=1, user_id=2)
             submitted = await service.submit_text(
                 session,

@@ -11,14 +11,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from app.services.agent.bi.orchestrator import BIOrchestrationResult
-    from app.services.agent.orchestrator.contracts import AgentExecutionError
-    from app.services.agent.query.agent import CRMQueryAgentResult
-    from app.services.agent.query.registry import CustomerContextResult
+    from app.services.agent.query.execution_error import AgentExecutionError
     from app.services.agent.query.schemas import (
         AggregateSeries,
         CRMAnalyticsResult,
         CRMQueryResult,
-        EntityRef,
     )
 
 from app.services.agent.bi.attribution_evidence import (
@@ -85,18 +82,6 @@ from app.services.agent.ui.schemas import (
 from app.services.assistant.failure_contract import root_failure_code, root_failure_presentation
 
 AgentUIRoute = Literal["QUERY", "WORKFLOW", "CLARIFY"]
-_UI_ERROR_CODE_BY_INTERNAL_CODE = {
-    "ROOT_DECISION_MODEL_TIMEOUT": "UPSTREAM_TIMEOUT",
-    "ROOT_DECISION_MODEL_UNAVAILABLE": "UPSTREAM_UNAVAILABLE",
-    "ROOT_DECISION_INVALID_OUTPUT": "MODEL_OUTPUT_INVALID",
-    "ROOT_CONTEXT_UNAVAILABLE": "CHECKPOINT_UNAVAILABLE",
-    "WORKFLOW_CHECKPOINT_UNAVAILABLE": "CHECKPOINT_UNAVAILABLE",
-    "INTERACTION_RESOLUTION_UNAVAILABLE": "ACTION_INVALID",
-    "QUERY_SEMANTIC_INTENT_UNAVAILABLE": "UPSTREAM_UNAVAILABLE",
-    "QUERY_IDENTITY_UNAVAILABLE": "UPSTREAM_UNAVAILABLE",
-    "QUERY_EXECUTION_FAILED": "UPSTREAM_UNAVAILABLE",
-    "WORKFLOW_EXECUTION_FAILED": "UPSTREAM_UNAVAILABLE",
-}
 
 _QUERY_FAILURE_TITLE = "查询没完成"
 
@@ -154,32 +139,6 @@ class AgentUIComposition:
 
 class AgentUIComposer:
     """Project typed CRM Query results into Agent UI blocks."""
-
-    def compose_query_result(self, query_result: CRMQueryAgentResult) -> AgentUIComposition:
-        response = query_result.response
-        text = response.answer or response.clarification_question
-        if text is None:
-            raise ValueError("Query result has no user-visible response")
-
-        query_projection = self._query_block(query_result.query_results)
-        if query_projection is not None:
-            return self._query_list_composition(text, query_projection)
-        context_projection = self._authoritative_entity_block(
-            query_result.authoritative_entity_refs
-        ) or self._customer_context_block(query_result.customer_context_results)
-        if context_projection is None:
-            return self._composition(text=text, route="QUERY")
-        return self._composition(
-            text=text,
-            route="QUERY",
-            blocks=(context_projection,),
-            result_set_id=context_projection.result_set_id,
-        )
-
-    def compose_query_text(self, text: str) -> AgentUIComposition:
-        """Answer a query turn with server-decided text and no engine result."""
-
-        return self._composition(text=text, route="QUERY")
 
     def compose_query_page(self, result: CRMQueryResult, *, text: str) -> AgentUIComposition:
         """Project one deterministic re-run page of an already-answered query."""
@@ -673,48 +632,6 @@ class AgentUIComposer:
         )
 
     @staticmethod
-    def _authoritative_entity_block(
-        refs: list[EntityRef],
-    ) -> EntityListBlock | None:
-        if not refs:
-            return None
-        resources = {ref.resource for ref in refs}
-        if len(resources) != 1:
-            return None
-        unique_refs = []
-        seen: set[tuple[str, str]] = set()
-        for ref in refs:
-            key = (ref.resource, ref.public_id)
-            if key not in seen:
-                seen.add(key)
-                unique_refs.append(ref)
-        result_set_id = unique_refs[0].result_set_id
-        if any(ref.result_set_id != result_set_id for ref in unique_refs):
-            result_set_id = None
-            unique_refs = [
-                ref.model_copy(update={"result_set_id": None}) for ref in unique_refs
-            ]
-        return EntityListBlock(
-            id="b_entity_list_1",
-            type="entity_list",
-            entity_type=unique_refs[0].resource,
-            items=[EntityListItem(entity_ref=ref) for ref in unique_refs],
-            total=len(unique_refs),
-            result_set_id=result_set_id,
-        )
-
-    @classmethod
-    def _customer_context_block(
-        cls,
-        context_results: list[CustomerContextResult],
-    ) -> EntityListBlock | None:
-        """Expose customer-context targets as clickable entity references."""
-
-        return cls._authoritative_entity_block(
-            [result.customer_ref for result in context_results]
-        )
-
-    @staticmethod
     def _error_block(
         *,
         code: str,
@@ -722,11 +639,7 @@ class AgentUIComposer:
         message: str,
         retryable: bool,
     ) -> ErrorBlock:
-        normalized_code = _UI_ERROR_CODE_BY_INTERNAL_CODE.get(code, code)
-        normalized = cast(
-            "AgentErrorCode",
-            normalized_code if normalized_code in _ALLOWED_ERROR_CODES else "INTERNAL_ERROR",
-        )
+        normalized = cast("AgentErrorCode", code if code in _ALLOWED_ERROR_CODES else "INTERNAL_ERROR")
         if normalized in {"REQUEST_PROTOCOL_ERROR", "AUTHENTICATION_ERROR"}:
             presentation = root_failure_presentation(root_failure_code(normalized))
             title = presentation.title

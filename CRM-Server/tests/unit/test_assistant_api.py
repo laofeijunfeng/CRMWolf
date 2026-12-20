@@ -2,6 +2,7 @@
 # ruff: noqa: RUF001
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +23,8 @@ from app.models.assistant import (
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.services.assistant.contracts import TaskDraft
-from tests.unit.test_assistant_conversation import Classifier, decision
+from app.services.assistant.loop.contracts import LoopTeamConventions, LoopUserPreferences
+from tests.unit.test_assistant_conversation import nominating
 
 
 def _make_user(team_id: int, user_id: int):
@@ -68,8 +70,24 @@ def client(db_session, override_auth, monkeypatch):
 
     for module in (turns, api, conversation_module):
         monkeypatch.setattr(module, "schedule_turn", run_inline)
-    # Direct task intake asks the root classifier first; default it to an activity verdict.
-    monkeypatch.setattr(api._conversation_service, "classifier", Classifier(decision()))
+    # Direct task intake goes through the loop; default it to one write nomination.
+    monkeypatch.setattr(api._conversation_service, "_loop_runner", nominating())
+    # The loop entry reads the caller's permissions, preferences and team conventions before it runs.
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(code="customer:view:all"),
+            SimpleNamespace(code="customer:follow_up:own"),
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_user_preferences",
+        lambda *_args, **_kwargs: LoopUserPreferences(),
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop_context.build_loop_team_conventions",
+        lambda *_args, **_kwargs: LoopTeamConventions(),
+    )
     app.dependency_overrides[get_db] = _get_db_override
     # The browser always sends the session bearer; conversation routes forward it to CRM reads.
     yield TestClient(app, headers={"Authorization": "Bearer test-token"})
@@ -1317,16 +1335,17 @@ def test_activity_preview_accepts_only_canonical_crm_kinds():
 def test_conversation_http_contract_persists_and_isolates_owner(client, db_session, monkeypatch):
     from app.api import assistant as api
     from app.core import deps
-    from app.schemas.assistant_conversation import ConversationDecision
     from app.services.assistant import conversation as conversation_module
     from app.services.assistant.conversation import ConversationService
+    from app.services.assistant.loop.contracts import LoopResult
 
     class Root:
-        async def classify(self, db, **kwargs):
-            return ConversationDecision(semantic_plan={'speech_act':'ASSERT_EVENT','business_object':'CUSTOMER_ACTIVITY',
-                'operation':'CREATE','confidence':0.95},task_relation='NEW_TASK',route='WORKFLOW',boundary='NEW',confidence=0.95)
+        async def run(self, db, **kwargs):
+            return LoopResult(
+                kind='nominate_write', write_nomination={'capability': 'activity'}, read_only=False,
+            )
 
-    monkeypatch.setattr(api,'_conversation_service',ConversationService(classifier=Root()))
+    monkeypatch.setattr(api,'_conversation_service',ConversationService(loop_runner=Root()))
     monkeypatch.setattr(conversation_module,'schedule_turn',lambda turn_id: None)
     opened = client.post('/api/v1/assistant/conversation/open')
     assert opened.status_code == 200

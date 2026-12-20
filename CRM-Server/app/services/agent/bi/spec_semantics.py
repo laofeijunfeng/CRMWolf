@@ -1,85 +1,23 @@
-"""Private BI question obligations. These are neither execution permission nor a UI contract."""
+"""Registered meaning of a BI query spec: which dimension a field names, the business date a period binds
+to, when two specs share axes, and the server-written description of a request. Shared by the compiler-side
+re-execution of server-issued specs and their audit; it neither plans nor executes."""
 # ruff: noqa: RUF001 -- Chinese user-facing copy uses native punctuation.
 
 from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Annotated, Literal
-
-from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from app.services.agent.bi.compiler import MAX_SERIES, AggregateCompiler, AggregateWindow, _is_date_column, shift_window
-from app.services.agent.bi.relative_period import BIPeriod, period_filters, resolve_period
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.query.policy import QueryPolicyError, QueryPolicyValidator
-from app.services.agent.query.schemas import (
-    AnalyticsComparePeriod,
-    AnalyticsTimeGrain,
-    CRMFilter,
-    CRMMetric,
-    CRMQuerySpec,
-    CRMResource,
-    CRMSort,
-)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
 
     from app.services.agent.bi.semantic_registry import DimensionDefinition, SemanticRegistry, ThemeDefinition
-
-
-class BIRequestTarget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    metric_keys: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1, max_length=20)
-    filters: list[CRMFilter] = Field(default_factory=list, max_length=50)
-    group_by: list[str] = Field(default_factory=list, max_length=10)
-    time_field: str | None = Field(default=None, min_length=1, max_length=128)
-    time_grain: AnalyticsTimeGrain | None = None
-    compare_period: AnalyticsComparePeriod | None = None
-    scope: Literal["accessible", "mine", "team"] = "accessible"
-    top_n: int | None = Field(default=None, ge=1, le=50)
-    sorts: list[CRMSort] = Field(default_factory=list, max_length=10)
-    # Relative time the model nominates; the server resolves it into one closed range per turn.
-    period: BIPeriod | None = None
-
-    @classmethod
-    def from_spec(cls, spec: CRMQuerySpec) -> BIRequestTarget:
-        """Used for the exact scope of a user-confirmed, server-issued action."""
-        return cls(
-            metric_keys=[m.key for m in spec.metrics], filters=spec.filters, group_by=spec.group_by,
-            time_field=spec.time_field, time_grain=spec.time_grain, compare_period=spec.compare_period,
-            scope=spec.scope, top_n=spec.top_n, sorts=spec.sorts,
-        )
-
-
-class BIRequestUnresolved(BaseModel):
-    """A requirement the extractor could not map; the server verifies and classifies it."""
-
-    phrase: str = Field(min_length=1, max_length=120)
-    reason: Literal["unregistered_metric", "unclear_condition"] | None = None
-    # Registered targets the model nominates as answerable neighbours; the server binds and validates them.
-    follow_ups: list[BIRequestTarget] = Field(default_factory=list, max_length=3)
-
-
-class BIRequestAmbiguity(BaseModel):
-    """The model nominates one registered ambiguous term with the user's verbatim words."""
-
-    key: str = Field(min_length=1, max_length=64)
-    phrase: str = Field(min_length=1, max_length=120)
-
-
-class BIRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    purpose: Literal["report", "clarify", "attribution", "customer_context"]
-    targets: list[BIRequestTarget] = Field(max_length=6)
-    unresolved: list[BIRequestUnresolved] = Field(default_factory=list, max_length=6)
-    ambiguities: list[BIRequestAmbiguity] = Field(default_factory=list, max_length=3)
-    # The turn's relative time; a target's own period overrides it when metrics use different windows.
-    period: BIPeriod | None = None
+    from app.services.agent.query.schemas import CRMQuerySpec, CRMResource
 
 
 def _resolve_dimension(
@@ -237,125 +175,6 @@ def same_axes(left: CRMQuerySpec, right: CRMQuerySpec, registry: SemanticRegistr
         and _trend_group_cap(left, registry) == _trend_group_cap(right, registry)
     )
 
-def period_time_field(spec: CRMQuerySpec, theme: ThemeDefinition, registry: SemanticRegistry) -> str | None:
-    """The business date a relative period binds to: the spec's own date axis, else the theme's."""
-
-    derived = [d for m in spec.metrics if (d := theme.derived_metric(m.key)) is not None]
-    if derived:
-        allowed = set(theme.temporal_fields)
-        for item in derived:
-            owner = registry.metric_owner(item.denominator)
-            if owner is not None:
-                allowed &= set(owner[0].temporal_fields)
-        if not allowed:
-            return None
-        # A derived measure applies the same bounds to the denominator's column (see sanitize_bi_query_spec).
-        return "created_time" if "created_time" in allowed else sorted(allowed)[0]
-    return theme.business_date or next(iter(sorted(theme.temporal_fields)), None)
-
-
-def bind_period(
-    spec: CRMQuerySpec,
-    period: BIPeriod | None,
-    registry: SemanticRegistry,
-    *,
-    today: date | None = None,
-    time_field: str | None = None,
-) -> CRMQuerySpec:
-    """Replace the date arithmetic the model used to do: one nominated period, one closed range.
-
-    A period overrides any date filters on the same field; explicit dates on other fields stay.
-    """
-
-    if period is None:
-        return spec
-    theme = registry.get(spec.resource)
-    if theme is None:
-        return spec
-    field = time_field or spec.time_field or period_time_field(spec, theme, registry)
-    dimension = theme.dimension(field) if field is not None else None
-    if field is None or dimension is None or dimension.kind != "temporal":
-        return spec
-    start, end = resolve_period(period, today=today)
-    filters = [flt for flt in spec.filters if flt.field != field]
-    spec = spec.model_copy(update={"filters": [*filters, *period_filters(field, start, end)]})
-    if spec.time_grain is not None or spec.compare_period is not None:
-        spec = spec.model_copy(update={"time_field": field})
-    return spec
-
-
-
-def target_specs(
-    target: BIRequestTarget,
-    registry: SemanticRegistry,
-    *,
-    today: date | None = None,
-    default_period: BIPeriod | None = None,
-) -> tuple[list[CRMQuerySpec], list[str]]:
-    """Bind one nominated target to its registered owners; a target naming an unregistered metric is dropped whole."""
-
-    by_resource: dict[CRMResource, list[CRMMetric]] = defaultdict(list)
-    unregistered: list[str] = []
-    for key in dict.fromkeys(target.metric_keys):
-        owner = registry.metric_owner(key)
-        if owner is None:
-            for theme in registry.themes():
-                derived = theme.derived_metric(key)
-                if derived is not None and (num := theme.metric(derived.numerator)) is not None:
-                    owner = (theme, num)
-                    break
-        if owner is None:
-            unregistered.append(key)
-            continue
-        theme, metric = owner
-        by_resource[theme.key].append(CRMMetric(key=key, field=metric.field, operator=metric.operator))
-    if unregistered:
-        return [], unregistered
-    specs: list[CRMQuerySpec] = []
-    for resource, metrics in by_resource.items():
-        spec = CRMQuerySpec(
-            resource=resource, metrics=metrics, projection=[m.key for m in metrics],
-            **target.model_dump(exclude={"metric_keys", "period"}, mode="python", round_trip=True),
-        )
-        explicit_window = any(
-            (resolved := _resolve_dimension(registry, resource, flt.field)) is not None
-            and resolved[1].kind == "temporal"
-            for flt in spec.filters
-        )
-        # An explicit date window the user gave wins over the turn's default period; only the
-        # target's own period (a relative word the model attached to this very target) overrides it.
-        period = target.period or (None if explicit_window else default_period)
-        specs.append(bind_period(spec, period, registry, today=today, time_field=target.time_field))
-    return specs, []
-
-
-def requested_specs(
-    request: BIRequest, registry: SemanticRegistry, *, prior: Sequence[CRMQuerySpec] = (),
-    today: date | None = None,
-) -> tuple[list[CRMQuerySpec], list[str]]:
-    """Keep independent obligations, binding their metrics to registered owners before any merge.
-
-    A target that names an unregistered metric is dropped whole: executing its registered
-    siblings would answer a different question under the same label. When the question also
-    carries an unmet requirement, a target that only repeats a prior execution is not an
-    obligation of this question and is dropped too, so no unrelated number is presented.
-    """
-    specs: list[CRMQuerySpec] = []
-    unregistered: list[str] = []
-    for target in request.targets:
-        bound, unknown = target_specs(target, registry, today=today, default_period=request.period)
-        unregistered.extend(unknown)
-        specs.extend(
-            spec for spec in bound
-            if not (request.unresolved and any(
-                same_axes(spec, done, registry) and _same_metrics(spec, done) for done in prior
-            ))
-        )
-    return specs, list(dict.fromkeys(unregistered))
-
-
-def _same_metrics(left: CRMQuerySpec, right: CRMQuerySpec) -> bool:
-    return {m.key: m for m in left.metrics} == {m.key: m for m in right.metrics}
 
 
 _GRAIN_LABELS = {"day": "按天", "week": "按周", "month": "按月", "quarter": "按季度", "year": "按年"}

@@ -415,31 +415,6 @@ async def test_unmatched_or_denied_title_reads_the_same_and_offers_only_new_cust
 
 
 @pytest.mark.asyncio
-async def test_composer_reply_to_unmatched_title_binds_that_customer_in_the_same_task(db, monkeypatch):
-    from app.services.assistant.conversation import ConversationService
-    from tests.unit.test_assistant_conversation import Classifier, decision, text
-
-    session, factory, _ = db
-    task = await _start_invoice(db, monkeypatch, "星河运动华东分公司")
-    service = ConversationService(classifier=Classifier(
-        decision(boundary="CONTINUE", target=task.public_id, speech="PROVIDE_SUPPLEMENT"),
-    ))
-    initial = service.open(session, team_id=1, user_id=2)
-
-    response = await service.submit_text(session, team_id=1, user_id=2, request=text(initial, "睿狐科技"))
-
-    assert response.submission is not None and response.submission.task_public_id == task.public_id
-    assert session.query(AssistantTask).count() == 1
-    turn = session.query(AssistantTurn).filter_by(task_id=task.id).order_by(AssistantTurn.id.desc()).first()
-    await turns.execute_turn(turn.id, factory=factory)
-    session.expire_all()
-    session.refresh(task)
-    assert _bound(task) == "cus_ruihu"
-    assert _form(task)["title"]["default_value"] == "星河运动华东分公司"
-    assert "抬头与客户名称不同，请核对" in load_waiting(task).hint
-
-
-@pytest.mark.asyncio
 async def test_typed_text_is_still_refused_on_a_non_customer_entity_selection(db, monkeypatch):
     from app.services.assistant.entity_tasks import CONTACT_FIELD
     from app.services.assistant.task_state import TaskUpdate, TaskWaiting, apply_task_update
@@ -751,33 +726,6 @@ async def test_defer_phrase_parks_the_form_and_resume_rechecks_permission(db, mo
 
 
 @pytest.mark.asyncio
-async def test_supplement_never_fills_two_parked_drafts_at_once(db, monkeypatch):
-    from app.services.assistant.conversation import ConversationService
-    from tests.unit.test_assistant_conversation import Classifier, decision, text
-
-    session, _, _ = db
-    drafts = [
-        await _start(db, monkeypatch, _extraction(), key="entity-create-a"),
-        await _start(db, monkeypatch, _extraction(), key="entity-create-b"),
-    ]
-    for index, task in enumerate(drafts):
-        await _submit(db, task, f"entity-defer-{index}", {"kind": "text", "text": "先放着"})
-    service = ConversationService(classifier=Classifier(decision(speech="PROVIDE_SUPPLEMENT", obj="CONTACT")))
-    initial = service.open(session, team_id=1, user_id=2)
-
-    response = await service.submit_text(
-        session, team_id=1, user_id=2, request=text(initial, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
-    )
-
-    assert response.submission is None
-    assert "要补到哪一份" in response.conversation.messages[-1].text
-    for task in drafts:
-        session.refresh(task)
-        assert load_waiting(task).type == "ENTITY_DEFERRED"
-    assert session.query(Contact).count() == 0
-
-
-@pytest.mark.asyncio
 async def test_opening_a_parked_draft_makes_it_the_live_card_once(db, monkeypatch):
     from app.crud.assistant_conversation import ConversationConflict
     from app.schemas.assistant_conversation import ConversationFocusRequest
@@ -805,25 +753,6 @@ async def test_opening_a_parked_draft_makes_it_the_live_card_once(db, monkeypatc
         service.focus(session, team_id=1, user_id=9, request=ConversationFocusRequest(
             conversation_id=initial.public_id, task_public_id=task.public_id, expected_version=0,
         ))
-
-
-@pytest.mark.asyncio
-async def test_supplement_in_conversation_resumes_the_only_parked_draft(db, monkeypatch):
-    from app.services.assistant.conversation import ConversationService
-    from tests.unit.test_assistant_conversation import Classifier, decision, text
-
-    session, _, _ = db
-    task = await _start(db, monkeypatch, _extraction())
-    await _submit(db, task, "entity-defer", {"kind": "text", "text": "先放着"})
-    service = ConversationService(classifier=Classifier(decision(speech="PROVIDE_SUPPLEMENT", obj="CONTACT")))
-    initial = service.open(session, team_id=1, user_id=2)
-
-    response = await service.submit_text(
-        session, team_id=1, user_id=2, request=text(initial, "睿狐科技那个联系人邮箱是 wm@ruihu.example"),
-    )
-
-    assert response.submission is not None and response.submission.task_public_id == task.public_id
-    assert session.query(AssistantTask).count() == 1
 
 
 # ---------------------------------------------------------------------------
