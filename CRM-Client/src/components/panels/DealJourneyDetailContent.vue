@@ -501,6 +501,7 @@ const toggleEntry = (kind: JourneyEntryKind): void => {
 const isEntryExpanded = (kind: JourneyEntryKind): boolean => expandedEntry.value === kind
 const isRecordActive = (kind: JourneyRecordKind, id: number | string): boolean =>
   props.activeRecord?.kind === kind && String(props.activeRecord.id) === String(id)
+/** 入口行自己就是那条开着的记录时才高亮（只有 1 份、点行直接换右栏）；带记录块的入口行不铺选中底色——展开 ≠ 选中，选中的只有记录行 */
 const isEntryActive = (kind: JourneyRecordKind): boolean => props.activeRecord?.kind === kind
 
 // 右栏打开了某条记录 → 它所在的入口行保持展开（‹ 回旅程时展开块还在、那行高亮）
@@ -1713,7 +1714,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 add-label="添加合同"
                 :interactive="contractRecords || canCreateRelatedContract"
                 :add-only="!contractRecords && canCreateRelatedContract"
-                :highlighted="isEntryActive('contract')"
+                :highlighted="!contractExpandable && isEntryActive('contract')"
                 :expandable="contractExpandable"
                 :expanded="isEntryExpanded('contract')"
                 :count-label="countLabel(relatedContracts.length)"
@@ -1776,7 +1777,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 add-label="添加回款计划"
                 :interactive="paymentPlanRecords || canCreatePaymentPlan"
                 :add-only="!paymentPlanRecords && canCreatePaymentPlan"
-                :highlighted="isEntryActive('payment-plan')"
+                :highlighted="!planExpandable && isEntryActive('payment-plan')"
                 :expandable="planExpandable"
                 :expanded="isEntryExpanded('payment-plan')"
                 :count-label="countLabel(paymentPlans.length)"
@@ -1813,7 +1814,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 add-label="添加发票"
                 :interactive="invoiceRecords || canCreateInvoice"
                 :add-only="!invoiceRecords && canCreateInvoice"
-                :highlighted="isEntryActive('invoice')"
+                :highlighted="!invoiceExpandable && isEntryActive('invoice')"
                 :expandable="invoiceExpandable"
                 :expanded="isEntryExpanded('invoice')"
                 :count-label="countLabel(invoiceApplications.length)"
@@ -1854,7 +1855,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 add-label="添加授权"
                 :interactive="licenseRecords || (canCreateLicenseApplication && hasPrimaryOpportunity)"
                 :add-only="!licenseRecords && canCreateLicenseApplication && hasPrimaryOpportunity"
-                :highlighted="isEntryActive('license')"
+                :highlighted="!licenseExpandable && isEntryActive('license')"
                 :expandable="licenseExpandable"
                 :expanded="isEntryExpanded('license')"
                 :count-label="countLabel(licenseApplications.length)"
