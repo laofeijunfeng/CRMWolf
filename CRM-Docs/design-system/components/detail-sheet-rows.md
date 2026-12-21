@@ -29,6 +29,7 @@
 | 时间线事件、跟进记录 | `EventRow` | 时间、标题、正文摘要 |
 | 部署环境 | `EnvRow` | 名称、地址（等宽）、环境标记 |
 | 关联客户、交易主体 | `RelationRow` | 名称 + 城市/抬头数等元信息 |
+| 客户信息右栏的全部清单（授权 / 联系人 / 团队成员 / 开票信息 / 交易主体 / 部署环境 / 关联客户） | `PaperList` | 同一种表结构：列名行 + 按列对齐的行（不是卡片）；抬头只有「标题 · N」+「＋」（面板不再画同名分组标题）；行尾操作悬停或聚焦才出现；可复制的长值（税号、账号、地址）单行省略；授权行点开原地展开申请记录（`expandedId` + `#row-expand`） |
 | 审批节点 | `ProgressDots` | 只读进度点；需要可交互流程用 `ApprovalProcessStepper` |
 | 采购阶段进度（商机 / 业务旅程） | `OpportunityStageStepper`（嵌入形态） | 一根细轨：小圆节点 + `text-caption` 阶段名（尺寸见[令牌数值](../foundations/token-values.md#间距与布局)），已过黑色、当前品牌色、未到空心；不显示百分比，推进在底栏 |
 | 入口（客户信息的授权/联系人/成员…、旅程页签的每条旅程、旅程里的商机/合同/回款计划/发票/授权） | `EntryRow` | `--control-h-md` 图标底块 + 名称 `text-body` 600 + 一句摘要 `text-body` 400 次要色（空写「还没有」）+ 行尾 `--control-h-sm`「＋」（`addable` + `addLabel`，无权限不传）+ 箭头；名称列宽见[令牌数值](../foundations/token-values.md#间距与布局)，`layout="flow"` 用于名称很长的旅程行；`interactive` 整行 `role=button`，Enter/Space 打开；`highlighted` 为右栏已打开的那一行；有自己的一串记录时给 `expandable` + `#records`，整行是原地展开开关（`aria-expanded`，箭头朝右 ↔ 朝下；展开时摘要换成 `countLabel`「N 份」），展开块随内容撑开 ≤ 200ms 只动高度，收起时块内 `inert`；焦点在块内按 Esc 先收起、焦点回行 |
@@ -36,7 +37,7 @@
 
 旅程详情的 合同 / 回款计划 / 发票 / 授权 入口行（v3 图 86–92，方案 A）：≥ 2 份点行原地向下展开记录行（不是下拉浮层：没有遮罩，把下面的入口行整体推开；同一时间只展开一个入口行，最多 8 行超过在块内滚动；入口行底部一条发丝线，记录行与入口行同宽同列同底色）；展开块里点一条换右栏，路径末段是记录名（合同名 / 期次 / 发票号 / 申请编号）；只有 1 份点行直接换右栏；还没有则整行可点 = 添加（没有箭头）；无权限不可点、没有「＋」。「‹」回旅程时展开块保留、那行 `--wash-selected` 高亮；换到别的旅程全部收起。加载超过 300ms 才出两行骨架；失败一行「加载失败」+「重试」（描边），入口行不收起。
 
-`PaperList` 是右栏清单：一行列名（`--control-h-lg` 高，`text-caption` 600 muted）+ 按同样列对齐的行（行高见[令牌数值](../foundations/token-values.md#间距与布局)），发丝线分隔，列宽由 `columns[].width` 给出，不用 DataTable；整行可点时 `role=button`，行内编辑/更多悬停或聚焦才出现；空清单中间留白，添加靠抬头的「＋」（抬头一级的图标按钮是 `--control-h-md`）。
+`PaperList` 是右栏清单：一行列名（`--control-h-lg` 高，`text-caption` 600 muted）+ 按同样列对齐的行（行高见[令牌数值](../foundations/token-values.md#间距与布局)），发丝线分隔（直线、与列名行同宽；行的悬停底左右出血 `$space-2`，线不跟圆角走），列宽由 `columns[].width` 给出，不用 DataTable；整行可点时 `role=button`，行内编辑/更多悬停或聚焦才出现；空清单中间留白，添加靠抬头的「＋」（抬头一级的图标按钮是 `--control-h-md`）。
 
 `DetailRowList` 是行型集合容器：`role="list"`、整行可点（`rowInteractive`）时进入键盘可达、超过 `collapse`（默认 4）折叠为「还有 N 个」、空态用紧凑 `Empty`。窄视口行操作收进「···」菜单（`rowActions`）。行内容是行型原语时经 `#itemMain` 放入并开启 `plainRows`：桌面由行型承担内边距与悬停底，列表只提供结构；纯文本行不开启。
 

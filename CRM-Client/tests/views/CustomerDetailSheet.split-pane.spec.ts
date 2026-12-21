@@ -11,6 +11,8 @@ import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import DetailSplitSheet from '@/components/ui/detail-sheet/DetailSplitSheet.vue'
+import { SpecTable } from '@/components/ui/detail-sheet'
+import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
 import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
@@ -231,12 +233,30 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     await flushPromises()
 
     expect(split(wrapper).mode).toBe('split')
-    // 图 73：清单右栏抬头只有标题
-    expect(split(wrapper).path).toEqual([{ label: '联系人', clickable: false }])
+    // 图 73 / v3 图 94：清单右栏抬头 = 标题 · 计数，面板里不再重复分组标题
+    expect(split(wrapper).path).toEqual([{ label: '联系人 · 1', clickable: false }])
     expect(wrapper.find('[data-testid="customer-focus-pane"]').exists()).toBe(true)
     expect(wrapper.findComponent(CustomerInfoEntryList).exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'ContextTabs' }).exists()).toBe(true)
     expect(wrapper.find('[data-testid="customer-focus-add"]').exists()).toBe(false)
+  })
+
+  it('every customer-info list opens as the same paper table: titled 标题 · N, the panel draws no group title of its own', async () => {
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'members')
+    await flushPromises()
+    expect(split(wrapper).path).toEqual([{ label: '团队成员 · 0', clickable: false }])
+    // 目录里（手机分支）仍是分组形态；右栏那一个是纸面清单
+    const focusPane = wrapper.find('[data-testid="customer-focus-pane"]')
+    expect(focusPane.findComponent(CustomerMembersPanel).props('paper')).toBe(true)
+
+    // 档案是字段网格，不是清单：没有计数
+    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'archive')
+    await flushPromises()
+    expect(split(wrapper).path).toEqual([{ label: '档案', clickable: false }])
+    expect(focusPane.findComponent(SpecTable).exists()).toBe(true)
   })
 
   it('opens a journey in the right pane and hands the pane back / Esc to the customer page without closing the sheet', async () => {

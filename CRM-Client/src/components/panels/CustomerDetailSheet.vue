@@ -10,7 +10,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
@@ -50,6 +49,11 @@ import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import CustomerLicensesPanel from '@/components/panels/CustomerLicensesPanel.vue'
 import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
+import CustomerInvoiceTitlesPane from '@/components/panels/CustomerInvoiceTitlesPane.vue'
+import CustomerTradePartiesPane from '@/components/panels/CustomerTradePartiesPane.vue'
+import CustomerDeploymentsPane from '@/components/panels/CustomerDeploymentsPane.vue'
+import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue'
+import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 
 // Dialogs
@@ -127,6 +131,7 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue'
 import type { CustomerInfoEntry, CustomerInfoEntryKey } from '@/components/panels/customerInfoEntry'
 import CustomerContactsPane from '@/components/panels/CustomerContactsPane.vue'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import CustomerTimelineReader from '@/components/panels/CustomerTimelineReader.vue'
 
 // ==================== Props & Emits ====================
@@ -1648,6 +1653,28 @@ const CUSTOMER_INFO_PANEL_TITLES: Record<CustomerInfoEntryKey, string> = {
   archive: '档案',
 }
 
+/** 右栏清单的计数（没有计数概念的档案返回 null） */
+const focusListCount = (panel: CustomerInfoEntryKey): number | null => {
+  switch (panel) {
+    case 'licenses': return customer.value?.licenses?.length ?? 0
+    case 'contacts': return customer.value?.contacts?.length ?? 0
+    case 'members': return customerMembers.value.length
+    case 'invoice-titles': return invoiceTitles.value.length
+    case 'trade-parties': return customerTradeParties.value.length
+    case 'deployments': return deployments.value.length
+    case 'relations': return customerRelations.value.length
+    default: return null
+  }
+}
+
+/** 右栏抬头的说明问号（沿用各面板原来的说明文字；清单本身不再画标题） */
+const FOCUS_LIST_HELP: Partial<Record<CustomerInfoEntryKey, { label: string; text: string }>> = {
+  licenses: { label: '授权排序规则', text: '每个产品各有一条当前授权。已过期的排最前，其余按剩余天数从少到多，永久和未授权排最后。' },
+  'trade-parties': { label: '交易主体说明', text: '商机赢单后，合同、回款、发票默认使用这里的默认主体，每单可在商机里单独改' },
+  relations: { label: '关联客户说明', text: '可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联' },
+}
+const focusHelp = computed(() => (focus.value?.kind === 'list' ? FOCUS_LIST_HELP[focus.value.panel] : undefined))
+
 const splitPath = computed<DetailSplitPathSegment[]>(() => {
   const current = focus.value
   if (current === null) return []
@@ -1660,8 +1687,12 @@ const splitPath = computed<DetailSplitPathSegment[]>(() => {
       ...nodes.map((node, index) => ({ label: node.label, clickable: index < nodes.length - 1 })),
     ]
   }
-  // 清单右栏（图 73）：抬头只有标题，不写「客户 ›」
-  if (current.kind === 'list') return [{ label: CUSTOMER_INFO_PANEL_TITLES[current.panel], clickable: false }]
+  // 清单右栏（图 73 / v3 图 94）：抬头 = 标题 · 计数，不写「客户 ›」；面板里不再重复分组标题
+  if (current.kind === 'list') {
+    const count = focusListCount(current.panel)
+    const title = CUSTOMER_INFO_PANEL_TITLES[current.panel]
+    return [{ label: count === null ? title : `${title} · ${count}`, clickable: false }]
+  }
 
   return [{ label: '客户动态', clickable: false }]
 })
@@ -2730,15 +2761,15 @@ const focusAddLabel = computed<string>(() => {
           />
 
           <div v-else-if="focus?.kind === 'list'" class="customer-focus-pane" data-testid="customer-focus-pane">
+            <!-- 客户信息右栏：所有清单都是同一种表结构（PaperList：列名行 + 发丝线分隔的行），
+                 抬头已有「标题 · N」和「＋」，这里不再画分组标题；加载 / 出错状态也不套阴影卡 -->
             <template v-if="focus.panel === 'licenses'">
-              <!-- 授权信息：整组通栏，紧跟信息条（列表悬停卡「查看全部」进入时滚动到这里） -->
-              <CustomerLicensesPanel
+              <CustomerLicensesPane
                 :key="customerId ?? 'none'"
                 :customer-id="customerId ?? ''"
                 :licenses="customer?.licenses ?? []"
                 :can-create-opportunity="canCreateOpportunityForCustomer"
                 :can-edit-customer="canEditCurrentCustomer && !isSourceMode"
-                :mobile="isMobile"
                 @renew="handleRenewLicense"
                 @edit-customer="handleEdit"
               />
@@ -2757,6 +2788,7 @@ const focusAddLabel = computed<string>(() => {
             <template v-else-if="focus.panel === 'members'">
               <CustomerMembersPanel
                 ref="customerMembersFocusRef"
+                paper
                 :customer-id="customerId ?? ''"
                 :members="customerMembers"
                 :can-manage-members="canManageCustomerMembers"
@@ -2765,184 +2797,153 @@ const focusAddLabel = computed<string>(() => {
               />
             </template>
             <template v-else-if="focus.panel === 'invoice-titles' && canViewInvoices">
-                    <div v-if="panelLoading.invoiceTitles && invoiceTitles.length === 0" aria-busy="true" aria-live="polite">
-                      <DetailSheetSkeleton :cards="1" />
-                    </div>
-                    <div
-                      v-else-if="panelErrors.invoiceTitles"
-                      class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
+              <div v-if="panelLoading.invoiceTitles && invoiceTitles.length === 0" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
+              </div>
+              <div v-else-if="panelErrors.invoiceTitles" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.invoiceTitles.variant ?? 'error'"
+                  :title="panelErrors.invoiceTitles.title"
+                  :description="panelErrors.invoiceTitles.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.invoiceTitles.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.invoiceTitles"
+                      @click="retryPanel('invoiceTitles')"
                     >
-                      <ErrorState
-                        :variant="panelErrors.invoiceTitles.variant ?? 'error'"
-                        :title="panelErrors.invoiceTitles.title"
-                        :description="panelErrors.invoiceTitles.description"
-                      >
-                        <template #action>
-                          <Button
-                            v-if="panelErrors.invoiceTitles.retryable !== false"
-                            variant="outline"
-                            type="button"
-                            :loading="panelLoading.invoiceTitles"
-                            @click="retryPanel('invoiceTitles')"
-                          >
-                            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                            重试加载发票抬头
-                          </Button>
-                        </template>
-                      </ErrorState>
-                    </div>
-                    <InvoicesPanel
-                      v-else
-                      :customer-id="customerId ?? ''"
-                      :invoice-titles="invoiceTitles"
-                      :invoice-applications="[]"
-                      :show-invoice-applications="false"
-                      :show-add-title="!isSourceMode && canCreateInvoiceTitle"
-                      :show-title-apply-action="false"
-                      :can-edit-title="!isSourceMode && canEditInvoiceTitle"
-                      :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
-                      :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
-                      @add="handleCreateInvoiceTitle"
-                      @edit="handleEditInvoiceTitle"
-                      @delete="handleDeleteInvoiceTitle"
-                      @set-default="handleSetDefaultInvoiceTitle"
-                    />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载发票抬头
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerInvoiceTitlesPane
+                v-else
+                :titles="invoiceTitles"
+                :can-edit-title="!isSourceMode && canEditInvoiceTitle"
+                :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
+                :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
+                @edit="handleEditInvoiceTitle"
+                @delete="handleDeleteInvoiceTitle"
+                @set-default="handleSetDefaultInvoiceTitle"
+              />
             </template>
             <template v-else-if="focus.panel === 'trade-parties'">
-                  <div
-                    v-if="panelErrors.customerTradeParties"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.customerTradeParties.variant ?? 'error'"
-                      :title="panelErrors.customerTradeParties.title"
-                      :description="panelErrors.customerTradeParties.description"
+              <div v-if="panelErrors.customerTradeParties" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.customerTradeParties.variant ?? 'error'"
+                  :title="panelErrors.customerTradeParties.title"
+                  :description="panelErrors.customerTradeParties.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerTradeParties.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerTradeParties')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.customerTradeParties.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          size="sm"
-                          @click="retryPanel('customerTradeParties')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重新加载
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <CustomerTradePartiesPanel
-                    v-else
-                    :trade-parties="customerTradeParties"
-                    :loading="panelLoading.customerTradeParties"
-                    :show-add="!isSourceMode && canEditCurrentCustomer"
-                    :can-set-default="!isSourceMode && canEditCurrentCustomer"
-                    :can-remove="!isSourceMode && canEditCurrentCustomer"
-                    :can-navigate="!isSourceMode"
-                    @add="handleCreateTradeParty"
-                    @set-default="handleSetDefaultTradeParty"
-                    @remove="handleRemoveTradeParty"
-                    @view-customer="handleViewTradePartyCustomer"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerTradePartiesPane
+                v-else
+                :trade-parties="customerTradeParties"
+                :can-set-default="!isSourceMode && canEditCurrentCustomer"
+                :can-remove="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @set-default="handleSetDefaultTradeParty"
+                @remove="handleRemoveTradeParty"
+                @view-customer="handleViewTradePartyCustomer"
+              />
             </template>
             <template v-else-if="focus.panel === 'deployments'">
-                  <div v-if="panelLoading.deployments && deployments.length === 0" aria-busy="true" aria-live="polite">
-                    <DetailSheetSkeleton :cards="1" />
-                  </div>
-                  <div
-                    v-else-if="panelErrors.deployments"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.deployments.variant ?? 'error'"
-                      :title="panelErrors.deployments.title"
-                      :description="panelErrors.deployments.description"
+              <div v-if="panelLoading.deployments && deployments.length === 0" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
+              </div>
+              <div v-else-if="panelErrors.deployments" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.deployments.variant ?? 'error'"
+                  :title="panelErrors.deployments.title"
+                  :description="panelErrors.deployments.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.deployments.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.deployments"
+                      @click="retryPanel('deployments')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.deployments.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          :loading="panelLoading.deployments"
-                          @click="retryPanel('deployments')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重试加载部署信息
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <LicensePanel
-                    v-else
-                    :customer-id="customerId ?? ''"
-                    :customer-name="customer?.account_name ?? null"
-                    :license-applications="[]"
-                    :deployments="deployments"
-                    :show-license-applications="false"
-                    :show-add-deployment="!isSourceMode && canCreateDeployment"
-                    :can-delete-deployment="!isSourceMode && canDeleteDeployment"
-                    @add-deployment="handleCreateDeployment"
-                    @delete-deployment="handleDeleteDeployment"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载部署信息
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerDeploymentsPane
+                v-else
+                :deployments="deployments"
+                :can-delete="!isSourceMode && canDeleteDeployment"
+                @delete="handleDeleteDeployment"
+              />
             </template>
             <template v-else-if="focus.panel === 'relations'">
-                  <div
-                    v-if="panelErrors.customerRelations"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.customerRelations.variant ?? 'error'"
-                      :title="panelErrors.customerRelations.title"
-                      :description="panelErrors.customerRelations.description"
+              <div v-if="panelErrors.customerRelations" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.customerRelations.variant ?? 'error'"
+                  :title="panelErrors.customerRelations.title"
+                  :description="panelErrors.customerRelations.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerRelations.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerRelations')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.customerRelations.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          size="sm"
-                          @click="retryPanel('customerRelations')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重新加载
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <CustomerRelationsPanel
-                    v-else
-                    :relations="customerRelations"
-                    :loading="panelLoading.customerRelations"
-                    :show-add="!isSourceMode && canEditCurrentCustomer"
-                    :can-edit="!isSourceMode && canEditCurrentCustomer"
-                    :can-delete="!isSourceMode && canEditCurrentCustomer"
-                    :can-navigate="!isSourceMode"
-                    @add="handleCreateRelation"
-                    @edit="handleEditRelation"
-                    @delete="handleDeleteRelation"
-                    @view-customer="handleViewRelatedCustomer"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerRelationsPane
+                v-else
+                :relations="customerRelations"
+                :can-edit="!isSourceMode && canEditCurrentCustomer"
+                :can-delete="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @edit="handleEditRelation"
+                @delete="handleDeleteRelation"
+                @view-customer="handleViewRelatedCustomer"
+              />
             </template>
-            <DetailGroup v-else-if="focus.panel === 'archive'" title="档案">
-                    <SpecTable :items="customerArchiveItems" :columns="4">
-                      <template #value-owner>
-                        <PersonAvatar
-                          :name="customer?.owner_info?.name"
-                          :seed="customer?.owner_info?.id ?? customer?.owner_id"
-                        />
-                      </template>
-                      <template #value-creator>
-                        <PersonAvatar
-                          :name="customer?.creator_info?.name"
-                          :seed="customer?.creator_info?.id ?? customer?.creator_id"
-                        />
-                      </template>
-                      <template #value-product>
-                        <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
-                      </template>
-                    </SpecTable>
-                  </DetailGroup>
+            <!-- 档案：字段网格，不是清单；抬头已有「档案」，不再重复分组标题 -->
+            <SpecTable v-else-if="focus.panel === 'archive'" class="customer-focus-pane__spec" :items="customerArchiveItems" :columns="4">
+              <template #value-owner>
+                <PersonAvatar
+                  :name="customer?.owner_info?.name"
+                  :seed="customer?.owner_info?.id ?? customer?.owner_id"
+                />
+              </template>
+              <template #value-creator>
+                <PersonAvatar
+                  :name="customer?.creator_info?.name"
+                  :seed="customer?.creator_info?.id ?? customer?.creator_id"
+                />
+              </template>
+              <template #value-product>
+                <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
+              </template>
+            </SpecTable>
           </div>
 
           <CustomerTimelineReader
@@ -2965,6 +2966,7 @@ const focusAddLabel = computed<string>(() => {
         </template>
 
         <template #focus-extra>
+          <FieldHelpTip v-if="focusHelp" :label="focusHelp.label">{{ focusHelp.text }}</FieldHelpTip>
           <Tooltip v-if="focusAddLabel !== ''">
             <TooltipTrigger as-child>
               <Button
@@ -3194,7 +3196,7 @@ const focusAddLabel = computed<string>(() => {
 }
 
 // v2 右栏清单：一张纸上滚动的正文
-// 右栏正文：清单紧贴抬头（图 73 .ptab 4px 24px 24px）；分组类内容自己补 20px 顶距
+// 右栏正文：清单紧贴抬头（图 73 .ptab 4px 24px 24px）
 .customer-focus-pane {
   display: flex;
   flex: 1 1 auto;
@@ -3203,10 +3205,21 @@ const focusAddLabel = computed<string>(() => {
   min-height: 0;
   padding: $space-1 $space-6 $space-6;
   overflow-y: auto;
+}
 
-  > :deep(.grp):first-child {
-    padding-top: $space-4 + $space-1;
-  }
+// 加载失败：一行发丝边的状态框，不带阴影（阴影在右栏里会被裁成半截）
+.customer-focus-pane__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: $space-6;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+}
+
+// 档案：字段网格，和清单的列名行同一高度起步
+.customer-focus-pane__spec {
+  margin-top: $space-3;
 }
 
 .customer-detail-sheet__footer {
