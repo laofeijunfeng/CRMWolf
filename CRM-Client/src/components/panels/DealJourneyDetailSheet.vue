@@ -37,6 +37,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   'update:visible': [value: boolean]
   refresh: []
+  /** 回款计划里的客户链接（抬头「所属客户」已去掉，只剩这一条） */
   'view-customer': [customerId: string]
 }>()
 

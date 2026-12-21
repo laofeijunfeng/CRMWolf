@@ -10,6 +10,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import type { DetailSplitPathSegment } from './detailSplit'
 
 interface Props {
+  /** 路径段：上级可点，最后一段是当前；空数组 = 只有行首按钮（DetailSheetBar 的关闭行） */
   path: DetailSplitPathSegment[]
   /** 右栏是否下钻了：true 行首是「‹」，false 是「×」 */
   drilled?: boolean | undefined
@@ -46,7 +47,7 @@ const emit = defineEmits<{
     </button>
     <!-- 只有一段（清单 / 阅读抽屉，图 69 / 73）：抬头就是标题 18/600；两段以上才是路径 -->
     <h2 v-if="path.length === 1" class="split-head__title">{{ path[0]?.label }}</h2>
-    <nav v-else class="split-head__path" aria-label="当前位置">
+    <nav v-else-if="path.length > 1" class="split-head__path" aria-label="当前位置">
       <template v-for="(segment, index) in path" :key="`${index}-${segment.label}`">
         <button
           v-if="segment.clickable === true && index < path.length - 1"

@@ -143,8 +143,6 @@ const emit = defineEmits<{
   'back': []
   'close': []
   'refresh': []
-  /** 抬头「所属客户 ›」（独立旅程抽屉有，客户页并排时没有）：去客户详情 */
-  'view-customer': [customerId: string]
   'edit-contract': [contract: ContractListResponse]
   'submit-contract-approval': [contract: ContractListResponse]
   'withdraw-contract-approval': [contract: ContractListResponse]
@@ -1405,9 +1403,6 @@ const showJourneyFooter = computed<boolean>(() => {
   return isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
 })
 
-/** 抬头「所属客户 ›」：从业务旅程管理页打开（独立抽屉 / 并排左栏）时有；嵌在客户页里时客户就在旁边，不放 */
-const showCustomerLink = computed<boolean>(() => props.customerContext !== null && !props.embedded)
-
 const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!opportunity.value) return []
   return [
@@ -1528,18 +1523,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
         <template #badge>
           <StatusBadge v-if="journeyDetail?.current_board_stage" type="businessJourney" :status="journeyDetail.current_board_stage" />
           <StatusBadge v-if="displayPurchaseType" type="procurementType" :status="displayPurchaseType" />
-        </template>
-        <template v-if="showCustomerLink && customerContext" #journey>
-          <Button
-            type="button"
-            variant="link"
-            class="px-0"
-    aria-label="所属客户"
-            data-testid="deal-journey-customer-link"
-            @click="emit('view-customer', customerContext.customerId)"
-          >
-            所属客户 ›
-          </Button>
         </template>
         <template v-if="journeyDetail" #kpi>
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(displayJourneyAmount)" />

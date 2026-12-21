@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<{
     side="right"
     :class="cn(
       'detail-sheet-content bg-card w-screen max-w-none sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-24px)] sm:w-3/4 sm:max-w-[1080px] sm:rounded-xl sm:border sm:border-hairline sm:shadow-3 sm:overflow-hidden p-0 gap-0 flex flex-col',
-      props.split && 'detail-sheet-content--split sm:w-[calc(100%-24px)] sm:max-w-[100vw]',
+      props.split && 'sm:w-[calc(100%-24px)] sm:max-w-[100vw]',
     )"
     v-bind="elevated ? { elevated: true } : {}"
   >
@@ -113,10 +113,15 @@ const props = withDefaults(defineProps<{
       width var(--duration-overlay) var(--ease-standard),
       max-width var(--duration-overlay) var(--ease-standard);
   }
-
-  .detail-sheet-content--split {
+  // 抽屉自带关闭行（DetailSheetBar，并排宿主的目录抬头）：外壳的「×」不画，
+  // 顶栏右上角那 64px 也不再预留——右上角整条留给关键数字 / 所属旅程
+  .detail-sheet-content:has(.detail-sheet-bar) {
     > [aria-label='关闭'] {
       display: none;
+    }
+
+    .sheet-head {
+      padding-right: $space-6;
     }
   }
 }

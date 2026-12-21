@@ -678,7 +678,6 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :active-record="activeRecord"
         @back="emit('close')"
         @close="handleContextClose"
-        @view-customer="emit('view-customer', $event)"
         @refresh="emit('refresh')"
         @create-contract="handleCreateContract"
         @edit-contract="handleEditContract"

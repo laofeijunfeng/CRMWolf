@@ -2,16 +2,18 @@
 /**
  * DetailSplitSheet - 并排抽屉容器（v2 两级并排 50 : 50）
  *
- * - single：只渲染目录（display:contents），抽屉外壳的卡壳仍由 DetailSheetContent 画。
+ * - single：只渲染目录（display:contents），抽屉外壳的卡壳仍由 DetailSheetContent 画；
+ *   第一行是 DetailSheetBar（行首「×」关整个抽屉 + 发丝线）。
  * - split：目录与焦点各占一半，同一张纸（卡壳由 DetailSheetContent 画），中间一条发丝线，
  *   不再各画一张带阴影的卡——阴影被外壳裁掉后只在两卡之间剩一道深色，像半截边框；
- *   目录右上角「×」关整个抽屉；焦点抬头是路径，行首按钮没下钻时是「×」关闭右栏（见 DetailSplitHeader）；
- *   右栏从右滑入（只动位移，--duration-overlay）。
- * - replace：窄视口的原地替换——焦点占满，外壳卡壳仍由 DetailSheetContent 画，目录不渲染。
+ *   目录抬头是关闭行（DetailSheetBar），焦点抬头是路径（行首按钮没下钻时是「×」关闭右栏，见 DetailSplitHeader），
+ *   两条抬头同高、底线连成一条；右栏从右滑入（只动位移，--duration-overlay）。
+ * - replace：窄视口的原地替换——焦点占满，外壳卡壳仍由 DetailSheetContent 画，目录正文不渲染，
+ *   但关闭行留在第一行，整张抽屉的「×」在三种模式下都在左上角同一格。
  * 宿主持有焦点状态；本组件只管布局、路径抬头与返回/导航事件。
  */
 import { ref } from 'vue'
-import { X } from 'lucide-vue-next'
+import DetailSheetBar from './DetailSheetBar.vue'
 import DetailSplitHeader from './DetailSplitHeader.vue'
 import type { DetailSplitMode, DetailSplitPathSegment } from './detailSplit'
 
@@ -22,7 +24,7 @@ interface Props {
   /** 右栏是否下钻了（行首「‹」返回）；没有就是「×」关闭右栏 */
   drilled?: boolean | undefined
   backLabel?: string | undefined
-  /** 目录右上角「×」：关整个抽屉 */
+  /** 关闭行「×」：关整个抽屉 */
   closeLabel?: string | undefined
   /** 右栏抬头行首的「×」（没下钻时）：关右栏 */
   focusCloseLabel?: string | undefined
@@ -61,11 +63,9 @@ defineExpose({ focusBackButton })
     :class="['split', `split--${mode}`]"
     :data-testid="mode === 'split' ? 'detail-split-sheet' : mode === 'replace' ? 'detail-split-replace' : undefined"
   >
-    <section v-show="mode !== 'replace'" class="split__pane split__pane--dir" data-testid="split-directory">
-      <button v-if="mode === 'split'" type="button" class="split__close" :aria-label="closeLabel" @click="emit('close')">
-        <X aria-hidden="true" />
-      </button>
-      <div class="split__body">
+    <section class="split__pane split__pane--dir" data-testid="split-directory">
+      <DetailSheetBar :close-label="closeLabel" @close="emit('close')" />
+      <div v-show="mode !== 'replace'" class="split__body">
         <slot name="directory" />
       </div>
     </section>
@@ -132,7 +132,7 @@ defineExpose({ focusBackButton })
   }
 }
 
-// 窄桌面原地替换：焦点占满，卡壳由抽屉本体（DetailSheetContent）画
+// 窄桌面原地替换：关闭行留在最上面，其下焦点占满，卡壳由抽屉本体（DetailSheetContent）画
 .split--replace {
   display: flex;
   flex-direction: column;
@@ -140,13 +140,12 @@ defineExpose({ focusBackButton })
   min-height: 0;
   min-width: 0;
 
+  > .split__pane--dir {
+    flex: none;
+  }
+
   > .split__pane--focus {
     flex: 1 1 auto;
-
-    // 原地替换时卡壳的「×」画在右上角，抬头右侧给它让位
-    > :deep(.split-head) {
-      padding-right: calc(#{$space-4} + var(--control-h-md));
-    }
   }
 }
 
@@ -161,36 +160,6 @@ defineExpose({ focusBackButton })
   container-type: inline-size;
   overflow: hidden;
   transition: width var(--duration-overlay) var(--ease-standard);
-}
-
-.split__close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--control-h-md);
-  height: var(--control-h-md);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: hsl(var(--muted-foreground));
-  cursor: pointer;
-  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
-
-  svg {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
-  }
-
-  &:hover,
-  &:focus-visible {
-    background: var(--wash-hover);
-    color: hsl(var(--foreground));
-  }
 }
 
 .split__body {

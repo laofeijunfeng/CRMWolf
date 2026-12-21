@@ -95,9 +95,9 @@ const stubViewport = (matches: (query: string) => boolean): void => {
 const desktop = (): void => stubViewport((query) => query === '(min-width: 1280px)')
 const mobile = (): void => stubViewport((query) => query === '(max-width: 767px)')
 
-/** 抬头里可点的上级段 + 当前段，按出现顺序 */
+/** 右栏抬头里可点的上级段 + 当前段，按出现顺序（目录抬头是关闭行，没有路径） */
 const pathText = (wrapper: VueWrapper): string[] => {
-  const head = wrapper.get('.split-head')
+  const head = wrapper.get('[data-testid="split-focus"] .split-head')
   return head.findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
 }
 const host = (wrapper: VueWrapper): VueWrapper => wrapper.findComponent({ name: 'DealJourneyDetailHost' })

@@ -42,6 +42,7 @@ import {
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailSheetBar,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetSkeleton,
@@ -1376,6 +1377,9 @@ watchEffect(() => {
           </Button>
         </template>
       </MobileDetailBar>
+
+      <!-- 桌面关闭行：行首「×」+ 发丝线，所有一级抽屉同一格 -->
+      <DetailSheetBar close-label="关闭客户追踪详情" @close="handleTrackingSheetOpenChange(false)" />
 
       <!-- 桌面纸面顶栏：< 768px 整块隐藏，由移动顶栏与属性卡承担 -->
       <DetailSheetHead>

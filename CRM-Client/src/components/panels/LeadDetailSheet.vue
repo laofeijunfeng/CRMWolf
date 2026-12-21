@@ -36,6 +36,7 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
+  DetailSheetBar,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -382,6 +383,9 @@ watch(
           <DetailSheetAddMenu :items="mobileAddItems" @select="showFollowUpDialog" />
         </template>
       </MobileDetailBar>
+
+      <!-- 桌面关闭行：行首「×」+ 发丝线，所有一级抽屉同一格 -->
+      <DetailSheetBar close-label="关闭线索详情" @close="$emit('update:visible', false)" />
 
       <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>

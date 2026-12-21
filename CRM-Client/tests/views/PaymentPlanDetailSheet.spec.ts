@@ -91,7 +91,7 @@ const stubWideViewport = (): void => {
 
 /** 右栏抬头里的路径段（上级可点段 + 当前段），按出现顺序 */
 const pathText = (wrapper: VueWrapper): string[] =>
-  wrapper.get('.split-head').findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
+  wrapper.get('[data-testid="split-focus"] .split-head').findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
 
 /** 右栏退场走 <Transition>，收尾要等它的定时器跑完 */
 const settle = async (): Promise<void> => {

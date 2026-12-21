@@ -39,7 +39,7 @@ vi.mock('@/components/panels/DealJourneyDetailContent.vue', () => ({
       hideFooter: Boolean,
       activeRecord: { type: Object as PropType<{ kind: string; id: string | number } | null>, default: null },
     },
-    emits: ['close', 'refresh', 'view-customer', 'view-contract', 'view-payment-plan', 'view-invoice', 'view-license', 'view-opportunity'],
+    emits: ['close', 'refresh', 'view-contract', 'view-payment-plan', 'view-invoice', 'view-license', 'view-opportunity'],
     setup(props, { expose }) {
       expose({ refresh: journeyRefresh, canDeleteLicenseApplication: true })
       return () => h('div', {
@@ -158,9 +158,9 @@ interface HostExpose {
 
 const host = (wrapper: VueWrapper): HostExpose => wrapper.vm as unknown as HostExpose
 const labels = (wrapper: VueWrapper): string[] => host(wrapper).nodes.map((node) => node.label)
-/** 抬头里可点的上级段 + 当前段，按出现顺序 */
+/** 右栏抬头里可点的上级段 + 当前段，按出现顺序（目录抬头是关闭行，没有路径） */
 const pathText = (wrapper: VueWrapper): string[] => {
-  const head = wrapper.get('.split-head')
+  const head = wrapper.get('[data-testid="split-focus"] .split-head')
   return head.findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
 }
 const stubViewport = (matches: (query: string) => boolean): void => {
@@ -265,15 +265,19 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('contract:31')
   })
 
-  it('forwards the directory × as close and the journey hero customer link as view-customer', async () => {
+  it('the close row × closes the whole journey sheet, alone and with a record open', async () => {
     stubViewport((query) => query === '(min-width: 1280px)')
     const wrapper = mountStandalone()
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-customer', 'cus_test')
-    await flushPromises()
-    expect(wrapper.emitted('view-customer')).toEqual([['cus_test']])
+    // 一级单抽屉：关闭行就是抽屉第一行
+    expect(wrapper.get('[data-testid="split-directory"] > :first-child').classes()).toContain('split-head')
+    expect(wrapper.find('[data-testid="split-pane-back"]').exists()).toBe(false)
 
     wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
     await flushPromises()
+    // 并排后同一个「×」还在左上角同一格；右栏行首是另一个按钮
+    expect(wrapper.findAll('[aria-label="关闭业务旅程详情"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
+
     await wrapper.get('[aria-label="关闭业务旅程详情"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
