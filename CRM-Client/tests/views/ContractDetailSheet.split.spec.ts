@@ -364,7 +364,7 @@ describe('ContractDetailSheet as a split host', () => {
     expect(wrapper.emitted('update:visible')).toBeUndefined()
   })
 
-  it('on a narrow desktop the journey replaces the sheet in place with the same path', async () => {
+  it('on a narrow desktop the journey replaces the sheet in place: level 2 is a bare ‹, drilled shows the same path as split', async () => {
     stubViewport((query) => query === '(max-width: 1279px)')
     const wrapper = mountSheet()
     contentTitle.value = '框架服务合同'
@@ -373,6 +373,12 @@ describe('ContractDetailSheet as a split host', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="detail-split-replace"]').exists()).toBe(true)
-    expect(pathText(wrapper)).toEqual(['框架服务合同', journeyLink.journeyName])
+    // 二级不画路径：行首「‹」退回合同
+    expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
+
+    hostNodes.value = [{ label: journeyLink.journeyName }, { label: '旅程合同' }]
+    await flushPromises()
+    expect(pathText(wrapper)).toEqual(['框架服务合同', journeyLink.journeyName, '旅程合同'])
   })
 })

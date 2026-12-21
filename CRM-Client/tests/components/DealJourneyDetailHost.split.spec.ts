@@ -217,7 +217,7 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
   })
 
-  it('on a narrow desktop the record replaces the sheet in place with the same path', async () => {
+  it('on a narrow desktop the record replaces the sheet in place: level 2 is a bare ‹, drilled shows the path', async () => {
     stubViewport((query) => query === '(max-width: 767px)')
     const wrapper = mountStandalone()
     wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
@@ -225,7 +225,15 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
 
     expect(host(wrapper).splitMode).toBe('replace')
     expect(wrapper.get('[data-testid="detail-split-replace"]').exists()).toBe(true)
-    expect(pathText(wrapper)).toEqual(['华东续约旅程', '旅程合同'])
+    // 二级不画路径：行首「‹」退回旅程就够了
+    expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
+
+    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
+    await flushPromises()
+    wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('record-click', record)
+    await flushPromises()
+    expect(pathText(wrapper)).toEqual(['华东续约旅程', '首款', '回款记录 #51'])
   })
 
   it('回款计划 hangs directly under the journey, and its 回款记录 is the level-3 drill (path 3 segments, leading ‹)', async () => {

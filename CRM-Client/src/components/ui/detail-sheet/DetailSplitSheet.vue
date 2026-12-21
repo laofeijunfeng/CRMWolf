@@ -10,7 +10,7 @@
  *   只有三级下钻（右栏换成了下一件、二级看不见了）才画「‹ 一级 › 二级 › 三级」；两条抬头同高、底线连成一条；
  *   右栏从右滑入（只动位移，--duration-overlay）。
  * - replace：窄视口的原地替换——焦点占满，卡壳仍由 DetailSheetContent 画，目录正文不渲染；
- *   关闭行和焦点抬头并成同一行（「×」关整张 +「‹ 路径」退回上一级），整张抽屉的「×」在三种模式下都在左上角同一格。
+ *   关闭行和焦点抬头并成同一行（「×」关整张 +「‹」退回上一级），二级同样不画路径，整张抽屉的「×」在三种模式下都在左上角同一格。
  */
 import { computed, ref } from 'vue'
 import DetailSheetBar from './DetailSheetBar.vue'
@@ -44,8 +44,8 @@ const emit = defineEmits<{
   close: []
 }>()
 
-/** 并排时二级不画路径（一级就在左边）；原地替换时二级也看不见一级，照常画 */
-const focusPath = computed<DetailSplitPathSegment[]>(() => (props.mode === 'split' && !props.drilled ? [] : props.path))
+/** 二级不画路径——并排时一级就在左边，原地替换时退路就是行首的「‹」；只有下钻了才画「‹ 一级 › 二级 › 三级」 */
+const focusPath = computed<DetailSplitPathSegment[]>(() => (props.drilled ? props.path : []))
 /** 原地替换时行首永远是「‹」：退回上一级；并排时只有下钻了才是「‹」，否则「×」关右栏 */
 const focusDrilled = computed<boolean>(() => props.mode === 'replace' || props.drilled)
 
