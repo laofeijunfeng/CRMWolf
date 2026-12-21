@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<{
     side="right"
     :class="cn(
       'detail-sheet-content bg-card w-screen max-w-none sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-24px)] sm:w-3/4 sm:max-w-[1080px] sm:rounded-xl sm:border sm:border-hairline sm:shadow-3 sm:overflow-hidden p-0 gap-0 flex flex-col',
-      props.split && 'detail-sheet-content--split sm:inset-x-3 sm:w-[calc(100%-24px)] sm:max-w-none',
+      props.split && 'detail-sheet-content--split sm:w-[calc(100%-24px)] sm:max-w-[100vw]',
     )"
     v-bind="elevated ? { elevated: true } : {}"
   >
@@ -103,8 +103,15 @@ const props = withDefaults(defineProps<{
   }
 }
 @media (min-width: $bp-sm) {
+  // 单抽屉 ↔ 并排只动宽度：右边距固定，左边缘往左长到全宽 / 往右收回去。
+  // - 之前并排模式同时改左右 inset：左边缘瞬间跳到 12px，右边缘被拽到中间再往右长，像右栏往右弹出去。
+  // - max-width 一起过渡（单抽屉 1080px ↔ 并排 100vw）：不然关右栏时 max-width 立刻夹回 1080，宽度直接跳。
   .detail-sheet-content {
-    transition: width var(--duration-overlay) var(--ease-standard);
+    right: $space-3;
+    left: auto;
+    transition:
+      width var(--duration-overlay) var(--ease-standard),
+      max-width var(--duration-overlay) var(--ease-standard);
   }
 
   .detail-sheet-content--split {
