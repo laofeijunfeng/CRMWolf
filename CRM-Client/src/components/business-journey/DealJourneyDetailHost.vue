@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, type Component } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailContent.vue'
 import DetailContextHost from '@/components/crmwolf/DetailContextHost.vue'
+import DetailSplitSheet from '@/components/ui/detail-sheet/DetailSplitSheet.vue'
+import { SPLIT_DRAWER_QUERY, type DetailSplitMode, type DetailSplitPathSegment } from '@/components/ui/detail-sheet/detailSplit'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
@@ -42,13 +45,16 @@ interface Props {
   contextPrefix?: readonly DetailContextNode[]
   /** v2 并排右栏：隐藏自带的面包屑抬头，路径由并排容器画 */
   hideHeader?: boolean
-  /** 内部下钻栈的最大节点数；并排右栏传 2（路径最多三级：客户 › 旅程 › 单据） */
+  /**
+   * 内部下钻栈的最大节点数（含旅程）：并排右栏传 2（路径最多三段：客户 › 旅程 › 单据）；
+   * 独立旅程抽屉的并排传 3（旅程 › 回款计划 › 回款记录）。
+   */
   maxDepth?: number
   /**
-   * 路径抬头从第几个节点起显示（含前缀）；缺省 1。
-   * 独立旅程抽屉传 3：旅程本身不带抬头，打开一条记录后才出「客户 › 旅程 › 记录名」
+   * stack：单栏，旅程与记录互相替换（手机 5 层面包屑栈 / 并排右栏里的旅程宿主，后者再配 hideHeader）；
+   * split：旅程留在左栏做目录，记录开在右栏——一级打开 › 二级并排 › 三级下钻（独立旅程抽屉的电脑端）。
    */
-  headerMinNodes?: number
+  layout?: DetailJourneyHostLayout
 }
 
 interface ContractOpportunityContext {
@@ -83,6 +89,8 @@ interface JourneyContentExpose {
   refresh: () => Promise<boolean>
   /** 财务权（与旅程里「删除授权」的门控同源）：授权详情底栏的「删除」按它显隐 */
   canDeleteLicenseApplication: boolean
+  /** 内容加载到的旅程名（旧桩没有这个字段） */
+  journeyName?: string
 }
 
 interface SelectedPaymentRecord {
@@ -91,9 +99,11 @@ interface SelectedPaymentRecord {
   approval: ApprovalInfo | ApprovalInfoLite | null
 }
 
-interface DetailContextHostExpose {
-  focusBackButton: () => void
+interface ShellExpose {
+  focusBackButton?: () => void
 }
+
+type DetailJourneyHostLayout = 'stack' | 'split'
 
 const props = withDefaults(defineProps<Props>(), {
   customerName: '',
@@ -104,7 +114,7 @@ const props = withDefaults(defineProps<Props>(), {
   contextPrefix: () => [],
   hideHeader: false,
   maxDepth: 5,
-  headerMinNodes: 1,
+  layout: 'stack',
 })
 
 const emit = defineEmits<{
@@ -116,7 +126,7 @@ const emit = defineEmits<{
 const approvalStore = useApprovalStore()
 const journeyContentRef = ref<JourneyContentExpose | null>(null)
 const journeyContentContainerRef = ref<HTMLElement | null>(null)
-const contextHostRef = ref<DetailContextHostExpose | null>(null)
+const shellRef = ref<ShellExpose | null>(null)
 const contractDialogOpen = ref(false)
 const editingContract = ref<ContractResponse | null>(null)
 const fixedContractOpportunity = ref<ContractOpportunityContext | null>(null)
@@ -225,9 +235,13 @@ function createOpportunityNode(opportunity: Opportunity, journeyNodeId: string):
   }
 }
 
+/** 路径里旅程那一段的名字：入参给的 › 内容加载到的 › 泛称 */
+const resolvedJourneyLabel = computed<string>(() =>
+  firstText(props.journeyName, props.journey?.name, journeyContentRef.value?.journeyName, '业务旅程'))
 const displayNodes = computed<DetailContextNode[]>(() => [
   ...props.contextPrefix,
-  ...detailContextStack.nodes.value,
+  ...detailContextStack.nodes.value.map(node =>
+    node.type === 'journey' ? { ...node, label: resolvedJourneyLabel.value } : node),
 ])
 const currentNode = computed<DetailContextNode | null>(() => detailContextStack.current.value)
 const currentContractId = computed<number | null>(() =>
@@ -244,10 +258,29 @@ const currentOpportunityId = computed<string | null>(() =>
   currentNode.value?.type === 'opportunity' ? currentNode.value.id : null)
 const licenseCanDelete = computed<boolean>(() => journeyContentRef.value?.canDeleteLicenseApplication === true)
 const showContextHeader = computed<boolean>(() =>
-  !props.hideHeader && displayNodes.value.length >= props.headerMinNodes
-  && (props.contextPrefix.length > 0 || detailContextStack.depth.value > 1))
+  !props.hideHeader && !isSplitLayout.value && (props.contextPrefix.length > 0 || detailContextStack.depth.value > 1))
 const isRecordNode = (node: DetailContextNode | null): node is DetailContextNode & { type: 'contract' | 'payment-plan' | 'invoice' | 'license' } =>
   node !== null && (node.type === 'contract' || node.type === 'payment-plan' || node.type === 'invoice' || node.type === 'license')
+
+// ==================== 并排布局（layout="split"）：旅程是目录，记录是焦点 ====================
+const isSplitLayout = computed<boolean>(() => props.layout === 'split')
+const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
+/** 旅程本身不开右栏；打开一条记录后才并排（≥1280）或原地替换（768–1279） */
+const splitMode = computed<DetailSplitMode>(() => {
+  if (!isSplitLayout.value || detailContextStack.depth.value <= 1) return 'single'
+  return isWideViewport.value ? 'split' : 'replace'
+})
+/** 路径 = 栈里的节点（旅程 › 记录名 › 记录的下一级），上级段可点 */
+const splitPath = computed<DetailSplitPathSegment[]>(() =>
+  displayNodes.value.map((node, index) => ({ label: node.label, clickable: index < displayNodes.value.length - 1 })))
+/** 右栏比它的根（第一条记录）深了一层：回款计划里再点一条回款记录 */
+const splitDrilled = computed<boolean>(() => detailContextStack.depth.value > 2)
+/** 旅程做目录时不带底栏（整屏只留右栏那一条） */
+const hideJourneyFooter = computed<boolean>(() => isSplitLayout.value && detailContextStack.depth.value > 1)
+const shellComponent = computed<Component>(() => (isSplitLayout.value ? DetailSplitSheet : DetailContextHost))
+const shellBindings = computed<Record<string, unknown>>(() => (isSplitLayout.value
+  ? { mode: splitMode.value, path: splitPath.value, drilled: splitDrilled.value, closeLabel: '关闭业务旅程详情' }
+  : { nodes: displayNodes.value, canGoBack: canGoBack.value, showHeader: showContextHeader.value }))
 
 // 右栏正打开（或最近打开过）的那条记录：旅程里的入口行与记录行按它高亮，‹ 回旅程时展开块保持
 const activeRecord = computed(() => {
@@ -306,8 +339,8 @@ function restoreFocus(removedNodes: readonly DetailContextNode[]): void {
       return
     }
   }
-  if (showContextHeader.value) {
-    contextHostRef.value?.focusBackButton()
+  if (showContextHeader.value || isSplitLayout.value) {
+    shellRef.value?.focusBackButton?.()
     return
   }
   journeyContentContainerRef.value?.focus()
@@ -378,8 +411,9 @@ function handleViewPaymentPlan(planId: number, plan?: PaymentPlanResponse): void
   const planNode = createPlanNode(paymentPlan, contractNode.id)
   rememberTrigger(planNode)
   planSnapshots.set(planNode.id, paymentPlan)
-  // 并排右栏（最多两个内部节点）：回款计划直接接在旅程后面，不插入合同节点
-  detailContextStack.reset(props.maxDepth <= 2 ? [journeyNode] : [journeyNode, contractNode])
+  // 路径模型（最多三段：并排右栏 / 独立旅程抽屉的并排）：回款计划直接接在旅程后面；
+  // 只有旧 5 层面包屑栈（手机）才在它前面插入合同节点
+  detailContextStack.reset(props.maxDepth <= 3 ? [journeyNode] : [journeyNode, contractNode])
   detailContextStack.push(planNode)
 }
 
@@ -459,6 +493,8 @@ defineExpose({
   back: handleContextBack,
   navigate: handleContextNavigate,
   nodes: displayNodes,
+  /** 并排布局下外壳要跟着变宽（DetailSheetContent 的 split）；单栏栈永远是 single */
+  splitMode,
 })
 
 async function refreshJourneyAfterChildAction(): Promise<boolean> {
@@ -618,16 +654,17 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
 </script>
 
 <template>
-  <DetailContextHost
-    ref="contextHostRef"
-    :nodes="displayNodes"
-    :can-go-back="canGoBack"
-    :show-header="showContextHeader"
+  <!-- 单栏栈：DetailContextHost（面包屑抬头）；并排：DetailSplitSheet（旅程目录 | 记录焦点）——内容只写一份 -->
+  <component
+    :is="shellComponent"
+    ref="shellRef"
+    v-bind="shellBindings"
     @back="handleContextBack"
     @navigate="handleContextNavigate"
     @close="handleContextClose"
   >
-    <div v-show="currentNode?.type === 'journey'" ref="journeyContentContainerRef" class="contents">
+    <template #directory>
+    <div v-show="isSplitLayout || currentNode?.type === 'journey'" ref="journeyContentContainerRef" class="contents">
       <DealJourneyDetailContent v-bind="elevated ? { elevated: true } : {}"
         ref="journeyContentRef"
         :customer-id="customerId"
@@ -635,11 +672,13 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :journey="journey ?? null"
         :embedded="embedded ?? false"
         :show-breadcrumb="false"
+        :hide-footer="hideJourneyFooter"
         :customer-context="{ customerId, customerName }"
         :can-edit-customer-billing="canEditCustomerBilling ?? null"
         :active-record="activeRecord"
         @back="emit('close')"
         @close="handleContextClose"
+        @view-customer="emit('view-customer', $event)"
         @refresh="emit('refresh')"
         @create-contract="handleCreateContract"
         @edit-contract="handleEditContract"
@@ -653,7 +692,9 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         @view-opportunity="handleViewOpportunity"
       />
     </div>
+    </template>
 
+    <template #focus>
     <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
       v-if="currentOpportunityId !== null"
       :key="`opportunity-${currentOpportunityId}`"
@@ -706,7 +747,6 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       embedded
       hide-journey-link
       @refresh="refreshJourneyAfterChildAction"
-      @view-journey="handleContentViewJourney"
       @back="handleContextBack"
       @update:visible="handleInvoiceVisibleChange"
     />
@@ -738,7 +778,8 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       @view-journey="handleContentViewJourney"
       @close="handleContextClose"
     />
-  </DetailContextHost>
+    </template>
+  </component>
 
   <ContractFormDialog v-bind="elevated ? { elevated: true } : {}"
     :customer-id="customerId"

@@ -1,13 +1,65 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { config, flushPromises, mount as vtuMount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import type {
   ApprovalInfo,
   ApprovalInfoLite,
   ApprovalNodeInfo,
   PaymentRecordInfo
 } from '@/api/payment'
+
+const routerPush = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
+
+/** 右栏里的旅程宿主：记录 back / navigate 调用；节点栈可变（路径段来自它） */
+const hostCalls = vi.hoisted(() => ({ back: vi.fn(), navigate: vi.fn() }))
+const hostNodes = ref<{ label: string }[]>([])
+vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
+  default: defineComponent({
+    name: 'DealJourneyDetailHost',
+    props: {
+      customerId: { type: String, default: '' },
+      customerName: { type: String, default: '' },
+      journeyId: { type: String, default: '' },
+      journeyName: { type: String, default: '' },
+      hideHeader: Boolean,
+      embedded: Boolean,
+      maxDepth: { type: Number, default: 5 },
+    },
+    emits: ['close', 'refresh'],
+    setup(_, { expose }) {
+      expose({ nodes: hostNodes, back: hostCalls.back, navigate: hostCalls.navigate })
+      return () => h('div', { 'data-testid': 'journey-host-stub' })
+    },
+  }),
+}))
+
+/** 并排只看视口：电脑 ≥1280 并排，手机不并排 */
+const stubViewport = (matches: (query: string) => boolean): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: matches(query),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+const desktop = (): void => stubViewport((query) => query === '(min-width: 1280px)')
+const mobile = (): void => stubViewport((query) => query === '(max-width: 767px)')
+
+/** 右栏抬头里的路径段（上级可点段 + 当前段），按出现顺序 */
+const pathText = (wrapper: VueWrapper): string[] =>
+  wrapper.get('.split-head').findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
+
+/** 右栏退场走 <Transition>，收尾要等它的定时器跑完 */
+const settle = async (): Promise<void> => {
+  await flushPromises()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+}
 
 const paymentApi = vi.hoisted(() => ({
   getPaymentRecordDetail: vi.fn(),
@@ -65,9 +117,11 @@ vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
-    DetailSheetContent: defineComponent({
-      name: 'DetailSheetContent',
-      setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
+    DetailSheetSurface: defineComponent({
+      name: 'DetailSheetSurface',
+      props: { open: Boolean, embedded: Boolean, elevated: Boolean, split: Boolean },
+      emits: ['update:open', 'escape-key-down'],
+      setup: (props, { slots }) => () => (props.open ? h('section', { 'data-testid': 'sheet-root', 'data-split': String(props.split) }, slots.default?.()) : null),
     }),
     MobileDetailBar: defineComponent({
       name: 'MobileDetailBar',
@@ -642,6 +696,90 @@ describe('PaymentRecordDetailSheet', () => {
 
       const closeButtons = wrapper.findAll('button').filter((b) => b.text().replace(/\s+/g, '') === '关闭')
       expect(closeButtons).toHaveLength(0)
+    })
+  })
+
+  describe('as a split host (v2)', () => {
+    const journey = {
+      deal_journey_public_id: 'djy_9a1c',
+      deal_journey_name: '星衡云年度授权',
+      deal_journey_customer_public_id: 'cus_7f3e',
+      deal_journey_customer_name: '云启信息技术有限公司',
+    }
+
+    const mountWithJourney = (): VueWrapper => mount(PaymentRecordDetailSheet, {
+      props: { visible: true, recordId: 501, record: paymentRecordFixture(), stageName: '二期尾款' },
+      attachTo: document.body,
+    })
+
+    beforeEach(() => {
+      hostNodes.value = []
+      paymentApi.getPaymentRecordDetail.mockResolvedValue(paymentRecordFixture({ ...journey }))
+    })
+
+    it('所属旅程 on desktop opens the journey host in the right pane (期次 › 旅程) without routing or closing', async () => {
+      desktop()
+      const wrapper = mountWithJourney()
+      await flushPromises()
+      expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
+
+      await wrapper.get('[data-testid="payment-record-journey-link"]').trigger('click')
+      hostNodes.value = [{ label: journey.deal_journey_name }]
+      await flushPromises()
+
+      // 完整的链接交给宿主（两把钥匙 + 两个名字），抬头隐藏、最多下钻一级
+      const host = wrapper.findComponent({ name: 'DealJourneyDetailHost' })
+      expect(host.exists()).toBe(true)
+      expect(host.props()).toMatchObject({
+        hideHeader: true,
+        embedded: true,
+        maxDepth: 2,
+        customerId: journey.deal_journey_customer_public_id,
+        customerName: journey.deal_journey_customer_name,
+        journeyId: journey.deal_journey_public_id,
+        journeyName: journey.deal_journey_name,
+      })
+      expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
+      expect(pathText(wrapper)).toEqual(['二期尾款', journey.deal_journey_name])
+      expect(routerPush).not.toHaveBeenCalled()
+      expect(wrapper.emitted('update:visible')).toBeUndefined()
+
+      // 行首 × 关右栏：记录回到单抽屉，抽屉本身没关
+      await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
+      await settle()
+      expect(wrapper.find('[data-testid="split-focus"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
+      expect(wrapper.emitted('update:visible')).toBeUndefined()
+    })
+
+    it('a refresh inside the right pane reloads the record and tells the page', async () => {
+      desktop()
+      const wrapper = mountWithJourney()
+      await flushPromises()
+      await wrapper.get('[data-testid="payment-record-journey-link"]').trigger('click')
+      await flushPromises()
+      paymentApi.getPaymentRecordDetail.mockClear()
+
+      wrapper.findComponent({ name: 'DealJourneyDetailHost' }).vm.$emit('refresh')
+      await flushPromises()
+
+      expect(paymentApi.getPaymentRecordDetail).toHaveBeenCalledWith(501)
+      expect(wrapper.emitted('refresh')).toHaveLength(1)
+    })
+
+    it('on mobile 所属旅程 still routes to the customer journeys tab and closes the drawer', async () => {
+      mobile()
+      const wrapper = mountWithJourney()
+      await flushPromises()
+
+      await wrapper.get('[data-testid="payment-record-journey-link"]').trigger('click')
+
+      expect(routerPush).toHaveBeenCalledWith({
+        path: '/customers',
+        query: { customerId: journey.deal_journey_customer_public_id, tab: 'journeys', journeyId: journey.deal_journey_public_id },
+      })
+      expect(wrapper.emitted('update:visible')).toEqual([[false]])
+      expect(wrapper.find('[data-testid="split-focus"]').exists()).toBe(false)
     })
   })
 })

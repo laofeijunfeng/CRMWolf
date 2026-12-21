@@ -399,9 +399,12 @@ describe('OpportunityDetailContent experience states', () => {
 
     await wrapper.get('[data-testid="view-deal-journey"]').trigger('click')
 
+    // 载荷是完整的 DealJourneyLink（二级并排要靠名字画路径）；商机上没有旅程名，留空
     expect(wrapper.emitted('view-journey')).toEqual([[{
       customerId: CUSTOMER_PUBLIC_ID,
       journeyPublicId: JOURNEY_PUBLIC_ID,
+      journeyName: '',
+      customerName: '上海测试客户',
     }]])
   })
 

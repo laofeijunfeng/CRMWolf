@@ -228,14 +228,19 @@ describe('journey link', () => {
     deal_journey_customer_name: '华东物流集团',
   }
 
-  it('emits the customer and journey keys when the hero journey link is clicked', async () => {
+  it('emits the full journey link (keys + names for the split path) when the hero journey link is clicked', async () => {
     const wrapper = await renderDetail(contract(journeyFields))
 
     const link = wrapper.get('[data-testid="contract-journey-link"]')
     expect(link.text()).toBe('所属旅程 ›')
     expect(link.attributes('aria-label')).toBe('所属旅程 华东物流年度续约')
     await link.trigger('click')
-    expect(wrapper.emitted('view-journey')).toEqual([[{ customerId: 'customer-1', journeyPublicId: 'djy_1' }]])
+    expect(wrapper.emitted('view-journey')).toEqual([[{
+      customerId: 'customer-1',
+      journeyPublicId: 'djy_1',
+      journeyName: '华东物流年度续约',
+      customerName: '华东物流集团',
+    }]])
   })
 
   it.each([

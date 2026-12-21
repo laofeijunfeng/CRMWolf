@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { useRouter } from 'vue-router'
 import {
   Building2,
   Calendar,
@@ -34,6 +35,7 @@ import {
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   DetailSheetSurface,
+  DetailSplitSheet,
   FileRow,
   InfoRow,
   MobileDetailBar,
@@ -62,6 +64,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import FilePreviewDialog from '@/components/crmwolf/FilePreviewDialog.vue'
@@ -77,10 +80,13 @@ import MobileAttributeCard, {
   type MobileAttributeTile,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
+import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import InvoiceMarkIssuedDialog from '@/components/dialogs/InvoiceMarkIssuedDialog.vue'
 import InvoiceTypeSegmentedControl from '@/components/invoice/InvoiceTypeSegmentedControl.vue'
-import { toDealJourneyLink, toDealJourneyLinkPayload, type DealJourneyLinkPayload } from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 import invoiceApi, {
   type InvoiceApplicationResponse,
   type InvoiceRedOffsetResponse,
@@ -150,7 +156,6 @@ const emit = defineEmits<{
   'update:visible': [value: boolean]
   refresh: []
   back: []
-  'view-journey': [payload: DealJourneyLinkPayload]
 }>()
 
 const isSourceMode = computed<boolean>(() => props.sourceApproval !== null)
@@ -1149,6 +1154,40 @@ const invoiceHeroFacts = computed<string[]>(() => {
 /** 抬头「所属旅程」：申请归属的旅程及其客户对当前用户可见时才有链接 */
 const journeyLink = computed(() => (invoiceInfo.value === null ? null : toDealJourneyLink(invoiceInfo.value)))
 
+/** 右栏只有一种：所属旅程（旅程 › 记录的下钻栈）；抬头第一段就是这张发票的抬头标题 */
+interface InvoiceFocus {
+  kind: 'journey'
+  link: DealJourneyLink
+}
+
+const router = useRouter()
+const hostRef = ref<SplitFocusHost | null>(null)
+
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack, handleNavigate, handleEscape } =
+  useDetailSplitFocus<InvoiceFocus>({
+    disabled: () => props.embedded || props.sourceApproval !== null,
+    shape: () => stackSplitShape(invoiceHeroTitle.value, hostRef.value),
+  })
+
+/** 抬头「所属旅程」：审批只读来源不跳；手机关掉发票去客户页的旅程页签；电脑端开在右栏 */
+const handleViewJourney = (): void => {
+  const link = journeyLink.value
+  if (link === null || props.sourceApproval !== null) return
+  if (isMobile.value) {
+    void router.push(dealJourneyRoute(link))
+    closeSheet()
+    return
+  }
+  openFocus({ kind: 'journey', link })
+}
+
+/** 右栏里动了发票 / 回款之后：左栏这张发票与外层列表一起刷新 */
+const handleFocusRefresh = async (): Promise<void> => {
+  const invoice = invoiceInfo.value
+  if (invoice !== null) await fetchInvoiceDetail(invoice.id)
+  emit('refresh')
+}
+
 const invoiceInfoItems = computed<DetailInfoItem[]>(() => {
   const info = invoiceInfo.value
   if (info === null) return []
@@ -1479,6 +1518,8 @@ watch(
     if (!visible) {
       resetState()
     } else if (invoiceId !== null) {
+      // 再从列表打开（或换了发票）时是一级单抽屉：上次的右栏不还原
+      focus.value = null
       void fetchInvoiceDetail(invoiceId)
     } else {
       resetState()
@@ -1502,8 +1543,20 @@ onBeforeUnmount((): void => {
     :open="visible"
     :embedded="embedded"
     :elevated="elevated"
+    :split="splitMode === 'split'"
     @update:open="handleOpenChange"
+    @escape-key-down="handleEscape"
   >
+    <DetailSplitSheet
+      :mode="splitMode"
+      :path="splitPath"
+      :drilled="splitDrilled"
+      close-label="关闭发票详情"
+      @back="handleBack"
+      @navigate="handleNavigate"
+      @close="closeSheet"
+    >
+      <template #directory>
       <ApprovalSourceHeader
         v-if="sourceApproval"
         :source="sourceApproval"
@@ -1576,7 +1629,7 @@ onBeforeUnmount((): void => {
               type="button"
               data-testid="invoice-journey-link"
               :aria-label="`所属旅程 ${journeyLink.journeyName}`"
-              @click="emit('view-journey', toDealJourneyLinkPayload(journeyLink))"
+              @click="handleViewJourney"
             >
               所属旅程 ›
             </Button>
@@ -2082,7 +2135,7 @@ onBeforeUnmount((): void => {
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!isSourceMode && (canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
+        v-if="splitMode === 'single' && !isSourceMode && (canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canMarkIssued && !canCreateReissue }"
       >
@@ -2134,6 +2187,25 @@ onBeforeUnmount((): void => {
         :loading="(desktopPreviewFile?.status ?? 'done') === 'processing'"
         @download="handleDesktopPreviewDownload"
       />
+      </template>
+
+      <template #focus>
+        <DealJourneyDetailHost
+          v-if="focus?.kind === 'journey'"
+          ref="hostRef"
+          v-bind="elevated ? { elevated: true } : {}"
+          hide-header
+          embedded
+          :max-depth="2"
+          :customer-id="focus.link.customerId"
+          :customer-name="focus.link.customerName"
+          :journey-id="focus.link.journeyPublicId"
+          :journey-name="focus.link.journeyName"
+          @close="closeFocus"
+          @refresh="handleFocusRefresh"
+        />
+      </template>
+    </DetailSplitSheet>
   </DetailSheetSurface>
 
   <InvoiceMarkIssuedDialog

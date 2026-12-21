@@ -77,6 +77,7 @@ import MobileAttributeCard, {
   type MobileAttributeTile,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import type { DealJourneyLink } from '@/components/panels/journeyLink'
 
 interface CustomerContext {
   customerId: string
@@ -99,6 +100,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这条商机）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -107,6 +110,7 @@ const props = withDefaults(defineProps<Props>(), {
   customerContext: null,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -114,7 +118,7 @@ const emit = defineEmits<{
   'close': []
   'refresh': []
   'edit': [opportunityId: string]
-  'view-journey': [{ customerId: string, journeyPublicId: string }]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const permissionStore = usePermissionStore()
@@ -386,6 +390,7 @@ function handleCopySuccess(): void {
   emit('refresh')
 }
 
+/** 商机不带旅程名：链接里只有两把钥匙 + 客户名，旅程名由旅程宿主自己取 */
 function handleViewJourney(): void {
   const current = opportunity.value
   const journeyPublicId = current?.deal_journey_id
@@ -393,6 +398,8 @@ function handleViewJourney(): void {
   emit('view-journey', {
     customerId: current.customer_id,
     journeyPublicId,
+    journeyName: '',
+    customerName: current.customer_name ?? '',
   })
 }
 
@@ -412,8 +419,12 @@ function retryFetchOpportunityDetail(): void {
   fetchOpportunityDetail()
 }
 
+/** 路径第一段用的商机名；宿主在它为空时回落到类型名 */
+const title = computed<string>(() => opportunity.value?.opportunity_name?.trim() ?? '')
+
 defineExpose({
-  refresh: fetchOpportunityDetail
+  refresh: fetchOpportunityDetail,
+  title
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -976,7 +987,7 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
 
     <!-- 底栏配方：左 推进阶段（黑，至多一个）→ 复制 / 赢单（描边）→ 输单（描边红字）；右 编辑。纯文字，无权限即隐藏 -->
     <DetailSheetFooter
-      v-if="!readonly && hasOpportunityFooterActions"
+      v-if="!readonly && hasOpportunityFooterActions && !hideFooter"
       class="items-center gap-space-2 border-t border-hairline px-space-6 py-space-4 mobile-detail-sheet-footer"
       :class="{ 'mobile-detail-sheet-footer--empty': !hasMobileFooterActions }"
     >

@@ -1,8 +1,57 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, h, ref } from 'vue'
 import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
 import { LicenseType, OpportunityStatus, PurchaseType, type Opportunity } from '@/api/opportunity'
+
+/** 右栏里的旅程宿主：记录 back / navigate 调用；节点栈可变（路径段来自它） */
+const hostCalls = vi.hoisted(() => ({ back: vi.fn(), navigate: vi.fn() }))
+const hostNodes = ref<{ label: string }[]>([])
+vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
+  default: defineComponent({
+    name: 'DealJourneyDetailHost',
+    props: {
+      customerId: { type: String, default: '' },
+      customerName: { type: String, default: '' },
+      journeyId: { type: String, default: '' },
+      journeyName: { type: String, default: '' },
+      hideHeader: Boolean,
+      embedded: Boolean,
+      maxDepth: { type: Number, default: 5 },
+    },
+    emits: ['close', 'refresh'],
+    setup(_, { expose }) {
+      expose({ nodes: hostNodes, back: hostCalls.back, navigate: hostCalls.navigate })
+      return () => h('div', { 'data-testid': 'journey-host-stub' })
+    },
+  }),
+}))
+
+/** 并排只看视口：电脑 ≥1280 并排，手机不并排 */
+const stubViewport = (matches: (query: string) => boolean): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: matches(query),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+const desktop = (): void => stubViewport((query) => query === '(min-width: 1280px)')
+const mobile = (): void => stubViewport((query) => query === '(max-width: 767px)')
+
+/** 右栏抬头里的路径段（上级可点段 + 当前段），按出现顺序 */
+const pathText = (wrapper: VueWrapper): string[] =>
+  wrapper.get('.split-head').findAll('.split-head__seg, .split-head__cur').map((segment) => segment.text())
+
+const mounted: VueWrapper[] = []
+
+/** 底栏动作（编辑）：右栏开着时目录不带底栏 */
+const hasFooterEdit = (wrapper: VueWrapper): boolean =>
+  wrapper.findAll('button').some((button) => button.text().includes('编辑'))
 
 const routerPush = vi.hoisted(() => vi.fn())
 const opportunityApi = vi.hoisted(() => ({
@@ -64,7 +113,13 @@ vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
   return {
     ...actual,
     ...Object.fromEntries(Object.entries(sheet).map(([name, part]) => [`Detail${name}`, part])),
-    DetailSheetContent: defineComponent({ name: 'DetailSheetContent', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
+    // 外壳只留可读 split、可发 Esc 的透传壳（并排容器真实渲染，抬头路径是它画的）
+    DetailSheetSurface: defineComponent({
+      name: 'DetailSheetSurface',
+      props: { open: Boolean, embedded: Boolean, elevated: Boolean, split: Boolean },
+      emits: ['update:open', 'escape-key-down'],
+      setup: (props, { slots }) => () => (props.open ? h('section', { 'data-testid': 'sheet-root', 'data-split': String(props.split) }, slots.default?.()) : null),
+    }),
     MobileDetailBar: defineComponent({ name: 'MobileDetailBar', props: { title: String, backLabel: String }, emits: ['back'], setup: (props, { slots }) => () => h('div', { class: 'detail-sheet-mobile-bar' }, [props.title, slots.right?.()]) }),
   }
 })
@@ -178,8 +233,14 @@ const opportunityFixture = (): Opportunity => ({
 describe('OpportunityDetailSheet content reuse', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hostNodes.value = []
+    desktop()
     opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture())
     contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
+  })
+
+  afterEach(() => {
+    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
   })
 
   it('renders the reusable opportunity detail content inside a single sheet shell', async () => {
@@ -197,7 +258,8 @@ describe('OpportunityDetailSheet content reuse', () => {
     expect(content.attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
   })
 
-  it('opens the customer journeys tab for the deal journey then closes the sheet', async () => {
+  it('on mobile 所属旅程 routes to the customer journeys tab then closes the sheet', async () => {
+    mobile()
     const wrapper = mount(OpportunityDetailSheet, {
       props: {
         visible: true,
@@ -218,6 +280,65 @@ describe('OpportunityDetailSheet content reuse', () => {
       },
     })
     expect(wrapper.emitted('update:visible')).toEqual([[false]])
+  })
+
+  it('所属旅程 on desktop opens the journey host in the right pane (商机名 › 旅程) without routing or closing', async () => {
+    const wrapper = mount(OpportunityDetailSheet, {
+      props: { visible: true, opportunityId: OPPORTUNITY_PUBLIC_ID },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(hasFooterEdit(wrapper)).toBe(true)
+    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
+
+    await wrapper.get('[data-testid="view-deal-journey"]').trigger('click')
+    // 真宿主对没有名字的旅程标「业务旅程」；桩只画节点栈
+    hostNodes.value = [{ label: '业务旅程' }]
+    await flushPromises()
+
+    // 商机带不出旅程名：两把钥匙 + 客户名交给宿主，抬头隐藏、最多下钻一级
+    const host = wrapper.findComponent({ name: 'DealJourneyDetailHost' })
+    expect(host.exists()).toBe(true)
+    expect(host.props()).toMatchObject({
+      hideHeader: true,
+      embedded: true,
+      maxDepth: 2,
+      customerId: CUSTOMER_PUBLIC_ID,
+      customerName: '上海测试客户',
+      journeyId: JOURNEY_PUBLIC_ID,
+      journeyName: '',
+    })
+    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
+    expect(wrapper.find('[data-testid="detail-split-sheet"]').exists()).toBe(true)
+    expect(pathText(wrapper)).toEqual(['CRM 升级项目', '业务旅程'])
+    // 同一条商机留在左栏做目录，只是不带底栏；没有路由跳转，抽屉也没关
+    expect(wrapper.get('[data-testid="opportunity-detail-content"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
+    expect(hasFooterEdit(wrapper)).toBe(false)
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update:visible')).toBeUndefined()
+  })
+
+  it('× closes the right pane: the opportunity is a single drawer with its footer again', async () => {
+    const wrapper = mount(OpportunityDetailSheet, {
+      props: { visible: true, opportunityId: OPPORTUNITY_PUBLIC_ID },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+    await wrapper.get('[data-testid="view-deal-journey"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="split-focus"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(wrapper.find('[data-testid="split-focus"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'DealJourneyDetailHost' }).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
+    expect(hasFooterEdit(wrapper)).toBe(true)
+    expect(wrapper.emitted('update:visible')).toBeUndefined()
   })
 
   describe('approval source mode', () => {

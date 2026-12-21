@@ -10,6 +10,7 @@
  * - replace：窄视口的原地替换——焦点占满，外壳卡壳仍由 DetailSheetContent 画，目录不渲染。
  * 宿主持有焦点状态；本组件只管布局、路径抬头与返回/导航事件。
  */
+import { ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import DetailSplitHeader from './DetailSplitHeader.vue'
 import type { DetailSplitMode, DetailSplitPathSegment } from './detailSplit'
@@ -40,11 +41,23 @@ const emit = defineEmits<{
   navigate: [index: number]
   close: []
 }>()
+
+const rootRef = ref<HTMLElement | null>(null)
+
+/** 把焦点交给行首的 ‹ / ×（与 DetailContextHost 同名，下钻宿主回退后触发元素已不在时用） */
+function focusBackButton(): void {
+  rootRef.value
+    ?.querySelector<HTMLButtonElement>('[data-testid="split-pane-back"]')
+    ?.focus()
+}
+
+defineExpose({ focusBackButton })
 </script>
 
 <template>
   <!-- 单一根节点：换模式只改 class，目录始终挂载（并排打开时客户页不重建、焦点不丢） -->
   <div
+    ref="rootRef"
     :class="['split', `split--${mode}`]"
     :data-testid="mode === 'split' ? 'detail-split-sheet' : mode === 'replace' ? 'detail-split-replace' : undefined"
   >

@@ -270,11 +270,12 @@
     <DetailSheet v-model:open="sheetVisible">
       <DetailSheetContent aria-describedby="" :split="splitMode === 'split'" @close-auto-focus="restoreListFocus" @escape-key-down="handleSheetEscape">
         <DetailSheetTitle v-if="drillTarget === 'customer' || drillTarget === 'opportunity'" class="sr-only">{{ drillTarget === 'customer' ? '客户详情' : '商机详情' }}</DetailSheetTitle>
-        <!-- v2：桌面并排——审批单留在左栏，来源单据在右栏（≥1280 并排，768–1279 整屏替换）；手机沿用下方原地替换 -->
+        <!-- 一级打开 › 二级并排：审批单留在左栏，来源单据在右栏（≥1280 并排，768–1279 整屏替换）；手机沿用下方原地替换 -->
         <DetailSplitSheet
           :mode="splitMode"
           :path="splitPath"
-          back-label="返回审批详情"
+          :drilled="splitDrilled"
+          focus-close-label="关闭来源单据"
           close-label="关闭审批详情"
           @back="closeDrilldown"
           @navigate="closeDrilldown"
@@ -740,7 +741,6 @@
       :auto-edit-reissue-id="selectedApproval?.business_type === 'INVOICE_REISSUE' ? selectedApproval.business_id : null"
       @update:visible="handleInvoiceDetailSheetVisibleChange"
       @refresh="handleInvoiceDetailRefresh"
-      @view-journey="handleInvoiceViewJourney"
     />
 
     <LicenseIssueDialog
@@ -822,10 +822,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onUnmounted, ref, watch, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
-import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
-import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { toast } from 'vue-sonner'
-import { useMediaQuery } from '@vueuse/core'
 import {
   BellRing,
   Briefcase,
@@ -875,14 +872,12 @@ import {
   FileRow,
   InfoRow,
   MobileDetailBar,
-  SPLIT_DRAWER_QUERY,
   SpecTable,
   TitleCard,
   type DetailInfoItem,
-  type DetailSplitMode,
-  type DetailSplitPathSegment,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
+import { useDetailSplitFocus, leafSplitShape } from '@/composables/useDetailSplitFocus'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -953,11 +948,6 @@ const { pendingCount, currentApprovalDetail } = storeToRefs(store)
 const route = useRoute()
 const router = useRouter()
 
-/** 发票抬头「所属旅程」：关掉发票，去客户页的旅程页签 */
-const handleInvoiceViewJourney = (payload: DealJourneyLinkPayload): void => {
-  void router.push(dealJourneyRoute(payload))
-  handleInvoiceDetailSheetVisibleChange(false)
-}
 const isMobile = useMobileViewport()
 const approvalMobileFooterRef = ref<HTMLElement | null>(null)
 const activeTab = ref<Tab>(ApprovalTabSchema.safeParse(route.query['tab']).data ?? 'pending')
@@ -1028,9 +1018,32 @@ const focusedRowEl = ref<HTMLElement | null>(null)
 const resubmitPendingId = ref<number | null>(null)
 const remindPendingId = ref<number | null>(null)
 
-const drillTarget = ref<ApprovalSubjectLinkTarget | null>(null)
 const drillSurface = ref<HTMLElement | null>(null)
-const drillId = ref<number | string | null>(null)
+/**
+ * 一级打开 › 二级并排：审批单是一级（留作左栏），来源单据是二级（右栏，只读、不再往下点）。
+ * 路径两段：审批单（可点，回到审批正文）› 来源单据；与各单据 ApprovalSourceHeader 的 subjectLabel 同口径。
+ */
+interface ApprovalFocus {
+  target: ApprovalSubjectLinkTarget
+  id: string | number
+}
+const DRILL_SUBJECT_LABELS: Record<ApprovalSubjectLinkTarget, string> = {
+  contract: '合同详情',
+  payment: '回款详情',
+  invoice: '发票详情',
+  opportunity: '商机详情',
+  customer: '客户详情',
+}
+const split = useDetailSplitFocus<ApprovalFocus>({
+  shape: (current) => {
+    const number = selectedApproval.value?.application_number?.trim()
+    return leafSplitShape(number !== undefined && number !== '' ? `审批单 ${number}` : '审批详情', DRILL_SUBJECT_LABELS[current.target])
+  },
+})
+const { splitMode, splitPath, splitDrilled, handleEscape: handleSheetEscape } = split
+/** ≥1280 左右并排；768–1279 来源单据整屏替换（带路径抬头）；没下钻或手机为 single（手机沿用原地替换） */
+const drillTarget = computed<ApprovalSubjectLinkTarget | null>(() => split.focus.value?.target ?? null)
+const drillId = computed<number | string | null>(() => split.focus.value?.id ?? null)
 const approvalSource = computed<ApprovalSourceContext | null>(() => {
   const approval = selectedApproval.value
   if (!approval) return null
@@ -1040,33 +1053,7 @@ const approvalSource = computed<ApprovalSourceContext | null>(() => {
   }
 })
 
-// ==================== v2 并排：左栏审批单、右栏来源单据 ====================
-const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
 
-/** ≥1280 左右并排；768–1279 来源单据整屏替换（带路径抬头）；没下钻或手机为 single（手机沿用原地替换） */
-const splitMode = computed<DetailSplitMode>(() => {
-  if (drillTarget.value === null || isMobile.value) return 'single'
-  return isWideViewport.value ? 'split' : 'replace'
-})
-
-const DRILL_SUBJECT_LABELS: Record<ApprovalSubjectLinkTarget, string> = {
-  contract: '合同详情',
-  payment: '回款详情',
-  invoice: '发票详情',
-  opportunity: '商机详情',
-  customer: '客户详情',
-}
-
-/** 路径两段：审批单（可点，回到审批正文）› 来源单据；与各单据 ApprovalSourceHeader 的 subjectLabel 同口径 */
-const splitPath = computed<DetailSplitPathSegment[]>(() => {
-  const target = drillTarget.value
-  if (target === null) return []
-  const number = selectedApproval.value?.application_number?.trim()
-  return [
-    { label: number !== undefined && number !== '' ? `审批单 ${number}` : '审批详情', clickable: true },
-    { label: DRILL_SUBJECT_LABELS[target] },
-  ]
-})
 // 合同编辑弹窗状态
 const contractEditVisible = ref<boolean>(false)
 const editingContract = ref<ContractResponse | null>(null)
@@ -1929,13 +1916,9 @@ const getDetailTrigger = (index: number): HTMLElement | null => {
   const triggers = getVisibleDetailTriggers()
   return triggers[index] ?? triggers[Math.min(Math.max(index, 0), triggers.length - 1)] ?? null
 }
-let drillTrigger: HTMLElement | null = null
-
 const openDrilldown = (target: ApprovalSubjectLinkTarget, id: string | number): void => {
   if (!sheetVisible.value || !selectedApproval.value || id === '') return
-  drillTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  drillId.value = id
-  drillTarget.value = target
+  split.openFocus({ target, id })
   void nextTick(() => {
     drillSurface.value?.querySelector<HTMLElement>('[data-testid="approval-source-back-top"]')?.focus({ preventScroll: true })
   })
@@ -1949,31 +1932,21 @@ const openFieldDrilldown = (field: ApprovalSubjectField): void => {
   openDrilldown(field.linkTarget, field.linkId)
 }
 
+/** 来源单据关掉：抽屉还开着就把焦点还给打开它的那一行；抽屉正在关则只清状态（焦点由抽屉自己的收尾处理） */
 const closeDrilldown = (): void => {
-  const trigger = drillTrigger
-  drillTarget.value = null
-  drillId.value = null
-  drillTrigger = null
-  void nextTick(() => {
-    if (sheetVisible.value && trigger?.isConnected === true) trigger.focus({ preventScroll: true })
-  })
+  if (sheetVisible.value) {
+    void split.closeFocus()
+    return
+  }
+  split.focus.value = null
 }
 
 const handleDrillVisibleChange = (visible: boolean): void => {
   if (!visible) closeDrilldown()
 }
 
-/** Esc（桌面）：开着来源单据就先退它，不让抽屉整个关掉；没开或手机端则放行，抽屉照常关闭 */
-const handleSheetEscape = (event: KeyboardEvent): void => {
-  if (isMobile.value || drillTarget.value === null) return
-  event.preventDefault()
-  closeDrilldown()
-}
-
 watch([sheetVisible, (): number | undefined => selectedApproval.value?.id], (): void => {
-  drillTarget.value = null
-  drillId.value = null
-  drillTrigger = null
+  split.focus.value = null
 })
 
 const fetchCcDetail = async (approvalId: number, fromLink = false): Promise<void> => {

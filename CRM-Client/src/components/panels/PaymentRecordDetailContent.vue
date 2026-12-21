@@ -69,12 +69,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
-import {
-  toDealJourneyLink,
-  toDealJourneyLinkPayload,
-  type DealJourneyLink,
-  type DealJourneyLinkPayload
-} from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 
 /**
  * Local type extending PaymentRecordInfo for detail sheet display.
@@ -115,6 +110,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这条记录）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -125,6 +122,7 @@ const props = withDefaults(defineProps<Props>(), {
   approval: null,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -133,7 +131,7 @@ const emit = defineEmits<{
   refresh: []
   edit: []
   resubmit: []
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const permissionStore = usePermissionStore()
@@ -457,7 +455,7 @@ const journeyLinkLabel = computed<string>(() =>
 const handleViewJourney = (): void => {
   const link = journeyLink.value
   if (link === null) return
-  emit('view-journey', toDealJourneyLinkPayload(link))
+  emit('view-journey', link)
 }
 
 /** 构成一行：续购 / 增购各写「人数 金额」，与回款记录列表同口径，人数与金额都为 0 的段不显示 */
@@ -619,6 +617,11 @@ watch(
   },
   { immediate: true }
 )
+
+defineExpose({
+  refresh: loadDetail,
+  title: heroTitle
+})
 </script>
 
 <template>
@@ -989,7 +992,7 @@ watch(
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!readonly && canEditRecord"
+        v-if="!readonly && canEditRecord && !hideFooter"
         class="record-sheet-footer mobile-detail-sheet-footer"
       >
         <Button

@@ -125,6 +125,8 @@ interface Props {
   canEditCustomerBilling?: boolean | null
   /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
   activeRecord?: JourneyActiveRecord | null
+  /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -133,13 +135,16 @@ const props = withDefaults(defineProps<Props>(), {
   showBreadcrumb: true,
   customerContext: null,
   canEditCustomerBilling: null,
-  activeRecord: null
+  activeRecord: null,
+  hideFooter: false
 })
 
 const emit = defineEmits<{
   'back': []
   'close': []
   'refresh': []
+  /** 抬头「所属客户 ›」（独立旅程抽屉有，客户页并排时没有）：去客户详情 */
+  'view-customer': [customerId: string]
   'edit-contract': [contract: ContractListResponse]
   'submit-contract-approval': [contract: ContractListResponse]
   'withdraw-contract-approval': [contract: ContractListResponse]
@@ -1304,7 +1309,9 @@ function retryFetchJourneyDetail(): void {
 
 defineExpose({
   refresh: fetchJourneyDetail,
-  canDeleteLicenseApplication
+  canDeleteLicenseApplication,
+  /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
+  journeyName: displayJourneyName
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -1390,11 +1397,16 @@ const canAdvanceStage = computed<boolean>(() => stageStepperRef.value?.canAdvanc
 const hasDesktopFooterActions = computed<boolean>(() =>
   canAdvanceStage.value || canShowOpportunityWin.value || canShowOpportunityLose.value || canShowOpportunityEdit.value
 )
-// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示。
+// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示；
+// 作为并排左栏的目录（hideFooter）时不带底栏。
 // 手机端底栏与 v1 完全一致：只有「复制」一个自然宽度的按钮
-const showJourneyFooter = computed<boolean>(() =>
-  isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
-)
+const showJourneyFooter = computed<boolean>(() => {
+  if (props.hideFooter) return false
+  return isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
+})
+
+/** 抬头「所属客户 ›」：从业务旅程管理页打开（独立抽屉 / 并排左栏）时有；嵌在客户页里时客户就在旁边，不放 */
+const showCustomerLink = computed<boolean>(() => props.customerContext !== null && !props.embedded)
 
 const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!opportunity.value) return []
@@ -1516,6 +1528,18 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
         <template #badge>
           <StatusBadge v-if="journeyDetail?.current_board_stage" type="businessJourney" :status="journeyDetail.current_board_stage" />
           <StatusBadge v-if="displayPurchaseType" type="procurementType" :status="displayPurchaseType" />
+        </template>
+        <template v-if="showCustomerLink && customerContext" #journey>
+          <Button
+            type="button"
+            variant="link"
+            class="px-0"
+    aria-label="所属客户"
+            data-testid="deal-journey-customer-link"
+            @click="emit('view-customer', customerContext.customerId)"
+          >
+            所属客户 ›
+          </Button>
         </template>
         <template v-if="journeyDetail" #kpi>
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(displayJourneyAmount)" />

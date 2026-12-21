@@ -75,12 +75,7 @@ import MobileAttributeCard, {
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
-import {
-  toDealJourneyLink,
-  toDealJourneyLinkPayload,
-  type DealJourneyLink,
-  type DealJourneyLinkPayload
-} from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 
 interface Props {
@@ -92,6 +87,8 @@ interface Props {
   recordsInteractive?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这份计划）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -99,6 +96,7 @@ const props = withDefaults(defineProps<Props>(), {
   embedded: false,
   recordsInteractive: true,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -109,7 +107,7 @@ const emit = defineEmits<{
   'view-approval': [record: PaymentRecordInfo]
   'view-customer': [customerId: string, plan: PaymentPlanResponse]
   'view-contract': [contractId: number, plan: PaymentPlanResponse]
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const approvalStore = useApprovalStore()
@@ -399,8 +397,13 @@ const handleRecordClick = (record: PaymentRecordInfo): void => {
 }
 
 const handleEditRecord = (record: PaymentRecordInfo): void => {
+  editRecord(record, false)
+}
+
+/** 右栏里的回款记录要修改 / 重新提交：复用这里的编辑弹窗 */
+const editRecord = (record: PaymentRecordInfo, resubmit: boolean): void => {
   selectedRecord.value = record
-  isResubmitMode.value = false
+  isResubmitMode.value = resubmit
   editDialogOpen.value = true
 }
 
@@ -455,7 +458,7 @@ const handleViewContract = (): void => {
   emit('view-contract', plan.contract_id, plan)
 }
 
-// 抬头「所属旅程」：宿主拿到客户 + 旅程两把钥匙决定怎么打开（独立抽屉 / 旅程右栏）
+// 抬头「所属旅程」：完整的链接交给宿主（独立抽屉开在右栏 / 旅程内退回旅程栈 / 手机跳客户页）
 const journeyLink = computed<DealJourneyLink | null>(() =>
   paymentPlan.value === null ? null : toDealJourneyLink(paymentPlan.value)
 )
@@ -465,8 +468,18 @@ const journeyLinkLabel = computed<string>(() =>
 const handleViewJourney = (): void => {
   const link = journeyLink.value
   if (link === null) return
-  emit('view-journey', toDealJourneyLinkPayload(link))
+  emit('view-journey', link)
 }
+
+/** 路径第一段用的计划名：期次 › 计划编号 › 类型名 */
+const title = computed<string>(() => {
+  const plan = paymentPlan.value
+  if (plan === null) return '回款计划'
+  const stage = plan.stage_name.trim()
+  if (stage !== '') return stage
+  const number = plan.plan_number?.trim()
+  return number === undefined || number === '' ? '回款计划' : number
+})
 
 const handleSubmitApproval = async (): Promise<void> => {
   const plan = paymentPlan.value
@@ -496,10 +509,21 @@ const handleSubmitApproval = async (): Promise<void> => {
 const handleResubmitApproval = (): void => {
   const record = latestRecord.value
   if (record === null || !canResubmitApproval.value) return
-  selectedRecord.value = record
-  isResubmitMode.value = true
-  editDialogOpen.value = true
+  editRecord(record, true)
 }
+
+/** 宿主（并排抽屉）刷新左栏这份计划：没加载到就什么都不做 */
+const refresh = async (): Promise<boolean> => {
+  const plan = paymentPlan.value
+  if (plan === null || props.planId === null) return false
+  return fetchPaymentPlanDetail(plan.id, { preserveExisting: true })
+}
+
+defineExpose({
+  refresh,
+  title,
+  editRecord
+})
 
 const mapPaymentPlanStatus = (status: string): string => {
   const statusMap: Record<PaymentPlanStatus, string> = {
@@ -1009,7 +1033,7 @@ watch(
 
       <!-- 底栏配方：左 登记回款（当前下一步）+ 提交 / 重新提交审批（描边）；本抽屉没有整单编辑，无右侧按钮 -->
       <DetailSheetFooter
-        v-if="hasDesktopFooterAction"
+        v-if="hasDesktopFooterAction && !hideFooter"
         class="payment-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !hasDesktopFooterAction }"
       >

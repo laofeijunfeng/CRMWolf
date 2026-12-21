@@ -93,7 +93,7 @@ import MobileAttributeCard, {
   type MobileAttributeItem,
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
-import { toDealJourneyLink, toDealJourneyLinkPayload, type DealJourneyLinkPayload } from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import contractApi, {
@@ -127,6 +127,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这份合同）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -135,6 +137,7 @@ const props = withDefaults(defineProps<Props>(), {
   canApprove: false,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -142,7 +145,7 @@ const emit = defineEmits<{
   'close': []
   'approve': [contractId: number]
   'reject': [contractId: number]
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
   'refresh': []
 }>()
 
@@ -553,8 +556,12 @@ const refreshCurrentContract = (): Promise<boolean> => {
   return refreshCurrentContractState()
 }
 
+/** 路径第一段用的合同名；宿主在它为空时回落到类型名 */
+const title = computed<string>(() => contractInfo.value?.contract_name?.trim() ?? '')
+
 defineExpose({
-  refresh: refreshCurrentContract
+  refresh: refreshCurrentContract,
+  title
 })
 
 const handleEditContract = (): void => {
@@ -974,7 +981,7 @@ onBeforeUnmount((): void => {
             class="px-0"
             :aria-label="`所属旅程 ${journeyLink.journeyName}`.trim()"
             data-testid="contract-journey-link"
-            @click="emit('view-journey', toDealJourneyLinkPayload(journeyLink))"
+            @click="emit('view-journey', journeyLink)"
           >
             所属旅程 ›
           </Button>
@@ -1509,7 +1516,7 @@ onBeforeUnmount((): void => {
 
     <!-- Footer -->
     <DetailSheetFooter
-      v-if="!readonly && hasContractFooterActions"
+      v-if="!readonly && !hideFooter && hasContractFooterActions"
       class="px-space-6 py-space-4 border-t border-hairline footer-actions mobile-detail-sheet-footer"
     >
       <div v-if="canRequestContractChange || canRequestContractRevoke" class="mr-auto flex flex-wrap items-center gap-space-2">

@@ -18,14 +18,12 @@ import {
   DetailSheetSkeleton,
   MobileDetailBar,
   DetailSplitSheet,
-  SPLIT_DRAWER_QUERY,
   SpecTable,
   type DetailInfoItem,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
-  type DetailSplitMode,
-  type DetailSplitPathSegment,
 } from '@/components/ui/detail-sheet'
+import { useDetailSplitFocus, leafSplitShape, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -120,12 +118,11 @@ import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import type { DetailContextNode } from '@/types/detailContext'
-import { useMediaQuery } from '@vueuse/core'
 import { useCustomerTimeline, type CustomerTimelineFetchResult } from '@/composables/useCustomerTimeline'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
-  type MobileAttributeItem,
   type MobileAttributeTile,
+  type MobileAttributeItem,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue'
@@ -407,15 +404,32 @@ type CustomerFocus =
   | { kind: 'journey'; journeyId: string }
   | { kind: 'list'; panel: CustomerInfoEntryKey }
   | { kind: 'reader' }
-const focus = ref<CustomerFocus | null>(null)
-const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
 const isMobile = useMobileViewport()
-const splitHostRef = ref<{
-  back: () => Promise<void>
-  navigate: (index: number) => Promise<void>
-  nodes: readonly { label: string }[]
-} | null>(null)
+const splitHostRef = ref<SplitFocusHost | null>(null)
+const customerLabel = (): string => {
+  const accountName = customer.value?.account_name?.trim()
+  return accountName === undefined || accountName === '' ? '客户详情' : accountName
+}
+/**
+ * 一级打开 › 二级并排 › 三级下钻：客户页是一级（留作左栏目录），入口行 / 旅程 / 阅读是二级（右栏），
+ * 旅程里的记录是三级（右栏下钻）。路径：旅程 = 客户 › 旅程 › 记录名；清单 / 阅读抬头只有自己那一段。
+ */
+const split = useDetailSplitFocus<CustomerFocus>({
+  disabled: () => isSourceMode.value,
+  shape: (current) => {
+    if (current.kind === 'journey') return stackSplitShape(customerLabel(), splitHostRef.value)
+    if (current.kind === 'list') {
+      const count = focusListCount(current.panel)
+      const title = CUSTOMER_INFO_PANEL_TITLES[current.panel]
+      return leafSplitShape(null, count === null ? title : `${title} · ${count}`)
+    }
+    return leafSplitShape(null, '客户动态')
+  },
+  onClose: () => timelinePanelRef.value?.closeReading(),
+})
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack: handleSplitBack, handleNavigate: handleSplitNavigate, handleEscape: handleSplitEscape } = split
 
+/** 不还原焦点地清掉右栏（换客户、重置本地导航） */
 const resetFocus = (): void => {
   focus.value = null
 }
@@ -1616,8 +1630,7 @@ const customerArchiveItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-// ==================== v2 并排：焦点状态、路径、Esc ====================
-let focusTrigger: HTMLElement | null = null
+// ==================== v2 右栏：阅读抽屉实例、清单抬头 ====================
 interface TimelineReaderExpose {
   readingItem: CustomerTimelineActivityItem | null
   readingIndex: number
@@ -1636,11 +1649,7 @@ const timelinePanelRef = ref<TimelineReaderExpose | null>(null)
 /** 右栏「团队成员」清单里的那个面板实例：入口行的 ＋ 要调它的 openCreate */
 const customerMembersFocusRef = ref<{ openCreate: () => Promise<void> } | null>(null)
 
-/** 宽视口：左右并排；窄桌面（768–1279）：右栏内容整屏替换；手机不走这里 */
-const splitMode = computed<DetailSplitMode>(() => {
-  if (focus.value === null || isMobile.value || isSourceMode.value) return 'single'
-  return isWideViewport.value ? 'split' : 'replace'
-})
+/** 右栏清单抬头 = 标题 · 计数（v3 图 94：不写「客户 ›」，面板里不再重复分组标题） */
 
 const CUSTOMER_INFO_PANEL_TITLES: Record<CustomerInfoEntryKey, string> = {
   licenses: '授权',
@@ -1675,74 +1684,6 @@ const FOCUS_LIST_HELP: Partial<Record<CustomerInfoEntryKey, { label: string; tex
 }
 const focusHelp = computed(() => (focus.value?.kind === 'list' ? FOCUS_LIST_HELP[focus.value.panel] : undefined))
 
-const splitPath = computed<DetailSplitPathSegment[]>(() => {
-  const current = focus.value
-  if (current === null) return []
-  const accountName = customer.value?.account_name?.trim()
-  const customerLabel = accountName === undefined || accountName === '' ? '客户详情' : accountName
-  if (current.kind === 'journey') {
-    const nodes = splitHostRef.value?.nodes ?? []
-    return [
-      { label: customerLabel, clickable: true },
-      ...nodes.map((node, index) => ({ label: node.label, clickable: index < nodes.length - 1 })),
-    ]
-  }
-  // 清单右栏（图 73 / v3 图 94）：抬头 = 标题 · 计数，不写「客户 ›」；面板里不再重复分组标题
-  if (current.kind === 'list') {
-    const count = focusListCount(current.panel)
-    const title = CUSTOMER_INFO_PANEL_TITLES[current.panel]
-    return [{ label: count === null ? title : `${title} · ${count}`, clickable: false }]
-  }
-
-  return [{ label: '客户动态', clickable: false }]
-})
-
-const openFocus = (next: CustomerFocus, trigger?: HTMLElement): void => {
-  if (focus.value === null) {
-    const candidate = trigger ?? document.activeElement
-    focusTrigger = candidate instanceof HTMLElement ? candidate : null
-  }
-  focus.value = next
-}
-
-const closeFocus = async (): Promise<void> => {
-  focus.value = null
-  splitHostRef.value = null
-  timelinePanelRef.value?.closeReading()
-  const trigger = focusTrigger
-  focusTrigger = null
-  await nextTick()
-  if (trigger !== null && trigger.isConnected) trigger.focus()
-}
-
-/** 右栏是否下钻了（旅程栈里不止旅程本身）：行首按钮据此画「‹」返回 还是「×」关闭 */
-const splitDrilled = computed<boolean>(() =>
-  focus.value?.kind === 'journey' && (splitHostRef.value?.nodes?.length ?? 0) > 1)
-
-/** ‹ / × / Esc：旅程栈里有上级先退一级，否则关右栏回到客户页 */
-const handleSplitBack = async (): Promise<void> => {
-  if (splitDrilled.value) {
-    await splitHostRef.value?.back()
-    return
-  }
-  await closeFocus()
-}
-
-/** 点路径段：第一段是客户（关右栏），其余交给旅程栈 */
-const handleSplitNavigate = async (index: number): Promise<void> => {
-  if (index === 0 || focus.value?.kind !== 'journey' || splitHostRef.value === null) {
-    await closeFocus()
-    return
-  }
-  await splitHostRef.value.navigate(index - 1)
-}
-
-/** Esc：右栏开着就先退右栏，不让抽屉整个关掉 */
-const handleSplitEscape = (event: KeyboardEvent): void => {
-  if (focus.value === null) return
-  event.preventDefault()
-  void handleSplitBack()
-}
 
 const openTimelineReader = (_itemId: string, trigger?: HTMLElement): void => {
   openFocus({ kind: 'reader' }, trigger)
