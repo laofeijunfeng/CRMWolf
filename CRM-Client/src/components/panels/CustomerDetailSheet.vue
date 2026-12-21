@@ -10,21 +10,23 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  DetailFieldTable,
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetSkeleton,
   MobileDetailBar,
   DetailSplitSheet,
-  SpecTable,
   type DetailInfoItem,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import { useDetailSplitFocus, leafSplitShape, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -1613,7 +1615,7 @@ const decisionMakerRiskTip = computed<string | undefined>(() =>
   customerAnalysisSummary.value?.cells.find((cell) => cell.key === decisionMakerCellKey)?.secondaryRiskTip,
 )
 
-/** 右栏「档案」；手机端这些字段由 MobileAttributeCard 承担 */
+/** 右栏「档案」= 客户属性；创建人 / 时间收成字段表底下的记录信息行；手机端这些字段由 MobileAttributeCard 承担 */
 const customerArchiveItems = computed<SpecTableItem[]>(() => {
   const c = customer.value
   if (!c) return []
@@ -1623,9 +1625,6 @@ const customerArchiveItems = computed<SpecTableItem[]>(() => {
     { key: 'source', label: '客户来源', value: getAcquisitionSourceDisplayName(c) },
     { key: 'city', label: '所在城市', value: c.city },
     { key: 'owner', label: '负责销售' },
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDate(c.created_time) },
-    { key: 'modified_time', label: '最后修改', value: formatDate(c.last_modified_time) },
     { key: 'product', label: '产品', value: customerProductNames.value },
   ]
 })
@@ -1964,6 +1963,10 @@ const focusAddLabel = computed<string>(() => {
         @navigate="handleSplitNavigate"
         @close="handleSurfaceOpenChange(false)"
       >
+      <!-- 抽屉级动作放关闭行行尾（审批来源模式只读，没有） -->
+      <template v-if="customer && !isSourceMode" #bar-extra>
+        <AskAssistantButton @click="askAssistant" />
+      </template>
       <template #directory>
       <Transition name="drilldown-fade" mode="out-in">
         <DealJourneyDetailHost v-bind="elevated ? { elevated: true } : {}"
@@ -2014,17 +2017,6 @@ const focusAddLabel = computed<string>(() => {
           >
             <template v-if="customer" #badge>
               <StatusBadge type="licenseStatus" :status="licenseDisplayStatus(customer)" />
-            </template>
-            <template v-if="customer" #kpi>
-              <Button
-                type="button"
-                variant="outline"
-                data-ask-assistant
-                @click="askAssistant"
-              >
-                <Sparkles aria-hidden="true" />
-                问助手
-              </Button>
             </template>
           </DetailHero>
           <!-- ContextTabs 导航 -->
@@ -2925,24 +2917,31 @@ const focusAddLabel = computed<string>(() => {
                 @view-customer="handleViewRelatedCustomer"
               />
             </template>
-            <!-- 档案：字段网格，不是清单；抬头已有「档案」，不再重复分组标题 -->
-            <SpecTable v-else-if="focus.panel === 'archive'" class="customer-focus-pane__spec" :items="customerArchiveItems" :columns="4">
-              <template #value-owner>
-                <PersonAvatar
-                  :name="customer?.owner_info?.name"
-                  :seed="customer?.owner_info?.id ?? customer?.owner_id"
-                />
-              </template>
-              <template #value-creator>
-                <PersonAvatar
-                  :name="customer?.creator_info?.name"
-                  :seed="customer?.creator_info?.id ?? customer?.creator_id"
-                />
-              </template>
-              <template #value-product>
-                <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
-              </template>
-            </SpecTable>
+            <!-- 档案：字段表 + 记录信息行，不是清单；抬头已有「档案」，不再重复分组标题 -->
+            <div v-else-if="focus.panel === 'archive'" class="customer-focus-pane__spec">
+              <DetailFieldTable :items="customerArchiveItems">
+                <template #value-owner>
+                  <PersonAvatar
+                    :name="customer?.owner_info?.name"
+                    :seed="customer?.owner_info?.id ?? customer?.owner_id"
+                  />
+                </template>
+                <template #value-product>
+                  <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
+                </template>
+              </DetailFieldTable>
+              <DetailRecordMeta v-if="customer">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="customer.creator_info?.name"
+                    :seed="customer.creator_info?.id ?? customer.creator_id"
+                  />
+                </span>
+                <span>创建 · {{ formatDate(customer.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDate(customer.last_modified_time) }}</span>
+              </DetailRecordMeta>
+            </div>
           </div>
 
           <CustomerTimelineReader

@@ -740,7 +740,9 @@ describe('PaymentRecordDetailSheet', () => {
         journeyName: journey.deal_journey_name,
       })
       expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
-      expect(pathText(wrapper)).toEqual(['二期尾款', journey.deal_journey_name])
+      // 二级不画路径：记录就在左栏，抬头只有 ×
+      expect(pathText(wrapper)).toEqual([])
+      expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
       expect(routerPush).not.toHaveBeenCalled()
       expect(wrapper.emitted('update:visible')).toBeUndefined()
 

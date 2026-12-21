@@ -26,16 +26,17 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   FileRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -502,17 +503,6 @@ const recordFieldItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-// 档案
-const archiveItems = computed<SpecTableItem[]>(() => {
-  const record = detailRecord.value
-  if (record === null) return []
-  return [
-    { key: 'creator', label: '登记人' },
-    { key: 'created_time', label: '登记时间', value: formatDateTime(record.created_time), mono: true },
-    { key: 'updated_time', label: '最后更新', value: formatDateTime(record.updated_time), mono: true }
-  ]
-})
-
 function openProofPreview(): void {
   if (proofFile.value !== null) proofPreviewOpen.value = true
 }
@@ -868,12 +858,12 @@ defineExpose({
 
               <div class="payment-detail-columns flex min-w-0 flex-col">
                 <DetailGroup title="回款信息">
-                  <SpecTable :items="recordFieldItems" :columns="4">
+                  <DetailFieldTable :items="recordFieldItems">
                     <!-- 备注是自由文本：字段网格的值默认单行截断，这里放行换行 -->
                     <template #value-notes>
                       <span class="whitespace-normal">{{ detailRecord?.notes?.trim() }}</span>
                     </template>
-                  </SpecTable>
+                  </DetailFieldTable>
                 </DetailGroup>
 
                 <!-- 审批进度：紧凑形态只读进度点，提交 / 撤回 / 同意 / 驳回等操作不变 -->
@@ -921,17 +911,19 @@ defineExpose({
                   </FileRow>
                 </DetailGroup>
 
-                <DetailGroup title="档案">
-                  <SpecTable :items="archiveItems" :columns="4">
-                    <template #value-creator>
-                      <PersonAvatar
-                        :name="detailRecord?.creator_name"
-                        :seed="detailRecord?.creator_id ?? detailRecord?.creator_name"
-                        empty-text="未知登记人"
-                      />
-                    </template>
-                  </SpecTable>
-                </DetailGroup>
+                <!-- 档案：谁登记、什么时候——字段表底下一行，不再单独成组 -->
+                <DetailRecordMeta v-if="detailRecord">
+                  <span class="record-meta__who">
+                    <PersonAvatar
+                      :name="detailRecord.creator_name"
+                      :seed="detailRecord.creator_id ?? detailRecord.creator_name"
+                      empty-text="未知登记人"
+                    />
+                  </span>
+                  <span>登记 · {{ formatDateTime(detailRecord.created_time) }}</span>
+                  <span class="record-meta__sep" aria-hidden="true">·</span>
+                  <span>最后修改 {{ formatDateTime(detailRecord.updated_time) }}</span>
+                </DetailRecordMeta>
               </div>
             </template>
 

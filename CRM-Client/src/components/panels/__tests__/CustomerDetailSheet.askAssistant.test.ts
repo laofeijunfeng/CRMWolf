@@ -144,19 +144,21 @@ afterEach(() => {
 })
 
 describe('CustomerDetailSheet 「问助手」', () => {
-  it('hands the loaded customer to the assistant from the header and the mobile bar', async () => {
+  it('hands the loaded customer to the assistant from the close row and the mobile bar', async () => {
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(customer)
     wrapper = await mountSheet()
     const mounted = wrapper
     await flushPromises()
 
+    // 关闭行行尾的文字钮在前，移动顶栏的图标钮在后
     const entries = mounted.findAll('[data-ask-assistant]')
     expect(entries).toHaveLength(2)
-    expect(entries[0]?.attributes('aria-label')).toBe('问助手')
-    expect(entries[1]?.text()).toBe('问助手')
+    const [closeRow, mobileBar] = entries
+    expect(closeRow?.text()).toBe('问助手')
+    expect(mobileBar?.attributes('aria-label')).toBe('问助手')
 
-    await entries[0]?.trigger('click')
-    await entries[1]?.trigger('click')
+    await closeRow?.trigger('click')
+    await mobileBar?.trigger('click')
 
     expect(routerPush).toHaveBeenCalledTimes(2)
     expect(routerPush).toHaveBeenLastCalledWith({ path: '/assistant', query: { ctx: `customer:${CUSTOMER_PUBLIC_ID}` } })

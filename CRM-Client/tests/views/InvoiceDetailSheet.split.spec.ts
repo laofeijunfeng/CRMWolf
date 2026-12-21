@@ -205,7 +205,7 @@ describe('InvoiceDetailSheet as a split host', () => {
     expect(host(wrapper).exists()).toBe(false)
   })
 
-  it('所属旅程 opens the journey host in the right pane (发票抬头 › 旅程) without routing or closing; the footer yields', async () => {
+  it('所属旅程 opens the journey host in the right pane without routing or closing; level 2 draws no path, drilled the path starts with the invoice title; the footer yields', async () => {
     const wrapper = mountSheet()
     await flushPromises()
 
@@ -224,8 +224,11 @@ describe('InvoiceDetailSheet as a split host', () => {
       journeyId: 'djy_9a1c',
       journeyName: '星衡云年度授权',
     })
-    // 路径第一段是发票自己的抬头标题（{回款期次}发票）
-    expect(pathText(wrapper)).toEqual(['二期尾款发票', '星衡云年度授权'])
+    // 二级不画路径（发票就在左栏）；下钻后第一段才是发票自己的抬头标题（{回款期次}发票）
+    expect(pathText(wrapper)).toEqual([])
+    hostNodes.value = [{ label: '星衡云年度授权' }, { label: '旅程合同' }]
+    await flushPromises()
+    expect(pathText(wrapper)).toEqual(['二期尾款发票', '星衡云年度授权', '旅程合同'])
     // 同一张发票留在左栏，只是不带底栏；没有路由跳转，抽屉也没关
     expect(wrapper.get('[data-testid="invoice-journey-link"]').exists()).toBe(true)
     expect(hasFooterEdit(wrapper)).toBe(false)

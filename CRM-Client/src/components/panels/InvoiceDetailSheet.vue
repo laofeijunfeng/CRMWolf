@@ -26,10 +26,12 @@ import {
   Wallet,
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -1268,6 +1270,7 @@ const invoiceItemRows = computed<SpecTableItem[]>(() => {
   ]
 })
 
+/** 档案 = 申请单自己的属性；申请人 / 审批人 / 时间收成字段表底下的记录信息行 */
 const invoiceArchiveItems = computed<SpecTableItem[]>(() => {
   const info = invoiceInfo.value
   if (info === null) return []
@@ -1276,12 +1279,8 @@ const invoiceArchiveItems = computed<SpecTableItem[]>(() => {
     { key: 'customer_name', label: '客户名称', value: formatText(info.customer_name) },
     { key: 'contract_name', label: '合同名称', value: formatText(info.contract_name) },
     { key: 'payment_plan_stage_name', label: '回款阶段', value: formatText(info.payment_plan_stage_name) },
-    { key: 'applicant', label: '申请人' },
-    { key: 'created_time', label: '申请时间', value: formatDateTime(info.created_time), mono: true },
-    { key: 'reviewer', label: '审批人' },
     { key: 'invoice_number', label: '发票号码' },
-    { key: 'issued_time', label: '开票时间', value: formatDateTime(info.issued_time), mono: true },
-    { key: 'remark', label: '备注', value: remark === '' ? '无' : remark },
+    { key: 'remark', label: '备注', value: remark === '' ? '无' : remark, wide: true },
   ]
 })
 
@@ -2094,19 +2093,7 @@ onBeforeUnmount((): void => {
                 </DetailGroup>
 
                 <DetailGroup title="档案">
-                  <SpecTable :items="invoiceArchiveItems" :columns="4">
-                    <template #value-applicant>
-                      <PersonAvatar
-                        :name="invoiceInfo.applicant_name"
-                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
-                      />
-                    </template>
-                    <template #value-reviewer>
-                      <PersonAvatar
-                        :name="invoiceInfo.reviewer_name"
-                        :seed="invoiceInfo.reviewer_id ?? invoiceInfo.reviewer_name"
-                      />
-                    </template>
+                  <DetailFieldTable :items="invoiceArchiveItems">
                     <template #value-invoice_number>
                       <CopyableText
                         v-if="invoiceNumberText !== ''"
@@ -2115,7 +2102,21 @@ onBeforeUnmount((): void => {
                       />
                       <template v-else>-</template>
                     </template>
-                  </SpecTable>
+                  </DetailFieldTable>
+                  <!-- 记录信息：谁申请、谁审、什么时候 -->
+                  <DetailRecordMeta v-if="invoiceInfo">
+                    <span class="record-meta__who">
+                      <PersonAvatar
+                        :name="invoiceInfo.applicant_name"
+                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
+                      />
+                    </span>
+                    <span>申请 · {{ formatDateTime(invoiceInfo.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>审批人 {{ invoiceInfo.reviewer_name?.trim() || '-' }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>开票 {{ formatDateTime(invoiceInfo.issued_time) }}</span>
+                  </DetailRecordMeta>
                 </DetailGroup>
               </div>
             </template>

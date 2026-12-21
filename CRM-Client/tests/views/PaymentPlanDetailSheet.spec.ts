@@ -477,9 +477,9 @@ describe('PaymentPlanDetailSheet', () => {
     await wrapper.get('[data-testid="record-click"]').trigger('click')
     await flushPromises()
 
-    // 行点击不再交给页面：记录正文嵌在右栏，路径是两段叶子
+    // 行点击不再交给页面：记录正文嵌在右栏；二级是叶子，不画路径（计划就在左栏）
     expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
-    expect(pathText(wrapper)).toEqual(['二期尾款', '回款记录 #501'])
+    expect(pathText(wrapper)).toEqual([])
     // 右栏记录不再放「所属旅程」（从它再下钻会是有去无回的死胡同；旅程入口在左栏抬头）
     expect(wrapper.findComponent({ name: 'PaymentRecordDetailContent' }).props()).toMatchObject({ recordId: 501, embedded: true, hideJourneyLink: true })
     expect(wrapper.emitted('record-click')).toBeUndefined()
@@ -516,8 +516,8 @@ describe('PaymentPlanDetailSheet', () => {
     hostNodes.value = [{ label: '星衡云平台年度授权采购' }]
     await flushPromises()
 
-    // 两把钥匙 + 两个名字交给宿主，抬头隐藏、最多下钻一级
-    expect(pathText(wrapper)).toEqual(['二期尾款', '星衡云平台年度授权采购'])
+    // 二级不画路径（计划就在左栏）
+    expect(pathText(wrapper)).toEqual([])
     expect(wrapper.findComponent({ name: 'DealJourneyDetailHost' }).props()).toMatchObject({
       hideHeader: true,
       embedded: true,

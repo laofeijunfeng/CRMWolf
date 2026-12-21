@@ -311,7 +311,9 @@ describe('OpportunityDetailSheet content reuse', () => {
     })
     expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
     expect(wrapper.find('[data-testid="detail-split-sheet"]').exists()).toBe(true)
-    expect(pathText(wrapper)).toEqual(['CRM 升级项目', '业务旅程'])
+    // 二级不画路径：商机就在左栏，抬头只有 ×
+    expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.find('.split-head__title').exists()).toBe(false)
     // 同一条商机留在左栏做目录，只是不带底栏；没有路由跳转，抽屉也没关
     expect(wrapper.get('[data-testid="opportunity-detail-content"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
     expect(hasFooterEdit(wrapper)).toBe(false)

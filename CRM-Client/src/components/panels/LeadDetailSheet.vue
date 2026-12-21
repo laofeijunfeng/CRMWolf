@@ -32,11 +32,13 @@ import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
   DetailSheetBar,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -44,7 +46,6 @@ import {
   DetailSheetSurface,
   MobileDetailBar,
   PersonRow,
-  SpecTable,
   type DetailInfoItem,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
@@ -159,17 +160,14 @@ const leadInfoItems = computed<DetailInfoItem[]>(() => {
   ]
 })
 
+/** 档案 = 基本信息之外的属性；创建人 / 时间收成字段表底下的记录信息行 */
 const leadArchiveItems = computed<SpecTableItem[]>(() => {
   if (!leadData.value) return []
   return [
     { key: 'source', label: '线索来源', value: getAcquisitionSourceDisplayName(leadData.value) },
     { key: 'product', label: '产品', value: formatProductIntentName(leadData.value) },
     { key: 'city', label: '所在城市', value: leadData.value.city },
-    { key: 'company_scale', label: '公司规模', value: leadData.value.company_scale },
     { key: 'owner', label: '负责人' },
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDate(leadData.value.created_time) },
-    { key: 'modified_time', label: '最后修改', value: formatDate(leadData.value.last_modified_time) },
     { key: 'version', label: '版本', value: `v${leadData.value.version}` },
   ]
 })
@@ -501,7 +499,7 @@ watch(
                 </DetailGroup>
 
                 <DetailGroup title="档案">
-                  <SpecTable :items="leadArchiveItems" :columns="4">
+                  <DetailFieldTable :items="leadArchiveItems">
                     <template #value-owner>
                       <PersonAvatar
                         :name="leadData.owner_info?.name"
@@ -509,14 +507,20 @@ watch(
                         :seed="leadData.owner_info?.id ?? leadData.owner_id"
                       />
                     </template>
-                    <template #value-creator>
+                  </DetailFieldTable>
+                  <!-- 记录信息：谁创建、什么时候 -->
+                  <DetailRecordMeta v-if="leadData">
+                    <span class="record-meta__who">
                       <PersonAvatar
                         :name="leadData.creator_info?.name"
                         :avatar-url="leadData.creator_info?.avatar_url"
                         :seed="leadData.creator_info?.id ?? leadData.creator_id"
                       />
-                    </template>
-                  </SpecTable>
+                    </span>
+                    <span>创建 · {{ formatDate(leadData.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>最后修改 {{ formatDate(leadData.last_modified_time) }}</span>
+                  </DetailRecordMeta>
                 </DetailGroup>
               </div>
             </template>

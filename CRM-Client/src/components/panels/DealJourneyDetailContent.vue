@@ -19,11 +19,13 @@ import { getStatusPresentation, type StatusPresentation, type StatusTone } from 
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetAddMenu,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -31,7 +33,6 @@ import {
   EntryRow,
   EntryRecordRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type DetailInfoTone,
   type DetailSheetAddMenuItem,
@@ -483,7 +484,6 @@ const journeySpecItems = computed<SpecTableItem[]>(() => {
     { key: 'license_type', label: '授权模式', value: getLicenseTypeText(data.license_type) },
     { key: 'subscription_years', label: '订阅年限', value: (data.subscription_years ?? 0) > 0 ? `${data.subscription_years} 年` : '-' },
     { key: 'actual_closing_date', label: '实际成交日期', value: formatDate(data.actual_closing_date) },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(data.created_time) },
     ...(data.status === 2 ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(data.loss_reason), wide: true }] : []),
   ]
 })
@@ -1900,7 +1900,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               >
               <template #records>
                 <div class="deal-journey-entry__records deal-journey-entry__records--archive">
-                <SpecTable :items="journeySpecItems" :columns="4">
+                <DetailFieldTable :items="journeySpecItems">
                 <template #value-approval_phase>
                   <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
                 </template>
@@ -1927,7 +1927,10 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   </Badge>
                   <span v-else>-</span>
                 </template>
-                </SpecTable>
+                </DetailFieldTable>
+                <DetailRecordMeta v-if="opportunity">
+                  <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+                </DetailRecordMeta>
                 </div>
               </template>
               </EntryRow>
@@ -2451,6 +2454,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   padding: 0 8px;
   font-size: var(--font-size-body);
   color: hsl(var(--muted-foreground));
+}
+
+// 档案展开的字段表与入口行同一条左右边线（入口行左右各 8px 内边距），上面留一行空
+.deal-journey-entry__records--archive {
+  padding: $space-2 8px $space-4;
 }
 
 // 只有「档案」在行下原地展开字段网格（其余入口行的展开块由 EntryRow 画发丝线与平铺记录行）

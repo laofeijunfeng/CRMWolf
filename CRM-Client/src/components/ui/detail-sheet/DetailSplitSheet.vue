@@ -3,16 +3,16 @@
  * DetailSplitSheet - 并排抽屉容器（v2 两级并排 50 : 50）
  *
  * - single：只渲染目录（display:contents），抽屉外壳的卡壳仍由 DetailSheetContent 画；
- *   第一行是 DetailSheetBar（行首「×」关整个抽屉 + 发丝线）。
+ *   第一行是 DetailSheetBar（行首「×」关整个抽屉 + 发丝线 + 右侧 `bar-extra`）。
  * - split：目录与焦点各占一半，同一张纸（卡壳由 DetailSheetContent 画），中间一条发丝线，
  *   不再各画一张带阴影的卡——阴影被外壳裁掉后只在两卡之间剩一道深色，像半截边框；
- *   目录抬头是关闭行（DetailSheetBar），焦点抬头是路径（行首按钮没下钻时是「×」关闭右栏，见 DetailSplitHeader），
- *   两条抬头同高、底线连成一条；右栏从右滑入（只动位移，--duration-overlay）。
- * - replace：窄视口的原地替换——焦点占满，外壳卡壳仍由 DetailSheetContent 画，目录正文不渲染，
- *   但关闭行留在第一行，整张抽屉的「×」在三种模式下都在左上角同一格。
- * 宿主持有焦点状态；本组件只管布局、路径抬头与返回/导航事件。
+ *   目录抬头是关闭行（DetailSheetBar），焦点抬头行首是「×」关闭右栏——一级就在左边，二级不画路径；
+ *   只有三级下钻（右栏换成了下一件、二级看不见了）才画「‹ 一级 › 二级 › 三级」；两条抬头同高、底线连成一条；
+ *   右栏从右滑入（只动位移，--duration-overlay）。
+ * - replace：窄视口的原地替换——焦点占满，卡壳仍由 DetailSheetContent 画，目录正文不渲染；
+ *   关闭行和焦点抬头并成同一行（「×」关整张 +「‹ 路径」退回上一级），整张抽屉的「×」在三种模式下都在左上角同一格。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import DetailSheetBar from './DetailSheetBar.vue'
 import DetailSplitHeader from './DetailSplitHeader.vue'
 import type { DetailSplitMode, DetailSplitPathSegment } from './detailSplit'
@@ -30,7 +30,7 @@ interface Props {
   focusCloseLabel?: string | undefined
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   path: () => [],
   drilled: true,
   backLabel: '返回上一级',
@@ -43,6 +43,11 @@ const emit = defineEmits<{
   navigate: [index: number]
   close: []
 }>()
+
+/** 并排时二级不画路径（一级就在左边）；原地替换时二级也看不见一级，照常画 */
+const focusPath = computed<DetailSplitPathSegment[]>(() => (props.mode === 'split' && !props.drilled ? [] : props.path))
+/** 原地替换时行首永远是「‹」：退回上一级；并排时只有下钻了才是「‹」，否则「×」关右栏 */
+const focusDrilled = computed<boolean>(() => props.mode === 'replace' || props.drilled)
 
 const rootRef = ref<HTMLElement | null>(null)
 
@@ -64,7 +69,11 @@ defineExpose({ focusBackButton })
     :data-testid="mode === 'split' ? 'detail-split-sheet' : mode === 'replace' ? 'detail-split-replace' : undefined"
   >
     <section class="split__pane split__pane--dir" data-testid="split-directory">
-      <DetailSheetBar :close-label="closeLabel" @close="emit('close')" />
+      <DetailSheetBar :close-label="closeLabel" @close="emit('close')">
+        <template v-if="$slots['bar-extra']" #extra>
+          <slot name="bar-extra" />
+        </template>
+      </DetailSheetBar>
       <div v-show="mode !== 'replace'" class="split__body">
         <slot name="directory" />
       </div>
@@ -73,9 +82,8 @@ defineExpose({ focusBackButton })
     <Transition name="split-pane" appear>
       <section v-if="mode !== 'single'" class="split__pane split__pane--focus" data-testid="split-focus">
         <DetailSplitHeader
-          :path="path ?? []"
-          :drilled="drilled"
-          :back-label="backLabel"
+          :path="focusPath"
+          :drilled="focusDrilled"
           :close-label="focusCloseLabel"
           @back="emit('back')"
           @navigate="emit('navigate', $event)"
@@ -132,20 +140,28 @@ defineExpose({ focusBackButton })
   }
 }
 
-// 窄桌面原地替换：关闭行留在最上面，其下焦点占满，卡壳由抽屉本体（DetailSheetContent）画
+// 窄桌面原地替换：关闭行和焦点抬头并成一行（同一网格的第一行，底线连成一条），其下焦点占满；
+// 目录卡透明，它的关闭行落在第一列，正文不渲染
 .split--replace {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
 
   > .split__pane--dir {
-    flex: none;
+    display: contents;
+
+    > .split-head {
+      grid-column: 1;
+      grid-row: 1;
+    }
   }
 
   > .split__pane--focus {
-    flex: 1 1 auto;
+    grid-column: 2;
+    grid-row: 1 / -1;
   }
 }
 

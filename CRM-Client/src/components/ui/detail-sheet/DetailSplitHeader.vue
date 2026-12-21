@@ -76,8 +76,8 @@ const emit = defineEmits<{
   align-items: center;
   gap: 8px;
   flex: none;
-  min-height: 32px;
-  padding: 12px 16px 10px 12px;
+  // 右侧与顶栏内容同一条右边线（$space-6）：行尾的「＋」/ 关键数字 / 「问助手」都对齐
+  padding: 12px 24px 10px 12px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -189,5 +189,7 @@ const emit = defineEmits<{
   align-items: center;
   gap: 8px;
   flex: none;
+  // 抬头没有路径时（关闭行）也靠右
+  margin-left: auto;
 }
 </style>

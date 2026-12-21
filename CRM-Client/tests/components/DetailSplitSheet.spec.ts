@@ -64,6 +64,33 @@ describe('DetailSplitSheet modes', () => {
   })
 })
 
+describe('DetailSplitSheet level rule', () => {
+  it('split: level 2 draws no path (level 1 is the left pane); the path only appears once drilled', async () => {
+    const wrapper = mountSheet('split', { drilled: false })
+
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
+    expect(wrapper.find('[data-testid="split-focus"] .split-head__cur').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="split-focus"] .split-head__title').exists()).toBe(false)
+
+    await wrapper.setProps({ drilled: true })
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
+    expect(wrapper.get('[data-testid="split-focus"] .split-head__cur').text()).toBe('合同')
+  })
+
+  it('replace: the close row and the path head share one row, and the pane always leads with ‹ (back to the hidden level 1)', async () => {
+    const wrapper = mountSheet('replace', { drilled: false, path: [{ label: '星衡智能' }] })
+
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
+    expect(wrapper.get('[data-testid="split-focus"] .split-head__title').text()).toBe('星衡智能')
+    expect(wrapper.get('[data-testid="split-directory"] .split-head').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
+    await wrapper.get('[data-testid="split-sheet-close"]').trigger('click')
+    expect(wrapper.emitted('back')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+})
+
 describe('DetailSplitSheet navigation events', () => {
   it('emits navigate(index) only for clickable ancestors, never for the current segment', async () => {
     const wrapper = mountSheet('split')

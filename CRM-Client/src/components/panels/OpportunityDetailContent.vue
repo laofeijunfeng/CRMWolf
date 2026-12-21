@@ -32,15 +32,16 @@ import { getStatusPresentation } from '@/utils/statusPresentation'
 import { formatOpportunityProductName, formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -622,16 +623,6 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       : []),
   ]
 })
-
-const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
-  const current = opportunity.value
-  if (!current) return []
-  return [
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(current.created_time), mono: true },
-    { key: 'updated_time', label: '最后修改', value: formatDateTime(current.updated_time), mono: true },
-  ]
-})
 </script>
 
 <template>
@@ -857,7 +848,7 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
 
             <div class="flex min-w-0 flex-col">
               <DetailGroup title="商机信息">
-                <SpecTable :items="opportunitySpecItems" :columns="4">
+                <DetailFieldTable :items="opportunitySpecItems">
                   <template #value-trade_party>
                     <RouterLink
                       v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
@@ -891,7 +882,7 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
                     </Badge>
                     <span v-else class="font-normal text-muted-foreground">-</span>
                   </template>
-                </SpecTable>
+                </DetailFieldTable>
               </DetailGroup>
 
               <DetailGroup v-if="isApprovalApproved" title="阶段进度">
@@ -923,17 +914,19 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
                 />
               </DetailGroup>
 
-              <DetailGroup title="档案">
-                <SpecTable :items="opportunityArchiveItems" :columns="4">
-                  <template #value-creator>
-                    <PersonAvatar
-                      :name="opportunity.creator_info?.name"
-                      :avatar-url="opportunity.creator_info?.avatar_url"
-                      :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
-                    />
-                  </template>
-                </SpecTable>
-              </DetailGroup>
+              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
+              <DetailRecordMeta v-if="opportunity">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="opportunity.creator_info?.name"
+                    :avatar-url="opportunity.creator_info?.avatar_url"
+                    :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
+                  />
+                </span>
+                <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDateTime(opportunity.updated_time) }}</span>
+              </DetailRecordMeta>
             </div>
           </template>
 

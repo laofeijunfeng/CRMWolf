@@ -11,7 +11,7 @@ import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import DetailSplitSheet from '@/components/ui/detail-sheet/DetailSplitSheet.vue'
-import { SpecTable } from '@/components/ui/detail-sheet'
+import { DetailFieldTable, DetailRecordMeta } from '@/components/ui/detail-sheet'
 import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
 import customerTimelineApi from '@/api/customerTimeline'
@@ -257,11 +257,13 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     const focusPane = wrapper.find('[data-testid="customer-focus-pane"]')
     expect(focusPane.findComponent(CustomerMembersPanel).props('paper')).toBe(true)
 
-    // 档案是字段网格，不是清单：没有计数
+    // 档案是字段表 + 记录信息行，不是清单：没有计数
     wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'archive')
     await flushPromises()
     expect(split(wrapper).path).toEqual([{ label: '档案', clickable: false }])
-    expect(focusPane.findComponent(SpecTable).exists()).toBe(true)
+    // 档案替换掉清单面板本身：字段表 + 底下一行记录信息
+    expect(wrapper.findComponent(DetailFieldTable).exists()).toBe(true)
+    expect(wrapper.findComponent(DetailRecordMeta).exists()).toBe(true)
   })
 
   it('an empty entry row is the add action itself: clicking it opens the create dialog instead of an empty second-level list', async () => {

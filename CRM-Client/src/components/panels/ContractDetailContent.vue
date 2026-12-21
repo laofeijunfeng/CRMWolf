@@ -32,12 +32,14 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetField,
   DetailSheetFieldGrid,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -45,7 +47,6 @@ import {
   EventRow,
   FileRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -559,9 +560,14 @@ const refreshCurrentContract = (): Promise<boolean> => {
 /** 路径第一段用的合同名；宿主在它为空时回落到类型名 */
 const title = computed<string>(() => contractInfo.value?.contract_name?.trim() ?? '')
 
+/** 抽屉级动作由宿主放在关闭行行尾（手机仍在移动顶栏）：带着当前合同进助手 */
+const canAskAssistant = computed<boolean>(() => !props.readonly && contractInfo.value !== null)
+
 defineExpose({
   refresh: refreshCurrentContract,
-  title
+  title,
+  askAssistant,
+  canAskAssistant
 })
 
 const handleEditContract = (): void => {
@@ -846,17 +852,6 @@ const contractFieldItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-/** 档案只留审计信息；合同自有字段都在「合同信息」 */
-const contractArchiveItems = computed<SpecTableItem[]>(() => {
-  const contract = contractInfo.value
-  if (contract === null) return []
-  return [
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(contract.created_time) },
-    { key: 'last_modified_time', label: '最后修改', value: formatDateTime(contract.last_modified_time) }
-  ]
-})
-
 /** 抬头「所属旅程」：没有旅程、或旅程的客户不可见时为 null，不渲染链接 */
 const journeyLink = computed(() => (contractInfo.value === null ? null : toDealJourneyLink(contractInfo.value)))
 
@@ -988,16 +983,6 @@ onBeforeUnmount((): void => {
         </template>
         <template v-if="contractInfo" #kpi>
           <div class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
-            <Button
-              v-if="!readonly"
-              type="button"
-              variant="outline"
-              data-ask-assistant
-              @click="askAssistant"
-            >
-              <Sparkles aria-hidden="true" />
-              问助手
-            </Button>
             <!-- 关键数字：32/650 前景色（图 76）；已撤销时划线置灰 -->
             <DetailSheetKpiBox
               label="合同总金额"
@@ -1114,7 +1099,7 @@ onBeforeUnmount((): void => {
             <div class="flex min-w-0 flex-col">
               <!-- 合同信息：字段网格，长值（交易主体 / 商机名称）独占一行 -->
               <DetailGroup title="合同信息" data-testid="contract-info-fields">
-                <SpecTable :items="contractFieldItems" :columns="4">
+                <DetailFieldTable :items="contractFieldItems">
                   <template #value-owner>
                     <PersonAvatar
                       :name="contractInfo.owner_info?.name"
@@ -1122,7 +1107,7 @@ onBeforeUnmount((): void => {
                       :seed="contractInfo.owner_info?.id"
                     />
                   </template>
-                </SpecTable>
+                </DetailFieldTable>
               </DetailGroup>
 
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
@@ -1299,18 +1284,19 @@ onBeforeUnmount((): void => {
                 />
               </DetailGroup>
 
-              <!-- 档案 -->
-              <DetailGroup title="档案">
-                <SpecTable :items="contractArchiveItems" :columns="4">
-                  <template #value-creator>
-                    <PersonAvatar
-                      :name="contractInfo.creator_info?.name"
-                      :avatar-url="contractInfo.creator_info?.avatar_url"
-                      :seed="contractInfo.creator_info?.id"
-                    />
-                  </template>
-                </SpecTable>
-              </DetailGroup>
+              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
+              <DetailRecordMeta v-if="contractInfo">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="contractInfo.creator_info?.name"
+                    :avatar-url="contractInfo.creator_info?.avatar_url"
+                    :seed="contractInfo.creator_info?.id"
+                  />
+                </span>
+                <span>创建 · {{ formatDateTime(contractInfo.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDateTime(contractInfo.last_modified_time) }}</span>
+              </DetailRecordMeta>
             </div>
           </template>
 

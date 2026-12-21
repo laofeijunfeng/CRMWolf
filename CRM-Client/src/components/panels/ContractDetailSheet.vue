@@ -11,6 +11,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DetailSheetSurface, DetailSplitSheet } from '@/components/ui/detail-sheet'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
@@ -21,10 +22,12 @@ import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 
-/** 内容组件暴露给宿主的两样：刷新与路径第一段用的名字 */
+/** 内容组件暴露给宿主的：刷新、路径第一段用的名字、关闭行行尾的「问助手」 */
 interface ContractContentExpose {
   refresh: () => Promise<boolean>
   title: string
+  askAssistant: () => void
+  canAskAssistant: boolean
 }
 
 interface Props {
@@ -130,6 +133,10 @@ async function handleFocusRefresh(): Promise<void> {
       @navigate="handleNavigate"
       @close="closeSheet"
     >
+      <!-- 抽屉级动作放关闭行行尾（只读的来源单据没有） -->
+      <template v-if="contractDetailContentRef?.canAskAssistant" #bar-extra>
+        <AskAssistantButton @click="contractDetailContentRef?.askAssistant()" />
+      </template>
       <template #directory>
         <ApprovalSourceHeader
           v-if="sourceApproval"

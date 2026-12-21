@@ -32,6 +32,7 @@ import type { DetailContextNode } from '@/types/detailContext'
 import { useApprovalStore } from '@/stores/approval'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { handleApiError } from '@/utils/errorHandler'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 
 interface Props {
   elevated?: boolean
@@ -127,6 +128,9 @@ const approvalStore = useApprovalStore()
 const journeyContentRef = ref<JourneyContentExpose | null>(null)
 const journeyContentContainerRef = ref<HTMLElement | null>(null)
 const shellRef = ref<ShellExpose | null>(null)
+
+/** 右栏里的合同：它的「问助手」放到右栏抬头行尾 */
+const focusContractRef = ref<{ askAssistant: () => void; canAskAssistant: boolean } | null>(null)
 const contractDialogOpen = ref(false)
 const editingContract = ref<ContractResponse | null>(null)
 const fixedContractOpportunity = ref<ContractOpportunityContext | null>(null)
@@ -693,6 +697,10 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     </div>
     </template>
 
+    <template v-if="focusContractRef?.canAskAssistant" #focus-extra>
+      <AskAssistantButton @click="focusContractRef.askAssistant()" />
+    </template>
+
     <template #focus>
     <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
       v-if="currentOpportunityId !== null"
@@ -708,6 +716,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     />
 
     <ContractDetailContent v-bind="elevated ? { elevated: true } : {}"
+      ref="focusContractRef"
       v-if="currentContractId !== null"
       :key="`contract-${currentContractId}`"
       :contract-id="currentContractId"

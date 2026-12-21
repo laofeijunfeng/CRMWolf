@@ -184,19 +184,25 @@ describe('ContractDetailSheet as a split host', () => {
     expect(wrapper.emitted('update:visible')).toBeUndefined()
   })
 
-  it('labels the path 合同名 › 旅程: the root falls back to 「合同」 until the contract has loaded a name', async () => {
+  it('level 2 draws no path (the contract is the left pane); drilled, the path is 合同名 › 旅程 › … with the root falling back to 「合同」 until loaded', async () => {
     const wrapper = mountSheet()
     await openJourney(wrapper)
 
-    // 加载前：第一段是类型名
+    // 二级：一级就在左边，右栏抬头只有 ×
     hostNodes.value = [{ label: journeyLink.journeyName }]
     await flushPromises()
-    expect(pathText(wrapper)).toEqual(['合同', journeyLink.journeyName])
+    expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.find('.split-head__title').exists()).toBe(false)
+
+    // 三级：二级看不见了，路径第一段先是类型名
+    hostNodes.value = [{ label: journeyLink.journeyName }, { label: '旅程合同' }]
+    await flushPromises()
+    expect(pathText(wrapper)).toEqual(['合同', journeyLink.journeyName, '旅程合同'])
 
     // 加载后：第一段换成合同自己的名字
     contentTitle.value = '框架服务合同'
     await flushPromises()
-    expect(pathText(wrapper)).toEqual(['框架服务合同', journeyLink.journeyName])
+    expect(pathText(wrapper)).toEqual(['框架服务合同', journeyLink.journeyName, '旅程合同'])
   })
 
   it('a refresh inside the right pane reloads the contract and tells the page', async () => {

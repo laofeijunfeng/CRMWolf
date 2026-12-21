@@ -88,18 +88,21 @@ afterEach(() => {
 })
 
 describe('ContractDetailContent 「问助手」', () => {
-  it('hands the loaded contract to the assistant using its numeric id as text', async () => {
+  it('hands the loaded contract to the assistant using its numeric id as text: the mobile bar icon, and the action it exposes for the close row', async () => {
     const wrapper = await renderDetail(false)
+    const exposed = wrapper.vm as unknown as { askAssistant: () => void; canAskAssistant: boolean }
 
+    // 手机顶栏的图标钮还在正文里；电脑端的按钮由宿主放在关闭行，点的是这里暴露的 askAssistant
     const entries = wrapper.findAll('[data-ask-assistant]')
-    expect(entries).toHaveLength(2)
+    expect(entries).toHaveLength(1)
     expect(entries[0]?.attributes('aria-label')).toBe('问助手')
-    expect(entries[1]?.text()).toBe('问助手')
+    expect(exposed.canAskAssistant).toBe(true)
 
-    await entries[1]?.trigger('click')
+    await entries[0]?.trigger('click')
+    exposed.askAssistant()
 
-    expect(routerPush).toHaveBeenCalledOnce()
-    expect(routerPush).toHaveBeenCalledWith({ path: '/assistant', query: { ctx: 'contract:11' } })
+    expect(routerPush).toHaveBeenCalledTimes(2)
+    expect(routerPush).toHaveBeenLastCalledWith({ path: '/assistant', query: { ctx: 'contract:11' } })
     expectStashed('contract', '11', '华东物流年度合同')
   })
 
@@ -107,5 +110,6 @@ describe('ContractDetailContent 「问助手」', () => {
     const wrapper = await renderDetail(true)
 
     expect(wrapper.find('[data-ask-assistant]').exists()).toBe(false)
+    expect((wrapper.vm as unknown as { canAskAssistant: boolean }).canAskAssistant).toBe(false)
   })
 })

@@ -196,7 +196,7 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-hide-footer')).toBe('false')
   })
 
-  it('a record picked from the journey opens beside it (level 2): path 旅程 › 记录名, leading ×, journey footer hidden', async () => {
+  it('a record picked from the journey opens beside it (level 2): no path — the journey is the left pane — leading ×, journey footer hidden', async () => {
     stubViewport((query) => query === '(min-width: 1280px)')
     const wrapper = mountStandalone()
     wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
@@ -210,7 +210,9 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-hide-footer')).toBe('true')
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('contract:31')
     expect(labels(wrapper)).toEqual(['华东续约旅程', '旅程合同'])
-    expect(pathText(wrapper)).toEqual(['华东续约旅程', '旅程合同'])
+    // 二级不画路径：一级就在左边，抬头只有 ×
+    expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.find('.split-head__title').exists()).toBe(false)
     // 没下钻：行首是 ×（关闭右栏）
     expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
   })

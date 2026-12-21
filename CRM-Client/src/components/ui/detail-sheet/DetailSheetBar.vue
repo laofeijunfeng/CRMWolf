@@ -31,7 +31,12 @@ const emit = defineEmits<{
     back-test-id="split-sheet-close"
     :path="[]"
     @back="emit('close')"
-  />
+  >
+    <!-- 行尾放抽屉级动作（如「问助手」）：右上角的操作归这一行，顶栏右侧留给关键数字 -->
+    <template v-if="$slots['extra']" #extra>
+      <slot name="extra" />
+    </template>
+  </DetailSplitHeader>
 </template>
 
 <style scoped lang="scss">

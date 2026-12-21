@@ -13,14 +13,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -175,18 +176,6 @@ const formatDateTime = (value: string | null | undefined): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-const archiveItems = computed<SpecTableItem[]>(() => {
-  const current = detail.value
-  if (current === null) return []
-  return [
-    { key: 'created_time', label: '创建时间', value: formatDateTime(current.created_time) },
-    { key: 'last_modified_time', label: '最后修改', value: formatDateTime(current.last_modified_time) },
-    ...(current.approved_time !== null && current.approved_time.trim() !== ''
-      ? [{ key: 'approved_time', label: '审批时间', value: formatDateTime(current.approved_time) }]
-      : []),
-  ]
-})
-
 const canDownload = computed<boolean>(() => detail.value?.status === 'ISSUED')
 const canRemove = computed<boolean>(() => detail.value?.status === 'DRAFT' && props.canDelete)
 const isSubmitter = computed<boolean>(() => detail.value?.applicant_id === currentUserId.value)
@@ -280,7 +269,7 @@ const handleDelete = async (): Promise<void> => {
 
           <div class="flex min-w-0 flex-col">
             <DetailGroup title="授权信息" data-testid="license-info-fields">
-              <SpecTable :items="fieldItems" :columns="4" />
+              <DetailFieldTable :items="fieldItems" />
             </DetailGroup>
 
             <DetailGroup title="审批进度">
@@ -297,9 +286,16 @@ const handleDelete = async (): Promise<void> => {
               />
             </DetailGroup>
 
-            <DetailGroup title="档案">
-              <SpecTable :items="archiveItems" :columns="4" />
-            </DetailGroup>
+            <!-- 档案：什么时候建、改、批——字段表底下一行，不再单独成组 -->
+            <DetailRecordMeta v-if="detail">
+              <span>创建 · {{ formatDateTime(detail.created_time) }}</span>
+              <span class="record-meta__sep" aria-hidden="true">·</span>
+              <span>最后修改 {{ formatDateTime(detail.last_modified_time) }}</span>
+              <template v-if="detail.approved_time !== null && detail.approved_time.trim() !== ''">
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>审批 {{ formatDateTime(detail.approved_time) }}</span>
+              </template>
+            </DetailRecordMeta>
           </div>
         </template>
       </div>

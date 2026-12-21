@@ -15,9 +15,11 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -620,16 +622,6 @@ const planFieldItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-// 档案：详情接口只带创建人 ID、不带姓名，创建人一行没有可读内容，不渲染
-const planArchiveItems = computed<SpecTableItem[]>(() => {
-  const plan = paymentPlan.value
-  if (plan === null) return []
-  return [
-    { key: 'created_time', label: '创建时间', value: formatDateTime(plan.created_time) },
-    { key: 'last_modified_time', label: '最后更新', value: formatDateTime(plan.last_modified_time) }
-  ]
-})
-
 const approvalArchiveItems = computed<SpecTableItem[]>(() => {
   const approval = latestApproval.value
   if (approval === null) return []
@@ -887,7 +879,7 @@ watch(
 
                   <div class="payment-detail-columns flex min-w-0 flex-col">
                     <DetailGroup title="计划信息">
-                      <SpecTable :items="planFieldItems" :columns="4">
+                      <DetailFieldTable :items="planFieldItems">
                         <template #value-plan_number>
                           <CopyableText
                             v-if="paymentPlan.plan_number"
@@ -896,7 +888,7 @@ watch(
                           />
                           <span v-else>-</span>
                         </template>
-                      </SpecTable>
+                      </DetailFieldTable>
                     </DetailGroup>
 
                     <DetailGroup title="审批进度">
@@ -943,9 +935,12 @@ watch(
                       @view-approval="handleViewApproval"
                     />
 
-                    <DetailGroup title="档案">
-                      <SpecTable :items="planArchiveItems" :columns="4" />
-                    </DetailGroup>
+                    <!-- 档案：什么时候建、什么时候改——字段表底下一行（详情接口不带创建人姓名，不写泛称） -->
+                    <DetailRecordMeta v-if="paymentPlan">
+                      <span>创建 · {{ formatDateTime(paymentPlan.created_time) }}</span>
+                      <span class="record-meta__sep" aria-hidden="true">·</span>
+                      <span>最后修改 {{ formatDateTime(paymentPlan.last_modified_time) }}</span>
+                    </DetailRecordMeta>
                   </div>
                 </template>
 
