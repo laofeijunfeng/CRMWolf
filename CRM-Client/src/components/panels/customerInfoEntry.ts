@@ -20,5 +20,7 @@ export interface CustomerInfoEntry {
   addable: boolean
   addLabel: string
   interactive: boolean
+  /** 还没有 + 能添加：整行点了就是添加，不露箭头（箭头只表示「进清单」） */
+  addOnly?: boolean
   highlighted: boolean
 }

@@ -5,7 +5,7 @@
  * 40px 一行：左边 20px 小图标片 + 名称（14/500，截断），中间留白，
  * 右边靠右的灰字「编号 · 金额」+ 状态文字（按语义色，不用徽标）+ 16px 箭头。
  * 与入口行同宽同列、同底色：不套框、不缩进、行间不画线（发丝线只在展开块顶部，由 EntryRow 画）。
- * 悬停整行浅底；当前记录（右栏正打开的那条）`--wash-selected`；行尾操作 `#actions` 悬停 / 聚焦才出现，出现时顶替灰字与状态。
+ * 悬停整行浅底（直边，不画圆角：和上下发丝线对齐）；当前记录（右栏正打开的那条）`--wash-selected`；行尾操作 `#actions` 悬停 / 聚焦才出现，出现时顶替灰字与状态。
  *
  * 本组件只负责一行；整行点击 / Enter / Space 发 `open`。Esc 由宿主处理（先收起展开块）。
  */
@@ -95,13 +95,13 @@ const handleKeydown = (event: KeyboardEvent): void => {
   min-height: var(--entry-record-h);
   padding: 0 8px;
   position: relative;
-  border-radius: var(--radius-md);
   cursor: pointer;
   transition: background-color var(--duration-base) var(--ease-standard);
 
   &:hover {
     background: var(--wash-hover);
   }
+
 
   &.is-highlighted {
     background: var(--wash-selected);

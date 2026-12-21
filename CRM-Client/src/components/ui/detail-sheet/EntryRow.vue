@@ -5,6 +5,7 @@
  * 图标底块（32px）+ 名称（14/600）+ 一句摘要（14 muted，单行截断）+ 行尾「＋」（28px）+ 箭头。
  * 整行可点时 role=button、Enter/Space 触发；空行（无摘要）整行可点 = 添加。
  * 无权限时不传 addable，不留空位。
+ * 悬停底（`--wash-hover`）是直边带子，行不画圆角：和上下发丝线同宽对齐，四角不留缺口。
  *
  * 原地展开模式（`expandable` + `#records` 插槽；不可展开时插槽不渲染）：入口行下面还有一串记录（≥ 2 份）时，
  * 点行在行下原地展开记录行（不是下拉浮层）：入口行底部一条发丝线，记录行与入口行同宽同列同底色；
@@ -45,6 +46,11 @@ interface Props {
   countLabel?: string | undefined
   /** 记录超过 8 行：展开块内部滚动（最多 8 行高），不把右栏拉长 */
   recordsScrollable?: boolean | undefined
+  /**
+   * 行尾露出「＋」而不露箭头：整行点了就是添加（还没有记录、点了弹添加框）——
+   * 箭头表示「进下一级」，整行是添加时不画箭头，只留可点的行 + 「＋」
+   */
+  addOnly?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -61,6 +67,7 @@ const props = withDefaults(defineProps<Props>(), {
   expanded: false,
   countLabel: undefined,
   recordsScrollable: false,
+  addOnly: false,
 })
 
 const emit = defineEmits<{
@@ -158,7 +165,7 @@ const handleKeydown = (event: KeyboardEvent): void => {
           </TooltipTrigger>
           <TooltipContent>{{ props.addLabel ?? '添加' }}</TooltipContent>
         </Tooltip>
-        <ChevronRight v-if="isInteractive()" class="entry__chev" aria-hidden="true" />
+        <ChevronRight v-if="isInteractive() && !props.addOnly" class="entry__chev" aria-hidden="true" />
       </span>
     </div>
     <!-- 原地展开块：始终挂载（高度 0fr ↔ 1fr 才有过渡），收起时 inert 不可聚焦 -->
@@ -199,7 +206,6 @@ const handleKeydown = (event: KeyboardEvent): void => {
   gap: 12px;
   min-height: 52px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
   transition: background-color var(--duration-base) var(--ease-standard);
 
   &.is-interactive {

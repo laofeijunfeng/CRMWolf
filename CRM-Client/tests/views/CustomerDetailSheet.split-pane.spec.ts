@@ -19,6 +19,7 @@ import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
 import invoiceApi from '@/api/invoice'
 import deploymentApi from '@/api/deployment'
 import { useUserStore } from '@/stores/user'
+import { usePermissionStore } from '@/stores/permissions'
 import type * as VueUse from '@vueuse/core'
 
 // vi.mock 工厂被提升到 import 之上，拿不到顶层 import 的绑定，只能在工厂里动态 import。
@@ -242,13 +243,17 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
   })
 
   it('every customer-info list opens as the same paper table: titled 标题 · N, the panel draws no group title of its own', async () => {
+    // 团队成员：有成员才开右栏清单；空的时候整行就是添加（见下一条）
+    vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([
+      { id: 1, customer_id: 'cust-1', user_id: 'u1', member_role: 'SALES', access_level: 'EDIT', created_time: '2026-10-01T00:00:00', updated_time: '2026-10-01T00:00:00', can_manage: true, user_info: { id: 'u1', name: '周远' } },
+    ] as never)
     const wrapper = mountSheet()
     await flushPromises()
 
     wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'members')
     await flushPromises()
-    expect(split(wrapper).path).toEqual([{ label: '团队成员 · 0', clickable: false }])
-    // 目录里（手机分支）仍是分组形态；右栏那一个是纸面清单
+    expect(split(wrapper).path).toEqual([{ label: '团队成员 · 1', clickable: false }])
+    // 右栏里那个是纸面清单（表结构）；目录里（手机分支）仍是分组形态
     const focusPane = wrapper.find('[data-testid="customer-focus-pane"]')
     expect(focusPane.findComponent(CustomerMembersPanel).props('paper')).toBe(true)
 
@@ -257,6 +262,26 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     await flushPromises()
     expect(split(wrapper).path).toEqual([{ label: '档案', clickable: false }])
     expect(focusPane.findComponent(SpecTable).exists()).toBe(true)
+  })
+
+  it('an empty entry row is the add action itself: clicking it opens the create dialog instead of an empty second-level list', async () => {
+    // 联系人清空：还没有联系人 → 点行不开右栏，直接弹「添加联系人」框
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue({ ...customer, contacts: [] } as unknown as CustomerDetailResponse)
+    const wrapper = mountSheet()
+    await flushPromises()
+    // 有「管理联系人」权限：空行 = 添加，整行可点（没有箭头也没有「＋」也能点）
+    const permissionStore = usePermissionStore()
+    permissionStore.loadState = 'ready'
+    permissionStore.permissions = [{ code: 'customer:contact_manage:own' }] as typeof permissionStore.permissions
+    await flushPromises()
+    const dialog = wrapper.findComponent({ name: 'ContactFormDialog' })
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('open')).toBe(false)
+
+    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'contacts')
+    await flushPromises()
+    expect(split(wrapper).mode).toBe('single')
+    expect(wrapper.findComponent({ name: 'ContactFormDialog' }).props('open')).toBe(true)
   })
 
   it('opens a journey in the right pane and hands the pane back / Esc to the customer page without closing the sheet', async () => {

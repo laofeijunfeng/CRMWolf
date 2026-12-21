@@ -4,8 +4,8 @@
  *
  * 一行列名（36px，12/600 muted）+ 按同样列对齐的行（56px），发丝线分隔，不用 DataTable。
  * 列宽由 columns[].width 给出 CSS 轨道；行内容经 #row 作用域插槽放入。
- * 行与列名同一列起点；行的悬停底左右各出血 8px，但分隔线是直线、和列名行同宽
- * （线不跟着行的圆角走，也不出血——圆角 + 出血会让底线两头翘起来，像半截边框）。
+ * 行与列名同一列起点、同宽；分隔线是直线（伪元素，不跟圆角走）；行不带圆角，
+ * 悬停底是一条平直的带子（圆角 + 横线会在四个角露出缺口，出血会让线比底色短一截）。
  * 整行可点（interactive）时 role=button；行内操作由调用方放在 #row 里，用 `.plist__acts` 悬停或聚焦才出现。
  * 可展开的清单（授权的申请记录）：给 `expandedId` + `#row-expand`，展开块在行下原地撑开（只动高度），收起时不可聚焦。
  *
@@ -145,23 +145,22 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   color: hsl(var(--muted-foreground));
 }
 
-// 行：56px；悬停底左右各出血 8px；分隔线是直线（伪元素，不跟圆角走），与列名行同宽
+// 行：56px；和列名行同宽（不缩进、不出血），分隔线是直线、与行同宽。
+// 行不带圆角：悬停底是一条平直的带子，上下边就是发丝线（圆角 + 横线会在四个角露出缺口）
 .plist__row {
   position: relative;
   display: grid;
   align-items: center;
   column-gap: 16px;
   min-height: 56px;
-  margin: 0 -8px;
-  padding: 0 8px;
-  border-radius: var(--radius-md);
+  padding: 0;
   transition: background-color var(--duration-base) var(--ease-standard);
 
   &::after {
     content: '';
     position: absolute;
-    left: 8px;
-    right: 8px;
+    left: 0;
+    right: 0;
     bottom: 0;
     height: 1px;
     background: var(--hairline);
@@ -190,7 +189,6 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
 .plist__expander {
   display: grid;
   grid-template-rows: 0fr;
-  margin: 0 -8px;
   transition: grid-template-rows var(--duration-overlay) var(--ease-standard);
 
   &.is-open {

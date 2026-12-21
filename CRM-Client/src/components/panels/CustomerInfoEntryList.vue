@@ -31,6 +31,7 @@ const emit = defineEmits<{
       :addable="row.addable"
       :add-label="row.addLabel"
       :interactive="row.interactive"
+      :add-only="row.addOnly === true"
       :highlighted="row.highlighted"
       :data-entry-key="row.key"
       @click="emit('open', row.key)"

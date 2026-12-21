@@ -364,7 +364,7 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-// 根元素只为承载宿主的 v-show：不生成盒子，分组直接参与宿主列的排布
+// 根元素只为承载宿主的 v-show：不生成盒子，分组直接参与宿主列的排布（v-show=false 时整棵隐藏，弹窗也跟着藏）
 .customer-members-panel {
   display: contents;
 }

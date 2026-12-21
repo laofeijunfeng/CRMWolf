@@ -1812,6 +1812,21 @@ const namesSummary = (names: string[]): string => {
 
 const canEditCustomerProfile = computed(() => !isSourceMode.value && canEditCurrentCustomer.value)
 
+/**
+ * 入口行整行可点：有内容 = 打开清单；还没有 = 整行就是添加（直接弹添加框，不先开空的二级页）；
+ * 还没有又没有权限添加 = 不可点、没有箭头、没有「＋」。
+ */
+const entryInteractive = (hasContent: boolean, canAdd: boolean): boolean => hasContent || canAdd
+
+const isContactEmpty = computed<boolean>(() => (customer.value?.contacts ?? []).length === 0)
+const isMemberEmpty = computed<boolean>(() => customerMembers.value.filter((member) => member.user_id !== customer.value?.owner_id).length === 0)
+const isInvoiceTitleEmpty = computed<boolean>(() => invoiceTitles.value.length === 0)
+const isTradePartyEmpty = computed<boolean>(() => customerTradeParties.value.length === 0)
+const isDeploymentEmpty = computed<boolean>(() => deployments.value.length === 0)
+const isRelationEmpty = computed<boolean>(() => customerRelations.value.length === 0)
+// 授权行永远有内容（每个产品一行：已授权 / 未授权都在清单里）
+const hasLicenseRows = computed<boolean>(() => (customer.value?.licenses ?? []).length > 0)
+
 const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
   {
     key: 'licenses',
@@ -1820,7 +1835,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: licensesSummary.value,
     addable: canCreateOpportunityForCustomer.value,
     addLabel: '新建商机',
-    interactive: true,
+    interactive: entryInteractive(hasLicenseRows.value, canCreateOpportunityForCustomer.value),
+    addOnly: !hasLicenseRows.value && canCreateOpportunityForCustomer.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'licenses',
   },
   {
@@ -1830,7 +1846,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: contactsSummary.value,
     addable: !isSourceMode.value && canCreateContact.value,
     addLabel: '添加联系人',
-    interactive: true,
+    interactive: entryInteractive(!isContactEmpty.value, !isSourceMode.value && canCreateContact.value),
+    addOnly: isContactEmpty.value && !isSourceMode.value && canCreateContact.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'contacts',
   },
   {
@@ -1840,7 +1857,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: membersSummary.value,
     addable: canAddCustomerMember.value,
     addLabel: '添加成员',
-    interactive: true,
+    interactive: entryInteractive(!isMemberEmpty.value, canAddCustomerMember.value),
+    addOnly: isMemberEmpty.value && canAddCustomerMember.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'members',
   },
   // 没有发票查看权限时整行不出现（与 v1 隐藏分组一致；图 82「部分无权限」）
@@ -1851,7 +1869,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: invoiceTitlesSummary.value,
     addable: !isSourceMode.value && canCreateInvoiceTitle.value,
     addLabel: '添加开票信息',
-    interactive: true,
+    interactive: entryInteractive(!isInvoiceTitleEmpty.value, !isSourceMode.value && canCreateInvoiceTitle.value),
+    addOnly: isInvoiceTitleEmpty.value && !isSourceMode.value && canCreateInvoiceTitle.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'invoice-titles',
   }] as CustomerInfoEntry[]) : []),
 
@@ -1862,7 +1881,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: namesSummary(customerTradeParties.value.map((item) => item.trade_party.account_name)),
     addable: canEditCustomerProfile.value,
     addLabel: '添加交易主体',
-    interactive: true,
+    interactive: entryInteractive(!isTradePartyEmpty.value, canEditCustomerProfile.value),
+    addOnly: isTradePartyEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'trade-parties',
   },
   {
@@ -1872,7 +1892,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: namesSummary(deployments.value.map((item) => item.deployment_name)),
     addable: !isSourceMode.value && canCreateDeployment.value,
     addLabel: '添加部署环境',
-    interactive: true,
+    interactive: entryInteractive(!isDeploymentEmpty.value, !isSourceMode.value && canCreateDeployment.value),
+    addOnly: isDeploymentEmpty.value && !isSourceMode.value && canCreateDeployment.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'deployments',
   },
   {
@@ -1882,7 +1903,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: customerRelations.value.length > 0 ? `${customerRelations.value.length} 个关联客户` : '',
     addable: canEditCustomerProfile.value,
     addLabel: '添加关联客户',
-    interactive: true,
+    interactive: entryInteractive(!isRelationEmpty.value, canEditCustomerProfile.value),
+    addOnly: isRelationEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'relations',
   },
   {
@@ -1906,10 +1928,28 @@ const archiveSummary = computed<string>(() => {
   return `${labels.slice(0, 3).join('、')}等 ${items.length} 项`
 })
 
+const isEmptyInfoPanel = (panel: CustomerInfoEntryKey): boolean => {
+  switch (panel) {
+    case 'licenses': return !hasLicenseRows.value
+    case 'contacts': return isContactEmpty.value
+    case 'members': return isMemberEmpty.value
+    case 'invoice-titles': return isInvoiceTitleEmpty.value
+    case 'trade-parties': return isTradePartyEmpty.value
+    case 'deployments': return isDeploymentEmpty.value
+    case 'relations': return isRelationEmpty.value
+    default: return false
+  }
+}
+
 const openInfoPanel = (panel: CustomerInfoEntryKey): void => {
   // 无权限的入口（如开票信息）行不可点：点了也不开右栏
   const entry = customerInfoEntries.value.find((item) => item.key === panel)
   if (entry === undefined || !entry.interactive) return
+  // 还没有：整行 = 添加，直接弹添加框，不开一张空清单
+  if (isEmptyInfoPanel(panel)) {
+    handleInfoPanelAdd(panel)
+    return
+  }
   openFocus({ kind: 'list', panel })
 }
 
@@ -1922,8 +1962,13 @@ const handleInfoPanelAdd = (panel: CustomerInfoEntryKey): void => {
       handleCreateContact()
       return
     case 'members':
-      openFocus({ kind: 'list', panel: 'members' })
-      void nextTick().then(() => customerMembersFocusRef.value?.openCreate())
+      // 右栏已经开着团队成员：用那一个实例（正好在看的清单）；没开：用客户信息里常挂着的那个，
+      // 直接弹添加框——还没有成员时不先开一张空的二级页
+      if (focus.value?.kind === 'list' && focus.value.panel === 'members' && customerMembersFocusRef.value !== null) {
+        void customerMembersFocusRef.value.openCreate()
+        return
+      }
+      void customerMembersPanelRef.value?.openCreate()
       return
     case 'invoice-titles':
       handleCreateInvoiceTitle()
@@ -2294,6 +2339,19 @@ const focusAddLabel = computed<string>(() => {
                   @edit-customer="handleEdit"
                 />
               </div>
+
+              <!-- 桌面：团队成员弹窗归面板自己（右栏打开时也用那一个）；这里挂一个常驻实例，
+                   入口行的「＋」或空行点击没开右栏也能直接弹添加框 -->
+              <CustomerMembersPanel
+                v-if="!isMobile"
+                v-show="false"
+                ref="customerMembersPanelRef"
+                :customer-id="customerId ?? ''"
+                :members="customerMembers"
+                :can-manage-members="canManageCustomerMembers"
+                :readonly="isSourceMode"
+                @refresh="refreshCustomerMembers"
+              />
 
               <!-- 桌面（v2）：入口清单；点行在右栏打开清单（窄视口整屏替换） -->
               <CustomerInfoEntryList
