@@ -1684,10 +1684,14 @@ const closeFocus = async (): Promise<void> => {
   if (trigger !== null && trigger.isConnected) trigger.focus()
 }
 
-/** ‹ / Esc：旅程栈里有上级先退一级，否则关右栏回到客户页 */
+/** 右栏是否下钻了（旅程栈里不止旅程本身）：行首按钮据此画「‹」返回 还是「×」关闭 */
+const splitDrilled = computed<boolean>(() =>
+  focus.value?.kind === 'journey' && (splitHostRef.value?.nodes?.length ?? 0) > 1)
+
+/** ‹ / × / Esc：旅程栈里有上级先退一级，否则关右栏回到客户页 */
 const handleSplitBack = async (): Promise<void> => {
-  if (focus.value?.kind === 'journey' && splitHostRef.value !== null && (splitHostRef.value.nodes.length > 1)) {
-    await splitHostRef.value.back()
+  if (splitDrilled.value) {
+    await splitHostRef.value?.back()
     return
   }
   await closeFocus()
@@ -1937,6 +1941,7 @@ const focusAddLabel = computed<string>(() => {
       <DetailSplitSheet
         :mode="splitMode"
         :path="splitPath"
+        :drilled="splitDrilled"
         close-label="关闭客户详情"
         @back="handleSplitBack"
         @navigate="handleSplitNavigate"

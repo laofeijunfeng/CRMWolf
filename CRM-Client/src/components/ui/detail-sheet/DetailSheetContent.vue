@@ -26,7 +26,7 @@ defineOptions({
 
 const props = withDefaults(defineProps<{
   elevated?: boolean
-  /** v2 并排模式：外壳变透明容器铺满左右留白，两张卡由 DetailSplitSheet 画 */
+  /** v2 并排模式：外壳铺满左右留白，仍是一张纸（圆角 / 发丝边 / 阴影），两栏由 DetailSplitSheet 用发丝线分开 */
   split?: boolean | undefined
 }>(), {
   elevated: false,
@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<{
     side="right"
     :class="cn(
       'detail-sheet-content bg-card w-screen max-w-none sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-24px)] sm:w-3/4 sm:max-w-[1080px] sm:rounded-xl sm:border sm:border-hairline sm:shadow-3 sm:overflow-hidden p-0 gap-0 flex flex-col',
-      props.split && 'detail-sheet-content--split sm:inset-x-3 sm:w-[calc(100%-24px)] sm:max-w-none sm:bg-transparent sm:border-0 sm:rounded-none sm:shadow-none',
+      props.split && 'detail-sheet-content--split sm:inset-x-3 sm:w-[calc(100%-24px)] sm:max-w-none',
     )"
     v-bind="elevated ? { elevated: true } : {}"
   >

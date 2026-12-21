@@ -2,19 +2,26 @@
 /**
  * DetailSplitHeader - 并排抽屉右栏的路径抬头（v2）
  *
- * 「‹」返回 + 路径段：上级段可点（emit navigate(index)），当前段不可点；右侧 extra 槽放「＋」或关键数字。
+ * 行首按钮 + 路径段：上级段可点（emit navigate(index)），当前段不可点；右侧 extra 槽放「＋」或关键数字。
+ * 行首按钮看右栏有没有下钻：下钻了（右栏内容比它的根深一层）是「‹」返回上一级；
+ * 没下钻（右栏就是根：清单、阅读抽屉、旅程本身）按它是「×」关闭右栏——两态都发 `back`，由宿主决定退哪一层。
  */
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import type { DetailSplitPathSegment } from './detailSplit'
 
 interface Props {
   path: DetailSplitPathSegment[]
+  /** 右栏是否下钻了：true 行首是「‹」，false 是「×」 */
+  drilled?: boolean | undefined
   backLabel?: string | undefined
+  closeLabel?: string | undefined
   backTestId?: string | undefined
 }
 
 withDefaults(defineProps<Props>(), {
+  drilled: true,
   backLabel: '返回上一级',
+  closeLabel: '关闭',
   backTestId: 'split-pane-back',
 })
 
@@ -26,8 +33,16 @@ const emit = defineEmits<{
 
 <template>
   <header class="split-head">
-    <button type="button" class="split-head__back" :aria-label="backLabel" :data-testid="backTestId" @click="emit('back')">
-      <ChevronLeft aria-hidden="true" />
+    <button
+      type="button"
+      class="split-head__back"
+      :class="{ 'split-head__back--close': !drilled }"
+      :aria-label="drilled ? backLabel : closeLabel"
+      :data-testid="backTestId"
+      @click="emit('back')"
+    >
+      <ChevronLeft v-if="drilled" aria-hidden="true" />
+      <X v-else aria-hidden="true" />
     </button>
     <!-- 只有一段（清单 / 阅读抽屉，图 69 / 73）：抬头就是标题 18/600；两段以上才是路径 -->
     <h2 v-if="path.length === 1" class="split-head__title">{{ path[0]?.label }}</h2>
@@ -105,6 +120,11 @@ const emit = defineEmits<{
     background: var(--wash-hover);
     color: hsl(var(--foreground));
   }
+}
+
+// 「×」落在标题文字的起点上，和目录右上角的「×」同一列宽
+.split-head__back--close {
+  margin-left: -4px;
 }
 
 .split-head__path {

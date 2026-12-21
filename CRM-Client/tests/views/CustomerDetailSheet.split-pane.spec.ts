@@ -55,6 +55,7 @@ const splitSheetStub = defineComponent({
   props: {
     mode: { type: String, default: 'single' },
     path: { type: Array, default: () => [] },
+    drilled: { type: Boolean, default: true },
   },
   emits: ['back', 'navigate', 'close'],
   setup(_, { slots }) {
@@ -138,6 +139,7 @@ const journey: DealJourney = {
 interface SplitProps {
   mode: string
   path: { label: string; clickable?: boolean }[]
+  drilled: boolean
 }
 
 const split = (wrapper: VueWrapper): SplitProps =>
@@ -258,6 +260,8 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     expect(host.props('hideHeader')).toBe(true)
     expect(host.props('maxDepth')).toBe(2)
     expect(wrapper.findComponent({ name: 'ContextTabs' }).exists()).toBe(true)
+    // 没下钻（右栏就是旅程本身）：行首是「×」关闭右栏，不是「‹」
+    expect(split(wrapper).drilled).toBe(false)
 
     const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }) as KeyboardEvent
     const preventDefault = vi.spyOn(escape, 'preventDefault')
@@ -303,6 +307,8 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
       { label: '云启信息-25人-订阅1年', clickable: true },
       { label: '合同', clickable: false },
     ])
+    // 下钻到合同：行首才是「‹」返回上一级
+    expect(split(wrapper).drilled).toBe(true)
 
     // 点路径里的「旅程」：宿主下标 = 路径下标 - 1，右栏不关
     wrapper.findComponent(DetailSplitSheet).vm.$emit('navigate', 1)

@@ -69,12 +69,29 @@ describe('DetailSplitSheet navigation events', () => {
   it('emits back from the ‹ button and close only from the directory ×', async () => {
     const wrapper = mountSheet('split')
 
+    expect(wrapper.get('.split-head__back').attributes('aria-label')).toBe('返回上一级')
+    expect(wrapper.get('.split-head__back').find('svg').classes()).toContain('lucide-chevron-left')
     await wrapper.get('.split-head__back').trigger('click')
     await wrapper.get('.split__close').trigger('click')
 
     expect(wrapper.emitted('back')).toHaveLength(1)
     expect(wrapper.emitted('close')).toHaveLength(1)
     expect(wrapper.get('.split__close').attributes('aria-label')).toBe('关闭客户详情')
+  })
+
+  it('without a drill-down the leading button is × (closes the pane), still emitted as back', async () => {
+    const wrapper = mountSheet('split', { drilled: false, path: [{ label: '联系人' }] })
+
+    const lead = wrapper.get('.split-head__back')
+    expect(lead.attributes('aria-label')).toBe('关闭右栏')
+    expect(lead.classes()).toContain('split-head__back--close')
+    expect(lead.find('svg').classes()).toContain('lucide-x')
+    // 目录右上角关整个抽屉的「×」是另一个按钮、另一个名字
+    expect(wrapper.get('.split__close').attributes('aria-label')).toBe('关闭客户详情')
+
+    await lead.trigger('click')
+    expect(wrapper.emitted('back')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
   })
 
   it('replace mode has no ×: back is the only way out', () => {

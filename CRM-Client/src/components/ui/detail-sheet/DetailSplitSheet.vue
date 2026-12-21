@@ -3,9 +3,11 @@
  * DetailSplitSheet - 并排抽屉容器（v2 两级并排 50 : 50）
  *
  * - single：只渲染目录（display:contents），抽屉外壳的卡壳仍由 DetailSheetContent 画。
- * - split：目录与焦点各一张卡（各 50%），目录右上角「×」关整个抽屉；焦点卡抬头是路径；
- *   右卡从右滑入（只动位移，--duration-overlay）。
- * - replace：窄视口的原地替换——焦点卡占满，外壳卡壳仍由 DetailSheetContent 画，目录不渲染。
+ * - split：目录与焦点各占一半，同一张纸（卡壳由 DetailSheetContent 画），中间一条发丝线，
+ *   不再各画一张带阴影的卡——阴影被外壳裁掉后只在两卡之间剩一道深色，像半截边框；
+ *   目录右上角「×」关整个抽屉；焦点抬头是路径，行首按钮没下钻时是「×」关闭右栏（见 DetailSplitHeader）；
+ *   右栏从右滑入（只动位移，--duration-overlay）。
+ * - replace：窄视口的原地替换——焦点占满，外壳卡壳仍由 DetailSheetContent 画，目录不渲染。
  * 宿主持有焦点状态；本组件只管布局、路径抬头与返回/导航事件。
  */
 import { X } from 'lucide-vue-next'
@@ -16,14 +18,21 @@ interface Props {
   mode: DetailSplitMode
   /** 路径段：上级可点，最后一段是当前 */
   path?: DetailSplitPathSegment[] | undefined
+  /** 右栏是否下钻了（行首「‹」返回）；没有就是「×」关闭右栏 */
+  drilled?: boolean | undefined
   backLabel?: string | undefined
+  /** 目录右上角「×」：关整个抽屉 */
   closeLabel?: string | undefined
+  /** 右栏抬头行首的「×」（没下钻时）：关右栏 */
+  focusCloseLabel?: string | undefined
 }
 
 withDefaults(defineProps<Props>(), {
   path: () => [],
+  drilled: true,
   backLabel: '返回上一级',
   closeLabel: '关闭',
+  focusCloseLabel: '关闭右栏',
 })
 
 const emit = defineEmits<{
@@ -52,7 +61,9 @@ const emit = defineEmits<{
       <section v-if="mode !== 'single'" class="split__pane split__pane--focus" data-testid="split-focus">
         <DetailSplitHeader
           :path="path ?? []"
+          :drilled="drilled"
           :back-label="backLabel"
+          :close-label="focusCloseLabel"
           @back="emit('back')"
           @navigate="emit('navigate', $event)"
         >
@@ -93,11 +104,19 @@ const emit = defineEmits<{
 
 .split--split {
   display: flex;
-  gap: $space-3;
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   width: 100%;
+
+  // 同一张纸上的两栏：中间一条发丝线，和左栏入口行之间的横线同一规格
+  > .split__pane--dir {
+    border-right: 1px solid var(--hairline);
+  }
+
+  > .split__pane {
+    flex: 1 1 0;
+  }
 }
 
 // 窄桌面原地替换：焦点占满，卡壳由抽屉本体（DetailSheetContent）画
@@ -110,10 +129,6 @@ const emit = defineEmits<{
 
   > .split__pane--focus {
     flex: 1 1 auto;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
 
     // 原地替换时卡壳的「×」画在右上角，抬头右侧给它让位
     > :deep(.split-head) {
@@ -122,32 +137,17 @@ const emit = defineEmits<{
   }
 }
 
+// 两栏自己不画卡：透明、无边框、无阴影，纸是外壳的
 .split__pane {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  // 每张卡各自是容器查询的参照（右栏 50% 时字段网格收成 3 列）
+  // 每栏各自是容器查询的参照（右栏 50% 时字段网格收成 3 列）
   container-type: inline-size;
-  background: hsl(var(--card));
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-3);
   overflow: hidden;
   transition: width var(--duration-overlay) var(--ease-standard);
-
-  > :first-child:not(.split__close) {
-    border-radius: inherit;
-  }
-
-  &--dir:not([style*='display: contents']) > .split__close + .split__body {
-    border-radius: inherit;
-  }
-}
-
-.split--split > .split__pane {
-  flex: 1 1 0;
 }
 
 .split__close {
