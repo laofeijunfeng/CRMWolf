@@ -643,13 +643,6 @@
                     </template>
                   </ErrorState>
                 </div>
-                <ApprovalProcessStepper
-                  v-else-if="activeTab === 'cc' && isMobile && activeApprovalDetail"
-                  :records="ccDetail?.records ?? []"
-                  :cc-deliveries="ccDetail?.cc_deliveries ?? []"
-                  :is-pending="activeApprovalDetail.status === 'PENDING'"
-                  :current-node-name="activeApprovalDetail.current_node_name ?? ''"
-                />
                 <template v-else-if="activeTab === 'cc' && activeApprovalDetail">
                   <ProgressDots :steps="approvalRecordSteps(ccDetail?.records ?? [], activeApprovalDetail.current_node_name ?? '', activeApprovalDetail.status === 'PENDING')" />
                   <ApprovalRecordRows
@@ -664,8 +657,6 @@
                   v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
                   :entity-type="selectedApproval.business_type"
                   :entity-id="selectedApprovalEntityId"
-                  :compact="!isMobile"
-                  :show-records="!isMobile"
                   :can-approve="activeTab === 'pending'"
                   :is-submitter="activeTab === 'submitted'"
                   :mobile-footer-target="isMobile && !showBusinessActionFooter ? approvalMobileFooterRef : null"
@@ -899,7 +890,6 @@ import { cn } from '@/lib/utils'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { formatFileSize, getFileIcon } from '@/components/crmwolf/filePreview'
-import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ApprovalRecordRows from '@/components/ApprovalRecordRows.vue'
 import { approvalRecordSteps } from '@/components/approvalRecordPresent'

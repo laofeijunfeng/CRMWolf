@@ -905,7 +905,6 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  compact
                   @submitted="fetchOpportunityDetail"
                   @approved="fetchOpportunityDetail"
                   @rejected="fetchOpportunityDetail"

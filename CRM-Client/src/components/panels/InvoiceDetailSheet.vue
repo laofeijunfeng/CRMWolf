@@ -1888,7 +1888,6 @@ onBeforeUnmount((): void => {
                     :entity-id="invoiceInfo.id"
                     title="原发票审批进度"
                     :is-submitter="isSubmitterGeneric"
-                    compact
                     @submitted="handleApprovalChanged"
                     @approved="handleApprovalChanged"
                     @rejected="handleApprovalChanged"
@@ -2026,7 +2025,6 @@ onBeforeUnmount((): void => {
                           title="发票重开审批进度"
                           :is-submitter="item.card.reissue.applicant_id === currentUserId"
                           :allow-resubmit="canReviseReissue(item.card.reissue, invoiceInfo.reissue_applications)"
-                          compact
                           @submitted="handleApprovalChanged"
                           @approved="handleApprovalChanged"
                           @rejected="handleApprovalChanged"

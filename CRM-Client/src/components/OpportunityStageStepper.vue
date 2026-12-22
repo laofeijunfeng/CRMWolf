@@ -26,6 +26,8 @@ import {
   StepperSeparator
 } from '@/components/ui/stepper'
 import { Card, CardContent } from '@/components/ui/card'
+import { ProgressDots } from '@/components/ui/detail-sheet'
+import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
 import { confirmDialog } from '@/utils/confirmDialog'
 import procurementApi, {
   type OpportunityProcurementStageInfo
@@ -154,32 +156,29 @@ const stateOf = (index: number): 'done' | 'current' | 'todo' => {
   return index === currentStep.value ? 'current' : 'todo'
 }
 
-const handleStageKeydown = (event: KeyboardEvent, stage: OpportunityProcurementStageInfo, index: number): void => {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
+const railSteps = computed<ProgressDotStep[]>(() => allStages.value.map((stage, index) => ({
+  key: String(stage.id),
+  label: stage.stage_name,
+  state: stateOf(index),
+  clickable: canClickStage(index),
+})))
+
+const handleStageSelect = (index: number): void => {
+  const stage = allStages.value[index]
+  if (stage === undefined) return
   void handleStageClick(stage, index)
 }
 </script>
 
 <template>
-  <!-- 嵌入纸面抽屉（v2 图 72 / 77）：一根细轨——10px 节点 + 12px 阶段名，已过的是黑色，当前是品牌色，没到的是空心 -->
-  <ol v-if="embedded && !loading && allStages.length > 0" class="stage-rail" aria-label="采购阶段进度">
-    <template v-for="(stage, index) in allStages" :key="stage.id">
-      <li
-        class="stage-rail__step"
-        :class="[`stage-rail__step--${stateOf(index)}`, { 'is-clickable': canClickStage(index) }]"
-        :aria-current="stateOf(index) === 'current' ? 'step' : undefined"
-        :tabindex="canClickStage(index) ? 0 : undefined"
-        :aria-label="`${stage.stage_name}${stateOf(index) === 'current' ? '（当前）' : ''}${canClickStage(index) ? '，点击推进到这一阶段' : ''}`"
-        @click="handleStageClick(stage, index)"
-        @keydown="handleStageKeydown($event, stage, index)"
-      >
-        <span class="stage-rail__dot" aria-hidden="true" />
-        <span class="stage-rail__label">{{ stage.stage_name }}</span>
-      </li>
-      <li v-if="index < allStages.length - 1" class="stage-rail__link" :class="{ 'is-done': index < currentStep }" aria-hidden="true" />
-    </template>
-  </ol>
+  <!-- 嵌入纸面抽屉（v2 图 72 / 77）：流程轨 ProgressDots——全系统的流程都是它；下一步可点（整步是按钮） -->
+  <ProgressDots
+    v-if="embedded && !loading && allStages.length > 0"
+    class="px-2"
+    label="采购阶段进度"
+    :steps="railSteps"
+    @select="handleStageSelect"
+  />
 
   <component
     :is="Card"
@@ -233,80 +232,4 @@ const handleStageKeydown = (event: KeyboardEvent, stage: OpportunityProcurementS
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-1);
 }
-
-.stage-rail {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  // 上下对称：圆点和阶段名在细轨里居中
-  padding: 4px 8px;
-  list-style: none;
-}
-
-.stage-rail__step {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-
-  &.is-clickable {
-    cursor: pointer;
-
-    &:hover .stage-rail__label {
-      color: hsl(var(--foreground));
-    }
-
-    &:focus-visible {
-      outline: 2px solid hsl(var(--ring));
-      outline-offset: 2px;
-      border-radius: var(--radius-sm);
-    }
-  }
-}
-
-.stage-rail__dot {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--muted-foreground));
-}
-
-.stage-rail__label {
-  white-space: nowrap;
-}
-
-.stage-rail__step--done .stage-rail__dot {
-  background: hsl(var(--foreground));
-  border-color: hsl(var(--foreground));
-}
-
-.stage-rail__step--current .stage-rail__dot {
-  background: hsl(var(--brand));
-  border-color: hsl(var(--brand));
-  box-shadow: 0 0 0 3px hsl(var(--brand) / 0.18);
-}
-
-.stage-rail__step--current .stage-rail__label {
-  color: hsl(var(--foreground));
-  font-weight: 600;
-}
-
-.stage-rail__link {
-  flex: 1 1 0;
-  min-width: 16px;
-  height: 2px;
-  background: hsl(var(--border));
-}
-
-.stage-rail__link.is-done {
-  background: hsl(var(--foreground));
-}
-
 </style>

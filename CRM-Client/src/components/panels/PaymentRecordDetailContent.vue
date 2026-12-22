@@ -872,7 +872,6 @@ defineExpose({
                     entity-type="PAYMENT"
                     :entity-id="recordEntityId"
                     :is-submitter="isSubmitterGeneric"
-                    compact
                     @submitted="handleApprovalChanged"
                     @approved="handleApprovalChanged"
                     @rejected="handleApprovalChanged"

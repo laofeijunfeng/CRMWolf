@@ -14,12 +14,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { PropType } from 'vue'
 import { toast } from 'vue-sonner'
-import {
-  AlertTriangle,
-  FileText,
-  Lock,
-  MessageSquare
-} from 'lucide-vue-next'
+import { AlertTriangle, Lock } from 'lucide-vue-next'
 import { useApprovalStore } from '@/stores/approval'
 import { usePermissionStore } from '@/stores/permissions'
 import { handleApiError } from '@/utils/errorHandler'
@@ -31,9 +26,8 @@ import type {
 } from '@/schemas/approvalGeneric'
 import type { ApprovalEntityId } from '@/api/approvalGeneric'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
-import ApprovalProcessStepper from './ApprovalProcessStepper.vue'
 import ApprovalRecordRows from './ApprovalRecordRows.vue'
-import { approvalRecordSteps, latestRejectComment } from './approvalRecordPresent'
+import { approvalRecordSteps } from './approvalRecordPresent'
 import { ProgressDots } from '@/components/ui/detail-sheet'
 import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
@@ -43,7 +37,6 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import {
   Empty,
-  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -100,15 +93,6 @@ const props = defineProps({
     type: Object as PropType<HTMLElement | null>,
     default: null
   },
-  compact: {
-    type: Boolean,
-    default: false
-  },
-  /** 紧凑形态下再把记录铺成纸面事件行（审批中心：进度点看进度，事件行看谁、什么时候、说了什么） */
-  showRecords: {
-    type: Boolean,
-    default: false
-  }
 })
 
 const emit = defineEmits<{
@@ -154,13 +138,10 @@ const hasAnyAction = computed<boolean>(() => showWithdrawBtn.value || showResubm
 const shouldTeleportToMobileFooter = computed<boolean>(() => isMobile.value && props.mobileFooterTarget !== null)
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
-// 抽屉紧凑形态：审批记录压成只读进度点（叫法与事件行共用 approvalRecordPresent）
-const compactSteps = computed<ProgressDotStep[]>(() =>
+// 流程轨：记录压成只读进度点（叫法与下面的事件行共用 approvalRecordPresent）
+const steps = computed<ProgressDotStep[]>(() =>
   approvalRecordSteps(records.value, detail.value?.current_node_name?.trim() ?? '', isPending.value)
 )
-
-// 紧凑形态只有进度点，最近一次驳回的理由必须单独露出（提交人要据此修改）
-const compactRejectComment = computed<string>(() => latestRejectComment(records.value))
 
 const canSubmit = computed<boolean>(() => {
   const codes = SUBMIT_PERMISSIONS[props.entityType]
@@ -423,9 +404,9 @@ watch(
       </EmptyHeader>
     </Empty>
 
-    <!-- 紧凑形态（抽屉内，v2）：未提交是一行左对齐的「尚未提交审批 + 提交审批（描边）」，不居中、不带图标 -->
+    <!-- 未提交：一行左对齐的「尚未提交审批 + 提交审批（描边）」，纸面抽屉里不居中、不带图标 -->
     <div
-      v-else-if="compact && detail === null && notFound"
+      v-else-if="detail === null && notFound"
       class="approval-process-generic__empty-row"
       role="status"
     >
@@ -442,36 +423,10 @@ watch(
       </Button>
     </div>
 
-    <!-- 草稿空态（detail===null 且 404）：提交 CTA -->
-    <Empty
-      v-else-if="detail === null && notFound"
-      role="status"
-    >
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <FileText aria-hidden="true" />
-        </EmptyMedia>
-        <!-- v2：标题回到字阶 14/600，不写说明句 -->
-        <EmptyTitle class="text-body-strong font-semibold">尚未提交审批</EmptyTitle>
-      </EmptyHeader>
-      <EmptyContent v-if="isSubmitter && !isContractChange">
-        <Button
-          v-if="canSubmit"
-          data-testid="submit-approval-btn"
-          :disabled="actionPending"
-          :loading="actionPending"
-          @click="handleSubmit"
-        >
-          提交审批
-        </Button>
-      </EmptyContent>
-    </Empty>
-
     <!-- 详情态：PENDING / APPROVED / REJECTED / CANCELLED -->
-    <div v-else-if="detail" class="approval-process-generic__body" :class="{ 'approval-process-generic__body--compact': compact }">
-      <!-- 标题 + 状态徽章 -->
+    <div v-else-if="detail" class="approval-process-generic__body">
+      <!-- 状态徽标 -->
       <div class="approval-process-generic__header">
-        <span v-if="!compact" class="approval-process-generic__title">{{ approvalTitle }}</span>
         <ApprovalStatusBadge v-if="status" :status="status" size="small" />
       </div>
 
@@ -488,30 +443,14 @@ watch(
         :description="actionError.description"
       />
 
-      <!-- 当前节点意见 -->
-      <div v-if="!compact && detail?.current_node_name && records.length === 0" class="approval-process-generic__current-node">
-        <span class="approval-process-generic__current-node-label">当前节点：</span>
-        <span class="approval-process-generic__current-node-value">{{ detail.current_node_name }}</span>
-      </div>
-
-      <!-- 审批流程 Stepper（紧凑形态用只读进度点） -->
-      <ProgressDots v-if="compact && compactSteps.length > 0" :steps="compactSteps" />
+      <!-- 流程轨 + 事件行：所有地方的审批进度都是这一套（谁、什么时候、说了什么看行） -->
+      <ProgressDots v-if="steps.length > 0" label="审批进度" :steps="steps" />
       <ApprovalRecordRows
-        v-if="compact && showRecords"
+        v-if="records.length > 0 || (isPending && (detail.current_node_name ?? '').trim() !== '')"
         class="approval-process-generic__rows"
         :records="records"
         :current-node-name="detail.current_node_name ?? ''"
         :is-pending="isPending"
-      />
-      <div v-if="compact && !showRecords && compactRejectComment !== ''" class="approval-process-generic__compact-reject">
-        <MessageSquare class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>{{ compactRejectComment }}</span>
-      </div>
-      <ApprovalProcessStepper
-        v-else-if="!compact && records.length > 0"
-        :records="records"
-        :is-pending="isPending"
-        :current-node-name="detail.current_node_name ?? ''"
       />
       <!-- 操作区 -->
       <Teleport :to="mobileFooterTarget || 'body'" :disabled="!shouldTeleportToMobileFooter">
@@ -641,13 +580,6 @@ watch(
   margin-bottom: 0;
 }
 
-.approval-process-generic__title {
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  line-height: 20px;
-}
-
 .approval-process-generic__conflict {
   display: flex;
   align-items: center;
@@ -657,19 +589,6 @@ watch(
   color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   border-radius: var(--radius-sm);
   font-size: var(--font-size-body);
-}
-
-.approval-process-generic__current-node {
-  display: flex;
-  align-items: center;
-  gap: $space-1;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-
-  .approval-process-generic__current-node-value {
-    color: hsl(var(--muted-foreground));
-    font-weight: 500;
-  }
 }
 
 .approval-process-generic__actions {
@@ -697,23 +616,13 @@ watch(
   color: hsl(var(--foreground));
 }
 
-.approval-process-generic__body--compact .approval-process-generic__header {
+.approval-process-generic__header {
   min-height: 24px;
 }
 
-// 事件行紧跟进度点：进度看进度点，谁、什么时候、说了什么看行
+// 事件行紧跟流程轨：进度看轨，谁、什么时候、说了什么看行
 .approval-process-generic__rows {
   margin-top: $space-2;
-}
-
-.approval-process-generic__compact-reject {
-  display: flex;
-  align-items: flex-start;
-  gap: $space-1;
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: $bp-sm - 1) {

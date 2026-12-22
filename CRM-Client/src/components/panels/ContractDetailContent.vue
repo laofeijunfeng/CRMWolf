@@ -1113,7 +1113,6 @@ onBeforeUnmount((): void => {
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
               <DetailGroup v-if="!readonly" title="审批进度">
                 <ApprovalProcessGeneric
-                  :compact="!isMobile"
                   :entity-type="contractEntityType"
                   :entity-id="contractInfo.id"
                   :can-approve="canApproveGeneric"
@@ -1135,7 +1134,6 @@ onBeforeUnmount((): void => {
                 <template v-if="showChangeApproval && pendingContractChange !== null">
                   <p class="text-body text-muted-foreground tabular-nums">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
                   <ApprovalProcessGeneric
-                    :compact="!isMobile"
                     :entity-type="contractChangeEntityType"
                     :entity-id="pendingContractChange.id"
                     title="合同变更审批"
@@ -1200,7 +1198,6 @@ onBeforeUnmount((): void => {
                     </div>
                   </div>
                   <ApprovalProcessGeneric
-                    :compact="!isMobile"
                     :entity-type="contractRevokeEntityType"
                     :entity-id="pendingContractRevoke.id"
                     title="合同撤销审批"

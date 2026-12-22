@@ -30,7 +30,6 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { RefreshProgressBar } from '@/components/crmwolf'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
-import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useUserStore } from '@/stores/user'
 import licenseApplicationApi, { type LicenseApplicationResponse } from '@/api/licenseApplication'
 import { handleApiError } from '@/utils/errorHandler'
@@ -60,7 +59,6 @@ const emit = defineEmits<{
 }>()
 
 const userStore = useUserStore()
-const isMobile = useMobileViewport()
 
 const detail = ref<LicenseApplicationResponse | null>(props.application)
 const loading = ref<boolean>(false)
@@ -274,7 +272,6 @@ const handleDelete = async (): Promise<void> => {
 
             <DetailGroup title="审批进度">
               <ApprovalProcessGeneric
-                :compact="!isMobile"
                 entity-type="LICENSE"
                 :entity-id="detail.id"
                 :is-submitter="isSubmitter"

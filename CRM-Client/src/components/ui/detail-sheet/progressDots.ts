@@ -3,4 +3,6 @@ export interface ProgressDotStep {
   key?: string | undefined
   label: string
   state?: 'done' | 'current' | 'todo' | 'rejected' | undefined
+  /** 可点（采购阶段的下一步）：整步渲染成按钮，点它发 select */
+  clickable?: boolean | undefined
 }

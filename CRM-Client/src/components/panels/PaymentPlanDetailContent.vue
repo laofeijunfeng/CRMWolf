@@ -43,8 +43,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
-import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
-import { approvalRecordSteps, latestRejectComment } from '@/components/approvalRecordPresent'
+import ApprovalRecordRows from '@/components/ApprovalRecordRows.vue'
+import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import PaymentRecordDialog from '@/components/dialogs/PaymentRecordDialog.vue'
@@ -918,11 +918,9 @@ watch(
                           </template>
                         </SpecTable>
 
-                        <!-- 和其他抽屉同一套：只读进度点；最近一次驳回的理由单独露出 -->
-                        <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" />
-                        <p v-if="latestRejectComment(approvalStepperRecords) !== ''" class="payment-plan-approval__reject">
-                          {{ latestRejectComment(approvalStepperRecords) }}
-                        </p>
+                        <!-- 和所有地方同一套：流程轨 + 事件行（驳回理由在行里） -->
+                        <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
+                        <ApprovalRecordRows :records="approvalStepperRecords" />
                       </template>
                     </DetailGroup>
 
@@ -1016,10 +1014,8 @@ watch(
                         :disable-collapse="true"
                       />
 
-                      <ApprovalProcessStepper
-                        :records="approvalStepperRecords"
-                        :is-pending="hasPendingApproval"
-                      />
+                      <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
+                      <ApprovalRecordRows :records="approvalStepperRecords" />
                     </CardContent>
                   </Card>
                 </template>
@@ -1285,11 +1281,4 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 }
 
 
-.payment-plan-approval__reject {
-  margin: $space-1 0 0;
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  overflow-wrap: anywhere;
-}
 </style>

@@ -1948,7 +1948,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  compact
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
@@ -1979,7 +1978,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  :compact="!isMobile"
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
