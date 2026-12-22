@@ -9,15 +9,19 @@ import {
   Download,
   Eye,
   FileText,
+  FolderOpen,
   Hash,
   Key,
   Layers,
+  ListChecks,
   Loader2,
   MapPin,
   MoreHorizontal,
+  Package,
   Phone,
   RefreshCw,
   RotateCcw,
+  ReceiptText,
   Stamp,
   StickyNote,
   Trash2,
@@ -1855,7 +1859,7 @@ onBeforeUnmount((): void => {
               <DetailInfoStrip :items="invoiceInfoItems" />
 
               <div class="flex min-w-0 flex-col">
-                <DetailGroup title="开票信息" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
+                <DetailGroup title="开票信息" :icon="ReceiptText" tone="warning" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
                   <TitleCard :name="invoiceInfo.invoice_title_text || '-'" :flag="invoiceTitleTypeLabel">
                     <InfoRow
                       v-for="field in invoiceBillingRows"
@@ -1878,11 +1882,11 @@ onBeforeUnmount((): void => {
                   </TitleCard>
                 </DetailGroup>
 
-                <DetailGroup title="商品明细">
+                <DetailGroup title="商品明细" :icon="Package" tone="warning">
                   <SpecTable :items="invoiceItemRows" :columns="3" />
                 </DetailGroup>
 
-                <DetailGroup v-if="!isSourceMode" title="审批进度">
+                <DetailGroup v-if="!isSourceMode" title="审批进度" :icon="ListChecks" tone="info">
                   <ApprovalProcessGeneric
                     entity-type="INVOICE"
                     :entity-id="invoiceInfo.id"
@@ -1898,6 +1902,8 @@ onBeforeUnmount((): void => {
                 <DetailGroup
                   v-if="invoiceFile !== null"
                   title="发票文件"
+                  :icon="FileText"
+                  tone="neutral"
                   :action-label="invoiceFileDownloadable ? '下载' : undefined"
                   @action="handleDownloadWithFeedback()"
                 >
@@ -1938,7 +1944,7 @@ onBeforeUnmount((): void => {
                   </FileRow>
                 </DetailGroup>
 
-                <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :count="reissueRows.length">
+                <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :icon="RotateCcw" tone="neutral" :count="reissueRows.length">
                   <DetailRowList :items="reissueRows" plain-rows>
                     <template #itemMain="{ item }">
                       <div class="flex flex-col gap-space-1 py-space-1">
@@ -2036,7 +2042,7 @@ onBeforeUnmount((): void => {
                   </DetailRowList>
                 </DetailGroup>
 
-                <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :count="manualRedOffsets.length">
+                <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :icon="RotateCcw" tone="neutral" :count="manualRedOffsets.length">
                   <DetailRowList :items="manualRedOffsets" plain-rows>
                     <template #itemMain="{ item: redOffset }">
                       <div class="flex flex-col gap-space-1 py-space-1">
@@ -2090,7 +2096,7 @@ onBeforeUnmount((): void => {
                   </DetailRowList>
                 </DetailGroup>
 
-                <DetailGroup title="档案">
+                <DetailGroup title="档案" :icon="FolderOpen" tone="neutral">
                   <DetailFieldTable :items="invoiceArchiveItems">
                     <template #value-invoice_number>
                       <CopyableText

@@ -1778,6 +1778,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(hasLicenseRows.value, canCreateOpportunityForCustomer.value),
     addOnly: !hasLicenseRows.value && canCreateOpportunityForCustomer.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'licenses',
+    group: 'business',
+    tone: 'success',
   },
   {
     key: 'contacts',
@@ -1789,6 +1791,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isContactEmpty.value, !isSourceMode.value && canCreateContact.value),
     addOnly: isContactEmpty.value && !isSourceMode.value && canCreateContact.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'contacts',
+    group: 'people',
+    tone: 'info',
   },
   {
     key: 'members',
@@ -1800,6 +1804,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isMemberEmpty.value, canAddCustomerMember.value),
     addOnly: isMemberEmpty.value && canAddCustomerMember.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'members',
+    group: 'people',
+    tone: 'neutral',
   },
   // 没有发票查看权限时整行不出现（与 v1 隐藏分组一致；图 82「部分无权限」）
   ...(canViewInvoices.value ? ([{
@@ -1812,6 +1818,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isInvoiceTitleEmpty.value, !isSourceMode.value && canCreateInvoiceTitle.value),
     addOnly: isInvoiceTitleEmpty.value && !isSourceMode.value && canCreateInvoiceTitle.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'invoice-titles',
+    group: 'business',
+    tone: 'warning',
   }] as CustomerInfoEntry[]) : []),
 
   {
@@ -1824,6 +1832,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isTradePartyEmpty.value, canEditCustomerProfile.value),
     addOnly: isTradePartyEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'trade-parties',
+    group: 'business',
+    tone: 'neutral',
   },
   {
     key: 'deployments',
@@ -1835,6 +1845,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isDeploymentEmpty.value, !isSourceMode.value && canCreateDeployment.value),
     addOnly: isDeploymentEmpty.value && !isSourceMode.value && canCreateDeployment.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'deployments',
+    group: 'delivery',
+    tone: 'success',
   },
   {
     key: 'relations',
@@ -1846,6 +1858,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     interactive: entryInteractive(!isRelationEmpty.value, canEditCustomerProfile.value),
     addOnly: isRelationEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'relations',
+    group: 'people',
+    tone: 'neutral',
   },
   {
     key: 'archive',
@@ -1857,6 +1871,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     addLabel: '',
     interactive: true,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'archive',
+    group: 'delivery',
+    tone: 'neutral',
   },
 ])
 

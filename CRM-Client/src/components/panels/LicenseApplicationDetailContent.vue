@@ -7,7 +7,7 @@
  * 只从旅程详情的「授权」入口行进入（桌面）；手机端仍由 LicensePanel 的行内操作承担。
  */
 import { computed, ref, watch } from 'vue'
-import { Download, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { Download, KeyRound, ListChecks, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -266,11 +266,11 @@ const handleDelete = async (): Promise<void> => {
           </DetailInfoStrip>
 
           <div class="flex min-w-0 flex-col">
-            <DetailGroup title="授权信息" data-testid="license-info-fields">
+            <DetailGroup title="授权信息" :icon="KeyRound" tone="success" data-testid="license-info-fields">
               <DetailFieldTable :items="fieldItems" />
             </DetailGroup>
 
-            <DetailGroup title="审批进度">
+            <DetailGroup title="审批进度" :icon="ListChecks" tone="info">
               <ApprovalProcessGeneric
                 entity-type="LICENSE"
                 :entity-id="detail.id"

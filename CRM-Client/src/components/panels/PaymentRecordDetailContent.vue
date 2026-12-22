@@ -18,6 +18,8 @@ import {
   FileText,
   Hash,
   Layers,
+  ListChecks,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   User,
@@ -857,7 +859,7 @@ defineExpose({
               </Alert>
 
               <div class="payment-detail-columns flex min-w-0 flex-col">
-                <DetailGroup title="回款信息">
+                <DetailGroup title="回款信息" :icon="Wallet" tone="info">
                   <DetailFieldTable :items="recordFieldItems">
                     <!-- 备注是自由文本：字段网格的值默认单行截断，这里放行换行 -->
                     <template #value-notes>
@@ -867,7 +869,7 @@ defineExpose({
                 </DetailGroup>
 
                 <!-- 审批进度：紧凑形态只读进度点，提交 / 撤回 / 同意 / 驳回等操作不变 -->
-                <DetailGroup v-if="!readonly && recordEntityId !== null" title="审批进度">
+                <DetailGroup v-if="!readonly && recordEntityId !== null" title="审批进度" :icon="ListChecks" tone="info">
                   <ApprovalProcessGeneric
                     entity-type="PAYMENT"
                     :entity-id="recordEntityId"
@@ -884,6 +886,8 @@ defineExpose({
                 <DetailGroup
                   v-if="hasProofAttachment && proofFile !== null"
                   title="凭证"
+                  :icon="Receipt"
+                  tone="neutral"
                   action-label="预览凭证"
                   action-aria-label="预览凭证附件"
                   @action="openProofPreview"

@@ -8,6 +8,7 @@ import {
   Clock,
   FileText,
   Hash,
+  ListChecks,
   Percent,
   Receipt,
   RefreshCw,
@@ -879,7 +880,7 @@ watch(
                   <DetailInfoStrip :items="planInfoItems" />
 
                   <div class="payment-detail-columns flex min-w-0 flex-col">
-                    <DetailGroup title="计划信息">
+                    <DetailGroup title="计划信息" :icon="Wallet" tone="info">
                       <DetailFieldTable :items="planFieldItems">
                         <template #value-plan_number>
                           <CopyableText
@@ -892,7 +893,7 @@ watch(
                       </DetailFieldTable>
                     </DetailGroup>
 
-                    <DetailGroup title="审批进度">
+                    <DetailGroup title="审批进度" :icon="ListChecks" tone="info">
                       <div
                         v-if="latestApproval === null"
                         class="flex min-h-10 items-center px-2 text-body text-muted-foreground"

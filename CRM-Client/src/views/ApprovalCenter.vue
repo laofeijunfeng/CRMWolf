@@ -621,7 +621,7 @@
             <component
               :is="isMobile ? 'section' : DetailGroup"
               v-if="selectedApproval && (activeTab === 'cc' || selectedApprovalEntityId !== null)"
-              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批进度', class: 'approval-process-group' }"
+              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批进度', offset: true }"
               :class="{ 'order-first': activeTab === 'cc' }"
             >
               <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
@@ -2567,12 +2567,5 @@ watch(rows, async () => {
 .billing-copy-amount {
   text-decoration: inherit;
   text-underline-offset: inherit;
-}
-
-// 桌面：审批进度是正文里单独一段（正文间距 24 已在上面），不再叠分组的 12px 上内边距
-@media (min-width: $bp-sm) {
-  .approval-process-group {
-    padding-top: 0;
-  }
 }
 </style>

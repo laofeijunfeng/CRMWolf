@@ -17,9 +17,12 @@ import {
   Handshake,
   KeyRound,
   Layers,
+  ListChecks,
   RefreshCw,
+  Route,
   ShieldCheck,
   ShoppingBag,
+  Target,
   Sparkles,
   User,
   Users,
@@ -847,7 +850,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
             <DetailInfoStrip :items="opportunityInfoItems" />
 
             <div class="flex min-w-0 flex-col">
-              <DetailGroup title="商机信息">
+              <DetailGroup title="商机信息" :icon="Target" tone="success">
                 <DetailFieldTable :items="opportunitySpecItems">
                   <template #value-trade_party>
                     <RouterLink
@@ -885,7 +888,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
                 </DetailFieldTable>
               </DetailGroup>
 
-              <DetailGroup v-if="isApprovalApproved" title="阶段进度">
+              <DetailGroup v-if="isApprovalApproved" title="阶段进度" :icon="Route" tone="neutral">
                 <template #headerExtra>
                   <span class="text-caption leading-4 text-muted-foreground tabular-nums">{{ stageProgressText }}</span>
                 </template>
@@ -899,7 +902,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
                 />
               </DetailGroup>
 
-              <DetailGroup v-if="!readonly" title="审批进度">
+              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
                   :key="`${opportunity.id}-${approvalProcessReloadKey}`"
                   entity-type="OPPORTUNITY"

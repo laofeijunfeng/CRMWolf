@@ -112,6 +112,7 @@ watch(
         :key="journey.id"
         :icon="Briefcase"
         :label="journey.name"
+        tone="success"
         :summary="`${journey.current_board_stage_label} · ${formatCurrency(journey.amount)} · 进度 ${journey.cumulative_progress_percent}%`"
         layout="flow"
         interactive

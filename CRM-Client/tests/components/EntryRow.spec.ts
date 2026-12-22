@@ -31,6 +31,12 @@ describe('EntryRow', () => {
     expect(wrapper.get('.entry').attributes('role')).toBeUndefined()
   })
 
+  it('paints the icon tile with the object tone and leaves it grey without one', () => {
+    expect(mountRow({ icon: Briefcase, tone: 'success' }).get('.entry__icon').attributes('data-tone')).toBe('success')
+    expect(mountRow({ icon: Briefcase, tone: 'neutral' }).get('.entry__icon').attributes('data-tone')).toBe('neutral')
+    expect(mountRow({ icon: Briefcase }).get('.entry__icon').attributes('data-tone')).toBeUndefined()
+  })
+
   it('interactive rows are buttons for keyboard users and swallow clicks that come from nested controls', async () => {
     const wrapper = mountRow({ interactive: true, addable: true, addLabel: '添加商机' })
     const row = wrapper.get('.entry')

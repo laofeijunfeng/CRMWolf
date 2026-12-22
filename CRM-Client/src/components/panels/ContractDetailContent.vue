@@ -19,11 +19,14 @@ import {
   CreditCard,
   Download,
   Eye,
+  FileDiff,
   FileText,
   Handshake,
   Hash,
   KeyRound,
+  ListChecks,
   MoreHorizontal,
+  Paperclip,
   ReceiptText,
   RefreshCw,
   Sparkles,
@@ -1098,7 +1101,7 @@ onBeforeUnmount((): void => {
 
             <div class="flex min-w-0 flex-col">
               <!-- 合同信息：字段网格，长值（交易主体 / 商机名称）独占一行 -->
-              <DetailGroup title="合同信息" data-testid="contract-info-fields">
+              <DetailGroup title="合同信息" :icon="FileText" tone="neutral" data-testid="contract-info-fields">
                 <DetailFieldTable :items="contractFieldItems">
                   <template #value-owner>
                     <PersonAvatar
@@ -1111,7 +1114,7 @@ onBeforeUnmount((): void => {
               </DetailGroup>
 
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
-              <DetailGroup v-if="!readonly" title="审批进度">
+              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
                   :entity-type="contractEntityType"
                   :entity-id="contractInfo.id"
@@ -1129,6 +1132,8 @@ onBeforeUnmount((): void => {
               <DetailGroup
                 v-if="showChangeApproval || changeHistory.length > 0"
                 :title="showChangeApproval ? '合同变更审批' : '合同变更记录'"
+                :icon="FileDiff"
+                tone="info"
                 :count="changeHistory.length > 0 ? changeHistory.length : undefined"
               >
                 <template v-if="showChangeApproval && pendingContractChange !== null">
@@ -1177,6 +1182,8 @@ onBeforeUnmount((): void => {
               <DetailGroup
                 v-if="showRevokeApproval || revokeHistory.length > 0"
                 :title="showRevokeApproval ? '合同撤销审批' : '合同撤销记录'"
+                :icon="Ban"
+                tone="info"
                 :count="revokeHistory.length > 0 ? revokeHistory.length : undefined"
                 :data-testid="showRevokeApproval ? 'contract-revoke-approval-card' : undefined"
               >
@@ -1239,7 +1246,7 @@ onBeforeUnmount((): void => {
               </DetailGroup>
 
               <!-- 附件：合同文件（blob 预览 / 下载） -->
-              <DetailGroup v-if="hasContractFile" title="附件" :count="contractFiles.length">
+              <DetailGroup v-if="hasContractFile" title="附件" :icon="Paperclip" tone="neutral" :count="contractFiles.length">
                 <FileRow
                   v-for="file in contractFiles"
                   :key="file.id"

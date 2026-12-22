@@ -9,7 +9,7 @@
  * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
@@ -1681,7 +1681,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                  商机点行进商机详情；合同 / 回款计划 / 发票 / 授权：一份点了直接换右栏单据，
                  多于一份在行下原地展开记录行（v3 方案 A，图 86–92） -->
             <section class="deal-journey-entry">
-              <EntryRow :icon="Target" label="商机" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
+              <EntryRow :icon="Target" label="商机" tone="success" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
                 <template v-if="canCopyOpportunity" #actions>
                   <Tooltip>
                     <TooltipTrigger as-child>
@@ -1772,6 +1772,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="Wallet"
                 label="回款计划"
+                tone="info"
                 :summary="paymentPlanEntrySummary"
                 :addable="canCreatePaymentPlan"
                 add-label="添加回款计划"
@@ -1809,6 +1810,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="ReceiptText"
                 label="发票"
+                tone="warning"
                 :summary="invoiceEntrySummary"
                 :addable="canCreateInvoice"
                 add-label="添加发票"
@@ -1850,6 +1852,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="KeyRound"
                 label="授权"
+                tone="success"
                 :summary="licenseEntrySummary"
                 :addable="canCreateLicenseApplication && hasPrimaryOpportunity"
                 add-label="添加授权"
@@ -1938,7 +1941,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </section>
 
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-            <DetailGroup title="审批进度" class="deal-journey-approval-group">
+            <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
                 {{ NO_PRIMARY_OPPORTUNITY_COPY }}
               </p>
