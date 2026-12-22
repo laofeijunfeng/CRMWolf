@@ -239,7 +239,8 @@ const handleStageKeydown = (event: KeyboardEvent, stage: OpportunityProcurementS
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 6px 8px 2px;
+  // 上下对称：圆点和阶段名在细轨里居中
+  padding: 4px 8px;
   list-style: none;
 }
 

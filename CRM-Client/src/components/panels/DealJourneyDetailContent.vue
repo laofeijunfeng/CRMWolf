@@ -1938,7 +1938,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </section>
 
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-            <DetailGroup title="审批进度">
+            <DetailGroup title="审批进度" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
                 {{ NO_PRIMARY_OPPORTUNITY_COPY }}
               </p>
@@ -2401,6 +2401,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
   gap: $space-2;
   min-width: 0;
+  // 细轨属于上面的摘要（离信息条一个正文间距），离下面的入口清单留一个段落间距：原先紧贴第一行入口行，看着挤
+  margin-bottom: $space-6;
 }
 
 .opportunity-actions {
@@ -2433,6 +2435,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 .deal-journey-entry {
   display: flex;
   flex-direction: column;
+}
+
+// 入口清单和审批进度是两段：清单最后一行的发丝线到分组标题留一个段落间距（分组自带 12px 上内边距）
+.deal-journey-approval-group {
+  margin-top: $space-3;
 }
 
 // 入口行之间发丝线：每个入口行各占一个 section，EntryRow 自带的 border-top 落不到这里
