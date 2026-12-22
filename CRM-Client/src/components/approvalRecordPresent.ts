@@ -33,63 +33,53 @@ export const formatApprovalTime = (iso: string): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** 抽屉紧凑形态的只读进度点：走过的记录 + 待处理的当前节点 */
+/** 节点下面的小字：审批人 · 时间 · 理由 */
+export const approvalRecordMeta = (record: ApprovalRecord): string => {
+  const parts = [approvalRecordApprover(record), formatApprovalTime(record.created_time)]
+  const comment = record.comment?.trim() ?? ''
+  if (comment !== '') parts.push(comment)
+  return parts.join(' · ')
+}
+
+/**
+ * 流程轨的步骤：走过的记录 + 待处理的当前节点，抄送按时间插进来。
+ * 提交申请 / 节点 · 通过 / 驳回的「谁 · 什么时候 · 理由」直接写在节点下面，不另列记录。
+ */
 export const approvalRecordSteps = (
   records: readonly ApprovalRecord[],
   currentNodeName: string,
-  isPending: boolean
+  isPending: boolean,
+  ccDeliveries: readonly ApprovalCcDelivery[] = []
 ): ProgressDotStep[] => {
-  const steps: ProgressDotStep[] = records.map(record => ({
-    key: `record-${record.id}`,
-    label: approvalRecordTitle(record),
-    state: record.action === 'REJECT' ? 'rejected' : 'done'
-  }))
+  const events: { sortKey: string; step: ProgressDotStep }[] = [
+    ...records.map(record => ({
+      sortKey: record.created_time,
+      step: {
+        key: `record-${record.id}`,
+        label: approvalRecordTitle(record),
+        state: record.action === 'REJECT' ? 'rejected' : 'done',
+        meta: approvalRecordMeta(record)
+      } satisfies ProgressDotStep
+    })),
+    ...ccDeliveries.map(delivery => ({
+      sortKey: delivery.created_time,
+      step: {
+        key: `cc-${delivery.id}`,
+        label: (delivery.node_name ?? '').trim() === '' ? '已抄送你' : `${delivery.node_name?.trim()} · 已抄送你`,
+        state: 'done',
+        meta: formatApprovalTime(delivery.created_time)
+      } satisfies ProgressDotStep
+    }))
+  ]
+  const steps = events.sort((a, b) => a.sortKey.localeCompare(b.sortKey)).map(entry => entry.step)
   if (isPending && currentNodeName !== '') {
-    steps.push({ key: 'current-node', label: currentNodeName, state: 'current' })
+    steps.push({ key: 'current-node', label: currentNodeName, state: 'current', meta: '待处理 · 当前节点' })
   }
   return steps
 }
 
-/** 最近一次驳回的理由必须单独露出（提交人要据此修改） */
+/** 最近一次驳回的理由（回款计划这类只有记录、不画节点的场景单独露出） */
 export const latestRejectComment = (records: readonly ApprovalRecord[]): string => {
   const rejected = [...records].reverse().find(record => record.action === 'REJECT' && (record.comment ?? '').trim() !== '')
   return rejected?.comment?.trim() ?? ''
-}
-
-export interface ApprovalTimelineRow {
-  key: string
-  time: string
-  title: string
-  byline: string
-  comment: string
-}
-
-/** 审批中心的事件行：记录与抄送按时间排成一列 */
-export const approvalTimelineRows = (
-  records: readonly ApprovalRecord[],
-  ccDeliveries: readonly ApprovalCcDelivery[] = []
-): ApprovalTimelineRow[] => {
-  const rows = [
-    ...records.map(record => ({
-      sortKey: record.created_time,
-      row: {
-        key: `record-${record.id}`,
-        time: formatApprovalTime(record.created_time),
-        title: approvalRecordTitle(record),
-        byline: approvalRecordApprover(record),
-        comment: record.comment?.trim() ?? ''
-      } satisfies ApprovalTimelineRow
-    })),
-    ...ccDeliveries.map(delivery => ({
-      sortKey: delivery.created_time,
-      row: {
-        key: `cc-${delivery.id}`,
-        time: formatApprovalTime(delivery.created_time),
-        title: (delivery.node_name ?? '').trim() === '' ? '已抄送你' : `${delivery.node_name?.trim()} · 已抄送你`,
-        byline: '',
-        comment: ''
-      } satisfies ApprovalTimelineRow
-    }))
-  ]
-  return rows.sort((a, b) => a.sortKey.localeCompare(b.sortKey)).map(entry => entry.row)
 }

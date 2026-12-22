@@ -43,7 +43,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
-import ApprovalRecordRows from '@/components/ApprovalRecordRows.vue'
 import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
@@ -918,9 +917,8 @@ watch(
                           </template>
                         </SpecTable>
 
-                        <!-- 和所有地方同一套：流程轨 + 事件行（驳回理由在行里） -->
+                        <!-- 和所有地方同一套：流程轨（谁、什么时候、理由写在节点下面） -->
                         <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
-                        <ApprovalRecordRows :records="approvalStepperRecords" />
                       </template>
                     </DetailGroup>
 
@@ -1015,7 +1013,6 @@ watch(
                       />
 
                       <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
-                      <ApprovalRecordRows :records="approvalStepperRecords" />
                     </CardContent>
                   </Card>
                 </template>

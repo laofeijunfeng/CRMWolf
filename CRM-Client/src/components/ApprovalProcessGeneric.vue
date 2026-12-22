@@ -26,7 +26,6 @@ import type {
 } from '@/schemas/approvalGeneric'
 import type { ApprovalEntityId } from '@/api/approvalGeneric'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
-import ApprovalRecordRows from './ApprovalRecordRows.vue'
 import { approvalRecordSteps } from './approvalRecordPresent'
 import { ProgressDots } from '@/components/ui/detail-sheet'
 import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
@@ -444,14 +443,8 @@ watch(
       />
 
       <!-- 流程轨 + 事件行：所有地方的审批进度都是这一套（谁、什么时候、说了什么看行） -->
+      <!-- 流程轨：谁、什么时候、说了什么都写在节点下面 -->
       <ProgressDots v-if="steps.length > 0" label="审批进度" :steps="steps" />
-      <ApprovalRecordRows
-        v-if="records.length > 0 || (isPending && (detail.current_node_name ?? '').trim() !== '')"
-        class="approval-process-generic__rows"
-        :records="records"
-        :current-node-name="detail.current_node_name ?? ''"
-        :is-pending="isPending"
-      />
       <!-- 操作区 -->
       <Teleport :to="mobileFooterTarget || 'body'" :disabled="!shouldTeleportToMobileFooter">
         <div
@@ -618,11 +611,6 @@ watch(
 
 .approval-process-generic__header {
   min-height: 24px;
-}
-
-// 事件行紧跟流程轨：进度看轨，谁、什么时候、说了什么看行
-.approval-process-generic__rows {
-  margin-top: $space-2;
 }
 
 @media (max-width: $bp-sm - 1) {

@@ -643,16 +643,11 @@
                     </template>
                   </ErrorState>
                 </div>
-                <template v-else-if="activeTab === 'cc' && activeApprovalDetail">
-                  <ProgressDots :steps="approvalRecordSteps(ccDetail?.records ?? [], activeApprovalDetail.current_node_name ?? '', activeApprovalDetail.status === 'PENDING')" />
-                  <ApprovalRecordRows
-                    class="approval-cc-rows"
-                    :records="ccDetail?.records ?? []"
-                    :cc-deliveries="ccDetail?.cc_deliveries ?? []"
-                    :current-node-name="activeApprovalDetail.current_node_name ?? ''"
-                    :is-pending="activeApprovalDetail.status === 'PENDING'"
-                  />
-                </template>
+                <ProgressDots
+                  v-else-if="activeTab === 'cc' && activeApprovalDetail"
+                  label="审批进度"
+                  :steps="approvalRecordSteps(ccDetail?.records ?? [], activeApprovalDetail.current_node_name ?? '', activeApprovalDetail.status === 'PENDING', ccDetail?.cc_deliveries ?? [])"
+                />
                 <ApprovalProcessGeneric
                   v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
                   :entity-type="selectedApproval.business_type"
@@ -891,7 +886,6 @@ import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { formatFileSize, getFileIcon } from '@/components/crmwolf/filePreview'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
-import ApprovalRecordRows from '@/components/ApprovalRecordRows.vue'
 import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import ApprovalEntityName from '@/components/ApprovalEntityName.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
@@ -2580,9 +2574,5 @@ watch(rows, async () => {
   .approval-process-group {
     padding-top: 0;
   }
-}
-
-.approval-cc-rows {
-  margin-top: $space-2;
 }
 </style>
