@@ -243,7 +243,7 @@ const handleDelete = async (): Promise<void> => {
 
     <ScrollArea class="flex-1">
       <RefreshProgressBar :active="loading && Boolean(detail)" label="正在刷新授权详情…" />
-      <div class="flex flex-col gap-space-4 p-space-6">
+      <div class="flex flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <DetailSheetSkeleton v-if="loading && detail === null" :cards="2" />
 
         <ErrorState

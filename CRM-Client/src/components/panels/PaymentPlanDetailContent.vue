@@ -25,6 +25,7 @@ import {
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   MobileDetailBar,
+  ProgressDots,
   SpecTable,
   type DetailInfoItem,
   type SpecTableItem
@@ -43,6 +44,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
+import { approvalRecordSteps, latestRejectComment } from '@/components/approvalRecordPresent'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import PaymentRecordDialog from '@/components/dialogs/PaymentRecordDialog.vue'
@@ -789,7 +791,7 @@ watch(
       </DetailSheetHead>
 
       <ScrollArea class="payment-sheet-scroll">
-        <div class="sheet-body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="sheet-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <div v-if="!loading && errorMessage && !paymentPlan" class="state-card">
             <div class="state-card-content">
               <DataViewStatePanel
@@ -916,10 +918,11 @@ watch(
                           </template>
                         </SpecTable>
 
-                        <ApprovalProcessStepper
-                          :records="approvalStepperRecords"
-                          :is-pending="hasPendingApproval"
-                        />
+                        <!-- 和其他抽屉同一套：只读进度点；最近一次驳回的理由单独露出 -->
+                        <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" />
+                        <p v-if="latestRejectComment(approvalStepperRecords) !== ''" class="payment-plan-approval__reject">
+                          {{ latestRejectComment(approvalStepperRecords) }}
+                        </p>
                       </template>
                     </DetailGroup>
 
@@ -1111,7 +1114,8 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .payment-plan-sections {
   display: flex;
   flex-direction: column;
-  gap: $space-4;
+  // 桌面正文段落间距统一 24；手机在下面的媒体查询里回到 --mobile-section-gap
+  gap: $space-6;
 }
 
 // 错误态 / 空态容器（普通 div）与移动端审批卡
@@ -1280,4 +1284,12 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   }
 }
 
+
+.payment-plan-approval__reject {
+  margin: $space-1 0 0;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
+  overflow-wrap: anywhere;
+}
 </style>

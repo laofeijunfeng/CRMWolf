@@ -909,7 +909,9 @@ describe('PaymentPlanDetailSheet', () => {
     expect(wrapper.text()).toContain('审批被驳回')
     expect(wrapper.text()).toContain('金额凭证不一致')
     expect(wrapper.text()).toContain('财务复核')
-    expect(wrapper.get('[data-testid="approval-process-stepper"]').attributes('data-record-count')).toBe('2')
+    // 桌面和其他抽屉同一套：只读进度点（提交申请 › 财务复核 · 驳回），驳回理由单独一行
+    expect(wrapper.findAll('.steps [role="listitem"]').map((step) => step.text())).toEqual(['提交申请', '财务复核 · 驳回'])
+    expect(wrapper.get('.payment-plan-approval__reject').text()).toBe('金额凭证不一致')
   })
 
   it('does not emit removed seam events (register-payment, edit-record, submit-approval, resubmit-approval)', async () => {

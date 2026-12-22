@@ -405,7 +405,7 @@ watch(
       <ScrollArea class="flex-1">
         <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
         <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
-        <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <!-- 加载骨架屏 -->
           <template v-if="loading && !leadData">
             <DetailSheetSkeleton :cards="2" />
@@ -509,7 +509,7 @@ watch(
                     </template>
                   </DetailFieldTable>
                   <!-- 记录信息：谁创建、什么时候 -->
-                  <DetailRecordMeta v-if="leadData">
+                  <DetailRecordMeta v-if="leadData" offset>
                     <span class="record-meta__who">
                       <PersonAvatar
                         :name="leadData.creator_info?.name"

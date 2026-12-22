@@ -1534,7 +1534,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
-      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-4 p-space-6">
+      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <!-- 错误态：普通卡片容器承载，不走分组骨架 -->
@@ -1929,7 +1929,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   <span v-else>-</span>
                 </template>
                 </DetailFieldTable>
-                <DetailRecordMeta v-if="opportunity">
+                <DetailRecordMeta v-if="opportunity" offset>
                   <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
                 </DetailRecordMeta>
                 </div>

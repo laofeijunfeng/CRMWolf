@@ -2057,7 +2057,7 @@ const focusAddLabel = computed<string>(() => {
               </ErrorState>
             </div>
           </div>
-          <div v-else class="customer-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+          <div v-else class="customer-detail-sheet__body relative flex h-full flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -2930,7 +2930,7 @@ const focusAddLabel = computed<string>(() => {
                   <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
                 </template>
               </DetailFieldTable>
-              <DetailRecordMeta v-if="customer">
+              <DetailRecordMeta v-if="customer" offset>
                 <span class="record-meta__who">
                   <PersonAvatar
                     :name="customer.creator_info?.name"

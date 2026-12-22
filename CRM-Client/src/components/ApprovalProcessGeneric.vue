@@ -32,6 +32,8 @@ import type {
 import type { ApprovalEntityId } from '@/api/approvalGeneric'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import ApprovalProcessStepper from './ApprovalProcessStepper.vue'
+import ApprovalRecordRows from './ApprovalRecordRows.vue'
+import { approvalRecordSteps, latestRejectComment } from './approvalRecordPresent'
 import { ProgressDots } from '@/components/ui/detail-sheet'
 import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
@@ -101,6 +103,11 @@ const props = defineProps({
   compact: {
     type: Boolean,
     default: false
+  },
+  /** 紧凑形态下再把记录铺成纸面事件行（审批中心：进度点看进度，事件行看谁、什么时候、说了什么） */
+  showRecords: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -147,37 +154,13 @@ const hasAnyAction = computed<boolean>(() => showWithdrawBtn.value || showResubm
 const shouldTeleportToMobileFooter = computed<boolean>(() => isMobile.value && props.mobileFooterTarget !== null)
 
 const records = computed<ApprovalRecord[]>(() => detail.value?.records ?? [])
-// 抽屉紧凑形态：审批记录压成只读进度点
-const compactRecordTitle = (record: ApprovalRecord): string => {
-  switch (record.action) {
-    case 'SUBMIT':
-      return '提交申请'
-    case 'APPROVE':
-      return record.node_name != null && record.node_name.trim() !== '' ? `${record.node_name} · 通过` : '审批通过'
-    case 'REJECT':
-      return record.node_name != null && record.node_name.trim() !== '' ? `${record.node_name} · 驳回` : '审批驳回'
-    default:
-      return '撤回审批'
-  }
-}
-const compactSteps = computed<ProgressDotStep[]>(() => {
-  const steps: ProgressDotStep[] = records.value.map((record) => ({
-    key: `record-${record.id}`,
-    label: compactRecordTitle(record),
-    state: record.action === 'REJECT' ? 'rejected' : 'done'
-  }))
-  const currentNodeName = detail.value?.current_node_name?.trim() ?? ''
-  if (isPending.value && currentNodeName.length > 0) {
-    steps.push({ key: 'current-node', label: currentNodeName, state: 'current' })
-  }
-  return steps
-})
+// 抽屉紧凑形态：审批记录压成只读进度点（叫法与事件行共用 approvalRecordPresent）
+const compactSteps = computed<ProgressDotStep[]>(() =>
+  approvalRecordSteps(records.value, detail.value?.current_node_name?.trim() ?? '', isPending.value)
+)
 
 // 紧凑形态只有进度点，最近一次驳回的理由必须单独露出（提交人要据此修改）
-const compactRejectComment = computed<string>(() => {
-  const rejected = [...records.value].reverse().find((record) => record.action === 'REJECT' && (record.comment ?? '').trim() !== '')
-  return rejected?.comment?.trim() ?? ''
-})
+const compactRejectComment = computed<string>(() => latestRejectComment(records.value))
 
 const canSubmit = computed<boolean>(() => {
   const codes = SUBMIT_PERMISSIONS[props.entityType]
@@ -513,7 +496,14 @@ watch(
 
       <!-- 审批流程 Stepper（紧凑形态用只读进度点） -->
       <ProgressDots v-if="compact && compactSteps.length > 0" :steps="compactSteps" />
-      <div v-if="compact && compactRejectComment !== ''" class="approval-process-generic__compact-reject">
+      <ApprovalRecordRows
+        v-if="compact && showRecords"
+        class="approval-process-generic__rows"
+        :records="records"
+        :current-node-name="detail.current_node_name ?? ''"
+        :is-pending="isPending"
+      />
+      <div v-if="compact && !showRecords && compactRejectComment !== ''" class="approval-process-generic__compact-reject">
         <MessageSquare class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{{ compactRejectComment }}</span>
       </div>
@@ -709,6 +699,11 @@ watch(
 
 .approval-process-generic__body--compact .approval-process-generic__header {
   min-height: 24px;
+}
+
+// 事件行紧跟进度点：进度看进度点，谁、什么时候、说了什么看行
+.approval-process-generic__rows {
+  margin-top: $space-2;
 }
 
 .approval-process-generic__compact-reject {

@@ -1642,7 +1642,7 @@ onBeforeUnmount((): void => {
       <ScrollArea class="flex-1" :class="{ 'min-h-0': isSourceMode }">
         <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
         <RefreshProgressBar :active="loading && Boolean(invoiceInfo)" label="正在刷新发票详情…" />
-        <div class="invoice-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="invoice-detail-sheet__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <template v-if="loading && !invoiceInfo">
             <DetailSheetSkeleton :cards="2" />
           </template>
@@ -2104,7 +2104,7 @@ onBeforeUnmount((): void => {
                     </template>
                   </DetailFieldTable>
                   <!-- 记录信息：谁申请、谁审、什么时候 -->
-                  <DetailRecordMeta v-if="invoiceInfo">
+                  <DetailRecordMeta v-if="invoiceInfo" offset>
                     <span class="record-meta__who">
                       <PersonAvatar
                         :name="invoiceInfo.applicant_name"

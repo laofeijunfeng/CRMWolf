@@ -289,7 +289,7 @@
         />
         <!-- 桌面纸面顶栏：< 768px 整块隐藏（由移动顶栏与属性卡承担）；右侧 64px 预留关闭按钮 -->
         <DetailSheetTitle v-if="drillTarget === null" class="sr-only">{{ approvalSheetTitle }}</DetailSheetTitle>
-        <DetailSheetHead class="pr-16">
+        <DetailSheetHead>
           <DetailHero
             :title="selectedApproval ? approvalSubjectTitle : '审批详情'"
             :initial="approvalHeaderInitial"
@@ -310,7 +310,7 @@
 
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
-          <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-4 p-space-6">
+          <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
             <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
               <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
                 <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
@@ -616,11 +616,12 @@
                 </button>
               </template>
             </MobileAttributeCard>
-            <!-- 审批流程；抄送详情只展示流程，不挂载任何审批操作控件。<768px 沿用卡片皮肤，桌面为纸面分组（内容只渲染一份）。 -->
+            <!-- 审批进度；抄送详情只展示流程，不挂载任何审批操作控件。<768px 沿用卡片皮肤 + 竖向步骤条，
+                 桌面和单据抽屉同一套：只读进度点 + 纸面事件行（内容只渲染一份）。 -->
             <component
               :is="isMobile ? 'section' : DetailGroup"
               v-if="selectedApproval && (activeTab === 'cc' || selectedApprovalEntityId !== null)"
-              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批流程' }"
+              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批进度', class: 'approval-process-group' }"
               :class="{ 'order-first': activeTab === 'cc' }"
             >
               <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
@@ -643,16 +644,28 @@
                   </ErrorState>
                 </div>
                 <ApprovalProcessStepper
-                  v-else-if="activeTab === 'cc' && activeApprovalDetail"
+                  v-else-if="activeTab === 'cc' && isMobile && activeApprovalDetail"
                   :records="ccDetail?.records ?? []"
                   :cc-deliveries="ccDetail?.cc_deliveries ?? []"
                   :is-pending="activeApprovalDetail.status === 'PENDING'"
                   :current-node-name="activeApprovalDetail.current_node_name ?? ''"
                 />
+                <template v-else-if="activeTab === 'cc' && activeApprovalDetail">
+                  <ProgressDots :steps="approvalRecordSteps(ccDetail?.records ?? [], activeApprovalDetail.current_node_name ?? '', activeApprovalDetail.status === 'PENDING')" />
+                  <ApprovalRecordRows
+                    class="approval-cc-rows"
+                    :records="ccDetail?.records ?? []"
+                    :cc-deliveries="ccDetail?.cc_deliveries ?? []"
+                    :current-node-name="activeApprovalDetail.current_node_name ?? ''"
+                    :is-pending="activeApprovalDetail.status === 'PENDING'"
+                  />
+                </template>
                 <ApprovalProcessGeneric
                   v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
                   :entity-type="selectedApproval.business_type"
                   :entity-id="selectedApprovalEntityId"
+                  :compact="!isMobile"
+                  :show-records="!isMobile"
                   :can-approve="activeTab === 'pending'"
                   :is-submitter="activeTab === 'submitted'"
                   :mobile-footer-target="isMobile && !showBusinessActionFooter ? approvalMobileFooterRef : null"
@@ -872,6 +885,7 @@ import {
   FileRow,
   InfoRow,
   MobileDetailBar,
+  ProgressDots,
   SpecTable,
   TitleCard,
   type DetailInfoItem,
@@ -887,6 +901,8 @@ import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmw
 import { formatFileSize, getFileIcon } from '@/components/crmwolf/filePreview'
 import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalRecordRows from '@/components/ApprovalRecordRows.vue'
+import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import ApprovalEntityName from '@/components/ApprovalEntityName.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
@@ -2567,5 +2583,16 @@ watch(rows, async () => {
 .billing-copy-amount {
   text-decoration: inherit;
   text-underline-offset: inherit;
+}
+
+// 桌面：审批进度是正文里单独一段（正文间距 24 已在上面），不再叠分组的 12px 上内边距
+@media (min-width: $bp-sm) {
+  .approval-process-group {
+    padding-top: 0;
+  }
+}
+
+.approval-cc-rows {
+  margin-top: $space-2;
 }
 </style>
