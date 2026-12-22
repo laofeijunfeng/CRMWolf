@@ -418,7 +418,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '客户名称',
     type: 'text',
     group: 'basic',
-    column: { width: '256px' },
+    // 默认七列在 1440 下要装进 1169px（表格不收缩，超出会横向滚动、右侧固定的操作列盖住「授权」的尾巴）
+    column: { width: '224px' },
     filter: true,
     sort: true
   },
@@ -428,7 +429,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'enum',
     group: 'basic',
     options: customerStatusFilterOptions,
-    column: { width: '164px' },
+    column: { width: '148px' },
     filter: { operators: ['eq', 'neq', 'in', 'not_in'] },
     sort: true
   },
@@ -468,7 +469,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'enum',
     group: 'basic',
     options: ownerFieldOptions.value,
-    column: { width: '148px' },
+    column: { width: '136px' },
     filter: { apiKey: 'owner_id' },
     sort: { apiKey: 'owner_id' }
   },
@@ -487,7 +488,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '城市',
     type: 'text',
     group: 'basic',
-    column: { width: '80px' },
+    column: { width: '72px' },
     filter: true,
     sort: true
   },
@@ -674,7 +675,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '授权',
     type: 'date',
     group: 'license',
-    column: { width: '224px' },
+    column: { width: '200px' },
     filter: true,
     sort: true,
     export: true
