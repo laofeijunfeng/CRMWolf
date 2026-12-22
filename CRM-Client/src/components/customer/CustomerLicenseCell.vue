@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * 客户列表「授权」格：小账本两行，最紧急的产品在上。
- * - 第一行：产品名在左，倒计时靠右；需要关注的用对应颜色（授权类型不放这里，留给产品名）。
- * - 第二行：一个产品写「类型 · 人数」，两个产品写第二个产品，三个及以上写一句话。
+ * - 第一行：产品名 + 授权类型在左，倒计时靠右；需要关注的用对应颜色。
+ * - 第二行：一个产品写人数，两个产品写第二个产品，三个及以上写一句话。
  * 没有授权：第一行「未授权」，第二行「—」。
  */
 import { computed } from 'vue'
@@ -35,9 +35,7 @@ const secondLine = computed<{ name: string; type: string; value: string; tone: s
   if (unlicensed.value) return { text: '—' }
   if (entries.value.length === 1) {
     const users = first.value?.authorized_users
-    const type = typeLabel(first.value as CustomerLicenseItem)
-    const count = users == null ? '—' : `${users} 人`
-    return { text: type === '' ? count : `${type} · ${count}` }
+    return { text: users == null ? '—' : `${users} 人` }
   }
   if (entries.value.length === 2 && second.value !== undefined) {
     return {
@@ -61,6 +59,7 @@ const isProductLine = (line: typeof secondLine.value): line is { name: string; t
     </span>
     <span v-else class="customer-license-cell__line">
       <span class="customer-license-cell__name">{{ licenseProductName(first) }}</span>
+      <span class="customer-license-cell__type">{{ typeLabel(first) }}</span>
       <span class="customer-license-cell__value" :data-tone="licenseAttention(first, today)">{{ licenseCountdownText(first, 'compact', today) }}</span>
     </span>
     <span v-if="secondLine !== null && isProductLine(secondLine)" class="customer-license-cell__line is-second">
