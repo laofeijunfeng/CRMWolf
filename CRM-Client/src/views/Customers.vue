@@ -18,6 +18,7 @@
  * - ✅ 保留业务逻辑（退回公海、输单、赢单等）
  */
 import { ref, reactive, computed, onMounted, watch, watchEffect, type Component } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
@@ -404,6 +405,11 @@ const paymentHealthOptions = [
   { value: 'NONE', label: '无有效合同' },
 ]
 
+// 表格不收缩：七列合计 1256px，1512 以下的窗口放不下，右侧固定的操作列会盖住「授权」的尾部
+// （名字右边一大块空白、到期日看不见）。窄桌面默认只留任务必需的五列，城市 / 主要联系人
+// 仍可在列设置里打开；用户自己设过的列偏好优先于这里的默认值。
+const showsEveryColumn = useMediaQuery('(min-width: 1512px)')
+
 const fields = computed<ListFieldDefinition[]>(() => defineListFields([
   // 基础信息
   {
@@ -418,7 +424,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '客户名称',
     type: 'text',
     group: 'basic',
-    column: { width: '256px' },
+    // 五列最小合计 996px：1280 的窗口也放得下（更宽时各列按比例拉伸）
+    column: { width: '224px' },
     filter: true,
     sort: true
   },
@@ -428,7 +435,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'enum',
     group: 'basic',
     options: customerStatusFilterOptions,
-    column: { width: '164px' },
+    column: { width: '152px' },
     filter: { operators: ['eq', 'neq', 'in', 'not_in'] },
     sort: true
   },
@@ -437,7 +444,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '主要联系人',
     role: 'decoration',
     group: 'basic',
-    column: { width: '136px' },
+    column: { width: '136px', visible: showsEveryColumn.value },
     filter: false,
     sort: false,
     export: false
@@ -487,7 +494,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     label: '城市',
     type: 'text',
     group: 'basic',
-    column: { width: '80px' },
+    column: { width: '80px', visible: showsEveryColumn.value },
     filter: true,
     sort: true
   },
