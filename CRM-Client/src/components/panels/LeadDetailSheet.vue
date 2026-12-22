@@ -711,7 +711,7 @@ watch(
 // 左右各向外伸 8px 让悬停带和分组发丝线同宽，正文仍和分组内容同一条左边线；滚动条细且不占位
 .lead-follow-ups {
   margin: 0 -8px;
-  padding: 0 8px 8px;
+  padding: 0 0 8px;
   scrollbar-width: thin;
 }
 </style>
