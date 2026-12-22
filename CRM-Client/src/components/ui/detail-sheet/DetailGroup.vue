@@ -25,6 +25,8 @@ interface Props {
   contained?: boolean | undefined
   /** <768px 时渲染为旧 ListCard 子面板卡片皮肤（桌面不受影响） */
   mobileCard?: boolean | undefined
+  /** 不画标题行（内容自己就能说明是什么，比如客户详情的业务旅程页签——＋ 在页签条右端） */
+  showHead?: boolean | undefined
   class?: string | undefined
 }
 
@@ -37,6 +39,7 @@ const props = withDefaults(defineProps<Props>(), {
   actionAriaLabel: undefined,
   contained: false,
   mobileCard: false,
+  showHead: true,
   class: undefined,
 })
 
@@ -47,8 +50,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section :class="cn('grp', contained && 'grp--contained', mobileCard && 'grp--mobile-card', props.class)">
-    <div class="grp__head">
+  <section :class="cn('grp', contained && 'grp--contained', mobileCard && 'grp--mobile-card', !showHead && 'grp--headless', props.class)">
+    <div v-if="showHead" class="grp__head">
       <h3 class="grp__title">
         <component :is="icon" v-if="icon" class="grp__icon" aria-hidden="true" />
         <span>{{ title }}<template v-if="count !== undefined"><span class="grp__dot"> · </span><span class="grp__count" :data-testid="countTestId">{{ count }}</span></template></span>
@@ -94,6 +97,11 @@ const emit = defineEmits<{
   & + & {
     border-top: 1px solid var(--hairline);
   }
+}
+
+// 没有标题行时不再留标题上方的那 12px：内容直接落在段落间距上
+.grp--headless {
+  padding-top: 0;
 }
 
 .grp--contained {

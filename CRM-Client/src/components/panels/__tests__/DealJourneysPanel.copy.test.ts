@@ -103,18 +103,14 @@ describe('DealJourneysPanel', () => {
     expect(highlighted.get('[data-list-card-row-id="dj_4"]').attributes('aria-current')).toBe('true')
   })
 
-  it('moves add into a title-row icon button reading「添加商机」and writes「还没有业务旅程」when empty', async () => {
+  it('draws no group head on desktop (the ＋ lives in the tab row) and writes「还没有业务旅程」when empty', async () => {
     const wrapper = mount(DealJourneysPanel, {
       props: { customerId: 'cus_1', journeys: [], showAdd: true },
     })
 
-    const addButton = wrapper.get('[aria-label="添加商机"]')
-    expect(addButton.text()).toBe('')
-    await addButton.trigger('click')
-    expect(wrapper.emitted('add')).toHaveLength(1)
+    // 桌面：这一段就是页签里的清单，没有「业务旅程 · N ＋」标题行
+    expect(wrapper.find('.grp__head').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="添加商机"]').exists()).toBe(false)
     expect(wrapper.get('[role="status"]').text()).toBe('还没有业务旅程')
-
-    const readOnly = mount(DealJourneysPanel, { props: { customerId: 'cus_1', journeys: [] } })
-    expect(readOnly.find('[aria-label="添加商机"]').exists()).toBe(false)
   })
 })

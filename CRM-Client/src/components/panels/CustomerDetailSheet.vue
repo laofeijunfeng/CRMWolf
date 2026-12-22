@@ -2026,7 +2026,20 @@ const focusAddLabel = computed<string>(() => {
             :active-tab="activePanel"
             class="w-full"
             @update:activeTab="handleTabChange"
-          />
+          >
+            <!-- 业务旅程页签的「新建商机」：和页签同一行、靠右；清单本身不再有分组标题 -->
+            <template v-if="activePanel === 'journeys' && canCreateOpportunityForCustomer" #actions>
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="customer-journeys-add"
+                @click="handleCreateOpportunity"
+              >
+                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+                新建商机
+              </Button>
+            </template>
+          </ContextTabs>
         </DetailSheetHead>
 
         <!-- Content -->
@@ -2643,7 +2656,7 @@ const focusAddLabel = computed<string>(() => {
                 :journeys="journeys"
                 :highlighted-journey-id="focus?.kind === 'journey' ? focus.journeyId : highlightedJourneyId"
                 :restore-focus-journey-id="restoreFocusJourneyId"
-                :show-add="canCreateOpportunityForCustomer"
+                :show-add="isMobile && canCreateOpportunityForCustomer"
                 :can-copy="canCreateOpportunityForCustomer"
                 @add="handleCreateOpportunity"
                 @view="handleViewJourney"
