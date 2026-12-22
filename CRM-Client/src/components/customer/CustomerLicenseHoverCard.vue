@@ -150,16 +150,16 @@ const handleViewAll = (): void => {
 </template>
 
 <style scoped lang="scss">
+// 触发器只是悬停卡的挂点：铺满格子、不画圆角也不裁字（省略由格子里自己的文本列处理），和状态列的触发器一致
 .customer-license-hover-trigger {
   display: block;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   text-align: left;
-  overflow: hidden;
   cursor: pointer;
 
   &:focus-visible {
