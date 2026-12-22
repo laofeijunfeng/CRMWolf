@@ -33,14 +33,14 @@ describe('CustomerLicenseCell', () => {
         ]
       }
     })
-    expect(lines(wrapper)).toEqual(['协同办公 试用 剩 12 天', '数据平台 正式 永久'])
+    expect(lines(wrapper)).toEqual(['协同办公 剩 12 天', '数据平台 正式 永久'])
     expect(wrapper.findAll('.customer-license-cell__value')[0]?.attributes('data-tone')).toBe('warning')
     expect(wrapper.findAll('.customer-license-cell__value')[1]?.attributes('data-tone')).toBe('neutral')
   })
 
   it('writes the user count as the second line when there is exactly one product', () => {
     const wrapper = mount(CustomerLicenseCell, { props: { today, licenses: [item({ authorized_users: 40 })] } })
-    expect(lines(wrapper)).toEqual(['数据平台 正式 2027-06-30', '40 人'])
+    expect(lines(wrapper)).toEqual(['数据平台 2027-06-30', '正式 · 40 人'])
   })
 
   it('summarizes the rest in one sentence from three products on', () => {
@@ -50,7 +50,7 @@ describe('CustomerLicenseCell', () => {
     licenses[0] = item({ product_public_id: 'p0', product_name: '数据平台', expiry_date: '2026-12-11' })
     licenses[1] = item({ license_type: 'TRIAL', product_public_id: 'p1', product_name: '云盘', expiry_date: '2027-01-05' })
     const wrapper = mount(CustomerLicenseCell, { props: { today, licenses } })
-    expect(lines(wrapper)).toEqual(['数据平台 正式 已过期 5 天', '其余 9 个，最早 剩 20 天'])
+    expect(lines(wrapper)).toEqual(['数据平台 已过期 5 天', '其余 9 个，最早 剩 20 天'])
   })
 
   it('writes 未授权 and a dash when nothing is licensed', () => {
