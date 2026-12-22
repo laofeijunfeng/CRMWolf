@@ -488,7 +488,7 @@ watch(
                       <TooltipContent>添加跟进</TooltipContent>
                     </Tooltip>
                   </template>
-                  <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
+                  <div ref="followUpListContainerRef" class="lead-follow-ups max-h-[400px] overflow-y-auto">
                     <FollowUpList
                       :follow-ups="followUps"
                       :loading="false"
@@ -706,4 +706,12 @@ watch(
   }
 }
 
+
+// 跟进记录：最多 400px 高，超过在组内滚动（打开 / 切换 / 新增时滚到最新一条）；
+// 左右各向外伸 8px 让悬停带和分组发丝线同宽，正文仍和分组内容同一条左边线；滚动条细且不占位
+.lead-follow-ups {
+  margin: 0 -8px;
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+}
 </style>

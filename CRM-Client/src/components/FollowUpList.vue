@@ -45,35 +45,24 @@
                 'is-expanded': isContentExpanded(followUp.id)
               }"
             >
-              <HoverInfo side="top" align="start" content-class="follow-up-content-hover-card">
-                <template #trigger>
-                  <p
-                    :ref="(el) => setContentElement(followUp.id, el)"
-                    class="follow-up-content"
-                    :class="{ 'follow-up-content--expanded': isContentExpanded(followUp.id) }"
-                  >
-                    {{ getPrimaryContent(followUp) }}
-                  </p>
-                </template>
-                <div class="follow-up-hover-text follow-up-hover-text--preline">
-                  {{ followUp.source_content || getPrimaryContent(followUp) }}
-                </div>
-              </HoverInfo>
-              <Tooltip v-if="hasContentOverflow(followUp.id)">
-                <TooltipTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    class="content-expand-btn"
-                    :aria-expanded="isContentExpanded(followUp.id)"
-                    :aria-label="isContentExpanded(followUp.id) ? '收起活动内容' : '展开活动内容'"
-                    @click.stop="toggleContentExpanded(followUp.id)"
-                  >
-                    <component :is="isContentExpanded(followUp.id) ? ChevronUp : ChevronDown" class="content-expand-icon" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{{ isContentExpanded(followUp.id) ? '收起' : '展开' }}</TooltipContent>
-              </Tooltip>
+              <p
+                :ref="(el) => setContentElement(followUp.id, el)"
+                class="follow-up-content"
+                :class="{ 'follow-up-content--expanded': isContentExpanded(followUp.id) }"
+              >
+                {{ getPrimaryContent(followUp) }}
+              </p>
+              <Button
+                v-if="hasContentOverflow(followUp.id)"
+                variant="ghost"
+                size="icon-sm"
+                class="content-expand-btn"
+                :aria-expanded="isContentExpanded(followUp.id)"
+                :aria-label="isContentExpanded(followUp.id) ? '收起活动内容' : '展开活动内容'"
+                @click.stop="toggleContentExpanded(followUp.id)"
+              >
+                <component :is="isContentExpanded(followUp.id) ? ChevronUp : ChevronDown" class="content-expand-icon" />
+              </Button>
             </div>
             <div
               v-if="shouldShowEffectiveness(followUp) || canProcess(followUp) || canDelete(followUp)"
@@ -197,37 +186,28 @@
             </Button>
           </div>
 
-          <HoverInfo side="bottom" align="start" content-class="follow-up-meta-hover-card">
-            <template #trigger>
-              <div class="follow-up-meta" tabindex="0">
-                <span class="meta-item">
-                  <User class="meta-icon" />
-                  {{ getCreatorName(followUp) }}
-                </span>
-                <span class="meta-separator">·</span>
-                <span>{{ followUp.method }}</span>
-                <span class="meta-separator">·</span>
-                <span>{{ formatTime(followUp.created_time) }}</span>
-                <template v-if="hasText(followUp.next_follow_time)">
-                  <span class="meta-separator">·</span>
-                  <span class="meta-item">
-                    <CalendarClock class="meta-icon" />
-                    {{ formatShortDate(followUp.next_follow_time) }}
-                  </span>
-                </template>
-                <template v-if="hasText(stripInternalActionIds(followUp.next_action))">
-                  <span class="meta-separator">·</span>
-                  <span class="meta-next-action">{{ stripInternalActionIds(followUp.next_action) }}</span>
-                </template>
-              </div>
+          <!-- 署名行：谁 · 方式 · 时间 · 下次跟进 · 下一步，直接写全，不弹悬浮卡 -->
+          <div class="follow-up-meta">
+            <span class="meta-item">
+              <User class="meta-icon" />
+              {{ getCreatorName(followUp) }}
+            </span>
+            <span class="meta-separator">·</span>
+            <span>{{ followUp.method }}</span>
+            <span class="meta-separator">·</span>
+            <span>{{ formatTime(followUp.created_time) }}</span>
+            <template v-if="hasText(followUp.next_follow_time)">
+              <span class="meta-separator">·</span>
+              <span class="meta-item">
+                <CalendarClock class="meta-icon" />
+                {{ formatShortDate(followUp.next_follow_time) }}
+              </span>
             </template>
-            <div class="follow-up-meta-card">
-              <div v-for="item in getMetaRows(followUp)" :key="item.label" class="follow-up-meta-card-row">
-                <span>{{ item.label }}</span>
-                <strong>{{ item.value }}</strong>
-              </div>
-            </div>
-          </HoverInfo>
+            <template v-if="hasText(stripInternalActionIds(followUp.next_action))">
+              <span class="meta-separator">·</span>
+              <span class="meta-next-action">{{ stripInternalActionIds(followUp.next_action) }}</span>
+            </template>
+          </div>
         </div>
       </div>
     </div>
@@ -515,24 +495,6 @@ const formatShortDate = (dateStr: string): string => {
   const date = new Date(dateStr)
   return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
 }
-
-const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => {
-  const meta = [
-    { label: '跟进人', value: getCreatorName(followUp) },
-    { label: '类型', value: followUp.method },
-    { label: '时间', value: formatTime(followUp.created_time) }
-  ]
-
-  if (hasText(followUp.next_follow_time)) {
-    meta.push({ label: '下次跟进', value: formatShortDate(followUp.next_follow_time) })
-  }
-  const cleanNextAction = stripInternalActionIds(followUp.next_action)
-  if (hasText(cleanNextAction)) {
-    meta.push({ label: '下一步', value: cleanNextAction })
-  }
-
-  return meta
-}
 </script>
 
 <style scoped lang="scss">
@@ -550,40 +512,41 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   flex-direction: column;
 }
 
+// 纸面行：和入口行展开块里的记录行同一规格——小图标片 + 正文，行间只有发丝线，悬停带是直边的整行；
+// 宿主给清单左右各向外伸 8px（.lead-follow-ups），正文和分组内容同一条左边线
 .follow-up-item {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: $space-2;
+  grid-template-columns: var(--entry-record-icon) minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
   min-height: var(--touch-target);
-  padding: $space-2 $space-4;
-  border-bottom: 1px solid hsl(var(--border));
+  padding: 8px;
   transition: background var(--duration-base) var(--ease-standard);
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+  }
 
   &:hover {
     background: var(--wash-hover);
   }
-
-  &:last-child {
-    border-bottom: none;
-  }
 }
 
 .follow-up-method {
-  width: 28px;
-  height: 28px;
-  margin-top: 1px;
+  width: var(--entry-record-icon);
+  height: var(--entry-record-icon);
+  margin-top: 2px;
   border-radius: var(--radius-sm);
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: help;
 }
 
 .method-icon {
-  width: 15px;
-  height: 15px;
+  width: 12px;
+  height: 12px;
 }
 
 .follow-up-body {
@@ -610,14 +573,15 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   margin: 0;
   color: hsl(var(--foreground));
   font-size: var(--font-size-body);
-  line-height: 20px;
-  font-weight: 500;
+  line-height: var(--line-height-body);
+  font-weight: 400;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
-  cursor: help;
 }
 
 .follow-up-content-cell.is-expandable .follow-up-content {
@@ -633,6 +597,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   line-clamp: unset;
 }
 
+// 展开 / 收起：幽灵图标钮，不加边框和底色，可展开时一直在（不只悬停才出现）
 .content-expand-btn {
   position: absolute;
   right: 0;
@@ -642,68 +607,15 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   min-width: 24px !important;
   padding: 0 !important;
   color: hsl(var(--muted-foreground));
-  background: hsl(var(--card)) !important;
-  border: 1px solid hsl(var(--border));
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-standard), background var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
 
   &:hover {
-    color: hsl(var(--muted-foreground));
-    background: var(--wash-hover) !important;
+    color: hsl(var(--foreground));
   }
 }
 
 .content-expand-icon {
   width: 14px;
   height: 14px;
-}
-
-.follow-up-item:hover .content-expand-btn,
-.content-expand-btn:focus-visible,
-.follow-up-content-cell.is-expanded .content-expand-btn {
-  opacity: 1;
-}
-
-:global(.follow-up-content-hover-card) {
-  width: 320px;
-  max-width: min(320px, calc(100vw - 32px));
-  padding: $space-2 $space-3;
-}
-
-:global(.follow-up-meta-hover-card) {
-  width: 280px;
-  padding: $space-2 $space-3;
-}
-
-.follow-up-hover-text {
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-}
-
-.follow-up-hover-text--preline {
-  white-space: pre-wrap;
-}
-
-.follow-up-meta-card {
-  display: grid;
-  gap: $space-1;
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-}
-
-.follow-up-meta-card-row {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: $space-2;
-  color: hsl(var(--muted-foreground));
-
-  strong {
-    min-width: 0;
-    color: hsl(var(--muted-foreground));
-    font-weight: 500;
-    overflow-wrap: anywhere;
-  }
 }
 
 .processing-error {
@@ -717,7 +629,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   align-items: center;
   gap: 2px;
   min-width: 24px;
-  margin-top: -4px;
+  margin-top: -2px;
 }
 
 .effectiveness-indicator {
@@ -793,17 +705,17 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
   white-space: pre-wrap;
 }
 
+// 署名行直接写全（可换行），不再靠悬浮卡补全
 .follow-up-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: $space-1;
+  column-gap: $space-1;
+  row-gap: 2px;
   min-width: 0;
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: var(--line-height-caption);
 }
 
 .meta-item {
@@ -825,8 +737,7 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
 
 .meta-next-action {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .delete-btn,
@@ -861,8 +772,8 @@ const getMetaRows = (followUp: FollowUp): { label: string; value: string }[] => 
 
 .follow-up-item:hover .delete-btn,
 .follow-up-item:hover .process-btn,
-.delete-btn:focus-visible,
-.process-btn:focus-visible {
+.follow-up-item:focus-within .delete-btn,
+.follow-up-item:focus-within .process-btn {
   opacity: 1;
 }
 
