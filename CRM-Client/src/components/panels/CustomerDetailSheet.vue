@@ -90,7 +90,7 @@ import {
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { formatProductIntentName } from '@/utils/productIntent'
-import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberResponse, type CustomerRelationResponse } from '@/api/customer'
+import customerApi, { type CustomerDetailResponse, type ContactResponse, type CustomerMemberAccessLevel, type CustomerMemberResponse, type CustomerRelationResponse } from '@/api/customer'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { formatCompactCurrency } from '@/utils/format'
 import {
@@ -229,6 +229,8 @@ watch(selectedJourneyId, (journeyId) => {
 const invoiceTitles = ref<InvoiceTitleResponse[]>([])
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerMembers = ref<CustomerMemberResponse[]>([])
+/** 最近一次成功加载成员列表的客户 (public id)；旅程宿主只对这一个客户下「是 / 不是成员」的结论 (CRM-302) */
+const customerMembersLoadedFor = ref<string | null>(null)
 const customerRelations = ref<CustomerRelationResponse[]>([])
 const customerTradeParties = ref<TradePartyResponse[]>([])
 const entityChangeNewEntities = computed(() => getEntityChangeNewEntityRelations(customerRelations.value))
@@ -479,6 +481,17 @@ const canManageCustomerMembers = computed(() => canUseCustomerRight('member'))
 const canEditCurrentCustomer = computed(() => canUseCustomerRight('profile'))
 const canManageContacts = computed(() => canUseCustomerRight('contact'))
 const canEditCustomerBilling = computed(() => canUseCustomerRight('billing'))
+
+/**
+ * 旅程宿主拿当前用户在本客户的协作成员级别判合同只读 (CRM-302)。
+ * 本客户的成员列表加载成功过就给值或 null (已确认不是成员), 同一客户重载期间沿用上一次的结论, 不让旅程闪回;
+ * 没加载成功过、替其他客户签约的旅程都给 undefined, 交回旅程组件自己解析, 避免把「还不知道」当成「不是成员」。
+ */
+const journeyHostCustomerMemberLevel = computed<CustomerMemberAccessLevel | null | undefined>(() => {
+  if (selectedTradePartyJourney.value !== null || props.customerId === null) return undefined
+  if (customerMembersLoadedFor.value !== props.customerId) return undefined
+  return currentCustomerMember.value?.access_level ?? null
+})
 const canCreateActivity = computed(() => canUseCustomerRight('followUp'))
 
 const canCreateContact = computed(() => canManageContacts.value)
@@ -715,7 +728,10 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (isCurrentPanelLoad('tradePartyJourneys')) tradePartyJourneys.value = tradePartyJourneysData
     if (isCurrentPanelLoad('invoiceTitles')) invoiceTitles.value = invoiceTitlesData.invoice_titles ?? []
     if (isCurrentPanelLoad('deployments')) deployments.value = deploymentsData
-    if (isCurrentPanelLoad('customerMembers')) customerMembers.value = customerMembersData
+    if (isCurrentPanelLoad('customerMembers')) {
+      customerMembers.value = customerMembersData
+      if (customerMembersResult.status === 'fulfilled') customerMembersLoadedFor.value = customerId
+    }
     if (isCurrentPanelLoad('customerRelations')) customerRelations.value = customerRelationsData
     if (isCurrentPanelLoad('customerTradeParties')) customerTradeParties.value = customerTradePartiesData
     CUSTOMER_DETAIL_PANELS.forEach((panel) => {
@@ -773,7 +789,10 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
     case 'deployments':
       return runPanelRequest(panel, '部署信息', () => deploymentApi.list(customerId), (data) => { deployments.value = data })
     case 'customerMembers':
-      return runPanelRequest(panel, '客户团队', () => customerApi.getCustomerMembers(customerId), (data) => { customerMembers.value = data })
+      return runPanelRequest(panel, '客户团队', () => customerApi.getCustomerMembers(customerId), (data) => {
+        customerMembers.value = data
+        customerMembersLoadedFor.value = customerId
+      })
     case 'customerRelations':
       return runPanelRequest(panel, '关联客户', () => customerApi.getCustomerRelations(customerId), (data) => { customerRelations.value = data })
     case 'customerTradeParties':
@@ -1954,6 +1973,7 @@ const focusAddLabel = computed<string>(() => {
           :context-prefix="customerId === null ? [] : [createCustomerContextNode(customerId)]"
           embedded
           :can-edit-customer-billing="selectedTradePartyJourney !== null ? null : canEditCustomerBilling"
+          :customer-member-level="journeyHostCustomerMemberLevel"
           @close="handleContextClose"
           @refresh="handleJourneyDetailRefresh"
           @view-customer="handleJourneyHostViewCustomer"
@@ -2719,6 +2739,7 @@ const focusAddLabel = computed<string>(() => {
             hide-header
             :max-depth="2"
             :can-edit-customer-billing="selectedTradePartyJourney !== null ? null : canEditCustomerBilling"
+            :customer-member-level="journeyHostCustomerMemberLevel"
             @close="closeFocus"
             @refresh="handleJourneyDetailRefresh"
             @view-customer="handleJourneyHostViewCustomer"

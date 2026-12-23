@@ -15,9 +15,11 @@ vi.mock('@/stores/user', () => ({
 }))
 
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean } => ({
+  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean; hasAnyPermission: (codes: string[]) => boolean } => ({
     canEditAll: (): boolean => false,
-    canEditOwn: (): boolean => true
+    canEditOwn: (): boolean => true,
+    // 没有任何「查看所有」权限：只读判定 (CRM-302) 只认合同负责人
+    hasAnyPermission: (): boolean => false
   })
 }))
 vi.mock('@/components/ui/dialog', () => ({

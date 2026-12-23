@@ -531,7 +531,7 @@ def test_detail_returns_approval(
     db_session, client, seed_invoice_draft, seed_invoice_flow_with_finance_node, monkeypatch,
 ):
     monkeypatch.setattr(approval_crud, "_batch_entity_summaries", lambda db, approvals, team_id: {})
-    monkeypatch.setattr(approvals_api, "_build_approval_entity_detail", lambda approval, db: {})
+    monkeypatch.setattr(approvals_api, "_build_approval_entity_detail", lambda approval, db, **kwargs: {})
 
     r = client.post(
         f"/v1/approvals/INVOICE/{seed_invoice_draft.id}/submit",

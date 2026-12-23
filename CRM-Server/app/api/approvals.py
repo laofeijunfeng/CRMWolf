@@ -14,11 +14,14 @@ from sqlalchemy.orm import Session
 from app.constants.business_types import BusinessType, is_valid_business_type
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
+    ContractFinanceView,
+    contract_finance_view,
     get_current_active_user,
     get_current_user_team,
     get_view_scope,
     require_permission,
     user_can_view_customer,
+    user_is_customer_collaborator,
 )
 from app.core.list_export import (
     APPROVALS_LIST_EXPORT_CATALOG,
@@ -70,6 +73,7 @@ from app.schemas.approval_generic import (
 from app.schemas.approval_generic import (
     ApprovalSubmitRequest as GenericApprovalSubmitRequest,
 )
+from app.schemas.contract import fulfillment_snapshot_for_view
 from app.schemas.list_export import ApprovalListExportRequest
 from app.services.approval_adapter import get_adapter, get_approval_customer_id
 from app.services.approval_routing import (
@@ -86,6 +90,7 @@ from app.utils.public_id import is_opportunity_public_id
 if TYPE_CHECKING:
     from decimal import Decimal
 
+    from app.services.contract_change import ContractFinancialSnapshot
     from app.services.outbound_notification_job_service import OutboundNotificationJobRequest
 
 
@@ -1461,9 +1466,9 @@ def _check_approval_detail_permissions(
     approval: Approval,
     current_user: User,
     team_id: int,
-) -> None:
-    """审批详情允许提交人、当前审批人、已处理人只读\uff1b财务单据另按模块查看权限及数据范围放行\uff0c
-    其他单据另按客户可见性放行。"""
+) -> str | None:
+    """审批详情允许提交人、当前审批人、已处理人只读; 财务单据另按模块查看权限及数据范围放行,
+    其他单据另按客户可见性放行。以「该客户协作成员」身份放行时返回 "collaborator": 只读, 财务数字另行裁剪。"""
     if approval.team_id != team_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="审批流程不存在")
     user_id_str = str(current_user.id)
@@ -1472,14 +1477,14 @@ def _check_approval_detail_permissions(
     finance_scope = get_view_scope(db, current_user.id, team_id, finance_module) if finance_module else None
 
     if finance_scope == "all":
-        return
+        return None
     if approval.submitter_id == user_id_str:
-        return
+        return None
 
     if is_participant(db, approval, current_user.id, ApprovalParticipantKind.APPROVER) or is_participant(
         db, approval, int(current_user.id), ApprovalParticipantKind.CC,
     ):
-        return
+        return None
 
     has_processed_record = db.query(ApprovalRecord.id).filter(
         ApprovalRecord.team_id == team_id,
@@ -1488,7 +1493,7 @@ def _check_approval_detail_permissions(
         ApprovalRecord.action != ApprovalAction.SUBMIT,
     ).first()
     if has_processed_record:
-        return
+        return None
 
     try:
         adapter = get_adapter(business_type)
@@ -1501,11 +1506,18 @@ def _check_approval_detail_permissions(
             and entity is not None
             and _finance_approval_scope_owner_id(db, business_type, entity, team_id) == user_id_str
         ):
-            return
+            return None
+        # 合同类单据 (合同 / 合同变更 / 合同撤销) 对该客户的有效协作成员只读开放 (CRM-302)
+        if finance_module == "contract" and entity is not None:
+            contract_customer_id = get_approval_customer_id(db, business_type, entity)
+            if contract_customer_id and user_is_customer_collaborator(
+                db, team_id, contract_customer_id, current_user.id
+            ):
+                return "collaborator"
     else:
         customer_id = get_approval_customer_id(db, business_type, entity)
         if customer_id and user_can_view_customer(db, team_id, customer_id, current_user.id):
-            return
+            return None
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -1528,7 +1540,9 @@ def _check_approval_detail_permissions(
 # ============================================================================
 
 
-def _serialize_generic_approval(approval: Approval, db: Session) -> dict[str, object]:
+def _serialize_generic_approval(
+    approval: Approval, db: Session, *, collaborator: User | None = None,
+) -> dict[str, object]:
     """通用审批实例序列化 —— 不依赖 contract_id\uff08INVOICE/PAYMENT 该字段为 None\uff09。
 
     复刻 `/contracts/{contract_id}/detail`\uff08:950-1039\uff09关键字段\uff0c但 contract_id 可空、
@@ -1599,7 +1613,7 @@ def _serialize_generic_approval(approval: Approval, db: Session) -> dict[str, ob
     if approval.business_id:
         summaries = approval_crud._batch_entity_summaries(db, [approval], cast("int", approval.team_id))
         summary = summaries.get((cast("str", approval.business_type), cast("int", approval.business_id)))
-    entity_detail = _build_approval_entity_detail(approval, db)
+    entity_detail = _build_approval_entity_detail(approval, db, collaborator=collaborator)
 
     return {
         "id": approval.id,
@@ -1671,9 +1685,32 @@ def _payment_composition_detail(record: PaymentRecord) -> dict[str, int | float]
     }
 
 
-def _build_approval_entity_detail(approval: Approval, db: Session) -> dict[str, object]:
+def _approval_financial_snapshot(
+    snapshot: "ContractFinancialSnapshot | None", finance_view: ContractFinanceView | None,
+) -> dict[str, str] | None:
+    """合同变更审批里的财务快照; 协作成员只读时回款、发票数字各按可见性置零, 都看不到就不给."""
+    from decimal import Decimal
+
+    if snapshot is None:
+        return None
+    hidden = Decimal("0.00")
+    paid = snapshot.paid_amount if finance_view is None or finance_view.payment else hidden
+    invoiced = snapshot.invoiced_amount if finance_view is None or finance_view.invoice else hidden
+    planned = snapshot.planned_amount if finance_view is None or finance_view.payment else hidden
+    floor = snapshot.floor_amount if finance_view is None else max(paid, invoiced, planned)
+    return {
+        "paid_amount": str(paid),
+        "invoiced_amount": str(invoiced),
+        "planned_amount": str(planned),
+        "floor_amount": str(floor),
+    }
+
+
+def _build_approval_entity_detail(
+    approval: Approval, db: Session, *, collaborator: User | None = None,
+) -> dict[str, object]:
     try:
-        return _build_approval_entity_detail_unsafe(approval, db)
+        return _build_approval_entity_detail_unsafe(approval, db, collaborator=collaborator)
     except OperationalError as exc:
         db.rollback()
         log_with_fields(
@@ -1687,14 +1724,20 @@ def _build_approval_entity_detail(approval: Approval, db: Session) -> dict[str, 
         return {}
 
 
-def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dict[str, object]:
+def _build_approval_entity_detail_unsafe(
+    approval: Approval, db: Session, *, collaborator: User | None = None,
+) -> dict[str, object]:
     """Build business-facing detail for approval readers.
 
     The approval center should present the actual business object under review,
     not only approval-instance metadata. Keep this payload generic so the
     frontend can render type-specific fields without extra round trips.
+
+    `collaborator` 是以客户协作成员身份进来的查看人: 合同类单据里的回款、发票数字按合同详情同一条判据裁剪,
+    其他进来的路径 (提交人、审批人、抄送、财务权限) 不传, 看到的和以前一样。
     """
     from app.crud.invoice import invoice_application_crud
+    from app.crud.permission import permission_crud
     from app.models.contract import Contract
     from app.models.contract_change import ContractChangeRequest
     from app.models.contract_revoke import ContractRevokeRequest
@@ -1710,6 +1753,16 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
 
     team_id = approval.team_id
     business_id = approval.business_id
+
+    def _collaborator_finance_view(contract: Contract) -> ContractFinanceView | None:
+        """协作成员查看人在合同类单据上能看到的回款 / 发票数字; 其他查看人不裁剪."""
+        if collaborator is None:
+            return None
+        permission_codes = {
+            p.code for p in permission_crud.get_user_permissions(db, collaborator.id, int(team_id))
+        }
+        return contract_finance_view(contract, collaborator.id, permission_codes)
+
     if approval.business_type == BusinessType.CONTRACT_CHANGE:
         change = db.query(ContractChangeRequest).filter(
             ContractChangeRequest.id == business_id,
@@ -1727,7 +1780,12 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
             return {}
         from app.services.contract_change import amount_change_values, contract_change_service
         old_amount, new_amount = amount_change_values(change)
-        snapshot = contract_change_service.get_financial_snapshot(db, cast("int", team_id), contract.id)
+        finance_view = _collaborator_finance_view(contract)
+        snapshot = (
+            contract_change_service.get_financial_snapshot(db, cast("int", team_id), contract.id)
+            if finance_view is None or finance_view.any
+            else None
+        )
         return {
             "contract_id": contract.id,
             "contract_number": contract.contract_number,
@@ -1739,12 +1797,7 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
             "attachment_name": change.attachment_name,
             "attachment_size": change.attachment_size,
             "attachment_mime_type": change.attachment_mime_type,
-            "financial_snapshot": {
-                "paid_amount": str(snapshot.paid_amount),
-                "invoiced_amount": str(snapshot.invoiced_amount),
-                "planned_amount": str(snapshot.planned_amount),
-                "floor_amount": str(snapshot.floor_amount),
-            },
+            "financial_snapshot": _approval_financial_snapshot(snapshot, finance_view),
         }
 
     if approval.business_type == BusinessType.CONTRACT_REVOKE:
@@ -1762,6 +1815,7 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
         ).first()
         if not contract:
             return {}
+        finance_view = _collaborator_finance_view(contract)
         return {
             "contract_id": contract.id,
             "contract_number": contract.contract_number,
@@ -1770,7 +1824,13 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
             "contract_status": contract.status,
             "opportunity_id": contract.opportunity_id,
             "reason": revoke.reason,
-            "fulfillment_snapshot": revoke.fulfillment_snapshot_json or {},
+            "fulfillment_snapshot": (
+                fulfillment_snapshot_for_view(
+                    cast("dict[str, Any]", revoke.fulfillment_snapshot_json or {}), finance_view,
+                )
+                if finance_view is None or finance_view.any
+                else None
+            ),
             "applied_at": revoke.applied_at.isoformat() if revoke.applied_at else None,
             "attachment_name": revoke.attachment_name,
             "attachment_size": revoke.attachment_size,
@@ -1784,6 +1844,7 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
         ).first()
         if not contract:
             return {}
+        finance_view = _collaborator_finance_view(contract)
         contact = None
         if contract.signing_contact_id:
             contact = db.query(Contact).filter(
@@ -1802,7 +1863,7 @@ def _build_approval_entity_detail_unsafe(approval: Approval, db: Session) -> dic
             "effective_date": contract.effective_date,
             "expiry_date": contract.expiry_date,
             "status": contract.status,
-            "payment_status": contract.payment_status,
+            "payment_status": contract.payment_status if finance_view is None or finance_view.payment else None,
             "opportunity_name": contract.opportunity.opportunity_name if contract.opportunity else None,
             "opportunity_public_id": contract.opportunity.public_id if contract.opportunity else None,
             "signing_contact_name": contact.name if contact else None,
@@ -2589,8 +2650,12 @@ def detail_generic_approval(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="审批流程不存在",
         )
-    _check_approval_detail_permissions(db, approval, current_user, team_id)
-    return _serialize_generic_approval(approval, db)
+    collaborator = (
+        current_user
+        if _check_approval_detail_permissions(db, approval, current_user, team_id) == "collaborator"
+        else None
+    )
+    return _serialize_generic_approval(approval, db, collaborator=collaborator)
 
 
 _cc_detail_db_dependency = Depends(get_db)

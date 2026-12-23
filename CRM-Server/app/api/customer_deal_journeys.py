@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import check_customer_view_permission, get_current_active_user, get_current_user_team
+from app.crud.customer_member import customer_member_crud
 from app.crud.deal_journey import deal_journey_crud
 from app.crud.permission import permission_crud
 from app.models.user import User
@@ -88,4 +89,14 @@ def list_customer_trade_party_deal_journeys(
         request=request,
         trade_party_customer_id=int(customer.id),
     )
-    return list_items(db, rows, permission_codes=request.permission_codes)
+    return list_items(
+        db,
+        rows,
+        permission_codes=request.permission_codes,
+        # 合同汇总按行自己的客户判成员, 不按被查看客户 (不放开其他客户的合同)
+        member_customer_ids=frozenset(
+            customer_member_crud.active_customer_ids(
+                db, team_id, current_user.id, [int(row.customer.id) for row in rows]
+            )
+        ),
+    )

@@ -857,3 +857,51 @@ def test_list_and_detail_expose_permission_gated_contract_and_payment_summaries(
     board = api_env.client.get("/v1/business-journeys/board").json()
     card = next(card for column in board["columns"] for card in column["cards"])
     assert (card["contract_summary"], card["payment_summary"]) == (visible_contract, paid)
+
+
+def test_customer_collaborator_sees_contract_summary_without_contract_permission(api_env):
+    """验收 3 (CRM-302): 旅程看板 / 列表 / 详情的合同统计对该客户的有效协作成员一并可见；回款统计不放开。"""
+    journey = seed_journey(api_env, customer_owner="2", opportunity_owner="2")
+    seed_contract_plan_and_record(api_env, journey)
+    seed_customer_member(api_env, customer_id=journey.customer_id, user_id="1", access_level="VIEW")
+    visible_contract = {"count": 1, "signed_count": 1, "amount": 548000.0}
+    empty_contract = {"count": 0, "signed_count": 0, "amount": 0.0}
+    empty_payment = {
+        "plan_count": 0,
+        "record_count": 0,
+        "planned_amount": 0.0,
+        "paid_amount": 0.0,
+        "remaining_amount": 0.0,
+    }
+    api_env.permissions = []
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    detail = api_env.client.get(f"/v1/business-journeys/{journey.public_id}").json()
+    board = api_env.client.get("/v1/business-journeys/board").json()
+    card = next(card for column in board["columns"] for card in column["cards"])
+    for contract_summary, payment_summary in (
+        (item["contract_summary"], item["payment_summary"]),
+        (detail["contract_summary"], detail["payment_summary"]),
+        (card["contract_summary"], card["payment_summary"]),
+    ):
+        assert contract_summary == visible_contract
+        assert payment_summary == empty_payment
+
+    # 停用成员后立即回到原有规则：旅程仍可见（这里靠客户查看权限），合同统计不再输出
+    api_env.db.query(CustomerMember).filter_by(user_id="1").update({"is_active": False})
+    api_env.db.commit()
+    api_env.permissions = ["customer:view:all"]
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert item["contract_summary"] == empty_contract
+
+
+def test_customer_summary_ignores_membership_in_another_team(api_env):
+    journey = seed_journey(api_env, customer_owner="2", opportunity_owner="2")
+    seed_contract_plan_and_record(api_env, journey)
+    member = seed_customer_member(api_env, customer_id=journey.customer_id, user_id="1", access_level="EDIT")
+    member.team_id = 2
+    api_env.db.commit()
+    api_env.permissions = ["customer:view:all"]
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert item["contract_summary"]["count"] == 0

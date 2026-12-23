@@ -7,7 +7,7 @@ import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import TradePartyDealJourneysPanel from '@/components/panels/TradePartyDealJourneysPanel.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
-import customerApi, { type CustomerDetailResponse } from '@/api/customer'
+import customerApi, { type CustomerDetailResponse, type CustomerMemberResponse } from '@/api/customer'
 import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '@/api/dealJourney'
 import invoiceApi from '@/api/invoice'
@@ -182,6 +182,7 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
     expect(host.props('customerId')).toBe('cus_lanhu')
     expect(host.props('customerName')).toBe('蓝湖科技')
     expect(host.props('canEditCustomerBilling')).toBeNull()
+    expect(host.props('customerMemberLevel')).toBeUndefined()
   })
 
   it('详情打开后替签列表刷新，已打开详情仍按旅程自己的客户和账务权判定', async () => {
@@ -220,6 +221,44 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
     expect(host.props('customerId')).toBe('cust-1')
     expect(host.props('customerName')).toBe('云启信息技术有限公司')
     expect(host.props('canEditCustomerBilling')).toBe(false)
+    expect(host.props('customerMemberLevel')).toBeNull()
+  })
+
+  it('自己的旅程把当前用户在本客户的成员级别交给详情；没加载成功时不下结论，重载期间沿用上一次的结论 (CRM-302)', async () => {
+    const memberRow: CustomerMemberResponse = {
+      id: 1, customer_id: 'cust-1', user_id: '1', member_role: 'PRESALES', access_level: 'VIEW', remark: null,
+      created_by: '2', created_time: '2026-12-01T00:00:00', updated_time: '2026-12-01T00:00:00',
+      user_info: { id: '1', name: '测试用户' }, can_manage: true,
+    }
+    vi.mocked(customerApi.getCustomerMembers).mockResolvedValue([memberRow])
+    const member = mountSheet()
+    await flushPromises()
+    await switchToJourneys(member)
+    emitFrom(member.findComponent(DealJourneysPanel), 'view', ownJourney.public_id)
+    await flushPromises()
+    expect(member.findComponent(DealJourneyDetailHost).props('customerMemberLevel')).toBe('VIEW')
+
+    // 同一客户重载、成员请求还没回来：沿用上一次的结论，旅程不会闪回「非成员」
+    let releaseMembers: () => void = () => undefined
+    vi.mocked(customerApi.getCustomerMembers).mockReturnValue(new Promise<CustomerMemberResponse[]>((resolve): void => {
+      releaseMembers = (): void => resolve([memberRow])
+    }))
+    // 挂载后的 vm 在测试工具里解析不出类型；这里只用组件对外暴露的 refresh。
+    const sheet = member.vm as unknown as { refresh: () => Promise<boolean> }
+    void sheet.refresh()
+    await flushPromises()
+    expect(member.findComponent(DealJourneyDetailHost).props('customerMemberLevel')).toBe('VIEW')
+    releaseMembers()
+    await flushPromises()
+
+    // 从没加载成功过：不下结论，交回旅程组件自己解析
+    vi.mocked(customerApi.getCustomerMembers).mockRejectedValue(new Error('network'))
+    const unreachable = mountSheet()
+    await flushPromises()
+    await switchToJourneys(unreachable)
+    emitFrom(unreachable.findComponent(DealJourneysPanel), 'view', ownJourney.public_id)
+    await flushPromises()
+    expect(unreachable.findComponent(DealJourneyDetailHost).props('customerMemberLevel')).toBeUndefined()
   })
 
   it('替签旅程加载失败时显示错误态，不当作没有旅程', async () => {

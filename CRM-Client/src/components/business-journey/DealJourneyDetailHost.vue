@@ -20,6 +20,7 @@ import paymentApi, {
   type PaymentRecordInfo,
   type PaymentRecordUpdate,
 } from '@/api/payment'
+import type { CustomerMemberAccessLevel } from '@/api/customer'
 import type { DealJourney } from '@/api/dealJourney'
 import type { Opportunity } from '@/api/opportunity'
 import { useDetailContextStack } from '@/composables/useDetailContextStack'
@@ -39,6 +40,8 @@ interface Props {
   journey?: DealJourney | null
   embedded?: boolean
   canEditCustomerBilling?: boolean | null
+  /** 当前用户在旅程客户的协作成员级别 (CRM-302)：null = 已确认不是成员；不传 = 未知，由旅程内容自己拉成员列表 */
+  customerMemberLevel?: CustomerMemberAccessLevel | null | undefined
   contextPrefix?: readonly DetailContextNode[]
   /** v2 并排右栏：隐藏自带的面包屑抬头，路径由并排容器画 */
   hideHeader?: boolean
@@ -101,6 +104,7 @@ const props = withDefaults(defineProps<Props>(), {
   journey: null,
   embedded: false,
   canEditCustomerBilling: null,
+  customerMemberLevel: undefined,
   contextPrefix: () => [],
   hideHeader: false,
   maxDepth: 5,
@@ -637,6 +641,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :show-breadcrumb="false"
         :customer-context="{ customerId, customerName }"
         :can-edit-customer-billing="canEditCustomerBilling ?? null"
+        :customer-member-level="customerMemberLevel"
         :active-record="activeRecord"
         @back="emit('close')"
         @close="handleContextClose"
