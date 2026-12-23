@@ -65,7 +65,11 @@ const nextStepFilledCount = computed(() =>
 )
 const isDirty = computed(() => meta.value.dirty || journeyId.value !== AUTO_JOURNEY)
 
-watch(isDirty, (dirty) => emit('dirty-change', dirty))
+// The host mirrors this flag and may unmount the composer in the same flush as a reset (the sheet
+// swaps an empty timeline for a skeleton while it reloads after a save). A deferred emit would be
+// dropped with the instance and leave the host asking to discard a draft that no longer exists.
+watch(isDirty, (dirty) => emit('dirty-change', dirty), { flush: 'sync' })
+// Still needed for a draft that is open when the composer goes away (leaving after 放弃更改, close).
 onBeforeUnmount(() => {
   if (isDirty.value) emit('dirty-change', false)
 })
