@@ -311,7 +311,7 @@
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
           <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
-            <!-- 抄送只读提示：桌面是纸面上的一行小字（抽屉内唯一的盒子是 TitleCard）；< 768px 沿用卡片里的 Alert -->
+            <!-- 抄送只读提示：桌面是纸面上的一行小字（抽屉正文不套盒子）；< 768px 沿用卡片里的 Alert -->
             <p v-if="activeTab === 'cc' && selectedApproval && !isMobile" class="order-first m-0 text-caption text-muted-foreground" role="note" data-testid="approval-cc-readonly-notice">
               你是被抄送人，仅可查看
             </p>
@@ -497,21 +497,19 @@
                       </template>
                     </DetailFieldTable>
                   </DetailGroup>
-                  <!-- 开票信息抬头卡：唯一的盒子；抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制 -->
+                  <!-- 开票信息：和其它分组一样是字段表（抬头 / 抬头类型 / 税号 / 地址 / 电话 / 开户行 / 账号 / 金额…），
+                       值可点击复制；「已改」的字段在值前标出、原值写在下一行；抬头变了也在抬头这一行里写原值 -->
                   <DetailGroup
                     v-if="invoiceBillingType && invoiceBillingDisplayFields.length > 0"
                     :title="invoiceBillingGroupTitle"
+                    :icon="ReceiptText"
+                    tone="warning"
                     action-label="复制全部开票信息"
                     action-aria-label="复制全部开票信息"
                     @action="copyAllInvoiceBilling"
                   >
-                    <TitleCard :name="invoiceBillingTitleName" :flag="invoiceBillingTitleFlag">
-                      <InfoRow
-                        v-for="field in invoiceBillingRowFields"
-                        :key="field.key"
-                        :label="field.label"
-                        :tax="field.key === 'invoice_taxpayer_id'"
-                      >
+                    <DetailFieldTable :items="invoiceBillingItems">
+                      <template v-for="field in invoiceBillingAllFields" :key="field.key" #[`value-${field.key}`]>
                         <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
                         <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
                         <CopyableText
@@ -520,18 +518,12 @@
                           :label="invoiceBillingCopyLabel(field)"
                           :mono="isInvoiceBillingMono(field.key)"
                         />
-                        <template v-else>-</template>
+                        <template v-else>{{ field.displayValue !== '' ? field.displayValue : '-' }}</template>
                         <span v-if="field.changed" class="block text-caption text-muted-foreground">
-                          原：<span class="line-through">{{ field.originalValue }}</span>
+                          原：<span class="line-through">{{ field.originalValue ?? '-' }}</span>
                         </span>
-                      </InfoRow>
-                      <template v-if="invoiceBillingOriginalTitle !== ''" #footer>
-                        <InfoRow mini label="原抬头">
-                          <Badge variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
-                          <span class="line-through">{{ invoiceBillingOriginalTitle }}</span>
-                        </InfoRow>
                       </template>
-                    </TitleCard>
+                    </DetailFieldTable>
                   </DetailGroup>
                   <DetailGroup v-if="contractChangeFiles.length > 0" :title="contractChangeFilesTitle">
                     <DetailRowList :items="contractChangeFiles" plain-rows>
@@ -885,10 +877,8 @@ import {
   DetailSheetTitle,
   DetailSplitSheet,
   FileRow,
-  InfoRow,
   MobileDetailBar,
   ProgressDots,
-  TitleCard,
   type DetailInfoItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -1308,22 +1298,21 @@ const invoiceBillingDisplayFields = computed(() => {
   return type ? orderApprovalInvoiceBillingDisplay(type, invoiceBillingFields.value) : []
 })
 
-// 抬头卡：抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制；「复制全部」仍按字段定义顺序与标签。
+// 开票信息：抬头名称 / 抬头类型是字段表的头两行，其余字段逐行点击复制；「复制全部」仍按字段定义顺序与标签。
 const invoiceBillingTitleField = computed(() => invoiceBillingDisplayFields.value.find((field) => field.key === 'invoice_title_text'))
 const invoiceBillingTitleTypeField = computed(() => invoiceBillingDisplayFields.value.find((field) => field.key === 'invoice_title_type'))
 const invoiceBillingRowFields = computed(() => invoiceBillingDisplayFields.value.filter((field) => field.key !== 'invoice_title_text' && field.key !== 'invoice_title_type'))
-const invoiceBillingTitleName = computed<string | undefined>(() => {
-  const field = invoiceBillingTitleField.value
-  return field === undefined || field.copyValue === '' ? undefined : field.displayValue
-})
-const invoiceBillingTitleFlag = computed<string | null>(() => {
-  const field = invoiceBillingTitleTypeField.value
-  return field === undefined || field.copyValue === '' ? null : field.displayValue
-})
-const invoiceBillingOriginalTitle = computed<string>(() => [invoiceBillingTitleField.value, invoiceBillingTitleTypeField.value]
-  .filter((field): field is ApprovalInvoiceBillingField => field !== undefined && field.changed)
-  .map((field) => `原${field.label}：${field.originalValue ?? '-'}`)
-  .join('；'))
+// 字段表的行：抬头、抬头类型在前，其余按展示顺序
+const invoiceBillingAllFields = computed<ApprovalInvoiceBillingField[]>(() => [
+  ...[invoiceBillingTitleField.value, invoiceBillingTitleTypeField.value].filter((field): field is ApprovalInvoiceBillingField => field !== undefined),
+  ...invoiceBillingRowFields.value,
+])
+const invoiceBillingItems = computed<SpecTableItem[]>(() => invoiceBillingAllFields.value.map((field) => ({
+  key: field.key,
+  label: field.label,
+  value: field.displayValue !== '' ? field.displayValue : undefined,
+  mono: isInvoiceBillingMono(field.key),
+})))
 const invoiceBillingGroupTitle = computed<string>(() => invoiceBillingType.value === 'INVOICE_REISSUE' ? '新开票信息' : '开票信息')
 // 税号 Toast 与客户 / 合同 / 发票抽屉同一套：label 统一为「税号」
 const invoiceBillingCopyLabel = (field: ApprovalInvoiceBillingField): string =>

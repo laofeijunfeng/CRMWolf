@@ -43,11 +43,9 @@ import {
   DetailSheetSurface,
   DetailSplitSheet,
   FileRow,
-  InfoRow,
   MobileDetailBar,
   PlanRow,
   SpecTable,
-  TitleCard,
   type DetailInfoItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -1249,11 +1247,17 @@ const invoiceBillingRows = computed<ApprovalInvoiceBillingField[]>(() => {
   return invoiceBillingFields.value.filter((field) => field.key !== 'invoice_title_type' && field.key !== 'invoice_title_text')
 })
 
-const invoiceTitleTypeLabel = computed<string>(() => {
-  return invoiceBillingFields.value.find((field) => field.key === 'invoice_title_type')?.displayValue ?? '-'
+// 开票信息字段表的行：抬头、抬头类型在前，其余按展示顺序（值由 #value-<key> 插槽画，这里只给标签与空值）
+const invoiceBillingItems = computed<SpecTableItem[]>(() => {
+  const titleText = invoiceInfo.value?.invoice_title_text?.trim() ?? ''
+  return [
+    { key: 'invoice_title_text', label: '抬头', value: titleText === '' ? undefined : titleText },
+    { key: 'invoice_title_type', label: '抬头类型', value: invoiceBillingFields.value.find((field) => field.key === 'invoice_title_type')?.displayValue },
+    ...invoiceBillingRows.value.map((field) => ({ key: field.key, label: field.label, value: field.displayValue !== '' ? field.displayValue : undefined })),
+  ]
 })
 
-/** 抬头卡里点击即复制的字段；税号固定 Toast「已复制税号」，其余沿用字段标签 */
+/** 开票信息字段表里点击即复制的字段；税号固定 Toast「已复制税号」，其余沿用字段标签 */
 const invoiceBillingCopyableKeys: ReadonlySet<string> = new Set(['invoice_phone', 'invoice_bank_account'])
 
 const handleCopyBillingInfo = (): void => {
@@ -1860,13 +1864,10 @@ onBeforeUnmount((): void => {
 
               <div class="flex min-w-0 flex-col">
                 <DetailGroup title="开票信息" :icon="ReceiptText" tone="warning" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
-                  <TitleCard :name="invoiceInfo.invoice_title_text || '-'" :flag="invoiceTitleTypeLabel">
-                    <InfoRow
-                      v-for="field in invoiceBillingRows"
-                      :key="field.key"
-                      :label="field.label"
-                      :tax="field.key === 'invoice_taxpayer_id'"
-                    >
+                  <!-- 开票信息是字段表：抬头 / 抬头类型两行在前，其余逐行点击复制；「已改」的字段值前标出、原值写在下一行 -->
+                  <DetailFieldTable :items="invoiceBillingItems">
+                    <template v-for="field in invoiceBillingFields" :key="field.key" #[`value-${field.key}`]>
+                      <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
                       <CopyableText
                         v-if="field.key === 'invoice_taxpayer_id' && field.copyValue !== ''"
                         :value="field.copyValue"
@@ -1877,9 +1878,13 @@ onBeforeUnmount((): void => {
                         :value="field.copyValue"
                         :label="field.label"
                       />
-                      <template v-else>{{ field.displayValue }}</template>
-                    </InfoRow>
-                  </TitleCard>
+                      <AmountText v-else-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
+                      <template v-else>{{ field.displayValue !== '' ? field.displayValue : '-' }}</template>
+                      <span v-if="field.changed" class="block text-caption text-muted-foreground">
+                        原：<span class="line-through">{{ field.originalValue ?? '-' }}</span>
+                      </span>
+                    </template>
+                  </DetailFieldTable>
                 </DetailGroup>
 
                 <DetailGroup title="商品明细" :icon="Package" tone="warning">
