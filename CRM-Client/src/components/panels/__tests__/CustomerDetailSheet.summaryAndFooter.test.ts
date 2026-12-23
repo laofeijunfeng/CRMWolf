@@ -4,6 +4,7 @@ import { defineComponent, h, type Component, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
+import customerActivityApi from '@/api/customerActivity'
 import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi } from '@/api/dealJourney'
 import invoiceApi from '@/api/invoice'
@@ -122,6 +123,11 @@ const CustomerTimelinePanelStub = defineComponent({
   },
 })
 
+interface MountSheetOptions {
+  /** Mount the real CustomerTimelinePanel (with its inline composer) instead of the stub. */
+  realTimelinePanel?: boolean
+}
+
 describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer', () => {
   beforeEach(() => {
     confirmDiscardChanges.mockReset()
@@ -156,7 +162,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     'customer:follow_up:all',
     'invoice:title:create',
     'opportunity:create',
-  ]): VueWrapper => {
+  ], { realTimelinePanel = false }: MountSheetOptions = {}): VueWrapper => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const userStore = useUserStore()
@@ -178,7 +184,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
           TooltipTrigger: passthroughStub('TooltipTrigger'),
           TooltipContent: TooltipContentStub,
           ContextTabs: ContextTabsStub,
-          CustomerTimelinePanel: CustomerTimelinePanelStub,
+          ...(realTimelinePanel ? {} : { CustomerTimelinePanel: CustomerTimelinePanelStub }),
           FollowUpFormDialog: true,
           ContactsPanel: defineComponent({
             name: 'ContactsPanel',
@@ -377,5 +383,63 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(false)
+  })
+
+  /** 客户动态页签 → 输入框点「电话」展开 → 写内容。 */
+  const typePhoneDraft = async (wrapper: VueWrapper, content: string): Promise<void> => {
+    await wrapper.find('[data-testid="tab-followup"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-testid="timeline-quick-input-start-PHONE_FOLLOW_UP"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('#timeline-quick-input-content').setValue(content)
+  }
+
+  it('does not ask to discard after the inline composer saves the first follow-up of an empty timeline', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
+    vi.spyOn(customerActivityApi, 'createActivity').mockResolvedValue({} as never)
+    const wrapper = mountSheet(undefined, { realTimelinePanel: true })
+    await flushPromises()
+    await typePhoneDraft(wrapper, '电话沟通了两句')
+    expect(wrapper.find('[data-testid="timeline-empty"]').exists()).toBe(true)
+
+    await wrapper.find('form[data-testid="timeline-quick-input"]').trigger('submit')
+    // vee-validate debounces its schema validation, so wait for the request itself.
+    await vi.waitFor(() => expect(customerActivityApi.createActivity).toHaveBeenCalledTimes(1))
+    await flushPromises()
+
+    // The reload swaps the empty timeline for a skeleton and unmounts the composer with it.
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmDiscardChanges).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(false)
+  })
+
+  it('keeps asking while an inline draft is open and stops asking once the draft is dropped', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
+    const wrapper = mountSheet(undefined, { realTimelinePanel: true })
+    await flushPromises()
+    await typePhoneDraft(wrapper, '还没写完')
+
+    // 继续编辑 keeps the draft and the tab.
+    confirmDiscardChanges.mockResolvedValueOnce(false)
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(confirmDiscardChanges).toHaveBeenCalledWith('leave')
+    expect(wrapper.find('form[data-testid="timeline-quick-input"]').exists()).toBe(true)
+    expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('还没写完')
+
+    // 放弃更改 leaves, and the dropped draft must not ask again.
+    confirmDiscardChanges.mockResolvedValueOnce(true)
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(false)
+
+    confirmDiscardChanges.mockClear()
+    await wrapper.find('[data-testid="tab-followup"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
+    await flushPromises()
+    expect(confirmDiscardChanges).not.toHaveBeenCalled()
   })
 })
