@@ -41,7 +41,8 @@ describe('DataTable row interaction', () => {
     const detailTrigger = wrapper.get('.data-table-row-detail-trigger')
 
     expect(row.attributes('role')).toBeUndefined()
-    expect(row.attributes('tabindex')).toBeUndefined()
+    // 行不在 Tab 顺序里，但可以被程序聚焦：抽屉关掉后焦点回到整行（焦点环画在行上），而不是回到会露出来的触发按钮
+    expect(row.attributes('tabindex')).toBe('-1')
     expect(detailTrigger.attributes('type')).toBe('button')
     expect(detailTrigger.attributes('aria-label')).toBe('查看审批单详情')
 

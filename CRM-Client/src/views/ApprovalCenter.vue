@@ -1944,9 +1944,11 @@ const copyAllInvoiceBilling = (): Promise<void> | undefined => {
   return copyText(formatApprovalInvoiceBillingCopy(invoiceBillingFields.value), '已复制全部开票信息')
 }
 
+// 抽屉关掉后焦点回到「行」本身（tr 带 tabindex=-1，焦点环画在整行），不回到行里那个隐藏的
+// 「查看…详情」按钮——否则它按 focus-visible 露出来，单号格里会多出一枚文字按钮。
 const getVisibleDetailTriggers = (): HTMLElement[] => {
   const desktopTriggers = Array.from(document.querySelectorAll<HTMLElement>(
-    'table.data-table .data-table-row-detail-trigger'
+    'table.data-table tbody tr.data-table-row'
   ))
   const desktopTable = document.querySelector<HTMLTableElement>('table.data-table')
   const desktopVisible = desktopTable === null
