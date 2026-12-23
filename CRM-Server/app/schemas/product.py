@@ -87,3 +87,12 @@ class ProductResponse(BaseModel):
     @classmethod
     def coerce_active(cls, value: object) -> bool:
         return bool(int(value)) if isinstance(value, int) else bool(value)
+
+
+class ProductFilterOption(BaseModel):
+    """列表筛选面板的产品选项: value 为产品对外 ID, label 为产品名称。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str
+    label: str

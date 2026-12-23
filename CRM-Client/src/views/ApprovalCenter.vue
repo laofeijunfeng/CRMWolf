@@ -101,6 +101,12 @@
           <ApprovalEntityName :business-type="row.business_type" :entity-name="row.entity_name" />
         </template>
 
+        <!-- 产品列：沿关联商机取（License 用申请快照）；没有产品时显示「—」 -->
+        <template #cell-product_name="{ row }">
+          <span v-if="row.product_name">{{ row.product_name }}</span>
+          <span v-else class="text-muted-foreground">{{ PRODUCT_EMPTY_TEXT }}</span>
+        </template>
+
         <!-- 金额列：mono font + 强调 -->
         <template #cell-entity_amount="{ row }">
           <AmountText :value="row.entity_amount" tone="warning" />
@@ -148,7 +154,7 @@
               <MobileStatusDot :label="getStatusPresentation('approval', row.status).label" :tone="getStatusPresentation('approval', row.status).tone" />
             </div>
             <div class="flex justify-between text-sm text-muted-foreground gap-3">
-              <span class="min-w-0 flex-1 truncate">{{ row.submitter_name || '-' }} 提交</span>
+              <span class="min-w-0 flex-1 truncate">产品 <span :class="productValueClass(row)" data-testid="mobile-card-product">{{ row.product_name || PRODUCT_EMPTY_TEXT }}</span> · {{ row.submitter_name || '-' }} 提交</span>
               <span class="shrink-0">{{ row.cc_time ? formatDateRelative(row.cc_time) : '-' }}</span>
             </div>
             <div class="mt-2 text-sm text-muted-foreground">抄送节点：{{ row.cc_node_name || '-' }}</div>
@@ -163,7 +169,7 @@
               <AmountText :value="row.entity_amount" size="lg" tone="warning" />
             </div>
             <div class="flex justify-between text-sm text-muted-foreground mb-3 gap-3">
-              <span class="min-w-0 flex-1 truncate">{{ row.submitter_name }} 提交</span>
+              <span class="min-w-0 flex-1 truncate">产品 <span :class="productValueClass(row)" data-testid="mobile-card-product">{{ row.product_name || PRODUCT_EMPTY_TEXT }}</span> · {{ row.submitter_name }} 提交</span>
               <span class="shrink-0">{{ formatDateRelative(row.created_time) }}</span>
             </div>
             <div v-if="row.overdue_hours != null && row.overdue_hours >= 48">
@@ -368,6 +374,9 @@
                     :status="field.value?.toString() ?? ''"
                     :label="displayFieldValue(field.value)"
                   />
+                  <span v-else :class="{ 'text-muted-foreground': !hasFieldValue(field.value) }" :data-testid="`mobile-detail-${field.key}`">
+                    {{ displayFieldValue(field.value, field.emptyText) }}
+                  </span>
                 </template>
                 <template v-if="invoiceBillingType" #after>
                   <section class="approval-mobile-billing" aria-label="开票信息">
@@ -488,6 +497,11 @@
                           :status="field.value?.toString() ?? ''"
                           :label="displayFieldValue(field.value)"
                         />
+                        <span
+                          v-else-if="field.emptyText !== undefined"
+                          :class="{ 'text-muted-foreground': !hasFieldValue(field.value) }"
+                          :data-testid="`spec-${field.key}`"
+                        >{{ displayFieldValue(field.value, field.emptyText) }}</span>
                         <template v-else>{{ displayFieldValue(field.value) }}</template>
                       </template>
                     </SpecTable>
@@ -926,9 +940,11 @@ import approvalGenericApi from '@/api/approvalGeneric'
 import { type ListExportPayload } from '@/api/listExport'
 import contractApi from '@/api/contract'
 import invoiceApi, { type InvoiceApplicationResponse } from '@/api/invoice'
+import productApi from '@/api/product'
 import { ApprovalTabSchema, type EntityType, type ApprovalCcDetail, type ApprovalCustomerInfo, type ApprovalDetail, type ApprovalListItem, type ApprovalListQuery, type ApprovalTab } from '@/schemas/approvalGeneric'
 import type { FileAttachmentItem } from '@/types/fileAttachment'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
+import { type ProductFilterOption } from '@/schemas/product'
 import type { ContractResponse } from '@/api/contract'
 
 type Tab = 'pending' | 'processed' | 'submitted' | 'cc'
@@ -942,6 +958,7 @@ interface ApprovalSubjectField {
   linkTarget?: ApprovalSubjectLinkTarget
   linkId?: number | string | null
   wide?: boolean
+  emptyText?: string
 }
 
 // ==================== Stores ====================
@@ -1378,8 +1395,12 @@ const formatDateValue = (value: string | number | null | undefined): string | nu
 
 const hasFieldValue = (value: string | number | null | undefined): value is string | number => value != null && value !== ''
 
-const displayFieldValue = (value: string | number | null | undefined): string => {
-  if (!hasFieldValue(value)) return '-'
+/** 审批中心的产品空值：任务与设计稿统一用「—」，页面其他空值仍为「-」 */
+const PRODUCT_EMPTY_TEXT = '—'
+const productValueClass = (row: ApprovalListItem): string => (hasFieldValue(row.product_name) ? 'font-medium text-foreground' : '')
+
+const displayFieldValue = (value: string | number | null | undefined, emptyText = '-'): string => {
+  if (!hasFieldValue(value)) return emptyText
   return String(value)
 }
 
@@ -1477,10 +1498,19 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
   const customerField: ApprovalSubjectField = { key: 'customer_name', label: '关联客户', value: customer?.account_name, type: 'link', linkTarget: 'customer', linkId: customer?.id ?? null }
   const detail = (key: string): string | number | null => entityDetailValue(key) ?? null
   const entityDetail = activeApprovalDetail.value?.entity_detail
+
+  // 产品与列表同源：详情响应的 product_name 优先，其次列表行
+  const productField: ApprovalSubjectField = {
+    key: 'product',
+    label: '产品',
+    value: activeApprovalDetail.value?.product_name ?? selected.product_name ?? null,
+    emptyText: PRODUCT_EMPTY_TEXT
+  }
   switch (selected.business_type) {
     case 'CONTRACT_CHANGE': {
       const item = (entityDetail?.change_items ?? activeApprovalDetail.value?.change_items ?? selected.change_items)?.[0]
       return [
+        productField,
         { key: 'contract', label: '关联合同', value: entityDetail?.contract_name ?? subjectName.value, type: 'link', linkTarget: 'contract', linkId: entityDetail?.contract_id ?? null },
         { key: 'old_amount', label: '原合同金额', value: item?.old_value ?? null, type: 'amount' },
         { key: 'new_amount', label: '变更后金额', value: item?.new_value ?? selected.entity_amount ?? null, type: 'amount' },
@@ -1494,6 +1524,7 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
         : '无履约记录'
       return [
         { key: 'contract_number', label: '合同编号', value: detail('contract_number') ?? subjectNumber.value, type: 'copy' },
+        productField,
         { key: 'contract', label: '关联合同', value: entityDetail?.contract_name ?? subjectName.value, type: 'link', linkTarget: 'contract', linkId: entityDetail?.contract_id ?? null },
         customerField,
         { key: 'amount', label: '合同金额', value: detail('total_amount') ?? subjectAmount.value, type: 'amount' },
@@ -1503,11 +1534,12 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
     }
     case 'CONTRACT': return [
       { key: 'number', label: '合同编号', value: detail('contract_number') ?? subjectNumber.value, type: 'copy' },
-      { key: 'name', label: '合同名称', value: detail('contract_name') ?? subjectName.value }, customerField,
+      { key: 'name', label: '合同名称', value: detail('contract_name') ?? subjectName.value }, productField, customerField,
       { key: 'amount', label: '合同金额', value: detail('total_amount') ?? subjectAmount.value, type: 'amount' },
       { key: 'status', label: '合同状态', value: contractStatusLabel(detail('status')?.toString()), type: 'status' },
     ]
     case 'PAYMENT': return [
+      productField,
       { key: 'number', label: '回款编号', value: detail('record_number') ?? subjectNumber.value, type: 'copy' },
       { key: 'amount', label: '回款金额', value: detail('actual_amount') ?? subjectAmount.value, type: 'amount' },
       { key: 'payer', label: '实际付款方', value: detail('actual_payer_name') ?? subjectActualPayerName.value },
@@ -1517,12 +1549,14 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
       { key: 'confirm_status', label: '确认状态', value: paymentConfirmStatusLabel(detail('confirmation_status')?.toString()), type: 'status' },
     ]
     case 'INVOICE': return [
+      productField,
       { key: 'number', label: '申请编号', value: detail('application_number') ?? subjectNumber.value, type: 'copy' },
       customerField,
       { key: 'amount', label: '开票金额', value: detail('invoice_amount') ?? subjectAmount.value, type: 'amount' },
       { key: 'status', label: '发票状态', value: invoiceStatusLabel(detail('status')?.toString()), type: 'status' },
     ]
     case 'INVOICE_REISSUE': return [
+      productField,
       { key: 'number', label: '重开申请编号', value: detail('application_number') ?? subjectNumber.value, type: 'copy' },
       { key: 'original_number', label: '原发票申请', value: detail('original_invoice_application_number'), type: 'link', linkTarget: 'invoice', linkId: getOriginalInvoiceApplicationId(selected) },
       { key: 'reason', label: '重开原因', value: detail('reason') },
@@ -1530,6 +1564,7 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
       { key: 'status', label: '重开状态', value: invoiceReissueStatusLabel(detail('status')?.toString()), type: 'status' },
     ]
     case 'LICENSE': return [
+      productField,
       { key: 'number', label: '申请编号', value: detail('application_number') ?? subjectNumber.value, type: 'copy' },
       { key: 'type', label: 'License 类型', value: licenseTypeLabel(detail('license_type')?.toString()) },
       { key: 'status', label: '签发状态', value: activeApprovalDetail.value?.license_status ?? selected.license_status, type: 'status', statusDomain: 'licenseApplication' }, customerField,
@@ -1540,7 +1575,7 @@ const approvalSubjectFields = computed<ApprovalSubjectField[]>(() => {
     case 'OPPORTUNITY': return [
       { key: 'number', label: '商机编号', value: detail('opportunity_number') ?? subjectNumber.value, type: 'copy' },
       { key: 'name', label: '商机名称', value: detail('opportunity_name') ?? subjectName.value }, customerField,
-      { key: 'product', label: '产品', value: detail('product_name') },
+      productField,
       { key: 'amount', label: '预计金额', value: detail('total_amount') ?? subjectAmount.value, type: 'amount' },
       { key: 'stage', label: '当前阶段', value: detail('stage_name') },
       { key: 'status', label: '商机状态', value: opportunityStatusLabel(detail('status')?.toString()), type: 'status' },
@@ -1582,7 +1617,8 @@ const needsApprovalSubjectSlot = (field: ApprovalSubjectField): boolean =>
   (field.type === 'link' && hasFieldDrilldown(field)) ||
   field.type === 'amount' ||
   Boolean(field.statusDomain) ||
-  field.type === 'status'
+  field.type === 'status' ||
+  field.emptyText !== undefined
 
 const approvalSubjectSlotFields = computed<ApprovalSubjectField[]>(() =>
   approvalSubjectFields.value.filter(needsApprovalSubjectSlot),
@@ -1632,7 +1668,7 @@ const approvalSubjectMobileItems = computed<MobileAttributeItem[]>(() =>
     wide: field.wide,
     numeric: field.type === 'amount',
     mono: field.type === 'copy' || field.type === 'mono',
-    empty: field.statusDomain ? field.value == null || field.value === '' : !hasFieldValue(field.value),
+    empty: field.key === 'product' ? false : field.statusDomain ? field.value == null || field.value === '' : !hasFieldValue(field.value),
   })),
 )
 
@@ -1698,6 +1734,7 @@ const fields: ListFieldDefinition[] = [
   { key: 'application_number', label: '单号', type: 'text', column: { width: '170px', fixed: 'left' }, filter: true },
   { key: 'business_type', label: '类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '100px', align: 'center' }, filter: { label: '单据类型' } },
   { key: 'entity_name', label: '实体', type: 'text', column: { width: '150px' }, filter: true },
+  { key: 'product_name', label: '产品', type: 'enum', column: { width: '120px' }, filter: { label: '产品' } },
   { key: 'entity_amount', label: '金额', type: 'number', column: { width: '120px', align: 'right' }, filter: true },
   { key: 'submitter_name', label: '提交人', type: 'text', column: { width: '100px' }, filter: true },
   { key: 'created_time', label: '提交时间', type: 'date', column: { width: '130px' }, filter: true },
@@ -1708,13 +1745,26 @@ const fields: ListFieldDefinition[] = [
 const ccFields: ListFieldDefinition[] = [
   { key: 'application_number', label: '单号', type: 'text', column: { width: '180px', fixed: 'left' }, filter: true },
   { key: 'business_type', label: '单据类型', type: 'enum', options: approvalBusinessTypeOptions, column: { width: '110px', align: 'center' }, filter: { label: '单据类型' } },
+  { key: 'product_name', label: '产品', type: 'enum', column: { width: '120px' }, filter: { label: '产品' } },
   { key: 'submitter_name', label: '提交人', type: 'text', column: { width: '120px' }, filter: true },
   { key: 'cc_node_name', label: '抄送节点', type: 'text', column: { width: '150px' } },
   { key: 'status', label: '当前状态', type: 'enum', options: approvalStatusOptions, column: { width: '120px', align: 'center' }, filter: { label: '当前状态' } },
   { key: 'cc_time', label: '抄送时间', type: 'date', column: { width: '150px' } }
 ]
 
-const activeFields = computed<ListFieldDefinition[]>(() => activeTab.value === 'cc' ? ccFields : fields)
+const productFilterOptions = ref<ProductFilterOption[]>([])
+// 产品筛选选项在运行时注入；注册表保持静态对象字面量（前后端契约测试按源码解析 fields）
+const activeFields = computed<ListFieldDefinition[]>(() => {
+  const base = activeTab.value === 'cc' ? ccFields : fields
+  return base.map((field) => (field.key === 'product_name' ? { ...field, options: productFilterOptions.value } : field))
+})
+const loadProductFilterOptions = async (): Promise<void> => {
+  try {
+    productFilterOptions.value = await productApi.listFilterOptions()
+  } catch {
+    productFilterOptions.value = []
+  }
+}
 
 onUnmounted(() => {
   headerStore.clear()
@@ -2524,6 +2574,7 @@ watch(() => [route.query['tab'], route.query['approval_id']] as const, ([tab, id
 
 onMounted((): void => {
   setupKeyboard()
+  void loadProductFilterOptions()
   void fetchList()
   openCcDeepLink()
 })

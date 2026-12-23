@@ -42,6 +42,14 @@ export const ProductResponseSchema = z.object({
 export type ProductResponse = z.infer<typeof ProductResponseSchema>
 export const ProductListResponseSchema = z.array(ProductResponseSchema)
 
+/** 列表筛选面板的产品选项：value 为产品对外 ID，label 为产品名称。 */
+export const ProductFilterOptionSchema = z.object({
+  value: z.string().min(1),
+  label: z.string().min(1),
+})
+export type ProductFilterOption = z.infer<typeof ProductFilterOptionSchema>
+export const ProductFilterOptionListSchema = z.array(ProductFilterOptionSchema)
+
 const NameSchema = z.string().trim().min(1, '请输入名称').max(100, '名称不能超过100个字符')
 const DescriptionSchema = z.string().max(2000, '描述不能超过2000个字符').nullable().optional()
 

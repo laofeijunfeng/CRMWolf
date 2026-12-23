@@ -91,6 +91,21 @@
         "neq"
       ]
     },
+    "product_name": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
     "status": {
       "type": "enum",
       "filterable": true,

@@ -1219,6 +1219,7 @@ class ApprovalCRUD:
                 ),
                 "entity_name": summary["entity_name"] if summary else None,
                 "entity_amount": summary["entity_amount"] if summary else None,
+                "product_name": summary.get("product_name") if summary else None,
                 "actual_payer_name": summary.get("actual_payer_name") if summary else None,
                 "license_status": summary.get("license_status") if summary else None,
                 "customer_info": summary["customer_info"] if summary else None,
@@ -1427,7 +1428,7 @@ class ApprovalCRUD:
         approvals: list[Approval],
         team_id: int,
     ) -> dict[tuple[str, int], dict[str, Any]]:
-        """按 business_type 分组批量预取实体摘要\uff08application_number/entity_name/entity_amount\uff09。
+        """按 business_type 分组批量预取实体摘要\uff08application_number/entity_name/entity_amount/product_name\uff09。
 
         - CONTRACT: contract_number / contract_name / total_amount
         - INVOICE: application_number / invoice_title_text / invoice_amount
@@ -1437,13 +1438,15 @@ class ApprovalCRUD:
         - customer_info: 四类业务统一返回关联客户/公司基础信息
 
         Returns:
-            Dict[(business_type, business_id), {application_number, entity_name, entity_amount, customer_info}]
+            Dict[(business_type, business_id),
+                 {application_number, entity_name, entity_amount, product_name, customer_info}]
         """
         from app.models.customer import Customer
         from app.models.invoice import InvoiceApplication, InvoiceReissueApplication
         from app.models.license_application import LICENSE_ENTITY_SEPARATOR, LicenseApplication, LicenseType
         from app.models.opportunity import Opportunity
         from app.models.payment import PaymentPlan, PaymentRecord
+        from app.models.product import Product
 
         ids_by_type: dict[str, list[int]] = {
             BusinessType.CONTRACT: [],
@@ -1495,6 +1498,22 @@ class ApprovalCRUD:
             ))
             return {c.id: serialize_customer(c) for c in customers}
 
+        def fetch_opportunity_product_names(opportunity_ids: list[int]) -> dict[int, str]:
+            """Product name per opportunity; a missing product, a foreign team or a failed query yields no entry."""
+            unique_ids = sorted({oid for oid in opportunity_ids if oid})
+            if not unique_ids:
+                return {}
+            rows = safe_all(
+                db.query(Opportunity.id, Product.name)
+                .join(Product, Product.id == Opportunity.product_id)
+                .filter(
+                    Opportunity.id.in_(unique_ids),
+                    Opportunity.team_id == team_id,
+                    Product.team_id == team_id,
+                )
+            )
+            return {int(opportunity_id): str(name) for opportunity_id, name in rows}
+
         # CONTRACT_CHANGE: both change and original contract remain team scoped.
         if ids_by_type[BusinessType.CONTRACT_CHANGE]:
             from app.services.contract_change import amount_change_values
@@ -1512,6 +1531,7 @@ class ApprovalCRUD:
             )) if changed_contract_ids else []
             contracts_by_id = {item.id: item for item in contracts}
             customers_by_id = fetch_customers([item.customer_id for item in contracts])
+            products_by_opportunity = fetch_opportunity_product_names([item.opportunity_id for item in contracts])
             for change in changes:
                 contract = contracts_by_id.get(cast("int", change.contract_id))
                 if not contract:
@@ -1522,6 +1542,7 @@ class ApprovalCRUD:
                     "application_number": contract.contract_number or f"CONTRACT-{contract.id}",
                     "entity_name": contract.contract_name,
                     "entity_amount": float(new_amount),
+                    "product_name": products_by_opportunity.get(contract.opportunity_id),
                     "customer_info": customers_by_id.get(contract.customer_id),
                     "change_items": change.change_items_json,
                     "reason": change.reason,
@@ -1546,6 +1567,7 @@ class ApprovalCRUD:
             )) if revoked_contract_ids else []
             contracts_by_id = {item.id: item for item in contracts}
             customers_by_id = fetch_customers([item.customer_id for item in contracts])
+            products_by_opportunity = fetch_opportunity_product_names([item.opportunity_id for item in contracts])
             for revoke in revokes:
                 contract = contracts_by_id.get(cast("int", revoke.contract_id))
                 if not contract:
@@ -1555,6 +1577,7 @@ class ApprovalCRUD:
                     "application_number": contract.contract_number or f"CONTRACT-{contract.id}",
                     "entity_name": contract.contract_name,
                     "entity_amount": float(contract.total_amount) if contract.total_amount is not None else 0.0,
+                    "product_name": products_by_opportunity.get(contract.opportunity_id),
                     "customer_info": customers_by_id.get(contract.customer_id),
                     "reason": revoke.reason,
                     "fulfillment_snapshot": revoke.fulfillment_snapshot_json,
@@ -1570,11 +1593,13 @@ class ApprovalCRUD:
                 Contract.id.in_(ids_by_type["CONTRACT"]), Contract.team_id == team_id
             ))
             customers_by_id = fetch_customers([c.customer_id for c in contracts])
+            products_by_opportunity = fetch_opportunity_product_names([c.opportunity_id for c in contracts])
             for c in contracts:
                 summaries[(BusinessType.CONTRACT, c.id)] = {
                     "application_number": c.contract_number or f"CONTRACT-{c.id}",
                     "entity_name": c.contract_name,
                     "entity_amount": float(c.total_amount) if c.total_amount is not None else None,
+                    "product_name": products_by_opportunity.get(c.opportunity_id),
                     "customer_info": customers_by_id.get(c.customer_id),
                     "contract_file_path": c.contract_file_path,
                     "contract_file_name": c.contract_file_name,
@@ -1589,11 +1614,13 @@ class ApprovalCRUD:
                 InvoiceApplication.team_id == team_id,
             ))
             customers_by_id = fetch_customers([inv.customer_id for inv in invoices])
+            products_by_opportunity = fetch_opportunity_product_names([inv.opportunity_id for inv in invoices])
             for inv in invoices:
                 summaries[(BusinessType.INVOICE, inv.id)] = {
                     "application_number": inv.application_number or f"INVOICE-{inv.id}",
                     "entity_name": inv.invoice_title_text,
                     "entity_amount": float(inv.invoice_amount) if inv.invoice_amount is not None else None,
+                    "product_name": products_by_opportunity.get(inv.opportunity_id),
                     "customer_info": customers_by_id.get(inv.customer_id),
                     "invoice_file_path": inv.invoice_file_path,
                     "invoice_number": inv.invoice_number,
@@ -1615,6 +1642,7 @@ class ApprovalCRUD:
             )) if original_ids else []
             originals_by_id = {item.id: item for item in originals}
             customers_by_id = fetch_customers([item.customer_id for item in originals])
+            products_by_opportunity = fetch_opportunity_product_names([item.opportunity_id for item in originals])
             for item in reissues:
                 original = originals_by_id.get(item.original_invoice_application_id)
                 summaries[(BusinessType.INVOICE_REISSUE, item.id)] = {
@@ -1622,6 +1650,7 @@ class ApprovalCRUD:
                     "original_invoice_application_id": item.original_invoice_application_id,
                     "entity_name": item.invoice_title_text,
                     "entity_amount": float(item.invoice_amount) if item.invoice_amount is not None else None,
+                    "product_name": products_by_opportunity.get(original.opportunity_id) if original else None,
                     "customer_info": customers_by_id.get(original.customer_id) if original else None,
                 }
 
@@ -1644,6 +1673,7 @@ class ApprovalCRUD:
             )) if contract_ids else []
             contracts_by_id = {c.id: c for c in contracts}
             customers_by_id = fetch_customers([c.customer_id for c in contracts])
+            products_by_opportunity = fetch_opportunity_product_names([c.opportunity_id for c in contracts])
             for pr in records:
                 plan = plans_by_id.get(pr.payment_plan_id)
                 contract = contracts_by_id.get(plan.contract_id) if plan else None
@@ -1651,6 +1681,7 @@ class ApprovalCRUD:
                     "application_number": pr.record_number or f"PAY-{pr.id}",
                     "entity_name": contract.contract_name if contract else None,
                     "entity_amount": float(pr.actual_amount) if pr.actual_amount is not None else None,
+                    "product_name": products_by_opportunity.get(contract.opportunity_id) if contract else None,
                     "actual_payer_name": pr.actual_payer_name,
                     "customer_info": customers_by_id.get(contract.customer_id) if contract else None,
                 }
@@ -1673,6 +1704,7 @@ class ApprovalCRUD:
                     "application_number": lic.application_number or f"LICENSE-{lic.id}",
                     "entity_name": license_label,
                     "entity_amount": None,
+                    "product_name": (lic.product_name or "").strip() or None,
                     "license_status": lic.status,
                     "customer_info": license_customer,
                 }
@@ -1684,12 +1716,14 @@ class ApprovalCRUD:
                 Opportunity.team_id == team_id,
             ))
             customers_by_id = fetch_customers([opp.customer_id for opp in opportunities])
+            products_by_opportunity = fetch_opportunity_product_names([opp.id for opp in opportunities])
             for opp in opportunities:
                 summaries[(BusinessType.OPPORTUNITY, opp.id)] = {
                     "application_number": opp.opportunity_number or f"OPP-{opp.id}",
                     "business_public_id": opp.public_id,
                     "entity_name": opp.opportunity_name,
                     "entity_amount": float(opp.total_amount) if opp.total_amount is not None else None,
+                    "product_name": products_by_opportunity.get(opp.id),
                     "customer_info": customers_by_id.get(opp.customer_id),
                 }
 

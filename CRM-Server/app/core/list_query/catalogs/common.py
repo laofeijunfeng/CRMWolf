@@ -558,6 +558,184 @@ def approval_entity_amount_expression():
     )
 
 
+def _approval_product_from_opportunity(
+    opportunity_id_expression: ColumnElement[Any] | InstrumentedAttribute[Any],
+) -> ScalarSelect[Any]:
+    return (
+        select(Product.name)
+        .select_from(Opportunity)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            Opportunity.id == opportunity_id_expression,
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_contract(
+    contract_id_expression: ColumnElement[Any] | InstrumentedAttribute[Any],
+) -> ScalarSelect[Any]:
+    return (
+        select(Product.name)
+        .select_from(Contract)
+        .join(Opportunity, Opportunity.id == Contract.opportunity_id)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            Contract.id == contract_id_expression,
+            Contract.team_id == Approval.team_id,
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(Contract, Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_contract_request(
+    model: type[ContractChangeRequest] | type[ContractRevokeRequest],
+) -> ScalarSelect[Any]:
+    """CONTRACT_CHANGE / CONTRACT_REVOKE mirror the crud summary: soft-deleted rows resolve to nothing."""
+    return (
+        select(Product.name)
+        .select_from(model)
+        .join(Contract, Contract.id == model.contract_id)
+        .join(Opportunity, Opportunity.id == Contract.opportunity_id)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            model.id == Approval.business_id,
+            model.team_id == Approval.team_id,
+            model.deleted_at.is_(None),
+            Contract.team_id == Approval.team_id,
+            Contract.deleted_at.is_(None),
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(model, Contract, Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_payment() -> ScalarSelect[Any]:
+    return (
+        select(Product.name)
+        .select_from(PaymentRecord)
+        .join(PaymentPlan, PaymentPlan.id == PaymentRecord.payment_plan_id)
+        .join(Contract, Contract.id == PaymentPlan.contract_id)
+        .join(Opportunity, Opportunity.id == Contract.opportunity_id)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            PaymentRecord.id == Approval.business_id,
+            PaymentRecord.team_id == Approval.team_id,
+            PaymentPlan.team_id == Approval.team_id,
+            Contract.team_id == Approval.team_id,
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(PaymentRecord, PaymentPlan, Contract, Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_invoice() -> ScalarSelect[Any]:
+    return (
+        select(Product.name)
+        .select_from(InvoiceApplication)
+        .join(Opportunity, Opportunity.id == InvoiceApplication.opportunity_id)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            InvoiceApplication.id == Approval.business_id,
+            InvoiceApplication.team_id == Approval.team_id,
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(InvoiceApplication, Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_invoice_reissue() -> ScalarSelect[Any]:
+    return (
+        select(Product.name)
+        .select_from(InvoiceReissueApplication)
+        .join(InvoiceApplication, InvoiceApplication.id == InvoiceReissueApplication.original_invoice_application_id)
+        .join(Opportunity, Opportunity.id == InvoiceApplication.opportunity_id)
+        .join(Product, Product.id == Opportunity.product_id)
+        .where(
+            InvoiceReissueApplication.id == Approval.business_id,
+            InvoiceReissueApplication.team_id == Approval.team_id,
+            InvoiceApplication.team_id == Approval.team_id,
+            Opportunity.team_id == Approval.team_id,
+            Product.team_id == Approval.team_id,
+        )
+        .limit(1)
+        .correlate_except(InvoiceReissueApplication, InvoiceApplication, Opportunity, Product)
+        .scalar_subquery()
+    )
+
+
+def _approval_product_from_license() -> ScalarSelect[Any]:
+    """License shows the product name saved at application time; blank snapshots count as none."""
+    return (
+        select(func.nullif(func.trim(LicenseApplication.product_name), ""))
+        .where(LicenseApplication.id == Approval.business_id, LicenseApplication.team_id == Approval.team_id)
+        .limit(1)
+        .correlate_except(LicenseApplication)
+        .scalar_subquery()
+    )
+
+
+def approval_product_name_expression() -> ColumnElement[Any]:
+    """Product of the document under approval; mirrors crud `_batch_entity_summaries` per business_type."""
+    return func.nullif(
+        func.trim(
+            case(
+                (
+                    Approval.business_type == BusinessType.CONTRACT,
+                    _approval_product_from_contract(Approval.business_id),
+                ),
+                (
+                    Approval.business_type == BusinessType.CONTRACT_CHANGE,
+                    _approval_product_from_contract_request(ContractChangeRequest),
+                ),
+                (
+                    Approval.business_type == BusinessType.CONTRACT_REVOKE,
+                    _approval_product_from_contract_request(ContractRevokeRequest),
+                ),
+                (Approval.business_type == BusinessType.INVOICE, _approval_product_from_invoice()),
+                (
+                    Approval.business_type == BusinessType.INVOICE_REISSUE,
+                    _approval_product_from_invoice_reissue(),
+                ),
+                (Approval.business_type == BusinessType.PAYMENT, _approval_product_from_payment()),
+                (Approval.business_type == BusinessType.LICENSE, _approval_product_from_license()),
+                (
+                    Approval.business_type == BusinessType.OPPORTUNITY,
+                    _approval_product_from_opportunity(Approval.business_id),
+                ),
+            )
+        ),
+        "",
+    )
+
+
+def resolve_product_public_ids_to_names(values: list[Any], context: ListQueryContext) -> list[Any]:
+    """Filter values are product public ids; compare against the resolved names, keep unknown ids as-is."""
+    from app.crud.product import product_crud
+
+    if context.db is None or context.team_id is None:
+        return values
+    names = product_crud.names_by_public_ids(context.db, context.team_id, [str(value) for value in values])
+    return [names.get(str(value).strip(), value) for value in values]
+
+
 def approval_overdue_hours_expression(context: ListQueryContext):
     return case(
         (

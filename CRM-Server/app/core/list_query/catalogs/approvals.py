@@ -6,6 +6,8 @@ from app.core.list_query.catalogs.common import (
     approval_entity_amount_expression,
     approval_entity_name_expression,
     approval_overdue_hours_expression,
+    approval_product_name_expression,
+    resolve_product_public_ids_to_names,
     text_search_predicate,
 )
 from app.core.list_query.types import SortCondition
@@ -29,6 +31,14 @@ APPROVALS_LIST_QUERY_CATALOG = ListQueryCatalog(
             key="entity_amount",
             type="number",
             expression=approval_entity_amount_expression(),
+        ),
+        ListQueryField(
+            key="product_name",
+            type="enum",
+            expression=approval_product_name_expression(),
+            resolve_values=resolve_product_public_ids_to_names,
+            blank_is_empty=True,
+            nulls_last=True,
         ),
         ListQueryField(key="submitter_name", type="text", expression=Approval.submitter_name),
         ListQueryField(key="created_time", type="date", expression=Approval.created_time),
