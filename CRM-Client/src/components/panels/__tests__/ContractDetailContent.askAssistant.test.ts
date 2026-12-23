@@ -56,8 +56,8 @@ const contract = (): ContractResponse => ({
 
 const mounted: VueWrapper[] = []
 
-const renderDetail = async (readonly: boolean): Promise<VueWrapper> => {
-  vi.spyOn(contractApi, 'getContract').mockResolvedValue(contract())
+const renderDetail = async (readonly: boolean, contractOverride: Partial<ContractResponse> = {}): Promise<VueWrapper> => {
+  vi.spyOn(contractApi, 'getContract').mockResolvedValue({ ...contract(), ...contractOverride })
   const wrapper = mount(ContractDetailContent, {
     props: { contractId: 11, readonly }, attachTo: document.body,
     global: {
@@ -107,5 +107,54 @@ describe('ContractDetailContent 「问助手」', () => {
     const wrapper = await renderDetail(true)
 
     expect(wrapper.find('[data-ask-assistant]').exists()).toBe(false)
+  })
+
+  it('offers no entry to a customer collaborator who only reads the contract (CRM-302)', async () => {
+    const wrapper = await renderDetail(false, { owner_id: 'owner-2', creator_id: 'owner-2' })
+
+    expect(wrapper.find('[data-ask-assistant]').exists()).toBe(false)
+  })
+})
+
+describe('ContractDetailContent write entries for a customer collaborator (CRM-302)', () => {
+  const pending = {
+    pending_change: {
+      id: 5, creator_id: 'creator-1', status: 'PENDING', reason: '降价', created_time: '2026-12-01T00:00:00Z',
+      change_items: [{ key: 'contract_amount', old_value: '120000.00', new_value: '100000.00' }],
+    },
+    pending_revoke: { id: 3, creator_id: 'creator-1', reason: '取消采购', created_time: '2026-12-02T00:00:00Z' },
+  } as unknown as Partial<ContractResponse>
+  const actionTexts = (wrapper: VueWrapper): string[] =>
+    wrapper.findAll('button').map((button) => (button.attributes('aria-label') ?? button.text()).trim())
+  const submitterByEntity = (wrapper: VueWrapper): Record<string, boolean> =>
+    Object.fromEntries(
+      wrapper.findAllComponents({ name: 'ApprovalProcessGeneric' })
+        .map((card) => [String(card.props('entityType')), Boolean(card.props('isSubmitter'))]),
+    )
+
+  const draft: Partial<ContractResponse> = { status: 'DRAFT', approval_phase: 'draft' }
+
+  it('the creator who is no longer the owner gets no change, edit or withdraw entry', async () => {
+    const withPending = await renderDetail(false, { ...pending, owner_id: 'owner-2' })
+    expect(submitterByEntity(withPending)).toMatchObject({ CONTRACT_CHANGE: false, CONTRACT_REVOKE: false, CONTRACT: false })
+
+    const approved = await renderDetail(false, { owner_id: 'owner-2' })
+    expect(actionTexts(approved)).not.toContain('申请变更')
+
+    const editable = await renderDetail(false, { ...draft, owner_id: 'owner-2' })
+    expect(actionTexts(editable)).not.toContain('编辑')
+    expect(submitterByEntity(editable)).toMatchObject({ CONTRACT: false })
+  })
+
+  it('the owner keeps every entry on the same contracts', async () => {
+    const withPending = await renderDetail(false, pending)
+    expect(submitterByEntity(withPending)).toMatchObject({ CONTRACT_CHANGE: true, CONTRACT_REVOKE: true })
+
+    const approved = await renderDetail(false)
+    expect(actionTexts(approved)).toContain('申请变更')
+
+    const editable = await renderDetail(false, draft)
+    expect(actionTexts(editable)).toContain('编辑')
+    expect(submitterByEntity(editable)).toMatchObject({ CONTRACT: true })
   })
 })

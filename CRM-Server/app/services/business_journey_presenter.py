@@ -55,6 +55,8 @@ _EMPTY_INVOICE = BusinessJourneyInvoiceSummary(
     issued_amount=0,
 )
 
+MemberCustomerIds = frozenset[int]
+
 
 def _can_view(permission_codes: frozenset[str] | None, module: str) -> bool:
     """``{module}:view:all`` or ``view:own`` grants visibility. ``None`` means unrestricted (tests only)."""
@@ -66,10 +68,15 @@ def _can_view(permission_codes: frozenset[str] | None, module: str) -> bool:
 def _visible_summaries(
     row: BusinessJourneyQueryRow,
     permission_codes: frozenset[str] | None,
+    member_customer_ids: MemberCustomerIds,
 ) -> tuple[BusinessJourneyContractSummary, BusinessJourneyPaymentSummary]:
-    """Board, list and detail share this. Summaries the viewer may not see are emitted empty."""
+    """Board, list and detail share this. Summaries the viewer may not see are emitted empty.
+
+    合同汇总另对该客户的有效协作成员开放 (CRM-302); 回款汇总仍只看回款权限.
+    """
+    can_view_contract = _can_view(permission_codes, "contract") or int(row.customer.id) in member_customer_ids
     return (
-        row.contract_summary if _can_view(permission_codes, "contract") else _EMPTY_CONTRACT,
+        row.contract_summary if can_view_contract else _EMPTY_CONTRACT,
         row.payment_summary if _can_view(permission_codes, "payment") else _EMPTY_PAYMENT,
     )
 
@@ -236,6 +243,7 @@ def list_items(
     rows: list[BusinessJourneyQueryRow],
     *,
     permission_codes: frozenset[str] | None,
+    member_customer_ids: MemberCustomerIds,
 ) -> list[BusinessJourneyListItem]:
     owners = _owner_map(db, rows)
     items: list[BusinessJourneyListItem] = []
@@ -249,7 +257,7 @@ def list_items(
             cumulative_progress_percent=row.cumulative_progress_percent,
         )
         base_data = base.model_dump()
-        contract_summary, payment_summary = _visible_summaries(row, permission_codes)
+        contract_summary, payment_summary = _visible_summaries(row, permission_codes, member_customer_ids)
         product = getattr(row.opportunity, "product", None) if row.opportunity is not None else None
         items.append(
             BusinessJourneyListItem(
@@ -278,6 +286,7 @@ def detail_response(
     team_id: int,
     row: BusinessJourneyQueryRow,
     permission_codes: frozenset[str] | None,
+    member_customer_ids: MemberCustomerIds,
     viewer_id: int | None = None,
 ) -> BusinessJourneyDetailResponse:
     journey = customer_journey_response(
@@ -300,7 +309,7 @@ def detail_response(
         if row.opportunity is not None
         else None
     )
-    contract_summary, payment_summary = _visible_summaries(row, permission_codes)
+    contract_summary, payment_summary = _visible_summaries(row, permission_codes, member_customer_ids)
     return BusinessJourneyDetailResponse(
         journey=journey,
         primary_opportunity=primary_opportunity,
@@ -338,12 +347,13 @@ def board_response(
     total: int,
     truncated: bool,
     permission_codes: frozenset[str] | None = None,
+    member_customer_ids: MemberCustomerIds,
 ) -> BusinessJourneyBoardResponse:
     owners = _owner_map(db, rows)
     latest_events = _latest_event_map(db, team_id=team_id, rows=rows)
-    can_view_contract = _can_view(permission_codes, "contract")
     can_view_payment = _can_view(permission_codes, "payment")
     can_view_invoice = _can_view(permission_codes, "invoice")
+
     columns = {
         key: BusinessJourneyBoardColumn(
             key=key,
@@ -384,7 +394,11 @@ def board_response(
             last_event_summary=latest_events.get(int(row.journey.id)),
             amount=amount,
             primary_opportunity=_board_opportunity_summary(row.opportunity),
-            contract_summary=row.contract_summary if can_view_contract else _EMPTY_CONTRACT,
+            contract_summary=(
+                row.contract_summary
+                if _can_view(permission_codes, "contract") or int(row.customer.id) in member_customer_ids
+                else _EMPTY_CONTRACT
+            ),
             payment_summary=row.payment_summary if can_view_payment else _EMPTY_PAYMENT,
             invoice_summary=row.invoice_summary if can_view_invoice else _EMPTY_INVOICE,
         )

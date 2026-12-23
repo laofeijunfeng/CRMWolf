@@ -195,8 +195,18 @@ const currentUserId = computed<string>(() => {
   return id === undefined || id === null ? '' : String(id)
 })
 
+/**
+ * 协作成员只读 (CRM-302)：能打开这份合同、没有「查看所有合同」、也不是负责人，
+ * 那就只能是合同所属客户的协作成员：不出现编辑 / 提交 / 撤回 / 申请变更 / 申请撤销，也不带合同进助手。
+ */
+const contractReadOnlyByMembership = computed<boolean>(() => {
+  const contract = contractInfo.value
+  return contract !== null && !permissionStore.hasAnyPermission(['contract:view:all']) && contract.owner_id !== currentUserId.value
+})
+
 const canEditContract = computed<boolean>(() => {
   const contract = contractInfo.value
+  if (contractReadOnlyByMembership.value) return false
   if (contract?.status !== 'DRAFT') return false
   if (permissionStore.canEditAll('contract')) return true
   return permissionStore.canEditOwn('contract') && contract.creator_id === currentUserId.value
@@ -205,7 +215,7 @@ const canEditContract = computed<boolean>(() => {
 const contractEntityType = 'CONTRACT' as const
 
 const isSubmitterGeneric = computed<boolean>(() => {
-  return contractInfo.value?.creator_id === currentUserId.value
+  return !contractReadOnlyByMembership.value && contractInfo.value?.creator_id === currentUserId.value
 })
 
 const canApproveGeneric = computed<boolean>(() => {
@@ -226,6 +236,13 @@ const pendingNewAmount = computed<string>(() => pendingContractChange.value?.cha
 const contractChangeEntityType = 'CONTRACT_CHANGE' as const
 const contractRevokeEntityType = 'CONTRACT_REVOKE' as const
 const pendingContractRevoke = computed<ContractRevokeResponse | null>(() => contractInfo.value?.pending_revoke ?? null)
+/** 协作成员只读时不认提交人身份：变更 / 撤销审批卡不给「撤回审批」 */
+const isContractChangeSubmitter = computed<boolean>(() =>
+  !contractReadOnlyByMembership.value && pendingContractChange.value?.creator_id === currentUserId.value
+)
+const isContractRevokeSubmitter = computed<boolean>(() =>
+  !contractReadOnlyByMembership.value && pendingContractRevoke.value?.creator_id === currentUserId.value
+)
 const revokeHistory = computed<ContractRevokeResponse[]>(() => {
   const history = contractInfo.value?.revoke_history ?? []
   return [...history].sort((left, right) => {
@@ -236,7 +253,8 @@ const revokeHistory = computed<ContractRevokeResponse[]>(() => {
 
 const showContractChangeEntry = computed<boolean>(() => {
   const contract = contractInfo.value
-  return !props.readonly && contract !== null && contract.approval_phase === 'approved' &&
+  return !props.readonly && !contractReadOnlyByMembership.value && contract !== null &&
+    contract.approval_phase === 'approved' &&
     contract.status !== 'TERMINATED' && contract.status !== 'REVOKED' && contract.creator_id === currentUserId.value
 })
 const canRequestContractChange = computed<boolean>(() => {
@@ -248,7 +266,8 @@ const canRequestContractChange = computed<boolean>(() => {
 
 const showContractRevokeEntry = computed<boolean>(() => {
   const contract = contractInfo.value
-  return !props.readonly && contract !== null && contract.approval_phase === 'approved' &&
+  return !props.readonly && !contractReadOnlyByMembership.value && contract !== null &&
+    contract.approval_phase === 'approved' &&
     contract.status !== 'TERMINATED' && contract.status !== 'REVOKED' &&
     (contract.creator_id === currentUserId.value || contract.owner_id === currentUserId.value)
 })
@@ -883,6 +902,7 @@ onBeforeUnmount((): void => {
     >
       <template v-if="contractInfo" #right>
         <Button
+          v-if="!contractReadOnlyByMembership"
           type="button"
           variant="ghost"
           size="icon"
@@ -982,7 +1002,7 @@ onBeforeUnmount((): void => {
         <template v-if="contractInfo" #kpi>
           <div class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
             <Button
-              v-if="!readonly"
+              v-if="!readonly && !contractReadOnlyByMembership"
               type="button"
               variant="outline"
               data-ask-assistant
@@ -1147,7 +1167,7 @@ onBeforeUnmount((): void => {
                     :entity-type="contractChangeEntityType"
                     :entity-id="pendingContractChange.id"
                     title="合同变更审批"
-                    :is-submitter="pendingContractChange.creator_id === currentUserId"
+                    :is-submitter="isContractChangeSubmitter"
                     :can-approve="props.canApprove"
                     :allow-resubmit="false"
                     @approved="handleApprovalActionDone"
@@ -1212,7 +1232,7 @@ onBeforeUnmount((): void => {
                     :entity-type="contractRevokeEntityType"
                     :entity-id="pendingContractRevoke.id"
                     title="合同撤销审批"
-                    :is-submitter="pendingContractRevoke.creator_id === currentUserId"
+                    :is-submitter="isContractRevokeSubmitter"
                     :can-approve="props.canApprove"
                     :allow-resubmit="false"
                     @approved="handleApprovalActionDone"
@@ -1399,7 +1419,7 @@ onBeforeUnmount((): void => {
                   :entity-type="contractChangeEntityType"
                   :entity-id="pendingContractChange.id"
                   title="合同变更审批"
-                  :is-submitter="pendingContractChange.creator_id === currentUserId"
+                  :is-submitter="isContractChangeSubmitter"
                   :can-approve="props.canApprove"
                   :allow-resubmit="false"
                   @approved="handleApprovalActionDone"
@@ -1459,7 +1479,7 @@ onBeforeUnmount((): void => {
                   :entity-type="contractRevokeEntityType"
                   :entity-id="pendingContractRevoke.id"
                   title="合同撤销审批"
-                  :is-submitter="pendingContractRevoke.creator_id === currentUserId"
+                  :is-submitter="isContractRevokeSubmitter"
                   :can-approve="props.canApprove"
                   :allow-resubmit="false"
                   @approved="handleApprovalActionDone"

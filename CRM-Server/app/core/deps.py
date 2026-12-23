@@ -1,6 +1,6 @@
 
 from collections.abc import Collection
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -16,6 +16,7 @@ from app.models.team import UserTeam
 from app.utils.public_id import is_follow_up_task_public_id, is_opportunity_public_id
 
 if TYPE_CHECKING:
+    from app.models.contract import Contract
     from app.models.customer import Customer
     from app.models.user import User
 
@@ -32,6 +33,11 @@ def _customer_member_has_access(db: Session, team_id: int, customer_id: int, use
         user_id=str(user_id),
         required_level=required_level
     )
+
+
+def user_is_customer_collaborator(db: Session, team_id: int, customer_id: int, user_id: int) -> bool:
+    """该客户的有效协作成员 (任意访问级别); 合同只读对协作成员开放的唯一判据."""
+    return _customer_member_has_access(db, team_id, customer_id, user_id, "VIEW")
 
 
 def user_can_view_customer(db: Session, team_id: int, customer_id: int, user_id: int) -> bool:
@@ -87,6 +93,58 @@ def require_view_scope_user_id(
     if me or scope == "own":
         return str(current_user.id)
     return None
+
+
+def user_can_read_contract(
+    db: Session,
+    team_id: int,
+    contract: "Contract",
+    user_id: int,
+    permission_codes: Collection[str],
+) -> bool:
+    """合同只读范围 (CRM-302): 查看所有合同, 查看自己的合同且是负责人, 或是合同所属客户的有效协作成员.
+
+    只用于读取接口; 编辑、删除、提交、变更、撤销不走这里.
+    """
+    if "contract:view:all" in permission_codes:
+        return True
+    if "contract:view:own" in permission_codes and contract.owner_id == str(user_id):
+        return True
+    return user_is_customer_collaborator(db, team_id, int(contract.customer_id), user_id)
+
+
+def customer_contract_owner_scope(
+    db: Session,
+    team_id: int,
+    customer_id: int,
+    current_user: "User",
+) -> str | None:
+    """按客户取合同的负责人过滤: 该客户的有效协作成员看全部 (None); 其他人沿用合同查看范围 (无权限 403)."""
+    if user_is_customer_collaborator(db, team_id, customer_id, current_user.id):
+        return None
+    return require_view_scope_user_id(db, current_user, team_id, "contract")
+
+
+class ContractFinanceView(NamedTuple):
+    """查看人在一份合同下能看到的财务数字: 回款、发票各按自己的查看权限和合同负责范围判."""
+
+    payment: bool
+    invoice: bool
+
+    @property
+    def any(self) -> bool:
+        return self.payment or self.invoice
+
+
+def contract_finance_view(
+    contract: "Contract", user_id: int, permission_codes: Collection[str],
+) -> ContractFinanceView:
+    """合同详情与合同类审批详情共用的一条判据; 协作成员只读合同不带着放开回款、发票数字."""
+    owns_contract = contract.owner_id == str(user_id)
+    return ContractFinanceView(
+        payment="payment:view:all" in permission_codes or ("payment:view:own" in permission_codes and owns_contract),
+        invoice="invoice:view:all" in permission_codes or ("invoice:view:own" in permission_codes and owns_contract),
+    )
 
 
 def _get_customer_by_identifier(db: Session, customer_identifier, team_id: int):
@@ -1033,15 +1091,19 @@ def check_contract_view_permission(
 
     user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
     permission_codes = {p.code for p in user_permissions}
-
     # 检查是否有全部查看权限
     if "contract:view:all" in permission_codes:
         return contract
 
     # 检查是否有查看自己合同的权限
+    if "contract:view:own" in permission_codes and contract.owner_id == str(current_user.id):
+        return contract
+
+    # 该客户的有效协作成员可只读查看 (CRM-302)
+    if user_can_read_contract(db, team_id, contract, current_user.id, permission_codes):
+        return contract
+
     if "contract:view:own" in permission_codes:
-        if contract.owner_id == str(current_user.id):
-            return contract
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="只能查看自己负责的合同"

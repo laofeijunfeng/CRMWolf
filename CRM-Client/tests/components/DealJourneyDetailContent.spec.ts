@@ -71,8 +71,14 @@ vi.mock('@/api/licenseApplication', () => ({ default: licenseApplicationApi }))
 vi.mock('@/api/deployment', () => ({ default: deploymentApi }))
 vi.mock('@/utils/errorHandler', () => ({ handleApiError }))
 vi.mock('vue-sonner', () => ({ toast }))
+/** 权限码集合按用例可变：缺省「全有」，CRM-302 的协作成员用例按角色收窄 */
+const permissionState = vi.hoisted(() => ({ codes: null as string[] | null }))
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: () => ({ hasAnyPermission: () => true, hasPermission: () => true }),
+  usePermissionStore: () => ({
+    hasPermission: (code: string): boolean => permissionState.codes === null || permissionState.codes.includes(code),
+    hasAnyPermission: (codes: string[]): boolean =>
+      permissionState.codes === null || codes.some((code) => permissionState.codes?.includes(code)),
+  }),
 }))
 vi.mock('@/stores/user', () => ({
   useUserStore: () => ({ userInfo: { id: '9' } }),
@@ -252,9 +258,22 @@ const contractViewPayload = vi.hoisted(() => ({
 vi.mock('@/components/panels/ContractsPanel.vue', () => ({
   default: defineComponent({
     name: 'ContractsPanel',
-    props: { contracts: { type: Array, default: () => [] }, showAdd: { type: Boolean, default: true } },
+    props: {
+      contracts: { type: Array, default: () => [] },
+      showAdd: { type: Boolean, default: true },
+      canEdit: { type: Function, default: () => false },
+      canSubmitApproval: { type: Function, default: () => false },
+      canWithdrawApproval: { type: Function, default: () => false },
+      canDelete: { type: Function, default: () => false },
+    },
     emits: ['view', 'add'],
-    setup: (props, { emit }) => () => h('div', { 'data-testid': 'contracts-panel' }, [
+    setup: (props, { emit }) => () => h('div', {
+      'data-testid': 'contracts-panel',
+      'data-can-edit': String(props.contracts.some((contract: { id: number }) => props.canEdit(contract))),
+      'data-can-submit': String(props.contracts.some((contract: { id: number }) => props.canSubmitApproval(contract))),
+      'data-can-delete': String(props.contracts.some((contract: { id: number }) => props.canDelete(contract))),
+      'data-can-withdraw': String(props.contracts.some((contract: { id: number }) => props.canWithdrawApproval(contract))),
+    }, [
       h('button', {
         type: 'button',
         'data-testid': 'contracts-view',
@@ -387,6 +406,7 @@ const stubMobileViewport = (): void => {
 describe('DealJourneyDetailContent fulfillment workbench', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    permissionState.codes = null
     stageStepper.setCanAdvance(true)
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture())
     contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
@@ -784,5 +804,252 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     ])
     const titles = wrapper.findAll('h3').map((title) => title.text())
     expect(titles.findIndex((text) => text.includes('审批进度'))).toBeLessThan(titles.findIndex((text) => text.includes('商机进度')))
+  })
+
+  describe('customer collaborators read contracts only (CRM-302)', () => {
+    const entryRow = (wrapper: VueWrapper, label: string) =>
+      wrapper.findAll('.entry').find((row) => row.text().includes(label))
+    const wonDetail = detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+    )
+    /** 商机也不归当前用户: 协作成员看的是别人负责的单子 */
+    const othersWonDetail = detailFixture(
+      journeyFixture(),
+      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100, owner_id: '7', creator_id: '7' }),
+    )
+
+    beforeEach(() => {
+      dealJourneyApi.getDetail.mockResolvedValue(wonDetail)
+      permissionState.codes = []
+    })
+
+    it('a presales collaborator without any contract permission sees the contract row and nothing to act on', async () => {
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      const wrapper = await mountDetail({ customerMemberLevel: 'VIEW' })
+
+      const contractRow = entryRow(wrapper, '合同')
+      if (contractRow === undefined) throw new Error('Expected the contract entry row for a collaborator')
+      expect(contractRow.text()).toContain('旅程合同 · ¥320,000.00 · 已签署')
+      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+      // 申请授权是客户开票部署权 (成员 EDIT / 宿主给的 billing 权)，与合同只读无关，照旧保留
+      expect(addLabels(wrapper)).toEqual(['添加授权'])
+      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
+      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(paymentApi.getPaymentPlans).not.toHaveBeenCalled()
+
+      await contractRow.trigger('click')
+      expect(wrapper.emitted('view-contract')?.[0]?.[0]).toMatchObject({ id: 31 })
+    })
+
+    it('resolves membership from the customer member list before asking for the contract when the host does not know it', async () => {
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      customerApi.getCustomerMembers.mockResolvedValue([
+        { id: 1, customer_id: CUSTOMER_PUBLIC_ID, user_id: '7', member_role: 'SALES', access_level: 'EDIT', created_by: '7', created_time: '2026-09-01T00:00:00', updated_time: '2026-09-01T00:00:00' },
+        { id: 2, customer_id: CUSTOMER_PUBLIC_ID, user_id: '9', member_role: 'PRESALES', access_level: 'FOLLOW_UP', created_by: '7', created_time: '2026-09-01T00:00:00', updated_time: '2026-09-01T00:00:00' },
+      ])
+      const wrapper = await mountDetail({ canEditCustomerBilling: null })
+
+      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(contractApi.getContractByOpportunity).toHaveBeenCalledOnce()
+      expect(customerApi.getCustomerMembers.mock.invocationCallOrder[0]).toBeLessThan(
+        contractApi.getContractByOpportunity.mock.invocationCallOrder[0],
+      )
+    })
+
+    it('a non-member without contract permission still sees no contract row and never asks for the contract', async () => {
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      customerApi.getCustomerMembers.mockResolvedValue([
+        { id: 1, customer_id: CUSTOMER_PUBLIC_ID, user_id: '7', member_role: 'SALES', access_level: 'EDIT', created_by: '7', created_time: '2026-09-01T00:00:00', updated_time: '2026-09-01T00:00:00' },
+      ])
+      const wrapper = await mountDetail({ canEditCustomerBilling: null })
+
+      expect(entryRow(wrapper, '合同')).toBeUndefined()
+      expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
+    })
+
+    it('trusts the host when it already knows the viewer is not a member', async () => {
+      const wrapper = await mountDetail({ customerMemberLevel: null })
+
+      expect(customerApi.getCustomerMembers).not.toHaveBeenCalled()
+      expect(entryRow(wrapper, '合同')).toBeUndefined()
+      expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
+    })
+
+    it('a refresh of the same journey keeps the contract row while the member list reloads', async () => {
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      const memberRow = { id: 2, customer_id: CUSTOMER_PUBLIC_ID, user_id: '9', member_role: 'PRESALES', access_level: 'VIEW', created_by: '7', created_time: '2026-09-01T00:00:00', updated_time: '2026-09-01T00:00:00' }
+      customerApi.getCustomerMembers.mockResolvedValue([memberRow])
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      const wrapper = await mountDetail({ canEditCustomerBilling: null })
+      expect(entryRow(wrapper, '合同')).toBeDefined()
+
+      let releaseMembers: () => void = () => undefined
+      customerApi.getCustomerMembers.mockReturnValue(new Promise((resolve): void => {
+        releaseMembers = (): void => resolve([memberRow])
+      }))
+      // 挂载后的 vm 在测试工具里解析不出类型；这里只用组件对外暴露的 refresh。
+      const content = wrapper.vm as unknown as { refresh: () => Promise<boolean> }
+      void content.refresh()
+      await flushPromises()
+      expect(entryRow(wrapper, '合同')).toBeDefined()
+      releaseMembers()
+      await flushPromises()
+      expect(contractApi.getContractByOpportunity).toHaveBeenCalledTimes(2)
+    })
+
+    it('a sales collaborator who owns sales permissions but not the contract gets no write entry and no payment or invoice block', async () => {
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      permissionState.codes = [
+        'contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:create', 'contract:submit', 'contract:cancel',
+        'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create',
+      ]
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft', owner_id: '7', creator_id: '7' })
+      const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
+
+      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
+      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(paymentApi.getPaymentPlans).not.toHaveBeenCalled()
+      expect(invoiceApi.getInvoiceApplications).not.toHaveBeenCalled()
+    })
+
+    it('the contract owner keeps every entry exactly as before', async () => {
+      permissionState.codes = [
+        'contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:create',
+        'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create',
+      ]
+      // 还没有合同：负责人能添加合同
+      contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
+      const withoutContract = await mountDetail({ customerMemberLevel: null })
+      expect(addLabels(withoutContract)).toEqual(expect.arrayContaining(['添加合同']))
+
+      // 已签署：回款计划、发票区块与添加入口照旧
+      vi.clearAllMocks()
+      dealJourneyApi.getDetail.mockResolvedValue(wonDetail)
+      permissionState.codes = ['contract:view:own', 'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create']
+      contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+      const signed = await mountDetail({ customerMemberLevel: null })
+      expect(entryRow(signed, '回款计划')).toBeDefined()
+      expect(entryRow(signed, '发票')).toBeDefined()
+      expect(addLabels(signed)).toEqual(expect.arrayContaining(['添加回款计划', '添加发票']))
+    })
+
+    it('a collaborator who holds contract:create does not get 添加合同 while the customer has no contract', async () => {
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      permissionState.codes = ['contract:view:own', 'contract:create']
+      contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
+
+      const collaborator = await mountDetail({ customerMemberLevel: 'EDIT' })
+      expect(addLabels(collaborator)).not.toContain('添加合同')
+    })
+
+    it('a collaborator whose role sees every payment keeps the payment and invoice blocks, still without contract write entries', async () => {
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      permissionState.codes = [
+        'contract:view:own', 'contract:edit:own', 'contract:delete:own',
+        'payment:view:all', 'payment:plan:create', 'invoice:view:all', 'invoice:create',
+      ]
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
+
+      expect(entryRow(wrapper, '回款计划')).toBeDefined()
+      expect(entryRow(wrapper, '发票')).toBeDefined()
+      expect(paymentApi.getPaymentPlans).toHaveBeenCalledWith(31)
+      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+    })
+
+    it('an owner who is also a customer member is not treated as read-only: payment and invoice blocks and 添加合同 stay', async () => {
+      permissionState.codes = [
+        'contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:create',
+        'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create',
+      ]
+      // 合同负责人兼成员 (商机归别人): 回款 / 发票区块照旧
+      dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+      contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+      const signed = await mountDetail({ customerMemberLevel: 'EDIT' })
+      expect(entryRow(signed, '回款计划')).toBeDefined()
+      expect(entryRow(signed, '发票')).toBeDefined()
+      expect(paymentApi.getPaymentPlans).toHaveBeenCalledWith(31)
+      expect(addLabels(signed)).toEqual(expect.arrayContaining(['添加回款计划', '添加发票']))
+
+      // 商机负责人兼成员 (商机尚无合同): 添加合同照旧
+      vi.clearAllMocks()
+      dealJourneyApi.getDetail.mockResolvedValue(wonDetail)
+      permissionState.codes = ['contract:view:own', 'contract:create']
+      contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
+      expect(addLabels(await mountDetail({ customerMemberLevel: 'EDIT' }))).toContain('添加合同')
+    })
+
+    it('an opportunity owner who is a member but does not own the contract gets neither write entry nor payment / invoice block', async () => {
+      permissionState.codes = [
+        'contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:create',
+        'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create',
+      ]
+      contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
+      const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
+
+      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
+      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(addLabels(wrapper)).not.toContain('添加回款计划')
+      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+    })
+
+    describe('mobile contract card', () => {
+      const cardFlags = (wrapper: VueWrapper) => {
+        const card = wrapper.find('[data-testid="contracts-panel"]')
+        return {
+          edit: card.attributes('data-can-edit'),
+          submit: card.attributes('data-can-submit'),
+          withdraw: card.attributes('data-can-withdraw'),
+          delete: card.attributes('data-can-delete'),
+          add: wrapper.find('[data-testid="contracts-add"]').exists(),
+        }
+      }
+
+      beforeEach(() => {
+        stubMobileViewport()
+        dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
+        contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft', owner_id: '7', creator_id: '7' })
+      })
+
+      it('the owner edits, submits and deletes their draft', async () => {
+        permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:create']
+        contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft' })
+
+        expect(cardFlags(await mountDetail({ customerMemberLevel: null }))).toEqual({ edit: 'true', submit: 'true', withdraw: 'false', delete: 'true', add: false })
+      })
+
+      it('a sales collaborator gets none of the write actions on the owner draft', async () => {
+        permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:cancel', 'contract:create']
+
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+      })
+
+      it('the write actions stay hidden when the member list cannot be loaded', async () => {
+        permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:cancel', 'contract:create']
+        customerApi.getCustomerMembers.mockRejectedValue(new Error('network'))
+
+        expect(cardFlags(await mountDetail({ canEditCustomerBilling: null }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+      })
+
+      it('a collaborator who submitted the pending review cannot withdraw it', async () => {
+        permissionState.codes = ['contract:view:own', 'contract:submit', 'contract:cancel']
+        contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'PENDING_REVIEW', approval_phase: 'pending_review', owner_id: '7' })
+
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+
+        // 同一个人是合同负责人时照常能撤回
+        contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'PENDING_REVIEW', approval_phase: 'pending_review' })
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toMatchObject({ withdraw: 'true' })
+      })
+    })
   })
 })

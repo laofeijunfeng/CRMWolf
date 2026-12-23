@@ -17,6 +17,7 @@ from app.core.deps import (
     check_customer_delete_permission,
     check_customer_right,
     check_customer_view_permission,
+    customer_contract_owner_scope,
     get_current_active_user,
     get_current_user_team,
     get_view_scope,
@@ -1023,7 +1024,7 @@ def get_customer_contracts(
     customer = _get_viewable_customer(db, customer_id, team_id, current_user)
     internal_customer_id = customer.id
 
-    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+    owner_id = customer_contract_owner_scope(db, team_id, customer.id, current_user)
 
     contracts, _ = contract_crud.get_multi(
         db=db,

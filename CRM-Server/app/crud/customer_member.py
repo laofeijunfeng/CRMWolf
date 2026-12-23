@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -49,6 +50,30 @@ class CustomerMemberCRUD:
         if not member:
             return False
         return ACCESS_LEVEL_RANK.get(member.access_level, 0) >= ACCESS_LEVEL_RANK.get(required_level, 0)
+
+    def active_customer_ids(
+        self,
+        db: Session,
+        team_id: int,
+        user_id: int,
+        customer_ids: Iterable[int],
+    ) -> set[int]:
+        """当前用户在其中是有效协作成员 (任意访问级别) 的客户 id; 一次查询, 供列表/看板批量判定."""
+        ids = list({int(customer_id) for customer_id in customer_ids})
+        if not ids:
+            return set()
+        rows = (
+            db.query(CustomerMember.customer_id)
+            .filter(
+                CustomerMember.team_id == team_id,
+                CustomerMember.user_id == str(user_id),
+                CustomerMember.is_active.is_(True),
+                CustomerMember.access_level.in_(tuple(ACCESS_LEVEL_RANK)),
+                CustomerMember.customer_id.in_(ids),
+            )
+            .all()
+        )
+        return {int(row[0]) for row in rows}
 
     def get_by_customer(self, db: Session, team_id: int, customer_id: int) -> list[CustomerMember]:
         return db.query(CustomerMember).filter(

@@ -198,3 +198,21 @@ def test_hides_contract_and_payment_summaries_without_view_permission(api_env):
     item = api_env.client.get(PATH.format(public_id=agent.public_id)).json()[0]
     assert item["contract_summary"]["amount"] == 548000.0
     assert item["payment_summary"]["remaining_amount"] == 192000.0
+
+
+def test_contract_summary_follows_the_row_customers_membership_not_the_viewed_customer(api_env):
+    """协作成员只看得到自己客户名下的合同统计：替其他客户签约的旅程按行客户判成员 (CRM-302)。"""
+    agent, _ = trade_party_customer(api_env)
+    signed = seed_journey(api_env, customer_owner="2", opportunity_owner="2")
+    seed_contract_plan_and_record(api_env, signed)
+    sign_for(api_env, signed, agent)
+    seed_customer_member(api_env, customer_id=agent.id, user_id="1", access_level="EDIT")
+    api_env.permissions = ["customer:view:all"]
+
+    item = api_env.client.get(PATH.format(public_id=agent.public_id)).json()[0]
+    assert item["contract_summary"]["count"] == 0
+
+    seed_customer_member(api_env, customer_id=signed.customer_id, user_id="1", access_level="VIEW")
+    item = api_env.client.get(PATH.format(public_id=agent.public_id)).json()[0]
+    assert item["contract_summary"]["count"] == 1
+    assert item["payment_summary"]["remaining_amount"] == 0.0

@@ -77,7 +77,11 @@ import type { Opportunity } from '@/api/opportunity'
 import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
 import { resolveJourneyPaymentMetrics } from '@/components/business-journey/businessJourneyMetrics'
 import approvalGenericApi from '@/api/approvalGeneric'
-import customerApi, { type CustomerDetailResponse, type CustomerMemberResponse } from '@/api/customer'
+import customerApi, {
+  type CustomerDetailResponse,
+  type CustomerMemberAccessLevel,
+  type CustomerMemberResponse,
+} from '@/api/customer'
 import contractApi, { type ContractListResponse, type ContractStatus } from '@/api/contract'
 import {
   createCommandRequestOptions,
@@ -123,6 +127,11 @@ interface Props {
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
   canEditCustomerBilling?: boolean | null
+  /**
+   * 当前用户在该客户的协作成员级别 (CRM-302)：宿主已算好时传入，null = 宿主已确认不是成员；
+   * 不传 = 宿主不知道，组件在请求合同之前自己拉成员列表。
+   */
+  customerMemberLevel?: CustomerMemberAccessLevel | null | undefined
   /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
   activeRecord?: JourneyActiveRecord | null
 }
@@ -133,6 +142,7 @@ const props = withDefaults(defineProps<Props>(), {
   showBreadcrumb: true,
   customerContext: null,
   canEditCustomerBilling: null,
+  customerMemberLevel: undefined,
   activeRecord: null
 })
 
@@ -184,6 +194,8 @@ const licenseApplicationsLoadError = ref(false)
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerPermissionDetail = ref<CustomerDetailResponse | null>(null)
 const customerPermissionMembers = ref<CustomerMemberResponse[]>([])
+/** 上面这份成员列表属于哪个客户：换了客户才清空，同一客户刷新时沿用 (协作成员的合同行不闪没) */
+const customerPermissionCustomerId = ref<string | null>(null)
 const downloadingInvoiceApplicationId = ref<number | null>(null)
 const isStageComplete = ref(false)
 const stageWinProbability = ref(0)
@@ -218,6 +230,36 @@ const isOwner = computed(() =>
 const currentCustomerPermissionMember = computed(() =>
   customerPermissionMembers.value.find(member => member.user_id === currentUserId.value)
 )
+/**
+ * 当前用户在该客户的协作成员级别：宿主给了就用 (null = 已确认不是成员)；否则看自己拉的成员列表。
+ * 列表还没到位时按「不是成员」处理: 只影响能不能凭成员身份看到合同 (看不到), 写入口另有不依赖它的判定。
+ */
+const resolvedMemberLevel = computed<CustomerMemberAccessLevel | null | undefined>(() => {
+  if (props.customerMemberLevel !== undefined) return props.customerMemberLevel
+  return currentCustomerPermissionMember.value?.access_level ?? null
+})
+const isCustomerCollaborator = computed(() => resolvedMemberLevel.value !== undefined && resolvedMemberLevel.value !== null)
+/**
+ * 只凭客户协作成员身份看合同 (CRM-302)：是成员、没有「查看所有合同」、也不是合同负责人。
+ * 这种查看者只看合同：回款 / 发票区块不显示 (后端对非合同负责人同样会拒), 商机还没有合同时也不给「添加合同」
+ * (商机负责人除外, 见 canCreateRelatedContract)。合同负责人与成员身份取并集, 不因为同时是成员就被当成只读。
+ * 成员级别未知时为 false，按原规则显示 (后端对创建合同本就只看 contract:create)。
+ */
+const ownsRelatedContract = computed(() =>
+  relatedContract.value !== null && relatedContract.value.owner_id === currentUserId.value
+)
+const seesContractsByMembershipOnly = computed(() =>
+  isCustomerCollaborator.value
+  && !permissionStore.hasPermission('contract:view:all')
+  && !ownsRelatedContract.value
+)
+/**
+ * 协作成员只读 (CRM-302)：合同看得到、没有「查看所有合同」、也不是负责人，那只可能是凭客户协作成员身份看到的。
+ * 这种查看者只看合同，不出现任何合同写入口；判定只看合同本身，成员列表没到位或拉取失败也不会漏出写入口。
+ */
+const contractReadOnlyByMembership = computed(() =>
+  relatedContract.value !== null && !permissionStore.hasPermission('contract:view:all') && !ownsRelatedContract.value
+)
 const resolvedCanEditCustomerBilling = computed(() => {
   if (props.canEditCustomerBilling !== null) return props.canEditCustomerBilling
   return hasCustomerRight('billing', {
@@ -241,9 +283,21 @@ const canWin = computed(() =>
 const canLose = computed(() =>
   canEditOpportunity.value && permissionStore.hasPermission('opportunity:lose')
 )
-const canViewContracts = computed(() => permissionStore.hasAnyPermission(['contract:view:all', 'contract:view:own']))
-const canViewPayments = computed(() => permissionStore.hasAnyPermission(['payment:view:all', 'payment:view:own']))
-const canViewInvoices = computed(() => permissionStore.hasAnyPermission(['invoice:view:all', 'invoice:view:own']))
+const canViewContracts = computed(() =>
+  permissionStore.hasAnyPermission(['contract:view:all', 'contract:view:own']) || isCustomerCollaborator.value
+)
+/**
+ * 回款 / 发票区块不随协作成员身份放开：只凭成员身份看合同的人，按「查看自己的」范围不给看
+ * (后端同样会拒)；角色本身有「查看所有」的照旧显示。
+ */
+const canViewPayments = computed(() =>
+  permissionStore.hasPermission('payment:view:all')
+    || (permissionStore.hasPermission('payment:view:own') && !seesContractsByMembershipOnly.value)
+)
+const canViewInvoices = computed(() =>
+  permissionStore.hasPermission('invoice:view:all')
+    || (permissionStore.hasPermission('invoice:view:own') && !seesContractsByMembershipOnly.value)
+)
 const canCreateContractPermission = computed(() => permissionStore.hasPermission('contract:create'))
 const canEditAllContract = computed(() => permissionStore.hasPermission('contract:edit:all'))
 const canEditOwnContract = computed(() => permissionStore.hasPermission('contract:edit:own'))
@@ -361,6 +415,7 @@ const canCreateRelatedContract = computed(() =>
     && opportunity.value?.status === 1
     && isApprovalApproved.value
     && relatedContract.value === null
+    && !(seesContractsByMembershipOnly.value && !isOwner.value)
 )
 const canCreateLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
 const canDeleteLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
@@ -695,12 +750,14 @@ const paymentRecordDefaultPayerName = computed(() => {
 })
 
 const canEditContractRow = (contract: ContractListResponse): boolean => {
+  if (contractReadOnlyByMembership.value) return false
   if (contract.status !== 'DRAFT') return false
   if (canEditAllContract.value) return true
   return canEditOwnContract.value && contract.owner_id === currentUserId.value
 }
 
 const canDeleteContractRow = (contract: ContractListResponse): boolean => {
+  if (contractReadOnlyByMembership.value) return false
   if (contract.approval_phase === 'pending_review' || contract.approval_phase === 'approved') return false
   if (contract.status !== 'DRAFT') return false
   if (canDeleteAllContract.value) return true
@@ -708,11 +765,12 @@ const canDeleteContractRow = (contract: ContractListResponse): boolean => {
 }
 
 const canSubmitContractApproval = (contract: ContractListResponse): boolean => {
-  return contract.status === 'DRAFT'
+  return contract.status === 'DRAFT' && !contractReadOnlyByMembership.value
 }
 
 const canWithdrawContractApproval = (contract: ContractListResponse): boolean => {
   return contract.status === 'PENDING_REVIEW' && contract.creator_id === currentUserId.value
+    && !contractReadOnlyByMembership.value
 }
 
 interface ResponseStatusError {
@@ -755,6 +813,7 @@ async function fetchJourneyDetail(): Promise<boolean> {
     }
     opportunity.value = data
     syncStageStateFromOpportunity(data)
+    await resolveCustomerPermissionContext(data.customer_id)
     await fetchRelatedContract(data.id)
     await fetchRelatedBusinessData(data)
     return true
@@ -786,6 +845,22 @@ async function fetchRelatedContract(opportunityId: string): Promise<void> {
   }
 }
 
+/**
+ * 成员身份先于合同请求解析 (CRM-302)：协作成员能不能看合同取决于这份成员列表，
+ * 所以它必须在 fetchRelatedContract 之前到位；宿主已给出成员级别时不再请求。
+ */
+async function resolveCustomerPermissionContext(customerId: string): Promise<void> {
+  if (props.customerMemberLevel !== undefined) return
+  if (customerPermissionCustomerId.value !== customerId) {
+    customerPermissionDetail.value = null
+    customerPermissionMembers.value = []
+  }
+  const context = await fetchCustomerPermissionContext(customerId)
+  customerPermissionDetail.value = context.detail
+  customerPermissionMembers.value = context.members
+  customerPermissionCustomerId.value = customerId
+}
+
 async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<void> {
   relationLoading.value = true
   paymentPlans.value = []
@@ -793,10 +868,6 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
   licenseApplications.value = []
   licenseApplicationsLoadError.value = false
   deployments.value = []
-  if (props.canEditCustomerBilling === null) {
-    customerPermissionDetail.value = null
-    customerPermissionMembers.value = []
-  }
 
   const contract = relatedContract.value
   try {
@@ -805,8 +876,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
       plansData,
       invoicesData,
       licensesData,
-      deploymentsData,
-      customerPermissionData
+      deploymentsData
     ] = await Promise.all([
       hasApprovedContract && canViewPayments.value
         ? paymentApi.getPaymentPlans(contract.id).catch(() => [])
@@ -824,10 +894,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
         (data) => ({ ok: true as const, data }),
         (error: unknown) => ({ ok: false as const, error })
       ),
-      deploymentApi.list(opportunityData.customer_id).catch(() => []),
-      props.canEditCustomerBilling === null
-        ? fetchCustomerPermissionContext(opportunityData.customer_id)
-        : Promise.resolve(null)
+      deploymentApi.list(opportunityData.customer_id).catch(() => [])
     ])
 
     paymentPlans.value = plansData
@@ -841,10 +908,6 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
       handleApiError(licensesData.error, '获取许可证申请')
     }
     deployments.value = deploymentsData
-    if (customerPermissionData !== null) {
-      customerPermissionDetail.value = customerPermissionData.detail
-      customerPermissionMembers.value = customerPermissionData.members
-    }
   } finally {
     relationLoading.value = false
   }

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.core.list_query import optional_request_list_query, run_or_400
-from app.crud.customer_member import ACCESS_LEVEL_RANK
+from app.crud.customer_member import ACCESS_LEVEL_RANK, customer_member_crud
 from app.crud.permission import permission_crud
 from app.models.customer import CustomerMember
 from app.schemas.common import PaginatedResponse
@@ -24,6 +24,7 @@ from app.schemas.deal_journey import (
 from app.services.business_journey_presenter import board_response, detail_response, list_items
 from app.services.business_journey_query_service import (
     BusinessJourneyQueryRequest,
+    BusinessJourneyQueryRow,
     JourneyScopeTab,
     business_journey_query_service,
 )
@@ -131,6 +132,21 @@ def _authorized_request(
     )
 
 
+def _member_customer_ids(
+    db: Session,
+    rows: list[BusinessJourneyQueryRow],
+    *,
+    team_id: int,
+    user_id: int,
+) -> frozenset[int]:
+    """viewer 作为有效协作成员的客户集合, 按行自己的客户判定 (替其他客户签约的旅程也按行客户)."""
+    return frozenset(
+        customer_member_crud.active_customer_ids(
+            db, team_id, user_id, [int(row.customer.id) for row in rows]
+        )
+    )
+
+
 @router.get("", response_model=PaginatedResponse[BusinessJourneyListItem])
 def list_business_journeys(
     skip: int = Query(0, ge=0),
@@ -161,7 +177,12 @@ def list_business_journeys(
         )
     )
     return PaginatedResponse(
-        items=list_items(db, rows, permission_codes=request.permission_codes),
+        items=list_items(
+            db,
+            rows,
+            permission_codes=request.permission_codes,
+            member_customer_ids=_member_customer_ids(db, rows, team_id=team_id, user_id=current_user.id),
+        ),
         total=total,
         page=skip // limit + 1,
         page_size=limit,
@@ -203,6 +224,7 @@ def get_business_journey_board(
         total=total,
         truncated=truncated,
         permission_codes=request.permission_codes,
+        member_customer_ids=_member_customer_ids(db, rows, team_id=team_id, user_id=current_user.id),
     )
 
 
@@ -322,5 +344,6 @@ def get_business_journey_detail(
         team_id=team_id,
         row=row,
         permission_codes=request.permission_codes,
+        member_customer_ids=_member_customer_ids(db, [row], team_id=team_id, user_id=current_user.id),
         viewer_id=current_user.id,
     )
