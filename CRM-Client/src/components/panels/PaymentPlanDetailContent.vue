@@ -27,7 +27,6 @@ import {
   DetailSheetSkeleton,
   MobileDetailBar,
   ProgressDots,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -73,7 +72,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
-import { AmountText, DataViewStatePanel, PersonAvatar } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeItem,
   type MobileAttributeTile
@@ -624,15 +623,6 @@ const planFieldItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-const approvalArchiveItems = computed<SpecTableItem[]>(() => {
-  const approval = latestApproval.value
-  if (approval === null) return []
-  return [
-    { key: 'approver', label: '审批人' },
-    { key: 'created_time', label: '提交时间', value: formatDateTime(approval.created_time) }
-  ]
-})
-
 const paymentPlanMobileTiles = computed<MobileAttributeTile[]>(() => {
   const plan = paymentPlan.value
   if (plan === null) return []
@@ -901,26 +891,8 @@ watch(
                       >
                         尚未提交审批
                       </div>
-                      <template v-else>
-                        <Alert v-if="hasRejectedApproval" variant="destructive">
-                          <AlertCircle aria-hidden="true" />
-                          <AlertTitle>审批被驳回</AlertTitle>
-                          <AlertDescription>{{ rejectionReason ?? '请查看驳回原因并修正后重新提交' }}</AlertDescription>
-                        </Alert>
-
-                        <SpecTable :items="approvalArchiveItems">
-                          <template #value-approver>
-                            <PersonAvatar
-                              :name="currentApproverName"
-                              :seed="currentApproverName"
-                              :empty-text="currentApproverName === '待分配' ? '待分配' : '-'"
-                            />
-                          </template>
-                        </SpecTable>
-
-                        <!-- 和所有地方同一套：流程轨（谁、什么时候、理由写在节点下面） -->
-                        <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
-                      </template>
+                      <!-- 只有流程轨：谁、什么时候、驳回理由都写在节点下面（不再另列审批人 / 提交时间，也不套驳回提示盒） -->
+                      <ProgressDots v-else :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
                     </DetailGroup>
 
                     <PaymentRecordList

@@ -906,10 +906,10 @@ describe('PaymentPlanDetailSheet', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('审批进度')
-    expect(wrapper.text()).toContain('审批被驳回')
     expect(wrapper.text()).toContain('金额凭证不一致')
     expect(wrapper.text()).toContain('财务复核')
-    // 和所有地方同一套：流程轨，谁、什么时候、理由直接写在节点下面（时间按本地时区显示，夹具是 09:30Z / 10:00Z）
+    // 和所有地方同一套：只有流程轨，谁、什么时候、驳回理由直接写在节点下面，不再另列「审批被驳回」提示盒
+    // （时间按本地时区显示，夹具是 09:30Z / 10:00Z）
     expect(wrapper.findAll('.steps [role="listitem"]').map((step) => step.text())).toEqual([
       '提交申请张三 · 2026-07-10 17:30',
       '财务复核 · 驳回财务经理 · 2026-07-10 18:00 · 金额凭证不一致',

@@ -291,7 +291,7 @@
         <DetailSheetTitle v-if="drillTarget === null" class="sr-only">{{ approvalSheetTitle }}</DetailSheetTitle>
         <DetailSheetHead>
           <DetailHero
-            :title="selectedApproval ? approvalSubjectTitle : '审批详情'"
+            :title="approvalHeroTitle"
             :initial="approvalHeaderInitial"
             :facts="approvalHeroFacts"
           >
@@ -311,8 +311,12 @@
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
           <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
-            <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
-              <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
+            <!-- 抄送只读提示：桌面是纸面上的一行小字（抽屉内唯一的盒子是 TitleCard）；< 768px 沿用卡片里的 Alert -->
+            <p v-if="activeTab === 'cc' && selectedApproval && !isMobile" class="order-first m-0 text-caption text-muted-foreground" role="note" data-testid="approval-cc-readonly-notice">
+              你是被抄送人，仅可查看
+            </p>
+            <div v-if="activeTab === 'cc' && selectedApproval && isMobile" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
+              <Alert variant="info" class="border">
                 <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
               </Alert>
             </div>
@@ -461,8 +465,8 @@
 
                 <!-- 单栏：先单据信息 / 开票信息，再变更附件 / 关联客户；分组之间靠 DetailGroup 自带的发丝线 -->
                 <div class="flex min-w-0 flex-col">
-                  <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息">
-                    <SpecTable :items="approvalSpecItems">
+                  <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息" :icon="approvalSubjectIcon" :tone="approvalSubjectTone">
+                    <DetailFieldTable :items="approvalSpecItems">
                       <template v-for="field in approvalSpecFields" :key="field.key" #[`value-${field.key}`]>
                         <CopyableText
                           v-if="field.type === 'copy' && hasFieldValue(field.value)"
@@ -491,7 +495,7 @@
                         />
                         <template v-else>{{ displayFieldValue(field.value) }}</template>
                       </template>
-                    </SpecTable>
+                    </DetailFieldTable>
                   </DetailGroup>
                   <!-- 开票信息抬头卡：唯一的盒子；抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制 -->
                   <DetailGroup
@@ -560,18 +564,28 @@
                       </template>
                     </DetailRowList>
                   </DetailGroup>
-                  <DetailGroup v-if="approvalCustomerInfo" title="关联客户">
-                    <EntityRow
-                      :name="approvalCustomerInfo.account_name || '-'"
-                      interactive
-                      @click="openDrilldown('customer', approvalCustomerInfo.id)"
-                    >
-                      <template #icon>
-                        <Building2 class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <DetailGroup v-if="approvalCustomerInfo" title="关联客户" :icon="Building2" tone="neutral">
+                    <DetailFieldTable :items="approvalCustomerItems">
+                      <template #value-account_name>
+                        <button
+                          type="button"
+                          class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline"
+                          @click="openDrilldown('customer', approvalCustomerInfo.id)"
+                        >
+                          {{ approvalCustomerInfo.account_name || '-' }}
+                        </button>
                       </template>
-                    </EntityRow>
-                    <SpecTable :items="approvalCustomerSpecItems" />
+                    </DetailFieldTable>
                   </DetailGroup>
+                  <!-- 记录信息行：谁提交的、什么时候；和单据抽屉的「创建 · 时间 / 最后修改」同一格 -->
+                  <DetailRecordMeta>
+                    <span class="record-meta__who">
+                      <PersonAvatar :name="selectedApproval.submitter_name" :seed="selectedApproval.submitter_id" />
+                    </span>
+                    <span>提交 · {{ formatDateTime(selectedApproval.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>最后更新 {{ formatDateTime(selectedApproval.updated_time) }}</span>
+                  </DetailRecordMeta>
                 </div>
               </template>
             </template>
@@ -841,6 +855,7 @@ import {
   Layers,
   MapPin,
   MessageSquare,
+  ReceiptText,
   RefreshCw,
   ShieldCheck,
   Tag,
@@ -856,9 +871,11 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { Button } from '@/components/ui/button'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailRowList,
   DetailSheet,
   DetailSheetContent,
@@ -867,12 +884,10 @@ import {
   DetailSheetSkeleton,
   DetailSheetTitle,
   DetailSplitSheet,
-  EntityRow,
   FileRow,
   InfoRow,
   MobileDetailBar,
   ProgressDots,
-  SpecTable,
   TitleCard,
   type DetailInfoItem,
   type SpecTableItem,
@@ -923,6 +938,7 @@ import contractApi from '@/api/contract'
 import invoiceApi, { type InvoiceApplicationResponse } from '@/api/invoice'
 import { ApprovalTabSchema, type EntityType, type ApprovalCcDetail, type ApprovalCustomerInfo, type ApprovalDetail, type ApprovalListItem, type ApprovalListQuery, type ApprovalTab } from '@/schemas/approvalGeneric'
 import type { FileAttachmentItem } from '@/types/fileAttachment'
+import type { DetailTone } from '@/components/ui/detail-sheet'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import type { ContractResponse } from '@/api/contract'
 
@@ -1176,10 +1192,14 @@ const businessActionIcon = computed<Component>(() =>
   showLicenseIssueFooter.value ? ShieldCheck : FilePlus2
 )
 
-const approvalHeaderInitial = computed<string>(() => {
-  const type = selectedApproval.value?.business_type
-  return (type ? businessTypeLabel(type) : '审').charAt(0) || '审'
+// 抬头：标题是单据本身（合同名 / 商机名 / 回款的合同名…），和单据抽屉同一口径；
+// 类型与关联客户进事实行；申请人、提交时间归字段表下面的记录信息行
+const approvalHeroTitle = computed<string>(() => {
+  const name = subjectName.value?.trim()
+  if (name !== undefined && name !== '') return name
+  return selectedApproval.value ? approvalSubjectTitle.value : '审批详情'
 })
+const approvalHeaderInitial = computed<string>(() => approvalHeroTitle.value.charAt(0) || '审')
 
 // 无障碍标题沿用「类型审批」口径；可见标题由顶栏 DetailHero 承担
 const approvalSheetTitle = computed<string>(() => {
@@ -1188,18 +1208,44 @@ const approvalSheetTitle = computed<string>(() => {
   const type = `${businessTypeLabel(selected.business_type)}审批`
   return activeTab.value === 'cc' ? `${selected.application_number || '-'} · ${type}` : type
 })
-// 事实行：单据名称 · 类型 · 申请人 · 提交时间
+// 事实行：类型 · 关联客户（客户名就是标题时不再重复，比如发票申请）
 const approvalHeroFacts = computed<(string | null)[]>(() => {
   const selected = selectedApproval.value
   if (!selected) return []
-  const name = subjectName.value?.trim()
-  const submitter = selected.submitter_name?.trim()
+  const customer = approvalCustomerInfo.value?.account_name.trim()
   return [
-    name !== undefined && name !== '' ? name : null,
     businessTypeLabel(selected.business_type),
-    submitter !== undefined && submitter !== '' ? submitter : null,
-    selected.created_time ? formatDateRelative(selected.created_time) : null,
+    customer !== undefined && customer !== '' && customer !== approvalHeroTitle.value ? customer : null,
   ]
+})
+// 单据信息标题的小图标片：对象语气与单据抽屉同一张表
+const approvalSubjectIconByType: Partial<Record<EntityType, Component>> = {
+  CONTRACT: FileText,
+  CONTRACT_CHANGE: FileText,
+  CONTRACT_REVOKE: FileText,
+  OPPORTUNITY: Briefcase,
+  PAYMENT: Wallet,
+  INVOICE: ReceiptText,
+  INVOICE_REISSUE: ReceiptText,
+  LICENSE: ShieldCheck,
+}
+const approvalSubjectToneByType: Partial<Record<EntityType, DetailTone>> = {
+  CONTRACT: 'neutral',
+  CONTRACT_CHANGE: 'neutral',
+  CONTRACT_REVOKE: 'neutral',
+  OPPORTUNITY: 'success',
+  PAYMENT: 'info',
+  INVOICE: 'warning',
+  INVOICE_REISSUE: 'warning',
+  LICENSE: 'success',
+}
+const approvalSubjectIcon = computed<Component | undefined>(() => {
+  const type = selectedApproval.value?.business_type
+  return type === undefined ? undefined : approvalSubjectIconByType[type]
+})
+const approvalSubjectTone = computed<DetailTone | undefined>(() => {
+  const type = selectedApproval.value?.business_type
+  return type === undefined ? undefined : approvalSubjectToneByType[type]
 })
 
 const openUploadFooterDialog = (): void => {
@@ -1356,6 +1402,15 @@ const entityDetailValue = (key: string): string | number | null | undefined => {
   if (typeof value === 'string' || typeof value === 'number') return value
   if (value == null) return null
   return String(value)
+}
+
+/** 记录信息行的时间：和单据抽屉同一格式 YYYY-MM-DD HH:mm */
+const formatDateTime = (value: string | null | undefined): string => {
+  if (value === null || value === undefined || value === '') return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '-'
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 const formatDateValue = (value: string | number | null | undefined): string | null => {
@@ -1636,12 +1691,14 @@ const approvalCustomerMobileItems = computed<MobileAttributeItem[]>(() => {
   ]
 })
 
-const approvalCustomerSpecItems = computed<SpecTableItem[]>(() => {
+// 关联客户的字段表：客户名（品牌链接，右栏打开客户）+ 四个快照属性；行业只显示名称（与客户抽屉一致，字典里没有的行业写 -）
+const approvalCustomerItems = computed<SpecTableItem[]>(() => {
   const info = approvalCustomerInfo.value
   if (!info) return []
   return [
+    { key: 'account_name', label: '客户名称' },
     { key: 'city', label: '所在城市', value: info.city },
-    { key: 'industry', label: '所属行业', value: info.industry },
+    { key: 'industry', label: '所属行业', value: info.industry_info?.name ?? '-' },
     { key: 'source', label: '客户来源', value: getAcquisitionSourceDisplayName(info) },
     { key: 'status', label: '客户状态', value: customerStatusLabel(info.status) },
   ]
