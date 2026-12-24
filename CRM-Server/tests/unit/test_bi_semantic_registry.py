@@ -1,12 +1,17 @@
 """Behavioral tests for the declarative BI semantic registry and display formatting."""
 
+from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from sqlalchemy import Select, literal, select
 
 from app.services.agent.bi.formatting import format_display
 from app.services.agent.bi.semantic_registry import (
+    DerivedTableDefinition,
     DimensionDefinition,
+    FieldDefinition,
     JoinDefinition,
     MetricDefinition,
     SemanticRegistry,
@@ -59,6 +64,37 @@ def _theme(
 
 def _up(target: str) -> JoinDefinition:
     return JoinDefinition(target, "many_to_one", "parent_id", "id")  # type: ignore[arg-type]
+
+
+def _table(key: str, columns: frozenset[str], *, join_local: str = "id") -> DerivedTableDefinition:
+    """A derived table that declares ``columns`` and builds a select providing all of them."""
+
+    def build(team_id: int) -> Select[Any]:
+        return select(literal(0).label("deal_journey_id"), *(literal(0).label(column) for column in sorted(columns)))
+
+    return DerivedTableDefinition(key=key, build=build, columns=columns, join_local=join_local)
+
+
+def _table_lacking_a_column(key: str) -> DerivedTableDefinition:
+    """Declares ``a`` but the built select never outputs it: the registry must refuse the table itself."""
+
+    def build(team_id: int) -> Select[Any]:
+        return select(literal(0).label("deal_journey_id"))
+
+    return DerivedTableDefinition(key=key, build=build, columns=frozenset({"a"}))
+
+
+def _with_derived(
+    *,
+    tables: tuple[DerivedTableDefinition, ...] = (),
+    column: str = "a",
+    source: str = "t",
+    kind: str = "amount",
+) -> list[ThemeDefinition]:
+    """One theme over one derived table (``t`` providing ``a``), with one field naming a source and column."""
+    tables = tables or (_table("t", frozenset({"a"})),)
+    field = FieldDefinition("amount", "金额", column, kind, source=source)
+    return [replace(_theme("customer"), fields=(field,), derived_tables=tables)]
 
 
 def test_default_registry_declares_the_four_core_themes() -> None:
@@ -173,6 +209,12 @@ def test_dotted_path_longer_than_three_hops_does_not_resolve() -> None:
             id="bucket-bounds-mismatch",
         ),
         pytest.param([_theme("customer", joins=(_up("contract"),))], id="unregistered-join-target"),
+        pytest.param(_with_derived(tables=(_table("t", frozenset({"a"})), _table("t", frozenset({"a"})))), id="duplicate-derived-table"),
+        pytest.param(_with_derived(tables=(_table("t", frozenset({"a"}), join_local="nope"),)), id="derived-join-unknown-column"),
+        pytest.param(_with_derived(tables=(_table_lacking_a_column("t"),)), id="derived-table-lacks-column"),
+        pytest.param(_with_derived(source="nope"), id="derived-field-unknown-source"),
+        pytest.param(_with_derived(column="other"), id="derived-field-column-not-provided"),
+        pytest.param(_with_derived(kind="status"), id="derived-field-not-aggregable"),
     ],
 )
 def test_registry_refuses_to_build_from_an_invalid_declaration(themes: list[ThemeDefinition]) -> None:

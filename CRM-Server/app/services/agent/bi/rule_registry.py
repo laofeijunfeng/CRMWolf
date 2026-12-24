@@ -16,11 +16,14 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, exists, literal, select
 
-from app.models.contract import Contract, ContractStatus
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity, OpportunityStatus
-from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
-from app.services.customer_analysis_rules import valid_contract_clause
+from app.models.payment import PaymentPlan, PaymentPlanStatus
+from app.services.customer_analysis_rules import (
+    confirmed_payment_record_clause,
+    non_revoked_contract_clause,
+    valid_contract_clause,
+)
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -80,14 +83,14 @@ RULES: Mapping[str, RuleDefinition] = MappingProxyType(
             label="未作废合同",
             definition="未作废且未删除的合同（含草稿，与销售看板口径一致）",
             applies_to=frozenset({"contract"}),
-            clause=lambda: and_(Contract.deleted_at.is_(None), Contract.status != ContractStatus.REVOKED),
+            clause=non_revoked_contract_clause,
         ),
         "confirmed_payment": RuleDefinition(
             key="confirmed_payment",
             label="已确认回款",
             definition="财务已确认入账的回款记录",
             applies_to=frozenset({"payment"}),
-            clause=lambda: PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
+            clause=confirmed_payment_record_clause,
         ),
         "overdue_plan": RuleDefinition(
             key="overdue_plan",

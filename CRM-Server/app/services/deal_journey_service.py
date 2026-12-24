@@ -538,8 +538,9 @@ class DealJourneyService:
 
         from app.models.contract import Contract, PaymentStatus
         from app.models.opportunity import Opportunity
-        from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentRecord
-        from app.services.deal_journey_stage import journey_contract_conditions
+        from app.models.payment import PaymentPlan, PaymentRecord
+        from app.services.customer_analysis_rules import confirmed_payment_record_clause
+        from app.services.journey_metric_rules import journey_contract_conditions
 
         # Resolve only the ownership key before locking: a journey row lock here
         # would invert the customer -> source order used by payment writers.
@@ -599,7 +600,7 @@ class DealJourneyService:
                         Contract.customer_id == customer_id,
                         PaymentRecord.deal_journey_id == journey.id,
                         PaymentRecord.team_id == team_id,
-                        PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
+                        confirmed_payment_record_clause(),
                         PaymentPlan.team_id == team_id,
                     )
                     .with_for_update()

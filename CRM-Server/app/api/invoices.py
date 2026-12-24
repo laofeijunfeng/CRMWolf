@@ -51,6 +51,7 @@ from app.models.invoice import (
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan
 from app.models.user import User
+from app.permissions.catalog import INVOICE_TITLE_READ_CODES
 from app.schemas.invoice import (
     InvoiceApplicationCreate,
     InvoiceApplicationListResponse,
@@ -125,16 +126,6 @@ def _invoice_title_response(
         "last_modified_time": title.last_modified_time,
     })
 
-_INVOICE_TITLE_READ_CODES = frozenset({
-    "invoice:view:all",
-    "invoice:view:own",
-    "customer:billing_edit:all",
-    "invoice:title:create",
-    "invoice:title:edit",
-    "invoice:title:set_default",
-    "invoice:title:delete",
-})
-
 
 def _require_invoice_title_read_permission(
     db: Session, current_user: User, team_id: int, customer: Customer
@@ -142,7 +133,7 @@ def _require_invoice_title_read_permission(
     from app.crud.permission import permission_crud
 
     codes = {perm.code for perm in permission_crud.get_user_permissions(db, current_user.id, team_id)}
-    if codes & _INVOICE_TITLE_READ_CODES:
+    if codes & INVOICE_TITLE_READ_CODES:
         return
     if "customer:billing_edit:own" in codes and str(customer.owner_id) == str(current_user.id):
         return

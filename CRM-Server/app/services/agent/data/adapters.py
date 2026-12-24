@@ -20,7 +20,7 @@ from pydantic import JsonValue, ValidationError
 from app.crud.customer_member import customer_member_crud
 from app.crud.sales_commitment import SalesCommitmentCRUD
 from app.models.customer import Customer
-from app.services.agent.data.objects import ParamField, RecordObject
+from app.services.agent.data.record_meta import RECORD_OPERATOR_BY_TYPE
 from app.services.agent.query.adapters import (
     CRMQueryAdapter,
     CRMQueryAdapterResponseError,
@@ -37,32 +37,25 @@ from app.services.agent.query.schemas import CRMFilter, CRMQuerySpec, EntityRef,
 from app.services.agent.tools.api_client import CRMAPIClientError, InternalCRMAPIClient
 
 if TYPE_CHECKING:
-    from app.core.list_query.catalog import ListQueryCatalog
     from app.services.agent.data.contracts import RecordQuery
+    from app.services.agent.data.objects import ParamField, RecordObject
     from app.services.agent.tools.base import AgentToolContext
 
 MAX_PAGE = 50
-_OP_BY_TYPE: dict[str, dict[str, str]] = {
-    "text": {"eq": "eq", "neq": "neq", "contains": "contains", "is_null": "is_empty"},
-    "enum": {"eq": "eq", "neq": "neq", "in": "in", "not_in": "not_in", "contains": "contains", "is_null": "is_empty"},
-    "date": {"eq": "eq", "gte": "after", "lte": "before", "between": "between", "is_null": "is_empty"},
-    "number": {
-        "eq": "eq",
-        "neq": "neq",
-        "gt": "gt",
-        "gte": "gte",
-        "lt": "lt",
-        "lte": "lte",
-        "between": "between",
-        "is_null": "is_empty",
-    },
-}
 
 
-def _sortable_keys(catalog: ListQueryCatalog | None) -> frozenset[str]:
+def _sortable_keys(obj: RecordObject) -> frozenset[str]:
+    """Registered fields the page catalog can sort on, named by the key the assistant uses."""
+
+    catalog = obj.catalog
     if catalog is None:
         return frozenset()
-    return frozenset(item.key for item in catalog.fields if item.supports_sorting())
+    keys = set()
+    for item in obj.fields:
+        catalog_field = catalog.get(item.query_key)
+        if catalog_field is not None and catalog_field.supports_sorting():
+            keys.add(item.key)
+    return frozenset(keys)
 
 
 def reject(code: str, message: str, *, retryable: bool = False) -> CRMQueryExecutionError:
@@ -75,6 +68,8 @@ class RecordPage:
     entity_refs: list[EntityRef]
     total: int | None
     next_cursor: str | None
+    # Metric groups the page endpoint withheld from this caller for lack of a view permission (e.g. ``payment``).
+    hidden_modules: frozenset[str] = frozenset()
 
 
 def encode_cursor(offset: int, page_size: int) -> str:
@@ -149,7 +144,15 @@ class ListAPIAdapter:
         ]
         refs = [self._ref(obj, item) for item in page_items if isinstance(item, dict)]
         more = total is not None and consumed < total and bool(page_items)
-        return RecordPage(rows, refs, total, encode_cursor(consumed, query.page_size) if more else None)
+        hidden_modules = frozenset(
+            str(module)
+            for item in page_items
+            if isinstance(item, dict)
+            for module in (item.get("hidden_metrics") or ())
+        )
+        return RecordPage(
+            rows, refs, total, encode_cursor(consumed, query.page_size) if more else None, hidden_modules
+        )
 
     # ------------------------------------------------------------------ planning
 
@@ -167,7 +170,7 @@ class ListAPIAdapter:
                 and obj.params[flt.field].legacy_only
                 for flt in query.filters
             )
-            or any(sort.field not in _sortable_keys(catalog) and sort.field in obj.legacy_sorts for sort in query.sorts)
+            or any(sort.field not in _sortable_keys(obj) and sort.field in obj.legacy_sorts for sort in query.sorts)
             or (query.scope == "mine" and "owner_id" in obj.params and obj.params["owner_id"].legacy_only)
         )
         unified_filters: list[dict[str, object]] = []
@@ -179,15 +182,18 @@ class ListAPIAdapter:
             if flt.field == obj.customer_param and flt.operator == "eq" and isinstance(flt.value, str):
                 params[obj.customer_param] = flt.value
                 continue
-            catalog_field = catalog.get(flt.field) if catalog is not None else None
+            registered = obj.field(flt.field)
+            if registered is None or not registered.filter_ops or flt.operator not in registered.filter_ops:
+                raise reject("QUERY_INVALID", f"{obj.label} 没有可筛选的登记字段：{flt.field}")
+            catalog_field = catalog.get(registered.query_key) if catalog is not None else None
             if catalog_field is None:
                 raise reject("QUERY_INVALID", f"{obj.label} 没有可筛选的登记字段：{flt.field}")
             if legacy:
                 raise reject("QUERY_INVALID", f"{flt.field} 不能与只支持旧参数的筛选同时使用")
-            op = _OP_BY_TYPE.get(catalog_field.type, {}).get(flt.operator)
+            op = RECORD_OPERATOR_BY_TYPE.get(catalog_field.type, {}).get(flt.operator)
             if op is None or op not in catalog_field.ops():
                 raise reject("QUERY_INVALID", f"{flt.field} 不支持算子 {flt.operator}")
-            unified_filters.append({"field": flt.field, "op": op, "value": flt.value})
+            unified_filters.append({"field": registered.query_key, "op": op, "value": flt.value})
         if query.scope == "mine":
             if "owner_id" in obj.params:
                 params["owner_id"] = str(context.user_id)
@@ -197,8 +203,9 @@ class ListAPIAdapter:
                 raise reject("QUERY_INVALID", f"{obj.label} 不支持仅本人范围")
         sorts: list[dict[str, str]] = []
         for sort in query.sorts:
-            if not legacy and catalog is not None and sort.field in _sortable_keys(catalog):
-                sorts.append({"field": sort.field, "direction": sort.direction})
+            registered_sort = obj.field(sort.field)
+            if not legacy and registered_sort is not None and sort.field in _sortable_keys(obj):
+                sorts.append({"field": registered_sort.query_key, "direction": sort.direction})
             elif sort.field in obj.legacy_sorts:
                 params.setdefault("order_by", sort.field)
                 params.setdefault("order_dir", "asc" if sort.direction == "asc" else "desc")
@@ -341,36 +348,6 @@ class CommitmentAdapter:
         return "customer:view:own" in codes and customer.owner_id == str(context.user_id)
 
 
-COMMITMENT_OBJECT = RecordObject(
-    resource="sales_commitment",
-    label="承诺",
-    path="",
-    pagination="skip_limit",
-    response=None,  # type: ignore[arg-type]
-    items_key=None,
-    id_field="public_id",
-    display_field="title",
-    projection=frozenset(
-        {
-            "public_id",
-            "customer_id",
-            "title",
-            "content",
-            "commitment_type",
-            "status",
-            "owner_id",
-            "due_at",
-            "created_time",
-        }
-    ),
-    default_sort="due_at",
-    permissions=None,
-    customer_param="customer_id",
-    customer_required=True,
-    business_date="due_at",
-)
-
-
 class LegacyBridgeAdapter:
     """Four customer-scoped lists reuse the 2.0 adapters unchanged: same endpoints, same parity.
 
@@ -406,8 +383,9 @@ class LegacyBridgeAdapter:
                 )
             )
         scope = query.scope if query.scope in definition.allowed_scopes else definition.default_scope
-        if query.scope == "team" and scope != "team":
-            # Never narrow a team-wide request silently: say the object is owner-scoped instead.
+        if query.scope == "team" and scope != "team" and not obj.access.grants_team(context.permission_codes):
+            # These customer-scoped lists have no team mode of their own; without the team-wide grant a team
+            # request is refused rather than silently narrowed (with the grant, accessible already spans the team).
             raise reject("PERMISSION_DENIED", f"{obj.label}只能按本人范围查询")
         # The 2.0 adapters build no refs for these lists; fetch the identity columns alongside so we can.
         identity = [field for field in (obj.id_field, obj.display_field) if field not in query.projection]

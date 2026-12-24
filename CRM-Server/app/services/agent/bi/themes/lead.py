@@ -17,27 +17,27 @@ from app.services.agent.bi.semantic_registry import (
 )
 
 _DIMENSIONS = (
-    DimensionDefinition("status", "线索状态", "status"),
-    DimensionDefinition("company_scale", "团队规模", "company_scale"),
-    DimensionDefinition("city", "所在城市", "city"),
+    DimensionDefinition("status", "状态", "status"),
+    DimensionDefinition("company_scale", "规模", "company_scale"),
+    DimensionDefinition("city", "城市", "city"),
     DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
     DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
-    DimensionDefinition("last_modified_time", "最后修改时间", "last_modified_time", kind="temporal"),
+    DimensionDefinition("last_modified_time", "最后更新", "last_modified_time", kind="temporal"),
 )
 
 _FIELDS = (
-    FieldDefinition("public_id", "线索编号", "public_id", "text", TEXT_OPERATORS),
+    FieldDefinition("public_id", "业务 ID", "public_id", "text", TEXT_OPERATORS),
     FieldDefinition("lead_name", "线索名称", "lead_name", "text", TEXT_OPERATORS, sortable=True),
     FieldDefinition("contact_name", "联系人", "contact_name", "text", TEXT_OPERATORS),
-    FieldDefinition("contact_phone", "联系人手机", "contact_phone", "text", TEXT_OPERATORS),
-    FieldDefinition("city", "所在城市", "city", "category", CATEGORY_OPERATORS),
-    FieldDefinition("company_scale", "团队规模", "company_scale", "category", CATEGORY_OPERATORS),
-    FieldDefinition("source", "线索来源", "source", "category", CATEGORY_OPERATORS),
-    FieldDefinition("status", "线索状态", "status", "status", STATUS_OPERATORS),
+    FieldDefinition("contact_phone", "联系电话", "contact_phone", "text", TEXT_OPERATORS),
+    FieldDefinition("city", "城市", "city", "category", CATEGORY_OPERATORS),
+    FieldDefinition("company_scale", "规模", "company_scale", "category", CATEGORY_OPERATORS),
+    FieldDefinition("source", "来源", "source", "category", CATEGORY_OPERATORS),
+    FieldDefinition("status", "状态", "status", "status", STATUS_OPERATORS),
     FieldDefinition("owner_id", "负责人", "owner_id", "owner", OWNER_OPERATORS),
     FieldDefinition("created_time", "创建时间", "created_time", "datetime", TEMPORAL_OPERATORS, sortable=True),
     FieldDefinition(
-        "last_modified_time", "最后修改时间", "last_modified_time", "datetime", TEMPORAL_OPERATORS, sortable=True
+        "last_modified_time", "最后更新", "last_modified_time", "datetime", TEMPORAL_OPERATORS, sortable=True
     ),
 )
 

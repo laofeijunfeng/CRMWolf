@@ -36,6 +36,7 @@ from app.services.assistant.crm_effects import (
     record_effect,
 )
 from app.services.business_number_generator import BusinessNumberGenerator
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.time import business_now
 
@@ -1387,11 +1388,9 @@ class OpportunityCRUD:
         if team_id is not None:
             query = query.filter(Opportunity.team_id == team_id)
 
-        from app.models.contract import ContractStatus
         contract_query = db.query(Contract.opportunity_id).filter(
             Contract.opportunity_id.isnot(None),
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
+            non_revoked_contract_clause(Contract),
         )
         if team_id is not None:
             contract_query = contract_query.filter(Contract.team_id == team_id)

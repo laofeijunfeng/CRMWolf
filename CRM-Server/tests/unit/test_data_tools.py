@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
 from app.models.operation_log import OperationLog
+from app.services.agent.data.catalog import build_data_catalog
 from app.services.agent.data.contracts import (
     AggregateQuery,
     MeasureSpec,
@@ -105,10 +106,10 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "payment_plan",
         "payment",
         "lead",
+        "business_journey",
         "invoice",
         "license",
         "invoice_title",
-        "business_journey",
         "approval",
         "contact",
         "deployment_info",
@@ -116,35 +117,35 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "follow_up_task",
         "sales_commitment",
     ]
-    gated = {"customer", "opportunity", "contract", "payment_plan", "payment", "lead", "invoice"}
-    assert all(o.scope == "own" for o in own.objects if o.resource in gated)
-    # Endpoint-decided objects (membership, tab scope) have no team-wide variant to narrow to.
-    assert all(o.scope == "all" for o in own.objects if o.resource in {"business_journey", "approval"})
+    # Every object is narrowed to the caller's own scope unless a ``:view:all`` grant says otherwise (CRM-305).
+    assert {o.scope for o in own.objects} == {"own"}
     contract = next(o for o in own.objects if o.resource == "contract")
     assert contract.aggregable and contract.record_query and contract.business_date == "signing_date"
     assert {r.key for r in (x for x in contract.fields if x.aggregable)} >= {"total_amount", "total_paid_amount"}
     assert "valid_contract" in contract.rules and "customer" in contract.relations
     assert contract.named_metrics[0].key == "contract_count"
+    # Registered record fields ride along with the theme: Chinese names, real types, no internal keys.
+    by_key = {f.key: f for f in contract.fields}
+    assert by_key["contract_number"].label == "合同编号" and by_key["customer_name"].label == "客户名称"
+    assert by_key["approval_phase"].kind == "status" and not by_key["approval_phase"].aggregable
+    journey = next(o for o in own.objects if o.resource == "business_journey")
+    assert journey.label == "业务旅程" and journey.scope == "own" and journey.business_date == "last_event_at"
+    journey_fields = {f.key: f for f in journey.fields}
+    assert journey_fields["name"].label == "旅程名称" and journey_fields["amount"].label == "商机金额"
+    assert journey_fields["contract_amount"].label == "合同金额" and journey_fields["payment_progress"].label == "回款进度"
+    assert all(f.label != f.key for f in journey.fields)
 
     all_view = tools.catalog(ALL)
-    assert {o.scope for o in all_view.objects} == {"all"}
-    assert "product" in {o.resource for o in all_view.objects}
-    assert "approval" in {o.resource for o in all_view.objects}
+    scopes = {o.resource: o.scope for o in all_view.objects}
+    # Approvals and follow-up tasks never expose a team-wide view through the assistant; products are team data.
+    assert {scopes[res] for res in ("customer", "opportunity", "contract", "payment_plan", "payment", "lead", "invoice", "business_journey", "product")} == {"all"}
+    assert scopes["approval"] == "own" and scopes["follow_up_task"] == "own"
 
+    # Scenario 4: an account that may only see products gets exactly the product object, nothing else.
     nobody = tools.catalog(frozenset({"product:view"}))
-    # Without any grant the caller still sees the endpoint-decided objects; the endpoint enforces the rest.
-    assert [o.resource for o in nobody.objects] == [
-        "license",
-        "invoice_title",
-        "business_journey",
-        "approval",
-        "product",
-        "contact",
-        "deployment_info",
-        "customer_activity",
-        "follow_up_task",
-        "sales_commitment",
-    ]
+    assert [o.resource for o in nobody.objects] == ["product"]
+    assert build_data_catalog(frozenset()).objects == []
+
     assert [r.key for r in all_view.rules] == [
         "valid_contract",
         "won_opportunity",

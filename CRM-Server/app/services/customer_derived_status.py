@@ -25,14 +25,11 @@ from app.models.opportunity import Opportunity
 from app.services.deal_journey_stage import (
     BOARD_STAGE_LABELS,
     BoardStageKey,
-    BusinessJourneyContractSummary,
     BusinessJourneyInvoiceSummary,
-    BusinessJourneyPaymentSummary,
     infer_board_stage,
-    load_contract_summaries,
     load_invoice_summaries,
-    load_payment_summaries,
 )
+from app.services.journey_metric_rules import empty_journey_metrics, load_journey_metrics
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -85,10 +82,6 @@ _STAGE_RANK: dict[BoardStageKey, int] = {
     )
 }
 
-_EMPTY_CONTRACT = BusinessJourneyContractSummary(count=0, signed_count=0, amount=0)
-_EMPTY_PAYMENT = BusinessJourneyPaymentSummary(
-    plan_count=0, record_count=0, planned_amount=0, paid_amount=0, remaining_amount=0
-)
 _EMPTY_INVOICE = BusinessJourneyInvoiceSummary(
     application_count=0, issued_count=0, applied_amount=0, issued_amount=0
 )
@@ -180,8 +173,7 @@ def load_customer_journey_views(
         if opportunity_ids
         else {}
     )
-    contracts = load_contract_summaries(db, team_id, journey_ids)
-    payments = load_payment_summaries(db, team_id, journey_ids)
+    metrics_map = load_journey_metrics(db, team_id, journey_ids)
     invoices = load_invoice_summaries(db, team_id, journey_ids)
 
     views_by_customer: dict[int, list[SimpleJourneyView]] = {}
@@ -191,11 +183,12 @@ def load_customer_journey_views(
             if journey.primary_opportunity_id
             else None
         )
+        metrics = metrics_map.get(int(journey.id)) or empty_journey_metrics()
         stage = infer_board_stage(
             journey,
             opportunity,
-            contracts.get(int(journey.id), _EMPTY_CONTRACT),
-            payments.get(int(journey.id), _EMPTY_PAYMENT),
+            metrics.contract_summary,
+            metrics.payment_summary,
             invoices.get(int(journey.id), _EMPTY_INVOICE),
         )
         purchase_type = opportunity.purchase_type if opportunity is not None else "NEW"

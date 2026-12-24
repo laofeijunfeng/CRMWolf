@@ -51,6 +51,7 @@ from app.models.assistant_settings import AssistantTeamConvention
 from app.models.contract import Contract, ContractStatus
 from app.models.customer import Contact, Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
+from app.models.deal_journey import CustomerDealJourney
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
@@ -424,6 +425,33 @@ def seed_dataset(db: Session) -> None:
             (45, PROBE_TEAM_ID, 37, "9000000", -2, probe, confirmed),
         )
     )
+    db.flush()
+    # Three business journeys (CRM-305) over the seeds above. Their numbers are the assistant's sample:
+    # yunshan 600k + 1.5M draft contracts, 400k planned, 200k confirmed → 200k remaining, 50%;
+    # xingqiao 450k contract, 550k planned, 150k confirmed → 400k remaining, 27%;
+    # hengshi 300k contract, 300k planned and confirmed → nothing remaining (never matches a「超过 10 万」filter).
+    journeys = [
+        CustomerDealJourney(
+            id=60, team_id=TEAM_ID, customer_id=1, primary_opportunity_id=10, public_id="djy_eval_yunshan",
+            name="云杉科技年度续约旅程", status="ACTIVE", last_event_at=_at(-1, 9), created_time=_at(-40, 9),
+        ),
+        CustomerDealJourney(
+            id=61, team_id=TEAM_ID, customer_id=3, primary_opportunity_id=13, public_id="djy_eval_xingqiao",
+            name="星桥物流试点旅程", status="ACTIVE", last_event_at=_at(-2, 9), created_time=_at(-50, 9),
+        ),
+        CustomerDealJourney(
+            id=62, team_id=TEAM_ID, customer_id=4, primary_opportunity_id=14, public_id="djy_eval_hengshi",
+            name="恒石咨询一期旅程", status="ACTIVE", last_event_at=_at(-3, 9), created_time=_at(-70, 9),
+        ),
+    ]
+    db.add_all(journeys)
+    db.flush()
+    for ident, journey_id in ((20, 60), (21, 60), (23, 61), (24, 62)):
+        db.query(Contract).filter(Contract.id == ident).update({"deal_journey_id": journey_id})
+    for ident, journey_id in ((30, 60), (31, 60), (33, 61), (34, 61), (36, 61), (35, 62)):
+        db.query(PaymentPlan).filter(PaymentPlan.id == ident).update({"deal_journey_id": journey_id})
+    for ident, journey_id in ((40, 60), (42, 61), (43, 61), (44, 62)):
+        db.query(PaymentRecord).filter(PaymentRecord.id == ident).update({"deal_journey_id": journey_id})
     db.flush()
     # (id, team, customer, title, owner, due in days). 53 is the finished one.
     db.add_all(

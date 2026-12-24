@@ -28,7 +28,15 @@ export const CRMResourceSchema = z.enum([
   'payment_plan',
   'payment',
   'invoice',
-  'license'
+  'license',
+  // Read-only objects the server already names in result tables and entity refs. The client accepts them so the
+  // table renders; only resources with a stable detail surface become buttons (see isAgentEntityOpenable).
+  'lead',
+  'sales_commitment',
+  'approval',
+  'product',
+  'business_journey',
+  'invoice_title'
 ])
 
 export const CRMFilterOperatorSchema = z.enum([

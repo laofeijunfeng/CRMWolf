@@ -151,6 +151,21 @@
         "neq"
       ]
     },
+    "contract_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
     "created_time": {
       "type": "date",
       "filterable": true,
@@ -258,6 +273,37 @@
         "neq",
         "not_contains",
         "not_in"
+      ]
+    },
+    "payment_progress": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
+      ]
+    },
+    "payment_remaining_amount": {
+      "type": "number",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "eq",
+        "gt",
+        "gte",
+        "is_empty",
+        "is_not_empty",
+        "lt",
+        "lte",
+        "neq"
       ]
     },
     "product_name": {

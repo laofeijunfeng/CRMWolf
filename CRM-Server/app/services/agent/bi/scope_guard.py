@@ -29,6 +29,7 @@ _PREDICATE_LABELS: dict[OwnPredicate, str] = {
     "owner": "本人负责",
     "contract_owner": "本人负责合同",
     "contract_creator": "本人创建合同",
+    "journey_visibility": "本人负责或参与",
 }
 
 
@@ -50,6 +51,8 @@ class ScopeResolution:
     effective_scope_label: str
     scope_clipped: bool
     clip_reason: str | None
+    # The caller's codes, for own predicates that depend on which modules they may see (journeys).
+    permission_codes: frozenset[str] = frozenset()
 
     def mode_for(self, theme_key: str) -> ScopeMode:
         for item in self.themes:
@@ -80,13 +83,14 @@ def resolve_scope(
     clip_reasons: list[str] = []
 
     for theme in ordered:
-        has_all = theme.all_permission in context.permission_codes
-        has_own = theme.own_permission in context.permission_codes
+        has_all = theme.has_team(context.permission_codes)
+        # The journey page also admits active customer collaborators; the assistant aggregate follows it.
+        has_own = theme_visible(context, theme)
         if not (has_all or has_own):
             raise CRMQueryExecutionError(
                 QueryError(
                     code="PERMISSION_DENIED",
-                    message=f"aggregate over {theme.key} requires {theme.own_permission}",
+                    message=f"aggregate over {theme.key} requires {theme.own_permission_text}",
                     retryable=False,
                 )
             )
@@ -97,14 +101,15 @@ def resolve_scope(
         else:
             mode = "own"
             predicate_label = _PREDICATE_LABELS[theme.own_predicate]
-            clip_reasons.append(f"无 {theme.all_permission}，已裁剪为{predicate_label}的{theme.label}")
+            clip_reasons.append(f"无 {theme.all_permission_text}，已裁剪为{predicate_label}的{theme.label}")
         resolved.append(ThemeScope(theme_key=theme.key, mode=mode))
 
     scope_clipped = bool(clip_reasons)
     clip_reason = "；".join(clip_reasons)[:500] if clip_reasons else None
 
     if requested_scope == "mine" or all(item.mode == "own" for item in resolved):
-        label = "仅本人"
+        # The journey page's own rule also admits customer collaborators; the record list says so, and so does this.
+        label = "本人负责或参与" if base_theme.own_predicate == "journey_visibility" else "仅本人"
     elif all(item.mode == "all" for item in resolved):
         label = "团队全部数据"
     else:
@@ -117,7 +122,27 @@ def resolve_scope(
         effective_scope_label=label,
         scope_clipped=scope_clipped,
         clip_reason=clip_reason,
+        permission_codes=frozenset(context.permission_codes),
     )
+
+
+def theme_visible(context: AgentToolContext, theme: ThemeDefinition) -> bool:
+    """Whether the caller may query this theme at all: a view grant, or the journey page's member rule."""
+    codes = frozenset(context.permission_codes)
+    if theme.has_view(codes):
+        return True
+    return theme.own_predicate == "journey_visibility" and _is_customer_member(context)
+
+
+def _is_customer_member(context: AgentToolContext) -> bool:
+    if context.db is None:
+        return False
+    stmt = select(literal(1)).where(
+        CustomerMember.team_id == context.team_id,
+        CustomerMember.user_id == str(context.user_id),
+        CustomerMember.is_active.is_(True),
+    ).exists()
+    return bool(context.db.execute(select(stmt)).scalar())
 
 
 def apply_theme_scope(theme: ThemeDefinition, scope: ScopeResolution) -> ColumnElement[bool]:
@@ -145,6 +170,19 @@ def apply_theme_scope(theme: ThemeDefinition, scope: ScopeResolution) -> ColumnE
         own_clause = Contract.owner_id == uid
     elif theme.own_predicate == "contract_creator":
         own_clause = Contract.creator_id == uid
+    elif theme.own_predicate == "journey_visibility":
+        from app.services.business_journey_query_service import journey_own_scope_clause
+
+        # The same predicate the journey page applies: customer owner, opportunity owner or active member,
+        # each branch only for the modules the caller may view (CRM-305). Correlated on the journey row's own
+        # keys, so it needs no display join.
+        own_clause = journey_own_scope_clause(
+            team_id=scope.team_id,
+            user_id=scope.user_id,
+            permission_codes=scope.permission_codes,
+            customer_id=model.customer_id,
+            opportunity_id=model.primary_opportunity_id,
+        )
     else:
         raise ValueError(f"unsupported own_predicate: {theme.own_predicate}")
 

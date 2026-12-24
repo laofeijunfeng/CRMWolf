@@ -381,3 +381,23 @@ def test_invisible_subjects_are_denied_not_empty() -> None:
             _ctx(db),
         )
     assert excinfo.value.error.code == "QUERY_INVALID"
+
+
+def test_business_journey_timeline_is_refused_with_the_customer_alternative() -> None:
+    """Decision Q5=A (CRM-305): no journey timeline source; the refusal names the customer timeline instead."""
+    db = _session()
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        TimelineEngine().run(
+            TimelineQuery(
+                subject=EntityRef(
+                    ref_id="eref_business_journey_djy_1",
+                    resource="business_journey",
+                    public_id="djy_1",
+                    display_name="宁德时代订阅",
+                )
+            ),
+            _ctx(db),
+        )
+    assert excinfo.value.error.code == "QUERY_UNSUPPORTED"
+    assert "业务旅程暂不支持时间线" in excinfo.value.error.message
+    assert "客户的时间线" in excinfo.value.error.message

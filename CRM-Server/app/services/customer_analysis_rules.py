@@ -10,6 +10,7 @@ from sqlalchemy import ColumnElement, and_
 from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus
 from app.models.opportunity import OpportunityStatus
+from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 
 TOUCHPOINT_WINDOW_DAYS = 30
 INVALID_CONTRACT_STATUSES = (ContractStatus.DRAFT, ContractStatus.REVOKED)
@@ -48,6 +49,25 @@ def valid_contract_clause() -> ColumnElement[bool]:
         Contract.deleted_at.is_(None),
         Contract.revoked_at.is_(None),
     )
+
+
+def non_revoked_contract_clause(contract: type[Contract] = Contract) -> ColumnElement[bool]:
+    """未删除且未撤销的合同（含草稿）：业务旅程合同金额与销售看板的合同范围。
+
+    ``contract`` lets a caller that resolves the model itself (the opportunity CRUD imports it lazily) build
+    the same predicate over that class instead of the module-level one.
+    """
+    return and_(contract.deleted_at.is_(None), contract.status != ContractStatus.REVOKED)
+
+
+def active_payment_plan_clause() -> ColumnElement[bool]:
+    """未作废的回款计划。"""
+    return PaymentPlan.status != PaymentPlanStatus.INVALIDATED
+
+
+def confirmed_payment_record_clause() -> ColumnElement[bool]:
+    """已确认入账的回款记录。"""
+    return PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED
 
 
 def amount_band_key(amount: Decimal) -> str:

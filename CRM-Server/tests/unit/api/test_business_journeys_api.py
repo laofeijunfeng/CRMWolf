@@ -952,6 +952,49 @@ def test_list_and_detail_expose_permission_gated_contract_and_payment_summaries(
     assert (card["contract_summary"], card["payment_summary"]) == (visible_contract, paid)
 
 
+def test_metric_fields_are_explicit_nulls_with_permission_markers(api_env):
+    """三个派生值由服务端给出：有依据且有权查看才有数；被权限隐藏的指标组列在 hidden_metrics 里。"""
+    journey = seed_journey(api_env)
+    seed_contract_plan_and_record(api_env, journey)
+
+    def metrics(path: str):
+        body = api_env.client.get(path).json()
+        if "columns" in body:
+            items = [card for column in body["columns"] for card in column["cards"]]
+        else:
+            items = body["items"] if "items" in body else [body]
+        return [
+            (item["contract_amount"], item["payment_remaining_amount"], item["payment_progress"], item["hidden_metrics"])
+            for item in items
+        ]
+
+    board_cards = "/v1/business-journeys/board"
+    api_env.permissions = ["customer:view:all"]
+    hidden = [(None, None, None, ["contract", "payment"])]
+    assert metrics("/v1/business-journeys") == hidden
+    assert metrics(f"/v1/business-journeys/{journey.public_id}") == hidden
+    assert metrics(board_cards) == hidden
+
+    api_env.permissions = ["customer:view:all", "contract:view:own"]
+    assert metrics("/v1/business-journeys") == [(548000.0, None, None, ["payment"])]
+
+    api_env.permissions = ["customer:view:all", "contract:view:own", "payment:view:own"]
+    shown = [(548000.0, 192000.0, 65, [])]
+    assert metrics("/v1/business-journeys") == shown
+    assert metrics(f"/v1/business-journeys/{journey.public_id}") == shown
+    assert metrics(board_cards) == shown
+
+
+def test_journey_without_contract_or_plan_reports_null_not_zero(api_env):
+    """没有合同、没有回款计划时三个值都是空，不是 0，也不算被权限隐藏。"""
+    seed_journey(api_env)
+    api_env.permissions = ["customer:view:all", "contract:view:all", "payment:view:all"]
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert (item["contract_amount"], item["payment_remaining_amount"], item["payment_progress"]) == (None, None, None)
+    assert item["hidden_metrics"] == []
+
+
 def test_customer_collaborator_sees_contract_summary_without_contract_permission(api_env):
     """验收 3 (CRM-302): 旅程看板 / 列表 / 详情的合同统计对该客户的有效协作成员一并可见；回款统计不放开。"""
     journey = seed_journey(api_env, customer_owner="2", opportunity_owner="2")

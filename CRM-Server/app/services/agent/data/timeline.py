@@ -461,6 +461,9 @@ class TimelineEngine:
         subject: EntityRef,
     ) -> tuple[list[int], list[int], list[int], list[str]]:
         clipped: list[str] = []
+        if subject.resource == "business_journey":
+            # Decision Q5=A (CRM-305): no journey timeline this round; the customer timeline is the alternative.
+            raise _reject("QUERY_UNSUPPORTED", "业务旅程暂不支持时间线；可以改看该客户的时间线")
         found = self._visible_subject(db, team_id, uid, codes, subject)
         if found is None:
             if subject.resource not in _SUBJECT_NOT_FOUND:

@@ -90,6 +90,7 @@ from app.services.contract_revoke import (
     ContractRevokeError,
     contract_revoke_service,
 )
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
@@ -436,8 +437,8 @@ def _trade_party_detail_fields(
     db: Session, team_id: int, contract: Contract, current_user: User, perm_codes: set[str]
 ) -> dict[str, Any]:
     """合同详情里的交易主体: 展示字段按查看人可见性给, 开票与付款信息按抬头读取权限给。"""
-    from app.api.invoices import _INVOICE_TITLE_READ_CODES
     from app.crud.invoice import invoice_title_crud
+    from app.permissions.catalog import INVOICE_TITLE_READ_CODES
 
     fields = trade_party_display_fields(db, team_id, contract.trade_party_customer_id, current_user.id)
     trade_party_customer = (
@@ -463,7 +464,7 @@ def _trade_party_detail_fields(
     billing: ContractTradePartyBilling | None = None
     # 默认付款方 = 交易主体名称; 未指定主体时就是客户自己。
     payer = trade_party_customer or db.query(Customer).filter(Customer.id == contract.customer_id).first()
-    can_read_titles = bool(perm_codes & _INVOICE_TITLE_READ_CODES) or (
+    can_read_titles = bool(perm_codes & INVOICE_TITLE_READ_CODES) or (
         "customer:billing_edit:own" in perm_codes
         and payer is not None
         and str(payer.owner_id) == str(current_user.id)
@@ -1446,7 +1447,7 @@ def _chart_population(query: _ChartQuery) -> list[Contract]:
         license_expiry_date_end=query.license_expiry_date_end,
         filters=parsed_filters,
         sorts=parsed_sorts,
-    ).filter(Contract.status != ContractStatus.REVOKED).all())
+    ).filter(non_revoked_contract_clause()).all())
 
 
 @router.get("/chart", response_model=ContractChartResponse, summary="查询合同图表")
@@ -1843,7 +1844,6 @@ async def update_contract(
     # check_contract_edit_permission 已处理存在性和权限检查
     # 这里只需检查状态
     
-    from app.models.contract import ContractStatus
     if contract.status != ContractStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

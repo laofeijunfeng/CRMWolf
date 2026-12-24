@@ -13,7 +13,8 @@ from app.models.invoice import (
     InvoiceReissueApplicationStatus,
 )
 from app.models.opportunity import Opportunity, OpportunityStatus
-from app.services.deal_journey_stage import current_opportunity_win_probability, journey_contract_conditions
+from app.services.deal_journey_stage import current_opportunity_win_probability
+from app.services.journey_metric_rules import journey_contract_conditions
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

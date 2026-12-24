@@ -11,14 +11,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
-from app.services.agent.data.adapters import COMMITMENT_OBJECT
-from app.services.agent.data.objects import LEGACY_RECORD_OBJECTS, RECORD_OBJECTS
+from app.services.agent.data.labels import field_label, object_label
 from app.services.agent.ui.schemas import ProcessItem, ProcessItemCall
 from app.services.assistant.loop.contracts import LoopToolCall, LoopTraceStep, LoopTraceToolCall
 
@@ -55,31 +52,6 @@ class CallDescription:
     source: str = ""
     conditions: tuple[str, ...] = ()
     verify_route: str | None = None
-
-
-@lru_cache(maxsize=1)
-def _labels() -> tuple[dict[str, str], dict[tuple[str, str], str]]:
-    """Object and field labels from the registries themselves: they never depend on who is asking."""
-
-    objects: dict[str, str] = {}
-    fields: dict[tuple[str, str], str] = {}
-    for theme in DATA_SEMANTIC_REGISTRY.themes():
-        objects[theme.key] = theme.label
-        for field in theme.fields:
-            fields[(theme.key, field.key)] = field.label
-        for dimension in theme.dimensions:
-            fields[(theme.key, dimension.key)] = dimension.label
-    for obj in (*RECORD_OBJECTS.values(), *LEGACY_RECORD_OBJECTS.values(), COMMITMENT_OBJECT):
-        objects.setdefault(obj.resource, obj.label)
-    return objects, fields
-
-
-def object_label(resource: str) -> str:
-    return _labels()[0].get(resource, resource)
-
-
-def field_label(resource: str, key: str) -> str:
-    return _labels()[1].get((resource, key), key)
 
 
 def _clip(text: object, limit: int) -> str:
@@ -164,8 +136,11 @@ def describe_call(
                     for sort in records.sorts
                 )
             )
-        conditions.append(f"范围：{_SCOPE_TEXT[records.scope]} · 每页 {records.page_size} 条")
-        return pack(object_label(records.resource), conditions)
+        scope_label = getattr(provenance, "scope_label", None)
+        scope = scope_label if isinstance(scope_label, str) and scope_label else _SCOPE_TEXT[records.scope]
+        conditions.append(f"范围：{scope} · 每页 {records.page_size} 条")
+        route = getattr(getattr(provenance, "verify_route", None), "name", None)
+        return pack(object_label(records.resource), conditions, route if isinstance(route, str) else None)
     if call.tool == "get_timeline":
         timeline = call.query
         subject = timeline.subject

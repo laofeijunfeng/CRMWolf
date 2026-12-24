@@ -205,6 +205,50 @@ class QueryError(QueryContractModel):
     operator: CRMFilterOperator | None = None
 
 
+class AnalyticsTimeWindow(QueryContractModel):
+    """Closed date range an aggregate was computed over."""
+
+    start: date
+    end: date
+    grain: AnalyticsTimeGrain
+    label: str = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def bounded_span(self) -> Self:
+        if self.end < self.start:
+            raise ValueError("time window end must not be before start")
+        limit = MAX_MONTHLY_TREND_SPAN_DAYS if self.grain == "month" else MAX_ANALYTICS_SPAN_DAYS
+        if (self.end - self.start).days > limit:
+            raise ValueError(f"time window exceeds {limit} days")
+        return self
+
+
+class VerifyRoute(QueryContractModel):
+    """Registered list route that reproduces the number with the same filters."""
+
+    name: str = Field(min_length=1, max_length=128)
+    query: dict[Annotated[str, Field(min_length=1, max_length=64)], Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict, max_length=20
+    )
+
+
+class ProvenanceMetadata(QueryContractModel):
+    """Where an aggregate came from: definition, window, scope and how to verify it."""
+
+    metric_definition: str = Field(min_length=1, max_length=500)
+    time_window: AnalyticsTimeWindow | None
+    scope_label: str = Field(min_length=1, max_length=200)
+    scope_clipped: bool
+    scope_clip_reason: str | None = Field(default=None, min_length=1, max_length=500)
+    verify_route: VerifyRoute
+
+    @model_validator(mode="after")
+    def clip_reason_only_when_clipped(self) -> Self:
+        if self.scope_clipped != (self.scope_clip_reason is not None):
+            raise ValueError("scope_clip_reason is required exactly when scope_clipped is true")
+        return self
+
+
 class CRMQueryResult(QueryContractModel):
     """Normalized deterministic output consumed by answer and UI composition."""
 
@@ -221,6 +265,8 @@ class CRMQueryResult(QueryContractModel):
     applied_sorts: list[CRMSort] = Field(default_factory=list, max_length=10)
     facts: list[GroundedFact] = Field(default_factory=list, max_length=200)
     warnings: list[QueryWarning] = Field(default_factory=list, max_length=20)
+    # 口径、周期、范围与核对入口 (CRM-305); None only for results produced without a registration (tests).
+    provenance: ProvenanceMetadata | None = None
 
 
 class AggregateBucket(QueryContractModel):
@@ -277,48 +323,6 @@ class ComparisonDelta(QueryContractModel):
         return self
 
 
-class AnalyticsTimeWindow(QueryContractModel):
-    """Closed date range an aggregate was computed over."""
-
-    start: date
-    end: date
-    grain: AnalyticsTimeGrain
-    label: str = Field(min_length=1, max_length=50)
-
-    @model_validator(mode="after")
-    def bounded_span(self) -> Self:
-        if self.end < self.start:
-            raise ValueError("time window end must not be before start")
-        limit = MAX_MONTHLY_TREND_SPAN_DAYS if self.grain == "month" else MAX_ANALYTICS_SPAN_DAYS
-        if (self.end - self.start).days > limit:
-            raise ValueError(f"time window exceeds {limit} days")
-        return self
-
-
-class VerifyRoute(QueryContractModel):
-    """Registered list route that reproduces the number with the same filters."""
-
-    name: str = Field(min_length=1, max_length=128)
-    query: dict[Annotated[str, Field(min_length=1, max_length=64)], Annotated[str, Field(max_length=500)]] = Field(
-        default_factory=dict, max_length=20
-    )
-
-
-class ProvenanceMetadata(QueryContractModel):
-    """Where an aggregate came from: definition, window, scope and how to verify it."""
-
-    metric_definition: str = Field(min_length=1, max_length=500)
-    time_window: AnalyticsTimeWindow | None
-    scope_label: str = Field(min_length=1, max_length=200)
-    scope_clipped: bool
-    scope_clip_reason: str | None = Field(default=None, min_length=1, max_length=500)
-    verify_route: VerifyRoute
-
-    @model_validator(mode="after")
-    def clip_reason_only_when_clipped(self) -> Self:
-        if self.scope_clipped != (self.scope_clip_reason is not None):
-            raise ValueError("scope_clip_reason is required exactly when scope_clipped is true")
-        return self
 
 
 class CRMAnalyticsResult(QueryContractModel):

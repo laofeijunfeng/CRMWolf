@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import Row, and_, case, exists, false, func, or_
+from sqlalchemy import ColumnElement, Row, and_, case, false, func, literal, or_, select
 from sqlalchemy.orm import Query, Session
 
 from app.constants.approval_phase import ApprovalPhase
@@ -40,9 +40,12 @@ from app.services.deal_journey_stage import (
     BusinessJourneyInvoiceSummary,
     BusinessJourneyPaymentSummary,
     infer_board_stage,
-    load_contract_summaries,
     load_invoice_summaries,
-    load_payment_summaries,
+)
+from app.services.journey_metric_rules import (
+    JourneyMetrics,
+    empty_journey_metrics,
+    load_journey_metrics,
 )
 
 JourneyScopeTab = Literal["all", "active", "completed", "lost", "approval_rejected"]
@@ -55,6 +58,78 @@ _PROGRESS_FILTER_OPS = frozenset({"between"})
 _VIEW_ACCESS_LEVELS = tuple(
     level for level, rank in ACCESS_LEVEL_RANK.items() if rank >= ACCESS_LEVEL_RANK["VIEW"]
 )
+
+
+# 业务旅程的可见范围（页面接口与助手共用这一份声明）：有任一「查看所有」看全团队，
+# 否则只看本人负责的客户、本人负责的商机，或本人作为有效协作成员的客户名下的旅程。
+JOURNEY_VIEW_PERMISSIONS: frozenset[str] = frozenset(
+    {"customer:view:all", "customer:view:own", "opportunity:view:all", "opportunity:view:own"}
+)
+JOURNEY_TEAM_WIDE_PERMISSIONS: frozenset[str] = frozenset({"customer:view:all", "opportunity:view:all"})
+
+
+def _journey_scoped(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    # Correlate on the journey row only: Customer and Opportunity are also present in the page query's FROM
+    # for display, and auto-correlation would otherwise drop them from the subquery.
+    return select(literal(1)).where(*conditions).correlate(CustomerDealJourney).exists()
+
+
+def journey_own_scope_clause(
+    *,
+    team_id: int,
+    user_id: int,
+    permission_codes: frozenset[str],
+    customer_id: ColumnElement[Any],
+    opportunity_id: ColumnElement[Any],
+) -> ColumnElement[bool]:
+    """非全团队范围时的旅程可见谓词；三种身份按持有的查看权限取并集。
+
+    以旅程行的客户与商机键写相关子查询，不依赖查询里为展示而做的连接；页面接口与助手聚合共用同一函数。
+    """
+    user_id_text = str(user_id)
+    clauses: list[ColumnElement[bool]] = []
+    if "customer:view:own" in permission_codes:
+        clauses.append(
+            _journey_scoped(
+                Customer.id == customer_id,
+                Customer.team_id == team_id,
+                Customer.owner_id == user_id_text,
+            )
+        )
+    if "opportunity:view:own" in permission_codes:
+        clauses.append(
+            _journey_scoped(
+                Opportunity.id == opportunity_id,
+                Opportunity.team_id == team_id,
+                Opportunity.owner_id == user_id_text,
+            )
+        )
+    clauses.append(
+        _journey_scoped(
+            CustomerMember.team_id == team_id,
+            CustomerMember.customer_id == customer_id,
+            CustomerMember.user_id == user_id_text,
+            CustomerMember.is_active.is_(True),
+            CustomerMember.access_level.in_(_VIEW_ACCESS_LEVELS),
+        )
+    )
+    return or_(*clauses)
+
+
+def journey_visibility_clause(
+    *, team_id: int, user_id: int, permission_codes: frozenset[str]
+) -> ColumnElement[bool] | None:
+    """全团队范围返回 ``None``（不加过滤），否则返回本人范围的谓词。"""
+    if permission_codes & JOURNEY_TEAM_WIDE_PERMISSIONS:
+        return None
+    # The journey row's own keys correlate the subqueries, so the predicate is independent of display joins.
+    return journey_own_scope_clause(
+        team_id=team_id,
+        user_id=user_id,
+        permission_codes=permission_codes,
+        customer_id=CustomerDealJourney.customer_id,
+        opportunity_id=CustomerDealJourney.primary_opportunity_id,
+    )
 
 
 @dataclass(frozen=True)
@@ -76,9 +151,16 @@ class BusinessJourneyQueryRow:
     owner_id: str | None
     stage: BoardStageKey
     cumulative_progress_percent: int
-    contract_summary: BusinessJourneyContractSummary
-    payment_summary: BusinessJourneyPaymentSummary
+    metrics: JourneyMetrics
     invoice_summary: BusinessJourneyInvoiceSummary
+
+    @property
+    def contract_summary(self) -> BusinessJourneyContractSummary:
+        return self.metrics.contract_summary
+
+    @property
+    def payment_summary(self) -> BusinessJourneyPaymentSummary:
+        return self.metrics.payment_summary
 
 
 class BusinessJourneyQueryService:
@@ -579,26 +661,10 @@ class BusinessJourneyQueryService:
 
     @staticmethod
     def _apply_visibility(query: _JourneyQuery, *, request: BusinessJourneyQueryRequest) -> _JourneyQuery:
-        permissions = request.permission_codes
-        if "customer:view:all" in permissions or "opportunity:view:all" in permissions:
-            return query
-
-        user_id = str(request.user_id)
-        clauses = []
-        if "customer:view:own" in permissions:
-            clauses.append(Customer.owner_id == user_id)
-        if "opportunity:view:own" in permissions:
-            clauses.append(Opportunity.owner_id == user_id)
-
-        member_access = exists().where(
-            CustomerMember.team_id == request.team_id,
-            CustomerMember.customer_id == Customer.id,
-            CustomerMember.user_id == user_id,
-            CustomerMember.is_active.is_(True),
-            CustomerMember.access_level.in_(_VIEW_ACCESS_LEVELS),
+        clause = journey_visibility_clause(
+            team_id=request.team_id, user_id=request.user_id, permission_codes=request.permission_codes
         )
-        clauses.append(member_access)
-        return query.filter(or_(*clauses))
+        return query if clause is None else query.filter(clause)
 
     @staticmethod
     def _apply_tab(query: _JourneyQuery, *, tab: JourneyScopeTab) -> _JourneyQuery:
@@ -711,16 +777,7 @@ class BusinessJourneyQueryService:
             )
             .all()
         )
-        contract_map = (
-            load_contract_summaries(db, request.team_id, candidate_ids)
-            if stage_filters
-            else {}
-        )
-        payment_map = (
-            load_payment_summaries(db, request.team_id, candidate_ids)
-            if stage_filters
-            else {}
-        )
+        metrics_map = load_journey_metrics(db, request.team_id, candidate_ids) if stage_filters else {}
         invoice_map = (
             load_invoice_summaries(db, request.team_id, candidate_ids)
             if stage_filters
@@ -742,11 +799,12 @@ class BusinessJourneyQueryService:
         for journey, opportunity in journey_rows:
             journey_id = int(journey.id)
             if stage_filters:
+                metrics = metrics_map.get(journey_id) or empty_journey_metrics()
                 stage = infer_board_stage(
                     journey,
                     opportunity,
-                    contract_map.get(journey_id, self._empty_contract()),
-                    payment_map.get(journey_id, self._empty_payment()),
+                    metrics.contract_summary,
+                    metrics.payment_summary,
                     invoice_map.get(journey_id, self._empty_invoice()),
                 )
                 if not all(self._stage_matches(stage, condition) for condition in stage_filters):
@@ -806,8 +864,7 @@ class BusinessJourneyQueryService:
         raw_rows: list[_JourneyRow],
     ) -> list[BusinessJourneyQueryRow]:
         journey_ids = [int(journey.id) for journey, _, _ in raw_rows]
-        contract_map = load_contract_summaries(db, team_id, journey_ids)
-        payment_map = load_payment_summaries(db, team_id, journey_ids)
+        metrics_map = load_journey_metrics(db, team_id, journey_ids)
         invoice_map = load_invoice_summaries(db, team_id, journey_ids)
         progress_map = load_cumulative_progress_percentages(
             db,
@@ -821,8 +878,7 @@ class BusinessJourneyQueryService:
         opportunity: Opportunity | None
         for journey, customer, opportunity in raw_rows:
             journey_id = int(journey.id)
-            contract_summary = contract_map.get(journey_id, self._empty_contract())
-            payment_summary = payment_map.get(journey_id, self._empty_payment())
+            metrics = metrics_map.get(journey_id) or empty_journey_metrics()
             invoice_summary = invoice_map.get(journey_id, self._empty_invoice())
             rows.append(
                 BusinessJourneyQueryRow(
@@ -837,31 +893,16 @@ class BusinessJourneyQueryService:
                     stage=infer_board_stage(
                         journey,
                         opportunity,
-                        contract_summary,
-                        payment_summary,
+                        metrics.contract_summary,
+                        metrics.payment_summary,
                         invoice_summary,
                     ),
                     cumulative_progress_percent=progress_map.get(journey_id, 0),
-                    contract_summary=contract_summary,
-                    payment_summary=payment_summary,
+                    metrics=metrics,
                     invoice_summary=invoice_summary,
                 )
             )
         return rows
-
-    @staticmethod
-    def _empty_contract() -> BusinessJourneyContractSummary:
-        return BusinessJourneyContractSummary(count=0, signed_count=0, amount=0)
-
-    @staticmethod
-    def _empty_payment() -> BusinessJourneyPaymentSummary:
-        return BusinessJourneyPaymentSummary(
-            plan_count=0,
-            record_count=0,
-            planned_amount=0,
-            paid_amount=0,
-            remaining_amount=0,
-        )
 
     @staticmethod
     def _empty_invoice() -> BusinessJourneyInvoiceSummary:

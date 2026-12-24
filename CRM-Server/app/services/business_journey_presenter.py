@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -16,9 +17,11 @@ from app.schemas.deal_journey import (
     BusinessJourneyBoardSummary,
     BusinessJourneyDetailResponse,
     BusinessJourneyListItem,
+    BusinessJourneyMetricFields,
     BusinessJourneyOwner,
     CustomerDealJourneyOpportunitySummary,
     CustomerDealJourneyResponse,
+    HiddenJourneyMetric,
 )
 from app.services.deal_journey_progress import load_cumulative_progress_percentages
 from app.services.deal_journey_stage import (
@@ -29,9 +32,14 @@ from app.services.deal_journey_stage import (
     BusinessJourneyPaymentSummary,
     current_opportunity_win_probability,
     infer_board_stage,
-    load_contract_summaries,
     load_invoice_summaries,
-    load_payment_summaries,
+)
+from app.services.journey_metric_rules import (
+    NO_CONTRACT,
+    NO_PAYMENT,
+    JourneyMetrics,
+    empty_journey_metrics,
+    load_journey_metrics,
 )
 from app.services.opportunity_presenter import opportunity_detail_response
 
@@ -40,14 +48,6 @@ if TYPE_CHECKING:
 
     from app.services.business_journey_query_service import BusinessJourneyQueryRow
 
-_EMPTY_CONTRACT = BusinessJourneyContractSummary(count=0, signed_count=0, amount=0)
-_EMPTY_PAYMENT = BusinessJourneyPaymentSummary(
-    plan_count=0,
-    record_count=0,
-    planned_amount=0,
-    paid_amount=0,
-    remaining_amount=0,
-)
 _EMPTY_INVOICE = BusinessJourneyInvoiceSummary(
     application_count=0,
     issued_count=0,
@@ -65,19 +65,60 @@ def _can_view(permission_codes: frozenset[str] | None, module: str) -> bool:
     )
 
 
-def _visible_summaries(
-    row: BusinessJourneyQueryRow,
+@dataclass(frozen=True)
+class MetricVisibility:
+    """查看人对一段旅程能看到哪几组金额；看板、列表、详情共用这一处判定。"""
+
+    contract: bool
+    payment: bool
+
+    @property
+    def hidden_metrics(self) -> list[HiddenJourneyMetric]:
+        hidden: list[HiddenJourneyMetric] = []
+        if not self.contract:
+            hidden.append("contract")
+        if not self.payment:
+            hidden.append("payment")
+        return hidden
+
+
+def metric_visibility(
     permission_codes: frozenset[str] | None,
     member_customer_ids: MemberCustomerIds,
-) -> tuple[BusinessJourneyContractSummary, BusinessJourneyPaymentSummary]:
-    """Board, list and detail share this. Summaries the viewer may not see are emitted empty.
+    customer_id: int,
+) -> MetricVisibility:
+    """合同汇总另对该客户的有效协作成员开放 (CRM-302); 回款汇总仍只看回款权限。"""
+    return MetricVisibility(
+        contract=_can_view(permission_codes, "contract") or customer_id in member_customer_ids,
+        payment=_can_view(permission_codes, "payment"),
+    )
 
-    合同汇总另对该客户的有效协作成员开放 (CRM-302); 回款汇总仍只看回款权限.
-    """
-    can_view_contract = _can_view(permission_codes, "contract") or int(row.customer.id) in member_customer_ids
+
+def visible_summaries(
+    metrics: JourneyMetrics, visibility: MetricVisibility
+) -> tuple[BusinessJourneyContractSummary, BusinessJourneyPaymentSummary]:
+    """Summaries the viewer may not see are emitted empty."""
     return (
-        row.contract_summary if can_view_contract else _EMPTY_CONTRACT,
-        row.payment_summary if _can_view(permission_codes, "payment") else _EMPTY_PAYMENT,
+        metrics.contract_summary if visibility.contract else NO_CONTRACT,
+        metrics.payment_summary if visibility.payment else NO_PAYMENT,
+    )
+
+
+def visible_metric_fields(metrics: JourneyMetrics, visibility: MetricVisibility) -> BusinessJourneyMetricFields:
+    """三个派生值：有依据且有权查看才给数，否则为空；被权限隐藏的指标组列在 ``hidden_metrics`` 里。"""
+    return BusinessJourneyMetricFields(
+        contract_amount=(
+            scalar_number(metrics.contract_amount)
+            if visibility.contract and metrics.contract_amount is not None
+            else None
+        ),
+        payment_remaining_amount=(
+            scalar_number(metrics.payment_remaining_amount)
+            if visibility.payment and metrics.payment_remaining_amount is not None
+            else None
+        ),
+        payment_progress=metrics.payment_progress if visibility.payment else None,
+        hidden_metrics=visibility.hidden_metrics,
     )
 
 
@@ -153,8 +194,7 @@ def customer_journey_responses(
     journeys: list[CustomerDealJourney],
 ) -> list[CustomerDealJourneyResponse]:
     journey_ids = [int(journey.id) for journey in journeys]
-    contract_map = load_contract_summaries(db, team_id, journey_ids)
-    payment_map = load_payment_summaries(db, team_id, journey_ids)
+    metrics_map = load_journey_metrics(db, team_id, journey_ids)
     invoice_map = load_invoice_summaries(db, team_id, journey_ids)
     opportunity_ids = [
         int(journey.primary_opportunity_id)
@@ -186,12 +226,13 @@ def customer_journey_responses(
         customer_journey_response(
             journey,
             opportunity=primary_opportunity_by_journey.get(int(journey.id)),
-            contract_summary=contract_map.get(int(journey.id), _EMPTY_CONTRACT),
-            payment_summary=payment_map.get(int(journey.id), _EMPTY_PAYMENT),
+            contract_summary=metrics.contract_summary,
+            payment_summary=metrics.payment_summary,
             invoice_summary=invoice_map.get(int(journey.id), _EMPTY_INVOICE),
             cumulative_progress_percent=progress_map.get(int(journey.id), 0),
         )
         for journey in journeys
+        for metrics in (metrics_map.get(int(journey.id)) or empty_journey_metrics(),)
     ]
 
 
@@ -257,11 +298,13 @@ def list_items(
             cumulative_progress_percent=row.cumulative_progress_percent,
         )
         base_data = base.model_dump()
-        contract_summary, payment_summary = _visible_summaries(row, permission_codes, member_customer_ids)
+        visibility = metric_visibility(permission_codes, member_customer_ids, int(row.customer.id))
+        contract_summary, payment_summary = visible_summaries(row.metrics, visibility)
         product = getattr(row.opportunity, "product", None) if row.opportunity is not None else None
         items.append(
             BusinessJourneyListItem(
                 **base_data,
+                **visible_metric_fields(row.metrics, visibility).model_dump(),
                 customer_id=row.customer.public_id,
                 customer_name=row.customer.account_name,
                 owner=owners.get(str(row.owner_id)) if row.owner_id else None,
@@ -309,12 +352,14 @@ def detail_response(
         if row.opportunity is not None
         else None
     )
-    contract_summary, payment_summary = _visible_summaries(row, permission_codes, member_customer_ids)
+    visibility = metric_visibility(permission_codes, member_customer_ids, int(row.customer.id))
+    contract_summary, payment_summary = visible_summaries(row.metrics, visibility)
     return BusinessJourneyDetailResponse(
         journey=journey,
         primary_opportunity=primary_opportunity,
         contract_summary=contract_summary,
         payment_summary=payment_summary,
+        **visible_metric_fields(row.metrics, visibility).model_dump(),
     )
 
 
@@ -351,7 +396,6 @@ def board_response(
 ) -> BusinessJourneyBoardResponse:
     owners = _owner_map(db, rows)
     latest_events = _latest_event_map(db, team_id=team_id, rows=rows)
-    can_view_payment = _can_view(permission_codes, "payment")
     can_view_invoice = _can_view(permission_codes, "invoice")
 
     columns = {
@@ -380,7 +424,10 @@ def board_response(
         else:
             active_count += 1
 
+        visibility = metric_visibility(permission_codes, member_customer_ids, int(row.customer.id))
+        contract_summary, payment_summary = visible_summaries(row.metrics, visibility)
         card = BusinessJourneyBoardCard(
+            **visible_metric_fields(row.metrics, visibility).model_dump(),
             public_id=row.journey.public_id,
             journey_name=row.journey.name,
             customer_id=row.customer.public_id,
@@ -394,12 +441,8 @@ def board_response(
             last_event_summary=latest_events.get(int(row.journey.id)),
             amount=amount,
             primary_opportunity=_board_opportunity_summary(row.opportunity),
-            contract_summary=(
-                row.contract_summary
-                if _can_view(permission_codes, "contract") or int(row.customer.id) in member_customer_ids
-                else _EMPTY_CONTRACT
-            ),
-            payment_summary=row.payment_summary if can_view_payment else _EMPTY_PAYMENT,
+            contract_summary=contract_summary,
+            payment_summary=payment_summary,
             invoice_summary=row.invoice_summary if can_view_invoice else _EMPTY_INVOICE,
         )
         column = columns[row.stage]

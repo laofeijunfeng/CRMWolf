@@ -36,7 +36,7 @@ describe('businessJourneyListFields', () => {
     })
   })
 
-  it('renames 金额 to 商机金额 and adds three read-only metric columns right after it', () => {
+  it('offers the three metric columns right after 商机金额 as filterable, sortable, non-exportable columns', () => {
     const { columns, filterFields, sortFields, exportFields } = projectListFieldCatalog(createBusinessJourneyListFields([]))
     const keys = columns.map((column) => column.key)
     const amountIndex = keys.indexOf('amount')
@@ -52,11 +52,39 @@ describe('businessJourneyListFields', () => {
     expect(columns.find((column) => column.key === 'payment_remaining_amount')).toMatchObject({ title: '待回款金额', width: '132px', align: 'right' })
     expect(columns.find((column) => column.key === 'payment_progress')).toMatchObject({ title: '回款进度', width: '96px' })
 
-    // 本期只读：不参与筛选、排序、导出。
+    // Q3=A：三列可筛选、可排序（与助手同一份 SQL 口径）；导出仍不包含这三个派生金额。
     for (const key of ['contract_amount', 'payment_remaining_amount', 'payment_progress']) {
-      expect(filterFields.some((field) => field.key === key)).toBe(false)
-      expect(sortFields.some((field) => field.key === key)).toBe(false)
+      expect(filterFields.some((field) => field.key === key)).toBe(true)
+      expect(sortFields.some((field) => field.key === key)).toBe(true)
       expect(exportFields.some((field) => field.key === key)).toBe(false)
     }
+    const contract = filterFields.find((field) => field.key === 'contract_amount')
+    expect(contract?.type).toBe('number')
   })
 })
+
+describe('metric column access without the module view permission', () => {
+  it('closes the filter and sort entry of the metric columns the viewer may not see, with the reason', () => {
+    const paymentOnly = projectListFieldCatalog(
+      createBusinessJourneyListFields([], { contractView: false, paymentView: true })
+    )
+    expect(paymentOnly.filterFields.map((field) => field.key)).not.toContain('contract_amount')
+    expect(paymentOnly.sortFields.map((field) => field.key)).not.toContain('contract_amount')
+    expect(paymentOnly.filterFields.map((field) => field.key)).toEqual(
+      expect.arrayContaining(['payment_remaining_amount', 'payment_progress'])
+    )
+
+    const none = projectListFieldCatalog(
+      createBusinessJourneyListFields([], { contractView: false, paymentView: false })
+    )
+    for (const key of ['contract_amount', 'payment_remaining_amount', 'payment_progress']) {
+      expect(none.filterFields.map((field) => field.key)).not.toContain(key)
+      expect(none.sortFields.map((field) => field.key)).not.toContain(key)
+    }
+    // 列本身照常显示（没有权限时单元格是「-」），只是不能筛、不能排。
+    expect(none.columns.map((column) => column.key)).toEqual(
+      expect.arrayContaining(['contract_amount', 'payment_remaining_amount', 'payment_progress'])
+    )
+  })
+})
+

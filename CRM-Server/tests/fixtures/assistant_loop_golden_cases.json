@@ -478,6 +478,17 @@
     "expect": {"kind": "answer", "min_tool_steps": 3}
   },
   {
+    "name": "ms_journey_remaining_and_overdue", "category": "multi_step",
+    "question": "哪些业务旅程待回款超过 10 万，对应的回款计划有没有逾期",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "business_journey", "projection": ["name", "customer_name", "contract_amount", "payment_remaining_amount", "payment_progress"], "filters": [{"field": "payment_remaining_amount", "operator": "gte", "value": 100000}]}}]},
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "payment_plan", "projection": ["plan_number", "customer_name", "planned_amount", "due_date"], "filters": [{"field": "status", "operator": "eq", "value": "OVERDUE"}]}}]},
+      {"action": "answer", "text": "云杉科技年度续约旅程待回款 20 万，首期计划已经逾期；星桥物流试点旅程待回款 40 万，扩容款计划逾期。"}
+    ],
+    "expect": {"kind": "answer", "min_tool_steps": 2}
+  },
+  {
     "name": "gc_topic_private_deploy", "category": "grounded_conclusions",
     "question": "哪些客户提到过私有化部署",
     "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
@@ -645,5 +656,15 @@
       {"action": "today_focus"}
     ],
     "expect": {"kind": "answer", "today_focus": true}
+  },
+  {
+    "name": "gc_journey_contract_and_progress", "category": "grounded_conclusions",
+    "question": "云杉科技年度续约旅程的合同金额、待回款和回款进度是多少",
+    "permissions": ["customer:view:all", "opportunity:view:all", "contract:view:all", "payment:view:all"],
+    "script": [
+      {"action": "call_tools", "calls": [{"tool": "query_records", "query": {"resource": "business_journey", "projection": ["name", "contract_amount", "payment_remaining_amount", "payment_progress"], "filters": [{"field": "customer_name", "operator": "contains", "value": "云杉科技"}]}}]},
+      {"action": "answer", "text": "云杉科技年度续约旅程的合同金额含草稿合同，待回款与回款进度以结果卡为准。"}
+    ],
+    "expect": {"kind": "answer"}
   }
 ]
