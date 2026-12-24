@@ -1361,7 +1361,7 @@ onBeforeUnmount((): void => {
                   :show-header="false"
                   mode="readonly"
                   :files="contractFiles"
-                  empty-text="暂无合同附件"
+                  empty-text="还没有合同附件"
                   @download="handleDownloadContractFile"
                 />
               </div>
