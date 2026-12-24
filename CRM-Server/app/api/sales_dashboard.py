@@ -10,14 +10,15 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.crud.permission import permission_crud
-from app.models.contract import Contract, ContractStatus
+from app.models.contract import Contract
 from app.models.customer import Customer
 from app.models.customer_activity import CustomerActivity
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
 from app.models.lead import Lead, LeadStatus
 from app.models.opportunity import Opportunity, OpportunityStatus
-from app.models.payment import PaymentConfirmationStatus, PaymentRecord
+from app.models.payment import PaymentRecord
 from app.models.user import User
+from app.services.customer_analysis_rules import confirmed_payment_record_clause, non_revoked_contract_clause
 from app.utils.time import business_now
 
 router = APIRouter(prefix="/v1/sales-dashboard", tags=["销售看板"])
@@ -209,7 +210,7 @@ def get_sales_dashboard_funnel(
     contract_query = db.query(
         func.count(Contract.id).label("total"),
         func.coalesce(func.sum(Contract.total_amount), 0).label("amount"),
-    ).filter(Contract.team_id == team_id, Contract.deleted_at.is_(None), Contract.status != ContractStatus.REVOKED)
+    ).filter(Contract.team_id == team_id, non_revoked_contract_clause())
     lead_query = _apply_created_time_filter(lead_query, Lead.created_time, filter_start, filter_end)
     customer_query = _apply_created_time_filter(customer_query, Customer.created_time, filter_start, filter_end)
     opportunity_query = _apply_created_time_filter(
@@ -241,7 +242,7 @@ def get_sales_dashboard_funnel(
             func.coalesce(func.sum(PaymentRecord.actual_amount), 0).label("amount"),
         ).filter(
             PaymentRecord.team_id == team_id,
-            PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
+            confirmed_payment_record_clause(),
         )
         payment_query = _apply_created_time_filter(payment_query, PaymentRecord.created_time, filter_start, filter_end)
         if scope == "own" or payment_scope == "own":

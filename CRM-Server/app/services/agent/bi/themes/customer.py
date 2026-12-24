@@ -20,22 +20,22 @@ from app.services.agent.bi.semantic_registry import (
 )
 
 _CUSTOMER_FIELDS = (
-    FieldDefinition("public_id", "客户编号", "public_id", "text", TEXT_OPERATORS),
+    FieldDefinition("public_id", "业务 ID", "public_id", "text", TEXT_OPERATORS),
     FieldDefinition("account_name", "客户名称", "account_name", "text", TEXT_OPERATORS, sortable=True),
     FieldDefinition("industry", "行业", "industry", "category", CATEGORY_OPERATORS, sortable=True),
     FieldDefinition("city", "城市", "city", "category", CATEGORY_OPERATORS, sortable=True),
-    FieldDefinition("company_scale", "公司规模", "company_scale", "category", CATEGORY_OPERATORS),
+    FieldDefinition("company_scale", "规模", "company_scale", "category", CATEGORY_OPERATORS),
     FieldDefinition("acquisition_source", "客户来源", "source", "category", CATEGORY_OPERATORS),
-    FieldDefinition("status", "客户状态", "status", "status", STATUS_OPERATORS),
+    FieldDefinition("status", "状态", "status", "status", STATUS_OPERATORS),
     FieldDefinition("owner_id", "负责人", "owner_id", "owner", OWNER_OPERATORS),
     FieldDefinition("created_time", "创建时间", "created_time", "datetime", TEMPORAL_OPERATORS, sortable=True),
     FieldDefinition(
         "last_modified_time", "最后修改时间", "last_modified_time", "datetime", TEMPORAL_OPERATORS, sortable=True
     ),
     FieldDefinition("returned_time", "退回公海时间", "returned_time", "datetime", TEMPORAL_OPERATORS),
-    FieldDefinition("license_expiry_date", "License 到期日", "license_expiry_date", "date", TEMPORAL_OPERATORS),
+    FieldDefinition("license_expiry_date", "授权到期日", "license_expiry_date", "date", TEMPORAL_OPERATORS),
     FieldDefinition(
-        "license_authorized_users", "License 授权人数", "license_authorized_users", "count", CATEGORY_OPERATORS
+        "license_authorized_users", "授权人数", "license_authorized_users", "count", CATEGORY_OPERATORS
     ),
 )
 
@@ -85,8 +85,8 @@ CUSTOMER_THEME = ThemeDefinition(
     dimensions=(
         DimensionDefinition("industry", "行业", "industry"),
         DimensionDefinition("city", "城市", "city"),
-        DimensionDefinition("company_scale", "公司规模", "company_scale"),
-        DimensionDefinition("status", "客户状态", "status"),
+        DimensionDefinition("company_scale", "规模", "company_scale"),
+        DimensionDefinition("status", "状态", "status"),
         DimensionDefinition("acquisition_source", "客户来源", "source"),
         DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
         DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),

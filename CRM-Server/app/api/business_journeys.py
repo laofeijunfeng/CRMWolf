@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.core.list_query import optional_request_list_query, run_or_400
+from app.core.list_query.catalogs.business_journeys import JOURNEY_METRIC_FIELD_PERMISSIONS
 from app.crud.customer_member import ACCESS_LEVEL_RANK, customer_member_crud
 from app.crud.permission import permission_crud
 from app.models.customer import CustomerMember
@@ -23,6 +23,7 @@ from app.schemas.deal_journey import (
 )
 from app.services.business_journey_presenter import board_response, detail_response, list_items
 from app.services.business_journey_query_service import (
+    JOURNEY_VIEW_PERMISSIONS,
     BusinessJourneyQueryRequest,
     BusinessJourneyQueryRow,
     JourneyScopeTab,
@@ -31,15 +32,12 @@ from app.services.business_journey_query_service import (
 from app.utils.public_id import is_deal_journey_public_id
 from app.utils.time import business_today
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from app.core.list_query.types import FilterCondition, SortCondition
+
 router = APIRouter(prefix="/v1/business-journeys", tags=["业务旅程"])
-_RELEVANT_PERMISSIONS = frozenset(
-    {
-        "customer:view:all",
-        "customer:view:own",
-        "opportunity:view:all",
-        "opportunity:view:own",
-    }
-)
 _VIEW_ACCESS_LEVELS = tuple(
     level for level, rank in ACCESS_LEVEL_RANK.items() if rank >= ACCESS_LEVEL_RANK["VIEW"]
 )
@@ -59,7 +57,7 @@ def _require_view_access(
     team_id: int,
     permission_codes: frozenset[str],
 ) -> None:
-    if permission_codes & _RELEVANT_PERMISSIONS:
+    if permission_codes & JOURNEY_VIEW_PERMISSIONS:
         return
     has_membership = (
         db.query(CustomerMember.id)
@@ -79,6 +77,29 @@ def _require_view_access(
         )
 
 
+def _require_metric_field_access(
+    permission_codes: frozenset[str],
+    filters: list[FilterCondition],
+    sorts: list[SortCondition],
+) -> None:
+    """按旅程的金额字段筛选或排序，先要有对应模块的查看权限；否则筛选结果本身就会泄露金额。"""
+    def require(field_name: str) -> None:
+        rule = JOURNEY_METRIC_FIELD_PERMISSIONS.get(field_name)
+        if rule is None:
+            return
+        label, (own_code, all_code) = rule
+        if not permission_codes & {own_code, all_code}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"按{label}筛选或排序需要 {own_code} 或 {all_code}",
+            )
+
+    for flt in filters:
+        require(flt.field)
+    for sort in sorts:
+        require(sort.field)
+
+
 def _query_request(
     *,
     team_id: int,
@@ -93,6 +114,7 @@ def _query_request(
         filters_raw=filters,
         sorts_raw=sorts,
     )
+    _require_metric_field_access(permission_codes, parsed_filters or [], parsed_sorts or [])
     return BusinessJourneyQueryRequest(
         team_id=team_id,
         user_id=user_id,

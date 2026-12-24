@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ViewPreferenceColumn } from '@/api/viewPreference'
 import type { BusinessJourneyContractSummary, BusinessJourneyPaymentSummary } from '@/schemas/dealJourney'
+import { BusinessJourneyListItemSchema } from '@/schemas/dealJourney'
 import {
   ensureBusinessJourneyMetricColumns,
   hasJourneyPaymentMetricsSection,
   resolveJourneyPaymentMetrics,
+  type JourneyPaymentMetricsSource,
 } from '../businessJourneyMetrics'
 
 const contract = (count: number, amount: number): BusinessJourneyContractSummary => ({ count, signed_count: 0, amount })
@@ -21,54 +23,113 @@ const payment = (
   paid_amount: paid,
   remaining_amount: remaining,
 })
-const NOTHING = { contractAmount: null, remainingAmount: null, paymentProgress: null }
+const server = (
+  contractAmount: number | null,
+  remainingAmount: number | null,
+  paymentProgress: number | null,
+): JourneyPaymentMetricsSource => ({
+  contract_amount: contractAmount,
+  payment_remaining_amount: remainingAmount,
+  payment_progress: paymentProgress,
+  hidden_metrics: [],
+})
 
 describe('resolveJourneyPaymentMetrics', () => {
-  it('shows a dash (null) when there is no contract or no payment plan to base a percentage on', () => {
-    expect(resolveJourneyPaymentMetrics(undefined)).toEqual(NOTHING)
-    // 只有回款记录、没有回款计划：没有计划基数，不臆造百分比。
-    expect(resolveJourneyPaymentMetrics({ payment_summary: payment(0, 1, 0, 90000, 0) })).toEqual(NOTHING)
-    // 有合同、没排回款计划（广西时顺）：合同金额有值，待回款与进度是「-」。
-    expect(resolveJourneyPaymentMetrics({ contract_summary: contract(1, 100000) })).toEqual({
+  it('reads the three values from the server and never recomputes them from the summaries', () => {
+    // 宁德时代：服务端给合同 54.8 万、待回款 19.2 万、进度 65；即使汇总里的数字能算出别的值也照读不误。
+    const source = {
+      ...server(548000, 192000, 65),
+      contract_summary: contract(1, 999999),
+      payment_summary: payment(2, 1, 548000, 1, 999),
+    }
+    expect(resolveJourneyPaymentMetrics(source)).toEqual({
+      contractAmount: 548000,
+      remainingAmount: 192000,
+      paymentProgress: 65,
+    })
+  })
+
+  it('keeps server nulls as a dash instead of guessing from counts', () => {
+    // 有合同、没排回款计划（广西时顺）：合同金额有值，待回款与进度为空。
+    const shishun = {
+      ...server(100000, null, null),
+      contract_summary: contract(1, 100000),
+      payment_summary: payment(0, 0, 0, 0, 0),
+    }
+    expect(resolveJourneyPaymentMetrics(shishun)).toEqual({
       contractAmount: 100000,
+      remainingAmount: null,
+      paymentProgress: null,
+    })
+    // 没有查看权限：三个值都为空，前端不再从汇总里推一个数。
+    const hidden = {
+      ...server(null, null, null),
+      contract_summary: contract(1, 548000),
+      payment_summary: payment(2, 1, 548000, 356000, 192000),
+      hidden_metrics: ['contract', 'payment'] as ('contract' | 'payment')[],
+    }
+    expect(resolveJourneyPaymentMetrics(hidden)).toEqual({
+      contractAmount: null,
       remainingAmount: null,
       paymentProgress: null,
     })
   })
 
-  it('derives remaining amount and rounded progress from the payment plan', () => {
-    // 宁德时代：合同 54.8 万，已回 35.6 万，进度 64.96% → 65%。
-    expect(resolveJourneyPaymentMetrics({
-      contract_summary: contract(1, 548000),
-      payment_summary: payment(2, 1, 548000, 356000, 192000),
-    })).toEqual({ contractAmount: 548000, remainingAmount: 192000, paymentProgress: 65 })
-    // 比亚迪：72 万合同，已回 80%。
-    expect(resolveJourneyPaymentMetrics({
-      contract_summary: contract(1, 720000),
-      payment_summary: payment(3, 2, 720000, 576000, 144000),
-    })).toEqual({ contractAmount: 720000, remainingAmount: 144000, paymentProgress: 80 })
-    // 深圳矽递：已全额收回，待回款是 0 而不是「-」。
-    expect(resolveJourneyPaymentMetrics({
-      contract_summary: contract(1, 14300),
-      payment_summary: payment(1, 1, 14300, 14300, 0),
-    })).toEqual({ contractAmount: 14300, remainingAmount: 0, paymentProgress: 100 })
-    // 上海叠纸：已排计划、一分未回，进度 0%。
-    expect(resolveJourneyPaymentMetrics({
-      contract_summary: contract(1, 50000),
-      payment_summary: payment(1, 0, 50000, 0, 50000),
-    })).toEqual({ contractAmount: 50000, remainingAmount: 50000, paymentProgress: 0 })
+  it('parses a response without the four metric keys (old backend) instead of failing the list', () => {
+    const parsed = BusinessJourneyListItemSchema.safeParse({
+      id: '1',
+      public_id: 'djy_1',
+      name: '宁德时代',
+      status: 'WON',
+      current_board_stage: 'payment_processing',
+      current_board_stage_label: '回款中',
+      amount: 480000,
+      cumulative_progress_percent: 80,
+      purchase_type: 'NEW',
+      started_at: null,
+      closed_at: null,
+      last_event_at: null,
+      primary_opportunity: null,
+      customer_id: 'cus_1',
+      customer_name: '宁德时代',
+      owner: null,
+      primary_opportunity_name: null,
+      product_name: null,
+      created_time: null,
+      expected_closing_date: null,
+      contract_summary: contract(0, 0),
+      payment_summary: payment(0, 0, 0, 0, 0)
+    })
+
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    expect(parsed.data).toMatchObject({
+      contract_amount: null,
+      payment_remaining_amount: null,
+      payment_progress: null,
+      hidden_metrics: []
+    })
   })
 
-  it('clamps overpayment to 100% and refuses to divide by a zero plan total', () => {
-    expect(resolveJourneyPaymentMetrics({ payment_summary: payment(1, 1, 1000, 1200, 0) })).toEqual({
+  it('treats a response without the three fields (old backend) as empty, not zero', () => {
+    const legacy = { contract_summary: contract(1, 548000), payment_summary: payment(2, 1, 548000, 356000, 192000) }
+    expect(resolveJourneyPaymentMetrics(legacy)).toEqual({
       contractAmount: null,
+      remainingAmount: null,
+      paymentProgress: null,
+    })
+    expect(resolveJourneyPaymentMetrics(undefined)).toEqual({
+      contractAmount: null,
+      remainingAmount: null,
+      paymentProgress: null,
+    })
+  })
+
+  it('shows a fully repaid journey as 0 remaining and 100 percent when the server says so', () => {
+    expect(resolveJourneyPaymentMetrics(server(14300, 0, 100))).toEqual({
+      contractAmount: 14300,
       remainingAmount: 0,
       paymentProgress: 100,
-    })
-    expect(resolveJourneyPaymentMetrics({ payment_summary: payment(1, 0, 0, 0, 0) })).toEqual({
-      contractAmount: null,
-      remainingAmount: 0,
-      paymentProgress: null,
     })
   })
 })
@@ -76,52 +137,70 @@ describe('resolveJourneyPaymentMetrics', () => {
 describe('hasJourneyPaymentMetricsSection', () => {
   it('hides the card section only when there is no contract, plan or record', () => {
     expect(hasJourneyPaymentMetricsSection({ contract_summary: contract(0, 0), payment_summary: payment(0, 0, 0, 0, 0) })).toBe(false)
-    expect(hasJourneyPaymentMetricsSection({ payment_summary: payment(0, 1, 0, 90000, 0) })).toBe(true)
-    expect(hasJourneyPaymentMetricsSection({ contract_summary: contract(1, 100000) })).toBe(true)
+    expect(hasJourneyPaymentMetricsSection({ contract_summary: contract(1, 100), payment_summary: payment(0, 0, 0, 0, 0) })).toBe(true)
+    expect(hasJourneyPaymentMetricsSection({ contract_summary: contract(0, 0), payment_summary: payment(1, 0, 100, 0, 100) })).toBe(true)
+    expect(hasJourneyPaymentMetricsSection({ contract_summary: contract(0, 0), payment_summary: payment(0, 1, 0, 90000, 0) })).toBe(true)
+    expect(hasJourneyPaymentMetricsSection(undefined)).toBe(false)
   })
 })
 
 describe('ensureBusinessJourneyMetricColumns', () => {
   const saved: ViewPreferenceColumn[] = [
     { key: 'name', order: 0, visible: true },
-    { key: 'progress', order: 30, visible: true },
-    { key: 'amount', order: 40, visible: true },
-    { key: 'owner_id', order: 50, visible: true },
-    { key: 'product_name', order: 60, visible: false },
+    { key: 'amount', order: 4, visible: true },
+    { key: 'progress', order: 8, visible: true },
+    { key: 'owner_id', order: 12, visible: true },
   ]
   const byOrder = (columns: ViewPreferenceColumn[]): string[] =>
     [...columns].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((column) => column.key)
 
   it('leaves the default (empty) config and already-migrated configs untouched', () => {
-    expect(ensureBusinessJourneyMetricColumns([])).toEqual([])
+    const empty: ViewPreferenceColumn[] = []
+    expect(ensureBusinessJourneyMetricColumns(empty)).toBe(empty)
+
     const migrated: ViewPreferenceColumn[] = [
       ...saved,
-      { key: 'contract_amount', order: 45, visible: false },
-      { key: 'payment_remaining_amount', order: 47, visible: false },
-      { key: 'payment_progress', order: 49, visible: false },
+      { key: 'contract_amount', order: 5, visible: true },
+      { key: 'payment_remaining_amount', order: 6, visible: true },
+      { key: 'payment_progress', order: 7, visible: true },
     ]
     expect(ensureBusinessJourneyMetricColumns(migrated)).toBe(migrated)
-    expect(migrated).toHaveLength(8)
   })
 
   it('inserts the three metric columns right after 商机金额 in a saved view, without mutating it', () => {
-    const result = ensureBusinessJourneyMetricColumns(saved)
-
-    expect(byOrder(result)).toEqual([
-      'name', 'progress', 'amount', 'contract_amount', 'payment_remaining_amount', 'payment_progress', 'owner_id', 'product_name',
+    const snapshot = JSON.parse(JSON.stringify(saved)) as ViewPreferenceColumn[]
+    const next = ensureBusinessJourneyMetricColumns(saved)
+    expect(saved).toEqual(snapshot)
+    expect(byOrder(next)).toEqual([
+      'name',
+      'amount',
+      'contract_amount',
+      'payment_remaining_amount',
+      'payment_progress',
+      'progress',
+      'owner_id',
     ])
-    expect(result.filter((column) => column.key.endsWith('_amount') || column.key === 'payment_progress').every((column) => column.visible === true)).toBe(true)
-    expect(saved.map((column) => column.key)).toEqual(['name', 'progress', 'amount', 'owner_id', 'product_name'])
   })
 
   it('falls back to 累计进度, then to the end, when the saved view has no 商机金额', () => {
-    const withoutAmount = saved.filter((column) => column.key !== 'amount')
-    expect(byOrder(ensureBusinessJourneyMetricColumns(withoutAmount))).toEqual([
-      'name', 'progress', 'contract_amount', 'payment_remaining_amount', 'payment_progress', 'owner_id', 'product_name',
+    const noAmount: ViewPreferenceColumn[] = [
+      { key: 'name', order: 0, visible: true },
+      { key: 'progress', order: 4, visible: true },
+    ]
+    expect(byOrder(ensureBusinessJourneyMetricColumns(noAmount))).toEqual([
+      'name',
+      'progress',
+      'contract_amount',
+      'payment_remaining_amount',
+      'payment_progress',
     ])
-    const tailOnly: ViewPreferenceColumn[] = [{ key: 'name', order: 0, visible: true }, { key: 'owner_id', order: 50, visible: true }]
-    expect(byOrder(ensureBusinessJourneyMetricColumns(tailOnly)).slice(-3)).toEqual([
-      'contract_amount', 'payment_remaining_amount', 'payment_progress',
+
+    const onlyName: ViewPreferenceColumn[] = [{ key: 'name', order: 0, visible: true }]
+    expect(byOrder(ensureBusinessJourneyMetricColumns(onlyName))).toEqual([
+      'name',
+      'contract_amount',
+      'payment_remaining_amount',
+      'payment_progress',
     ])
   })
 })

@@ -15,7 +15,7 @@ from app.core.list_query.catalogs.common import (
     user_name_expression,
 )
 from app.core.list_query.days import days_between
-from app.core.list_query.types import JoinSpec, ListQueryContext, SortCondition
+from app.core.list_query.types import NUMBER_OPS_WITH_BETWEEN, JoinSpec, ListQueryContext, SortCondition
 from app.models.contract import Contract
 from app.models.customer import Contact, Customer, CustomerProduct
 from app.models.customer_activity import CustomerActivity
@@ -46,17 +46,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import InstrumentedAttribute
     from sqlalchemy.sql.elements import ColumnElement
 
-NUMBER_OPS_WITH_BETWEEN = (
-    "eq",
-    "neq",
-    "gt",
-    "gte",
-    "lt",
-    "lte",
-    "between",
-    "is_empty",
-    "is_not_empty",
-)
 
 def _customer_product_name_expression() -> ColumnElement[Any]:
     return (

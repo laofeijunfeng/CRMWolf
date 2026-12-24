@@ -134,9 +134,14 @@ class QueryPolicyValidator:
             self._reject("QUERY_UNSUPPORTED", f"aggregate queries are not supported for {spec.resource}")
 
         dimensions, joined = self._resolve_dimensions(spec, theme)
+        # Local import: scope_guard imports this package's siblings.
+        from app.services.agent.bi.scope_guard import theme_visible
+
         for item in (theme, *joined):
-            if not {item.own_permission, item.all_permission} & context.permission_codes:
-                self._reject("PERMISSION_DENIED", f"aggregate over {item.key} requires {item.own_permission}")
+            if not theme_visible(context, item):
+                self._reject(
+                    "PERMISSION_DENIED", f"aggregate over {item.key} requires {item.own_permission_text}"
+                )
 
         if spec.page_size > MAX_QUERY_PAGE_SIZE:
             self._reject(
@@ -308,10 +313,10 @@ class QueryPolicyValidator:
             if owner is None:
                 self._reject("QUERY_INVALID", f"unknown denominator metric: {derived.denominator}")
             denom_theme = owner[0]
-            if not {denom_theme.own_permission, denom_theme.all_permission} & context.permission_codes:
+            if not denom_theme.has_view(frozenset(context.permission_codes)):
                 self._reject(
                     "PERMISSION_DENIED",
-                    f"derived metric {derived.key} requires {denom_theme.own_permission}",
+                    f"derived metric {derived.key} requires {denom_theme.own_permission_text}",
                 )
             if window_field is not None:
                 denom_dim = denom_theme.dimension(window_field)

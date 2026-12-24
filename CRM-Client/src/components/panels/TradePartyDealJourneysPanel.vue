@@ -17,6 +17,8 @@ import { DetailGroup, DetailRowList, EntryRow } from '@/components/ui/detail-she
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { BusinessJourneyListItem } from '@/api/dealJourney'
 import { dealJourneyPurchaseTypeLabel } from '@/utils/dealJourney'
+import JourneyPaymentMetricsSection from '@/components/business-journey/JourneyPaymentMetricsSection.vue'
+import { hasJourneyPaymentMetricsSection, resolveJourneyPaymentMetrics } from '@/components/business-journey/businessJourneyMetrics'
 
 interface Props {
   journeys: BusinessJourneyListItem[]
@@ -36,6 +38,17 @@ const isMobile = useMobileViewport()
 const EMPTY_TEXT = '还没有业务旅程'
 
 const TITLE_HELP = '合同跟这家客户签、款由它付、发票开给它（商机里的「交易主体」）。旅程属于对应客户，这里只读，不能新建、复制或推进。'
+
+/** 没有合同、没有回款计划或没有查看权限时显示「-」。 */
+const NONE_TEXT = '-'
+
+const formatMetricAmount = (value: number | null): string =>
+  value === null ? NONE_TEXT : formatCurrency(value)
+
+const formatMetricProgress = (item: BusinessJourneyListItem): string => {
+  const progress = resolveJourneyPaymentMetrics(item).paymentProgress
+  return progress === null ? NONE_TEXT : `${progress}%`
+}
 </script>
 
 <template>
@@ -70,6 +83,15 @@ const TITLE_HELP = '合同跟这家客户签、款由它付、发票开给它（
               {{ item.current_board_stage_label }} · {{ formatCurrency(item.amount) }} · {{ item.customer_name }}
             </span>
             <span class="trade-journey-summary__note">替{{ item.customer_name }}签约，款由它付</span>
+            <span
+              v-if="hasJourneyPaymentMetricsSection(item)"
+              class="trade-journey-summary__metrics"
+              data-testid="trade-journey-metrics"
+            >
+              合同 {{ formatMetricAmount(resolveJourneyPaymentMetrics(item).contractAmount) }}
+              · 待回款 {{ formatMetricAmount(resolveJourneyPaymentMetrics(item).remainingAmount) }}
+              · 回款进度 {{ formatMetricProgress(item) }}
+            </span>
           </span>
         </template>
       </EntryRow>
@@ -99,6 +121,12 @@ const TITLE_HELP = '合同跟这家客户签、款由它付、发票开给它（
             <Building2 class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>客户 {{ item.customer_name }}</span>
           </div>
+        </div>
+        <div
+          v-if="hasJourneyPaymentMetricsSection(item)"
+          class="mt-1.5"
+        >
+          <JourneyPaymentMetricsSection :source="item" :label-prefix="item.name" />
         </div>
       </template>
 
@@ -139,5 +167,15 @@ const TITLE_HELP = '合同跟这家客户签、款由它付、发票开给它（
 .trade-journey-summary__note {
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+}
+
+.trade-journey-summary__metrics {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -81,8 +81,8 @@ P1 投影约定（接入后适用，不作验收声明）：
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | KPI 数字 | MetricGroupBlock | 可与图表、明细同发 | 否 | Envelope | 修正动作在 `suggested_actions` | SQL 聚合 + 服务端 `Decimal` | 契约测试 + `verify_route` 复现 |
 | 趋势、分布、构成、漏斗 | ChartBlock | 可与 KPI、明细同发 | 否 | Envelope | 下钻 `drilldown_action_id` | 主题注册表编译器 | 契约测试 + 真实页面 |
-| 明细 | TableBlock，或 EntityListBlock + 分页 | 可与 KPI、图表同发 | 否 | Envelope | 分页重放已存查询 | 列表页同一 `:own` 谓词 | 列表页对照 |
-| 口径、周期、范围、裁剪 | `provenance`（随所属 block） | 不单独成块 | 否 | — | `verify_route` 核对 | 编译器 + 权限交集 | 裁剪披露用例 |
+| 明细 | TableBlock，或 EntityListBlock + 分页 | 可与 KPI、图表同发 | 否 | Envelope | 分页重放已存查询；`provenance.verify_route` 核对（CRM-305） | 记录登记的字段投影 + 列表页同一可见范围 | 列表页对照 + 字段名对照 |
+| 口径、周期、范围、裁剪 | `provenance`（随所属 block；记录查询结果也带，CRM-305） | 不单独成块 | 否 | — | `verify_route` 核对 | 编译器 / 记录登记 + 权限交集 | 裁剪披露用例 |
 | 继承的上下文 | AnalysisContextBlock | 至多 1 个，置顶 | 否 | Envelope | 无 | 已存 `CRMQuerySpec` | 多轮用例 |
 | 歧义澄清 | choice InteractionBlock，`submit_on_select=true`，`business_action="bi_clarify"` | 不与结果块、修正动作同发 | 是 | Interaction：ACTIVE → SUBMITTED / EXPIRED / READ_ONLY 由服务端投影 | 服务端签发 `submit_action_id`，历史无；候选来自歧义词登记 | 回放用例 + 真实页面双模型 |
 | 回答状态 | NoticeBlock `b_notice_bi_status_1` | 在结果块之前，可与没回答项同发 | 否 | Envelope | 无 | 服务端按请求项计数 | 部分回答用例 |

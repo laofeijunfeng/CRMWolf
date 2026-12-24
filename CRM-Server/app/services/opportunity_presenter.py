@@ -16,6 +16,7 @@ from app.models.contract import Contract, ContractStatus
 from app.models.opportunity import OpportunityStatus
 from app.schemas.customer import ProcurementMethodInfo
 from app.schemas.opportunity import CurrentStageSnapshotInfo, OpportunityDetailResponse
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 
 
 def opportunity_loss_unavailable_reason(db: Session, opportunity, team_id: int | None) -> str | None:
@@ -25,8 +26,7 @@ def opportunity_loss_unavailable_reason(db: Session, opportunity, team_id: int |
     has_contract = db.query(Contract.id).filter(
         Contract.opportunity_id == opportunity.id,
         Contract.team_id == team_id,
-        Contract.deleted_at.is_(None),
-        Contract.status != ContractStatus.REVOKED,
+        non_revoked_contract_clause(),
     ).first() is not None
     return CONTRACT_LOSS_BLOCK_REASON if has_contract else None
 

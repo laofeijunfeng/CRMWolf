@@ -23,7 +23,7 @@ from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, run_readonly
 from app.services.agent.bi.formatting import format_display, format_point_display
 from app.services.agent.bi.relative_period import period_filters, resolve_period
 from app.services.agent.bi.rule_registry import rule_clause, rule_definition
-from app.services.agent.bi.scope_guard import resolve_scope
+from app.services.agent.bi.scope_guard import resolve_scope, theme_visible
 from app.services.agent.bi.semantic_registry import (
     MetricDefinition,
     SemanticRegistry,
@@ -57,6 +57,7 @@ from app.services.agent.query.schemas import (
     QueryWarning,
     VerifyRoute,
 )
+from app.services.journey_metric_rules import JOURNEY_METRIC_DEFINITIONS
 from app.utils.time import business_today
 
 if TYPE_CHECKING:
@@ -118,8 +119,8 @@ class MeasureEngine:
         base = self._registry.get(query.resource)
         if base is None:
             raise _reject("QUERY_UNSUPPORTED", f"{query.resource} 没有登记聚合能力")
-        if not {base.own_permission, base.all_permission} & context.permission_codes:
-            raise _reject("PERMISSION_DENIED", f"聚合 {base.key} 需要 {base.own_permission}")
+        if not theme_visible(context, base):
+            raise _reject("PERMISSION_DENIED", f"聚合 {base.key} 需要 {base.own_permission_text}")
 
         budget_ms = self._budget_ms(context)
 
@@ -131,6 +132,7 @@ class MeasureEngine:
         today = business_today()
         time_field, filters = self._bind_period(base, query, today)
         self._validate_shape(base, query, time_field, filters)
+        self._check_field_access(base, query, filters, context)
 
         materializer = _Materializer(base)
         definitions = [materializer.define(measure, threshold=None) for measure in query.measures]
@@ -316,6 +318,30 @@ class MeasureEngine:
         if (ends - starts).days > limit:
             raise _reject("QUERY_LIMIT_EXCEEDED", f"时间范围超过 {limit} 天")
 
+    @staticmethod
+    def _check_field_access(
+        base: ThemeDefinition, query: AggregateQuery, filters: list[CRMFilter], context: AgentToolContext
+    ) -> None:
+        """A field guarded by its own view permission may not be aggregated, filtered or thresholded without it."""
+        codes = frozenset(context.permission_codes)
+        measures = [
+            *query.measures,
+            *(ratio.numerator for ratio in query.ratios),
+            *(ratio.denominator for ratio in query.ratios),
+        ]
+        referenced = [measure.field for measure in measures if measure.field is not None]
+        referenced += [flt.field for flt in filters if base.dimension(flt.field) is None]
+        if query.threshold is not None:
+            referenced.append(query.threshold.field)
+        for key in dict.fromkeys(referenced):
+            field = base.field(key)
+            if field is None or not field.view_codes or field.view_codes & codes:
+                continue
+            raise _reject(
+                "PERMISSION_DENIED",
+                f"按{field.label}计算或筛选需要 {' 或 '.join(sorted(field.view_codes))}",
+            )
+
     def _dimension(self, base: ThemeDefinition, key: str) -> DimensionDefinition:
         if "." in key:
             resolved = self._registry.resolve_path(base.key, key)
@@ -361,30 +387,27 @@ class MeasureEngine:
         if spec.gte is not None and bound is not None:
             return ResolvedThreshold(field=spec.field, gte=spec.gte, label=f"{field.label}≥{bound}")
         assert spec.top_fraction is not None
-        col = getattr(base.model, field.column)
         # The universe obeys the same joins and scope as the sides, so a filter on a related object applies here too.
+        threshold_path = compiler._resolve_field(base, spec.field)
         resolved_paths = [compiler._resolve_field(base, flt.field) for flt in filters]
+        if threshold_path not in resolved_paths:
+            resolved_paths = [*resolved_paths, threshold_path]
         from_clause, where, _paid = compiler._build_from_and_scope(base, scope, resolved_paths, [])
+        col = compiler.column_expr(base, field.column)
         where = [*where, col.is_not(None), *compiler._filter_clauses(base, filters)]
         if universe_rule is not None:
             where.append(rule_clause(universe_rule))
-        table = base.model.__table__
-        total = _exec(select(func.count(table.c[field.column])).select_from(from_clause).where(*where))
+        total = _exec(select(func.count(col)).select_from(from_clause).where(*where))
         count = int(total[0][0]) if total else 0
         if count == 0:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         keep = max(1, math.ceil(count * float(spec.top_fraction)))
         if keep > 1:
             rows = _exec(
-                select(table.c[field.column])
-                .select_from(from_clause)
-                .where(*where)
-                .order_by(table.c[field.column].desc())
-                .limit(1)
-                .offset(keep - 1)
+                select(col).select_from(from_clause).where(*where).order_by(col.desc()).limit(1).offset(keep - 1)
             )
         else:
-            rows = _exec(select(func.max(table.c[field.column])).select_from(from_clause).where(*where))
+            rows = _exec(select(func.max(col)).select_from(from_clause).where(*where))
         if not rows or rows[0][0] is None:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         value = Decimal(str(rows[0][0]))
@@ -617,6 +640,11 @@ class _Materializer:
             word = _OPERATOR_WORDS[measure.operator]
             text = f"{field.label}去重计数" if measure.operator == "count" else f"{field.label}{word}"
             label = f"{field.label}数" if measure.operator == "count" else f"{field.label}{word}"
+            caliber = JOURNEY_METRIC_DEFINITIONS.get(field.key)
+            if caliber is not None and measure.operator != "count":
+                # A derived journey field's caliber is registered once; the caption names it instead of echoing
+                # the label back (「待回款金额合计：待回款金额合计」 told the reader nothing).
+                text = f"各旅程{field.label}的{word}；{field.label}：{caliber}"
             if measure.operator == "count" and field.kind == "relation":
                 text, label = f"去重{field.label}数", f"{field.label}数"
         if measure.rule is not None:

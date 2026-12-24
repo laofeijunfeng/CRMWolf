@@ -56,7 +56,11 @@ const listItem = {
   created_time: '2026-08-15T10:00:00',
   expected_closing_date: '2026-10-31',
   contract_summary: contractSummary,
-  payment_summary: paymentSummary
+  payment_summary: paymentSummary,
+  contract_amount: 168000,
+  payment_remaining_amount: 168000,
+  payment_progress: 0,
+  hidden_metrics: []
 }
 
 const boardCard = {
@@ -86,6 +90,10 @@ const boardCard = {
     win_probability: 70,
     expected_closing_date: '2026-10-31',
   },
+  contract_amount: 168000,
+  payment_remaining_amount: 168000,
+  payment_progress: 0,
+  hidden_metrics: [],
   contract_summary: {
     count: 1,
     signed_count: 0,
@@ -266,6 +274,10 @@ describe('business journey detail schema', () => {
       primary_opportunity: detailOpportunity,
       contract_summary: contractSummary,
       payment_summary: paymentSummary,
+      contract_amount: 168000,
+      payment_remaining_amount: 168000,
+      payment_progress: 0,
+      hidden_metrics: [],
     })
 
     expect(parsed.journey.public_id).toBe(journeyPublicId)
@@ -280,8 +292,11 @@ describe('business journey detail schema', () => {
       primary_opportunity: null,
       contract_summary: contractSummary,
       payment_summary: paymentSummary,
+      contract_amount: 168000,
+      payment_remaining_amount: 168000,
+      payment_progress: 0,
+      hidden_metrics: [],
     })
-
     expect(parsed.primary_opportunity).toBeNull()
   })
 })
@@ -321,8 +336,11 @@ describe('dealJourneyApi page projections', () => {
       primary_opportunity: detailOpportunity,
       contract_summary: contractSummary,
       payment_summary: paymentSummary,
+      contract_amount: 168000,
+      payment_remaining_amount: 168000,
+      payment_progress: 0,
+      hidden_metrics: [],
     })
-
     const detail = await dealJourneyApi.getDetail(journeyPublicId)
 
     expect(requestGet).toHaveBeenCalledWith(`/v1/business-journeys/${journeyPublicId}`)

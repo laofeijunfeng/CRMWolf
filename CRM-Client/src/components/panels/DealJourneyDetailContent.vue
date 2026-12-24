@@ -75,7 +75,7 @@ import MobileAttributeCard, {
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { Opportunity } from '@/api/opportunity'
-import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
+import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyDetailResponse, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
 import { resolveJourneyPaymentMetrics } from '@/components/business-journey/businessJourneyMetrics'
 import approvalGenericApi from '@/api/approvalGeneric'
 import customerApi, {
@@ -188,6 +188,11 @@ const journeyDetail = ref<DealJourney | null>(props.journey ?? null)
 const opportunity = ref<Opportunity | null>(null)
 const contractSummary = ref<BusinessJourneyContractSummary | null>(null)
 const paymentSummary = ref<BusinessJourneyPaymentSummary | null>(null)
+/** 服务端按登记口径给出的三个派生值；加载前与无权限/无依据时都是空，界面显示「-」。 */
+const journeyMetricFields = ref<Pick<
+  BusinessJourneyDetailResponse,
+  'contract_amount' | 'payment_remaining_amount' | 'payment_progress' | 'hidden_metrics'
+> | null>(null)
 const relatedContract = ref<ContractListResponse | null>(null)
 const contractLoading = ref(false)
 const relationLoading = ref(false)
@@ -387,7 +392,7 @@ const displayCustomerName = computed(() =>
 const displayJourneyName = computed(() => journeyDetail.value?.name ?? '业务旅程')
 const displayJourneyAmount = computed(() => journeyDetail.value?.amount ?? opportunity.value?.total_amount ?? 0)
 const journeyMetrics = computed(() =>
-  resolveJourneyPaymentMetrics({ contract_summary: contractSummary.value, payment_summary: paymentSummary.value })
+  resolveJourneyPaymentMetrics(journeyMetricFields.value)
 )
 const journeyContractAmountText = computed(() =>
   journeyMetrics.value.contractAmount === null ? null : formatCurrency(journeyMetrics.value.contractAmount)
@@ -439,9 +444,8 @@ const toInfoTone = (tone: StatusTone): DetailInfoTone | undefined => (tone === '
 // 抬头事实行只写客户；产品、负责人在「基本信息」
 const journeyFacts = computed<string[]>(() => [displayCustomerName.value])
 
-const paidPaymentAmount = computed(() =>
-  paymentPlans.value.reduce((total, plan) => total + Number(plan.paid_amount ?? 0), 0),
-)
+/** 已回款金额取旅程接口按登记口径给的汇总（已确认入账），不再把各计划的已审批金额相加。 */
+const paidPaymentAmount = computed(() => paymentSummary.value?.paid_amount ?? 0)
 const rejectedStageTone = getStatusPresentation('businessJourney', 'approval_rejected').tone
 const pendingStageSub = computed(() => {
   const phase = approvalPhase.value
@@ -503,7 +507,9 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
   items.push({
     key: 'payment',
     label: '回款',
-    value: isRelatedContractApproved.value && canViewPayments.value && paymentPlans.value.length > 0 ? formatCurrency(paidPaymentAmount.value) : '-',
+    value: isRelatedContractApproved.value && canViewPayments.value && paymentPlans.value.length > 0
+      ? formatCurrency(paymentSummary.value?.paid_amount ?? 0)
+      : '-',
     progress: paymentProgress === null ? undefined : paymentProgress,
     sub: paymentSub === '' ? undefined : paymentSub,
   })
@@ -804,6 +810,12 @@ async function fetchJourneyDetail(): Promise<boolean> {
     journeyDetail.value = detail.journey
     contractSummary.value = detail.contract_summary
     paymentSummary.value = detail.payment_summary
+    journeyMetricFields.value = {
+      contract_amount: detail.contract_amount,
+      payment_remaining_amount: detail.payment_remaining_amount,
+      payment_progress: detail.payment_progress,
+      hidden_metrics: detail.hidden_metrics,
+    }
     const data = detail.primary_opportunity
     if (data === null) {
       opportunity.value = null

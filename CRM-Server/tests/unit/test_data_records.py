@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, get_args, get_origin
 
@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
 from app.models.customer import Customer, CustomerMember
+from app.schemas.deal_journey import BusinessJourneyListItem
 from app.schemas.lead import LeadListResponse
 from app.schemas.product import ProductResponse
 from app.services.agent.data.adapters import ListAPIAdapter, decode_cursor, encode_cursor
@@ -26,9 +27,11 @@ from app.services.agent.data.contracts import RecordQuery
 from app.services.agent.data.objects import RECORD_OBJECTS, RecordObject
 from app.services.agent.data.records import RecordQueryEngine
 from app.services.agent.query.executor import CRMQueryExecutionError
-from app.services.agent.query.schemas import CRMFilter, CRMSort, EntityRef
+from app.services.agent.query.schemas import AnalyticsTimeWindow, CRMFilter, CRMSort, EntityRef
 from app.services.agent.tools.api_client import CRMAPIClientError
 from app.services.agent.tools.base import AgentToolContext
+from app.services.journey_metric_rules import NO_CONTRACT, NO_PAYMENT
+from app.utils.time import business_today
 
 
 @compiles(BigInteger, "sqlite")
@@ -258,7 +261,7 @@ async def test_withheld_fields_are_rejected_without_echoing_that_they_exist() ->
             _ctx(LEAD_PERMS),
         )
     assert excinfo.value.error.code == "QUERY_INVALID"
-    assert excinfo.value.error.message == "License 没有登记可返回的字段：server_license_code"
+    assert excinfo.value.error.message == "授权 没有登记可返回的字段：server_license_code"
 
 
 @pytest.mark.parametrize(
@@ -307,6 +310,15 @@ async def test_unregistered_objects_and_relations_are_unsupported() -> None:
     with pytest.raises(CRMQueryExecutionError) as excinfo:
         await engine.execute(RecordQuery(resource="completed_work", projection=["id"]), _ctx(LEAD_PERMS))
     assert excinfo.value.error.code == "QUERY_UNSUPPORTED"
+
+
+async def test_an_object_without_record_rows_is_named_in_chinese_not_by_its_key() -> None:
+    """The customer theme aggregates but has no record rows; the model reads the registered label, never the key."""
+    engine = RecordQueryEngine(api_client=FakeApiClient([]))  # type: ignore[arg-type]
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await engine.execute(RecordQuery(resource="customer", projection=["name"]), _ctx(LEAD_PERMS))
+    assert excinfo.value.error.code == "QUERY_UNSUPPORTED"
+    assert excinfo.value.error.message == "客户不支持查记录明细"
 
     with pytest.raises(CRMQueryExecutionError) as excinfo:
         await engine.execute(
@@ -389,7 +401,8 @@ class _FakeCrud:
 
 
 async def test_commitments_read_their_crud_within_customer_visibility() -> None:
-    from app.services.agent.data.adapters import COMMITMENT_OBJECT, CommitmentAdapter
+    from app.services.agent.data.adapters import CommitmentAdapter
+    from app.services.agent.data.objects import COMMITMENT_OBJECT
 
     db = _session()
     db.add(
@@ -432,3 +445,197 @@ async def test_commitments_read_their_crud_within_customer_visibility() -> None:
         )
     assert excinfo.value.error.code == "PERMISSION_DENIED"
     assert len(crud.calls) == 1
+
+
+# ----------------------------------------------------------------- CRM-305: explicit visibility rules
+
+
+def _own_customer_codes() -> frozenset[str]:
+    return frozenset({"customer:view:own"})
+
+
+async def test_an_account_with_only_product_view_sees_nothing_else_and_is_told_what_it_needs() -> None:
+    engine = RecordQueryEngine(api_client=FakeApiClient([]))  # type: ignore[arg-type]
+    only_product = frozenset({"product:view"})
+    for resource, needed in (
+        ("business_journey", "customer:view:all"),
+        ("license", "customer:view:own"),
+        ("invoice_title", "invoice:view:own"),
+        ("approval", "contract:view:own"),
+        ("follow_up_task", "customer:view:own"),
+    ):
+        with pytest.raises(CRMQueryExecutionError) as excinfo:
+            await engine.execute(RecordQuery(resource=resource, projection=["id"]), _ctx(only_product))  # type: ignore[arg-type]
+        assert excinfo.value.error.code == "PERMISSION_DENIED"
+        assert needed in excinfo.value.error.message, resource
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await engine.execute(RecordQuery(resource="invoice_title", projection=["id"]), _ctx(_own_customer_codes()))
+    # Both groups must hold: the customer view grant alone does not open invoice titles.
+    assert "invoice:view:own" in excinfo.value.error.message
+
+
+async def test_business_journey_follows_the_page_visibility_rule() -> None:
+    db = _session()
+    db.add(
+        Customer(
+            id=1, team_id=7, public_id="cus_a", account_name="Alpha", city="上海", owner_id="99", creator_id="99"
+        )
+    )
+    db.add(CustomerMember(id=1, team_id=7, customer_id=1, user_id="42", created_by="99", is_active=True))
+    db.commit()
+    client = FakeApiClient({"items": [], "total": 0, "page": 1, "page_size": 20, "total_pages": 0})
+    engine = RecordQueryEngine(api_client=client)  # type: ignore[arg-type]
+    # A collaboration member without any customer / opportunity view grant still sees the own scope (page rule).
+    result = await engine.execute(
+        RecordQuery(resource="business_journey", projection=["name", "amount"]), _ctx(frozenset(), db=db)
+    )
+    assert result.provenance is not None
+    assert result.provenance.scope_label == "本人负责或参与"
+    assert result.provenance.verify_route.name == "BusinessJourneys"
+    # The team-wide scope needs a ``:view:all`` grant on customer or opportunity.
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await engine.execute(
+            RecordQuery(resource="business_journey", projection=["name"], scope="team"), _ctx(frozenset(), db=db)
+        )
+    assert "customer:view:all" in excinfo.value.error.message and "opportunity:view:all" in excinfo.value.error.message
+
+
+async def test_own_scope_and_team_scope_are_reported_in_the_record_provenance() -> None:
+    client = FakeApiClient({"items": _lead_rows(1), "total": 1, "page": 1, "page_size": 20, "total_pages": 1})
+    engine = RecordQueryEngine(api_client=client)  # type: ignore[arg-type]
+    own = await engine.execute(
+        RecordQuery(resource="lead", projection=["lead_name"]), _ctx(frozenset({"lead:view:own"}))
+    )
+    assert own.provenance is not None
+    assert (own.provenance.scope_label, own.provenance.scope_clipped) == ("仅本人", True)
+    assert own.provenance.scope_clip_reason == "无 lead:view:all，已按仅本人范围返回"
+    assert own.provenance.time_window is not None and own.provenance.time_window.label.startswith("截至 ")
+    assert own.provenance.metric_definition == "线索明细：按登记字段返回记录，不做汇总"
+    # The verification list opens on the breadth the rows were read with, never wider and never narrower.
+    assert own.provenance.verify_route.query == {"scope": "mine"}
+    team = await engine.execute(
+        RecordQuery(resource="lead", projection=["lead_name"], scope="team"), _ctx(LEAD_PERMS)
+    )
+    assert team.provenance is not None
+    assert (team.provenance.scope_label, team.provenance.scope_clipped, team.provenance.scope_clip_reason) == (
+        "团队全部数据",
+        False,
+        None,
+    )
+    assert team.provenance.verify_route.query == {"scope": "team"}
+    default_scope = await engine.execute(RecordQuery(resource="lead", projection=["lead_name"]), _ctx(LEAD_PERMS))
+    assert default_scope.provenance is not None
+    assert default_scope.provenance.scope_label == "团队全部数据"
+    assert default_scope.provenance.verify_route.query == {"scope": "team"}
+
+
+async def test_journey_metric_fields_need_their_view_permission_to_filter_or_sort() -> None:
+    engine = RecordQueryEngine(api_client=FakeApiClient([]))  # type: ignore[arg-type]
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await engine.execute(
+            RecordQuery(
+                resource="business_journey",
+                projection=["name", "payment_remaining_amount"],
+                filters=[CRMFilter(field="payment_remaining_amount", operator="gte", value=100000)],
+            ),
+            _ctx(frozenset({"customer:view:own", "opportunity:view:own"})),
+        )
+    assert excinfo.value.error.code == "PERMISSION_DENIED"
+    assert "按待回款金额筛选需要 payment:view:all 或 payment:view:own" in excinfo.value.error.message
+
+
+async def test_journey_metrics_hidden_by_a_missing_view_permission_are_explained_not_left_blank() -> None:
+    """Idea scenario 3: empty cells come with the reason; a caller who may see everything gets no such notice."""
+    journey = _minimal(BusinessJourneyListItem)
+    journey.update(
+        {
+            "id": "1",
+            "public_id": "djy_1",
+            "name": "宁德时代",
+            "current_board_stage": "payment_processing",
+            "amount": 480000.0,
+            "cumulative_progress_percent": 60,
+            "contract_amount": None,
+            "payment_remaining_amount": None,
+            "payment_progress": None,
+            "contract_summary": NO_CONTRACT.model_dump(),
+            "payment_summary": NO_PAYMENT.model_dump(),
+        }
+    )
+    limited_client = FakeApiClient(
+        {
+            "items": [{**journey, "hidden_metrics": ["payment", "contract"]}],
+            "total": 1,
+            "page": 1,
+            "page_size": 20,
+            "total_pages": 1,
+        }
+    )
+    engine = RecordQueryEngine(api_client=limited_client)  # type: ignore[arg-type]
+    projection = ["name", "contract_amount", "payment_remaining_amount", "payment_progress"]
+    limited = await engine.execute(
+        RecordQuery(resource="business_journey", projection=projection),
+        _ctx(frozenset({"customer:view:own", "opportunity:view:own"})),
+    )
+    assert [warning.message for warning in limited.warnings] == [
+        "没有合同查看权限，合同金额不显示；没有回款查看权限，待回款金额、回款进度不显示"
+    ]
+    # The page endpoint decides: a collaboration member may read contract amounts, so only payment is named.
+    member_client = FakeApiClient(
+        {"items": [{**journey, "hidden_metrics": ["payment"]}], "total": 1, "page": 1, "page_size": 20, "total_pages": 1}
+    )
+    member = await RecordQueryEngine(api_client=member_client).execute(  # type: ignore[arg-type]
+        RecordQuery(resource="business_journey", projection=projection),
+        _ctx(frozenset({"customer:view:all", "contract:view:all", "payment:view:all"})),
+    )
+    assert [warning.message for warning in member.warnings] == ["没有回款查看权限，待回款金额、回款进度不显示"]
+    full_client = FakeApiClient(
+        {"items": [{**journey, "hidden_metrics": []}], "total": 1, "page": 1, "page_size": 20, "total_pages": 1}
+    )
+    full = await RecordQueryEngine(api_client=full_client).execute(  # type: ignore[arg-type]
+        RecordQuery(resource="business_journey", projection=projection),
+        _ctx(frozenset({"customer:view:all", "contract:view:all", "payment:view:all"})),
+    )
+    assert full.warnings == []
+
+
+async def test_record_window_names_the_date_bounds_and_refuses_what_it_cannot_caption() -> None:
+    """The caption follows the query: 「截至」 for one bound, a range for two; over 366 days is refused before any read."""
+    since = (business_today() - timedelta(days=30)).isoformat()
+    client = FakeApiClient({"items": _lead_rows(1), "total": 1, "page": 1, "page_size": 20, "total_pages": 1})
+    engine = RecordQueryEngine(api_client=client)  # type: ignore[arg-type]
+
+    async def window(filters: list[CRMFilter]) -> AnalyticsTimeWindow | None:
+        result = await engine.execute(
+            RecordQuery(resource="lead", projection=["lead_name"], filters=filters), _ctx(LEAD_PERMS)
+        )
+        assert result.status == "SUCCESS"
+        assert result.provenance is not None
+        return result.provenance.time_window
+
+    only_end = await window([CRMFilter(field="created_time", operator="lte", value="2024-06-15")])
+    assert only_end is not None and only_end.label == "截至 2024-06-15"
+    one_day = await window([CRMFilter(field="created_time", operator="eq", value="2026-06-15")])
+    assert one_day is not None and one_day.label == "截至 2026-06-15"
+    both = await window([CRMFilter(field="created_time", operator="between", value=["2026-01-01", "2026-03-31"])])
+    assert both is not None and both.label == "2026-01-01 至 2026-03-31"
+    # A lower bound alone reads as an open range closed today; an unparsable bound is skipped, not reset.
+    lower_only = await window([CRMFilter(field="created_time", operator="gte", value=since)])
+    assert lower_only is not None
+    assert lower_only.label == f"{since} 至 {business_today().isoformat()}"
+    odd = await window(
+        [
+            CRMFilter(field="created_time", operator="gte", value="not-a-date"),
+            CRMFilter(field="created_time", operator="lte", value="2024-06-15"),
+        ]
+    )
+    assert odd is not None and odd.label == "截至 2024-06-15"
+    # Two years is more than the provenance bar can show: refused with the bound named, and nothing was read.
+    calls_before = len(client.calls)
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await window(
+            [CRMFilter(field="created_time", operator="between", value=["2024-01-01", "2026-01-01"])]
+        )
+    assert excinfo.value.error.code == "QUERY_LIMIT_EXCEEDED"
+    assert "366" in excinfo.value.error.message and "线索" in excinfo.value.error.message
+    assert len(client.calls) == calls_before

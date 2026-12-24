@@ -25,6 +25,10 @@ const makeJourney = (overrides: Partial<BusinessJourneyListItem> = {}): Business
   product_name: 'CRM',
   created_time: null,
   expected_closing_date: null,
+  contract_amount: null,
+  payment_remaining_amount: null,
+  payment_progress: null,
+  hidden_metrics: ['contract', 'payment'],
   contract_summary: { count: 0, signed_count: 0, amount: 0 },
   payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
   ...overrides,
@@ -101,5 +105,28 @@ describe('TradePartyDealJourneysPanel', () => {
 
     expect(wrapper.get('[role="status"]').text()).toBe('还没有业务旅程')
     expect(wrapper.text()).not.toContain('暂无数据')
+  })
+
+  it('shows the three journey metrics from the server row, dashes without permission, nothing without data', () => {
+    const priced = makeJourney({
+      contract_amount: 548000,
+      payment_remaining_amount: 192000,
+      payment_progress: 65,
+      hidden_metrics: [],
+      contract_summary: { count: 1, signed_count: 1, amount: 548000 },
+      payment_summary: { plan_count: 2, record_count: 1, planned_amount: 548000, paid_amount: 356000, remaining_amount: 192000 },
+    })
+    const hidden = makeJourney({
+      contract_summary: { count: 0, signed_count: 0, amount: 0 },
+      payment_summary: { plan_count: 2, record_count: 0, planned_amount: 100000, paid_amount: 0, remaining_amount: 100000 }
+    })
+    const wrapper = mountPanel([priced, hidden, makeJourney()])
+    const lines = wrapper.findAll('[data-testid="trade-journey-metrics"]').map((node) => node.text().replace(/\s+/g, ' '))
+
+    expect(lines[0]).toBe('合同 ¥548,000.00 · 待回款 ¥192,000.00 · 回款进度 65%')
+    // 没有查看权限：三个数都显示「-」，与「没有数据」同一种写法，不泄露也不报错。
+    expect(lines[1]).toBe('合同 - · 待回款 - · 回款进度 -')
+    // 既没有合同也没有回款计划：整行不出现，不摆三个「-」（与看板卡片、手机区块同一规则）。
+    expect(lines).toHaveLength(2)
   })
 })

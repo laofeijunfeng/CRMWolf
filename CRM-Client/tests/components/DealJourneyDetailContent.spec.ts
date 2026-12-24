@@ -369,6 +369,12 @@ const opportunityFixture = (overrides: Partial<Opportunity> = {}): Opportunity =
 const detailFixture = (journey: DealJourney = journeyFixture(), primaryOpportunity: Opportunity | null = opportunityFixture()) => ({
   journey,
   primary_opportunity: primaryOpportunity,
+  contract_summary: { count: 1, signed_count: 1, amount: 320000 },
+  payment_summary: { plan_count: 1, record_count: 1, planned_amount: 320000, paid_amount: 200000, remaining_amount: 120000 },
+  contract_amount: 320000 as number | null,
+  payment_remaining_amount: 120000 as number | null,
+  payment_progress: 60 as number | null,
+  hidden_metrics: [] as ('contract' | 'payment')[],
 })
 
 async function mountDetail(props: Record<string, unknown> = {}, options: { attachTo?: boolean } = {}) {

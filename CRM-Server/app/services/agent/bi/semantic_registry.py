@@ -19,7 +19,7 @@ from app.permissions.catalog import CATALOG_CODES
 from app.services.agent.bi.rule_registry import rule_definition
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from decimal import Decimal
 
     from app.services.agent.query.schemas import (
@@ -31,7 +31,9 @@ if TYPE_CHECKING:
 
 DimensionKind: TypeAlias = Literal["category", "temporal", "entity"]
 JoinCardinality: TypeAlias = Literal["many_to_one", "one_to_many"]
-OwnPredicate: TypeAlias = Literal["owner_or_member", "owner", "contract_owner", "contract_creator"]
+OwnPredicate: TypeAlias = Literal[
+    "owner_or_member", "owner", "contract_owner", "contract_creator", "journey_visibility"
+]
 MetricBaseRule: TypeAlias = Literal[
     "valid_contract",
     "won_opportunity",
@@ -93,6 +95,8 @@ class DimensionDefinition:
     entity: CRMResource | None = None
     # The column stores a team member's user id; the compiler resolves names inside the team.
     person: bool = False
+    # Set when the column lives on one of the theme's declared derived tables instead of the model.
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,10 @@ class FieldDefinition:
     filter_ops: frozenset[CRMFilterOperator] = frozenset()
     sortable: bool = False
     entity: CRMResource | None = None
+    # The derived table (``DerivedTableDefinition.key``) that provides ``column``; ``None`` means a model column.
+    source: str | None = None
+    # Any one of these permission codes is required to filter, sort or aggregate this field (CRM-305).
+    view_codes: frozenset[str] = frozenset()
 
     @property
     def aggregable(self) -> bool:
@@ -154,6 +162,21 @@ class JoinDefinition:
     cardinality: JoinCardinality
     local_column: str
     target_column: str
+
+
+@dataclass(frozen=True)
+class DerivedTableDefinition:
+    """A grouped derived table left-joined to the theme: registered SQL expressions instead of model columns.
+
+    ``build(team_id)`` returns one ``Select`` grouped by ``join_remote`` with exactly ``columns`` as value
+    columns. The caliber stays in the owning rules module; the compiler only joins and reads columns.
+    """
+
+    key: str
+    build: Callable[[int], Any]
+    columns: frozenset[str]
+    join_local: str = "id"
+    join_remote: str = "deal_journey_id"
 
 
 @dataclass(frozen=True)
@@ -208,7 +231,13 @@ class ThemeDefinition:
     business_date: str | None = None
     # Registered columns with their meaning type; generic measures and filters read only this (CRM-292).
     fields: tuple[FieldDefinition, ...] = ()
+    # Grouped derived tables whose columns registered fields may name (CRM-305).
+    derived_tables: tuple[DerivedTableDefinition, ...] = ()
+    # Additional codes that grant the own / team-wide scope when one module code is not enough (CRM-305).
+    extra_own_permissions: tuple[str, ...] = ()
+    extra_team_permissions: tuple[str, ...] = ()
     _fields: Mapping[str, FieldDefinition] = field(init=False, repr=False, compare=False)
+    _sources: Mapping[str, DerivedTableDefinition] = field(init=False, repr=False, compare=False)
     _dimensions: Mapping[str, DimensionDefinition] = field(init=False, repr=False, compare=False)
     _metrics: Mapping[str, MetricDefinition] = field(init=False, repr=False, compare=False)
     _derived: Mapping[str, DerivedMetric] = field(init=False, repr=False, compare=False)
@@ -218,6 +247,7 @@ class ThemeDefinition:
         object.__setattr__(self, "_metrics", MappingProxyType({item.key: item for item in self.metrics}))
         object.__setattr__(self, "_derived", MappingProxyType({item.key: item for item in self.derived_metrics}))
         object.__setattr__(self, "_fields", MappingProxyType({item.key: item for item in self.fields}))
+        object.__setattr__(self, "_sources", MappingProxyType({item.key: item for item in self.derived_tables}))
         if self.business_date is not None:
             business_dimension = self._dimensions.get(self.business_date)
             if business_dimension is None or business_dimension.kind != "temporal":
@@ -234,6 +264,34 @@ class ThemeDefinition:
 
     def field(self, key: str) -> FieldDefinition | None:
         return self._fields.get(key)
+
+    def source(self, key: str | None) -> DerivedTableDefinition | None:
+        return None if key is None else self._sources.get(key)
+
+    @property
+    def own_codes(self) -> frozenset[str]:
+        """Every code that grants at least the own scope (own and team-wide codes alike)."""
+        return frozenset(
+            {self.own_permission, self.all_permission, *self.extra_own_permissions, *self.extra_team_permissions}
+        )
+
+    @property
+    def all_codes(self) -> frozenset[str]:
+        return frozenset({self.all_permission, *self.extra_team_permissions})
+
+    @property
+    def own_permission_text(self) -> str:
+        return " 或 ".join([self.own_permission, *self.extra_own_permissions])
+
+    @property
+    def all_permission_text(self) -> str:
+        return " 或 ".join([self.all_permission, *self.extra_team_permissions])
+
+    def has_view(self, permission_codes: frozenset[str]) -> bool:
+        return bool(self.own_codes & permission_codes)
+
+    def has_team(self, permission_codes: frozenset[str]) -> bool:
+        return bool(self.all_codes & permission_codes)
 
     @property
     def temporal_fields(self) -> frozenset[str]:
@@ -336,9 +394,13 @@ class SemanticRegistry:
         self._metric_owners: Mapping[str, tuple[ThemeDefinition, MetricDefinition]] = MappingProxyType(owners)
 
     def _check_theme(self, theme: ThemeDefinition) -> None:
-        for code in (theme.own_permission, theme.all_permission):
+        for code in (*theme.own_codes, *theme.all_codes):
             if code not in CATALOG_CODES:
                 raise SemanticRegistryError(f"{theme.key}: unknown permission code: {code}")
+        for code in {code for item in theme.fields for code in item.view_codes}:
+            if code not in CATALOG_CODES:
+                raise SemanticRegistryError(f"{theme.key}: unknown field permission code: {code}")
+        self._check_derived_tables(theme)
         if not theme.verify_route_name.strip():
             raise SemanticRegistryError(f"{theme.key}: verify_route_name is required")
         if not theme.metrics:
@@ -365,7 +427,7 @@ class SemanticRegistry:
                 raise SemanticRegistryError(f"{theme.key}.{metric.key}: value aggregates require a field")
             if metric.measure is not None and metric.operator != "sum":
                 raise SemanticRegistryError(f"{theme.key}.{metric.key}: custom measure requires sum operator")
-            if metric.field is not None:
+            if metric.field is not None and not self._is_derived_column(theme, metric.field):
                 self._require_column(theme, theme.model, metric.field)
             if metric.base_rule is not None and theme.key not in rule_definition(metric.base_rule).applies_to:
                 raise SemanticRegistryError(
@@ -384,7 +446,10 @@ class SemanticRegistry:
             raise SemanticRegistryError(f"{theme.key}: duplicate field key")
         columns: set[str] = set()
         for item in theme.fields:
-            self._require_column(theme, theme.model, item.column)
+            if item.source is not None:
+                self._check_derived_field(theme, item)
+            else:
+                self._require_column(theme, theme.model, item.column)
             if item.kind == "relation" and item.entity is None:
                 raise SemanticRegistryError(f"{theme.key}.{item.key}: relation field must declare its target object")
             if not (item.aggregable or item.temporal) and item.filter_ops & (NUMERIC_OPERATORS - {"between"}):
@@ -407,7 +472,15 @@ class SemanticRegistry:
         for name in {dimension.key, dimension.column}:
             if _is_high_cardinality(name):
                 raise SemanticRegistryError(f"{theme.key}: high-cardinality dimension is not allowed: {name}")
-        self._require_column(theme, theme.model, dimension.column)
+        if dimension.source is not None:
+            self._check_derived_field(
+                theme,
+                FieldDefinition(
+                    dimension.key, dimension.label, dimension.column, "category", source=dimension.source
+                ),
+            )
+        else:
+            self._require_column(theme, theme.model, dimension.column)
         if dimension.upper_bounds and len(dimension.segments) != len(dimension.upper_bounds) + 1:
             raise SemanticRegistryError(f"{theme.key}.{dimension.key}: bucket segments must be bounds + 1")
         if dimension.kind == "temporal" and dimension.segments:
@@ -437,6 +510,34 @@ class SemanticRegistry:
     def _require_column(theme: ThemeDefinition, model: type, column: str) -> None:
         if not hasattr(model, column):
             raise SemanticRegistryError(f"{theme.key}: unknown column on {model.__name__}: {column}")
+
+    def _is_derived_column(self, theme: ThemeDefinition, key: str) -> bool:
+        item = theme.field(key)
+        return item is not None and item.source is not None
+
+    @staticmethod
+    def _check_derived_tables(theme: ThemeDefinition) -> None:
+        if len({table.key for table in theme.derived_tables}) != len(theme.derived_tables):
+            raise SemanticRegistryError(f"{theme.key}: duplicate derived table key")
+        for table in theme.derived_tables:
+            if not hasattr(theme.model, table.join_local):
+                raise SemanticRegistryError(f"{theme.key}: derived table {table.key} joins an unknown column")
+            # Building the expression at startup is the self-check: a broken expression fails the import.
+            selected = {column.key for column in table.build(0).selected_columns}
+            missing = ({table.join_remote, *table.columns}) - selected
+            if missing:
+                raise SemanticRegistryError(f"{theme.key}: derived table {table.key} lacks columns {sorted(missing)}")
+
+    def _check_derived_field(self, theme: ThemeDefinition, item: FieldDefinition) -> None:
+        table = theme.source(item.source)
+        if table is None:
+            raise SemanticRegistryError(f"{theme.key}.{item.key}: unknown derived table {item.source}")
+        if item.column not in table.columns:
+            raise SemanticRegistryError(
+                f"{theme.key}.{item.key}: column {item.column} is not provided by {item.source}"
+            )
+        if not item.aggregable:
+            raise SemanticRegistryError(f"{theme.key}.{item.key}: derived fields must be amount or count")
 
 
 def _is_high_cardinality(name: str) -> bool:

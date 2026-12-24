@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -35,10 +35,9 @@ from app.core.list_query import (
 )
 from app.crud.customer import customer_crud
 from app.crud.deal_journey import deal_journey_crud
-from app.models.customer import Customer
 from app.crud.opportunity import opportunity_crud
-from app.models.opportunity import Opportunity
-from app.models.opportunity import OpportunityStatus
+from app.models.customer import Customer
+from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.outbound_notification_job import OutboundNotificationEventType
 from app.models.user import User
 from app.schemas.common import PaginatedResponse
@@ -63,6 +62,7 @@ from app.schemas.opportunity import (
 from app.services import opportunity_chart_stats
 from app.services.approval_transaction_manager import approval_transaction_manager
 from app.services.assistant.crm_effects import AssistantCRMCommand
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.services.opportunity_loss_side_effect_service import enqueue_opportunity_loss_side_effects
 from app.services.opportunity_presenter import (
     customer_public_id as _customer_public_id,
@@ -76,8 +76,6 @@ from app.services.opportunity_presenter import (
 from app.services.opportunity_presenter import (
     opportunity_detail_response,
 )
-from app.services.trade_party import trade_party_display_fields, trade_party_ids_of_customer
-
 from app.services.opportunity_presenter import (
     opportunity_product_payload as _opportunity_product_payload,
 )
@@ -91,6 +89,7 @@ from app.services.opportunity_presenter import (
     resolve_opportunity_approval_phase as _resolve_opportunity_approval_phase,
 )
 from app.services.outbound_notification_job_service import outbound_notification_job_service
+from app.services.trade_party import trade_party_display_fields, trade_party_ids_of_customer
 from app.utils.public_id import is_deal_journey_public_id
 
 router = APIRouter(prefix="/v1/opportunities", tags=["商机管理"])
@@ -135,15 +134,14 @@ def _opportunity_ids_with_active_contract(
     opportunity_ids = [opportunity.id for opportunity in opportunities]
     if not opportunity_ids:
         return set()
-    from app.models.contract import Contract, ContractStatus
+    from app.models.contract import Contract
 
     return {
         opportunity_id
         for (opportunity_id,) in db.query(Contract.opportunity_id).filter(
             Contract.team_id == team_id,
             Contract.opportunity_id.in_(opportunity_ids),
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
+            non_revoked_contract_clause(),
         ).distinct().all()
     }
 

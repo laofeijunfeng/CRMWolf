@@ -22,8 +22,8 @@ from app.services.agent.bi.semantic_registry import (
 from app.services.customer_analysis_rules import AMOUNT_BAND_SEGMENTS, AMOUNT_BAND_UPPER_BOUNDS
 
 _PLAN_DIMENSIONS = (
-    DimensionDefinition("status", "回款计划状态", "status"),
-    DimensionDefinition("due_date", "计划回款日期", "due_date", kind="temporal"),
+    DimensionDefinition("status", "状态", "status"),
+    DimensionDefinition("due_date", "计划日期", "due_date", kind="temporal"),
     DimensionDefinition("created_time", "创建时间", "created_time", kind="temporal"),
     DimensionDefinition("contract", "合同", "contract_id", kind="entity", entity="contract"),
     DimensionDefinition("payment_plan", "回款计划", "id", kind="entity", entity="payment_plan"),
@@ -31,10 +31,10 @@ _PLAN_DIMENSIONS = (
 
 _PLAN_FIELDS = (
     FieldDefinition("plan_number", "计划编号", "plan_number", "text", TEXT_OPERATORS),
-    FieldDefinition("stage_name", "阶段", "stage_name", "category", CATEGORY_OPERATORS),
-    FieldDefinition("planned_amount", "计划回款金额", "planned_amount", "amount", AMOUNT_OPERATORS, sortable=True),
-    FieldDefinition("due_date", "计划回款日期", "due_date", "date", TEMPORAL_OPERATORS),
-    FieldDefinition("status", "回款计划状态", "status", "status", STATUS_OPERATORS),
+    FieldDefinition("stage_name", "阶段名称", "stage_name", "category", CATEGORY_OPERATORS),
+    FieldDefinition("planned_amount", "计划金额", "planned_amount", "amount", AMOUNT_OPERATORS, sortable=True),
+    FieldDefinition("due_date", "计划日期", "due_date", "date", TEMPORAL_OPERATORS),
+    FieldDefinition("status", "状态", "status", "status", STATUS_OPERATORS),
     FieldDefinition("contract_id", "合同", "contract_id", "relation", OWNER_OPERATORS, entity="contract"),
     FieldDefinition("created_time", "创建时间", "created_time", "datetime", TEMPORAL_OPERATORS),
 )
@@ -86,7 +86,7 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
 )
 
 _RECORD_DIMENSIONS = (
-    DimensionDefinition("confirmation_status", "确认状态", "confirmation_status"),
+    DimensionDefinition("confirmation_status", "状态", "confirmation_status"),
     DimensionDefinition("creator_id", "登记人", "creator_id", person=True),
     DimensionDefinition(
         "amount_band",
@@ -103,11 +103,11 @@ _RECORD_DIMENSIONS = (
 _RECORD_FIELDS = (
     FieldDefinition("record_number", "回款记录编号", "record_number", "text", TEXT_OPERATORS),
     FieldDefinition("actual_amount", "回款金额", "actual_amount", "amount", AMOUNT_OPERATORS, sortable=True),
-    FieldDefinition("renewal_amount", "续费金额", "renewal_amount", "amount", AMOUNT_OPERATORS),
-    FieldDefinition("expansion_amount", "扩容金额", "expansion_amount", "amount", AMOUNT_OPERATORS),
+    FieldDefinition("renewal_amount", "续购金额", "renewal_amount", "amount", AMOUNT_OPERATORS),
+    FieldDefinition("expansion_amount", "增购金额", "expansion_amount", "amount", AMOUNT_OPERATORS),
     FieldDefinition("payment_date", "回款日期", "payment_date", "date", TEMPORAL_OPERATORS),
     FieldDefinition("confirmed_time", "确认入账时间", "confirmed_time", "datetime", TEMPORAL_OPERATORS),
-    FieldDefinition("confirmation_status", "确认状态", "confirmation_status", "status", STATUS_OPERATORS),
+    FieldDefinition("confirmation_status", "状态", "confirmation_status", "status", STATUS_OPERATORS),
     FieldDefinition("approval_phase", "审批阶段", "approval_phase", "status", STATUS_OPERATORS),
     FieldDefinition("creator_id", "登记人", "creator_id", "owner", OWNER_OPERATORS),
     FieldDefinition(

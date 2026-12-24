@@ -8,7 +8,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import Date, DateTime, and_, asc, case, desc, func, select
 
@@ -417,6 +417,10 @@ class AggregateCompiler:
 
     def __init__(self, registry: SemanticRegistry) -> None:
         self._registry = registry
+        # Derived tables joined into the statement being compiled, keyed by ``DerivedTableDefinition.key``.
+        # One compiler instance compiles one statement at a time, so this is reset for every FROM clause.
+        self._derived: dict[str, Any] = {}
+        self._base_key: str | None = None
 
     def involved_themes(self, spec: CRMQuerySpec) -> tuple[ThemeDefinition, ...]:
         """Return base theme plus every joined hop and derived denominator theme."""
@@ -611,6 +615,8 @@ class AggregateCompiler:
         from_clause: Any = base_theme.model.__table__
         joined: set[str] = {base_theme.key}
         where_clauses: list[ColumnElement[bool]] = [apply_theme_scope(base_theme, scope)]
+        self._derived = {}
+        self._base_key = base_theme.key
 
         # 1. Inner joins for explicit dotted paths.
         for resolved in resolved_paths:
@@ -673,10 +679,37 @@ class AggregateCompiler:
             )
             from_clause = from_clause.outerjoin(paid_subq, PaymentPlan.id == paid_subq.c.plan_id)
 
+        # 4. Registered derived tables (CRM-305): grouped expressions left-joined to the base rows. Only the
+        # tables whose columns this statement references are joined, so a plain count stays cheap.
+        needed: set[str] = set()
+        for metric in metrics:
+            field = base_theme.field(metric.field) if metric.field else None
+            if field is not None and field.source is not None:
+                needed.add(field.source)
+        for resolved in resolved_paths:
+            if resolved.numeric is not None and resolved.numeric.source is not None:
+                needed.add(resolved.numeric.source)
+        for key in sorted(needed):
+            table = base_theme.source(key)
+            assert table is not None
+            subquery = table.build(scope.team_id).subquery(f"derived_{base_theme.key}_{key}")
+            from_clause = from_clause.outerjoin(
+                subquery, getattr(base_theme.model, table.join_local) == subquery.c[table.join_remote]
+            )
+            self._derived[key] = subquery
+
         return from_clause, where_clauses, paid_subq
 
+    def column_expr(self, theme: ThemeDefinition, column: str) -> ColumnElement[Any]:
+        """A theme column as SQL: a joined derived-table column when the field is registered as derived."""
+        if theme.key == self._base_key:
+            field = theme.field(column)
+            if field is not None and field.source is not None:
+                return cast("ColumnElement[Any]", self._derived[field.source].c[column])
+        return cast("ColumnElement[Any]", getattr(theme.model, column))
+
     def _dimension_expr(self, resolved: _ResolvedField) -> ColumnElement[Any]:
-        col: ColumnElement[Any] = getattr(resolved.theme.model, resolved.dimension.column)
+        col: ColumnElement[Any] = self.column_expr(resolved.theme, resolved.dimension.column)
         if resolved.dimension.upper_bounds:
             whens = [
                 (col <= bound, seg_key)
@@ -712,8 +745,8 @@ class AggregateCompiler:
 
         if window_override is not None:
             resolved_win = self._resolve_field(base_theme, window_override.field)
-            col = getattr(resolved_win.theme.model, resolved_win.dimension.column)
-            clauses.extend(self._window_clauses(col, window_override))
+            win_col = self.column_expr(resolved_win.theme, resolved_win.dimension.column)
+            clauses.extend(self._window_clauses(win_col, window_override))
         return clauses
 
     @staticmethod
@@ -761,8 +794,8 @@ class AggregateCompiler:
                 clauses.append(col < window.end_exclusive)
         return clauses
 
-    @staticmethod
     def _metric_select_exprs(
+        self,
         base_theme: ThemeDefinition,
         metric: MetricDefinition,
         paid_subq: Subquery | None,
@@ -773,7 +806,7 @@ class AggregateCompiler:
             assert paid_subq is not None
             val_expr: Any = PaymentPlan.planned_amount - func.coalesce(paid_subq.c.paid, 0)
         elif metric.field:
-            val_expr = getattr(base_theme.model, metric.field)
+            val_expr = self.column_expr(base_theme, metric.field)
         else:
             val_expr = pk
 
@@ -813,13 +846,13 @@ class AggregateCompiler:
         )
         if window is not None:
             win_resolved = self._resolve_field(denom_theme, window.field)
-            col = getattr(win_resolved.theme.model, win_resolved.dimension.column)
+            col = self.column_expr(win_resolved.theme, win_resolved.dimension.column)
             where_clauses.extend(self._window_clauses(col, window))
 
         metric_exprs = self._metric_select_exprs(denom_theme, denom_metric, paid_subq)
         if time_field is not None:
             time_resolved = self._resolve_field(denom_theme, time_field)
-            time_col = getattr(time_resolved.theme.model, time_resolved.dimension.column)
+            time_col = self.column_expr(time_resolved.theme, time_resolved.dimension.column)
             date_expr = func.date(time_col)
             stmt = (
                 select(date_expr, *metric_exprs)
@@ -1107,7 +1140,7 @@ class AggregateCompiler:
         )
         where_clauses.extend(self._filter_clauses(base_theme, spec.filters, window_override=window))
 
-        time_col = getattr(time_resolved.theme.model, time_resolved.dimension.column)
+        time_col = self.column_expr(time_resolved.theme, time_resolved.dimension.column)
         date_expr = func.date(time_col)
 
         select_exprs: list[Any] = [date_expr]
@@ -1216,7 +1249,7 @@ class AggregateCompiler:
         where_clauses.extend(self._filter_clauses(base_theme, spec.filters, window_override=window))
 
         group_exprs = [self._dimension_expr(r) for r in group_resolved]
-        time_col = getattr(time_resolved.theme.model, time_resolved.dimension.column)
+        time_col = self.column_expr(time_resolved.theme, time_resolved.dimension.column)
         date_expr = func.date(time_col)
 
         select_exprs: list[Any] = [*group_exprs, date_expr]

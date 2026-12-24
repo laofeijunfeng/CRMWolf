@@ -45,7 +45,7 @@
 
 ## ProvenanceMetadata
 
-`ChartBlock` 必填。`MetricGroupBlock`、`TableBlock` 追加可选 `provenance`：`BI_ANALYTICS` 产出时必填，`DETAIL_QUERY` 为 `null`。
+`ChartBlock` 必填。`MetricGroupBlock`、`TableBlock` 追加可选 `provenance`：聚合产出与记录查询产出都必填（CRM-305 起）；只有记录结果不汇总，`metric_definition` 写「{对象}明细：按登记字段返回记录，不做汇总」，旅程派生字段写口径模块里的定义原文。不是查询结果的表格为 `null`。
 
 | 字段 | 类型 | 长度 / 枚举 | 必填 |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | `verify_route.query` | object<string, string> | 0–20 键；键 1–64，值 0–500 | 是 |
 
 - 裁剪时页面必须展示 `scope_clip_reason`。`verify_route` 打开的列表用同一模块 `:own` 谓词，必须复现该数字。
-- 客户端只为白名单路由名生成链接，未知名不显示核对入口。
+- 客户端只为白名单路由名生成链接，未知名不显示核对入口。记录查询的核对入口按对象登记（旅程、客户、商机、合同、线索、回款计划、回款记录、发票、审批、客户追踪、产品管理）；`time_window.label` 在业务日期无条件时为「截至 <查询当天>」、有起止时为「<起> 至 <止>」；时间跨度超过 366 天的记录查询与聚合同样被拒绝（`QUERY_LIMIT_EXCEEDED`），不出结果。按受保护字段筛选、排序或聚合被拒绝时不出 `provenance`；投影里因权限隐藏的字段为空，由 `warnings`（`PARTIAL_RESULT`）说明缺哪个权限，不算范围裁剪（`scope_clipped` 仍为 `false`）。
 
 ## AnalysisContextBlock（`type: "analysis_context"`）
 

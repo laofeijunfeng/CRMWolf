@@ -24,6 +24,7 @@ from app.models.opportunity import Opportunity
 from app.schemas.contract import ContractInternalCreate, ContractUpdate
 from app.services.business_number_generator import BusinessNumberGenerator
 from app.services.contract import ContractPricingService
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.time import business_now
 
@@ -155,8 +156,7 @@ class ContractCRUD:
     ) -> Contract | None:
         query = db.query(Contract).filter(
             Contract.opportunity_id == opportunity_id,
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
+            non_revoked_contract_clause(),
         )
         if team_id is not None:
             query = query.filter(Contract.team_id == team_id)
@@ -171,8 +171,7 @@ class ContractCRUD:
         return db.query(Contract.id).filter(
             Contract.opportunity_id == opportunity_id,
             Contract.team_id == team_id,
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
+            non_revoked_contract_clause(),
         ).first() is not None
 
     def build_population_query(

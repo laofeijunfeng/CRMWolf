@@ -7,17 +7,20 @@ The model never authors UI blocks. Given server-computed tool results, this modu
 
 from __future__ import annotations
 
-from functools import lru_cache
+import json
+from decimal import Decimal
 from typing import Any, Literal
 
-from app.services.agent.data.catalog import build_data_catalog
+from app.services.agent.bi.formatting import format_display
 from app.services.agent.data.contracts import (
     ContentSearchResult,
     MeasureResult,
     ThresholdCandidate,
     TimelineResult,
 )
-from app.services.agent.query.schemas import CRMQueryResult, EntityRef
+from app.services.agent.data.labels import field_label, object_label
+from app.services.agent.data.records import ALL_RECORD_OBJECTS
+from app.services.agent.query.schemas import CRMQueryResult, EntityRef, ProvenanceMetadata
 from app.services.agent.ui._bi_evidence import bucket_to_ui_value
 from app.services.agent.ui.schemas import (
     AgentUIAction,
@@ -42,20 +45,9 @@ from app.services.agent.ui.schemas import (
 from app.utils.time import business_today
 
 
-@lru_cache(maxsize=1)
-def _field_labels() -> dict[tuple[str, str], str]:
-    catalog = build_data_catalog(frozenset())
-    labels: dict[tuple[str, str], str] = {}
-    for obj in catalog.objects:
-        for field in obj.fields:
-            labels[(obj.resource, field.key)] = field.label
-        for dim in obj.dimensions:
-            labels[(obj.resource, dim.key)] = dim.label
-    return labels
-
-
 def _label(resource: str, key: str) -> str:
-    return _field_labels().get((resource, key), key)
+    """Registered Chinese name of a record field (CRM-305); the registry is the only label source."""
+    return field_label(resource, key)
 
 
 def _text_value(value: object) -> AgentUIValue:
@@ -69,7 +61,16 @@ def _text_value(value: object) -> AgentUIValue:
 
 
 def _provenance(result: MeasureResult) -> UIProvenanceMetadata:
+    return _ui_provenance(result.provenance)
+
+
+def _record_provenance(result: CRMQueryResult) -> UIProvenanceMetadata | None:
+    """Record lists carry the same four provenance facts; ``None`` only for a result built without a registry."""
     prov = result.provenance
+    return None if prov is None else _ui_provenance(prov)
+
+
+def _ui_provenance(prov: ProvenanceMetadata) -> UIProvenanceMetadata:
     window = prov.time_window
     if window is None:
         today = business_today().isoformat()
@@ -165,6 +166,54 @@ def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_
     return blocks
 
 
+def _record_value(resource: str, key: str, value: object) -> AgentUIValue:
+    """One record cell, read the way the page reads it: by the field's registered kind, never a raw repr.
+
+    Amounts are money with two decimals, counts and other numbers carry thousands separators, a person or
+    relation that arrives as a mapping shows its name, and a blank is 「—」.
+    """
+
+    if value is None:
+        return AgentUIValue(kind="text", value=None, display="—")
+    if isinstance(value, bool):
+        return AgentUIValue(kind="boolean", value=value, display="是" if value else "否")
+    if isinstance(value, dict):
+        name = next(
+            (
+                value[candidate]
+                for candidate in ("name", "account_name", "label")
+                if isinstance(value.get(candidate), str)
+            ),
+            None,
+        )
+        text = name if name is not None else json.dumps(value, ensure_ascii=False, default=str)
+        return AgentUIValue(kind="text", value=text[:10000], display=text[:10000])
+    if isinstance(value, list):
+        names = [
+            item
+            for item in (value_item if isinstance(value_item, str) else value_item.get("name") for value_item in value)
+            if isinstance(item, str)
+        ]
+        text = (
+            "、".join(names)
+            if names and len(names) == len(value)
+            else json.dumps(value, ensure_ascii=False, default=str)
+        )
+        return AgentUIValue(kind="text", value=text[:10000], display=text[:10000])
+    if isinstance(value, (int, float, Decimal)):
+        obj = ALL_RECORD_OBJECTS.get(resource)
+        field = obj.field(key) if obj is not None else None
+        number = float(value)
+        if field is not None and field.kind == "amount":
+            display = format_display(Decimal(str(value)), "money")
+            return AgentUIValue(kind="money", value=number, display=display, currency="CNY")
+        # A negative zero or a float just under zero never reads as 「-0」.
+        number = 0.0 if number == 0 else number
+        shown = f"{number:,.0f}" if number.is_integer() else f"{number:,}"
+        return AgentUIValue(kind="number", value=number, display=shown)
+    return AgentUIValue(kind="text", value=str(value)[:10000], display=str(value)[:10000])
+
+
 def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records_1") -> list[AgentUIBlock]:
     if result.status == "EMPTY" or not result.rows:
         return [
@@ -190,7 +239,7 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
             cells.append(
                 TableCell(
                     column_key=key,
-                    value=_text_value(row.get(key)),
+                    value=_record_value(result.resource, key, row.get(key)),
                     entity_ref=entity_ref if key == keys[0] else None,
                 )
             )
@@ -202,9 +251,10 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
             columns=columns,
             rows=rows,
             caption=(
-                f"来源：{_label(result.resource, result.resource)}；"
+                f"来源：{object_label(result.resource)}；"
                 f"共 {result.total if result.total is not None else len(result.rows)} 条。"
             ),
+            provenance=_record_provenance(result),
         )
     ]
     if result.next_cursor:
