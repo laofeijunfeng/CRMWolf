@@ -147,7 +147,7 @@ describe('CustomerInvoiceTitlesPane', () => {
       props: { titles: [title], canEditTitle: true, canDeleteTitle: true, canSetDefaultTitle: true },
       global: { stubs },
     })
-    expect(wrapper.get('.plist__head').text()).toBe('抬头税号开户行 · 账号地址 · 电话操作')
+    expect(wrapper.get('.plist__head').text()).toBe('抬头 · 税号开户行 · 账号地址 · 电话操作')
     expect(wrapper.get('.plist__row').text()).toContain('星衡智能')
     expect(wrapper.get('.plist__row').text()).toContain('企业')
     await wrapper.get('[aria-label="将 星衡智能 设为默认发票抬头"]').trigger('click')
@@ -159,6 +159,38 @@ describe('CustomerInvoiceTitlesPane', () => {
     expect(wrapper.emitted('delete')).toEqual([[7]])
     expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1)
     expect(String(clipboard.copyToClipboard.mock.calls[0]?.[0])).toContain('91310000MA1FL000X')
+    wrapper.unmount()
+  })
+
+  it('copies every billing field on its own, the full value under its own name', async () => {
+    clipboard.copyToClipboard.mockReset()
+    const wrapper = mount(CustomerInvoiceTitlesPane, {
+      props: {
+        titles: [{
+          id: 8, customer_id: 'cus_1', title_type: 'COMPANY', title: '杭州海康威视数字技术股份有限公司', taxpayer_id: '91330000733796106P',
+          bank_name: '中国工商银行股份有限公司杭州高新支行', bank_account: '1202026209900068812', address: '杭州市滨江区阡陌路555号', phone: '0571-88075998',
+          is_default: true, created_time: '', last_modified_time: '',
+        }],
+      },
+      // 真的 CopyableText：点的就是用户看到的那五个字段
+      global: { stubs: { FieldHelpTip: stubs.FieldHelpTip } },
+    })
+    const fields = wrapper.findAll('.plist__row .copyable-text')
+    expect(fields.map((field) => field.attributes('aria-label'))).toEqual([
+      '复制税号 91330000733796106P',
+      '复制开户银行 中国工商银行股份有限公司杭州高新支行',
+      '复制银行账号 1202026209900068812',
+      '复制电话 0571-88075998',
+      '复制地址 杭州市滨江区阡陌路555号',
+    ])
+    for (const field of fields) await field.trigger('click')
+    expect(clipboard.copyToClipboard.mock.calls.map(([value, label]) => [label, value])).toEqual([
+      ['税号', '91330000733796106P'],
+      ['开户银行', '中国工商银行股份有限公司杭州高新支行'],
+      ['银行账号', '1202026209900068812'],
+      ['电话', '0571-88075998'],
+      ['地址', '杭州市滨江区阡陌路555号'],
+    ])
     wrapper.unmount()
   })
 })

@@ -10,7 +10,8 @@
  * 可展开的清单（授权的申请记录）：给 `expandedId` + `#row-expand`，展开块在行下原地撑开（只动高度），收起时不可聚焦。
  *
  * 单元格常用样式（调用方在 #row 里直接用类名）：`.plist__ava` 28px 首字圆、`.plist__stack` 两行、
- * `.plist__sub` 次行、`.plist__chip` 胶囊、`.plist__status` 按语义色的状态文字（data-tone）、`.plist__acts` 行内操作。
+ * `.plist__sub` 次行、`.plist__chip` 胶囊、`.plist__status` 按语义色的状态文字（data-tone）、`.plist__acts` 行内操作、
+ * `.plist__clip` 单行省略的长值、`.plist__wrap` / `.plist__name--wrap` 换行不截断（任何长度都看得全）。
  */
 import { computed, useSlots } from 'vue'
 import { cn } from '@/lib/utils'
@@ -270,7 +271,7 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   line-height: var(--line-height-body);
 }
 
-// 可复制的长值（税号、账号、地址）：单行，放不下就省略号，不换行撑高行
+// 可复制的长值（账号、地址、电话）：单行，放不下就省略号，不换行撑高行（点一下复制的是完整值）
 .plist :deep(.plist__clip) {
   display: block;
   min-width: 0;
@@ -278,6 +279,21 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+// 必须看得全的值（企业抬头名称、税号）：放不下就换行，任何长度都不截断
+.plist :deep(.plist__wrap) {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.plist :deep(.plist__name--wrap) {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .plist :deep(.plist__chips) {
@@ -366,4 +382,5 @@ const handleRowKeydown = (event: KeyboardEvent, item: T): void => {
     opacity: 1;
   }
 }
+
 </style>
