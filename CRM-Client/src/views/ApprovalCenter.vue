@@ -276,11 +276,12 @@
     <DetailSheet v-model:open="sheetVisible">
       <DetailSheetContent aria-describedby="" :split="splitMode === 'split'" @close-auto-focus="restoreListFocus" @escape-key-down="handleSheetEscape">
         <DetailSheetTitle v-if="drillTarget === 'customer' || drillTarget === 'opportunity'" class="sr-only">{{ drillTarget === 'customer' ? '客户详情' : '商机详情' }}</DetailSheetTitle>
-        <!-- v2：桌面并排——审批单留在左栏，来源单据在右栏（≥1280 并排，768–1279 整屏替换）；手机沿用下方原地替换 -->
+        <!-- 一级打开 › 二级并排：审批单留在左栏，来源单据在右栏（≥1280 并排，768–1279 整屏替换）；手机沿用下方原地替换 -->
         <DetailSplitSheet
           :mode="splitMode"
           :path="splitPath"
-          back-label="返回审批详情"
+          :drilled="splitDrilled"
+          focus-close-label="关闭来源单据"
           close-label="关闭审批详情"
           @back="closeDrilldown"
           @navigate="closeDrilldown"
@@ -294,9 +295,9 @@
         />
         <!-- 桌面纸面顶栏：< 768px 整块隐藏（由移动顶栏与属性卡承担）；右侧 64px 预留关闭按钮 -->
         <DetailSheetTitle v-if="drillTarget === null" class="sr-only">{{ approvalSheetTitle }}</DetailSheetTitle>
-        <DetailSheetHead class="pr-16">
+        <DetailSheetHead>
           <DetailHero
-            :title="selectedApproval ? approvalSubjectTitle : '审批详情'"
+            :title="approvalHeroTitle"
             :initial="approvalHeaderInitial"
             :facts="approvalHeroFacts"
           >
@@ -315,9 +316,13 @@
 
         <!-- Content -->
         <ScrollArea class="flex-1 min-h-0 min-w-0">
-          <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-4 p-space-6">
-            <div v-if="activeTab === 'cc' && selectedApproval" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
-              <Alert variant="info" class="border" data-testid="approval-cc-readonly-notice">
+          <div class="mobile-detail-sheet-body relative flex h-full min-h-[400px] flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
+            <!-- 抄送只读提示：桌面是纸面上的一行小字（抽屉正文不套盒子）；< 768px 沿用卡片里的 Alert -->
+            <p v-if="activeTab === 'cc' && selectedApproval && !isMobile" class="order-first m-0 text-caption text-muted-foreground" role="note" data-testid="approval-cc-readonly-notice">
+              你是被抄送人，仅可查看
+            </p>
+            <div v-if="activeTab === 'cc' && selectedApproval && isMobile" class="order-first rounded-lg border border-hairline bg-card p-space-4 shadow-1">
+              <Alert variant="info" class="border">
                 <AlertDescription>你是被抄送人，仅可查看</AlertDescription>
               </Alert>
             </div>
@@ -469,8 +474,8 @@
 
                 <!-- 单栏：先单据信息 / 开票信息，再变更附件 / 关联客户；分组之间靠 DetailGroup 自带的发丝线 -->
                 <div class="flex min-w-0 flex-col">
-                  <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息">
-                    <SpecTable :items="approvalSpecItems">
+                  <DetailGroup v-if="approvalSpecFields.length > 0" title="单据信息" :icon="approvalSubjectIcon" :tone="approvalSubjectTone">
+                    <DetailFieldTable :items="approvalSpecItems">
                       <template v-for="field in approvalSpecFields" :key="field.key" #[`value-${field.key}`]>
                         <CopyableText
                           v-if="field.type === 'copy' && hasFieldValue(field.value)"
@@ -504,23 +509,21 @@
                         >{{ displayFieldValue(field.value, field.emptyText) }}</span>
                         <template v-else>{{ displayFieldValue(field.value) }}</template>
                       </template>
-                    </SpecTable>
+                    </DetailFieldTable>
                   </DetailGroup>
-                  <!-- 开票信息抬头卡：唯一的盒子；抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制 -->
+                  <!-- 开票信息：和其它分组一样是字段表（抬头 / 抬头类型 / 税号 / 地址 / 电话 / 开户行 / 账号 / 金额…），
+                       值可点击复制；「已改」的字段在值前标出、原值写在下一行；抬头变了也在抬头这一行里写原值 -->
                   <DetailGroup
                     v-if="invoiceBillingType && invoiceBillingDisplayFields.length > 0"
                     :title="invoiceBillingGroupTitle"
+                    :icon="ReceiptText"
+                    tone="warning"
                     action-label="复制全部开票信息"
                     action-aria-label="复制全部开票信息"
                     @action="copyAllInvoiceBilling"
                   >
-                    <TitleCard :name="invoiceBillingTitleName" :flag="invoiceBillingTitleFlag">
-                      <InfoRow
-                        v-for="field in invoiceBillingRowFields"
-                        :key="field.key"
-                        :label="field.label"
-                        :tax="field.key === 'invoice_taxpayer_id'"
-                      >
+                    <DetailFieldTable :items="invoiceBillingItems">
+                      <template v-for="field in invoiceBillingAllFields" :key="field.key" #[`value-${field.key}`]>
                         <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
                         <AmountText v-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
                         <CopyableText
@@ -529,18 +532,12 @@
                           :label="invoiceBillingCopyLabel(field)"
                           :mono="isInvoiceBillingMono(field.key)"
                         />
-                        <template v-else>-</template>
+                        <template v-else>{{ field.displayValue !== '' ? field.displayValue : '-' }}</template>
                         <span v-if="field.changed" class="block text-caption text-muted-foreground">
-                          原：<span class="line-through">{{ field.originalValue }}</span>
+                          原：<span class="line-through">{{ field.originalValue ?? '-' }}</span>
                         </span>
-                      </InfoRow>
-                      <template v-if="invoiceBillingOriginalTitle !== ''" #footer>
-                        <InfoRow mini label="原抬头">
-                          <Badge variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
-                          <span class="line-through">{{ invoiceBillingOriginalTitle }}</span>
-                        </InfoRow>
                       </template>
-                    </TitleCard>
+                    </DetailFieldTable>
                   </DetailGroup>
                   <DetailGroup v-if="contractChangeFiles.length > 0" :title="contractChangeFilesTitle">
                     <DetailRowList :items="contractChangeFiles" plain-rows>
@@ -573,18 +570,28 @@
                       </template>
                     </DetailRowList>
                   </DetailGroup>
-                  <DetailGroup v-if="approvalCustomerInfo" title="关联客户">
-                    <EntityRow
-                      :name="approvalCustomerInfo.account_name || '-'"
-                      interactive
-                      @click="openDrilldown('customer', approvalCustomerInfo.id)"
-                    >
-                      <template #icon>
-                        <Building2 class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <DetailGroup v-if="approvalCustomerInfo" title="关联客户" :icon="Building2" tone="neutral">
+                    <DetailFieldTable :items="approvalCustomerItems">
+                      <template #value-account_name>
+                        <button
+                          type="button"
+                          class="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-brand break-words hover:underline"
+                          @click="openDrilldown('customer', approvalCustomerInfo.id)"
+                        >
+                          {{ approvalCustomerInfo.account_name || '-' }}
+                        </button>
                       </template>
-                    </EntityRow>
-                    <SpecTable :items="approvalCustomerSpecItems" />
+                    </DetailFieldTable>
                   </DetailGroup>
+                  <!-- 记录信息行：谁提交的、什么时候；和单据抽屉的「创建 · 时间 / 最后修改」同一格 -->
+                  <DetailRecordMeta>
+                    <span class="record-meta__who">
+                      <PersonAvatar :name="selectedApproval.submitter_name" :seed="selectedApproval.submitter_id" />
+                    </span>
+                    <span>提交 · {{ formatDateTime(selectedApproval.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>最后更新 {{ formatDateTime(selectedApproval.updated_time) }}</span>
+                  </DetailRecordMeta>
                 </div>
               </template>
             </template>
@@ -629,11 +636,12 @@
                 </button>
               </template>
             </MobileAttributeCard>
-            <!-- 审批流程；抄送详情只展示流程，不挂载任何审批操作控件。<768px 沿用卡片皮肤，桌面为纸面分组（内容只渲染一份）。 -->
+            <!-- 审批进度；抄送详情只展示流程，不挂载任何审批操作控件。<768px 沿用卡片皮肤 + 竖向步骤条，
+                 桌面和单据抽屉同一套：只读进度点 + 纸面事件行（内容只渲染一份）。 -->
             <component
               :is="isMobile ? 'section' : DetailGroup"
               v-if="selectedApproval && (activeTab === 'cc' || selectedApprovalEntityId !== null)"
-              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批流程' }"
+              v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '审批进度', offset: true }"
               :class="{ 'order-first': activeTab === 'cc' }"
             >
               <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
@@ -655,12 +663,10 @@
                     </template>
                   </ErrorState>
                 </div>
-                <ApprovalProcessStepper
+                <ProgressDots
                   v-else-if="activeTab === 'cc' && activeApprovalDetail"
-                  :records="ccDetail?.records ?? []"
-                  :cc-deliveries="ccDetail?.cc_deliveries ?? []"
-                  :is-pending="activeApprovalDetail.status === 'PENDING'"
-                  :current-node-name="activeApprovalDetail.current_node_name ?? ''"
+                  label="审批进度"
+                  :steps="approvalRecordSteps(ccDetail?.records ?? [], activeApprovalDetail.current_node_name ?? '', activeApprovalDetail.status === 'PENDING', ccDetail?.cc_deliveries ?? [])"
                 />
                 <ApprovalProcessGeneric
                   v-else-if="activeTab !== 'cc' && selectedApprovalEntityId !== null"
@@ -754,7 +760,6 @@
       :auto-edit-reissue-id="selectedApproval?.business_type === 'INVOICE_REISSUE' ? selectedApproval.business_id : null"
       @update:visible="handleInvoiceDetailSheetVisibleChange"
       @refresh="handleInvoiceDetailRefresh"
-      @view-journey="handleInvoiceViewJourney"
     />
 
     <LicenseIssueDialog
@@ -836,10 +841,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onUnmounted, ref, watch, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
-import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
-import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { toast } from 'vue-sonner'
-import { useMediaQuery } from '@vueuse/core'
 import {
   BellRing,
   Briefcase,
@@ -859,6 +861,7 @@ import {
   Layers,
   MapPin,
   MessageSquare,
+  ReceiptText,
   RefreshCw,
   ShieldCheck,
   Tag,
@@ -874,9 +877,11 @@ import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { Button } from '@/components/ui/button'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailRowList,
   DetailSheet,
   DetailSheetContent,
@@ -885,18 +890,13 @@ import {
   DetailSheetSkeleton,
   DetailSheetTitle,
   DetailSplitSheet,
-  EntityRow,
   FileRow,
-  InfoRow,
   MobileDetailBar,
-  SPLIT_DRAWER_QUERY,
-  SpecTable,
-  TitleCard,
+  ProgressDots,
   type DetailInfoItem,
-  type DetailSplitMode,
-  type DetailSplitPathSegment,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
+import { useDetailSplitFocus, leafSplitShape } from '@/composables/useDetailSplitFocus'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -904,8 +904,8 @@ import { cn } from '@/lib/utils'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { formatFileSize, getFileIcon } from '@/components/crmwolf/filePreview'
-import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import ApprovalEntityName from '@/components/ApprovalEntityName.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
@@ -943,6 +943,7 @@ import invoiceApi, { type InvoiceApplicationResponse } from '@/api/invoice'
 import productApi from '@/api/product'
 import { ApprovalTabSchema, type EntityType, type ApprovalCcDetail, type ApprovalCustomerInfo, type ApprovalDetail, type ApprovalListItem, type ApprovalListQuery, type ApprovalTab } from '@/schemas/approvalGeneric'
 import type { FileAttachmentItem } from '@/types/fileAttachment'
+import type { DetailTone } from '@/components/ui/detail-sheet'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { type ProductFilterOption } from '@/schemas/product'
 import type { ContractResponse } from '@/api/contract'
@@ -970,11 +971,6 @@ const { pendingCount, currentApprovalDetail } = storeToRefs(store)
 const route = useRoute()
 const router = useRouter()
 
-/** 发票抬头「所属旅程」：关掉发票，去客户页的旅程页签 */
-const handleInvoiceViewJourney = (payload: DealJourneyLinkPayload): void => {
-  void router.push(dealJourneyRoute(payload))
-  handleInvoiceDetailSheetVisibleChange(false)
-}
 const isMobile = useMobileViewport()
 const approvalMobileFooterRef = ref<HTMLElement | null>(null)
 const activeTab = ref<Tab>(ApprovalTabSchema.safeParse(route.query['tab']).data ?? 'pending')
@@ -1045,9 +1041,32 @@ const focusedRowEl = ref<HTMLElement | null>(null)
 const resubmitPendingId = ref<number | null>(null)
 const remindPendingId = ref<number | null>(null)
 
-const drillTarget = ref<ApprovalSubjectLinkTarget | null>(null)
 const drillSurface = ref<HTMLElement | null>(null)
-const drillId = ref<number | string | null>(null)
+/**
+ * 一级打开 › 二级并排：审批单是一级（留作左栏），来源单据是二级（右栏，只读、不再往下点）。
+ * 路径两段：审批单（可点，回到审批正文）› 来源单据；与各单据 ApprovalSourceHeader 的 subjectLabel 同口径。
+ */
+interface ApprovalFocus {
+  target: ApprovalSubjectLinkTarget
+  id: string | number
+}
+const DRILL_SUBJECT_LABELS: Record<ApprovalSubjectLinkTarget, string> = {
+  contract: '合同详情',
+  payment: '回款详情',
+  invoice: '发票详情',
+  opportunity: '商机详情',
+  customer: '客户详情',
+}
+const split = useDetailSplitFocus<ApprovalFocus>({
+  shape: (current) => {
+    const number = selectedApproval.value?.application_number?.trim()
+    return leafSplitShape(number !== undefined && number !== '' ? `审批单 ${number}` : '审批详情', DRILL_SUBJECT_LABELS[current.target])
+  },
+})
+const { splitMode, splitPath, splitDrilled, handleEscape: handleSheetEscape } = split
+/** ≥1280 左右并排；768–1279 来源单据整屏替换（带路径抬头）；没下钻或手机为 single（手机沿用原地替换） */
+const drillTarget = computed<ApprovalSubjectLinkTarget | null>(() => split.focus.value?.target ?? null)
+const drillId = computed<number | string | null>(() => split.focus.value?.id ?? null)
 const approvalSource = computed<ApprovalSourceContext | null>(() => {
   const approval = selectedApproval.value
   if (!approval) return null
@@ -1057,33 +1076,7 @@ const approvalSource = computed<ApprovalSourceContext | null>(() => {
   }
 })
 
-// ==================== v2 并排：左栏审批单、右栏来源单据 ====================
-const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
 
-/** ≥1280 左右并排；768–1279 来源单据整屏替换（带路径抬头）；没下钻或手机为 single（手机沿用原地替换） */
-const splitMode = computed<DetailSplitMode>(() => {
-  if (drillTarget.value === null || isMobile.value) return 'single'
-  return isWideViewport.value ? 'split' : 'replace'
-})
-
-const DRILL_SUBJECT_LABELS: Record<ApprovalSubjectLinkTarget, string> = {
-  contract: '合同详情',
-  payment: '回款详情',
-  invoice: '发票详情',
-  opportunity: '商机详情',
-  customer: '客户详情',
-}
-
-/** 路径两段：审批单（可点，回到审批正文）› 来源单据；与各单据 ApprovalSourceHeader 的 subjectLabel 同口径 */
-const splitPath = computed<DetailSplitPathSegment[]>(() => {
-  const target = drillTarget.value
-  if (target === null) return []
-  const number = selectedApproval.value?.application_number?.trim()
-  return [
-    { label: number !== undefined && number !== '' ? `审批单 ${number}` : '审批详情', clickable: true },
-    { label: DRILL_SUBJECT_LABELS[target] },
-  ]
-})
 // 合同编辑弹窗状态
 const contractEditVisible = ref<boolean>(false)
 const editingContract = ref<ContractResponse | null>(null)
@@ -1206,10 +1199,14 @@ const businessActionIcon = computed<Component>(() =>
   showLicenseIssueFooter.value ? ShieldCheck : FilePlus2
 )
 
-const approvalHeaderInitial = computed<string>(() => {
-  const type = selectedApproval.value?.business_type
-  return (type ? businessTypeLabel(type) : '审').charAt(0) || '审'
+// 抬头：标题是单据本身（合同名 / 商机名 / 回款的合同名…），和单据抽屉同一口径；
+// 类型与关联客户进事实行；申请人、提交时间归字段表下面的记录信息行
+const approvalHeroTitle = computed<string>(() => {
+  const name = subjectName.value?.trim()
+  if (name !== undefined && name !== '') return name
+  return selectedApproval.value ? approvalSubjectTitle.value : '审批详情'
 })
+const approvalHeaderInitial = computed<string>(() => approvalHeroTitle.value.charAt(0) || '审')
 
 // 无障碍标题沿用「类型审批」口径；可见标题由顶栏 DetailHero 承担
 const approvalSheetTitle = computed<string>(() => {
@@ -1218,18 +1215,44 @@ const approvalSheetTitle = computed<string>(() => {
   const type = `${businessTypeLabel(selected.business_type)}审批`
   return activeTab.value === 'cc' ? `${selected.application_number || '-'} · ${type}` : type
 })
-// 事实行：单据名称 · 类型 · 申请人 · 提交时间
+// 事实行：类型 · 关联客户（客户名就是标题时不再重复，比如发票申请）
 const approvalHeroFacts = computed<(string | null)[]>(() => {
   const selected = selectedApproval.value
   if (!selected) return []
-  const name = subjectName.value?.trim()
-  const submitter = selected.submitter_name?.trim()
+  const customer = approvalCustomerInfo.value?.account_name.trim()
   return [
-    name !== undefined && name !== '' ? name : null,
     businessTypeLabel(selected.business_type),
-    submitter !== undefined && submitter !== '' ? submitter : null,
-    selected.created_time ? formatDateRelative(selected.created_time) : null,
+    customer !== undefined && customer !== '' && customer !== approvalHeroTitle.value ? customer : null,
   ]
+})
+// 单据信息标题的小图标片：对象语气与单据抽屉同一张表
+const approvalSubjectIconByType: Partial<Record<EntityType, Component>> = {
+  CONTRACT: FileText,
+  CONTRACT_CHANGE: FileText,
+  CONTRACT_REVOKE: FileText,
+  OPPORTUNITY: Briefcase,
+  PAYMENT: Wallet,
+  INVOICE: ReceiptText,
+  INVOICE_REISSUE: ReceiptText,
+  LICENSE: ShieldCheck,
+}
+const approvalSubjectToneByType: Partial<Record<EntityType, DetailTone>> = {
+  CONTRACT: 'neutral',
+  CONTRACT_CHANGE: 'neutral',
+  CONTRACT_REVOKE: 'neutral',
+  OPPORTUNITY: 'success',
+  PAYMENT: 'info',
+  INVOICE: 'warning',
+  INVOICE_REISSUE: 'warning',
+  LICENSE: 'success',
+}
+const approvalSubjectIcon = computed<Component | undefined>(() => {
+  const type = selectedApproval.value?.business_type
+  return type === undefined ? undefined : approvalSubjectIconByType[type]
+})
+const approvalSubjectTone = computed<DetailTone | undefined>(() => {
+  const type = selectedApproval.value?.business_type
+  return type === undefined ? undefined : approvalSubjectToneByType[type]
 })
 
 const openUploadFooterDialog = (): void => {
@@ -1292,22 +1315,21 @@ const invoiceBillingDisplayFields = computed(() => {
   return type ? orderApprovalInvoiceBillingDisplay(type, invoiceBillingFields.value) : []
 })
 
-// 抬头卡：抬头名称 / 抬头类型进卡片头，其余字段逐行点击复制；「复制全部」仍按字段定义顺序与标签。
+// 开票信息：抬头名称 / 抬头类型是字段表的头两行，其余字段逐行点击复制；「复制全部」仍按字段定义顺序与标签。
 const invoiceBillingTitleField = computed(() => invoiceBillingDisplayFields.value.find((field) => field.key === 'invoice_title_text'))
 const invoiceBillingTitleTypeField = computed(() => invoiceBillingDisplayFields.value.find((field) => field.key === 'invoice_title_type'))
 const invoiceBillingRowFields = computed(() => invoiceBillingDisplayFields.value.filter((field) => field.key !== 'invoice_title_text' && field.key !== 'invoice_title_type'))
-const invoiceBillingTitleName = computed<string | undefined>(() => {
-  const field = invoiceBillingTitleField.value
-  return field === undefined || field.copyValue === '' ? undefined : field.displayValue
-})
-const invoiceBillingTitleFlag = computed<string | null>(() => {
-  const field = invoiceBillingTitleTypeField.value
-  return field === undefined || field.copyValue === '' ? null : field.displayValue
-})
-const invoiceBillingOriginalTitle = computed<string>(() => [invoiceBillingTitleField.value, invoiceBillingTitleTypeField.value]
-  .filter((field): field is ApprovalInvoiceBillingField => field !== undefined && field.changed)
-  .map((field) => `原${field.label}：${field.originalValue ?? '-'}`)
-  .join('；'))
+// 字段表的行：抬头、抬头类型在前，其余按展示顺序
+const invoiceBillingAllFields = computed<ApprovalInvoiceBillingField[]>(() => [
+  ...[invoiceBillingTitleField.value, invoiceBillingTitleTypeField.value].filter((field): field is ApprovalInvoiceBillingField => field !== undefined),
+  ...invoiceBillingRowFields.value,
+])
+const invoiceBillingItems = computed<SpecTableItem[]>(() => invoiceBillingAllFields.value.map((field) => ({
+  key: field.key,
+  label: field.label,
+  value: field.displayValue !== '' ? field.displayValue : undefined,
+  mono: isInvoiceBillingMono(field.key),
+})))
 const invoiceBillingGroupTitle = computed<string>(() => invoiceBillingType.value === 'INVOICE_REISSUE' ? '新开票信息' : '开票信息')
 // 税号 Toast 与客户 / 合同 / 发票抽屉同一套：label 统一为「税号」
 const invoiceBillingCopyLabel = (field: ApprovalInvoiceBillingField): string =>
@@ -1386,6 +1408,15 @@ const entityDetailValue = (key: string): string | number | null | undefined => {
   if (typeof value === 'string' || typeof value === 'number') return value
   if (value == null) return null
   return String(value)
+}
+
+/** 记录信息行的时间：和单据抽屉同一格式 YYYY-MM-DD HH:mm */
+const formatDateTime = (value: string | null | undefined): string => {
+  if (value === null || value === undefined || value === '') return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '-'
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 const formatDateValue = (value: string | number | null | undefined): string | null => {
@@ -1685,12 +1716,14 @@ const approvalCustomerMobileItems = computed<MobileAttributeItem[]>(() => {
   ]
 })
 
-const approvalCustomerSpecItems = computed<SpecTableItem[]>(() => {
+// 关联客户的字段表：客户名（品牌链接，右栏打开客户）+ 四个快照属性；行业只显示名称（与客户抽屉一致，字典里没有的行业写 -）
+const approvalCustomerItems = computed<SpecTableItem[]>(() => {
   const info = approvalCustomerInfo.value
   if (!info) return []
   return [
+    { key: 'account_name', label: '客户名称' },
     { key: 'city', label: '所在城市', value: info.city },
-    { key: 'industry', label: '所属行业', value: info.industry },
+    { key: 'industry', label: '所属行业', value: info.industry_info?.name ?? '-' },
     { key: 'source', label: '客户来源', value: getAcquisitionSourceDisplayName(info) },
     { key: 'status', label: '客户状态', value: customerStatusLabel(info.status) },
   ]
@@ -1961,9 +1994,11 @@ const copyAllInvoiceBilling = (): Promise<void> | undefined => {
   return copyText(formatApprovalInvoiceBillingCopy(invoiceBillingFields.value), '已复制全部开票信息')
 }
 
+// 抽屉关掉后焦点回到「行」本身（tr 带 tabindex=-1，焦点环画在整行），不回到行里那个隐藏的
+// 「查看…详情」按钮——否则它按 focus-visible 露出来，单号格里会多出一枚文字按钮。
 const getVisibleDetailTriggers = (): HTMLElement[] => {
   const desktopTriggers = Array.from(document.querySelectorAll<HTMLElement>(
-    'table.data-table .data-table-row-detail-trigger'
+    'table.data-table tbody tr.data-table-row'
   ))
   const desktopTable = document.querySelector<HTMLTableElement>('table.data-table')
   const desktopVisible = desktopTable === null
@@ -1979,13 +2014,9 @@ const getDetailTrigger = (index: number): HTMLElement | null => {
   const triggers = getVisibleDetailTriggers()
   return triggers[index] ?? triggers[Math.min(Math.max(index, 0), triggers.length - 1)] ?? null
 }
-let drillTrigger: HTMLElement | null = null
-
 const openDrilldown = (target: ApprovalSubjectLinkTarget, id: string | number): void => {
   if (!sheetVisible.value || !selectedApproval.value || id === '') return
-  drillTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  drillId.value = id
-  drillTarget.value = target
+  split.openFocus({ target, id })
   void nextTick(() => {
     drillSurface.value?.querySelector<HTMLElement>('[data-testid="approval-source-back-top"]')?.focus({ preventScroll: true })
   })
@@ -1999,31 +2030,21 @@ const openFieldDrilldown = (field: ApprovalSubjectField): void => {
   openDrilldown(field.linkTarget, field.linkId)
 }
 
+/** 来源单据关掉：抽屉还开着就把焦点还给打开它的那一行；抽屉正在关则只清状态（焦点由抽屉自己的收尾处理） */
 const closeDrilldown = (): void => {
-  const trigger = drillTrigger
-  drillTarget.value = null
-  drillId.value = null
-  drillTrigger = null
-  void nextTick(() => {
-    if (sheetVisible.value && trigger?.isConnected === true) trigger.focus({ preventScroll: true })
-  })
+  if (sheetVisible.value) {
+    void split.closeFocus()
+    return
+  }
+  split.focus.value = null
 }
 
 const handleDrillVisibleChange = (visible: boolean): void => {
   if (!visible) closeDrilldown()
 }
 
-/** Esc（桌面）：开着来源单据就先退它，不让抽屉整个关掉；没开或手机端则放行，抽屉照常关闭 */
-const handleSheetEscape = (event: KeyboardEvent): void => {
-  if (isMobile.value || drillTarget.value === null) return
-  event.preventDefault()
-  closeDrilldown()
-}
-
 watch([sheetVisible, (): number | undefined => selectedApproval.value?.id], (): void => {
-  drillTarget.value = null
-  drillId.value = null
-  drillTrigger = null
+  split.focus.value = null
 })
 
 const fetchCcDetail = async (approvalId: number, fromLink = false): Promise<void> => {

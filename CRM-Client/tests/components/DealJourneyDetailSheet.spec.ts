@@ -3,6 +3,22 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, type PropType } from 'vue'
 import type { DetailContextNode } from '@/types/detailContext'
 
+/**
+ * 宿主暴露给外壳的状态：节点栈与并排模式都是 ref，测试直接改它们。
+ * vi.hoisted 先于静态 import 执行，工厂里只能动态取 vue 的 ref（与各 spec 的 vi.mock 工厂同一取舍）。
+ */
+const hostState = await vi.hoisted(async () => {
+  const { ref } = await import('vue')
+  const journeyNode = { type: 'journey', id: 'djy_test', label: '华东续约旅程', source: 'list' } as DetailContextNode
+  return {
+    nodes: ref<DetailContextNode[]>([journeyNode]),
+    splitMode: ref<'single' | 'split' | 'replace'>('single'),
+    back: vi.fn(async () => {}),
+    navigate: vi.fn(async () => {}),
+    journeyNode,
+  }
+})
+
 vi.mock('@/components/ui/sheet', () => {
   const passthrough = (name: string) => defineComponent({ name, setup: (_, { slots }) => () => h('div', slots.default?.()) })
   return {
@@ -28,7 +44,13 @@ vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
     ...actual,
     DetailSheetContent: defineComponent({
       name: 'DetailSheetContent',
-      setup: (_, { slots }) => () => h('div', slots.default?.()),
+      props: { split: { type: Boolean, default: false } },
+      emits: ['escape-key-down'],
+      setup: (props, { slots, emit }) => () => h('div', {
+        'data-testid': 'sheet-content',
+        'data-split': String(props.split),
+        onEscapeKeyDown: (event: KeyboardEvent) => emit('escape-key-down', event),
+      }, slots.default?.()),
     }),
     MobileDetailBar: defineComponent({
       name: 'MobileDetailBar',
@@ -47,20 +69,20 @@ vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
       journeyId: String,
       journeyName: String,
       contextPrefix: { type: Array as PropType<readonly DetailContextNode[]>, default: () => [] },
+      layout: { type: String as PropType<'stack' | 'split'>, default: 'stack' },
       maxDepth: { type: Number, default: 5 },
-      headerMinNodes: { type: Number, default: 1 },
     },
     emits: ['close', 'refresh', 'view-customer'],
-    setup: props => () => h('div', {
-      'data-customer-id': props.customerId,
-      'data-journey-id': props.journeyId,
-      'data-path-depth': String(props.maxDepth),
-      'data-header-from': String(props.headerMinNodes),
-    }),
+    setup(_props, { expose }) {
+      expose({
+        back: hostState.back,
+        navigate: hostState.navigate,
+        nodes: hostState.nodes,
+        splitMode: hostState.splitMode,
+      })
+      return () => h('div', { 'data-testid': 'journey-host' })
+    },
   }),
-}))
-vi.mock('@/components/panels/CustomerDetailSheet.vue', () => ({
-  default: defineComponent({ name: 'CustomerDetailSheet', setup: () => () => h('div') }),
 }))
 
 import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
@@ -79,8 +101,37 @@ function mountSheet() {
   })
 }
 
+const stubWideViewport = (): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(min-width: 1280px)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+
+const stubMobileViewport = (): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
+  hostState.nodes.value = [hostState.journeyNode]
+  hostState.splitMode.value = 'single'
+  hostState.back.mockClear()
 })
 
 describe('DealJourneyDetailSheet', () => {
@@ -97,37 +148,64 @@ describe('DealJourneyDetailSheet', () => {
     expect(wrapper.findComponent(CustomerDetailSheet).exists()).toBe(false)
   })
 
-  it('on desktop opens a record in place of the drawer under the path 客户 › 旅程 › 记录名 (v3 图 96–97)', () => {
+  it('on desktop the journey is level 1: records open beside it (split host, 3 path segments, no customer prefix)', () => {
+    stubWideViewport()
     const wrapper = mountSheet()
     const host = wrapper.getComponent(DealJourneyDetailHost)
 
-    expect(host.props('contextPrefix')).toEqual([
-      { type: 'customer', id: 'cus_test', label: '测试客户', source: 'customer-detail' },
-    ])
-    // 路径最多三级：不再走 5 层面包屑下钻
-    expect(host.props('maxDepth')).toBe(2)
-    // 旅程本身不带抬头（客户 › 旅程 两段），打开一条记录后才出路径
-    expect(host.props('headerMinNodes')).toBe(3)
+    expect(host.props('layout')).toBe('split')
+    // 旅程 › 回款计划 › 回款记录：路径最多三段，都相对这一页的入口
+    expect(host.props('maxDepth')).toBe(3)
+    // 旅程就是一级，路径不再带「客户」段（客户经抬头「所属客户 ›」去）
+    expect(host.props('contextPrefix')).toEqual([])
+    // 旅程本身不开右栏：外壳还是单抽屉
+    expect(wrapper.get('[data-testid="sheet-content"]').attributes('data-split')).toBe('false')
+  })
+
+  it('widens the shell only while the host is in split mode', async () => {
+    stubWideViewport()
+    const wrapper = mountSheet()
+    hostState.splitMode.value = 'split'
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="sheet-content"]').attributes('data-split')).toBe('true')
+
+    hostState.splitMode.value = 'replace'
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sheet-content"]').attributes('data-split')).toBe('false')
+  })
+
+  it('Esc steps the right pane back one level instead of closing the sheet (desktop)', async () => {
+    stubWideViewport()
+    const wrapper = mountSheet()
+    const content = wrapper.get('[data-testid="sheet-content"]')
+
+    // 右栏开着（栈里不止旅程）：拦住 Esc，交给宿主退一级
+    hostState.nodes.value = [...hostState.nodes.value, { type: 'contract', id: '31', label: '旅程合同', source: 'related-object' }]
+    await flushPromises()
+    const drilled = new KeyboardEvent('escape-key-down', { key: 'Escape', bubbles: true, cancelable: true })
+    content.element.dispatchEvent(drilled)
+    expect(drilled.defaultPrevented).toBe(true)
+    expect(hostState.back).toHaveBeenCalledOnce()
+
+    // 回到旅程本身：Esc 放行，抽屉照常关闭
+    hostState.nodes.value = [hostState.journeyNode]
+    await flushPromises()
+    const atRoot = new KeyboardEvent('escape-key-down', { key: 'Escape', bubbles: true, cancelable: true })
+    content.element.dispatchEvent(atRoot)
+    expect(atRoot.defaultPrevented).toBe(false)
+    expect(hostState.back).toHaveBeenCalledOnce()
   })
 
   it('keeps the mobile 5-level drill-down stack without a path header prefix', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 767px)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
+    stubMobileViewport()
     const wrapper = mountSheet()
     await flushPromises()
 
     const host = wrapper.getComponent(DealJourneyDetailHost)
+    expect(host.props('layout')).toBe('stack')
     expect(host.props('contextPrefix')).toEqual([])
     expect(host.props('maxDepth')).toBe(5)
-    expect(host.props('headerMinNodes')).toBe(1)
   })
 
   it('unmounts the Sheet boundary and Host when hidden', async () => {
@@ -143,13 +221,13 @@ describe('DealJourneyDetailSheet', () => {
     const wrapper = mountSheet()
     const host = wrapper.getComponent(DealJourneyDetailHost)
 
-    host.vm.$emit('refresh')
-    host.vm.$emit('view-customer', 'cus_other')
     host.vm.$emit('close')
-    await wrapper.vm.$nextTick()
+    host.vm.$emit('refresh')
+    host.vm.$emit('view-customer', 'cus_test')
+    await flushPromises()
 
-    expect(wrapper.emitted('refresh')).toHaveLength(1)
-    expect(wrapper.emitted('view-customer')).toEqual([['cus_other']])
     expect(wrapper.emitted('update:visible')).toEqual([[false]])
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    expect(wrapper.emitted('view-customer')).toEqual([['cus_test']])
   })
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { useRouter } from 'vue-router'
 import {
   Building2,
   Calendar,
@@ -8,15 +9,19 @@ import {
   Download,
   Eye,
   FileText,
+  FolderOpen,
   Hash,
   Key,
   Layers,
+  ListChecks,
   Loader2,
   MapPin,
   MoreHorizontal,
+  Package,
   Phone,
   RefreshCw,
   RotateCcw,
+  ReceiptText,
   Stamp,
   StickyNote,
   Trash2,
@@ -25,21 +30,22 @@ import {
   Wallet,
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   DetailSheetSurface,
+  DetailSplitSheet,
   FileRow,
-  InfoRow,
   MobileDetailBar,
   PlanRow,
   SpecTable,
-  TitleCard,
   type DetailInfoItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -62,6 +68,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { AmountText, DataViewStatePanel, FileAttachment, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
 import FilePreviewDialog from '@/components/crmwolf/FilePreviewDialog.vue'
@@ -77,10 +84,13 @@ import MobileAttributeCard, {
   type MobileAttributeTile,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
+import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import InvoiceMarkIssuedDialog from '@/components/dialogs/InvoiceMarkIssuedDialog.vue'
 import InvoiceTypeSegmentedControl from '@/components/invoice/InvoiceTypeSegmentedControl.vue'
-import { toDealJourneyLink, toDealJourneyLinkPayload, type DealJourneyLinkPayload } from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
 import invoiceApi, {
   type InvoiceApplicationResponse,
   type InvoiceRedOffsetResponse,
@@ -150,7 +160,6 @@ const emit = defineEmits<{
   'update:visible': [value: boolean]
   refresh: []
   back: []
-  'view-journey': [payload: DealJourneyLinkPayload]
 }>()
 
 const isSourceMode = computed<boolean>(() => props.sourceApproval !== null)
@@ -1149,6 +1158,40 @@ const invoiceHeroFacts = computed<string[]>(() => {
 /** 抬头「所属旅程」：申请归属的旅程及其客户对当前用户可见时才有链接 */
 const journeyLink = computed(() => (invoiceInfo.value === null ? null : toDealJourneyLink(invoiceInfo.value)))
 
+/** 右栏只有一种：所属旅程（旅程 › 记录的下钻栈）；抬头第一段就是这张发票的抬头标题 */
+interface InvoiceFocus {
+  kind: 'journey'
+  link: DealJourneyLink
+}
+
+const router = useRouter()
+const hostRef = ref<SplitFocusHost | null>(null)
+
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack, handleNavigate, handleEscape } =
+  useDetailSplitFocus<InvoiceFocus>({
+    disabled: () => props.embedded || props.sourceApproval !== null,
+    shape: () => stackSplitShape(invoiceHeroTitle.value, hostRef.value),
+  })
+
+/** 抬头「所属旅程」：审批只读来源不跳；手机关掉发票去客户页的旅程页签；电脑端开在右栏 */
+const handleViewJourney = (): void => {
+  const link = journeyLink.value
+  if (link === null || props.sourceApproval !== null) return
+  if (isMobile.value) {
+    void router.push(dealJourneyRoute(link))
+    closeSheet()
+    return
+  }
+  openFocus({ kind: 'journey', link })
+}
+
+/** 右栏里动了发票 / 回款之后：左栏这张发票与外层列表一起刷新 */
+const handleFocusRefresh = async (): Promise<void> => {
+  const invoice = invoiceInfo.value
+  if (invoice !== null) await fetchInvoiceDetail(invoice.id)
+  emit('refresh')
+}
+
 const invoiceInfoItems = computed<DetailInfoItem[]>(() => {
   const info = invoiceInfo.value
   if (info === null) return []
@@ -1204,11 +1247,17 @@ const invoiceBillingRows = computed<ApprovalInvoiceBillingField[]>(() => {
   return invoiceBillingFields.value.filter((field) => field.key !== 'invoice_title_type' && field.key !== 'invoice_title_text')
 })
 
-const invoiceTitleTypeLabel = computed<string>(() => {
-  return invoiceBillingFields.value.find((field) => field.key === 'invoice_title_type')?.displayValue ?? '-'
+// 开票信息字段表的行：抬头、抬头类型在前，其余按展示顺序（值由 #value-<key> 插槽画，这里只给标签与空值）
+const invoiceBillingItems = computed<SpecTableItem[]>(() => {
+  const titleText = invoiceInfo.value?.invoice_title_text?.trim() ?? ''
+  return [
+    { key: 'invoice_title_text', label: '抬头', value: titleText === '' ? undefined : titleText },
+    { key: 'invoice_title_type', label: '抬头类型', value: invoiceBillingFields.value.find((field) => field.key === 'invoice_title_type')?.displayValue },
+    ...invoiceBillingRows.value.map((field) => ({ key: field.key, label: field.label, value: field.displayValue !== '' ? field.displayValue : undefined })),
+  ]
 })
 
-/** 抬头卡里点击即复制的字段；税号固定 Toast「已复制税号」，其余沿用字段标签 */
+/** 开票信息字段表里点击即复制的字段；税号固定 Toast「已复制税号」，其余沿用字段标签 */
 const invoiceBillingCopyableKeys: ReadonlySet<string> = new Set(['invoice_phone', 'invoice_bank_account'])
 
 const handleCopyBillingInfo = (): void => {
@@ -1229,6 +1278,7 @@ const invoiceItemRows = computed<SpecTableItem[]>(() => {
   ]
 })
 
+/** 档案 = 申请单自己的属性；申请人 / 审批人 / 时间收成字段表底下的记录信息行 */
 const invoiceArchiveItems = computed<SpecTableItem[]>(() => {
   const info = invoiceInfo.value
   if (info === null) return []
@@ -1237,12 +1287,8 @@ const invoiceArchiveItems = computed<SpecTableItem[]>(() => {
     { key: 'customer_name', label: '客户名称', value: formatText(info.customer_name) },
     { key: 'contract_name', label: '合同名称', value: formatText(info.contract_name) },
     { key: 'payment_plan_stage_name', label: '回款阶段', value: formatText(info.payment_plan_stage_name) },
-    { key: 'applicant', label: '申请人' },
-    { key: 'created_time', label: '申请时间', value: formatDateTime(info.created_time), mono: true },
-    { key: 'reviewer', label: '审批人' },
     { key: 'invoice_number', label: '发票号码' },
-    { key: 'issued_time', label: '开票时间', value: formatDateTime(info.issued_time), mono: true },
-    { key: 'remark', label: '备注', value: remark === '' ? '无' : remark },
+    { key: 'remark', label: '备注', value: remark === '' ? '无' : remark, wide: true },
   ]
 })
 
@@ -1479,6 +1525,8 @@ watch(
     if (!visible) {
       resetState()
     } else if (invoiceId !== null) {
+      // 再从列表打开（或换了发票）时是一级单抽屉：上次的右栏不还原
+      focus.value = null
       void fetchInvoiceDetail(invoiceId)
     } else {
       resetState()
@@ -1502,8 +1550,20 @@ onBeforeUnmount((): void => {
     :open="visible"
     :embedded="embedded"
     :elevated="elevated"
+    :split="splitMode === 'split'"
     @update:open="handleOpenChange"
+    @escape-key-down="handleEscape"
   >
+    <DetailSplitSheet
+      :mode="splitMode"
+      :path="splitPath"
+      :drilled="splitDrilled"
+      close-label="关闭发票详情"
+      @back="handleBack"
+      @navigate="handleNavigate"
+      @close="closeSheet"
+    >
+      <template #directory>
       <ApprovalSourceHeader
         v-if="sourceApproval"
         :source="sourceApproval"
@@ -1576,7 +1636,7 @@ onBeforeUnmount((): void => {
               type="button"
               data-testid="invoice-journey-link"
               :aria-label="`所属旅程 ${journeyLink.journeyName}`"
-              @click="emit('view-journey', toDealJourneyLinkPayload(journeyLink))"
+              @click="handleViewJourney"
             >
               所属旅程 ›
             </Button>
@@ -1590,7 +1650,7 @@ onBeforeUnmount((): void => {
       <ScrollArea class="flex-1" :class="{ 'min-h-0': isSourceMode }">
         <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
         <RefreshProgressBar :active="loading && Boolean(invoiceInfo)" label="正在刷新发票详情…" />
-        <div class="invoice-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="invoice-detail-sheet__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <template v-if="loading && !invoiceInfo">
             <DetailSheetSkeleton :cards="2" />
           </template>
@@ -1803,14 +1863,11 @@ onBeforeUnmount((): void => {
               <DetailInfoStrip :items="invoiceInfoItems" />
 
               <div class="flex min-w-0 flex-col">
-                <DetailGroup title="开票信息" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
-                  <TitleCard :name="invoiceInfo.invoice_title_text || '-'" :flag="invoiceTitleTypeLabel">
-                    <InfoRow
-                      v-for="field in invoiceBillingRows"
-                      :key="field.key"
-                      :label="field.label"
-                      :tax="field.key === 'invoice_taxpayer_id'"
-                    >
+                <DetailGroup title="开票信息" :icon="ReceiptText" tone="warning" action-label="复制全部开票信息" @action="handleCopyBillingInfo">
+                  <!-- 开票信息是字段表：抬头 / 抬头类型两行在前，其余逐行点击复制；「已改」的字段值前标出、原值写在下一行 -->
+                  <DetailFieldTable :items="invoiceBillingItems">
+                    <template v-for="field in invoiceBillingFields" :key="field.key" #[`value-${field.key}`]>
+                      <Badge v-if="field.changed" variant="outline" class="border-warning/30 bg-warning/10 text-tone-warning">已改</Badge>
                       <CopyableText
                         v-if="field.key === 'invoice_taxpayer_id' && field.copyValue !== ''"
                         :value="field.copyValue"
@@ -1821,22 +1878,25 @@ onBeforeUnmount((): void => {
                         :value="field.copyValue"
                         :label="field.label"
                       />
-                      <template v-else>{{ field.displayValue }}</template>
-                    </InfoRow>
-                  </TitleCard>
+                      <AmountText v-else-if="field.isAmount && field.copyValue !== ''" :value="field.copyValue" tone="primary" />
+                      <template v-else>{{ field.displayValue !== '' ? field.displayValue : '-' }}</template>
+                      <span v-if="field.changed" class="block text-caption text-muted-foreground">
+                        原：<span class="line-through">{{ field.originalValue ?? '-' }}</span>
+                      </span>
+                    </template>
+                  </DetailFieldTable>
                 </DetailGroup>
 
-                <DetailGroup title="商品明细">
+                <DetailGroup title="商品明细" :icon="Package" tone="warning">
                   <SpecTable :items="invoiceItemRows" :columns="3" />
                 </DetailGroup>
 
-                <DetailGroup v-if="!isSourceMode" title="审批进度">
+                <DetailGroup v-if="!isSourceMode" title="审批进度" :icon="ListChecks" tone="info">
                   <ApprovalProcessGeneric
                     entity-type="INVOICE"
                     :entity-id="invoiceInfo.id"
                     title="原发票审批进度"
                     :is-submitter="isSubmitterGeneric"
-                    compact
                     @submitted="handleApprovalChanged"
                     @approved="handleApprovalChanged"
                     @rejected="handleApprovalChanged"
@@ -1847,6 +1907,8 @@ onBeforeUnmount((): void => {
                 <DetailGroup
                   v-if="invoiceFile !== null"
                   title="发票文件"
+                  :icon="FileText"
+                  tone="neutral"
                   :action-label="invoiceFileDownloadable ? '下载' : undefined"
                   @action="handleDownloadWithFeedback()"
                 >
@@ -1887,7 +1949,7 @@ onBeforeUnmount((): void => {
                   </FileRow>
                 </DetailGroup>
 
-                <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :count="reissueRows.length">
+                <DetailGroup v-if="reissueRows.length > 0" title="重开记录" :icon="RotateCcw" tone="neutral" :count="reissueRows.length">
                   <DetailRowList :items="reissueRows" plain-rows>
                     <template #itemMain="{ item }">
                       <div class="flex flex-col gap-space-1 py-space-1">
@@ -1974,7 +2036,6 @@ onBeforeUnmount((): void => {
                           title="发票重开审批进度"
                           :is-submitter="item.card.reissue.applicant_id === currentUserId"
                           :allow-resubmit="canReviseReissue(item.card.reissue, invoiceInfo.reissue_applications)"
-                          compact
                           @submitted="handleApprovalChanged"
                           @approved="handleApprovalChanged"
                           @rejected="handleApprovalChanged"
@@ -1986,7 +2047,7 @@ onBeforeUnmount((): void => {
                   </DetailRowList>
                 </DetailGroup>
 
-                <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :count="manualRedOffsets.length">
+                <DetailGroup v-if="manualRedOffsets.length > 0" title="冲红记录" :icon="RotateCcw" tone="neutral" :count="manualRedOffsets.length">
                   <DetailRowList :items="manualRedOffsets" plain-rows>
                     <template #itemMain="{ item: redOffset }">
                       <div class="flex flex-col gap-space-1 py-space-1">
@@ -2040,20 +2101,8 @@ onBeforeUnmount((): void => {
                   </DetailRowList>
                 </DetailGroup>
 
-                <DetailGroup title="档案">
-                  <SpecTable :items="invoiceArchiveItems" :columns="4">
-                    <template #value-applicant>
-                      <PersonAvatar
-                        :name="invoiceInfo.applicant_name"
-                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
-                      />
-                    </template>
-                    <template #value-reviewer>
-                      <PersonAvatar
-                        :name="invoiceInfo.reviewer_name"
-                        :seed="invoiceInfo.reviewer_id ?? invoiceInfo.reviewer_name"
-                      />
-                    </template>
+                <DetailGroup title="档案" :icon="FolderOpen" tone="neutral">
+                  <DetailFieldTable :items="invoiceArchiveItems">
                     <template #value-invoice_number>
                       <CopyableText
                         v-if="invoiceNumberText !== ''"
@@ -2062,7 +2111,21 @@ onBeforeUnmount((): void => {
                       />
                       <template v-else>-</template>
                     </template>
-                  </SpecTable>
+                  </DetailFieldTable>
+                  <!-- 记录信息：谁申请、谁审、什么时候 -->
+                  <DetailRecordMeta v-if="invoiceInfo" offset>
+                    <span class="record-meta__who">
+                      <PersonAvatar
+                        :name="invoiceInfo.applicant_name"
+                        :seed="invoiceInfo.applicant_id ?? invoiceInfo.applicant_name"
+                      />
+                    </span>
+                    <span>申请 · {{ formatDateTime(invoiceInfo.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>审批人 {{ invoiceInfo.reviewer_name?.trim() || '-' }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>开票 {{ formatDateTime(invoiceInfo.issued_time) }}</span>
+                  </DetailRecordMeta>
                 </DetailGroup>
               </div>
             </template>
@@ -2082,7 +2145,7 @@ onBeforeUnmount((): void => {
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!isSourceMode && (canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
+        v-if="splitMode === 'single' && !isSourceMode && (canEdit || canDelete || canMarkIssued || canRedOffset || canCreateReissue)"
         class="invoice-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !canEdit && !canMarkIssued && !canCreateReissue }"
       >
@@ -2134,6 +2197,25 @@ onBeforeUnmount((): void => {
         :loading="(desktopPreviewFile?.status ?? 'done') === 'processing'"
         @download="handleDesktopPreviewDownload"
       />
+      </template>
+
+      <template #focus>
+        <DealJourneyDetailHost
+          v-if="focus?.kind === 'journey'"
+          ref="hostRef"
+          v-bind="elevated ? { elevated: true } : {}"
+          hide-header
+          embedded
+          :max-depth="2"
+          :customer-id="focus.link.customerId"
+          :customer-name="focus.link.customerName"
+          :journey-id="focus.link.journeyPublicId"
+          :journey-name="focus.link.journeyName"
+          @close="closeFocus"
+          @refresh="handleFocusRefresh"
+        />
+      </template>
+    </DetailSplitSheet>
   </DetailSheetSurface>
 
   <InvoiceMarkIssuedDialog

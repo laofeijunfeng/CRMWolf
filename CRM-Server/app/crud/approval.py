@@ -75,6 +75,32 @@ def _serialize_optional_datetime(value: object) -> str | None:
     return str(value)
 
 
+def _approval_industry_info(db: Any, codes: list[str]) -> dict[str, dict[str, Any]]:
+    """行业编码 → {code, name, primary_code, primary_name, secondary_name}，与客户接口的 industry_info 同一结构。"""
+    unique_codes = list(dict.fromkeys(codes))
+    if not unique_codes:
+        return {}
+    from app.crud.industry import industry_crud
+
+    try:
+        industries = industry_crud.get_by_codes_with_parent(db, unique_codes)
+    except OperationalError as exc:
+        db.rollback()
+        logger.warning("审批客户行业名称查询失败，已降级为只返回行业编码: %s", exc)
+        return {}
+    info: dict[str, dict[str, Any]] = {}
+    for code, industry in industries.items():
+        parent = industry.parent if industry.level == 2 else None
+        info[code] = {
+            "code": industry.code,
+            "name": f"{parent.name}/{industry.name}" if parent else industry.name,
+            "primary_code": parent.code if parent else None,
+            "primary_name": parent.name if parent else None,
+            "secondary_name": industry.name if industry.level == 2 else None,
+        }
+    return info
+
+
 def calculate_flow_precision_score(flow: ApprovalFlow, amount: Decimal | float | None, license_type: str | None) -> int:
     """
     计算审批流程的精确度评分
@@ -1473,7 +1499,10 @@ class ApprovalCRUD:
                 logger.warning("审批列表实体摘要查询失败\uff0c已降级返回基础审批信息: %s", exc)
                 return []
 
-        def serialize_customer(customer: Customer | None) -> dict[str, Any] | None:
+        def serialize_customer(
+            customer: Customer | None,
+            industries: dict[str, dict[str, Any]] | None = None,
+        ) -> dict[str, Any] | None:
             if not customer:
                 return None
             return {
@@ -1481,6 +1510,8 @@ class ApprovalCRUD:
                 "public_id": customer.public_id,
                 "account_name": customer.account_name,
                 "industry": customer.industry,
+                # 行业名称（和客户接口的 industry_info 同一结构）；审批单只拿到编码时前端只能显示编码
+                "industry_info": (industries or {}).get(customer.industry) if customer.industry else None,
                 "city": customer.city,
                 "company_scale": customer.company_scale,
                 "source": customer.source,
@@ -1496,7 +1527,8 @@ class ApprovalCRUD:
                 Customer.id.in_(unique_ids),
                 Customer.team_id == team_id,
             ))
-            return {c.id: serialize_customer(c) for c in customers}
+            industries = _approval_industry_info(db, [c.industry for c in customers if c.industry])
+            return {c.id: serialize_customer(c, industries) for c in customers}
 
         def fetch_opportunity_product_names(opportunity_ids: list[int]) -> dict[int, str]:
             """Product name per opportunity; a missing product, a foreign team or a failed query yields no entry."""

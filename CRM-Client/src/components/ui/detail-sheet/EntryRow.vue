@@ -2,9 +2,10 @@
 /**
  * EntryRow - 入口行（v2 纸面抽屉）
  *
- * 图标底块（32px）+ 名称（14/600）+ 一句摘要（14 muted，单行截断）+ 行尾「＋」（28px）+ 箭头。
+ * 图标底块（32px；`tone` 给对象类型上语气色，当路标用）+ 名称（14/600）+ 一句摘要（14 muted，单行截断）+ 行尾「＋」（28px）+ 箭头。
  * 整行可点时 role=button、Enter/Space 触发；空行（无摘要）整行可点 = 添加。
  * 无权限时不传 addable，不留空位。
+ * 悬停底（`--wash-hover`）是直边带子，行不画圆角：和上下发丝线同宽对齐，四角不留缺口。
  *
  * 原地展开模式（`expandable` + `#records` 插槽；不可展开时插槽不渲染）：入口行下面还有一串记录（≥ 2 份）时，
  * 点行在行下原地展开记录行（不是下拉浮层）：入口行底部一条发丝线，记录行与入口行同宽同列同底色；
@@ -15,6 +16,7 @@ import { ref, type Component } from 'vue'
 import { ChevronRight, Plus } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import type { DetailTone } from './detailTone'
 
 // 根是「行 + 展开块」的包裹层：宿主给的属性（data-list-card-row-id、aria-*）要落在可点的行上，不是包裹层
 defineOptions({ inheritAttrs: false })
@@ -38,6 +40,8 @@ interface Props {
   /** 无障碍名称；缺省读「名称，摘要」 */
   ariaLabel?: string | undefined
   class?: string | undefined
+  /** 图标底块的语气（对象类型路标）；不传 = 中性灰底块 */
+  tone?: DetailTone | undefined
   /** 行下有 `#records`：点行切换展开（发 `toggle`），箭头朝右 ↔ 朝下，带 aria-expanded */
   expandable?: boolean | undefined
   expanded?: boolean | undefined
@@ -45,6 +49,11 @@ interface Props {
   countLabel?: string | undefined
   /** 记录超过 8 行：展开块内部滚动（最多 8 行高），不把右栏拉长 */
   recordsScrollable?: boolean | undefined
+  /**
+   * 行尾露出「＋」而不露箭头：整行点了就是添加（还没有记录、点了弹添加框）——
+   * 箭头表示「进下一级」，整行是添加时不画箭头，只留可点的行 + 「＋」
+   */
+  addOnly?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -57,10 +66,12 @@ const props = withDefaults(defineProps<Props>(), {
   layout: 'columns',
   ariaLabel: undefined,
   class: undefined,
+  tone: undefined,
   expandable: false,
   expanded: false,
   countLabel: undefined,
   recordsScrollable: false,
+  addOnly: false,
 })
 
 const emit = defineEmits<{
@@ -135,7 +146,7 @@ const handleKeydown = (event: KeyboardEvent): void => {
       @click="handleClick"
       @keydown="handleKeydown"
     >
-      <span class="entry__icon" aria-hidden="true">
+      <span class="entry__icon" :data-tone="props.tone" aria-hidden="true">
         <component :is="props.icon" v-if="props.icon" />
       </span>
       <span class="entry__label">{{ props.label }}</span>
@@ -158,7 +169,7 @@ const handleKeydown = (event: KeyboardEvent): void => {
           </TooltipTrigger>
           <TooltipContent>{{ props.addLabel ?? '添加' }}</TooltipContent>
         </Tooltip>
-        <ChevronRight v-if="isInteractive()" class="entry__chev" aria-hidden="true" />
+        <ChevronRight v-if="isInteractive() && !props.addOnly" class="entry__chev" aria-hidden="true" />
       </span>
     </div>
     <!-- 原地展开块：始终挂载（高度 0fr ↔ 1fr 才有过渡），收起时 inert 不可聚焦 -->
@@ -199,7 +210,6 @@ const handleKeydown = (event: KeyboardEvent): void => {
   gap: 12px;
   min-height: 52px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
   transition: background-color var(--duration-base) var(--ease-standard);
 
   &.is-interactive {
@@ -238,6 +248,12 @@ const handleKeydown = (event: KeyboardEvent): void => {
   border-radius: var(--radius-sm);
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
+
+  // 语气片：底 12%、图形 62%（`--tone` 由 base.css 的 [data-tone] 派生）；neutral 沿用上面的灰底块
+  &[data-tone]:not([data-tone='neutral']) {
+    background: color-mix(in srgb, hsl(var(--tone)) var(--status-bg-mix), transparent);
+    color: color-mix(in srgb, hsl(var(--tone)) var(--status-fg-mix), hsl(var(--foreground)));
+  }
 
   svg {
     width: var(--icon-sm);

@@ -26,17 +26,26 @@ const operator = computed(() => getText(props.item.operator_name))
 <template>
   <article class="timeline-journey-row" data-testid="timeline-journey-event">
     <div class="timeline-journey-row__head">
-      <CustomerTimelinePill :label="label" :tone="JOURNEY_EVENT_PILL_TONES[item.event_type] ?? 'neutral'" />
+      <CustomerTimelinePill class="timeline-journey-row__type" :label="label" :tone="JOURNEY_EVENT_PILL_TONES[item.event_type] ?? 'neutral'" />
       <span class="timeline-journey-row__summary">{{ summary !== '' ? summary : label }}</span>
       <time class="timeline-journey-row__time" :datetime="item.occurred_at">{{ formatTimelineTime(item.occurred_at) }}</time>
     </div>
     <div class="timeline-journey-row__meta">
       <CustomerTimelinePill
+        class="timeline-journey-row__journey"
         :label="item.journey.name"
         capsule
         :interactive="item.journey.status !== 'ARCHIVED'"
         @click="emit('view-journey', item.journey.public_id)"
       />
+      <button
+        type="button"
+        class="timeline-journey-row__link"
+        :disabled="item.journey.status === 'ARCHIVED'"
+        @click="emit('view-journey', item.journey.public_id)"
+      >
+        {{ item.journey.name }} ›
+      </button>
       <span v-if="operator !== ''" class="timeline-journey-row__operator">{{ operator }}</span>
     </div>
   </article>
@@ -105,6 +114,53 @@ const operator = computed(() => getText(props.item.operator_name))
 
   .timeline-journey-row__time {
     margin-left: auto;
+  }
+}
+
+// 桌面：纸面行（宿主的行画带子和发丝线），没有胶囊；旅程名是文字链接
+@media (min-width: $bp-sm) {
+  .timeline-journey-row {
+    padding: 0;
+  }
+
+  .timeline-journey-row__type,
+  .timeline-journey-row__journey {
+    display: none;
+  }
+
+  .timeline-journey-row__summary {
+    font-weight: 500;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .timeline-journey-row__link {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: hsl(var(--brand));
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-caption);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:disabled {
+      color: hsl(var(--muted-foreground));
+      cursor: default;
+    }
+  }
+}
+
+@media (max-width: $bp-sm - 1) {
+  .timeline-journey-row__link {
+    display: none;
   }
 }
 </style>

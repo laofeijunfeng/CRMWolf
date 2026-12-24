@@ -20,7 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { DetailGroup, DetailRowList, PersonRow } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailRowList, PaperList, PersonRow, type PaperColumn } from '@/components/ui/detail-sheet'
+import { formatLocalDate } from '@/utils/format'
 import MobileMonogram from '@/components/crmwolf/MobileMonogram.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
@@ -45,9 +46,14 @@ interface Props {
   canManageMembers?: boolean
   /** 只读查看（如审批下钻）：隐藏添加/编辑/移除成员入口 */
   readonly?: boolean
+  /**
+   * 客户信息右栏的纸面清单形态（表结构，和联系人同一套）：不画分组标题，直接从列名行开始；
+   * 添加走右栏抬头的「＋」（宿主调 openCreate）。缺省是分组 + 行型清单（手机 / 单栏）。
+   */
+  paper?: boolean | undefined
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { paper: false })
 const emit = defineEmits<{
   refresh: []
 }>()
@@ -180,6 +186,16 @@ const memberMeta = (member: CustomerMemberResponse): string | undefined =>
 
 const canManageMember = (member: CustomerMemberResponse): boolean => !props.readonly && member.can_manage
 
+// 右栏纸面清单：成员 / 权限 / 加入时间 / 操作
+const paperColumns: PaperColumn[] = [
+  { key: 'member', label: '成员', width: 'minmax(0, 1.5fr)' },
+  { key: 'access', label: '权限', width: 'minmax(0, 1fr)' },
+  { key: 'joined', label: '加入时间', width: 'minmax(0, 1fr)' },
+  { key: 'acts', label: '操作', width: '86px' },
+]
+
+const memberJoined = (member: CustomerMemberResponse): string => formatLocalDate(new Date(member.created_time))
+
 const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
   const manageable = canManageMember(member)
   return [
@@ -199,7 +215,34 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 
 <template>
   <div class="customer-members-panel">
+    <!-- 右栏纸面清单：抬头已有「团队成员 · N」和「＋」，这里只有列名行 + 行 -->
+    <PaperList v-if="paper" :columns="paperColumns" :items="members" empty-text="还没有团队成员" data-testid="customer-members-paper">
+      <template #row="{ item }">
+        <span class="plist__who">
+          <span class="plist__ava" aria-hidden="true">{{ memberName(item).charAt(0) }}</span>
+          <span class="plist__stack">
+            <span class="plist__name">{{ memberName(item) }}</span>
+            <span v-if="memberMeta(item)" class="plist__sub">{{ memberMeta(item) }}</span>
+          </span>
+        </span>
+        <span class="plist__chips">
+          <span class="plist__chip">{{ getAccessLabel(item.access_level) }}</span>
+        </span>
+        <span class="plist__text tabular-nums">{{ memberJoined(item) }}</span>
+        <span v-if="canManageMember(item)" class="plist__acts">
+          <Button variant="ghost" size="icon-sm" :aria-label="`编辑成员 ${memberName(item)}`" @click="openEditDialog(item)">
+            <Pencil class="w-4 h-4" aria-hidden="true" />
+          </Button>
+          <Button variant="ghost" size="icon-sm" :aria-label="`移除成员 ${memberName(item)}`" @click="handleRemove(item)">
+            <Trash2 class="w-4 h-4" aria-hidden="true" />
+          </Button>
+        </span>
+        <span v-else />
+      </template>
+    </PaperList>
+
     <DetailGroup
+      v-else
       title="客户团队成员"
       :count="members.length"
       mobile-card
@@ -321,7 +364,7 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
-// 根元素只为承载宿主的 v-show：不生成盒子，分组直接参与宿主列的排布
+// 根元素只为承载宿主的 v-show：不生成盒子，分组直接参与宿主列的排布（v-show=false 时整棵隐藏，弹窗也跟着藏）
 .customer-members-panel {
   display: contents;
 }

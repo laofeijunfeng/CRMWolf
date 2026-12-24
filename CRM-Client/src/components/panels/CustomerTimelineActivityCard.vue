@@ -87,7 +87,7 @@ const handleHeadClick = (event: MouseEvent | KeyboardEvent): void => {
       @keydown.enter.prevent="handleHeadClick($event)"
     >
       <div class="timeline-activity-card__row">
-        <CustomerTimelinePill :label="typePill.label" :tone="typePill.tone" />
+        <CustomerTimelinePill class="timeline-activity-card__type" :label="typePill.label" :tone="typePill.tone" />
         <span class="timeline-activity-card__summary" data-testid="timeline-activity-summary">
           {{ activity.display_summary }}
         </span>
@@ -137,11 +137,21 @@ const handleHeadClick = (event: MouseEvent | KeyboardEvent): void => {
         <span class="timeline-activity-card__byline">{{ creatorName }} · {{ activity.method }}</span>
         <CustomerTimelinePill
           v-if="item.journey !== null"
+          class="timeline-activity-card__journey"
           :label="item.journey.name"
           capsule
           :interactive="item.journey.status !== 'ARCHIVED'"
           @click="emit('view-journey', item.journey.public_id)"
         />
+        <button
+          v-if="item.journey !== null"
+          type="button"
+          class="timeline-activity-card__journey-link"
+          :disabled="item.journey.status === 'ARCHIVED'"
+          @click.stop="emit('view-journey', item.journey.public_id)"
+        >
+          {{ item.journey.name }} ›
+        </button>
       </div>
     </div>
 
@@ -363,42 +373,46 @@ const handleHeadClick = (event: MouseEvent | KeyboardEvent): void => {
   }
 }
 
-// 桌面（v2 纸面）：去卡片框；一行摘要 + 一行来源；展开正文用浅底
+// 桌面：和线索跟进记录同一种纸面行——没有卡框、抬头不带线，带子由宿主的行统一画；
+// 展开正文就是缩进到内容列的文字，不套浅底盒子
 @media (min-width: $bp-sm) {
   .timeline-activity-card {
     border: 0;
     border-radius: 0;
     background: transparent;
 
-    &.is-processing {
-      background: transparent;
-    }
-
+    &.is-processing,
     &.is-expanded,
     &.is-highlighted {
       border: 0;
-      background: var(--wash-hover);
-    }
-
-    &.is-highlighted {
-      border-radius: var(--radius-md);
+      background: transparent;
     }
   }
 
   .timeline-activity-card__head {
     gap: 4px;
-    padding: 6px 8px 10px;
-    border-bottom: 1px solid var(--hairline);
-    border-radius: var(--radius-md);
-    transition: background-color var(--duration-base) var(--ease-standard);
+    padding: 0;
+    border-bottom: 0;
+    border-radius: 0;
 
     &:hover {
-      background: var(--wash-hover);
+      background: transparent;
     }
   }
 
+  // 类型由行首的图标片表示，不再放胶囊
+  .timeline-activity-card__type {
+    display: none;
+  }
+
   .timeline-activity-card__summary {
-    font-weight: 600;
+    font-weight: 500;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .timeline-activity-card__time,
@@ -406,28 +420,77 @@ const handleHeadClick = (event: MouseEvent | KeyboardEvent): void => {
     line-height: var(--line-height-caption);
   }
 
-  // 行内容与节点列同一起点（设计稿 .titem__c 6px 0 10px）
-  .timeline-activity-card__head {
-    padding: 6px 0 10px;
+  .timeline-activity-card__byline {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  // 评分：一行小字，不带胶囊边框
+  .timeline-activity-card__score :deep(.timeline-pill) {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: hsl(var(--muted-foreground));
+  }
+
+  // 所属旅程：文字链接，不是胶囊
+  .timeline-activity-card__journey {
+    display: none;
+  }
+
+  .timeline-activity-card__journey-link {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: hsl(var(--brand));
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-caption);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:disabled {
+      color: hsl(var(--muted-foreground));
+      cursor: default;
+    }
   }
 
   .timeline-activity-card__icon-btn {
     opacity: 0;
   }
 
-  .timeline-activity-card__head:hover .timeline-activity-card__icon-btn,
-  .timeline-activity-card__head:focus-within .timeline-activity-card__icon-btn {
+  .timeline-activity-card:hover .timeline-activity-card__icon-btn,
+  .timeline-activity-card__head:focus-within .timeline-activity-card__icon-btn,
+  .timeline-activity-card.is-expanded .timeline-activity-card__icon-btn {
     opacity: 1;
   }
 
   .timeline-activity-card__detail {
-    padding: 0 8px 10px;
+    padding: $space-2 0 0 28px;
   }
 
   .timeline-activity-card__body {
+    padding: 0;
     border: 0;
-    border-radius: var(--radius-lg);
-    background: var(--surface-inset);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .timeline-activity-card__next-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: $bp-sm - 1) {
+  .timeline-activity-card__journey-link {
+    display: none;
   }
 }
 </style>

@@ -7,19 +7,21 @@
 
 ## 导出
 
-`ui/detail-sheet` 导出 DetailSheet、DetailSheetContent、DetailSheetSurface、DetailSheetHeader、DetailSheetTitle、DetailSheetDescription、DetailSheetFooter，以及纸面骨架原件 DetailSheetHead、DetailHero、DetailInfoStrip、DetailGroup、DetailRowList、DetailSplitSheet、DetailSplitHeader、EntryRow、PaperList、DetailSheetKpiBox、DetailSheetSkeleton 与行型库（PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow）。页面可直接引用；`ui/sheet` 为受限原件，页面不得直接导入，见[受限原件](registry.md#受限原件)。
+`ui/detail-sheet` 导出 DetailSheet、DetailSheetContent、DetailSheetSurface、DetailSheetHeader、DetailSheetTitle、DetailSheetDescription、DetailSheetFooter、DetailSheetBar、DetailFieldTable、DetailRecordMeta，以及纸面骨架原件 DetailSheetHead、DetailHero、DetailInfoStrip、DetailGroup、DetailRowList、DetailSplitSheet、DetailSplitHeader、EntryRow、PaperList、DetailSheetKpiBox、DetailSheetSkeleton 与行型库（PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow）。页面可直接引用；`ui/sheet` 为受限原件，页面不得直接导入，见[受限原件](registry.md#受限原件)。
 
 ## 组件
 
 - **DetailSheetSurface：**推荐入口。`open` + `update:open` 受控；`embedded` 为真时不渲染抽屉，直接在当前容器内铺满内容（用于详情页内嵌同一份内容）；`elevated` 用于叠在其他浮层之上；`title` 为抽屉提供无障碍名称（渲染为隐藏的 DetailSheetTitle），内容未自带 DetailSheetTitle 时必须传入——可内嵌的内容不得直接使用 DetailSheetTitle，因其依赖 Dialog 上下文。默认插槽承载内容。
 - **DetailSheetContent：**桌面端右侧悬浮圆角抽屉，使用 `--card` 表面、视口四周留白、`--radius-xl` 圆角、`--hairline` 描边与 `--shadow-3` 阴影，搭配 `--scrim-sheet` 轻透遮罩；宽度为视口四分之三并设上限。窄视口全屏并使用动态视口高度、避开安全区域；内边距为 0，由内容自行排布。`elevated` 同上。
 - **Header / Title / Description / Footer：**与 Sheet 同构；标题字号见[令牌数值](../foundations/token-values.md#控件与版式)的浮层标题。
-- **DetailSheetHead / DetailHero：**桌面端顶栏。Head 提供 `$space-6` 内边距与底部分隔线，`< $bp-sm` 整块隐藏；Hero 为圆形首字头像 + 浮层标题档名称 + 徽标 + 等宽编号 + 事实行；`#journey` 槽放交易单据的「所属旅程 ›」链接（从管理页打开时有，从旅程二级打开时可作快捷出口），`#kpi` 至多一个关键数字。客户详情顶栏不放关键数字。属性、编号与状态的具体内容由宿主经插槽给出。
+- **DetailSheetBar：**桌面端抽屉的关闭行。行首「×」（`close-label` 写明关的是哪个抽屉，如「关闭合同详情」）关整张抽屉，行尾 `#extra` 放抽屉级动作（「问助手」这类原来在顶栏右上角的按钮），下面一条发丝线；与并排右栏的路径抬头同高同线（同用 DetailSplitHeader 的规格：`--control-h-md` 行首按钮、同一套内边距，行尾与顶栏内容同一条右边线）。单抽屉时它是抽屉第一行；并排宿主由 DetailSplitSheet 把它放在目录栏顶部（`bar-extra` 透传）。抽屉里只要有它，外壳右上角的「×」就不画，顶栏右侧也不再预留关闭位。`< $bp-sm` 不显示，走移动顶栏的「‹」与右上角圆形「×」。
+- **DetailSheetHead / DetailHero：**桌面端顶栏。Head 提供 `$space-6` 内边距与底部分隔线（没有 DetailSheetBar 的抽屉右侧多留一段给外壳的「×」），`< $bp-sm` 整块隐藏；Hero 为圆形首字头像 + 浮层标题档名称 + 徽标 + 等宽编号 + 事实行；`#journey` 槽放上层的快捷链接——交易单据的「所属旅程 ›」（一级打开时有，作为二级进右栏；从旅程二级打开时没有）；`#kpi` 至多一个关键数字。顶栏右侧不放动作按钮（归关闭行）。客户详情顶栏不放关键数字。属性、编号与状态的具体内容由宿主经插槽给出。
+- **DetailFieldTable / DetailRecordMeta：**字段表与记录信息行。「标签 + 值」的属性（基本信息、合同信息、档案里的客户 / 地址 / 产品……）一律用 DetailFieldTable：两列键值表，值换行不截断；创建人 / 创建时间 / 最后修改（发票多审批人 / 开票时间）不进表，收成 DetailRecordMeta 一行小字——姓名是主、时间是次；它紧跟分组时不加上边距，紧跟字段表时传 `offset`，发丝线到上一段内容始终是一个分组下内边距。详见[纸面骨架与行型库](detail-sheet-rows.md#字段展示)。
 - **DetailInfoStrip：**4 格等分信息条（标签 `text-caption`、值 `text-body-strong`、次行 `text-caption`），格间发丝线，至多一格带进度条；窄视口 2 列。
-- **DetailSplitSheet / DetailSplitHeader：**两级并排容器。`mode` 为 `single`（只渲染目录，自身透明）/ `split`（目录与焦点各 50% 两张卡，间距 `$space-3`，目录右上角「×」关整个抽屉，焦点卡抬头为「‹」+ 路径段 + `#focus-extra`）/ `replace`（窄桌面原地替换：焦点占满，卡壳由 DetailSheetContent 画）。目录插槽在三种模式下始终挂载，换模式不重建目录。`path` 段除当前段外可点，emits `back` / `navigate(index)` / `close`；只有一段时按标题渲染（清单 / 阅读抽屉），两段以上才是「客户 › 旅程 › 单据」路径。宿主持有焦点状态；断点 `SPLIT_DRAWER_QUERY`（宽视口 1280 起，数值见[令牌数值](../foundations/token-values.md#间距与布局)）。
+- **DetailSplitSheet / DetailSplitHeader：**并排容器。`mode` 为 `single`（只渲染目录，自身透明；第一行是 DetailSheetBar）/ `split`（目录与焦点各 50%，同一张纸、中间一条发丝线——不各画带阴影的卡，阴影被外壳裁掉会只剩半截；目录抬头是关闭行「×」关整个抽屉，焦点抬头 = 行首按钮 + 路径段 + `#focus-extra`，两条抬头同高、底线连成一条；**二级不画路径**——一级就在左边，右栏行首是「×」关闭右栏；只有三级下钻（二级看不见了）才画「‹ 一级 › 二级 › 三级」，两态都发 `back`，由宿主决定退哪层）/ `replace`（窄桌面原地替换：关闭行和焦点抬头并成一行「× 关整张 + ‹ 退回上一级」，行首永远是「‹」，二级同样不画路径，下钻了才画；其下焦点占满，卡壳由 DetailSheetContent 画）。目录插槽在三种模式下始终挂载，换模式不重建目录。单抽屉 ↔ 并排只动外壳的宽（右边距固定、左边缘往左长 / 往右收，`--duration-overlay`，宽与 `max-width` 一起过渡），右栏内容在纸内淡入 + 右移 `$space-6` 到位。`path` 段除当前段外可点，emits `back` / `navigate(index)` / `close`；只有一段时按标题渲染（清单 / 阅读抽屉在下钻的原地替换模式下）。宿主经 `useDetailSplitFocus` 持有焦点状态（模式、路径、`‹` `×` Esc 的退法、关右栏后焦点还原）；断点 `SPLIT_DRAWER_QUERY`（宽视口 1280 起，数值见[令牌数值](../foundations/token-values.md#间距与布局)）。
 - **EntryRow / EntryRecordRow / DetailGroup / DetailRowList / PaperList：**入口行（图标底块 + 名称 + 一句摘要 + 行尾「＋」+ 箭头；`#records` 原地展开块里的 `--entry-record-h` 记录行）、分组容器（桌面标题 14/20 600 + 内联计数 + 发丝线 + 右侧 `#action` 图标钮）、行型集合容器、纸面清单（列名行 + 两行文字高的行，不用 DataTable）。详见[纸面骨架与行型库](detail-sheet-rows.md)。
 - **DetailSheetKpiBox：**顶栏右侧指标（仅用于合同、商机、业务旅程、回款计划、回款记录、线索等带核心金额/概率指标的抽屉）；无盒子，`text-kpi` 档（前景色，不按语义着色）。
-- **DetailSheetFieldGrid / DetailSheetField：**旧属性网格，仅用于尚未改版的内嵌面板；新桌面详情一律用 `SpecTable` 或行型库。
+- **DetailSheetFieldGrid / DetailSheetField：**旧属性网格，仅用于尚未改版的内嵌面板；新桌面详情一律用 `DetailFieldTable` 或行型库。
 - **DetailSheetSkeleton：**纸面骨架加载屏，替代裸加载文案与 CSS 旋转器；错误态使用居中错误块并附带 `RefreshCw` 图标的重试按钮。
 
 ## 使用约束
@@ -27,9 +29,10 @@
 - 页面不得覆盖抽屉宽度、圆角、阴影或层级；不使用 Dialog 的 `size` 档位。
 - 内容区内部滚动，页面背景不得横向滚动。
 - 抽屉内的编辑在关闭前有未保存内容时调用 `confirmDiscardChanges('close')`，见[确认对话框](confirm-dialog.md)。
-- 同一对象的详情只走一条抽屉轨道，不叠第二层详情抽屉。并排例外只有一种：目录（客户页或审批单）留在左栏，右栏一次只显示一件东西；路径最多三段（客户 › 旅程 › 记录名），路径末段写记录名（合同名 / 期次 / 发票号 / 申请编号 / 商机名），交易单据在右栏不再往下点；从业务旅程管理页打开的独立旅程抽屉同一套（入口行原地展开，点一条整个抽屉换成该记录，抬头是同一条路径，不再走 5 层面包屑；手机端仍走 5 层下钻）；从旅程打开的单据抬头右侧不再放「所属旅程 ›」；`‹`、路径上级段与 Esc 逐级退右栏，右栏空了 Esc 才关整个抽屉，关闭后焦点回到打开它的那一行。单据之间不互链，经旅程关联。
-- 交易单据与客户 / 业务旅程 / 线索抽屉的桌面底栏统一配方：左侧「至多一个黑色胶囊 = 当前下一步」「描边 = 其他流转」「描边红字（`outline-danger`）= 危险」，右侧固定「编辑」；纯文字、同一高度；无权限隐藏不禁用；左右都为空时整条底栏不出现。并排时客户页目录不带底栏（审批中心左栏保留审批动作底栏）。
-- 桌面端顶栏统一圆形首字头像 + 浮层标题（不截断换行）+ 状态/类型徽标 + 底部分隔线；存在页签（如客户详情）时置于顶栏首行下方。
+- **一级打开 › 二级并排 › 三级下钻，层级相对入口**：列表页打开的详情是一级（单抽屉 75%）；在它里面打开的下一件东西是二级，进右栏——一级留作左栏目录（不带底栏，当前行高亮），右栏抬头只有行首「×」关右栏、**不画路径**（一级就在左边，路径是多余的）；在二级里再打开才是三级下钻——右栏换成下一件、二级看不见了，抬头才画「‹ 一级 › 二级 › 三级」，行首「‹」逐级退。所有一级入口同一套：客户（入口清单 / 业务旅程 / 客户动态阅读；旅程里的记录是三级）、业务旅程（合同 / 回款计划 / 发票 / 授权 / 商机；回款计划里的回款记录是三级）、合同 / 商机 / 发票 / 回款记录 / 回款计划（「所属旅程 ›」；回款计划里的回款记录行）、审批单（来源单据，只读不再往下点）。路径最多三段，末段写记录名（合同名 / 期次 / 发票号 / 申请编号 / 商机名）；单据之间不互链，经旅程关联；同一对象的详情只走一条抽屉轨道，不叠第二层详情抽屉。`‹`、路径上级段与 Esc 逐级退右栏，右栏空了 Esc 才关整个抽屉，关闭后焦点回到打开它的那一行。手机端（`< $bp-sm`）不走并排：原地替换或旧下钻栈。
+- 交易单据与客户 / 业务旅程 / 线索抽屉的桌面底栏统一配方：左侧「至多一个黑色胶囊 = 当前下一步」「描边 = 其他流转」「描边红字（`outline-danger`）= 危险」，右侧固定「编辑」；纯文字、同一高度；无权限隐藏不禁用；左右都为空时整条底栏不出现。并排时目录不带底栏（客户页 / 业务旅程 / 单据做左栏时；审批中心左栏保留审批动作底栏）。
+- **关闭在左上角，动作在关闭行行尾**：桌面端每个一级抽屉第一行都是 DetailSheetBar（行首「×」+ 发丝线），并排时它是目录栏抬头、与右栏路径抬头同高同线；外壳右上角的「×」不再出现，顶栏右上角整条留给关键数字 / 所属旅程，原来在右上角的抽屉级动作（「问助手」）归关闭行行尾。行首「×」只关整张抽屉，右栏行首的「×」/「‹」只退右栏——两个「×」各在自己那一栏的最左，不挨着；窄桌面原地替换时关闭行与路径抬头并成一行。手机端沿用移动顶栏「‹」+ 右上角圆形「×」。
+- 桌面端顶栏统一圆形首字头像 + 浮层标题（不截断换行）+ 状态/类型徽标 + 底部分隔线；存在页签（如客户详情）时置于顶栏首行下方。业务旅程抬头不放「所属客户」入口（去客户从列表进）。
 - 桌面端主体统一 `$space-6` 内边距；底栏严格遵循「实体级操作归底栏，子项创建归分组标题右侧 `--control-h-sm`「＋」」的分工：子项创建入口不得在桌面端底栏与分组头部重复出现。
 - 当桌面端底栏无可用操作时隐藏 `DetailSheetFooter`，不得渲染空白底栏；移动端（`< $bp-sm`）保留顶栏 `DetailSheetAddMenu` 与底部吸底操作栏作为保底入口。
 - 详情抽屉内禁止使用浏览器原生 `title` 属性承载业务提示或风险说明，必须统一使用系统 `Tooltip` 组件（`ui/tooltip`），确保桌面悬停与键盘聚焦（`Tab`）均可触发且视觉一致。

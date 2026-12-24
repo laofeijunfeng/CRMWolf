@@ -568,6 +568,20 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.emitted('view-contract')).toEqual([[contractViewPayload]])
   })
 
+  it('a single-record entry row is itself the open record, so it is the one that gets highlighted', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+      journeyFixture(),
+      opportunityFixture({ win_probability: 100 }),
+    ))
+    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+    const wrapper = await mountDetail({ activeRecord: { kind: 'contract', id: contractViewPayload.id } })
+    await flushPromises()
+
+    const contractRow = wrapper.findAll('.entry').find((row) => row.text().includes('合同'))
+    if (contractRow === undefined) throw new Error('Expected the contract entry row')
+    expect(contractRow.attributes('aria-current')).toBe('true')
+  })
+
   it('an entry row with several records expands in place: pick a record and the host swaps the pane (v3 方案 A)', async () => {
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
       journeyFixture(),
@@ -634,7 +648,8 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       ],
       total: 2, page: 1, page_size: 100,
     })
-    // 右栏已经打开了「尾款」：路径末段是它，‹ 回旅程时展开块保留、那行高亮
+    // 右栏已经打开了「尾款」：路径末段是它，‹ 回旅程时展开块保留、那行高亮；
+    // 入口行不带选中底色（展开 ≠ 选中，同 Finder / VS Code：只有开在右栏的那一行是选中的）
     const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: 42 } }, { attachTo: true })
     const entryRow = (label: string) => {
       const row = wrapper.findAll('.entry').find((candidate) => candidate.text().includes(label))
@@ -642,7 +657,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       return row
     }
     expect(entryRow('回款计划').attributes('aria-expanded')).toBe('true')
-    expect(entryRow('回款计划').attributes('aria-current')).toBe('true')
+    expect(entryRow('回款计划').attributes('aria-current')).toBeUndefined()
     const tailRow = wrapper.get('[data-testid="journey-record-plan-42"]')
     expect(tailRow.attributes('aria-current')).toBe('true')
     expect(wrapper.get('[data-testid="journey-record-plan-41"]').attributes('aria-current')).toBeUndefined()

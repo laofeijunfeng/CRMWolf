@@ -81,7 +81,8 @@ vi.mock('@/components/crmwolf/DetailContextHost.vue', () => ({
       showHeader: { type: Boolean, default: true },
     },
     emits: ['back', 'close', 'navigate'],
-    setup: (_, { slots }) => () => h('div', { 'data-testid': 'detail-context-host' }, slots.default?.()),
+    // 宿主经 directory / focus 两个具名插槽交付内容（单栏栈里依次排成一列）
+    setup: (_, { slots }) => () => h('div', { 'data-testid': 'detail-context-host' }, [slots.directory?.(), slots.focus?.()]),
   }),
 }))
 

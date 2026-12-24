@@ -58,6 +58,7 @@ const TITLE_HELP = '合同跟这家客户签、款由它付、发票开给它（
         :key="item.id"
         :icon="Briefcase"
         :label="item.name"
+        tone="success"
         :summary="`${item.current_board_stage_label} · ${formatCurrency(item.amount)} · ${item.customer_name}`"
         layout="flow"
         interactive

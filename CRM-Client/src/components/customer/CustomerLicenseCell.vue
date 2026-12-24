@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 客户列表「授权」格：小账本两行，最紧急的产品在上。
- * - 第一行：产品名 + 授权类型在左，倒计时靠右；需要关注的用对应颜色。
+ * - 第一行：产品名 + 授权类型 + 倒计时依次排在左（不靠右：列被表格拉宽时靠右会隔出一大块空白）；需要关注的用对应颜色。
  * - 第二行：一个产品写人数，两个产品写第二个产品，三个及以上写一句话。
  * 没有授权：第一行「未授权」，第二行「—」。
  */
@@ -106,8 +106,9 @@ const isProductLine = (line: typeof secondLine.value): line is { name: string; t
   color: hsl(var(--muted-foreground));
 }
 
+// 紧跟产品名，不靠右对齐：表格会按窗口宽度拉伸各列，靠右会让名字和日期之间空出一大片
 .customer-license-cell__value {
-  margin-left: auto;
+  margin-left: 0;
   padding-left: 4px;
   flex: none;
   font-weight: 600;

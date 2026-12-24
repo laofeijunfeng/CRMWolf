@@ -9,7 +9,7 @@
  * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
@@ -19,11 +19,13 @@ import { getStatusPresentation, type StatusPresentation, type StatusTone } from 
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetAddMenu,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -31,7 +33,6 @@ import {
   EntryRow,
   EntryRecordRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type DetailInfoTone,
   type DetailSheetAddMenuItem,
@@ -134,6 +135,8 @@ interface Props {
   customerMemberLevel?: CustomerMemberAccessLevel | null | undefined
   /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
   activeRecord?: JourneyActiveRecord | null
+  /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -143,7 +146,8 @@ const props = withDefaults(defineProps<Props>(), {
   customerContext: null,
   canEditCustomerBilling: null,
   customerMemberLevel: undefined,
-  activeRecord: null
+  activeRecord: null,
+  hideFooter: false
 })
 
 const emit = defineEmits<{
@@ -535,7 +539,6 @@ const journeySpecItems = computed<SpecTableItem[]>(() => {
     { key: 'license_type', label: '授权模式', value: getLicenseTypeText(data.license_type) },
     { key: 'subscription_years', label: '订阅年限', value: (data.subscription_years ?? 0) > 0 ? `${data.subscription_years} 年` : '-' },
     { key: 'actual_closing_date', label: '实际成交日期', value: formatDate(data.actual_closing_date) },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(data.created_time) },
     ...(data.status === 2 ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(data.loss_reason), wide: true }] : []),
   ]
 })
@@ -553,6 +556,7 @@ const toggleEntry = (kind: JourneyEntryKind): void => {
 const isEntryExpanded = (kind: JourneyEntryKind): boolean => expandedEntry.value === kind
 const isRecordActive = (kind: JourneyRecordKind, id: number | string): boolean =>
   props.activeRecord?.kind === kind && String(props.activeRecord.id) === String(id)
+/** 入口行自己就是那条开着的记录时才高亮（只有 1 份、点行直接换右栏）；带记录块的入口行不铺选中底色——展开 ≠ 选中，选中的只有记录行 */
 const isEntryActive = (kind: JourneyRecordKind): boolean => props.activeRecord?.kind === kind
 
 // 右栏打开了某条记录 → 它所在的入口行保持展开（‹ 回旅程时展开块还在、那行高亮）
@@ -1367,7 +1371,9 @@ function retryFetchJourneyDetail(): void {
 
 defineExpose({
   refresh: fetchJourneyDetail,
-  canDeleteLicenseApplication
+  canDeleteLicenseApplication,
+  /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
+  journeyName: displayJourneyName
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -1453,11 +1459,13 @@ const canAdvanceStage = computed<boolean>(() => stageStepperRef.value?.canAdvanc
 const hasDesktopFooterActions = computed<boolean>(() =>
   canAdvanceStage.value || canShowOpportunityWin.value || canShowOpportunityLose.value || canShowOpportunityEdit.value
 )
-// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示。
+// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示；
+// 作为并排左栏的目录（hideFooter）时不带底栏。
 // 手机端底栏与 v1 完全一致：只有「复制」一个自然宽度的按钮
-const showJourneyFooter = computed<boolean>(() =>
-  isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
-)
+const showJourneyFooter = computed<boolean>(() => {
+  if (props.hideFooter) return false
+  return isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
+})
 
 const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!opportunity.value) return []
@@ -1589,7 +1597,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
-      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-4 p-space-6">
+      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <!-- 错误态：普通卡片容器承载，不走分组骨架 -->
@@ -1736,7 +1744,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                  商机点行进商机详情；合同 / 回款计划 / 发票 / 授权：一份点了直接换右栏单据，
                  多于一份在行下原地展开记录行（v3 方案 A，图 86–92） -->
             <section class="deal-journey-entry">
-              <EntryRow :icon="Target" label="商机" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
+              <EntryRow :icon="Target" label="商机" tone="success" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
                 <template v-if="canCopyOpportunity" #actions>
                   <Tooltip>
                     <TooltipTrigger as-child>
@@ -1768,7 +1776,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 :addable="canCreateRelatedContract"
                 add-label="添加合同"
                 :interactive="contractRecords || canCreateRelatedContract"
-                :highlighted="isEntryActive('contract')"
+                :add-only="!contractRecords && canCreateRelatedContract"
+                :highlighted="!contractExpandable && isEntryActive('contract')"
                 :expandable="contractExpandable"
                 :expanded="isEntryExpanded('contract')"
                 :count-label="countLabel(relatedContracts.length)"
@@ -1826,11 +1835,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="Wallet"
                 label="回款计划"
+                tone="info"
                 :summary="paymentPlanEntrySummary"
                 :addable="canCreatePaymentPlan"
                 add-label="添加回款计划"
                 :interactive="paymentPlanRecords || canCreatePaymentPlan"
-                :highlighted="isEntryActive('payment-plan')"
+                :add-only="!paymentPlanRecords && canCreatePaymentPlan"
+                :highlighted="!planExpandable && isEntryActive('payment-plan')"
                 :expandable="planExpandable"
                 :expanded="isEntryExpanded('payment-plan')"
                 :count-label="countLabel(paymentPlans.length)"
@@ -1862,11 +1873,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="ReceiptText"
                 label="发票"
+                tone="warning"
                 :summary="invoiceEntrySummary"
                 :addable="canCreateInvoice"
                 add-label="添加发票"
                 :interactive="invoiceRecords || canCreateInvoice"
-                :highlighted="isEntryActive('invoice')"
+                :add-only="!invoiceRecords && canCreateInvoice"
+                :highlighted="!invoiceExpandable && isEntryActive('invoice')"
                 :expandable="invoiceExpandable"
                 :expanded="isEntryExpanded('invoice')"
                 :count-label="countLabel(invoiceApplications.length)"
@@ -1902,11 +1915,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="KeyRound"
                 label="授权"
+                tone="success"
                 :summary="licenseEntrySummary"
                 :addable="canCreateLicenseApplication && hasPrimaryOpportunity"
                 add-label="添加授权"
                 :interactive="licenseRecords || (canCreateLicenseApplication && hasPrimaryOpportunity)"
-                :highlighted="isEntryActive('license')"
+                :add-only="!licenseRecords && canCreateLicenseApplication && hasPrimaryOpportunity"
+                :highlighted="!licenseExpandable && isEntryActive('license')"
                 :expandable="licenseExpandable"
                 :expanded="isEntryExpanded('license')"
                 :count-label="countLabel(licenseApplications.length)"
@@ -1952,7 +1967,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               >
               <template #records>
                 <div class="deal-journey-entry__records deal-journey-entry__records--archive">
-                <SpecTable :items="journeySpecItems" :columns="4">
+                <DetailFieldTable :items="journeySpecItems">
                 <template #value-approval_phase>
                   <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
                 </template>
@@ -1979,14 +1994,17 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   </Badge>
                   <span v-else>-</span>
                 </template>
-                </SpecTable>
+                </DetailFieldTable>
+                <DetailRecordMeta v-if="opportunity" offset>
+                  <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+                </DetailRecordMeta>
                 </div>
               </template>
               </EntryRow>
             </section>
 
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-            <DetailGroup title="审批进度">
+            <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
                 {{ NO_PRIMARY_OPPORTUNITY_COPY }}
               </p>
@@ -1996,7 +2014,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  compact
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
@@ -2027,7 +2044,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  :compact="!isMobile"
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
@@ -2449,6 +2465,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
   gap: $space-2;
   min-width: 0;
+  // 细轨属于上面的摘要（离信息条一个正文间距），离下面的入口清单留一个段落间距：原先紧贴第一行入口行，看着挤
+  margin-bottom: $space-6;
 }
 
 .opportunity-actions {
@@ -2483,6 +2501,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
 }
 
+// 入口清单和审批进度是两段：清单最后一行的发丝线到分组标题留一个段落间距（分组自带 12px 上内边距）
+.deal-journey-approval-group {
+  margin-top: $space-3;
+}
+
 // 入口行之间发丝线：每个入口行各占一个 section，EntryRow 自带的 border-top 落不到这里
 .deal-journey-entry + .deal-journey-entry {
   border-top: 1px solid var(--hairline);
@@ -2503,6 +2526,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   padding: 0 8px;
   font-size: var(--font-size-body);
   color: hsl(var(--muted-foreground));
+}
+
+// 档案展开的字段表与入口行同一条左右边线（入口行左右各 8px 内边距），上面留一行空
+.deal-journey-entry__records--archive {
+  padding: $space-2 8px $space-4;
 }
 
 // 只有「档案」在行下原地展开字段网格（其余入口行的展开块由 EntryRow 画发丝线与平铺记录行）

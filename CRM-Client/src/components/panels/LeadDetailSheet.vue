@@ -32,10 +32,13 @@ import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
+  DetailSheetBar,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -43,7 +46,6 @@ import {
   DetailSheetSurface,
   MobileDetailBar,
   PersonRow,
-  SpecTable,
   type DetailInfoItem,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
@@ -158,17 +160,14 @@ const leadInfoItems = computed<DetailInfoItem[]>(() => {
   ]
 })
 
+/** 档案 = 基本信息之外的属性；创建人 / 时间收成字段表底下的记录信息行 */
 const leadArchiveItems = computed<SpecTableItem[]>(() => {
   if (!leadData.value) return []
   return [
     { key: 'source', label: '线索来源', value: getAcquisitionSourceDisplayName(leadData.value) },
     { key: 'product', label: '产品', value: formatProductIntentName(leadData.value) },
     { key: 'city', label: '所在城市', value: leadData.value.city },
-    { key: 'company_scale', label: '公司规模', value: leadData.value.company_scale },
     { key: 'owner', label: '负责人' },
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDate(leadData.value.created_time) },
-    { key: 'modified_time', label: '最后修改', value: formatDate(leadData.value.last_modified_time) },
     { key: 'version', label: '版本', value: `v${leadData.value.version}` },
   ]
 })
@@ -383,6 +382,9 @@ watch(
         </template>
       </MobileDetailBar>
 
+      <!-- 桌面关闭行：行首「×」+ 发丝线，所有一级抽屉同一格 -->
+      <DetailSheetBar close-label="关闭线索详情" @close="$emit('update:visible', false)" />
+
       <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>
         <DetailHero
@@ -403,7 +405,7 @@ watch(
       <ScrollArea class="flex-1">
         <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
         <RefreshProgressBar :active="loading && Boolean(leadData)" label="正在刷新线索详情…" />
-        <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="lead-detail-sheet__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <!-- 加载骨架屏 -->
           <template v-if="loading && !leadData">
             <DetailSheetSkeleton :cards="2" />
@@ -486,7 +488,7 @@ watch(
                       <TooltipContent>添加跟进</TooltipContent>
                     </Tooltip>
                   </template>
-                  <div ref="followUpListContainerRef" class="max-h-[400px] overflow-y-auto">
+                  <div ref="followUpListContainerRef" class="lead-follow-ups max-h-[400px] overflow-y-auto">
                     <FollowUpList
                       :follow-ups="followUps"
                       :loading="false"
@@ -497,7 +499,7 @@ watch(
                 </DetailGroup>
 
                 <DetailGroup title="档案">
-                  <SpecTable :items="leadArchiveItems" :columns="4">
+                  <DetailFieldTable :items="leadArchiveItems">
                     <template #value-owner>
                       <PersonAvatar
                         :name="leadData.owner_info?.name"
@@ -505,14 +507,20 @@ watch(
                         :seed="leadData.owner_info?.id ?? leadData.owner_id"
                       />
                     </template>
-                    <template #value-creator>
+                  </DetailFieldTable>
+                  <!-- 记录信息：谁创建、什么时候 -->
+                  <DetailRecordMeta v-if="leadData" offset>
+                    <span class="record-meta__who">
                       <PersonAvatar
                         :name="leadData.creator_info?.name"
                         :avatar-url="leadData.creator_info?.avatar_url"
                         :seed="leadData.creator_info?.id ?? leadData.creator_id"
                       />
-                    </template>
-                  </SpecTable>
+                    </span>
+                    <span>创建 · {{ formatDate(leadData.created_time) }}</span>
+                    <span class="record-meta__sep" aria-hidden="true">·</span>
+                    <span>最后修改 {{ formatDate(leadData.last_modified_time) }}</span>
+                  </DetailRecordMeta>
                 </DetailGroup>
               </div>
             </template>
@@ -698,4 +706,12 @@ watch(
   }
 }
 
+
+// 跟进记录：最多 400px 高，超过在组内滚动（打开 / 切换 / 新增时滚到最新一条）；
+// 左右各向外伸 8px 让悬停带和分组发丝线同宽，正文仍和分组内容同一条左边线；滚动条细且不占位
+.lead-follow-ups {
+  margin: 0 -8px;
+  padding: 0 0 8px;
+  scrollbar-width: thin;
+}
 </style>

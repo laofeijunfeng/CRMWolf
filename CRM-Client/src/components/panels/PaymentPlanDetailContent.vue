@@ -8,6 +8,7 @@ import {
   Clock,
   FileText,
   Hash,
+  ListChecks,
   Percent,
   Receipt,
   RefreshCw,
@@ -15,15 +16,17 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   MobileDetailBar,
-  SpecTable,
+  ProgressDots,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -40,7 +43,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
-import ApprovalProcessStepper from '@/components/ApprovalProcessStepper.vue'
+import { approvalRecordSteps } from '@/components/approvalRecordPresent'
 import PaymentRecordList from '@/components/PaymentRecordList.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import PaymentRecordDialog from '@/components/dialogs/PaymentRecordDialog.vue'
@@ -69,18 +72,13 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
-import { AmountText, DataViewStatePanel, PersonAvatar } from '@/components/crmwolf'
+import { AmountText, DataViewStatePanel } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeItem,
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
-import {
-  toDealJourneyLink,
-  toDealJourneyLinkPayload,
-  type DealJourneyLink,
-  type DealJourneyLinkPayload
-} from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 
 interface Props {
@@ -92,6 +90,8 @@ interface Props {
   recordsInteractive?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这份计划）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -99,6 +99,7 @@ const props = withDefaults(defineProps<Props>(), {
   embedded: false,
   recordsInteractive: true,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -109,7 +110,7 @@ const emit = defineEmits<{
   'view-approval': [record: PaymentRecordInfo]
   'view-customer': [customerId: string, plan: PaymentPlanResponse]
   'view-contract': [contractId: number, plan: PaymentPlanResponse]
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const approvalStore = useApprovalStore()
@@ -399,8 +400,13 @@ const handleRecordClick = (record: PaymentRecordInfo): void => {
 }
 
 const handleEditRecord = (record: PaymentRecordInfo): void => {
+  editRecord(record, false)
+}
+
+/** 右栏里的回款记录要修改 / 重新提交：复用这里的编辑弹窗 */
+const editRecord = (record: PaymentRecordInfo, resubmit: boolean): void => {
   selectedRecord.value = record
-  isResubmitMode.value = false
+  isResubmitMode.value = resubmit
   editDialogOpen.value = true
 }
 
@@ -455,7 +461,7 @@ const handleViewContract = (): void => {
   emit('view-contract', plan.contract_id, plan)
 }
 
-// 抬头「所属旅程」：宿主拿到客户 + 旅程两把钥匙决定怎么打开（独立抽屉 / 旅程右栏）
+// 抬头「所属旅程」：完整的链接交给宿主（独立抽屉开在右栏 / 旅程内退回旅程栈 / 手机跳客户页）
 const journeyLink = computed<DealJourneyLink | null>(() =>
   paymentPlan.value === null ? null : toDealJourneyLink(paymentPlan.value)
 )
@@ -465,8 +471,18 @@ const journeyLinkLabel = computed<string>(() =>
 const handleViewJourney = (): void => {
   const link = journeyLink.value
   if (link === null) return
-  emit('view-journey', toDealJourneyLinkPayload(link))
+  emit('view-journey', link)
 }
+
+/** 路径第一段用的计划名：期次 › 计划编号 › 类型名 */
+const title = computed<string>(() => {
+  const plan = paymentPlan.value
+  if (plan === null) return '回款计划'
+  const stage = plan.stage_name.trim()
+  if (stage !== '') return stage
+  const number = plan.plan_number?.trim()
+  return number === undefined || number === '' ? '回款计划' : number
+})
 
 const handleSubmitApproval = async (): Promise<void> => {
   const plan = paymentPlan.value
@@ -496,10 +512,21 @@ const handleSubmitApproval = async (): Promise<void> => {
 const handleResubmitApproval = (): void => {
   const record = latestRecord.value
   if (record === null || !canResubmitApproval.value) return
-  selectedRecord.value = record
-  isResubmitMode.value = true
-  editDialogOpen.value = true
+  editRecord(record, true)
 }
+
+/** 宿主（并排抽屉）刷新左栏这份计划：没加载到就什么都不做 */
+const refresh = async (): Promise<boolean> => {
+  const plan = paymentPlan.value
+  if (plan === null || props.planId === null) return false
+  return fetchPaymentPlanDetail(plan.id, { preserveExisting: true })
+}
+
+defineExpose({
+  refresh,
+  title,
+  editRecord
+})
 
 const mapPaymentPlanStatus = (status: string): string => {
   const statusMap: Record<PaymentPlanStatus, string> = {
@@ -593,25 +620,6 @@ const planFieldItems = computed<SpecTableItem[]>(() => {
     { key: 'customer_name', label: '客户', value: formatText(plan.customer_name), wide: true },
     // 抬头事实行不再放合同名，这份计划属于哪份合同在字段网格里看
     { key: 'contract_name', label: '合同', value: formatText(plan.contract_name), wide: true }
-  ]
-})
-
-// 档案：详情接口只带创建人 ID、不带姓名，创建人一行没有可读内容，不渲染
-const planArchiveItems = computed<SpecTableItem[]>(() => {
-  const plan = paymentPlan.value
-  if (plan === null) return []
-  return [
-    { key: 'created_time', label: '创建时间', value: formatDateTime(plan.created_time) },
-    { key: 'last_modified_time', label: '最后更新', value: formatDateTime(plan.last_modified_time) }
-  ]
-})
-
-const approvalArchiveItems = computed<SpecTableItem[]>(() => {
-  const approval = latestApproval.value
-  if (approval === null) return []
-  return [
-    { key: 'approver', label: '审批人' },
-    { key: 'created_time', label: '提交时间', value: formatDateTime(approval.created_time) }
   ]
 })
 
@@ -773,7 +781,7 @@ watch(
       </DetailSheetHead>
 
       <ScrollArea class="payment-sheet-scroll">
-        <div class="sheet-body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="sheet-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <div v-if="!loading && errorMessage && !paymentPlan" class="state-card">
             <div class="state-card-content">
               <DataViewStatePanel
@@ -862,8 +870,8 @@ watch(
                   <DetailInfoStrip :items="planInfoItems" />
 
                   <div class="payment-detail-columns flex min-w-0 flex-col">
-                    <DetailGroup title="计划信息">
-                      <SpecTable :items="planFieldItems" :columns="4">
+                    <DetailGroup title="计划信息" :icon="Wallet" tone="info">
+                      <DetailFieldTable :items="planFieldItems">
                         <template #value-plan_number>
                           <CopyableText
                             v-if="paymentPlan.plan_number"
@@ -872,10 +880,10 @@ watch(
                           />
                           <span v-else>-</span>
                         </template>
-                      </SpecTable>
+                      </DetailFieldTable>
                     </DetailGroup>
 
-                    <DetailGroup title="审批进度">
+                    <DetailGroup title="审批进度" :icon="ListChecks" tone="info">
                       <div
                         v-if="latestApproval === null"
                         class="flex min-h-10 items-center px-2 text-body text-muted-foreground"
@@ -883,28 +891,8 @@ watch(
                       >
                         尚未提交审批
                       </div>
-                      <template v-else>
-                        <Alert v-if="hasRejectedApproval" variant="destructive">
-                          <AlertCircle aria-hidden="true" />
-                          <AlertTitle>审批被驳回</AlertTitle>
-                          <AlertDescription>{{ rejectionReason ?? '请查看驳回原因并修正后重新提交' }}</AlertDescription>
-                        </Alert>
-
-                        <SpecTable :items="approvalArchiveItems">
-                          <template #value-approver>
-                            <PersonAvatar
-                              :name="currentApproverName"
-                              :seed="currentApproverName"
-                              :empty-text="currentApproverName === '待分配' ? '待分配' : '-'"
-                            />
-                          </template>
-                        </SpecTable>
-
-                        <ApprovalProcessStepper
-                          :records="approvalStepperRecords"
-                          :is-pending="hasPendingApproval"
-                        />
-                      </template>
+                      <!-- 只有流程轨：谁、什么时候、驳回理由都写在节点下面（不再另列审批人 / 提交时间，也不套驳回提示盒） -->
+                      <ProgressDots v-else :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
                     </DetailGroup>
 
                     <PaymentRecordList
@@ -919,9 +907,12 @@ watch(
                       @view-approval="handleViewApproval"
                     />
 
-                    <DetailGroup title="档案">
-                      <SpecTable :items="planArchiveItems" :columns="4" />
-                    </DetailGroup>
+                    <!-- 档案：什么时候建、什么时候改——字段表底下一行（详情接口不带创建人姓名，不写泛称） -->
+                    <DetailRecordMeta v-if="paymentPlan">
+                      <span>创建 · {{ formatDateTime(paymentPlan.created_time) }}</span>
+                      <span class="record-meta__sep" aria-hidden="true">·</span>
+                      <span>最后修改 {{ formatDateTime(paymentPlan.last_modified_time) }}</span>
+                    </DetailRecordMeta>
                   </div>
                 </template>
 
@@ -994,10 +985,7 @@ watch(
                         :disable-collapse="true"
                       />
 
-                      <ApprovalProcessStepper
-                        :records="approvalStepperRecords"
-                        :is-pending="hasPendingApproval"
-                      />
+                      <ProgressDots :steps="approvalRecordSteps(approvalStepperRecords, '', hasPendingApproval)" label="审批进度" />
                     </CardContent>
                   </Card>
                 </template>
@@ -1009,7 +997,7 @@ watch(
 
       <!-- 底栏配方：左 登记回款（当前下一步）+ 提交 / 重新提交审批（描边）；本抽屉没有整单编辑，无右侧按钮 -->
       <DetailSheetFooter
-        v-if="hasDesktopFooterAction"
+        v-if="hasDesktopFooterAction && !hideFooter"
         class="payment-sheet-footer mobile-detail-sheet-footer"
         :class="{ 'mobile-detail-sheet-footer--empty': !hasDesktopFooterAction }"
       >
@@ -1092,7 +1080,8 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
 .payment-plan-sections {
   display: flex;
   flex-direction: column;
-  gap: $space-4;
+  // 桌面正文段落间距统一 24；手机在下面的媒体查询里回到 --mobile-section-gap
+  gap: $space-6;
 }
 
 // 错误态 / 空态容器（普通 div）与移动端审批卡
@@ -1260,5 +1249,6 @@ $payment-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
     }
   }
 }
+
 
 </style>

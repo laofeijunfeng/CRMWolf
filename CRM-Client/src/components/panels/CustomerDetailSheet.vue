@@ -10,24 +10,23 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  DetailGroup,
+  DetailFieldTable,
   DetailHero,
   DetailInfoStrip,
   DetailSheetAddMenu,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetSkeleton,
   MobileDetailBar,
   DetailSplitSheet,
-  SPLIT_DRAWER_QUERY,
-  SpecTable,
   type DetailInfoItem,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
-  type DetailSplitMode,
-  type DetailSplitPathSegment,
 } from '@/components/ui/detail-sheet'
+import { useDetailSplitFocus, leafSplitShape, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -50,6 +49,11 @@ import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import CustomerLicensesPanel from '@/components/panels/CustomerLicensesPanel.vue'
 import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
+import CustomerInvoiceTitlesPane from '@/components/panels/CustomerInvoiceTitlesPane.vue'
+import CustomerTradePartiesPane from '@/components/panels/CustomerTradePartiesPane.vue'
+import CustomerDeploymentsPane from '@/components/panels/CustomerDeploymentsPane.vue'
+import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue'
+import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 
 // Dialogs
@@ -116,17 +120,17 @@ import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import type { DetailContextNode } from '@/types/detailContext'
-import { useMediaQuery } from '@vueuse/core'
 import { useCustomerTimeline, type CustomerTimelineFetchResult } from '@/composables/useCustomerTimeline'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
-  type MobileAttributeItem,
   type MobileAttributeTile,
+  type MobileAttributeItem,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue'
 import type { CustomerInfoEntry, CustomerInfoEntryKey } from '@/components/panels/customerInfoEntry'
 import CustomerContactsPane from '@/components/panels/CustomerContactsPane.vue'
+import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import CustomerTimelineReader from '@/components/panels/CustomerTimelineReader.vue'
 
 // ==================== Props & Emits ====================
@@ -404,15 +408,32 @@ type CustomerFocus =
   | { kind: 'journey'; journeyId: string }
   | { kind: 'list'; panel: CustomerInfoEntryKey }
   | { kind: 'reader' }
-const focus = ref<CustomerFocus | null>(null)
-const isWideViewport = useMediaQuery(SPLIT_DRAWER_QUERY)
 const isMobile = useMobileViewport()
-const splitHostRef = ref<{
-  back: () => Promise<void>
-  navigate: (index: number) => Promise<void>
-  nodes: readonly { label: string }[]
-} | null>(null)
+const splitHostRef = ref<SplitFocusHost | null>(null)
+const customerLabel = (): string => {
+  const accountName = customer.value?.account_name?.trim()
+  return accountName === undefined || accountName === '' ? '客户详情' : accountName
+}
+/**
+ * 一级打开 › 二级并排 › 三级下钻：客户页是一级（留作左栏目录），入口行 / 旅程 / 阅读是二级（右栏），
+ * 旅程里的记录是三级（右栏下钻）。路径：旅程 = 客户 › 旅程 › 记录名；清单 / 阅读抬头只有自己那一段。
+ */
+const split = useDetailSplitFocus<CustomerFocus>({
+  disabled: () => isSourceMode.value,
+  shape: (current) => {
+    if (current.kind === 'journey') return stackSplitShape(customerLabel(), splitHostRef.value)
+    if (current.kind === 'list') {
+      const count = focusListCount(current.panel)
+      const title = CUSTOMER_INFO_PANEL_TITLES[current.panel]
+      return leafSplitShape(null, count === null ? title : `${title} · ${count}`)
+    }
+    return leafSplitShape(null, '客户动态')
+  },
+  onClose: () => timelinePanelRef.value?.closeReading(),
+})
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack: handleSplitBack, handleNavigate: handleSplitNavigate, handleEscape: handleSplitEscape } = split
 
+/** 不还原焦点地清掉右栏（换客户、重置本地导航） */
 const resetFocus = (): void => {
   focus.value = null
 }
@@ -1613,7 +1634,7 @@ const decisionMakerRiskTip = computed<string | undefined>(() =>
   customerAnalysisSummary.value?.cells.find((cell) => cell.key === decisionMakerCellKey)?.secondaryRiskTip,
 )
 
-/** 右栏「档案」；手机端这些字段由 MobileAttributeCard 承担 */
+/** 右栏「档案」= 客户属性；创建人 / 时间收成字段表底下的记录信息行；手机端这些字段由 MobileAttributeCard 承担 */
 const customerArchiveItems = computed<SpecTableItem[]>(() => {
   const c = customer.value
   if (!c) return []
@@ -1623,15 +1644,11 @@ const customerArchiveItems = computed<SpecTableItem[]>(() => {
     { key: 'source', label: '客户来源', value: getAcquisitionSourceDisplayName(c) },
     { key: 'city', label: '所在城市', value: c.city },
     { key: 'owner', label: '负责销售' },
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDate(c.created_time) },
-    { key: 'modified_time', label: '最后修改', value: formatDate(c.last_modified_time) },
     { key: 'product', label: '产品', value: customerProductNames.value },
   ]
 })
 
-// ==================== v2 并排：焦点状态、路径、Esc ====================
-let focusTrigger: HTMLElement | null = null
+// ==================== v2 右栏：阅读抽屉实例、清单抬头 ====================
 interface TimelineReaderExpose {
   readingItem: CustomerTimelineActivityItem | null
   readingIndex: number
@@ -1650,11 +1667,7 @@ const timelinePanelRef = ref<TimelineReaderExpose | null>(null)
 /** 右栏「团队成员」清单里的那个面板实例：入口行的 ＋ 要调它的 openCreate */
 const customerMembersFocusRef = ref<{ openCreate: () => Promise<void> } | null>(null)
 
-/** 宽视口：左右并排；窄桌面（768–1279）：右栏内容整屏替换；手机不走这里 */
-const splitMode = computed<DetailSplitMode>(() => {
-  if (focus.value === null || isMobile.value || isSourceMode.value) return 'single'
-  return isWideViewport.value ? 'split' : 'replace'
-})
+/** 右栏清单抬头 = 标题 · 计数（v3 图 94：不写「客户 ›」，面板里不再重复分组标题） */
 
 const CUSTOMER_INFO_PANEL_TITLES: Record<CustomerInfoEntryKey, string> = {
   licenses: '授权',
@@ -1667,66 +1680,28 @@ const CUSTOMER_INFO_PANEL_TITLES: Record<CustomerInfoEntryKey, string> = {
   archive: '档案',
 }
 
-const splitPath = computed<DetailSplitPathSegment[]>(() => {
-  const current = focus.value
-  if (current === null) return []
-  const accountName = customer.value?.account_name?.trim()
-  const customerLabel = accountName === undefined || accountName === '' ? '客户详情' : accountName
-  if (current.kind === 'journey') {
-    const nodes = splitHostRef.value?.nodes ?? []
-    return [
-      { label: customerLabel, clickable: true },
-      ...nodes.map((node, index) => ({ label: node.label, clickable: index < nodes.length - 1 })),
-    ]
+/** 右栏清单的计数（没有计数概念的档案返回 null） */
+const focusListCount = (panel: CustomerInfoEntryKey): number | null => {
+  switch (panel) {
+    case 'licenses': return customer.value?.licenses?.length ?? 0
+    case 'contacts': return customer.value?.contacts?.length ?? 0
+    case 'members': return customerMembers.value.length
+    case 'invoice-titles': return invoiceTitles.value.length
+    case 'trade-parties': return customerTradeParties.value.length
+    case 'deployments': return deployments.value.length
+    case 'relations': return customerRelations.value.length
+    default: return null
   }
-  // 清单右栏（图 73）：抬头只有标题，不写「客户 ›」
-  if (current.kind === 'list') return [{ label: CUSTOMER_INFO_PANEL_TITLES[current.panel], clickable: false }]
-
-  return [{ label: '客户动态', clickable: false }]
-})
-
-const openFocus = (next: CustomerFocus, trigger?: HTMLElement): void => {
-  if (focus.value === null) {
-    const candidate = trigger ?? document.activeElement
-    focusTrigger = candidate instanceof HTMLElement ? candidate : null
-  }
-  focus.value = next
 }
 
-const closeFocus = async (): Promise<void> => {
-  focus.value = null
-  splitHostRef.value = null
-  timelinePanelRef.value?.closeReading()
-  const trigger = focusTrigger
-  focusTrigger = null
-  await nextTick()
-  if (trigger !== null && trigger.isConnected) trigger.focus()
+/** 右栏抬头的说明问号（沿用各面板原来的说明文字；清单本身不再画标题） */
+const FOCUS_LIST_HELP: Partial<Record<CustomerInfoEntryKey, { label: string; text: string }>> = {
+  licenses: { label: '授权排序规则', text: '每个产品各有一条当前授权。已过期的排最前，其余按剩余天数从少到多，永久和未授权排最后。' },
+  'trade-parties': { label: '交易主体说明', text: '商机赢单后，合同、回款、发票默认使用这里的默认主体，每单可在商机里单独改' },
+  relations: { label: '关联客户说明', text: '可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联' },
 }
+const focusHelp = computed(() => (focus.value?.kind === 'list' ? FOCUS_LIST_HELP[focus.value.panel] : undefined))
 
-/** ‹ / Esc：旅程栈里有上级先退一级，否则关右栏回到客户页 */
-const handleSplitBack = async (): Promise<void> => {
-  if (focus.value?.kind === 'journey' && splitHostRef.value !== null && (splitHostRef.value.nodes.length > 1)) {
-    await splitHostRef.value.back()
-    return
-  }
-  await closeFocus()
-}
-
-/** 点路径段：第一段是客户（关右栏），其余交给旅程栈 */
-const handleSplitNavigate = async (index: number): Promise<void> => {
-  if (index === 0 || focus.value?.kind !== 'journey' || splitHostRef.value === null) {
-    await closeFocus()
-    return
-  }
-  await splitHostRef.value.navigate(index - 1)
-}
-
-/** Esc：右栏开着就先退右栏，不让抽屉整个关掉 */
-const handleSplitEscape = (event: KeyboardEvent): void => {
-  if (focus.value === null) return
-  event.preventDefault()
-  void handleSplitBack()
-}
 
 const openTimelineReader = (_itemId: string, trigger?: HTMLElement): void => {
   openFocus({ kind: 'reader' }, trigger)
@@ -1796,6 +1771,21 @@ const namesSummary = (names: string[]): string => {
 
 const canEditCustomerProfile = computed(() => !isSourceMode.value && canEditCurrentCustomer.value)
 
+/**
+ * 入口行整行可点：有内容 = 打开清单；还没有 = 整行就是添加（直接弹添加框，不先开空的二级页）；
+ * 还没有又没有权限添加 = 不可点、没有箭头、没有「＋」。
+ */
+const entryInteractive = (hasContent: boolean, canAdd: boolean): boolean => hasContent || canAdd
+
+const isContactEmpty = computed<boolean>(() => (customer.value?.contacts ?? []).length === 0)
+const isMemberEmpty = computed<boolean>(() => customerMembers.value.filter((member) => member.user_id !== customer.value?.owner_id).length === 0)
+const isInvoiceTitleEmpty = computed<boolean>(() => invoiceTitles.value.length === 0)
+const isTradePartyEmpty = computed<boolean>(() => customerTradeParties.value.length === 0)
+const isDeploymentEmpty = computed<boolean>(() => deployments.value.length === 0)
+const isRelationEmpty = computed<boolean>(() => customerRelations.value.length === 0)
+// 授权行永远有内容（每个产品一行：已授权 / 未授权都在清单里）
+const hasLicenseRows = computed<boolean>(() => (customer.value?.licenses ?? []).length > 0)
+
 const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
   {
     key: 'licenses',
@@ -1804,8 +1794,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: licensesSummary.value,
     addable: canCreateOpportunityForCustomer.value,
     addLabel: '新建商机',
-    interactive: true,
+    interactive: entryInteractive(hasLicenseRows.value, canCreateOpportunityForCustomer.value),
+    addOnly: !hasLicenseRows.value && canCreateOpportunityForCustomer.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'licenses',
+    group: 'business',
+    tone: 'success',
   },
   {
     key: 'contacts',
@@ -1814,8 +1807,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: contactsSummary.value,
     addable: !isSourceMode.value && canCreateContact.value,
     addLabel: '添加联系人',
-    interactive: true,
+    interactive: entryInteractive(!isContactEmpty.value, !isSourceMode.value && canCreateContact.value),
+    addOnly: isContactEmpty.value && !isSourceMode.value && canCreateContact.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'contacts',
+    group: 'people',
+    tone: 'info',
   },
   {
     key: 'members',
@@ -1824,8 +1820,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: membersSummary.value,
     addable: canAddCustomerMember.value,
     addLabel: '添加成员',
-    interactive: true,
+    interactive: entryInteractive(!isMemberEmpty.value, canAddCustomerMember.value),
+    addOnly: isMemberEmpty.value && canAddCustomerMember.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'members',
+    group: 'people',
+    tone: 'neutral',
   },
   // 没有发票查看权限时整行不出现（与 v1 隐藏分组一致；图 82「部分无权限」）
   ...(canViewInvoices.value ? ([{
@@ -1835,8 +1834,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: invoiceTitlesSummary.value,
     addable: !isSourceMode.value && canCreateInvoiceTitle.value,
     addLabel: '添加开票信息',
-    interactive: true,
+    interactive: entryInteractive(!isInvoiceTitleEmpty.value, !isSourceMode.value && canCreateInvoiceTitle.value),
+    addOnly: isInvoiceTitleEmpty.value && !isSourceMode.value && canCreateInvoiceTitle.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'invoice-titles',
+    group: 'business',
+    tone: 'warning',
   }] as CustomerInfoEntry[]) : []),
 
   {
@@ -1846,8 +1848,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: namesSummary(customerTradeParties.value.map((item) => item.trade_party.account_name)),
     addable: canEditCustomerProfile.value,
     addLabel: '添加交易主体',
-    interactive: true,
+    interactive: entryInteractive(!isTradePartyEmpty.value, canEditCustomerProfile.value),
+    addOnly: isTradePartyEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'trade-parties',
+    group: 'business',
+    tone: 'neutral',
   },
   {
     key: 'deployments',
@@ -1856,8 +1861,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: namesSummary(deployments.value.map((item) => item.deployment_name)),
     addable: !isSourceMode.value && canCreateDeployment.value,
     addLabel: '添加部署环境',
-    interactive: true,
+    interactive: entryInteractive(!isDeploymentEmpty.value, !isSourceMode.value && canCreateDeployment.value),
+    addOnly: isDeploymentEmpty.value && !isSourceMode.value && canCreateDeployment.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'deployments',
+    group: 'delivery',
+    tone: 'success',
   },
   {
     key: 'relations',
@@ -1866,8 +1874,11 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     summary: customerRelations.value.length > 0 ? `${customerRelations.value.length} 个关联客户` : '',
     addable: canEditCustomerProfile.value,
     addLabel: '添加关联客户',
-    interactive: true,
+    interactive: entryInteractive(!isRelationEmpty.value, canEditCustomerProfile.value),
+    addOnly: isRelationEmpty.value && canEditCustomerProfile.value,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'relations',
+    group: 'people',
+    tone: 'neutral',
   },
   {
     key: 'archive',
@@ -1879,6 +1890,8 @@ const customerInfoEntries = computed<CustomerInfoEntry[]>(() => [
     addLabel: '',
     interactive: true,
     highlighted: focus.value?.kind === 'list' && focus.value.panel === 'archive',
+    group: 'delivery',
+    tone: 'neutral',
   },
 ])
 
@@ -1890,10 +1903,28 @@ const archiveSummary = computed<string>(() => {
   return `${labels.slice(0, 3).join('、')}等 ${items.length} 项`
 })
 
+const isEmptyInfoPanel = (panel: CustomerInfoEntryKey): boolean => {
+  switch (panel) {
+    case 'licenses': return !hasLicenseRows.value
+    case 'contacts': return isContactEmpty.value
+    case 'members': return isMemberEmpty.value
+    case 'invoice-titles': return isInvoiceTitleEmpty.value
+    case 'trade-parties': return isTradePartyEmpty.value
+    case 'deployments': return isDeploymentEmpty.value
+    case 'relations': return isRelationEmpty.value
+    default: return false
+  }
+}
+
 const openInfoPanel = (panel: CustomerInfoEntryKey): void => {
   // 无权限的入口（如开票信息）行不可点：点了也不开右栏
   const entry = customerInfoEntries.value.find((item) => item.key === panel)
   if (entry === undefined || !entry.interactive) return
+  // 还没有：整行 = 添加，直接弹添加框，不开一张空清单
+  if (isEmptyInfoPanel(panel)) {
+    handleInfoPanelAdd(panel)
+    return
+  }
   openFocus({ kind: 'list', panel })
 }
 
@@ -1906,8 +1937,13 @@ const handleInfoPanelAdd = (panel: CustomerInfoEntryKey): void => {
       handleCreateContact()
       return
     case 'members':
-      openFocus({ kind: 'list', panel: 'members' })
-      void nextTick().then(() => customerMembersFocusRef.value?.openCreate())
+      // 右栏已经开着团队成员：用那一个实例（正好在看的清单）；没开：用客户信息里常挂着的那个，
+      // 直接弹添加框——还没有成员时不先开一张空的二级页
+      if (focus.value?.kind === 'list' && focus.value.panel === 'members' && customerMembersFocusRef.value !== null) {
+        void customerMembersFocusRef.value.openCreate()
+        return
+      }
+      void customerMembersPanelRef.value?.openCreate()
       return
     case 'invoice-titles':
       handleCreateInvoiceTitle()
@@ -1956,11 +1992,16 @@ const focusAddLabel = computed<string>(() => {
       <DetailSplitSheet
         :mode="splitMode"
         :path="splitPath"
+        :drilled="splitDrilled"
         close-label="关闭客户详情"
         @back="handleSplitBack"
         @navigate="handleSplitNavigate"
         @close="handleSurfaceOpenChange(false)"
       >
+      <!-- 抽屉级动作放关闭行行尾（审批来源模式只读，没有） -->
+      <template v-if="customer && !isSourceMode" #bar-extra>
+        <AskAssistantButton @click="askAssistant" />
+      </template>
       <template #directory>
       <Transition name="drilldown-fade" mode="out-in">
         <DealJourneyDetailHost v-bind="elevated ? { elevated: true } : {}"
@@ -2013,17 +2054,6 @@ const focusAddLabel = computed<string>(() => {
             <template v-if="customer" #badge>
               <StatusBadge type="licenseStatus" :status="licenseDisplayStatus(customer)" />
             </template>
-            <template v-if="customer" #kpi>
-              <Button
-                type="button"
-                variant="outline"
-                data-ask-assistant
-                @click="askAssistant"
-              >
-                <Sparkles aria-hidden="true" />
-                问助手
-              </Button>
-            </template>
           </DetailHero>
           <!-- ContextTabs 导航 -->
           <ContextTabs
@@ -2032,7 +2062,20 @@ const focusAddLabel = computed<string>(() => {
             :active-tab="activePanel"
             class="w-full"
             @update:activeTab="handleTabChange"
-          />
+          >
+            <!-- 业务旅程页签的「新建商机」：和页签同一行、靠右；清单本身不再有分组标题 -->
+            <template v-if="activePanel === 'journeys' && canCreateOpportunityForCustomer" #actions>
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="customer-journeys-add"
+                @click="handleCreateOpportunity"
+              >
+                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+                新建商机
+              </Button>
+            </template>
+          </ContextTabs>
         </DetailSheetHead>
 
         <!-- Content -->
@@ -2063,7 +2106,7 @@ const focusAddLabel = computed<string>(() => {
               </ErrorState>
             </div>
           </div>
-          <div v-else class="customer-detail-sheet__body relative flex h-full flex-col gap-space-4 p-space-6">
+          <div v-else class="customer-detail-sheet__body relative flex h-full flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -2278,6 +2321,19 @@ const focusAddLabel = computed<string>(() => {
                   @edit-customer="handleEdit"
                 />
               </div>
+
+              <!-- 桌面：团队成员弹窗归面板自己（右栏打开时也用那一个）；这里挂一个常驻实例，
+                   入口行的「＋」或空行点击没开右栏也能直接弹添加框 -->
+              <CustomerMembersPanel
+                v-if="!isMobile"
+                v-show="false"
+                ref="customerMembersPanelRef"
+                :customer-id="customerId ?? ''"
+                :members="customerMembers"
+                :can-manage-members="canManageCustomerMembers"
+                :readonly="isSourceMode"
+                @refresh="refreshCustomerMembers"
+              />
 
               <!-- 桌面（v2）：入口清单；点行在右栏打开清单（窄视口整屏替换） -->
               <CustomerInfoEntryList
@@ -2636,7 +2692,7 @@ const focusAddLabel = computed<string>(() => {
                 :journeys="journeys"
                 :highlighted-journey-id="focus?.kind === 'journey' ? focus.journeyId : highlightedJourneyId"
                 :restore-focus-journey-id="restoreFocusJourneyId"
-                :show-add="canCreateOpportunityForCustomer"
+                :show-add="isMobile && canCreateOpportunityForCustomer"
                 :can-copy="canCreateOpportunityForCustomer"
                 @add="handleCreateOpportunity"
                 @view="handleViewJourney"
@@ -2746,15 +2802,15 @@ const focusAddLabel = computed<string>(() => {
           />
 
           <div v-else-if="focus?.kind === 'list'" class="customer-focus-pane" data-testid="customer-focus-pane">
+            <!-- 客户信息右栏：所有清单都是同一种表结构（PaperList：列名行 + 发丝线分隔的行），
+                 抬头已有「标题 · N」和「＋」，这里不再画分组标题；加载 / 出错状态也不套阴影卡 -->
             <template v-if="focus.panel === 'licenses'">
-              <!-- 授权信息：整组通栏，紧跟信息条（列表悬停卡「查看全部」进入时滚动到这里） -->
-              <CustomerLicensesPanel
+              <CustomerLicensesPane
                 :key="customerId ?? 'none'"
                 :customer-id="customerId ?? ''"
                 :licenses="customer?.licenses ?? []"
                 :can-create-opportunity="canCreateOpportunityForCustomer"
                 :can-edit-customer="canEditCurrentCustomer && !isSourceMode"
-                :mobile="isMobile"
                 @renew="handleRenewLicense"
                 @edit-customer="handleEdit"
               />
@@ -2773,6 +2829,7 @@ const focusAddLabel = computed<string>(() => {
             <template v-else-if="focus.panel === 'members'">
               <CustomerMembersPanel
                 ref="customerMembersFocusRef"
+                paper
                 :customer-id="customerId ?? ''"
                 :members="customerMembers"
                 :can-manage-members="canManageCustomerMembers"
@@ -2781,184 +2838,160 @@ const focusAddLabel = computed<string>(() => {
               />
             </template>
             <template v-else-if="focus.panel === 'invoice-titles' && canViewInvoices">
-                    <div v-if="panelLoading.invoiceTitles && invoiceTitles.length === 0" aria-busy="true" aria-live="polite">
-                      <DetailSheetSkeleton :cards="1" />
-                    </div>
-                    <div
-                      v-else-if="panelErrors.invoiceTitles"
-                      class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
+              <div v-if="panelLoading.invoiceTitles && invoiceTitles.length === 0" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
+              </div>
+              <div v-else-if="panelErrors.invoiceTitles" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.invoiceTitles.variant ?? 'error'"
+                  :title="panelErrors.invoiceTitles.title"
+                  :description="panelErrors.invoiceTitles.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.invoiceTitles.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.invoiceTitles"
+                      @click="retryPanel('invoiceTitles')"
                     >
-                      <ErrorState
-                        :variant="panelErrors.invoiceTitles.variant ?? 'error'"
-                        :title="panelErrors.invoiceTitles.title"
-                        :description="panelErrors.invoiceTitles.description"
-                      >
-                        <template #action>
-                          <Button
-                            v-if="panelErrors.invoiceTitles.retryable !== false"
-                            variant="outline"
-                            type="button"
-                            :loading="panelLoading.invoiceTitles"
-                            @click="retryPanel('invoiceTitles')"
-                          >
-                            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                            重试加载发票抬头
-                          </Button>
-                        </template>
-                      </ErrorState>
-                    </div>
-                    <InvoicesPanel
-                      v-else
-                      :customer-id="customerId ?? ''"
-                      :invoice-titles="invoiceTitles"
-                      :invoice-applications="[]"
-                      :show-invoice-applications="false"
-                      :show-add-title="!isSourceMode && canCreateInvoiceTitle"
-                      :show-title-apply-action="false"
-                      :can-edit-title="!isSourceMode && canEditInvoiceTitle"
-                      :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
-                      :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
-                      @add="handleCreateInvoiceTitle"
-                      @edit="handleEditInvoiceTitle"
-                      @delete="handleDeleteInvoiceTitle"
-                      @set-default="handleSetDefaultInvoiceTitle"
-                    />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载发票抬头
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerInvoiceTitlesPane
+                v-else
+                :titles="invoiceTitles"
+                :can-edit-title="!isSourceMode && canEditInvoiceTitle"
+                :can-delete-title="!isSourceMode && canDeleteInvoiceTitle"
+                :can-set-default-title="!isSourceMode && canSetDefaultInvoiceTitle"
+                @edit="handleEditInvoiceTitle"
+                @delete="handleDeleteInvoiceTitle"
+                @set-default="handleSetDefaultInvoiceTitle"
+              />
             </template>
             <template v-else-if="focus.panel === 'trade-parties'">
-                  <div
-                    v-if="panelErrors.customerTradeParties"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.customerTradeParties.variant ?? 'error'"
-                      :title="panelErrors.customerTradeParties.title"
-                      :description="panelErrors.customerTradeParties.description"
+              <div v-if="panelErrors.customerTradeParties" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.customerTradeParties.variant ?? 'error'"
+                  :title="panelErrors.customerTradeParties.title"
+                  :description="panelErrors.customerTradeParties.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerTradeParties.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerTradeParties')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.customerTradeParties.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          size="sm"
-                          @click="retryPanel('customerTradeParties')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重新加载
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <CustomerTradePartiesPanel
-                    v-else
-                    :trade-parties="customerTradeParties"
-                    :loading="panelLoading.customerTradeParties"
-                    :show-add="!isSourceMode && canEditCurrentCustomer"
-                    :can-set-default="!isSourceMode && canEditCurrentCustomer"
-                    :can-remove="!isSourceMode && canEditCurrentCustomer"
-                    :can-navigate="!isSourceMode"
-                    @add="handleCreateTradeParty"
-                    @set-default="handleSetDefaultTradeParty"
-                    @remove="handleRemoveTradeParty"
-                    @view-customer="handleViewTradePartyCustomer"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerTradePartiesPane
+                v-else
+                :trade-parties="customerTradeParties"
+                :can-set-default="!isSourceMode && canEditCurrentCustomer"
+                :can-remove="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @set-default="handleSetDefaultTradeParty"
+                @remove="handleRemoveTradeParty"
+                @view-customer="handleViewTradePartyCustomer"
+              />
             </template>
             <template v-else-if="focus.panel === 'deployments'">
-                  <div v-if="panelLoading.deployments && deployments.length === 0" aria-busy="true" aria-live="polite">
-                    <DetailSheetSkeleton :cards="1" />
-                  </div>
-                  <div
-                    v-else-if="panelErrors.deployments"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.deployments.variant ?? 'error'"
-                      :title="panelErrors.deployments.title"
-                      :description="panelErrors.deployments.description"
+              <div v-if="panelLoading.deployments && deployments.length === 0" aria-busy="true" aria-live="polite">
+                <DetailSheetSkeleton :cards="1" />
+              </div>
+              <div v-else-if="panelErrors.deployments" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.deployments.variant ?? 'error'"
+                  :title="panelErrors.deployments.title"
+                  :description="panelErrors.deployments.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.deployments.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      :loading="panelLoading.deployments"
+                      @click="retryPanel('deployments')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.deployments.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          :loading="panelLoading.deployments"
-                          @click="retryPanel('deployments')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重试加载部署信息
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <LicensePanel
-                    v-else
-                    :customer-id="customerId ?? ''"
-                    :customer-name="customer?.account_name ?? null"
-                    :license-applications="[]"
-                    :deployments="deployments"
-                    :show-license-applications="false"
-                    :show-add-deployment="!isSourceMode && canCreateDeployment"
-                    :can-delete-deployment="!isSourceMode && canDeleteDeployment"
-                    @add-deployment="handleCreateDeployment"
-                    @delete-deployment="handleDeleteDeployment"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重试加载部署信息
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerDeploymentsPane
+                v-else
+                :deployments="deployments"
+                :can-delete="!isSourceMode && canDeleteDeployment"
+                @delete="handleDeleteDeployment"
+              />
             </template>
             <template v-else-if="focus.panel === 'relations'">
-                  <div
-                    v-if="panelErrors.customerRelations"
-                    class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
-                  >
-                    <ErrorState
-                      :variant="panelErrors.customerRelations.variant ?? 'error'"
-                      :title="panelErrors.customerRelations.title"
-                      :description="panelErrors.customerRelations.description"
+              <div v-if="panelErrors.customerRelations" class="customer-focus-pane__state">
+                <ErrorState
+                  :variant="panelErrors.customerRelations.variant ?? 'error'"
+                  :title="panelErrors.customerRelations.title"
+                  :description="panelErrors.customerRelations.description"
+                >
+                  <template #action>
+                    <Button
+                      v-if="panelErrors.customerRelations.retryable !== false"
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      @click="retryPanel('customerRelations')"
                     >
-                      <template #action>
-                        <Button
-                          v-if="panelErrors.customerRelations.retryable !== false"
-                          variant="outline"
-                          type="button"
-                          size="sm"
-                          @click="retryPanel('customerRelations')"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          重新加载
-                        </Button>
-                      </template>
-                    </ErrorState>
-                  </div>
-                  <CustomerRelationsPanel
-                    v-else
-                    :relations="customerRelations"
-                    :loading="panelLoading.customerRelations"
-                    :show-add="!isSourceMode && canEditCurrentCustomer"
-                    :can-edit="!isSourceMode && canEditCurrentCustomer"
-                    :can-delete="!isSourceMode && canEditCurrentCustomer"
-                    :can-navigate="!isSourceMode"
-                    @add="handleCreateRelation"
-                    @edit="handleEditRelation"
-                    @delete="handleDeleteRelation"
-                    @view-customer="handleViewRelatedCustomer"
-                  />
+                      <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
+              </div>
+              <CustomerRelationsPane
+                v-else
+                :relations="customerRelations"
+                :can-edit="!isSourceMode && canEditCurrentCustomer"
+                :can-delete="!isSourceMode && canEditCurrentCustomer"
+                :can-navigate="!isSourceMode"
+                @edit="handleEditRelation"
+                @delete="handleDeleteRelation"
+                @view-customer="handleViewRelatedCustomer"
+              />
             </template>
-            <DetailGroup v-else-if="focus.panel === 'archive'" title="档案">
-                    <SpecTable :items="customerArchiveItems" :columns="4">
-                      <template #value-owner>
-                        <PersonAvatar
-                          :name="customer?.owner_info?.name"
-                          :seed="customer?.owner_info?.id ?? customer?.owner_id"
-                        />
-                      </template>
-                      <template #value-creator>
-                        <PersonAvatar
-                          :name="customer?.creator_info?.name"
-                          :seed="customer?.creator_info?.id ?? customer?.creator_id"
-                        />
-                      </template>
-                      <template #value-product>
-                        <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
-                      </template>
-                    </SpecTable>
-                  </DetailGroup>
+            <!-- 档案：字段表 + 记录信息行，不是清单；抬头已有「档案」，不再重复分组标题 -->
+            <div v-else-if="focus.panel === 'archive'" class="customer-focus-pane__spec">
+              <DetailFieldTable :items="customerArchiveItems">
+                <template #value-owner>
+                  <PersonAvatar
+                    :name="customer?.owner_info?.name"
+                    :seed="customer?.owner_info?.id ?? customer?.owner_id"
+                  />
+                </template>
+                <template #value-product>
+                  <span data-testid="customer-detail-products">{{ customerProductNames }}</span>
+                </template>
+              </DetailFieldTable>
+              <DetailRecordMeta v-if="customer" offset>
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="customer.creator_info?.name"
+                    :seed="customer.creator_info?.id ?? customer.creator_id"
+                  />
+                </span>
+                <span>创建 · {{ formatDate(customer.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDate(customer.last_modified_time) }}</span>
+              </DetailRecordMeta>
+            </div>
           </div>
 
           <CustomerTimelineReader
@@ -2981,6 +3014,7 @@ const focusAddLabel = computed<string>(() => {
         </template>
 
         <template #focus-extra>
+          <FieldHelpTip v-if="focusHelp" :label="focusHelp.label">{{ focusHelp.text }}</FieldHelpTip>
           <Tooltip v-if="focusAddLabel !== ''">
             <TooltipTrigger as-child>
               <Button
@@ -3210,7 +3244,7 @@ const focusAddLabel = computed<string>(() => {
 }
 
 // v2 右栏清单：一张纸上滚动的正文
-// 右栏正文：清单紧贴抬头（图 73 .ptab 4px 24px 24px）；分组类内容自己补 20px 顶距
+// 右栏正文：清单紧贴抬头（图 73 .ptab 4px 24px 24px）
 .customer-focus-pane {
   display: flex;
   flex: 1 1 auto;
@@ -3219,10 +3253,21 @@ const focusAddLabel = computed<string>(() => {
   min-height: 0;
   padding: $space-1 $space-6 $space-6;
   overflow-y: auto;
+}
 
-  > :deep(.grp):first-child {
-    padding-top: $space-4 + $space-1;
-  }
+// 加载失败：一行发丝边的状态框，不带阴影（阴影在右栏里会被裁成半截）
+.customer-focus-pane__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: $space-6;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+}
+
+// 档案：字段网格，和清单的列名行同一高度起步
+.customer-focus-pane__spec {
+  margin-top: $space-3;
 }
 
 .customer-detail-sheet__footer {

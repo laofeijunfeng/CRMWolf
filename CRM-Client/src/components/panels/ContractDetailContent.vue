@@ -19,11 +19,14 @@ import {
   CreditCard,
   Download,
   Eye,
+  FileDiff,
   FileText,
   Handshake,
   Hash,
   KeyRound,
+  ListChecks,
   MoreHorizontal,
+  Paperclip,
   ReceiptText,
   RefreshCw,
   Sparkles,
@@ -32,12 +35,14 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetField,
   DetailSheetFieldGrid,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -45,7 +50,6 @@ import {
   EventRow,
   FileRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -93,7 +97,7 @@ import MobileAttributeCard, {
   type MobileAttributeItem,
   type MobileAttributeTile
 } from '@/components/crmwolf/MobileAttributeCard.vue'
-import { toDealJourneyLink, toDealJourneyLinkPayload, type DealJourneyLinkPayload } from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { askAssistantRoute, stashContextRecord } from '@/components/agent/askAssistantRoute'
 import contractApi, {
@@ -127,6 +131,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这份合同）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -135,6 +141,7 @@ const props = withDefaults(defineProps<Props>(), {
   canApprove: false,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -142,7 +149,7 @@ const emit = defineEmits<{
   'close': []
   'approve': [contractId: number]
   'reject': [contractId: number]
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
   'refresh': []
 }>()
 
@@ -572,8 +579,19 @@ const refreshCurrentContract = (): Promise<boolean> => {
   return refreshCurrentContractState()
 }
 
+/** 路径第一段用的合同名；宿主在它为空时回落到类型名 */
+const title = computed<string>(() => contractInfo.value?.contract_name?.trim() ?? '')
+
+/** 抽屉级动作由宿主放在关闭行行尾（手机仍在移动顶栏）：带着当前合同进助手 */
+const canAskAssistant = computed<boolean>(() =>
+  !props.readonly && contractInfo.value !== null && !contractReadOnlyByMembership.value
+)
+
 defineExpose({
-  refresh: refreshCurrentContract
+  refresh: refreshCurrentContract,
+  title,
+  askAssistant,
+  canAskAssistant
 })
 
 const handleEditContract = (): void => {
@@ -858,17 +876,6 @@ const contractFieldItems = computed<SpecTableItem[]>(() => {
   ]
 })
 
-/** 档案只留审计信息；合同自有字段都在「合同信息」 */
-const contractArchiveItems = computed<SpecTableItem[]>(() => {
-  const contract = contractInfo.value
-  if (contract === null) return []
-  return [
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(contract.created_time) },
-    { key: 'last_modified_time', label: '最后修改', value: formatDateTime(contract.last_modified_time) }
-  ]
-})
-
 /** 抬头「所属旅程」：没有旅程、或旅程的客户不可见时为 null，不渲染链接 */
 const journeyLink = computed(() => (contractInfo.value === null ? null : toDealJourneyLink(contractInfo.value)))
 
@@ -994,23 +1001,13 @@ onBeforeUnmount((): void => {
             class="px-0"
             :aria-label="`所属旅程 ${journeyLink.journeyName}`.trim()"
             data-testid="contract-journey-link"
-            @click="emit('view-journey', toDealJourneyLinkPayload(journeyLink))"
+            @click="emit('view-journey', journeyLink)"
           >
             所属旅程 ›
           </Button>
         </template>
         <template v-if="contractInfo" #kpi>
           <div class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
-            <Button
-              v-if="!readonly && !contractReadOnlyByMembership"
-              type="button"
-              variant="outline"
-              data-ask-assistant
-              @click="askAssistant"
-            >
-              <Sparkles aria-hidden="true" />
-              问助手
-            </Button>
             <!-- 关键数字：32/650 前景色（图 76）；已撤销时划线置灰 -->
             <DetailSheetKpiBox
               label="合同总金额"
@@ -1032,7 +1029,7 @@ onBeforeUnmount((): void => {
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(contractInfo)" label="正在刷新合同详情…" />
-      <div class="contract-detail-content__body relative flex h-full flex-col gap-space-4 p-space-6">
+      <div class="contract-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <template v-if="loading && !contractInfo">
           <DetailSheetSkeleton :cards="3" />
         </template>
@@ -1126,8 +1123,8 @@ onBeforeUnmount((): void => {
 
             <div class="flex min-w-0 flex-col">
               <!-- 合同信息：字段网格，长值（交易主体 / 商机名称）独占一行 -->
-              <DetailGroup title="合同信息" data-testid="contract-info-fields">
-                <SpecTable :items="contractFieldItems" :columns="4">
+              <DetailGroup title="合同信息" :icon="FileText" tone="neutral" data-testid="contract-info-fields">
+                <DetailFieldTable :items="contractFieldItems">
                   <template #value-owner>
                     <PersonAvatar
                       :name="contractInfo.owner_info?.name"
@@ -1135,13 +1132,12 @@ onBeforeUnmount((): void => {
                       :seed="contractInfo.owner_info?.id"
                     />
                   </template>
-                </SpecTable>
+                </DetailFieldTable>
               </DetailGroup>
 
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
-              <DetailGroup v-if="!readonly" title="审批进度">
+              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
-                  :compact="!isMobile"
                   :entity-type="contractEntityType"
                   :entity-id="contractInfo.id"
                   :can-approve="canApproveGeneric"
@@ -1158,12 +1154,13 @@ onBeforeUnmount((): void => {
               <DetailGroup
                 v-if="showChangeApproval || changeHistory.length > 0"
                 :title="showChangeApproval ? '合同变更审批' : '合同变更记录'"
+                :icon="FileDiff"
+                tone="info"
                 :count="changeHistory.length > 0 ? changeHistory.length : undefined"
               >
                 <template v-if="showChangeApproval && pendingContractChange !== null">
                   <p class="text-body text-muted-foreground tabular-nums">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
                   <ApprovalProcessGeneric
-                    :compact="!isMobile"
                     :entity-type="contractChangeEntityType"
                     :entity-id="pendingContractChange.id"
                     title="合同变更审批"
@@ -1207,6 +1204,8 @@ onBeforeUnmount((): void => {
               <DetailGroup
                 v-if="showRevokeApproval || revokeHistory.length > 0"
                 :title="showRevokeApproval ? '合同撤销审批' : '合同撤销记录'"
+                :icon="Ban"
+                tone="info"
                 :count="revokeHistory.length > 0 ? revokeHistory.length : undefined"
                 :data-testid="showRevokeApproval ? 'contract-revoke-approval-card' : undefined"
               >
@@ -1228,7 +1227,6 @@ onBeforeUnmount((): void => {
                     </div>
                   </div>
                   <ApprovalProcessGeneric
-                    :compact="!isMobile"
                     :entity-type="contractRevokeEntityType"
                     :entity-id="pendingContractRevoke.id"
                     title="合同撤销审批"
@@ -1270,7 +1268,7 @@ onBeforeUnmount((): void => {
               </DetailGroup>
 
               <!-- 附件：合同文件（blob 预览 / 下载） -->
-              <DetailGroup v-if="hasContractFile" title="附件" :count="contractFiles.length">
+              <DetailGroup v-if="hasContractFile" title="附件" :icon="Paperclip" tone="neutral" :count="contractFiles.length">
                 <FileRow
                   v-for="file in contractFiles"
                   :key="file.id"
@@ -1312,18 +1310,19 @@ onBeforeUnmount((): void => {
                 />
               </DetailGroup>
 
-              <!-- 档案 -->
-              <DetailGroup title="档案">
-                <SpecTable :items="contractArchiveItems" :columns="4">
-                  <template #value-creator>
-                    <PersonAvatar
-                      :name="contractInfo.creator_info?.name"
-                      :avatar-url="contractInfo.creator_info?.avatar_url"
-                      :seed="contractInfo.creator_info?.id"
-                    />
-                  </template>
-                </SpecTable>
-              </DetailGroup>
+              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
+              <DetailRecordMeta v-if="contractInfo">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="contractInfo.creator_info?.name"
+                    :avatar-url="contractInfo.creator_info?.avatar_url"
+                    :seed="contractInfo.creator_info?.id"
+                  />
+                </span>
+                <span>创建 · {{ formatDateTime(contractInfo.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDateTime(contractInfo.last_modified_time) }}</span>
+              </DetailRecordMeta>
             </div>
           </template>
 
@@ -1529,7 +1528,7 @@ onBeforeUnmount((): void => {
 
     <!-- Footer -->
     <DetailSheetFooter
-      v-if="!readonly && hasContractFooterActions"
+      v-if="!readonly && !hideFooter && hasContractFooterActions"
       class="px-space-6 py-space-4 border-t border-hairline footer-actions mobile-detail-sheet-footer"
     >
       <div v-if="canRequestContractChange || canRequestContractRevoke" class="mr-auto flex flex-wrap items-center gap-space-2">
