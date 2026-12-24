@@ -40,7 +40,7 @@ class ApprovalCustomerInfoResponse(BaseModel):
     public_id: str | None = Field(None, description="客户对外ID")
     account_name: str = Field(..., description="客户公司名称")
     industry: str | None = Field(None, description="所属行业")
-    industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息（名称与层级）")
+    industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息\uff08名称与层级\uff09")
     city: str | None = Field(None, description="所在城市")
     company_scale: str | None = Field(None, description="公司规模")
     source: str | None = Field(None, description="客户来源")

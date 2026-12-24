@@ -75,8 +75,8 @@ def _serialize_optional_datetime(value: object) -> str | None:
     return str(value)
 
 
-def _approval_industry_info(db: Any, codes: list[str]) -> dict[str, dict[str, Any]]:
-    """行业编码 → {code, name, primary_code, primary_name, secondary_name}，与客户接口的 industry_info 同一结构。"""
+def _approval_industry_info(db: Session, codes: list[str]) -> dict[str, dict[str, Any]]:
+    """行业编码 → {code, name, primary_code, primary_name, secondary_name}\uff0c与客户接口的 industry_info 同一结构。"""
     unique_codes = list(dict.fromkeys(codes))
     if not unique_codes:
         return {}
@@ -86,7 +86,7 @@ def _approval_industry_info(db: Any, codes: list[str]) -> dict[str, dict[str, An
         industries = industry_crud.get_by_codes_with_parent(db, unique_codes)
     except OperationalError as exc:
         db.rollback()
-        logger.warning("审批客户行业名称查询失败，已降级为只返回行业编码: %s", exc)
+        logger.warning("审批客户行业名称查询失败\uff0c已降级为只返回行业编码: %s", exc)
         return {}
     info: dict[str, dict[str, Any]] = {}
     for code, industry in industries.items():
@@ -1507,7 +1507,7 @@ class ApprovalCRUD:
                 "public_id": customer.public_id,
                 "account_name": customer.account_name,
                 "industry": customer.industry,
-                # 行业名称（和客户接口的 industry_info 同一结构）；审批单只拿到编码时前端只能显示编码
+                # 行业名称 (与客户接口的 industry_info 同一结构); 审批单只拿到编码时前端只能显示编码
                 "industry_info": (industries or {}).get(customer.industry) if customer.industry else None,
                 "city": customer.city,
                 "company_scale": customer.company_scale,
