@@ -1767,7 +1767,7 @@ onBeforeUnmount((): void => {
                         mode="readonly"
                         :files="getReissueInvoiceFiles(card)"
                         :show-header="false"
-                        empty-text="暂无重开发票文件"
+                        empty-text="还没有重开发票文件"
                         @download="handleDownloadReissueAttachment(card.reissue, $event)"
                       />
                     </div>
@@ -1806,7 +1806,7 @@ onBeforeUnmount((): void => {
                         mode="readonly"
                         :files="getRedOffsetFiles(redOffset)"
                         :show-header="false"
-                        empty-text="暂无红字发票文件"
+                        empty-text="还没有红字发票文件"
                         @download="handleDownloadRedOffsetAttachment(redOffset, $event)"
                       />
                     </div>
@@ -2311,7 +2311,7 @@ onBeforeUnmount((): void => {
           :required="true"
           :disabled="redOffsetting"
           :allow-download="false"
-          empty-text="暂无红字发票文件"
+          empty-text="还没有红字发票文件"
           :data-red-offset-file-error="redOffsetFileError !== '' ? 'true' : undefined"
           @upload="handleRedOffsetFileUpload"
           @remove="setRedOffsetFile(null)"
@@ -2459,7 +2459,7 @@ onBeforeUnmount((): void => {
           :required="true"
           :disabled="completingReissue"
           :allow-download="false"
-          empty-text="暂无红字发票文件"
+          empty-text="还没有红字发票文件"
           @upload="handleCompleteReissueFileUpload('red', $event)"
           @remove="setCompleteReissueFile('red', null)"
           @error="handleCompleteReissueFileError('red', $event)"

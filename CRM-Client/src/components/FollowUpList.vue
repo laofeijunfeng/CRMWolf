@@ -3,8 +3,7 @@
     <DataViewStatePanel
       :state="viewState"
       loading-type="list"
-      :empty-title="`暂无${recordLabel}`"
-      :empty-description="`点击上方按钮添加新的${recordLabel}`"
+      :empty-title="`还没有${recordLabel}`"
     >
     <div class="follow-up-list">
       <div
