@@ -26,8 +26,8 @@ from app.constants.business_types import ALL_BUSINESS_TYPES, BusinessType  # noq
 from app.core.database import Base  # noqa: E402
 from app.crud.approval import approval_crud  # noqa: E402
 from app.crud.contract import contract_crud  # noqa: E402
-from app.crud.payment import payment_plan_crud  # noqa: E402
 from app.crud.contract_revoke import PENDING_GUARD  # noqa: E402
+from app.crud.payment import payment_plan_crud  # noqa: E402
 from app.models.approval import (  # noqa: E402
     Approval,
     ApprovalAction,
@@ -37,11 +37,16 @@ from app.models.approval import (  # noqa: E402
     ApprovalRecord,
     ApprovalStatus,
 )
-from app.models.contract import Contract, ContractStatus  # noqa: E402
+from app.models.contract import Contract, ContractStatus, PaymentStatus  # noqa: E402
 from app.models.contract_change import ContractChangeRequest  # noqa: E402
 from app.models.contract_revoke import ContractRevokeRequest  # noqa: E402
 from app.models.customer import Customer  # noqa: E402
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress  # noqa: E402
+from app.models.deal_journey import (  # noqa: E402
+    CustomerDealJourney,
+    CustomerDealJourneyEvent,
+    DealJourneyStatus,
+)
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus  # noqa: E402
 from app.models.license_application import LicenseApplication, LicenseApplicationStatus  # noqa: E402
 from app.models.opportunity import Opportunity, OpportunityStatus  # noqa: E402
@@ -60,6 +65,7 @@ from app.services.contract_revoke import (  # noqa: E402
     ContractRevokeError,
     contract_revoke_service,
 )
+from app.services.deal_journey_service import deal_journey_service  # noqa: E402
 from app.services.file_storage import FileStorageService  # noqa: E402
 from app.services.opportunity_presenter import opportunity_loss_unavailable_reason  # noqa: E402
 
@@ -96,6 +102,8 @@ def db_session(monkeypatch, tmp_path):
         PaymentRecord.__table__,
         InvoiceApplication.__table__,
         LicenseApplication.__table__,
+        CustomerDealJourney.__table__,
+        CustomerDealJourneyEvent.__table__,
     ]
     seen_index_names: set[str] = set()
     removed_indexes: list[tuple[object, object]] = []
@@ -287,6 +295,43 @@ def test_revoke_lifecycle_approves_and_invalidates_unpaid_plans(db_session):
     payment_plan_crud.update_status(db_session, pending_plan)
     db_session.refresh(pending_plan)
     assert pending_plan.status == PaymentPlanStatus.INVALIDATED
+
+
+def test_revoke_approval_completes_the_journey_whose_other_contract_is_paid(db_session):
+    """CRM-311 acceptance 3: the revoke leaves the journey's contract scope, so the
+    journey completes the moment the revoke takes effect, not at the next payment."""
+    _make_flow(db_session)
+    journey = CustomerDealJourney(
+        team_id=TEAM_ID, customer_id=1, primary_opportunity_id=1, name="撤销后完成",
+        status=DealJourneyStatus.WON,
+    )
+    db_session.add(journey)
+    db_session.commit()
+    paid = _make_contract(
+        db_session, contract_number="CON-PAID-1", deal_journey_id=journey.id,
+        payment_status=PaymentStatus.COMPLETED,
+    )
+    blocking = _make_contract(db_session, contract_number="CON-BLOCK-1", deal_journey_id=journey.id)
+    _make_plan(db_session, blocking)
+    assert deal_journey_service.refresh_closure_status(db_session, journey.id).status == DealJourneyStatus.WON
+    db_session.commit()
+
+    revoke = contract_revoke_service.create_request(
+        db_session,
+        team_id=TEAM_ID,
+        contract_id=blocking.id,
+        actor_id=CREATOR_ID,
+        actor_name="测试销售",
+        reason="合同签错，重新签署",
+    )
+    _decide(db_session, revoke, ApprovalAction.APPROVE)
+
+    db_session.refresh(blocking)
+    db_session.refresh(journey)
+    assert blocking.status == ContractStatus.REVOKED
+    assert paid.payment_status == PaymentStatus.COMPLETED
+    assert journey.status == DealJourneyStatus.COMPLETED
+    assert journey.closed_at is not None
 
 
 def test_revoke_permissions_and_cross_team(db_session):

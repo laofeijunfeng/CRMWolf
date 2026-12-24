@@ -112,6 +112,9 @@ class ContractAdapter:
             actor_id=entity.creator_id,
             summary=f"合同签署\uff1a{entity.contract_name}",
         )
+        # The journey status is derived from its contracts; re-evaluate it in the
+        # same transaction so the board never lags behind the signed contract.
+        deal_journey_service.refresh_closure_status(db, entity.deal_journey_id)
 
     def on_rejected(self, db: Session, entity: Contract | None) -> None:
         if entity is None:  # E4 守卫

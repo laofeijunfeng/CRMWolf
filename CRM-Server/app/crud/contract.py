@@ -573,6 +573,9 @@ class ContractCRUD:
             actor_id=creator_id,
             summary=f"创建合同\uff1a{db_obj.contract_name}",
         )
+        # A new (unpaid) contract joins the journey: its derived status must be
+        # re-evaluated now, before this transaction commits (CRM-311).
+        deal_journey_service.refresh_closure_status(db, db_obj.deal_journey_id)
         db.commit()
         db.refresh(db_obj)
 
@@ -661,6 +664,7 @@ class ContractCRUD:
             actor_id=creator_id,
             summary=f"创建合同\uff1a{db_obj.contract_name}",
         )
+        deal_journey_service.refresh_closure_status(db, db_obj.deal_journey_id)
         db.commit()
         db.refresh(db_obj)
 
@@ -767,6 +771,12 @@ class ContractCRUD:
         # 软删除:设置 deleted_at 时间戳
         contract.deleted_at = business_now()
         contract.status = ContractStatus.DRAFT  # 合同状态回到草稿
+        deal_journey_id = contract.deal_journey_id
+        from app.services.deal_journey_service import deal_journey_service
+        # The deleted contract leaves the journey; re-derive the status in the
+        # same transaction so a journey can complete the moment its last
+        # unpaid draft disappears (CRM-311).
+        deal_journey_service.refresh_closure_status(db, deal_journey_id)
 
         db.commit()
         return True

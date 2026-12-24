@@ -13,9 +13,11 @@ from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from typing import SupportsFloat
 
     from sqlalchemy.orm import Session
+    from sqlalchemy.sql import ColumnElement
 
     from app.models.opportunity import Opportunity
 
@@ -128,6 +130,28 @@ def infer_active_opportunity_stage(opportunity: Opportunity | None) -> BoardStag
     return "closing_soon"
 
 
+def journey_contract_conditions(
+    *,
+    team_id: int,
+    journey_ids: Sequence[int],
+) -> list[ColumnElement[bool]]:
+    """Contracts that belong to the given journeys.
+
+    The board contract summary, cumulative progress and the closure status all
+    read contracts through this one scope: same team, linked to the journey,
+    not deleted, not revoked (CRM-311). A revoked contract no longer blocks the
+    journey from completing. Trade-party contracts keep the journey's customer
+    (``trade_party_customer_id`` is a separate column), so they are never
+    excluded here.
+    """
+    return [
+        Contract.team_id == team_id,
+        Contract.deleted_at.is_(None),
+        Contract.status != ContractStatus.REVOKED,
+        Contract.deal_journey_id.in_(journey_ids),
+    ]
+
+
 def load_contract_summaries(
     db: Session,
     team_id: int,
@@ -144,10 +168,7 @@ def load_contract_summaries(
             func.sum(case((Contract.signing_date.isnot(None), 1), else_=0)),
         )
         .filter(
-            Contract.team_id == team_id,
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
-            Contract.deal_journey_id.in_(journey_ids),
+            *journey_contract_conditions(team_id=team_id, journey_ids=journey_ids),
         )
         .group_by(Contract.deal_journey_id)
         .all()

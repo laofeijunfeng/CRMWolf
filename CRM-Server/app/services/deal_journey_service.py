@@ -539,6 +539,7 @@ class DealJourneyService:
         from app.models.contract import Contract, PaymentStatus
         from app.models.opportunity import Opportunity
         from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentRecord
+        from app.services.deal_journey_stage import journey_contract_conditions
 
         # Resolve only the ownership key before locking: a journey row lock here
         # would invert the customer -> source order used by payment writers.
@@ -574,24 +575,36 @@ class DealJourneyService:
             if closed_at is None:
                 closed_at = journey.closed_at if journey.status == status else business_now()
         else:
-            contracts = db.query(Contract).filter(
-                Contract.deal_journey_id == journey.id,
-                Contract.team_id == team_id,
-                Contract.customer_id == customer_id,
-                Contract.deleted_at.is_(None),
-            ).populate_existing().with_for_update().all()
-            if contracts and all(contract.payment_status == PaymentStatus.COMPLETED for contract in contracts):
-                confirmed_records = db.query(PaymentRecord.confirmed_time, PaymentRecord.payment_date).join(
-                    PaymentPlan, PaymentPlan.id == PaymentRecord.payment_plan_id,
-                ).join(Contract, Contract.id == PaymentPlan.contract_id).filter(
-                    PaymentRecord.deal_journey_id == journey.id,
-                    PaymentRecord.team_id == team_id,
-                    PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
-                    PaymentPlan.team_id == team_id,
-                    Contract.team_id == team_id,
+            # Ownership fence on top of the shared scope: the API can only link a
+            # contract to a journey of the same customer, so this never drops a
+            # real contract (trade-party ones included); it only stops a stray
+            # cross-customer link from closing this customer's journey.
+            contracts = (
+                db.query(Contract)
+                .filter(
+                    *journey_contract_conditions(team_id=team_id, journey_ids=[int(journey.id)]),
                     Contract.customer_id == customer_id,
-                    Contract.deleted_at.is_(None),
-                ).with_for_update().all()
+                )
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            if contracts and all(contract.payment_status == PaymentStatus.COMPLETED for contract in contracts):
+                confirmed_records = (
+                    db.query(PaymentRecord.confirmed_time, PaymentRecord.payment_date)
+                    .join(PaymentPlan, PaymentPlan.id == PaymentRecord.payment_plan_id)
+                    .join(Contract, Contract.id == PaymentPlan.contract_id)
+                    .filter(
+                        *journey_contract_conditions(team_id=team_id, journey_ids=[int(journey.id)]),
+                        Contract.customer_id == customer_id,
+                        PaymentRecord.deal_journey_id == journey.id,
+                        PaymentRecord.team_id == team_id,
+                        PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
+                        PaymentPlan.team_id == team_id,
+                    )
+                    .with_for_update()
+                    .all()
+                )
                 last_confirmed_at = max(
                     (row.confirmed_time for row in confirmed_records if row.confirmed_time is not None),
                     default=None,

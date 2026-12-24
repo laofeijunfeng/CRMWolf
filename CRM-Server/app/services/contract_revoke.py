@@ -235,6 +235,10 @@ class ContractRevokeService:
                 actor_id=revoke.creator_id,
                 summary=f"合同已撤销：{contract.contract_name}",
             )
+            # The revoked contract leaves the journey's scope (it no longer has to
+            # be paid); re-derive the journey status now instead of waiting for
+            # the next payment event (CRM-311).
+            deal_journey_service.refresh_closure_status(db, contract.deal_journey_id)
 
     def release_pending(self, revoke: ContractRevokeRequest) -> None:
         revoke.pending_guard = None

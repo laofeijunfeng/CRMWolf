@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 
 from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus, PaymentStatus
-from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.invoice import (
     InvoiceApplication,
     InvoiceApplicationStatus,
@@ -14,12 +13,14 @@ from app.models.invoice import (
     InvoiceReissueApplicationStatus,
 )
 from app.models.opportunity import Opportunity, OpportunityStatus
-from app.services.deal_journey_stage import current_opportunity_win_probability
+from app.services.deal_journey_stage import current_opportunity_win_probability, journey_contract_conditions
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from sqlalchemy.orm import Session
+
+    from app.models.deal_journey import CustomerDealJourney
 
 
 _DEAL_PERCENT = 50
@@ -72,15 +73,17 @@ def _deal_progress_percent(opportunity: Opportunity | None) -> int:
 
 def calculate_cumulative_progress_percent(
     *,
-    journey_status: str,
     primary_opportunity: Opportunity | None,
     contracts: Sequence[Contract],
     invoice_applications: Sequence[InvoiceApplication],
     invoice_validity: Sequence[bool] | None = None,
 ) -> int:
-    if journey_status == DealJourneyStatus.COMPLETED:
-        return 100
+    """Sum of the four milestones (deal 50, signed 20, invoiced 10, paid 20).
 
+    The status column never feeds this number: a journey that is already
+    ``COMPLETED`` but has no invoice yet reads 90, exactly as the milestone
+    rule says (CRM-311).
+    """
     signed = bool(contracts) and all(
         contract.status in {ContractStatus.SIGNED, ContractStatus.EFFECTIVE}
         for contract in contracts
@@ -129,12 +132,7 @@ def load_cumulative_progress_percentages(
     contracts_by_journey: dict[int, list[Contract]] = defaultdict(list)
     for contract in (
         db.query(Contract)
-        .filter(
-            Contract.team_id == team_id,
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
-            Contract.deal_journey_id.in_(journey_ids),
-        )
+        .filter(*journey_contract_conditions(team_id=team_id, journey_ids=journey_ids))
         .all()
     ):
         if contract.deal_journey_id is not None:
@@ -190,7 +188,6 @@ def load_cumulative_progress_percentages(
             for application in applications_for_journey
         ]
         progress[journey_id] = calculate_cumulative_progress_percent(
-            journey_status=journey.status,
             primary_opportunity=primary_opportunity_by_journey.get(journey_id),
             contracts=contracts_by_journey.get(journey_id, []),
             invoice_applications=applications_for_journey,

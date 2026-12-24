@@ -64,9 +64,8 @@ def _opportunity(
     )
 
 
-def _progress(opportunity: SimpleNamespace | None, *, journey_status: str = "ACTIVE", **facts) -> int:
+def _progress(opportunity: SimpleNamespace | None, **facts) -> int:
     return calculate_cumulative_progress_percent(
-        journey_status=journey_status,
         primary_opportunity=opportunity,
         contracts=facts.get("contracts", []),
         invoice_applications=facts.get("invoice_applications", []),
@@ -153,8 +152,10 @@ def test_lost_or_rejected_opportunity_has_no_deal_half_but_keeps_delivery_facts(
     assert _progress(opportunity, contracts=[_SIGNED]) == 20
 
 
-def test_cumulative_progress_completed_overrides_current_facts() -> None:
-    assert _progress(None, journey_status="COMPLETED") == 100
+def test_fully_paid_journey_without_invoice_reads_90_not_100() -> None:
+    """The status column never feeds the number: the invoice gap stays visible (CRM-311)."""
+    won = _opportunity(status=1, current_win_probability=30, win_probability=100)
+    assert _progress(won, contracts=[_PAID]) == 90
 
 
 def test_invoice_pending_reissue_invalidates_previous_completed_replacement() -> None:

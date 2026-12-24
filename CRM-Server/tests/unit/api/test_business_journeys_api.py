@@ -386,7 +386,100 @@ def test_progress_agrees_across_business_and_customer_reads_without_changing_sta
 
     journey.status = DealJourneyStatus.COMPLETED
     api_env.db.commit()
-    assert_progress(100, "completed")
+    # The status column changes the stage only; the number stays the milestone
+    # sum (deal 40 + signed 20 + invoiced 10 + paid 0), as CRM-311 requires.
+    assert_progress(70, "completed")
+
+
+def test_fully_paid_journey_with_a_revoked_sibling_moves_to_the_completed_column(api_env):
+    """Acceptance 2 + 3 of CRM-311 through the read APIs: the last confirmed payment
+    completes the journey even though a revoked sibling contract is still unpaid,
+    and the invoice gap stays visible as 90%."""
+    journey = seed_journey(api_env, status=DealJourneyStatus.WON)
+    opportunity = api_env.db.get(Opportunity, journey.primary_opportunity_id)
+    opportunity.status = 1
+    customer = api_env.db.get(Customer, journey.customer_id)
+    contract_kwargs = {
+        "team_id": 1,
+        "customer_id": customer.id,
+        "opportunity_id": opportunity.id,
+        "deal_journey_id": journey.id,
+        "user_count": 10,
+        "total_amount": Decimal("10000"),
+        "license_type": "SUBSCRIPTION",
+        "subscription_years": 1,
+        "standard_unit_price": Decimal("1000"),
+        "owner_id": "1",
+        "creator_id": "1",
+    }
+    paid = Contract(
+        contract_number="CONTRACT-PAID",
+        contract_name="已回清合同",
+        status=ContractStatus.SIGNED,
+        payment_status=PaymentStatus.COMPLETED,
+        total_paid_amount=Decimal("10000"),
+        signing_date=date(2026, 8, 1),
+        **contract_kwargs,
+    )
+    revoked = Contract(
+        contract_number="CONTRACT-REVOKED",
+        contract_name="已撤销合同",
+        status=ContractStatus.REVOKED,
+        payment_status=PaymentStatus.UNPAID,
+        **contract_kwargs,
+    )
+    api_env.db.add_all([paid, revoked])
+    api_env.db.flush()
+    plan = PaymentPlan(
+        team_id=1,
+        contract_id=paid.id,
+        deal_journey_id=journey.id,
+        plan_number="PLAN-PAID",
+        stage_name="全款",
+        planned_amount=Decimal("10000"),
+        due_date=date(2026, 9, 1),
+        status=PaymentPlanStatus.COMPLETED,
+    )
+    api_env.db.add(plan)
+    api_env.db.flush()
+    api_env.db.add(PaymentRecord(
+        team_id=1,
+        payment_plan_id=plan.id,
+        deal_journey_id=journey.id,
+        record_number="RECORD-PAID",
+        actual_amount=Decimal("10000"),
+        payment_date=date(2026, 9, 20),
+        creator_id="1",
+        confirmation_status=PaymentConfirmationStatus.CONFIRMED,
+        approval_phase=ApprovalPhase.APPROVED.value,
+        confirmed_time=datetime(2026, 9, 20, 15, 30),
+    ))
+    api_env.db.commit()
+
+    from app.services.deal_journey_service import deal_journey_service
+
+    # The payment write path calls this; here it stands in for the approval.
+    refreshed = deal_journey_service.refresh_closure_status(api_env.db, journey.id)
+    api_env.db.commit()
+    assert refreshed.status == DealJourneyStatus.COMPLETED
+
+    api_env.permissions = ["customer:view:all", "contract:view:all", "payment:view:all"]
+    board_body = api_env.client.get("/v1/business-journeys/board").json()
+    completed = next(column for column in board_body["columns"] if column["key"] == "completed")
+    assert [card["public_id"] for card in completed["cards"]] == [journey.public_id]
+    assert completed["count"] == 1
+    assert board_body["summary"]["completed_count"] == 1
+    assert board_body["summary"]["active_count"] == 0
+
+    list_body = api_env.client.get("/v1/business-journeys").json()
+    item = next(item for item in list_body["items"] if item["public_id"] == journey.public_id)
+    assert item["status"] == DealJourneyStatus.COMPLETED
+    assert item["current_board_stage"] == "completed"
+    assert item["current_board_stage_label"] == "已完成"
+    assert item["cumulative_progress_percent"] == 90
+    assert item["contract_summary"]["count"] == 1  # the revoked sibling is out of scope
+    assert item["payment_summary"]["remaining_amount"] == 0.0
+    assert item["closed_at"] == "2026-09-20T15:30:00"
 
 
 
