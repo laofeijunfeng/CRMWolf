@@ -535,6 +535,23 @@ def _lock_created_contract_for_file_commit(
     return locked
 
 
+def _discard_contract_after_file_failure(db: Session, contract: Contract, *, team_id: int) -> None:
+    """Remove a just-created contract whose attachment could not be stored.
+
+    ``contract_crud.create`` already committed the contract and re-derived its
+    journey status with that unpaid draft in scope. Removing the contract puts
+    the journey back where it was, so the status is re-derived again before the
+    commit (CRM-311).
+    """
+    from app.services.deal_journey_service import deal_journey_service
+
+    locked = _lock_created_contract_for_file_commit(db, contract, team_id=team_id)
+    deal_journey_id = locked.deal_journey_id
+    db.delete(locked)
+    deal_journey_service.refresh_closure_status(db, deal_journey_id)
+    db.commit()
+
+
 @router.post(
     "/",
     response_model=ContractResponse,
@@ -626,9 +643,7 @@ async def create_contract(
                 content=file_content,
             )
         except FileStorageError as file_error:
-            db_contract = _lock_created_contract_for_file_commit(db, db_contract, team_id=team_id)
-            db.delete(db_contract)
-            db.commit()
+            _discard_contract_after_file_failure(db, db_contract, team_id=team_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(file_error)
@@ -780,9 +795,7 @@ async def create_contract_from_opportunity(
                 content=file_content,
             )
         except FileStorageError as file_error:
-            db_contract = _lock_created_contract_for_file_commit(db, db_contract, team_id=team_id)
-            db.delete(db_contract)
-            db.commit()
+            _discard_contract_after_file_failure(db, db_contract, team_id=team_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(file_error)

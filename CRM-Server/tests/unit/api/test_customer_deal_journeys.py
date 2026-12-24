@@ -211,8 +211,10 @@ def test_customer_journey_amount_preserves_total_amount_contract(api_env):
 @pytest.mark.parametrize(
     ("status", "expected_progress", "expected_stage"),
     [
+        # No contract / invoice facts: only the deal half (20% win rate → 10) counts.
+        # A COMPLETED status no longer forces 100 (CRM-311); the stage still reads completed.
         (DealJourneyStatus.ACTIVE, 10, "early_communication"),
-        (DealJourneyStatus.COMPLETED, 100, "completed"),
+        (DealJourneyStatus.COMPLETED, 10, "completed"),
     ],
 )
 def test_list_and_detail_progress_without_milestone_facts(api_env, status, expected_progress, expected_stage):
