@@ -475,7 +475,7 @@ const handleTransferOwner = async (): Promise<void> => {
             v-for="run in runs"
             :key="run.public_id"
             :class="[
-              'grid grid-cols-1 items-center gap-2 rounded-lg border bg-background px-4 py-3 text-xs md:grid-cols-[140px_100px_1fr_170px_90px]',
+              'grid grid-cols-1 items-center gap-3 rounded-lg border bg-background px-4 py-3 text-xs md:grid-cols-[136px_92px_minmax(0,1fr)_minmax(0,220px)_72px]',
               run.dry_run ? 'border-dashed border-border bg-muted/20' : 'border-border',
             ]"
           >
@@ -495,13 +495,15 @@ const handleTransferOwner = async (): Promise<void> => {
                 · 估算 ¥{{ run.estimated_cost }}
               </div>
             </div>
-            <div>
+            <div class="min-w-0" :title="run.summary_text || undefined">
               <StatusBadge
                 type="automationRun"
                 :status="run.status"
-                :label="run.summary_text || undefined"
                 size="small"
               />
+              <div v-if="run.summary_text" class="mt-1 truncate text-muted-foreground">
+                {{ run.summary_text }}
+              </div>
             </div>
             <div class="flex md:justify-end">
               <RouterLink

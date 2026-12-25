@@ -29,9 +29,9 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import {
-  DataTableSearch,
   DataViewStatePanel,
   ErrorState,
+  InputField,
   LoadingSkeleton,
   SelectField,
   StatusBadge,
@@ -305,14 +305,14 @@ const handleDelete = async (item: AutomationListItem): Promise<void> => {
 
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
-          <DataTableSearch
-            v-model="searchQuery"
+          <InputField
+            :model-value="searchQuery"
+            type="search"
             placeholder="搜索自动化名称或一句话规则"
-            :collapsible="false"
-            @search="(v) => { searchQuery = v }"
-            @clear="searchQuery = ''"
+            aria-label="搜索自动化名称或一句话规则"
+            class="w-full sm:w-72"
+            @update:model-value="(v) => { searchQuery = String(v) }"
           />
-
           <Popover>
             <PopoverTrigger as-child>
               <Button type="button" variant="outline" size="sm">
@@ -476,13 +476,16 @@ const handleDelete = async (item: AutomationListItem): Promise<void> => {
                     {{ formatShortTime(item.last_run.created_time) }}
                     <span v-if="item.last_run.elapsed_ms"> · {{ formatElapsed(item.last_run.elapsed_ms) }}</span>
                   </div>
-                  <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                    <StatusBadge
-                      type="automationRun"
-                      :status="item.last_run.status"
-                      :label="item.last_run.summary_text || undefined"
-                      size="small"
-                    />
+                  <div class="mt-1 flex flex-col items-start gap-1">
+                    <div class="max-w-full overflow-hidden" :title="item.last_run.summary_text || undefined">
+                      <StatusBadge
+                        type="automationRun"
+                        :status="item.last_run.status"
+                        :label="item.last_run.summary_text || undefined"
+                        size="small"
+                        class="max-w-full truncate"
+                      />
+                    </div>
                     <RouterLink
                       :to="`/settings/automation/${item.public_id}/runs/${item.last_run.public_id}`"
                       class="text-primary hover:underline"
@@ -504,6 +507,7 @@ const handleDelete = async (item: AutomationListItem): Promise<void> => {
                   :model-value="item.enabled"
                   :disabled="!canPublish || item.status === 'draft' || actionBusyId === item.public_id"
                   :aria-label="`切换启用状态：${item.name}`"
+                  class="!min-h-0 !min-w-0"
                   @update:model-value="(val) => handleToggleEnable(item, Boolean(val))"
                 />
               </div>
