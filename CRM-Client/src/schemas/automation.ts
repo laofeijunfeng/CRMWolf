@@ -89,7 +89,7 @@ export const AutomationCatalogObjectSchema = z.object({
 export const AutomationCatalogActionSchema = z.object({
   key: z.string(),
   label: z.string(),
-  level: z.enum(['auto', 'confirm', 'disallowed']),
+  level: z.enum(['auto', 'confirm', 'forbidden']),
   description: z.string().optional(),
 })
 
@@ -101,7 +101,7 @@ export const AutomationCatalogSchema = z.object({
   actions: z.object({
     auto: z.array(AutomationCatalogActionSchema),
     confirm: z.array(AutomationCatalogActionSchema),
-    disallowed: z.array(AutomationCatalogActionSchema),
+    forbidden: z.array(AutomationCatalogActionSchema),
   }),
   schedule_times: z.array(z.string()),
   weekdays: z.array(z.object({ value: z.number(), label: z.string() })),

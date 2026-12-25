@@ -48,7 +48,7 @@ const fieldMeta = (fieldName: string): AutomationCatalogField | undefined =>
 const operatorOptionsFor = (fieldName: string): { value: string; label: string }[] => {
   const ops = fieldMeta(fieldName)?.operators ?? []
   if (ops.length === 0) return [{ value: 'eq', label: OPERATOR_LABELS['eq'] ?? '等于' }]
-  return ops.map((op) => ({ value: String(op.value), label: op.label || OPERATOR_LABELS[String(op.value)] || String(op.value) }))
+  return ops.map((op) => ({ value: String(op.value), label: op.label !== '' ? op.label : (OPERATOR_LABELS[String(op.value)] ?? String(op.value)) }))
 }
 
 const addCondition = (): void => {

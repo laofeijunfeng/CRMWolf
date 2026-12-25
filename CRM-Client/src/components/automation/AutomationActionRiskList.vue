@@ -79,7 +79,7 @@ const toggleWrite = (key: string, checked: boolean): void => {
       </div>
       <p class="text-xs text-muted-foreground">以下高风险变更不会由自动化执行或发起。</p>
       <ul class="mt-1 flex flex-col gap-1.5 text-xs text-muted-foreground">
-        <li v-for="act in actions.disallowed" :key="act.key" class="rounded-md border border-dashed border-border px-2.5 py-1.5">
+        <li v-for="act in actions.forbidden" :key="act.key" class="rounded-md border border-dashed border-border px-2.5 py-1.5">
           {{ act.label }}
         </li>
       </ul>
