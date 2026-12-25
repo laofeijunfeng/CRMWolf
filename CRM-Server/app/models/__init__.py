@@ -23,6 +23,21 @@ from app.models.assistant_settings import (
 )
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
+from app.models.automation import (
+    Automation,
+    AutomationConfirmation,
+    AutomationConfirmationStatus,
+    AutomationEvent,
+    AutomationEventStatus,
+    AutomationKind,
+    AutomationRun,
+    AutomationRunStatus,
+    AutomationRunStep,
+    AutomationStatus,
+    AutomationStepStatus,
+    AutomationTriggerKind,
+    AutomationVersion,
+)
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
 from app.models.contract_change import ContractChangeRequest
@@ -117,8 +132,6 @@ from app.models.procurement import (
     StageTemplateChangeLog,
 )
 from app.models.product import Product, ProductModule, ProductModuleRole
-from app.models.reminder_rule import ReminderRule as ReminderRule
-from app.models.reminder_rule_run import ReminderRuleRun as ReminderRuleRun
 from app.models.role import Role
 from app.models.role_permission import RolePermission
 from app.models.sales_commitment import (
@@ -181,6 +194,19 @@ __all__ = [
     "AssistantUncoveredQuestion",
     "AssistantUserPreference",
     "AssistantWaitingType",
+    "Automation",
+    "AutomationConfirmation",
+    "AutomationConfirmationStatus",
+    "AutomationEvent",
+    "AutomationEventStatus",
+    "AutomationKind",
+    "AutomationRun",
+    "AutomationRunStatus",
+    "AutomationRunStep",
+    "AutomationStatus",
+    "AutomationStepStatus",
+    "AutomationTriggerKind",
+    "AutomationVersion",
     "CommandExecution",
     "CommandExecutionStatus",
     "CompanyScale",

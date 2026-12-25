@@ -423,6 +423,7 @@ class DealJourneyService:
 
         if journey.last_event_at is None or normalized_event_time > journey.last_event_at:
             journey.last_event_at = normalized_event_time
+        self._enqueue_automation_event(db, event, metadata=metadata)
         return event
 
     def _upsert_event_evidence(self, db: Session, event: CustomerDealJourneyEvent) -> None:
@@ -436,6 +437,35 @@ class DealJourneyService:
                 customer_vector_document_service.upsert_deal_journey_event(db, event, commit=False)
         except Exception:
             logger.exception("成交旅程事件证据元数据写入失败: event_id=%s", event.id)
+
+    @staticmethod
+    def _enqueue_automation_event(
+        db: Session,
+        event: CustomerDealJourneyEvent,
+        *,
+        metadata: JsonObject | None = None,
+    ) -> None:
+        if (
+            event.event_type == DealJourneyEventType.ACTIVITY_ADDED
+            and isinstance(metadata, dict)
+            and metadata.get("submission_source") == "AUTOMATION"
+        ):
+            return
+        from app.services.automation.events import enqueue_deal_journey_event
+
+        enqueue_deal_journey_event(
+            db,
+            team_id=int(event.team_id),
+            customer_id=int(event.customer_id),
+            deal_journey_id=int(event.deal_journey_id),
+            event_type=str(event.event_type),
+            source_type=str(event.source_type),
+            source_id=int(event.source_id) if event.source_id is not None else None,
+            event_time=event.event_time,
+            actor_id=str(event.actor_id) if event.actor_id is not None else None,
+            summary=str(event.summary) if event.summary is not None else None,
+            metadata=metadata,
+        )
 
     def record_opportunity_created(self, db: Session, opportunity, actor_id: str | None = None) -> None:
         journey = self.ensure_for_opportunity(db, opportunity, actor_id)

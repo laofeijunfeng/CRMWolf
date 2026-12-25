@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from time import monotonic
 from typing import Any, Literal, TypeVar
 
@@ -77,6 +78,14 @@ class AssistantLLMError(RuntimeError):
         self.provider_error_param = provider_error_param
         self.schema_protocol_rejected = schema_protocol_rejected
 
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    estimated: bool = False
 
 class AssistantModelTransport:
     """At most two inference calls sharing one timeout and the enclosing turn budget."""
@@ -183,6 +192,123 @@ class AssistantModelTransport:
             raise AssistantLLMError(f"{error_prefix}：AI 请求失败", code=AssistantFailureCode.UPSTREAM_UNAVAILABLE,
                                     cause=exc) from exc
 
+    async def ainvoke_structured_with_usage(
+        self,
+        *,
+        api_host: str,
+        api_key: str,
+        model: str,
+        temperature: float,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[ResultT],
+        error_prefix: str,
+        timeout_seconds: float | None = None,
+        output_mode: OutputMode = "json_object",
+        stage: str | None = None,
+    ) -> tuple[ResultT, TokenUsage]:
+        """Non-streaming structured call returning parsed model and provider token usage."""
+        started = monotonic()
+        limit = timeout_seconds if timeout_seconds is not None else _DEFAULT_CALL_TIMEOUT_SECONDS
+        deadline = started + limit
+        model_stage = _model_stage(stage, error_prefix)
+        if not api_host or not api_key or not model:
+            raise AssistantLLMError(f"{error_prefix}：AI 配置不完整", code=AssistantFailureCode.CONFIGURATION_ERROR)
+        if output_mode not in {"json_object", "json_schema"}:
+            raise AssistantLLMError(f"{error_prefix}：结构化协议无效", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR)
+        payload = _request_payload(
+            model=model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_model=response_model,
+            stream=False,
+            output_mode=output_mode,
+        )
+        for attempt in range(1, 3):
+            attempt_started = monotonic()
+            remaining = deadline - attempt_started
+            if remaining <= 0:
+                raise AssistantLLMError(f"{error_prefix}：AI 请求超时", code=AssistantFailureCode.UPSTREAM_TIMEOUT)
+            outcome = AssistantFailureCode.INTERNAL_ERROR.value
+            try:
+                try:
+                    async with asyncio.timeout(remaining):
+                        async with httpx.AsyncClient(timeout=remaining, trust_env=False) as client:
+                            response = await client.post(
+                                f"{api_host.rstrip('/')}/chat/completions",
+                                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                                json=payload,
+                            )
+                    failure = _status_failure(response, error_prefix, api_key)
+                    if failure is not None:
+                        raise failure
+                    parsed, usage = _parse_structured_with_usage(
+                        response,
+                        response_model,
+                        error_prefix,
+                        prompt_text=f"{system_prompt}\n{user_prompt}",
+                    )
+                    if monotonic() - attempt_started >= remaining:
+                        raise AssistantLLMError(
+                            f"{error_prefix}：AI 请求超时",
+                            code=AssistantFailureCode.UPSTREAM_TIMEOUT,
+                        )
+                    outcome = "success"
+                    return parsed, usage
+                except (httpx.TimeoutException, TimeoutError) as exc:
+                    outcome = AssistantFailureCode.UPSTREAM_TIMEOUT.value
+                    raise AssistantLLMError(
+                        f"{error_prefix}：AI 请求超时",
+                        code=AssistantFailureCode.UPSTREAM_TIMEOUT,
+                        cause=exc,
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    outcome = AssistantFailureCode.UPSTREAM_UNAVAILABLE.value
+                    raise AssistantLLMError(
+                        f"{error_prefix}：AI 请求失败",
+                        code=AssistantFailureCode.UPSTREAM_UNAVAILABLE,
+                        cause=exc,
+                    ) from exc
+                except AssistantLLMError as exc:
+                    outcome = exc.code.value
+                    raise
+                finally:
+                    _record_model_call(
+                        stage=model_stage,
+                        duration_ms=round((monotonic() - attempt_started) * 1000),
+                        attempt=attempt,
+                        result=outcome,
+                    )
+            except AssistantLLMError as exc:
+                if attempt == 2:
+                    raise
+                if exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID and _is_bounded_correction(exc):
+                    validation_errors = exc.cause.errors(
+                        include_input=False, include_context=False, include_url=False
+                    )[:12]
+                    errors = [
+                        {
+                            "path": [
+                                part if isinstance(part, int) else (_safe_token(part) or "<field>")
+                                for part in e["loc"][:12]
+                            ],
+                            "type": e["type"],
+                        }
+                        for e in validation_errors
+                    ]
+                    payload["messages"].append(
+                        {
+                            "role": "user",
+                            "content": "上一份 JSON 未通过契约校验："
+                            + json.dumps(errors, ensure_ascii=False)
+                            + "。请按系统 schema 从原始业务输入重新生成；遵守字段类型与枚举，不补造事实。",
+                        }
+                    )
+                else:
+                    raise
+        raise AssertionError("unreachable")
+
 
 def _safe_token(value: object) -> str | None:
     if isinstance(value, str) and len(value) <= 160 and all(
@@ -275,6 +401,48 @@ def _parse_structured(response: httpx.Response, response_model: type[ResultT], e
         raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
                                 cause=exc) from exc
     return _validate_content(content, response_model, error_prefix)
+
+
+def _parse_structured_with_usage(
+    response: httpx.Response,
+    response_model: type[ResultT],
+    error_prefix: str,
+    *,
+    prompt_text: str,
+) -> tuple[ResultT, TokenUsage]:
+    try:
+        body = response.json()
+        choice = body["choices"][0]
+        if choice.get("finish_reason") not in {None, "stop"} or choice["message"].get("refusal"):
+            raise ValueError("incomplete or refused response")
+        content = choice["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise AssistantLLMError(
+            f"{error_prefix}：结构化输出无效",
+            code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
+            cause=exc,
+        ) from exc
+    parsed = _validate_content(content, response_model, error_prefix)
+    raw_usage = body.get("usage") if isinstance(body, dict) else None
+    if isinstance(raw_usage, dict):
+        prompt_tokens = int(raw_usage.get("prompt_tokens") or 0)
+        completion_tokens = int(raw_usage.get("completion_tokens") or 0)
+        total_tokens = int(raw_usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+        if prompt_tokens > 0 or completion_tokens > 0 or total_tokens > 0:
+            return parsed, TokenUsage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                estimated=False,
+            )
+    est_prompt = max(1, len(prompt_text) // 2)
+    est_completion = max(1, len(str(content or "")) // 2)
+    return parsed, TokenUsage(
+        prompt_tokens=est_prompt,
+        completion_tokens=est_completion,
+        total_tokens=est_prompt + est_completion,
+        estimated=True,
+    )
 
 
 def team_model_credentials(db: Any, team_id: int) -> tuple[str, str, str]:  # noqa: ANN401

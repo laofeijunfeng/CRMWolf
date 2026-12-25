@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ArrowLeft, Info } from 'lucide-vue-next'
+import automationApi from '@/api/automation'
+import type { AutomationTemplate } from '@/schemas/automation'
+import AutomationTemplateCard from '@/components/automation/AutomationTemplateCard.vue'
+import { Button } from '@/components/ui/button'
+import { ErrorState, LoadingSkeleton } from '@/components/crmwolf'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { useSettingsAccess } from '@/composables/useSettingsAccess'
+import { getSettingsNavigationItem } from '@/settingsNavigation'
+import { usePermissionStore } from '@/stores/permissions'
+import { toFeedbackError, type FeedbackError } from '@/types/feedback'
+import SettingsContent from '@/views/settings/SettingsContent.vue'
+
+usePageTitle()
+
+const router = useRouter()
+const permissionStore = usePermissionStore()
+const { canAccess } = useSettingsAccess()
+
+const settingsItem = getSettingsNavigationItem('automation')
+const canCreate = computed(
+  () =>
+    settingsItem !== undefined
+    && canAccess(settingsItem)
+    && permissionStore.hasPermission('automation:create'),
+)
+
+const templates = ref<AutomationTemplate[]>([])
+const loading = ref(false)
+const loadError = ref<FeedbackError | null>(null)
+
+const businessTemplates = computed(() => templates.value.filter((t) => t.category !== 'base'))
+const baseTemplates = computed(() => templates.value.filter((t) => t.category === 'base'))
+
+const loadTemplates = async (): Promise<void> => {
+  loading.value = true
+  loadError.value = null
+  try {
+    templates.value = await automationApi.templates()
+  } catch (err) {
+    loadError.value = toFeedbackError(err, '加载自动化模板失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  if (canCreate.value) {
+    void loadTemplates()
+  }
+})
+
+const selectTemplate = (tpl: AutomationTemplate): void => {
+  void router.push({ path: '/settings/automation/new/edit', query: { template: tpl.key } })
+}
+</script>
+
+<template>
+
+  <SettingsContent ariaLabel="选择自动化模板">
+    <ErrorState
+      v-if="!canCreate"
+      variant="forbidden"
+      title="无权新建自动化"
+      description="当前角色缺少「新建自动化」权限，请联系团队管理员授权。"
+    />
+
+    <template v-else>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="-ml-2 mb-1"
+            @click="router.push('/settings/automation')"
+          >
+            <ArrowLeft class="mr-1 size-4" aria-hidden="true" />
+            返回自动化列表
+          </Button>
+          <h1 class="text-xl font-semibold tracking-tight text-foreground">选择一个助手型流程模板</h1>
+          <p class="mt-1 text-sm text-muted-foreground">
+            首版自动化以结构化模板配置为主，先跑通关键业务场景，所有 CRM 写入动作都会先交由人工确认。
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
+        <Info class="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden="true" />
+        <span>
+          范围说明：助手型流程支持只读查数、发送飞书卡片，以及需人工确认的新增客户动态、新建跟进任务、补充联系人资料；暂不开放修改合同/回款/发票或自动发起审批。
+        </span>
+      </div>
+
+      <ErrorState
+        v-if="loadError"
+        :title="loadError.title"
+        :description="loadError.description"
+        @retry="loadTemplates"
+      />
+
+      <LoadingSkeleton v-else-if="loading" :rows="4" />
+
+      <template v-else>
+        <section class="flex flex-col gap-3">
+          <h2 class="text-sm font-semibold text-foreground">业务场景模板</h2>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <AutomationTemplateCard
+              v-for="tpl in businessTemplates"
+              :key="tpl.key"
+              :template="tpl"
+              @select="selectTemplate"
+            />
+          </div>
+        </section>
+
+        <section v-if="baseTemplates.length > 0" class="flex flex-col gap-3">
+          <h2 class="text-sm font-semibold text-foreground">基础定时提醒</h2>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <AutomationTemplateCard
+              v-for="tpl in baseTemplates"
+              :key="tpl.key"
+              :template="tpl"
+              @select="selectTemplate"
+            />
+          </div>
+        </section>
+      </template>
+    </template>
+  </SettingsContent>
+</template>

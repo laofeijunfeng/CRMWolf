@@ -174,6 +174,25 @@ class Settings(BaseSettings):
     AI_HTTP_READ_TIMEOUT_SECONDS: float = 75.0  # 流式读超时,需与 AGENT_STRUCTURED_STREAM_CHUNK_TIMEOUT 对齐
     AI_HTTP_POOL_TIMEOUT_SECONDS: float = 5.0
 
+    # 自动化运行时默认配置（团队可通过 crm_system_configs ConfigType.AUTOMATION 覆盖）
+    AUTOMATION_SCHEDULER_INTERVAL_SECONDS: int = 900  # 定时触发扫描间隔（15 分钟）
+    AUTOMATION_RECOVERY_ENABLED: bool = True
+    AUTOMATION_RECOVERY_INTERVAL_SECONDS: int = 15  # 事件消费/租约恢复/过期/清理扫描间隔
+    AUTOMATION_RECOVERY_BATCH_SIZE: int = 20
+    AUTOMATION_MAX_RETRIES: int = 3  # 可重试错误最大重试次数（共 4 次尝试）
+    AUTOMATION_RETRY_BACKOFF_SECONDS: tuple[int, ...] = (30, 120, 480)
+    AUTOMATION_LEASE_SECONDS: int = 120
+    AUTOMATION_DEFAULT_MAX_STEPS: int = 6
+    AUTOMATION_DEFAULT_TIMEOUT_SECONDS: int = 60
+    AUTOMATION_DEFAULT_COST_LIMIT: float = 0.50
+    AUTOMATION_DEFAULT_MAX_CONCURRENCY: int = 3
+    AUTOMATION_DEFAULT_DAILY_RUN_LIMIT: int = 200
+    AUTOMATION_RETENTION_DAYS: int = 90
+    AUTOMATION_CONFIRMATION_TTL_DAYS: int = 7
+    # 估算单价（元 / 百万 token，供模型用量估算成本，页面注明「估算」）
+    AUTOMATION_INPUT_COST_PER_MTOK: float = 4.0
+    AUTOMATION_OUTPUT_COST_PER_MTOK: float = 12.0
+
     def get_database_url(self) -> str:
         """获取数据库连接 URL, 支持密码特殊字符和 Docker secrets"""
         # 如果直接配置了 DATABASE_URL, 优先使用

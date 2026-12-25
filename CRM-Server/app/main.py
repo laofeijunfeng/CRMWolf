@@ -64,7 +64,7 @@ from app.api.deployment import router as deployment_router  # 新增
 from app.api.frontend_logs import router as frontend_logs_router
 from app.api.im_bots import router as im_bots_router
 from app.api.license_application import router as license_application_router  # 新增
-from app.api.reminder_rules import router as reminder_rules_router
+from app.api.automations import router as automations_router
 from app.api.workflows import router as workflows_router
 from app.core.exceptions import (
     AppException,
@@ -132,7 +132,7 @@ api_router.include_router(customer_trade_parties.router)
 api_router.include_router(customer_activities.router)
 api_router.include_router(opportunities.router)
 api_router.include_router(workflows_router)
-api_router.include_router(reminder_rules_router)
+api_router.include_router(automations_router)
 api_router.include_router(opportunities.analytics_router)
 api_router.include_router(filter_options.router)
 api_router.include_router(contracts.router)
@@ -231,9 +231,11 @@ async def startup_event():
         start_outbound_notification_recovery_scheduler,
     )
     start_outbound_notification_recovery_scheduler()
-    logger.info("启动提醒规则扫描...")
-    from app.tasks.reminder_rule_scheduler import start_reminder_rule_scheduler
-    start_reminder_rule_scheduler()
+    logger.info("启动自动化定时扫描与恢复调度...")
+    from app.tasks.automation_recovery import start_automation_recovery_scheduler
+    from app.tasks.automation_scheduler import start_automation_scheduler
+    start_automation_scheduler()
+    start_automation_recovery_scheduler()
 
     from app.tasks.assistant_turn_recovery import start_assistant_turn_recovery
     start_assistant_turn_recovery()
@@ -273,10 +275,12 @@ async def shutdown_event():
     from app.tasks.outbound_notification_recovery import (
         stop_outbound_notification_recovery_scheduler,
     )
-    from app.tasks.reminder_rule_scheduler import stop_reminder_rule_scheduler
+    from app.tasks.automation_recovery import stop_automation_recovery_scheduler
+    from app.tasks.automation_scheduler import stop_automation_scheduler
 
     stop_customer_activity_ai_job_recovery_scheduler()
-    stop_reminder_rule_scheduler()
+    stop_automation_scheduler()
+    stop_automation_recovery_scheduler()
     stop_customer_enrichment_recovery_scheduler()
     stop_customer_enrichment_backfill_scheduler()
     stop_customer_enrichment_reconciliation_scheduler()

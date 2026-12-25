@@ -1022,6 +1022,22 @@ class OpportunityCRUD:
         opportunity.current_win_probability = new_snapshot.win_probability
         opportunity.current_stage_entered_at = new_snapshot.entered_at
         _bump_opportunity_version(opportunity)
+        from app.models.deal_journey import DealJourneyEventType, DealJourneySourceType
+        from app.services.automation.events import enqueue_deal_journey_event
+
+        enqueue_deal_journey_event(
+            db,
+            team_id=int(opportunity.team_id),
+            customer_id=int(opportunity.customer_id),
+            deal_journey_id=opportunity.deal_journey_id,
+            event_type=DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED,
+            source_type=DealJourneySourceType.OPPORTUNITY_STAGE_SNAPSHOT,
+            source_id=int(new_snapshot.id),
+            event_time=new_snapshot.entered_at,
+            actor_id=str(operator_id),
+            summary=f"商机进入初始阶段: {new_snapshot.stage_name}",
+            metadata={"opportunity_id": int(opportunity.id), "stage_name": new_snapshot.stage_name},
+        )
 
         db.commit()
         db.refresh(opportunity)

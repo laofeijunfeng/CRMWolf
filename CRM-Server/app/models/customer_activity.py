@@ -49,7 +49,7 @@ class CustomerActivity(Base):
         String(30),
         nullable=False,
         default=CustomerActivitySubmissionSource.FORM.value,
-        comment="活动提交来源\uff1aAGENT/ASSISTANT_2/FORM/CUTOVER_MIGRATION",
+        comment="活动提交来源\uff1aAGENT/ASSISTANT_2/FORM/CUTOVER_MIGRATION/AUTOMATION",
     )
     submission_id = Column(String(120), nullable=True, comment="提交幂等ID\uff1bASSISTANT_2 必填")
     submission_fingerprint = Column(String(64), nullable=True, comment="提交请求指纹\uff1bASSISTANT_2 必填")
@@ -90,7 +90,7 @@ class CustomerActivity(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "submission_source IN ('AGENT', 'ASSISTANT_2', 'FORM', 'CUTOVER_MIGRATION')",
+            "submission_source IN ('AGENT', 'ASSISTANT_2', 'FORM', 'CUTOVER_MIGRATION', 'AUTOMATION')",
             name="ck_customer_activity_submission_source",
         ),
         CheckConstraint(
