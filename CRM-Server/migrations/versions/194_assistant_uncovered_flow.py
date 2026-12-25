@@ -1,7 +1,7 @@
 """CRM-307: uncovered-questions workflow columns/index and trace-export entry index.
 
-Revision ID: 193_assistant_uncovered_flow
-Revises: 192_deal_journey_completion_realign
+Revision ID: 194_assistant_uncovered_flow
+Revises: 193_automations
 
 Upgrade adds structured tags, workflow status (backfilled to ``OPEN`` for existing rows) and resolution
 fields to ``crm_assistant_uncovered_questions``, plus ``idx_assistant_uncovered_team_status_time`` for
@@ -23,8 +23,8 @@ from alembic import op
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-revision: str = "193_assistant_uncovered_flow"
-down_revision: str | None = "192_deal_journey_completion_realign"
+revision: str = "194_assistant_uncovered_flow"
+down_revision: str | None = "193_automations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

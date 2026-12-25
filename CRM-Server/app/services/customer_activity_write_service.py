@@ -257,6 +257,92 @@ class CustomerActivityWriteService:
             db.rollback()
             raise
 
+    def create_pending_from_automation(
+        self,
+        db: Session,
+        *,
+        obj_in: CustomerActivityCreate,
+        customer_id: int,
+        creator_id: str,
+        team_id: int,
+        submission_id: str,
+        operator_name: str | None = None,
+        owner_id: str | None = None,
+        before_commit: CustomerActivityBeforeCommit | None = None,
+    ) -> CustomerActivityWriteResult:
+        """Save an automation-confirmed activity and durable AIJob atomically with caller before_commit."""
+
+        submission_fingerprint = _form_submission_fingerprint(
+            obj_in=obj_in,
+            customer_id=customer_id,
+            team_id=team_id,
+        )
+        existing = self.activity_crud.get_by_submission_id(
+            db, team_id=team_id, submission_id=submission_id
+        )
+        if existing is not None:
+            if existing.submission_source != CustomerActivitySubmissionSource.AUTOMATION.value:
+                raise CustomerActivitySubmissionConflictError(
+                    "submission_id 已被其他来源请求使用\uff0c不能复用。"
+                )
+            ai_job = self.ai_job_crud.get_by_identity(
+                db,
+                team_id=team_id,
+                activity_id=int(existing.id),
+                activity_revision=int(existing.activity_revision or 1),
+            )
+            return CustomerActivityWriteResult(
+                activity=existing,
+                activity_revision=int(existing.activity_revision or 1),
+                post_commit_job=None,
+                ai_job=(
+                    CustomerActivityAIJobRequest(job_public_id=ai_job.public_id, team_id=team_id)
+                    if ai_job is not None
+                    else None
+                ),
+            )
+
+        try:
+            activity = self.activity_crud.create(
+                db=db,
+                obj_in=obj_in,
+                customer_id=customer_id,
+                creator_id=creator_id,
+                team_id=team_id,
+                operator_name=operator_name,
+                original_lead_id=None,
+                owner_id=owner_id,
+                submission_source=CustomerActivitySubmissionSource.AUTOMATION.value,
+                submission_id=submission_id,
+                submission_fingerprint=submission_fingerprint,
+                commit=False,
+            )
+            activity.processing_status = CustomerActivityProcessingStatus.PENDING.value
+            activity.processing_error = None
+            activity.processed_at = None
+            activity.effectiveness_status = CustomerActivityEffectivenessStatus.PENDING.value
+            activity.effectiveness_score = None
+            activity.effectiveness_is_valid = None
+            activity.effectiveness_reason = None
+            activity.effectiveness_detail_json = None
+            activity.effectiveness_evaluated_time = None
+            activity.effectiveness_error_message = None
+            ai_job = self.ai_job_service.enqueue_in_transaction(db, activity=activity)
+            result = CustomerActivityWriteResult(
+                activity=activity,
+                activity_revision=int(activity.activity_revision or 1),
+                post_commit_job=None,
+                ai_job=ai_job,
+            )
+            if before_commit is not None:
+                before_commit(result)
+            db.commit()
+            db.refresh(activity)
+            return result
+        except Exception:
+            db.rollback()
+            raise
+
     def create_final_from_agent(
         self,
         db: Session,

@@ -94,7 +94,7 @@
 - 每种循环结果都写 `loop_trace` 与 `loop_outcome`（含写入提名与回答等待；切换前记录的转交写入仍可读）；同一条目重试把已完成的记录留在历史里。「这一轮的记录」只对该会话的 owner 可读，切换前的记录按原样可读，校验不过的记录丢弃并计数。
 - 所有只读结果都签发重新回答动作；操作行为有用、没用、复制、重新回答、编辑重问、这一轮的记录。模型没回应是独立终态（`error`），回答如实说明，不再说「已到步数或时长上限」。门槛选择后的回答写明「口径由你确认」，出处后缀「门槛由你确认」。
 - 答不了的五种原因（`not_in_crm`、`unsupported_combination`、`permission_denied`、`not_found`、`out_of_scope`）均按 `(team_id, entry_public_id)` 记入没覆盖问题表（含 `tags_json` 与 `status`，不含用户原句），按业务时区 ISO 周分原因与状态统计。管理员在「设置 → 待补问题闭环」（`/settings/uncovered-questions`）跟进流转，标记已解决需登记处理类型（`registry` 校验注册表 / `query`）、能力引用与回归用例名；管理员亦可通过 `GET /v1/assistant/traces/export` 导出白名单追踪标签。
-- 评测经完整入口执行：固定脚本版与独立页面-助手同数套件（`test_assistant_page_parity_suite.py`）随单测在每次改动时运行且必须全过，含按对象/字段/口径/权限切片及 `write_gate`、`no_business_writes` 判据；真实模型版在发布前手动运行并通过 `scripts/check_assistant_loop_live_eval_gate.py` 校验已确认达标线。决策依据：`docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md`。迁移 191 建没覆盖问题表；迁移 193 追加待补闭环列/索引与条目导出索引。
+- 评测经完整入口执行：固定脚本版与独立页面-助手同数套件（`test_assistant_page_parity_suite.py`）随单测在每次改动时运行且必须全过，含按对象/字段/口径/权限切片及 `write_gate`、`no_business_writes` 判据；真实模型版在发布前手动运行并通过 `scripts/check_assistant_loop_live_eval_gate.py` 校验已确认达标线。决策依据：`docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md`。迁移 191 建没覆盖问题表；迁移 194 追加待补闭环列/索引与条目导出索引。
 
 ## 销售助手记录：先查再写（CRM-296）
 
@@ -148,6 +148,13 @@
 - 口径登记经管理员批准后生效（ADR 0011 第 3 条「经管理员登记后生效」的落地）：申请行本身就是团队的登记口径，不另建登记表、不写回代码里的登记。批准时服务端用 CRM-305 的登记校验这份口径（`data/measures.validate_registered_query`：对象有主题、度量两侧字段与规则已登记、门槛字段是已登记的金额或数量字段），同一对象同一门槛已有生效口径时不重复通过；不通过则保持待处理并说明原因。存库的口径是 `model_dump(mode="json")`（`Decimal` 为字符串），读取一律走 JSON 模式还原。
 - 助手遇到门槛问题时先查本团队已生效的口径（`metric_requests.registered_calibers`）：同一对象、同一字段恰好一条就直接按它计算，不再出卡（`conversation._settle_by_team_caliber`，与「按你的偏好取口径」同一做法）；没有、两条以上命中、口径已停用或登记已不再支持时照常出卡，计算失败也回到普通卡。登记只提供门槛，查询模板、时间范围与权限都取提问人这一次的。度量定义的门槛来源写「门槛按团队登记口径」，追踪记录里出卡的那步记为跳过并多一步「按团队登记口径计算」，过程块不新增字段。
 - 管理员处理申请：驳回必须写理由（空理由返回 422，申请保持待处理）；已生效的口径可以停用，必须写原因，停用后助手恢复询问，同一口径可以重新申请。销售在「我的偏好与团队约定」里只看到自己在本团队的申请、状态与原因（`GET /v1/assistant/metric-requests/mine`），管理员列表与处理接口仍需 `ai:manage` 或 `system:config`。
+
+## 自动化（CRM-308）
+
+- 统一入口与双分组定位：原「设置 → 提醒规则（`/settings/reminder-rules`）」升级为「设置 → 自动化（`/settings/automation`）」，旧链接重定向至 `/settings/automation?migrated=1` 并展示一次性迁移提示。列表区分「助手型流程（事后判断 · 写入前确认）」与「联动规则（条件满足 · 当场生效，首版仅占位无新建入口）」。复用既有 4 项权限码 `automation:read / create / edit / publish`，且 `allowOwnerBypass: false`。
+- 六表模型与不可变版本：新增 `crm_automations`（含冗余 `last_run_id`）、`crm_automation_versions`、`crm_automation_events`、`crm_automation_runs`、`crm_automation_run_steps`、`crm_automation_confirmations`。编辑仅更新草稿配置与草稿修订号；发布生成不可变版本快照；运行按触发时的 `version_id` 执行，历史版本可「恢复为草稿」再重新发布。
+- 只读 Agent 与确认写入边界：Agent 步骤按自动化负责人（`owner_id`）的只读权限子集签发短生命周期 `purpose="agent_worker"` 令牌，经进程内 ASGI 调用 7 个只读工具，并受单次步数上限、超时、估算成本上限和团队日配额约束；运行前核验负责人是否在职，失效时自动暂停并通知管理员转交。首版仅开放 3 类需人工确认的写入（`follow_up_task`、`customer_activity`、`contact_supplement`），高风险业务（合同/回款/发票/审批/权限）四层硬拦截。确认卡提供独立确认页 `/automation-confirm/:publicId`（无需 `automation:read`），支持编辑草稿（乐观锁）与 7 天自动过期；确认落库前实时复核操作人对目标客户/联系人的写权限，无权限时卡片保持 `PENDING` 且不写入 CRM；客户动态写入标记 `submission_source='AUTOMATION'` 且不回灌 `ACTIVITY_ADDED` 防循环触发。
+- 旧提醒规则无损迁移：迁移 `193_automations.py` 将原 `crm_reminder_rules` 中可执行规则迁为已发布的 `scheduled_reminder` 自动化，并将 `crm_reminder_rule_runs` 历史水位写入 `crm_automation_events`（`source_kind='legacy_waterline'`）防止首扫重发；物理旧表保留用于回滚，代码层移除旧提醒接口与页面。决策依据：`docs/adr/0014-automation.md`。
 
 ## 领域词汇
 

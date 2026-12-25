@@ -953,6 +953,18 @@ class ApprovalCRUD:
                     if hasattr(entity, 'approval_phase'):
                         entity.approval_phase = ApprovalPhase.APPROVED.value
                     adapter.on_approved(db, entity)
+                from app.services.automation.events import enqueue_approval_event
+
+                enqueue_approval_event(
+                    db,
+                    team_id=int(approval.team_id),
+                    approval_id=int(approval.id),
+                    business_type=str(instance.business_type),
+                    business_id=int(instance.business_id) if instance.business_id is not None else None,
+                    status=ApprovalStatus.APPROVED,
+                    actor_id=approver_id,
+                    comment=action_request.comment,
+                )
 
         elif action_request.action.value == ApprovalAction.REJECT:
             clear_approvers(db, approval)
@@ -965,11 +977,27 @@ class ApprovalCRUD:
                 if hasattr(entity, 'approval_phase'):
                     entity.approval_phase = ApprovalPhase.REJECTED.value
                 adapter.on_rejected(db, entity)
+            from app.services.automation.events import enqueue_approval_event
+
+            enqueue_approval_event(
+                db,
+                team_id=int(approval.team_id),
+                approval_id=int(approval.id),
+                business_type=str(instance.business_type),
+                business_id=int(instance.business_id) if instance.business_id is not None else None,
+                status=ApprovalStatus.REJECTED,
+                actor_id=approver_id,
+                comment=action_request.comment,
+            )
 
         db.commit()
         db.refresh(approval)
         for request in cc_requests:
             outbound_notification_job_service.kick(request)
+        if approval.status in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED):
+            from app.services.automation.events import kick_event_consumer
+
+            kick_event_consumer()
         return approval
 
     def cancel(self, db: Session, approval: Approval, user_id: str) -> Approval:
@@ -1013,9 +1041,23 @@ class ApprovalCRUD:
             if hasattr(entity, 'approval_phase'):
                 entity.approval_phase = ApprovalPhase.DRAFT.value
             adapter.on_cancelled(db, entity)
+        from app.services.automation.events import enqueue_approval_event
+
+        enqueue_approval_event(
+            db,
+            team_id=int(approval.team_id),
+            approval_id=int(approval.id),
+            business_type=str(instance.business_type),
+            business_id=int(instance.business_id) if instance.business_id is not None else None,
+            status=ApprovalStatus.CANCELLED,
+            actor_id=user_id,
+        )
 
         db.commit()
         db.refresh(approval)
+        from app.services.automation.events import kick_event_consumer
+
+        kick_event_consumer()
         return approval
     
     def get_records(self, db: Session, approval_id: int, team_id: int) -> list[ApprovalRecord]:

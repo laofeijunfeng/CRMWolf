@@ -34,6 +34,7 @@ FOLLOW_UP_TASK_STATUSES = {
 FOLLOW_UP_TASK_SOURCE_TYPES = {
     FollowUpTaskSourceType.CUSTOMER_ACTIVITY,
     FollowUpTaskSourceType.HISTORICAL_BACKFILL,
+    FollowUpTaskSourceType.AUTOMATION,
 }
 FOLLOW_UP_TASK_EVENT_TYPES = {
     FollowUpTaskEventType.CREATED,

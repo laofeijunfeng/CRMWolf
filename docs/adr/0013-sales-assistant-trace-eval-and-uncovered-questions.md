@@ -85,6 +85,6 @@
 
 - **统一标签（`app/services/assistant/tagging.py`）**：对象、字段、口径、权限四维键全部来源于 CRM-305 注册表与权限目录，评测夹具、追踪导出和待补问题共用同一套 `TagSet`，不另造第二套分类法。
 - **追踪导出（`GET /v1/assistant/traces/export`）**：仅团队管理员（`ai:manage` 或 `system:config`）可读，按白名单导出结构化追踪聚合字段与 `tags`，不含用户原句、结果明细或内部异常原文。
-- **待补闭环（迁移 193）**：五种 `cannot_answer` 原因（`not_in_crm`、`unsupported_combination`、`permission_denied`、`not_found`、`out_of_scope`）均写入 `crm_assistant_uncovered_questions` 并附带 `tags_json` 与 `status`（`OPEN` / `IN_PROGRESS` / `RESOLVED` / `DISMISSED`）。管理员通过设置页「待补问题闭环」（`/settings/uncovered-questions`）跟进流转；标记 `RESOLVED` 必须填写处理类型（`registry` / `query`）、能力引用及回归用例名，`registry` 类型校验 CRM-305 注册表存在性；`DISMISSED` 必须填写说明。周报同时按原因与状态分桶。
+- **待补闭环（迁移 194）**：五种 `cannot_answer` 原因（`not_in_crm`、`unsupported_combination`、`permission_denied`、`not_found`、`out_of_scope`）均写入 `crm_assistant_uncovered_questions` 并附带 `tags_json` 与 `status`（`OPEN` / `IN_PROGRESS` / `RESOLVED` / `DISMISSED`）。管理员通过设置页「待补问题闭环」（`/settings/uncovered-questions`）跟进流转；标记 `RESOLVED` 必须填写处理类型（`registry` / `query`）、能力引用及回归用例名，`registry` 类型校验 CRM-305 注册表存在性；`DISMISSED` 必须填写说明。周报同时按原因与状态分桶。
 - **评测增强与页面同数**：67 条黄金用例全部携带 `TagSet` 并按四维切片汇总；新增 `write_gate`（拦截未授权或缺失确认卡的写提名）和 `no_business_writes`（校验只读查询零业务表写入）判据。新增独立页面-助手同数回归集（`tests/fixtures/assistant_page_parity_cases.json` 与 `test_assistant_page_parity_suite.py`），覆盖合同、商机、回款、业务旅程及草稿/作废/待确认/无计划 `-`/无权限五类边界，不改变原四类达标线。
 - **发布门禁脚本（`scripts/check_assistant_loop_live_eval_gate.py`）**：纯离线校验实测报告与已确认阈值（`_status == "confirmed"`），未确认或非 `live` 模式报告一律失败关闭。

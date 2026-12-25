@@ -60,6 +60,104 @@ def _load_target(ctx: FormContext) -> Contact | None:
     )
 
 
+
+def apply_contact_supplement(
+    db,  # noqa: ANN001
+    *,
+    team_id: int,
+    customer_id: int,
+    contact_id: int,
+    expected_revision: int | None = None,
+    remark_append: str | None = None,
+    wechat_id: str | None = None,
+    email: str | None = None,
+    reports_to: int | None = None,
+    commit: bool = False,
+) -> tuple[Contact, str, str, int]:
+    """Apply controlled incremental contact supplement (fill blanks + append remark + optimistic lock).
+
+    Returns (contact, outcome['supplemented'|'existing'], summary, new_revision).
+    Raises EntityFormError on missing target, field conflict, or revision mismatch.
+    """
+    from app.crud.customer import contact_crud
+    from app.models.customer import Contact as ContactModel
+    from app.schemas.customer import ContactUpdate
+
+    target = (
+        db.query(ContactModel)
+        .filter(
+            ContactModel.id == contact_id,
+            ContactModel.team_id == team_id,
+            ContactModel.customer_id == customer_id,
+        )
+        .first()
+    )
+    if target is None:
+        raise EntityFormError({"remark_append": "该联系人已不存在或无权操作"})
+
+    locked = contact_crud._locked_contact(db, target)
+    actual_rev = int(getattr(locked, "post_commit_revision", None) or 1)
+
+    conflict_errors: dict[str, str] = {}
+    if isinstance(wechat_id, str) and wechat_id.strip():
+        wechat_clean = wechat_id.strip()
+        if (locked.wechat_id or "").strip() and (locked.wechat_id or "").strip() != wechat_clean:
+            conflict_errors["wechat_id"] = f"微信已被他人填写为「{locked.wechat_id}」，未覆盖"
+    else:
+        wechat_clean = None
+
+    if isinstance(email, str) and email.strip():
+        email_clean = email.strip()
+        if (locked.email or "").strip() and (locked.email or "").strip() != email_clean:
+            conflict_errors["email"] = f"邮箱已被他人填写为「{locked.email}」，未覆盖"
+    else:
+        email_clean = None
+
+    if isinstance(reports_to, int):
+        if reports_to == int(locked.id):
+            conflict_errors["reports_to"] = "汇报对象不能选择联系人本人"
+        elif locked.reports_to is not None and locked.reports_to != reports_to:
+            conflict_errors["reports_to"] = "汇报对象已被他人填写，未覆盖"
+
+    if conflict_errors:
+        raise EntityFormError(conflict_errors)
+
+    if expected_revision is not None and actual_rev != expected_revision:
+        raise EntityFormError(
+            {"remark_append": "联系人资料刚刚已被他人更新，已刷新最新备注；你填写的内容已保留，请核对后重新提交"}
+        )
+
+    update_payload: dict[str, object] = {}
+    summary_parts: list[str] = []
+
+    if isinstance(remark_append, str) and remark_append.strip():
+        merged, changed = merge_contact_remark(locked.remark, remark_append)
+        if changed and merged is not None:
+            update_payload["remark"] = merged
+            summary_parts.append("追加备注")
+
+    if wechat_clean is not None and not (locked.wechat_id or "").strip():
+        update_payload["wechat_id"] = wechat_clean
+        summary_parts.append(f"补全微信 {wechat_clean}")
+    if email_clean is not None and not (locked.email or "").strip():
+        update_payload["email"] = email_clean
+        summary_parts.append(f"补全邮箱 {email_clean}")
+    if isinstance(reports_to, int) and locked.reports_to is None:
+        update_payload["reports_to"] = reports_to
+        summary_parts.append("补全汇报对象")
+
+    if not update_payload:
+        return locked, "existing", "所填内容已存在，未重复写入", actual_rev
+
+    updated = contact_crud.update(
+        db,
+        locked,
+        ContactUpdate(**update_payload),
+        commit=commit,
+    )
+    new_rev = int(getattr(updated, "post_commit_revision", None) or actual_rev + 1)
+    return updated, "supplemented", "已" + "、".join(summary_parts), new_rev
+
 class ContactSupplementForm:
     KIND: EntityKind = "contact_supplement"
     LABEL = "联系人资料"
@@ -201,7 +299,8 @@ class ContactSupplementForm:
 
         conflict_errors: dict[str, str] = {}
         wechat_val = values.get("wechat_id")
-        if isinstance(wechat_val, str) and (locked.wechat_id or "").strip() and (locked.wechat_id or "").strip() != wechat_val:
+        existing_wechat = (locked.wechat_id or "").strip()
+        if isinstance(wechat_val, str) and existing_wechat and existing_wechat != wechat_val:
             conflict_errors["wechat_id"] = f"微信已被他人填写为「{locked.wechat_id}」，未覆盖"
         email_val = values.get("email")
         if isinstance(email_val, str) and (locked.email or "").strip() and (locked.email or "").strip() != email_val:

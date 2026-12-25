@@ -45,6 +45,7 @@ _TERMINAL = {
 _ALLOWED_SOURCES = {
     CustomerActivitySubmissionSource.FORM.value,
     CustomerActivitySubmissionSource.CUTOVER_MIGRATION.value,
+    CustomerActivitySubmissionSource.AUTOMATION.value,
 }
 
 

@@ -1,4 +1,4 @@
-"""Revision 193: uncovered-questions workflow columns/index and trace-export entry index (CRM-307)."""
+"""Revision 194: uncovered-questions workflow columns/index and trace-export entry index (CRM-307)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations/versions"
-REVISION = "193_assistant_uncovered_flow"
+REVISION = "194_assistant_uncovered_flow"
 UNCOVERED_TABLE = "crm_assistant_uncovered_questions"
 ENTRY_TABLE = "crm_assistant_conversation_entries"
 
@@ -59,12 +59,12 @@ def _prepare_pre_193(engine: sa.Engine) -> None:
         )
 
 
-def test_193_upgrade_backfills_open_adds_indexes_and_is_idempotent() -> None:
+def test_194_upgrade_backfills_open_adds_indexes_and_is_idempotent() -> None:
     engine = sa.create_engine("sqlite:///:memory:")
     _prepare_pre_193(engine)
 
     migration = _load(REVISION)
-    assert (migration.revision, migration.down_revision) == (REVISION, "192_deal_journey_completion_realign")
+    assert (migration.revision, migration.down_revision) == (REVISION, "193_automations")
 
     _run(engine, REVISION, "upgrade")
     # Rerunning upgrade must be a no-op.
@@ -89,7 +89,7 @@ def test_193_upgrade_backfills_open_adds_indexes_and_is_idempotent() -> None:
     engine.dispose()
 
 
-def test_193_downgrade_removes_added_columns_and_indexes() -> None:
+def test_194_downgrade_removes_added_columns_and_indexes() -> None:
     engine = sa.create_engine("sqlite:///:memory:")
     _prepare_pre_193(engine)
     _run(engine, REVISION, "upgrade")
