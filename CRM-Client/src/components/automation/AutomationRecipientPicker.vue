@@ -28,7 +28,7 @@ const emit = defineEmits<{
 
 const allOptions = computed(() => {
   const presets = props.presetTokens.map((item) => ({
-    value: item.key,
+    value: item.value,
     label: item.label,
   }))
   const roles = (props.recipientsData?.roles ?? []).map((role) => ({

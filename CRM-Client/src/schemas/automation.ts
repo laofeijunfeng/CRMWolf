@@ -72,10 +72,10 @@ export const AutomationCatalogOptionSchema = z.object({
 })
 
 export const AutomationCatalogFieldSchema = z.object({
-  field: z.string(),
+  value: z.string(),
   label: z.string(),
-  kind: z.string(),
-  operators: z.array(z.string()),
+  kind: z.string().optional(),
+  operators: z.array(AutomationCatalogOptionSchema),
   options: z.array(AutomationCatalogOptionSchema).optional(),
 })
 
@@ -89,7 +89,7 @@ export const AutomationCatalogObjectSchema = z.object({
 export const AutomationCatalogActionSchema = z.object({
   key: z.string(),
   label: z.string(),
-  tier: z.enum(['auto', 'confirm', 'disallowed']),
+  level: z.enum(['auto', 'confirm', 'disallowed']),
   description: z.string().optional(),
 })
 
@@ -97,7 +97,7 @@ export const AutomationCatalogSchema = z.object({
   objects: z.array(AutomationCatalogObjectSchema),
   events: z.array(z.object({ key: z.string(), label: z.string(), object_type: z.string().optional() })),
   tools: z.array(z.object({ key: z.string(), label: z.string(), description: z.string().optional() })),
-  recipients: z.array(z.object({ key: z.string(), label: z.string() })),
+  recipients: z.array(z.object({ value: z.string(), label: z.string() })),
   actions: z.object({
     auto: z.array(AutomationCatalogActionSchema),
     confirm: z.array(AutomationCatalogActionSchema),

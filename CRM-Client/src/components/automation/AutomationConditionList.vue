@@ -39,34 +39,35 @@ const OPERATOR_LABELS: Record<string, string> = {
 }
 
 const fieldOptions = computed(() =>
-  (props.objectCatalog?.fields ?? []).map((f) => ({ value: f.field, label: f.label })),
+  (props.objectCatalog?.fields ?? []).map((f) => ({ value: f.value, label: f.label })),
 )
 
 const fieldMeta = (fieldName: string): AutomationCatalogField | undefined =>
-  props.objectCatalog?.fields.find((f) => f.field === fieldName)
+  props.objectCatalog?.fields.find((f) => f.value === fieldName)
 
 const operatorOptionsFor = (fieldName: string): { value: string; label: string }[] => {
-  const ops = fieldMeta(fieldName)?.operators ?? ['eq', 'in']
-  return ops.map((op) => ({ value: op, label: OPERATOR_LABELS[op] ?? op }))
+  const ops = fieldMeta(fieldName)?.operators ?? []
+  if (ops.length === 0) return [{ value: 'eq', label: OPERATOR_LABELS['eq'] ?? '等于' }]
+  return ops.map((op) => ({ value: String(op.value), label: op.label || OPERATOR_LABELS[String(op.value)] || String(op.value) }))
 }
 
 const addCondition = (): void => {
   const firstField = props.objectCatalog?.fields[0]
   if (!firstField) return
-  const firstOp = firstField.operators[0] ?? 'eq'
+  const firstOp = firstField.operators[0] ? String(firstField.operators[0].value) : 'eq'
   const defaultVal =
     firstOp === 'in' || firstOp === 'not_in'
       ? firstField.options?.[0] ? [String(firstField.options[0].value)] : []
       : firstOp === 'is_empty' || firstOp === 'not_empty'
         ? null
-        : firstField.kind === 'date' || firstField.kind === 'number'
+        : firstField.kind === 'date' || firstField.kind === 'number' || firstOp === 'older_than_days' || firstOp === 'due_in_days'
           ? 3
           : ''
   emit('update:modelValue', [
     ...props.modelValue,
     {
       object_type: props.objectCatalog?.object_type,
-      field: firstField.field,
+      field: firstField.value,
       operator: firstOp,
       value: defaultVal,
     },
@@ -86,14 +87,14 @@ const updateCondition = (index: number, patch: Partial<AutomationCondition>): vo
     const updated: AutomationCondition = { ...item, ...patch }
     if (patch.field !== undefined && patch.field !== '' && patch.field !== item.field) {
       const meta = fieldMeta(patch.field)
-      const nextOp = meta?.operators[0] ?? 'eq'
+      const nextOp = meta?.operators[0] ? String(meta.operators[0].value) : 'eq'
       updated.operator = nextOp
       updated.value =
         nextOp === 'in' || nextOp === 'not_in'
           ? []
           : nextOp === 'is_empty' || nextOp === 'not_empty'
             ? null
-            : meta?.kind === 'date' || meta?.kind === 'number'
+            : meta?.kind === 'date' || meta?.kind === 'number' || nextOp === 'older_than_days' || nextOp === 'due_in_days'
               ? 3
               : ''
     }
