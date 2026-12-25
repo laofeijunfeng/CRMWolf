@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Info } from 'lucide-vue-next'
 import automationApi from '@/api/automation'
@@ -11,15 +11,16 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { usePermissionStore } from '@/stores/permissions'
+import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
 
 const router = useRouter()
+const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess } = useSettingsAccess()
-
+const { canAccess, permissionsPending } = useSettingsAccess()
 const settingsItem = getSettingsNavigationItem('automation')
 const canCreate = computed(
   () =>
@@ -47,12 +48,15 @@ const loadTemplates = async (): Promise<void> => {
   }
 }
 
-onMounted(() => {
-  if (canCreate.value) {
-    void loadTemplates()
-  }
-})
-
+watch(
+  [canCreate, (): number | undefined => teamStore.currentTeam?.id],
+  () => {
+    if (canCreate.value && teamStore.currentTeam?.id !== undefined) {
+      void loadTemplates()
+    }
+  },
+  { immediate: true },
+)
 const selectTemplate = (tpl: AutomationTemplate): void => {
   void router.push({ path: '/settings/automation/new/edit', query: { template: tpl.key } })
 }
@@ -61,8 +65,9 @@ const selectTemplate = (tpl: AutomationTemplate): void => {
 <template>
 
   <SettingsContent ariaLabel="选择自动化模板">
+    <LoadingSkeleton v-if="permissionsPending" :rows="4" />
     <ErrorState
-      v-if="!canCreate"
+      v-else-if="!canCreate"
       variant="forbidden"
       title="无权新建自动化"
       description="当前角色缺少「新建自动化」权限，请联系团队管理员授权。"

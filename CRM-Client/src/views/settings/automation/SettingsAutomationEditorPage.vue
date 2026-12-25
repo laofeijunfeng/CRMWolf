@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { ArrowLeft, Info, Play, Save, Send } from 'lucide-vue-next'
@@ -29,6 +29,7 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { usePermissionStore } from '@/stores/permissions'
+import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import { confirmDiscardChanges } from '@/utils/confirmDialog'
 import { handleApiError } from '@/utils/errorHandler'
@@ -38,9 +39,9 @@ usePageTitle()
 
 const route = useRoute()
 const router = useRouter()
+const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess } = useSettingsAccess()
-
+const { canAccess, permissionsPending } = useSettingsAccess()
 const settingsItem = getSettingsNavigationItem('automation')
 const automationPublicId = computed(() => {
   const param = route.params['id']
@@ -180,12 +181,15 @@ const loadInitialData = async (): Promise<void> => {
   }
 }
 
-onMounted(() => {
-  if (hasPermission.value) {
-    void loadInitialData()
-  }
-})
-
+watch(
+  [hasPermission, (): number | undefined => teamStore.currentTeam?.id, automationPublicId],
+  () => {
+    if (hasPermission.value && teamStore.currentTeam?.id !== undefined) {
+      void loadInitialData()
+    }
+  },
+  { immediate: true },
+)
 onBeforeRouteLeave(async () => {
   if (bypassLeaveGuard.value || !isDirty.value) return true
   return confirmDiscardChanges('leave')
@@ -280,8 +284,9 @@ const handleSaveAndDryRun = async (): Promise<void> => {
 
 <template>
   <SettingsContent ariaLabel="配置自动化">
+    <LoadingSkeleton v-if="permissionsPending" :rows="6" />
     <ErrorState
-      v-if="!hasPermission"
+      v-else-if="!hasPermission"
       variant="forbidden"
       title="无权配置自动化"
       description="当前角色缺少新建或编辑自动化的权限。"
