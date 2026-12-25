@@ -237,6 +237,76 @@ def test_standalone_confirmation_works_without_automation_read(api_env):
     assert confirmed.json()["receipt"]["resource_type"] == "follow_up_task"
 
 
+def test_runs_filter_include_dry_run_and_run_detail_can_confirm(api_env):
+    tpl = get_template("opportunity_stage_stagnant")
+    assert tpl is not None
+    created = api_env.client.post(
+        "/v1/automations",
+        json={"name": "试运行筛选测试", "template_key": "opportunity_stage_stagnant", "config": tpl["default_config"]},
+    )
+    auto_id = created.json()["id"]
+    auto_pub = created.json()["public_id"]
+
+    formal_run = AutomationRun(
+        team_id=101,
+        automation_id=auto_id,
+        version_number=1,
+        event_key="manual:formal_1",
+        trigger_source="manual",
+        dry_run=False,
+        status=AutomationRunStatus.WAITING_CONFIRMATION,
+        pending_confirmations_count=1,
+        created_time=datetime.utcnow(),
+    )
+    dry_run = AutomationRun(
+        team_id=101,
+        automation_id=auto_id,
+        version_number=0,
+        event_key="dry:dry_1",
+        trigger_source="dry_run",
+        dry_run=True,
+        status=AutomationRunStatus.COMPLETED,
+        created_time=datetime.utcnow(),
+    )
+    api_env.db.add_all([formal_run, dry_run])
+    api_env.db.flush()
+    create_confirmation_card(
+        api_env.db,
+        team_id=101,
+        automation_id=auto_id,
+        run_id=formal_run.id,
+        step_index=2,
+        write_key="follow_up_task",
+        target_type="customer",
+        target_id=501,
+        target_public_id="cus_501",
+        target_name="华东电力",
+        payload={"title": "跟进任务"},
+        evidence=[],
+        confirmer_tokens=["owner"],
+        confirmer_user_ids=[2],
+    )
+    api_env.db.commit()
+
+    all_runs = api_env.client.get(f"/v1/automations/{auto_pub}/runs").json()
+    assert len(all_runs["items"]) == 2
+    assert all_runs["total_formal_runs"] == 1
+
+    formal_only = api_env.client.get(f"/v1/automations/{auto_pub}/runs", params={"include_dry_run": "false"}).json()
+    assert len(formal_only["items"]) == 1
+    assert formal_only["items"][0]["dry_run"] is False
+
+    # User 1 is not in confirmer_user_ids ([2]) -> run detail must expose can_confirm=False + reason
+    detail = api_env.client.get(f"/v1/automations/runs/{formal_run.public_id}").json()
+    assert detail["confirmations"][0]["can_confirm"] is False
+    assert "确认人" in (detail["confirmations"][0]["denial_reason"] or "")
+
+    # Manual run & transfer-owner require automation:publish
+    api_env.state["permissions"].discard("automation:publish")
+    assert api_env.client.post(f"/v1/automations/{auto_pub}/runs").status_code == 403
+    assert api_env.client.post(f"/v1/automations/{auto_pub}/transfer-owner", json={"owner_id": 2}).status_code == 403
+
+
 def test_legacy_reminder_rules_endpoint_removed():
     from app.main import app
 

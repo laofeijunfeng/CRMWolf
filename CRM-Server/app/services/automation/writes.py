@@ -326,7 +326,7 @@ def execute_confirmed_write(
                 customer_id=int(contact.customer_id),
                 contact_id=int(contact.id),
                 expected_revision=int(expected_rev) if isinstance(expected_rev, int) else None,
-                remark_append=payload.get("remark_append"),
+                remark_append=payload.get("remark_append") or payload.get("remark"),
                 wechat_id=payload.get("wechat_id"),
                 email=payload.get("email"),
                 reports_to=int(payload["reports_to"]) if str(payload.get("reports_to") or "").isdigit() else None,

@@ -47,6 +47,7 @@ from app.services.automation.confirmations import (
     cancel_card,
     confirm_card,
     edit_confirmation_draft,
+    evaluate_confirmation_access,
     get_confirmation_for_user,
 )
 from app.services.automation.definitions import (
@@ -388,7 +389,18 @@ def get_automation_run_detail(
             )
             for s in steps
         ],
-        confirmations=[_confirmation_view(db, c, automation=auto, run=run) for c in cards],
+        confirmations=[
+            _confirmation_view(
+                db,
+                c,
+                automation=auto,
+                run=run,
+                can_confirm=access[0],
+                denial_reason=access[1],
+            )
+            for c in cards
+            for access in [evaluate_confirmation_access(db, team_id=team_id, card=c, user=current_user)]
+        ],
     )
 
 
@@ -615,7 +627,7 @@ def post_transfer_owner(
     body: AutomationTransferOwnerRequest,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("automation:edit")),
+    current_user: User = Depends(require_permission("automation:publish")),
 ) -> AutomationDetailResponse:
     try:
         row = get_automation_or_raise(db, team_id=team_id, automation_id_or_public=automation_id)
@@ -661,7 +673,7 @@ async def post_manual_run(
     body: AutomationManualRunRequest | None = None,
     team_id: int = Depends(get_current_user_team),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("automation:edit")),
+    current_user: User = Depends(require_permission("automation:publish")),
 ) -> AutomationRunListItem:
     try:
         row = get_automation_or_raise(db, team_id=team_id, automation_id_or_public=automation_id)
@@ -681,6 +693,7 @@ async def post_manual_run(
 def list_automation_runs(
     automation_id: str,
     status_filter: str | None = Query(default=None, alias="status"),
+    include_dry_run: bool = Query(default=True),
     days: int | None = Query(default=None, ge=1, le=90),
     search: str | None = Query(default=None),
     team_id: int = Depends(get_current_user_team),
@@ -698,6 +711,8 @@ def list_automation_runs(
     )
     if status_filter and status_filter != "ALL":
         query = query.filter(AutomationRun.status == status_filter)
+    if not include_dry_run:
+        query = query.filter(AutomationRun.dry_run.is_(False))
     if days is not None:
         cutoff = business_now() - timedelta(days=days)
         query = query.filter(AutomationRun.created_time >= cutoff)

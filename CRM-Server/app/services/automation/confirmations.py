@@ -136,20 +136,33 @@ def get_confirmation_for_user(
         _update_run_after_confirmation_change(db, run)
         db.commit()
 
+    can_confirm, denial_reason = evaluate_confirmation_access(db, team_id=team_id, card=card, user=user)
+    return card, automation, run, can_confirm, denial_reason
+
+
+def evaluate_confirmation_access(
+    db: Session,
+    *,
+    team_id: int,
+    card: AutomationConfirmation,
+    user: User,
+) -> tuple[bool, str | None]:
+    """Evaluate whether user can currently confirm/edit this card without mutating state."""
     if card.status != AutomationConfirmationStatus.PENDING:
-        return card, automation, run, False, None
+        return False, None
+    if card.expires_at <= business_now():
+        return False, "该确认卡已过期，无法再确认写入"
 
     confirmer_ids = list(card.confirmer_user_ids_json or [])
     if confirmer_ids and int(user.id) not in confirmer_ids:
-        return card, automation, run, False, "你不在该自动化的指定确认人名单中"
+        return False, "你不在该自动化的指定确认人名单中"
 
     try:
         verify_target_write_permission(db, team_id=team_id, user=user, confirmation=card)
     except (AutomationPermissionDeniedError, AutomationWriteFatalError) as exc:
-        return card, automation, run, False, str(exc)
+        return False, str(exc)
 
-    return card, automation, run, True, None
-
+    return True, None
 
 def edit_confirmation_draft(
     db: Session,

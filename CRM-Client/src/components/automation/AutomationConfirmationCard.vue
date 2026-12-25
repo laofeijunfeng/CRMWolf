@@ -39,6 +39,7 @@ const PAYLOAD_FIELD_LABELS: Record<string, string> = {
   position: '职位',
   department: '部门',
   remark: '补充备注',
+  remark_append: '补充备注',
 }
 
 const syncDraftFromCard = (): void => {
@@ -57,7 +58,7 @@ const syncDraftFromCard = (): void => {
   } else if (props.card.write_key === 'contact_supplement') {
     if (!('wechat_id' in next)) next['wechat_id'] = ''
     if (!('email' in next)) next['email'] = ''
-    if (!('remark' in next)) next['remark'] = ''
+    if (!('remark_append' in next)) next['remark_append'] = next['remark'] ?? ''
   }
   formDraft.value = next
 }
@@ -213,7 +214,7 @@ const handleCancel = async (): Promise<void> => {
       <div class="text-xs font-medium text-foreground">修改待写入内容</div>
       <template v-for="fieldKey in editableKeys" :key="fieldKey">
         <TextareaField
-          v-if="fieldKey === 'content' || fieldKey === 'source_content' || fieldKey === 'description' || fieldKey === 'remark'"
+          v-if="fieldKey === 'content' || fieldKey === 'source_content' || fieldKey === 'description' || fieldKey === 'remark' || fieldKey === 'remark_append'"
           :model-value="formDraft[fieldKey] ?? ''"
           :label="PAYLOAD_FIELD_LABELS[fieldKey] ?? fieldKey"
           :disabled="busy"
