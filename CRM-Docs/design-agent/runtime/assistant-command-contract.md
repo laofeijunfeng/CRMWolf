@@ -4,6 +4,7 @@
 
 ## 请求、确认与账本
 
+- 写入门禁只有一份声明（CRM-306）：能力目录、提名裁决、实体任务、商机提案、活动确认与页面命令都读取 `app/services/write_policy.py`，每类写入的确认、幂等、结果不确定与提名方式见[写入策略](write-policy.md)。
 - 接收按 `(team_id, user_id, client_request_id)` 和请求指纹去重。同键同载荷补读原任务、轮次及结果，在检查当前等待前识别重放；同键不同载荷报冲突。提交后的持久轮次才可发 SSE `accepted`；断流不取消已受理工作。`/conversation/messages/stream` 的后台任务自持数据库会话（请求级会话在流开始前已关闭），条目完成状态必须由该会话提交。
 - 写入仅由当前服务端签发的 `action_id`、`expected_version`、允许的动作和冻结载荷授权。任务按版本和预期状态原子更新（CAS）；过期、篡改、越权或不匹配的动作不写入，状态冲突返回最新投影。历史卡片只读。
 - 活动确认冻结团队、用户、客户、活动类型、原文、最终稿、最终评分、`submission_id` 和载荷指纹。确认不再调用模型、不重新评分；领域写服务复核当前用户权限及目标状态。
@@ -61,6 +62,7 @@
 - 所有只读结果都签发重新回答动作（含门槛候选生成不了、候选不能用于这个指标、口径卡不可用这三类答不了）；等口径选择的卡片消息不签发。口径卡被回答后，提问那一轮里等待的步骤记为已完成并写明所选口径。门槛选择后的回答走同一执行器，写明「口径由你确认」；口径卡点选后的回答把管道自己的步骤写进 `loop_trace`，没有回答时记为 `cannot_answer` 并留一步失败。口径卡或门槛卡的点选轮在用户消息上带 `reask_text`（销售当时输入的原问题，不含服务端为图片补的识别文字），「编辑重问」回填它而不是所选项；「重新回答」同样重问原问题。
 - 答不了的原因为 `not_in_crm` 或 `unsupported_combination` 时，向 `crm_assistant_uncovered_questions` 记一行（原因、模型写的「缺什么」不超过 1000 字、时间；按 `(team_id, entry_public_id)` 唯一；不含用户原句），随条目完成同一事务提交。迁移 [`191_assistant_uncovered_questions`](../../../CRM-Server/migrations/versions/191_assistant_uncovered_questions.py) 只建这张表。
 - `GET /v1/assistant/uncovered-questions/weekly?weeks=12`（取 1–52）：本团队按业务时区 ISO 周的计数与最近 20 条示例；需要与指标登记申请相同的管理员权限（`ai:manage` 或 `system:config`），否则 403。
+- 口径登记申请（CRM-306）：`POST /metric-requests/{public_id}/reject` 的理由必填（空理由 422，申请保持待处理）；`POST /metric-requests/{public_id}/retire` 停用已生效的口径，理由必填，停用后助手恢复询问；两者与管理员列表同一权限。`GET /metric-requests/mine` 只要登录，返回本人在本团队的申请、状态与原因。批准时服务端用 CRM-305 的登记校验这份口径，不通过保持待处理并说明原因；生效方式见[写入策略](write-policy.md)。
 
 ## 错误分类与恢复
 

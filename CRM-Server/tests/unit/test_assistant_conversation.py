@@ -16,6 +16,7 @@ from app.core.database import Base
 from app.crud import assistant_conversation as crud
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_metric_request import AssistantMetricRequest
 from app.models.assistant_settings import (
     AssistantEntryFeedback,
     AssistantTeamConvention,
@@ -57,6 +58,7 @@ def db(monkeypatch):
             AssistantTurnEvent,
             AssistantConversation,
             AssistantConversationEntry,
+            AssistantMetricRequest,
             Customer,
             CustomerMember,
             CustomerProduct,

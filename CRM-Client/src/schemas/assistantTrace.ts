@@ -48,6 +48,8 @@ export const LoopTraceStepSchema = z.object({
   model_ms: z.number().int(),
   tool_ms: z.number().int(),
   rejected: z.boolean(),
+  /** Why the server rejected a nomination on this step (CRM-306); null for every other step. */
+  rejection_code: z.enum(['UNKNOWN_CAPABILITY', 'ROLE_DENIED', 'READ_ONLY_TURN', 'READ_BEFORE_WRITE']).nullable(),
   calls: z.array(LoopTraceToolCallSchema),
   model_calls: z.array(LoopTraceModelCallSchema)
 }).strict()

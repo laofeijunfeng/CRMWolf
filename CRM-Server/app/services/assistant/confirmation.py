@@ -25,6 +25,7 @@ from app.services.assistant.task_state import (
     apply_task_update,
     load_authority,
 )
+from app.services.write_policy import ACTIVITY_PERMISSION_REFUSED_MESSAGE
 from app.utils.public_id import generate_public_id
 
 if TYPE_CHECKING:
@@ -35,11 +36,6 @@ if TYPE_CHECKING:
 # ruff: noqa: RUF001
 
 CONFIRM_PROMPT = "确认后写入这条客户活动？"
-# A permission change is the one refusal that is known to have written nothing: the check runs before the
-# write. The organized content stays, and the card can be signed again once the owner is back in charge.
-PERMISSION_REFUSED_MESSAGE = (
-    "保存前复核时发现你已不负责这家客户，所以没有写入。整理好的内容还在；权限恢复后可以回到确认卡。"
-)
 RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存，这条跟进在客户追踪。正在继续后续整理。"
 RECONCILE_NOT_WRITTEN_MESSAGE = "核对完成：上次确认没有写入，已回到确认卡，可以继续确认、修改或取消。"
 RECONCILE_NOOP_MESSAGE = "当前任务无需核对。"
@@ -384,7 +380,7 @@ async def execute_confirmation(
             ),
         )
         if code == "PERMISSION_DENIED":
-            return result.task, PERMISSION_REFUSED_MESSAGE
+            return result.task, ACTIVITY_PERMISSION_REFUSED_MESSAGE
         return result.task, "本次确认未写入客户活动；请检查客户权限或重新整理稿件。"
     settled, receipt_message = settle_activity_confirmation_receipt(
         db,

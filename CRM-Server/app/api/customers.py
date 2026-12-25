@@ -64,7 +64,7 @@ from app.models.customer import Contact, Customer, CustomerMember, CustomerProdu
 from app.models.outbound_notification_job import OutboundNotificationEventType
 from app.models.user import User
 from app.schemas.acquisition_source import AcquisitionSourceInfo
-from app.schemas.command import CommandEffect, CommandNextAction, CommandResource
+from app.schemas.command import CommandEffect, CommandExecutionResponse, CommandNextAction, CommandResource
 from app.schemas.common import PaginatedResponse
 from app.schemas.contract import ContractListResponse, ContractStatusEnum
 from app.schemas.customer import (
@@ -1366,7 +1366,7 @@ def get_customer_invoice_titles(
 
 
 @router.post(
-    "/", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED,
+    "/", response_model=CustomerResponse | CommandExecutionResponse, status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_permission("customer:create"))],
     summary="创建客户", description="手动创建客户\uff0cAI自动生成档案",
 )
@@ -1374,10 +1374,67 @@ async def create_customer(
     customer: CustomerCreate,
     team_id: int = _team_dependency,
     current_user: User = _user_dependency,
-    db: Session = _db_dependency
-) -> CustomerResponse:
-    _ensure_customer_name_available(db, customer.account_name, team_id)
+    db: Session = _db_dependency,
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> CustomerResponse | CommandExecutionResponse:
+    """Create a customer; a request that names an operation records its outcome for a later query (CRM-306).
 
+    With command headers the customer, its primary contact and the command record commit together, so a
+    retry that lost its response reads the first result instead of creating a second customer. Without
+    them the response keeps its historical shape for existing scripts.
+    """
+    operation_id = _normalize_optional_header_text(operation_id)
+    idempotency_key = _normalize_optional_header_text(idempotency_key)
+    correlation_id = _normalize_optional_header_text(correlation_id)
+    if operation_id is not None and len(operation_id) > 64:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="X-Operation-Id 必须为 1-64 个字符")
+    if idempotency_key is not None and len(idempotency_key) > 128:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key 必须为 1-128 个字符")
+    execution = None
+    if operation_id is not None or idempotency_key is not None:
+        try:
+            execution, replay = command_execution_service.begin(
+                db,
+                team_id=team_id,
+                actor_id=str(current_user.id),
+                command_type="CUSTOMER_CREATE",
+                resource_type="CUSTOMER",
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                fingerprint=request_fingerprint({"customer": customer.model_dump(mode="json")}),
+                correlation_id=correlation_id,
+            )
+        except CommandIdempotencyConflict as exc:
+            db.rollback()
+            # The key already landed another request: name that operation so the caller reads its result back.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"operation_id": exc.operation_id, "message": str(exc)},
+            ) from exc
+        except CommandAlreadyInProgress as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_202_ACCEPTED,
+                detail={"operation_id": str(exc), "message": "客户创建正在处理中\uff0c请查询操作结果"},
+            ) from exc
+        except CommandOperationConflict as exc:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        if replay:
+            # The first attempt's outcome, whatever it was; never a second customer.
+            db.rollback()
+            return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
+    # A replay answers from the record; only a request that will write is checked for a taken name.
+    try:
+        _ensure_customer_name_available(db, customer.account_name, team_id)
+    except HTTPException:
+        db.rollback()  # the pending command row begin() flushed leaves with the refusal
+        raise
+
+
+    response = None
     try:
         new_customer = customer_crud.create(
             db=db,
@@ -1402,8 +1459,20 @@ async def create_customer(
             actor_id=str(current_user.id),
             trigger_type="customer_created",
         )
-        db.commit()
-        db.refresh(new_customer)
+        if execution is None:
+            db.commit()
+            db.refresh(new_customer)
+        else:
+            # The result a retry reads back is written in the same transaction as the customer.
+            response = _customer_response(db, new_customer)
+            command_execution_service.succeed(
+                db,
+                execution,
+                data=response.model_dump(mode="json"),
+                resource=CommandResource(type="CUSTOMER", public_id=str(new_customer.public_id)),
+                correlation_id=correlation_id,
+            )
+            db.commit()
     except DuplicateRecordError:
         db.rollback()
         raise
@@ -1430,6 +1499,8 @@ async def create_customer(
     except Exception:
         logger.exception("客户创建后的后台任务唤醒失败")
 
+    if execution is not None:
+        return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
     return _customer_response(db, new_customer)
 
 

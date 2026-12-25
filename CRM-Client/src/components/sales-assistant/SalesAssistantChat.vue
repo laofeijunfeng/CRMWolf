@@ -38,6 +38,7 @@ import type {
   AssistantCapabilities, AssistantTaskView, TaskWaiting, ConversationView, ConversationReply, ConversationRequestStatus, ConversationBoundary, ConversationProjection,
   ConversationLink, ConversationMessageRecord, ConversationRecordKind, PendingEntityDraft, TaskKind
 } from '@/schemas/assistant-contracts'
+import type { MetricRequestView } from '@/schemas/assistantMetricRequest'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
 import { handOffAssistantTurn, reclaimAssistantTurn, type BackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
 import { assistantApiErrorDetail } from '@/components/sales-assistant/assistantApiError'
@@ -2979,6 +2980,13 @@ const reanswerEntry = async (entry: ChatEntry, mode: 'again' | 'detailed' | 'bri
   }
 }
 
+/** 提交后只说结果和去哪看；「我的偏好」是顶栏菜单里打开那个弹窗的名字。 */
+const METRIC_REQUEST_TOASTS: Readonly<Record<MetricRequestView['status'], string>> = {
+  PENDING: '已提交，处理结果在「我的偏好」里看',
+  APPROVED: '这个口径已生效，助手下次按它计算',
+  REJECTED: '这条申请没有通过，原因在「我的偏好」里看',
+  RETIRED: '这条口径已停用，助手会恢复询问'
+}
 const requestMetricRegistration = async (entry: ChatEntry, actionId: string): Promise<void> => {
   const entryId = replyEntryId(entry)
   if (entryId === null || conversation.value === null || busy.value) return
@@ -2989,7 +2997,7 @@ const requestMetricRegistration = async (entry: ChatEntry, actionId: string): Pr
       action_id: actionId,
       client_request_id: requestKey(`metric-request:${entryId}:${actionId}`)
     })
-    toast.success(created.status === 'PENDING' ? '指标登记申请已提交' : '这个口径已登记')
+    toast.success(METRIC_REQUEST_TOASTS[created.status])
     await refreshConversation()
   } catch {
     historyError.value = '指标登记申请没有提交成功，请稍后再试。'

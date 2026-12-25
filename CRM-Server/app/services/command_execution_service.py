@@ -19,7 +19,16 @@ if TYPE_CHECKING:
 
 
 class CommandIdempotencyConflict(ValueError):
-    """The same idempotency key was reused with a different request."""
+    """The same idempotency key was reused with a different request.
+
+    ``operation_id`` names the record that already holds the key, so a caller that lost the first response
+    can answer from that record instead of writing again.
+    """
+
+    def __init__(self, operation_id: str | None = None) -> None:
+        super().__init__("幂等键已用于其他请求")
+        self.operation_id = operation_id
+
 
 
 class CommandAlreadyInProgress(ValueError):
@@ -83,7 +92,7 @@ class CommandExecutionService:
             )
         if existing is not None:
             if fingerprint and existing.request_fingerprint and fingerprint != existing.request_fingerprint:
-                raise CommandIdempotencyConflict("幂等键已用于其他请求")
+                raise CommandIdempotencyConflict(str(existing.operation_id))
             if existing.status == CommandExecutionStatus.PENDING:
                 raise CommandAlreadyInProgress(existing.operation_id)
             return existing, True
@@ -130,7 +139,7 @@ class CommandExecutionService:
             if winner.team_id != team_id:
                 raise CommandOperationConflict("操作ID已被其他团队使用") from None
             if fingerprint and winner.request_fingerprint and fingerprint != winner.request_fingerprint:
-                raise CommandIdempotencyConflict("幂等键已用于其他请求") from None
+                raise CommandIdempotencyConflict(str(winner.operation_id)) from None
             if winner.status == CommandExecutionStatus.PENDING:
                 raise CommandAlreadyInProgress(winner.operation_id) from None
             return winner, True

@@ -119,6 +119,15 @@ export function operationIdFromError(error: unknown): string | null {
   return null
 }
 
+/**
+ * The server's answer to the same operation sent with other content (409): the submit that holds this
+ * operation already landed. Its id is what the caller reads back; the content sent this time was not written.
+ */
+export function reusedOperationIdFromError(error: unknown): string | null {
+  if (!axios.isAxiosError<unknown>(error) || error.response?.status !== 409) return null
+  return operationIdFromError(error)
+}
+
 export function isPendingCommandResponse(payload: unknown): payload is {
   detail: { operation_id: string; message?: string }
 } {

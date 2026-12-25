@@ -664,8 +664,9 @@ const customerApi = {
   ): Promise<ConvertResponse> =>
     api.post('/v1/customers/convert-from-lead', data, commandOptions, ConvertResponseSchema),
 
-  createCustomer: (data: CustomerCreate): Promise<CustomerResponse> =>
-    api.post('/v1/customers/', data, undefined, CustomerResponseSchema),
+  /** 新建客户走命令契约：带操作号，断网或超时后按操作号查结果，不重复建。 */
+  createCustomer: (data: CustomerCreate, commandOptions: CommandRequestOptions): Promise<CommandExecutionResponse> =>
+    api.post('/v1/customers/', data, commandOptions, CommandExecutionResponseSchema),
 
   getCustomers: (params?: CustomerQueryParams): Promise<CustomerResponse[] | PaginatedResponse<CustomerResponse>> =>
     api.get<CustomerResponse[] | PaginatedResponse<CustomerResponse>>('/v1/customers/', { params }),

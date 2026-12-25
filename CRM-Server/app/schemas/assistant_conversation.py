@@ -15,6 +15,7 @@ from app.services.assistant.contracts import (
     TaskKind,
 )
 from app.services.assistant.reply_cards import ReplyCategory  # noqa: TC001 -- Pydantic runtime model.
+from app.services.write_policy import PageKey  # noqa: TC001 -- Pydantic resolves the page key at runtime.
 
 
 class ConversationModel(BaseModel):
@@ -191,7 +192,7 @@ class ConversationProjection(ConversationModel):
 class ConversationLink(ConversationModel):
     """A server-signed in-app page a reply points at; the Web host owns the actual route."""
 
-    page: Literal["leads", "payments", "invoices", "contracts", "customers", "follow_up_tasks"]
+    page: PageKey
     label: str = Field(min_length=1, max_length=40)
     customer_public_id: str | None = Field(default=None, min_length=1, max_length=64)
 

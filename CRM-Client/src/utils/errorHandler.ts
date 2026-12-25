@@ -12,6 +12,7 @@ import { toast } from 'vue-sonner'
 import type { AxiosError } from 'axios'
 import { z } from 'zod'
 import { logger } from '@/utils/logger'
+import { getCommandStatus, type CommandExecutionResponse } from '@/api/command'
 
 /**
  * 错误类型枚举
@@ -72,6 +73,41 @@ export function handleOutcomeUnknown(context = '回款登记'): void {
   toast.warning('登记结果暂未确认', {
     description: `${context}请求可能已提交，系统暂时无法确认最终状态。请稍后点击重试，不要重复填写或提交。`,
   })
+}
+
+export interface ReusedOperationRecord {
+  /** What the earlier submit created, as the person names it. */
+  name: string
+  /** Where to see it; without one the warning only names the record. */
+  href?: string
+}
+
+/**
+ * 同一个操作号带了不同内容时，服务端指回第一次的提交。把那一次的结果读出来告诉用户：
+ * 那一条已经创建，这次改过的内容没有保存。读不到那一次的结果时返回 false，调用方按结果未知处理。
+ */
+export async function reportReusedOperation(
+  operationId: string,
+  describe: (data: unknown) => ReusedOperationRecord,
+): Promise<boolean> {
+  let result: CommandExecutionResponse
+  try {
+    result = await getCommandStatus(operationId)
+  } catch {
+    return false
+  }
+  if (result.status !== 'SUCCEEDED') return false
+  const created = describe(result.data)
+  toast.warning('上次提交已经创建，这次修改的内容没有保存', {
+    description: `已创建：${created.name}`,
+    ...(created.href === undefined ? {} : {
+      action: {
+        label: '查看已创建的记录',
+        onClick: (): void => { window.open(created.href, '_blank', 'noopener,noreferrer') },
+      },
+    }),
+  })
+  return true
 }
 
 const duplicateRecordResponseSchema = z.object({

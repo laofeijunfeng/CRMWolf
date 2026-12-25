@@ -44,7 +44,10 @@ class _FakeQuery:
 
 
 class _FakeDb:
-    def __init__(self, *, contract, customer, user, existing_plans=None):
+    def __init__(self, *, contract, customer, user, existing_plans=None, coerce_planned_amount=True):
+        # A real session hands the column type back as Decimal on load; before a commit it is whatever the
+        # caller assigned, so tests of the pre-commit path switch the coercion off.
+        self.coerce_planned_amount = coerce_planned_amount
         self.contract = contract
         self.customer = customer
         self.user = user
@@ -86,7 +89,8 @@ class _FakeDb:
         if isinstance(obj, PaymentPlan):
             obj.id = self._next_id
             self._next_id += 1
-            obj.planned_amount = Decimal(str(obj.planned_amount))
+            if self.coerce_planned_amount:
+                obj.planned_amount = Decimal(str(obj.planned_amount))
             obj.status = obj.status or PaymentPlanStatus.PENDING
             obj.created_time = obj.created_time or business_now()
             obj.last_modified_time = obj.last_modified_time or obj.created_time
@@ -439,3 +443,29 @@ def test_batch_create_uses_cent_precision(monkeypatch):
             creator_id="1",
             team_id=7,
         )
+
+
+def test_batch_create_stores_money_precision_before_a_commit(monkeypatch):
+    # The command path of CRM-306 builds the response before the commit: the amount it reads must already be
+    # money precision, or Decimal arithmetic on paid amounts fails while the row is still uncommitted.
+    contract = SimpleNamespace(
+        id=39, team_id=7, customer_id=137, deal_journey_id=None,
+        total_amount=Decimal("100000.00"), contract_number="CT202607270001", contract_name="Contract",
+    )
+    customer = SimpleNamespace(id=137, team_id=7, account_name="Customer")
+    db = _FakeDb(contract=contract, customer=customer, user=SimpleNamespace(id=1, name="Eddie"),
+                 coerce_planned_amount=False)
+    monkeypatch.setattr("app.crud.payment.BusinessNumberGenerator.generate", lambda prefix, db: "PP202608050001")
+    monkeypatch.setattr("app.services.deal_journey_service.deal_journey_service", _FakeDealJourneyService())
+    log_calls = []
+    monkeypatch.setattr("app.services.operation_log_service.operation_log_service.log",
+                        lambda **kwargs: log_calls.append(kwargs) or SimpleNamespace(id=1))
+
+    [plan] = payment_plan_crud.batch_create(
+        db, contract_id=39,
+        plans_data=[PaymentPlanCreate(stage_name="Full payment", planned_amount=46800, due_date=date(2026, 8, 31))],
+        creator_id="1", team_id=7, commit=False,
+    )
+
+    assert isinstance(plan.planned_amount, Decimal) and plan.planned_amount == Decimal("46800.00")
+    assert plan.planned_amount - plan.paid_amount == Decimal("46800.00")

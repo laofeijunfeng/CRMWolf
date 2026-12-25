@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import { Field, Form, type GenericObject } from 'vee-validate'
 import { toast } from 'vue-sonner'
 import {
@@ -21,6 +22,16 @@ import { leadSchema, type LeadForm } from '@/schemas/lead-form'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
 import { productPublicIdFromIntent } from '@/utils/productIntent'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
+import {
+  createCommandRequestOptions,
+  isNetworkOrTimeoutError,
+  operationIdFromError,
+  pollCommandStatus,
+  reusedOperationIdFromError,
+  type CommandExecutionResponse,
+  type CommandRequestOptions,
+} from '@/api/command'
+import { handleOutcomeUnknown, isOutcomeUnknown, reportReusedOperation, type ReusedOperationRecord } from '@/utils/errorHandler'
 
 interface Props {
   open: boolean
@@ -48,6 +59,18 @@ interface LeadFormInstance {
 }
 const formRef = ref<LeadFormInstance | null>(null)
 let loadRequestId = 0
+/** 新建线索的命令标识：结果未知时留着它查结果，同一个键重试不会建第二条。 */
+const createCommandOptions = ref<CommandRequestOptions | null>(null)
+const router = useRouter()
+
+/** 那一次提交建成的线索：提示里叫它的名字，「查看」打开线索列表（线索没有独立的详情地址）。 */
+function leadCreatedRecord(data: unknown): ReusedOperationRecord {
+  const name = typeof data === 'object' && data !== null && 'lead_name' in data ? data.lead_name : undefined
+  return {
+    name: typeof name === 'string' && name.trim() !== '' ? name : '一条线索',
+    href: router.resolve({ name: 'Leads' }).href,
+  }
+}
 
 // 计算属性
 const isDirty = computed(() => formRef.value?.meta.dirty === true)
@@ -56,6 +79,36 @@ const closeGuard = useDialogCloseGuard({
   submitting,
   emitOpen: (open) => emit('update:open', open),
 })
+
+interface CreateRecovery {
+  succeeded: boolean
+  keepCommand: boolean
+}
+
+function commandErrorMessage(error: Record<string, unknown> | null | undefined): string {
+  const message = error?.['message']
+  return typeof message === 'string' && message.length > 0 ? message : '请稍后重试'
+}
+
+/** 断网、超时或服务端说结果待确认时，只按操作号查结果，不重新提交。 */
+async function recoverLeadCreate(options: CommandRequestOptions): Promise<CreateRecovery> {
+  try {
+    const result: CommandExecutionResponse = await pollCommandStatus(options.operationId ?? '', {
+      attempts: 8,
+      intervalMs: 500,
+    })
+    if (result.status === 'SUCCEEDED') return { succeeded: true, keepCommand: false }
+    if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+      handleOutcomeUnknown('新建线索')
+      return { succeeded: false, keepCommand: true }
+    }
+    toast.error('线索创建失败', { description: commandErrorMessage(result.error) })
+    return { succeeded: false, keepCommand: false }
+  } catch {
+    handleOutcomeUnknown('新建线索')
+    return { succeeded: false, keepCommand: true }
+  }
+}
 
 const {
   formSelectOptions: sourceOptions,
@@ -104,6 +157,7 @@ watch([
 
   if (mode === 'create') {
     loading.value = false
+    createCommandOptions.value = null
     void loadFormOptions()
     return
   }
@@ -155,13 +209,56 @@ const handleSubmit = async (values: GenericObject): Promise<void> => {
       ...(formData.company_scale !== undefined ? { company_scale: formData.company_scale } : {})
     }
 
+    let succeeded = false
     if (props.mode === 'create') {
-      await leadApi.createLead(payload)
+      const options = createCommandOptions.value ?? createCommandRequestOptions()
+      createCommandOptions.value = options
+      let keepCommand = true
+      try {
+        const result = await leadApi.createLead(payload, options)
+        succeeded = result.status === 'SUCCEEDED'
+        if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+          const recovery = await recoverLeadCreate(options)
+          succeeded = recovery.succeeded
+          keepCommand = recovery.keepCommand
+        } else if (!succeeded) {
+          // 确定失败：服务端给的原因原样给销售，改完可以重新提交。
+          toast.error('线索创建失败', { description: commandErrorMessage(result.error) })
+          keepCommand = false
+        }
+      } catch (error: unknown) {
+        const reusedOperationId = reusedOperationIdFromError(error)
+        if (reusedOperationId !== null) {
+          if (await reportReusedOperation(reusedOperationId, leadCreatedRecord)) {
+            // 那一条已经创建，这次改过的内容留在表单里；下一次按新的操作提交。
+            createCommandOptions.value = null
+          } else {
+            // 那一条暂时读不到：结果仍未知，操作号留着，下一次同号提交会被再次指回那一条。
+            handleOutcomeUnknown('新建线索')
+          }
+          return
+        }
+        const operationId = operationIdFromError(error)
+        if (isNetworkOrTimeoutError(error) || operationId !== null || isOutcomeUnknown(error)) {
+          const recovery = await recoverLeadCreate(operationId === null ? options : { ...options, operationId })
+          succeeded = recovery.succeeded
+          keepCommand = recovery.keepCommand
+        } else {
+          // 服务端明确拒绝：操作号留着。上一次若已落地，改完再提会被指回那一次的结果；没有记录就是新的一次提交。
+          throw error
+        }
+      }
+      if (!succeeded) {
+        // 结果未知时弹窗留着、内容都在，下次重试用同一个键；只有服务端记下确定失败才换新的一次提交。
+        if (!keepCommand) createCommandOptions.value = null
+        return
+      }
       toast.success('线索创建成功')
     } else if (props.leadId !== undefined) {
       await leadApi.updateLead(props.leadId, payload satisfies LeadUpdate)
       toast.success('线索更新成功')
     }
+
 
     closeGuard.approveClose()
     emit('update:open', false)

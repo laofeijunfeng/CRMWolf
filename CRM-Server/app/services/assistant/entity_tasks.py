@@ -280,6 +280,7 @@ def _permission_refusal(db: Session, task: AssistantTask, kind: str, customer: C
 
     from app.core.exceptions import AppException
     from app.services.assistant.crm_proposal_commands import _customer_right, _customer_view, _permissions
+    from app.services.write_policy import role_codes
 
     entry = entity_capability(kind)
     try:
@@ -293,7 +294,9 @@ def _permission_refusal(db: Session, task: AssistantTask, kind: str, customer: C
                     _customer_right(db, task, customer, entry.customer_right)
             except (HTTPException, AppException):
                 return entry.customer_denied.format(name=customer.account_name)
-        if entry.create_permission is not None and entry.create_permission not in _permissions(db, task):
+        # The role code of this kind is the write policy's (for an entity: the registry's create permission).
+        codes = role_codes(kind)
+        if codes and not set(codes) & _permissions(db, task):
             return entry.create_denied
     except PermissionError:
         return "你的账号已不在当前团队或已停用"

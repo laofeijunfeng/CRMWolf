@@ -61,6 +61,7 @@ describe('sales assistant page links', () => {
 
   it('routes a named page and keeps the customer scope the server bound', () => {
     expect(assistantPageRoute({ page: 'customers', label: '客户管理' })).toEqual({ path: '/customers' })
+    expect(assistantPageRoute({ page: 'opportunities', label: '商机管理' })).toEqual({ name: 'Opportunities' })
     expect(assistantPageRoute({ page: 'customers', label: '客户管理', customer_public_id: customerId })).toEqual({
       path: '/customers', query: { customerId }
     })
