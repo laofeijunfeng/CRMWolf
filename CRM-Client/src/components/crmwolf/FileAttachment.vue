@@ -173,6 +173,13 @@ const hasMeta = (file: FileAttachmentItem): boolean => {
 
 const isPreviewable = (file: FileAttachmentItem): boolean => getFilePreviewKind(file) !== 'unsupported'
 
+/** With no file the grey box is the only upload entry: a real button while upload is possible. */
+const emptyTrigger = computed(() =>
+  canUpload.value
+    ? { as: 'button', type: 'button', disabled: props.disabled, onClick: triggerUpload }
+    : { as: 'div' }
+)
+
 /** The preview dialog mirrors the row's download affordance. */
 const previewAllowsDownload = computed(() =>
   props.allowDownload && (props.downloadDisabledLabel ?? '').trim() === ''
@@ -181,37 +188,27 @@ const previewAllowsDownload = computed(() =>
 
 <template>
   <section :class="['file-attachment', { 'file-attachment--compact': compact }]">
-    <div v-if="showHeader || canUpload" class="file-attachment__header">
-      <div v-if="showHeader" class="file-attachment__heading">
+    <div v-if="showHeader" class="file-attachment__header">
+      <div class="file-attachment__heading">
         <h3 class="file-attachment__title">
           {{ title }}
           <span v-if="required" class="file-attachment__required">*</span>
         </h3>
         <p v-if="description" class="file-attachment__description">{{ description }}</p>
       </div>
-
-      <Button
-        v-if="canUpload"
-        type="button"
-        size="sm"
-        :disabled="disabled"
-        class="file-attachment__upload"
-        @click="triggerUpload"
-      >
-        <Upload class="w-4 h-4" aria-hidden="true" />
-        上传文件
-      </Button>
-
-      <input
-        ref="inputRef"
-        class="file-attachment__input"
-        type="file"
-        :accept="accept"
-        :multiple="multiple"
-        :disabled="disabled"
-        @change="handleInputChange"
-      />
     </div>
+
+    <input
+      v-if="canUpload"
+      ref="inputRef"
+      class="file-attachment__input"
+      type="file"
+      tabindex="-1"
+      :accept="accept"
+      :multiple="multiple"
+      :disabled="disabled"
+      @change="handleInputChange"
+    />
 
     <div v-if="hasFiles" class="file-attachment__list">
       <article
@@ -289,6 +286,17 @@ const previewAllowsDownload = computed(() =>
             <Download class="w-4 h-4" aria-hidden="true" />
           </Button>
           <Button
+            v-if="canUpload"
+            type="button"
+            variant="outline"
+            size="sm"
+            class="file-attachment__replace"
+            :disabled="disabled"
+            @click="triggerUpload"
+          >
+            更换
+          </Button>
+          <Button
             v-if="canRemove"
             type="button"
             variant="ghost"
@@ -306,16 +314,18 @@ const previewAllowsDownload = computed(() =>
 
     <Empty
       v-else
+      v-bind="emptyTrigger"
       density="compact"
       :variant="compact ? 'plain' : 'dashed'"
       class="file-attachment__empty"
+      :class="{ 'file-attachment__empty--trigger': canUpload }"
     >
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <CheckCircle2 v-if="mode === 'readonly'" aria-hidden="true" />
           <Upload v-else aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle>{{ emptyText }}</EmptyTitle>
+        <EmptyTitle :class="canUpload ? 'text-foreground' : undefined">{{ emptyText }}</EmptyTitle>
       </EmptyHeader>
     </Empty>
 
@@ -367,11 +377,6 @@ const previewAllowsDownload = computed(() =>
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
   line-height: 20px;
-}
-
-.file-attachment__upload {
-  min-height: var(--touch-target);
-  flex-shrink: 0;
 }
 
 .file-attachment__input {
@@ -519,6 +524,26 @@ const previewAllowsDownload = computed(() =>
   padding: $space-2 $space-3;
   border-radius: var(--radius-md);
   background: var(--wash-hover);
+}
+
+.file-attachment__empty--trigger {
+  width: 100%;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
+
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: hsl(var(--ring-input));
+      background: var(--wash-selected);
+    }
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: var(--disabled-opacity);
+  }
 }
 
 .file-attachment--compact {

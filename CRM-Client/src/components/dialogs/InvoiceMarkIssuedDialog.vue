@@ -113,8 +113,8 @@ const removeFile = (): void => {
   revokeSelectedFileUrl()
 }
 
+/** An invalid pick only reports the problem; the file already chosen stays until the user replaces or removes it. */
 const handleFileError = (message: string): void => {
-  removeFile()
   fileError.value = message
 }
 
@@ -224,7 +224,7 @@ onUnmounted(() => {
           :multiple="false"
           :disabled="submitting"
           :allow-download="false"
-          empty-text="暂无发票文件"
+          empty-text="点击上传发票文件"
           @upload="handleFileUpload"
           @remove="removeFile"
           @error="handleFileError"
