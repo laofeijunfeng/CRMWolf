@@ -1693,7 +1693,8 @@ class ConversationService:
             command["bi_clarification"] = bi_record
             query_ui["clarification_expires_at"] = bi_record.get("expires_at")
         if result.kind == "cannot_answer" and result.outcome_reason in UNCOVERED_REASONS:
-            # The copy already tells the owner this was noted; the row is what makes that true.
+            # Derived directly from result.trace so both normal and page-linked cannot_answer branches carry tags.
+            from app.services.assistant.tagging import tags_for_trace
             from app.services.assistant.uncovered_questions import record_uncovered_question
 
             record_uncovered_question(
@@ -1704,6 +1705,7 @@ class ConversationService:
                 entry_public_id=entry.public_id,
                 reason=str(result.outcome_reason),
                 detail=result.outcome_detail,
+                tags=tags_for_trace(result.trace),
             )
         return command, (result.text or "已处理。")
 

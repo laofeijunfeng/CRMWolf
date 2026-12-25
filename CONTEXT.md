@@ -93,8 +93,8 @@
 - 过程块是追踪记录的唯一投影：实时事件与刷新后的条目逐字段一致（`crm.agent.ui.v1` 封闭追加 `ProcessItem.calls / model_ms / rejected`）。「已裁剪」只指权限裁剪，结果太多叫「已截断」；失败步骤红叉并写明原因。
 - 每种循环结果都写 `loop_trace` 与 `loop_outcome`（含写入提名与回答等待；切换前记录的转交写入仍可读）；同一条目重试把已完成的记录留在历史里。「这一轮的记录」只对该会话的 owner 可读，切换前的记录按原样可读，校验不过的记录丢弃并计数。
 - 所有只读结果都签发重新回答动作；操作行为有用、没用、复制、重新回答、编辑重问、这一轮的记录。模型没回应是独立终态（`error`），回答如实说明，不再说「已到步数或时长上限」。门槛选择后的回答写明「口径由你确认」，出处后缀「门槛由你确认」。
-- 答不了的原因为「数据不在 CRM」或「现有查询表达不了的组合」时记入没覆盖问题表（原因、缺什么、时间，不含用户原句），按业务时区 ISO 周统计，管理员可读；范围外、查了没有、权限不足不计入。
-- 评测经完整入口执行：固定脚本版随单测在每次改动时运行且必须全过；真实模型版在发布前手动运行并留存报告，四类达标线在第一次实测后确认。决策依据：`docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md`。迁移 191 只建没覆盖问题表。
+- 答不了的五种原因（`not_in_crm`、`unsupported_combination`、`permission_denied`、`not_found`、`out_of_scope`）均按 `(team_id, entry_public_id)` 记入没覆盖问题表（含 `tags_json` 与 `status`，不含用户原句），按业务时区 ISO 周分原因与状态统计。管理员在「设置 → 待补问题闭环」（`/settings/uncovered-questions`）跟进流转，标记已解决需登记处理类型（`registry` 校验注册表 / `query`）、能力引用与回归用例名；管理员亦可通过 `GET /v1/assistant/traces/export` 导出白名单追踪标签。
+- 评测经完整入口执行：固定脚本版与独立页面-助手同数套件（`test_assistant_page_parity_suite.py`）随单测在每次改动时运行且必须全过，含按对象/字段/口径/权限切片及 `write_gate`、`no_business_writes` 判据；真实模型版在发布前手动运行并通过 `scripts/check_assistant_loop_live_eval_gate.py` 校验已确认达标线。决策依据：`docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md`。迁移 191 建没覆盖问题表；迁移 193 追加待补闭环列/索引与条目导出索引。
 
 ## 销售助手记录：先查再写（CRM-296）
 

@@ -23,6 +23,7 @@ from app.services.agent.tools.base import AgentToolContext
 from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall, LoopTraceToolCall
 from app.services.assistant.loop.trace import describe_call, is_empty_result, scope_of
 from app.services.assistant.loop_context import published_knowledge_body
+from app.services.assistant.tagging import TagSet, tags_for_call
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class LoopToolResult:
     empty: bool = False
     scope_clipped: bool = False
     scope_clip_reason: str | None = None
+    tags: TagSet | None = None
 
     def observation(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -120,6 +122,7 @@ class LoopToolExecutor:
                 subject_name = None
             described = describe_call(call, result, subject_name=subject_name)
             scope_clipped, scope_clip_reason = scope_of(result)
+            tags = tags_for_call(call, result, permission_codes=context.permission_codes)
             return LoopToolResult(
                 tool=tool,
                 ok=True,
@@ -134,19 +137,24 @@ class LoopToolExecutor:
                 empty=is_empty_result(result),
                 scope_clipped=scope_clipped,
                 scope_clip_reason=scope_clip_reason,
+                tags=tags,
             )
         except TimeoutError:
-            return _failure(call, "UPSTREAM_TIMEOUT", "这一步查询超时", started, arguments_summary)
+            return _failure(
+                call, "UPSTREAM_TIMEOUT", "这一步查询超时", started, arguments_summary, context.permission_codes
+            )
         except CRMQueryExecutionError as exc:
             code = getattr(exc.error, "code", "QUERY_EXECUTION_FAILED")
             message = getattr(exc.error, "message", str(exc))
-            return _failure(call, str(code), str(message), started, arguments_summary)
+            return _failure(call, str(code), str(message), started, arguments_summary, context.permission_codes)
         except LoopToolError as exc:
-            return _failure(call, exc.code, exc.message, started, arguments_summary)
+            return _failure(call, exc.code, exc.message, started, arguments_summary, context.permission_codes)
         except Exception:  # pragma: no cover - defensive boundary
             # The raw exception (it can carry SQL and bound parameters) stays in the server log only.
             logger.exception("loop tool failed: tool=%s", tool)
-            return _failure(call, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, started, arguments_summary)
+            return _failure(
+                call, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, started, arguments_summary, context.permission_codes
+            )
         finally:
             session.close()
 
@@ -266,6 +274,7 @@ def trace_call(result: LoopToolResult, *, call_index: int, attempt: int = 1) -> 
         scope_clip_reason=result.scope_clip_reason,
         error_code=result.error_code,
         error_message=result.error_message,
+        tags=result.tags.model_dump(mode="json") if result.tags is not None else None,
     )
 
 
@@ -303,8 +312,16 @@ def _context_for(context: AgentToolContext, session: Session, deadline_at: float
     )
 
 
-def _failure(call: LoopToolCall, code: str, message: str, started: float, arguments_summary: str) -> LoopToolResult:
+def _failure(
+    call: LoopToolCall,
+    code: str,
+    message: str,
+    started: float,
+    arguments_summary: str,
+    permission_codes: frozenset[str] = frozenset(),
+) -> LoopToolResult:
     described = describe_call(call)
+    tags = tags_for_call(call, None, permission_codes=permission_codes)
     return LoopToolResult(
         tool=call.tool,
         ok=False,
@@ -315,6 +332,7 @@ def _failure(call: LoopToolCall, code: str, message: str, started: float, argume
         source=described.source,
         conditions=described.conditions,
         verify_route=described.verify_route,
+        tags=tags,
     )
 
 

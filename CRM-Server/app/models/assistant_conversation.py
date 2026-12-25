@@ -63,4 +63,5 @@ class AssistantConversationEntry(Base):
     __table_args__ = (
         UniqueConstraint("conversation_id", "client_request_id", name="uq_assistant_conversation_request"),
         Index("idx_assistant_conversation_page", "team_id", "user_id", "conversation_id", "id"),
+        Index("idx_assistant_entry_team_created", "team_id", "created_time", "id"),
     )

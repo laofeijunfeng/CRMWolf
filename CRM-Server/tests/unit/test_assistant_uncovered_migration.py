@@ -11,7 +11,6 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
 
@@ -76,34 +75,53 @@ def test_upgrade_from_190_creates_the_table_with_its_key_and_index_and_leaves_th
 
     inspector = sa.inspect(engine.connect())
     assert set(inspector.get_table_names()) == tables_before | {TABLE}
-    # The migrated shape is the model's shape: same columns, none nullable, and no foreign key to the entry.
-    assert [column["name"] for column in inspector.get_columns(TABLE)] == list(
-        AssistantUncoveredQuestion.__table__.columns.keys()
-    )
+    # Revision 191 creates the initial 8 columns; revision 193 adds tags_json and workflow columns.
+    assert [column["name"] for column in inspector.get_columns(TABLE)] == [
+        "id",
+        "team_id",
+        "user_id",
+        "conversation_id",
+        "entry_public_id",
+        "reason",
+        "detail",
+        "created_time",
+    ]
     assert not [column["name"] for column in inspector.get_columns(TABLE) if column["nullable"]]
     assert inspector.get_foreign_keys(TABLE) == []
     assert _index_columns(engine)[INDEX] == ["team_id", "created_time"]
     assert _unique_columns(engine)[UNIQUE] == ["team_id", "entry_public_id"]
 
-    with Session(engine) as session:
-        session.add_all([
-            _record(1, "acm_reply_1", "not_in_crm", "缺回款记录"),
-            _record(1, "acm_reply_2", "unsupported_combination"),
-            _record(9, "acm_reply_1", "not_in_crm"),
-        ])
-        session.commit()
-        rows = session.query(AssistantUncoveredQuestion).order_by(AssistantUncoveredQuestion.id).all()
-        assert [row.id for row in rows] == [1, 2, 3]
-        assert [(row.team_id, row.entry_public_id, row.reason, row.detail) for row in rows] == [
+    insert_sql = sa.text(
+        "INSERT INTO crm_assistant_uncovered_questions "
+        "(team_id, user_id, conversation_id, entry_public_id, reason, detail, created_time) "
+        "VALUES (:team_id, 2, 3, :entry, :reason, :detail, '2026-12-16 10:00:00')"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert_sql, {"team_id": 1, "entry": "acm_reply_1", "reason": "not_in_crm", "detail": "缺回款记录"})
+        conn.execute(
+            insert_sql,
+            {"team_id": 1, "entry": "acm_reply_2", "reason": "unsupported_combination", "detail": ""},
+        )
+        conn.execute(insert_sql, {"team_id": 9, "entry": "acm_reply_1", "reason": "not_in_crm", "detail": ""})
+        rows = conn.execute(
+            sa.text(
+                "SELECT id, team_id, entry_public_id, reason, detail, created_time "
+                "FROM crm_assistant_uncovered_questions ORDER BY id"
+            )
+        ).all()
+        assert [row[0] for row in rows] == [1, 2, 3]
+        assert [(row[1], row[2], row[3], row[4]) for row in rows] == [
             (1, "acm_reply_1", "not_in_crm", "缺回款记录"),
             (1, "acm_reply_2", "unsupported_combination", ""),
             (9, "acm_reply_1", "not_in_crm", ""),
         ]
-        assert all(row.created_time is not None for row in rows)
-    with Session(engine) as session, pytest.raises(IntegrityError):
+        assert all(row[5] is not None for row in rows)
+    with pytest.raises(IntegrityError), engine.begin() as conn:
         # The same entry is one record per team: this team already has it.
-        session.add(_record(1, "acm_reply_1", "unsupported_combination"))
-        session.commit()
+        conn.execute(
+            insert_sql,
+            {"team_id": 1, "entry": "acm_reply_1", "reason": "unsupported_combination", "detail": ""},
+        )
     engine.dispose()
 
 

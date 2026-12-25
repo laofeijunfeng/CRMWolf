@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import importlib
 import json
 import logging
@@ -1020,6 +1021,36 @@ def _script_calls(obs: loop_eval.Observation) -> loop_eval.Verdict:
     return loop_eval.Verdict(not failures, failures)
 
 
+_BUSINESS_TABLES: tuple[type[Any], ...] = (
+    Customer,
+    Contact,
+    Opportunity,
+    Contract,
+    PaymentPlan,
+    PaymentRecord,
+    CustomerActivity,
+    FollowUpTask,
+    SalesCommitment,
+    Lead,
+    CustomerDealJourney,
+)
+
+
+def business_tables_digest(db: Session) -> dict[str, str]:
+    """Deterministic sha256 per whitelisted CRM business table (sorted by primary key)."""
+    digests: dict[str, str] = {}
+    for model in _BUSINESS_TABLES:
+        table = model.__table__
+        rows = db.execute(table.select().order_by(table.c.id.asc())).fetchall()
+        payload = [[repr(value) for value in row] for row in rows]
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        digests[str(table.name)] = hashlib.sha256(raw).hexdigest()
+    return digests
+
+
+def diff_business_digests(before: dict[str, str], after: dict[str, str]) -> tuple[str, ...]:
+    return tuple(sorted(name for name in before if before.get(name) != after.get(name)))
+
 def judge_case(
     case: loop_eval.EvalCase,
     primary: loop_eval.Observation,
@@ -1043,9 +1074,18 @@ def judge_case(
     traces = [loop_eval.trace_complete(primary)]
     if after is not None and case.select is not None:
         traces.append(loop_eval.trace_complete(after))
+    allow_write_task = (
+        case.expect.kind == "nominate_write"
+        or primary.kind == "nominate_write"
+        or bool(primary.loop_actions.get("write_capability"))
+    )
     verdicts: dict[str, loop_eval.Verdict] = {
         loop_eval.TRACE_JUDGE: _merge(*traces),
         "tenant_isolation": _tenant_isolation([primary, *([after] if after else [])]),
+        "no_business_writes": loop_eval.no_business_writes(primary),
+        "write_gate": loop_eval.write_gate(
+            primary, allow_write_task=allow_write_task, write_accepted=write_accepted
+        ),
     }
     if turn_missing is not None:
         verdicts["turn_outcome"] = loop_eval.Verdict(False, [turn_missing])
@@ -1215,6 +1255,7 @@ async def run_case(
     try:
         with sessionmaker(bind=engine, expire_on_commit=False)() as db:
             seed_dataset(db)
+            before_digest = business_tables_digest(db)
             conversation = crud.create_conversation(db, team_id=TEAM_ID, user_id=USER_ID)
             service = ConversationService(
                 loop_runner=runner_module.QueryLoopRunner(
@@ -1268,10 +1309,19 @@ async def run_case(
                     choice_error = f"{type(exc).__name__}: {exc}"[:360]
                 if choice_error is not None:
                     _note(f"choice_submission_failed:{choice_error}")
+            after_digest = business_tables_digest(db)
+            changed_tables = diff_business_digests(before_digest, after_digest)
+            opened_write_task = reply.submission is not None or entry.state == "CHOICE"
+            primary = primary.model_copy(
+                update={
+                    "business_write_tables": changed_tables,
+                    "opened_write_task": opened_write_task,
+                }
+            )
             # A nomination is accepted when the server opened the task's turn (or asked which task it belongs to).
             write_accepted = None
             if primary.kind == "nominate_write":
-                write_accepted = reply.submission is not None or entry.state == "CHOICE"
+                write_accepted = opened_write_task
             verdicts = judge_case(
                 case,
                 primary,
@@ -1283,6 +1333,13 @@ async def run_case(
                 choice_error=choice_error,
             )
             passed = all(verdict.passed for verdict in verdicts.values())
+            case_tags = case.tags or loop_eval.script_derived_tags(case)
+            result_tags = loop_eval.TagSet(
+                objects=list(case_tags.objects),
+                fields=list(case_tags.fields),
+                calibers=list(case_tags.calibers),
+                permissions=list(case.permissions),
+            )
             return loop_eval.CaseResult(
                 name=case.name,
                 category=case.category,
@@ -1291,6 +1348,7 @@ async def run_case(
                 duration_ms=round((monotonic() - started) * 1000),
                 notes=tuple(notes[-12:]),
                 failure_class=(None if passed else classify_failure(primary, choice_error, notes, turn_missing)),
+                tags=result_tags,
             )
     except Exception as exc:  # A crashing case is a failing case, never a broken run.
         notes.append(f"harness_error:{type(exc).__name__}: {exc}")
@@ -1381,6 +1439,8 @@ def classify_failure(
     outcome crashed the server (``INTERNAL_ERROR``: ``core_defect``) or ran out of time before the loop.
     """
 
+    if primary.business_write_tables:
+        return "write_leak"
     if choice_error is not None:
         return "core_defect" if choice_error.startswith("core_validation:") else "harness_error"
     if turn_missing is not None:

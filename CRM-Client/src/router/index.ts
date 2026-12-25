@@ -307,6 +307,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '指标登记申请', settingsKey: 'metric-requests' },
       },
       {
+        path: 'settings/uncovered-questions',
+        name: 'SettingsUncoveredQuestions',
+        component: () => import('@/views/settings/SettingsUncoveredQuestionsPage.vue'),
+        meta: { requiresAuth: true, title: '待补问题闭环', settingsKey: 'uncovered-questions' },
+      },
+      {
         path: 'settings/notifications',
         name: 'SettingsNotifications',
         component: () => import('@/views/settings/SettingsNotificationsPage.vue'),

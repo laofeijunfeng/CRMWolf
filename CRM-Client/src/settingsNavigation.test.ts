@@ -41,10 +41,17 @@ describe('settings navigation registry', () => {
       allowOwnerBypass: false,
     })
   })
-  it('removes the retired run log without changing the active integration navigation order', () => {
+  it('removes the retired run log and keeps the active integration navigation order with uncovered-questions', () => {
     expect(getSettingsNavigationItem('agent-run-log')).toBeUndefined()
     const ids = SETTINGS_NAVIGATION.filter(item => item.group === 'integration').map(item => item.id)
-    expect(ids).toEqual(['ai', 'notifications', 'integrations', 'metric-requests'])
+    expect(ids).toEqual(['ai', 'notifications', 'integrations', 'metric-requests', 'uncovered-questions'])
+    expect(getSettingsNavigationItem('uncovered-questions')).toMatchObject({
+      path: '/settings/uncovered-questions',
+      requiredAnyPermissions: ['ai:manage', 'system:config'],
+      scope: 'team',
+      requiresTeam: true,
+      allowOwnerBypass: false,
+    })
   })
 
 

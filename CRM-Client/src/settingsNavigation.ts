@@ -12,6 +12,7 @@ import {
   BellRing,
   Workflow,
   BarChart3,
+  HelpCircle,
 } from 'lucide-vue-next'
 
 export type SettingsScope = 'personal' | 'team'
@@ -196,6 +197,18 @@ export const SETTINGS_NAVIGATION: readonly SettingsNavigationItem[] = [
     description: '处理销售助手提交的团队指标口径申请。',
     path: '/settings/metric-requests',
     icon: BarChart3,
+    group: 'integration',
+    scope: 'team',
+    requiredAnyPermissions: ['ai:manage', 'system:config'],
+    requiresTeam: true,
+    allowOwnerBypass: false,
+  },
+  {
+    id: 'uncovered-questions',
+    label: '待补问题闭环',
+    description: '查看并跟进销售助手无法回答的待补问题。',
+    path: '/settings/uncovered-questions',
+    icon: HelpCircle,
     group: 'integration',
     scope: 'team',
     requiredAnyPermissions: ['ai:manage', 'system:config'],

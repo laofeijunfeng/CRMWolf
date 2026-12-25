@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.permissions.catalog import CATALOG_CODES
 from app.services.assistant.loop.contracts import LoopNominationFlat
 from app.services.assistant.loop_eval.judges import OutcomeKind  # noqa: TC001 -- Pydantic resolves it at runtime.
+from app.services.assistant.tagging import CaseTags, tags_for_nomination, validate_case_tags
 
 CaseCategory = Literal["zero_refusal", "ask_before_compute", "multi_step", "grounded_conclusions"]
 
@@ -83,6 +84,7 @@ class EvalCase(_CaseModel):
     script: list[dict[str, object]] = Field(default_factory=list)
     select: CaseSelect | None = None
     expect: CaseExpect = Field(default_factory=CaseExpect)
+    tags: CaseTags | None = None
 
     @model_validator(mode="after")
     def case_is_runnable(self) -> Self:
@@ -101,8 +103,24 @@ class EvalCase(_CaseModel):
             raise ValueError("expect.min_tool_steps only applies to multi_step")
         if self.expect.today_focus and self.category != "grounded_conclusions":
             raise ValueError("expect.today_focus only applies to grounded_conclusions")
-        for item in self.script:
-            parse_nomination(item)
+        parsed = [parse_nomination(item) for item in self.script]
+        if self.tags is not None:
+            tag_errors = validate_case_tags(self.tags, self.permissions)
+            if tag_errors:
+                raise ValueError("; ".join(tag_errors))
+            derived = _script_tags(parsed, self.records)
+            missing_objects = sorted(set(derived.objects) - set(self.tags.objects))
+            missing_fields = sorted(set(derived.fields) - set(self.tags.fields))
+            missing_calibers = sorted(set(derived.calibers) - set(self.tags.calibers))
+            missing: list[str] = []
+            if missing_objects:
+                missing.append(f"objects={missing_objects}")
+            if missing_fields:
+                missing.append(f"fields={missing_fields}")
+            if missing_calibers:
+                missing.append(f"calibers={missing_calibers}")
+            if missing:
+                raise ValueError(f"case {self.name} tags missing script references: {', '.join(missing)}")
         return self
 
 
@@ -144,16 +162,35 @@ def nominations(case: EvalCase) -> list[LoopNominationFlat]:
     return [parse_nomination(item) for item in case.script]
 
 
+def _script_tags(parsed: list[LoopNominationFlat], records: list[RecordRef]) -> CaseTags:
+    objects: list[str] = [record.kind for record in records]
+    fields: list[str] = []
+    calibers: list[str] = []
+    for nomination in parsed:
+        item = tags_for_nomination(nomination)
+        objects.extend(item.objects)
+        fields.extend(item.fields)
+        calibers.extend(item.calibers)
+    return CaseTags(objects=objects, fields=fields, calibers=calibers)
+
+
+def script_derived_tags(case: EvalCase) -> CaseTags:
+    """Objects, fields and calibers referenced by the case's recorded script and attached records."""
+    return _script_tags(nominations(case), case.records)
+
+
 __all__ = [
     "CATEGORIES",
     "CATEGORY_MINIMUMS",
     "CaseCategory",
     "CaseExpect",
     "CaseSelect",
+    "CaseTags",
     "EvalCase",
     "RecordRef",
     "category_counts",
     "load_cases",
     "missing_category_minimums",
     "nominations",
+    "script_derived_tags",
 ]

@@ -35,7 +35,7 @@ USER = 2
 CONVERSATION = 7
 NOT_IN_CRM = "not_in_crm"
 UNSUPPORTED = "unsupported_combination"
-NO_COUNTS = {NOT_IN_CRM: 0, UNSUPPORTED: 0}
+NO_COUNTS = dict.fromkeys(UNCOVERED_REASONS, 0)
 
 
 @compiles(BigInteger, "sqlite")
@@ -162,8 +162,8 @@ def test_the_same_entry_recorded_by_another_team_is_that_teams_record_not_a_dupl
     assert db.query(AssistantUncoveredQuestion).count() == 2
 
 
-@pytest.mark.parametrize("reason", ["out_of_scope", "not_found", "permission_denied", "", None])
-def test_a_reason_outside_the_two_writes_nothing(db: Session, reason: str | None) -> None:
+@pytest.mark.parametrize("reason", ["unknown_reason", "", None])
+def test_a_reason_outside_the_known_five_writes_nothing(db: Session, reason: str | None) -> None:
     assert _record(db, "acm_reply_1", reason=reason) is False
 
     db.commit()
@@ -278,10 +278,10 @@ def test_rows_land_in_their_iso_week_and_every_week_of_the_range_is_reported_old
     # The label format of the contract: ISO year, "W", two-digit ISO week; the Monday as the week start.
     assert (result.weeks[3].week, result.weeks[3].week_start) == ("2026-W51", "2026-12-14")
     assert [item.by_reason for item in result.weeks] == [
-        {NOT_IN_CRM: 1, UNSUPPORTED: 0},
-        {NOT_IN_CRM: 0, UNSUPPORTED: 1},
+        {**NO_COUNTS, NOT_IN_CRM: 1},
+        {**NO_COUNTS, UNSUPPORTED: 1},
         NO_COUNTS,
-        {NOT_IN_CRM: 2, UNSUPPORTED: 0},
+        {**NO_COUNTS, NOT_IN_CRM: 2},
     ]
     assert result.total == 4 == sum(item.total for item in result.weeks)
     assert [(item.week, item.reason, item.detail, item.created_time) for item in result.examples] == [
@@ -417,7 +417,7 @@ def test_another_teams_rows_never_appear_in_the_report(db: Session, monkeypatch:
     result = weekly_uncovered_questions(db, team_id=TEAM, weeks=1)
 
     assert result.total == 1
-    assert (result.weeks[0].total, result.weeks[0].by_reason) == (1, {NOT_IN_CRM: 1, UNSUPPORTED: 0})
+    assert (result.weeks[0].total, result.weeks[0].by_reason) == (1, {**NO_COUNTS, NOT_IN_CRM: 1})
     assert [item.detail for item in result.examples] == ["本团队"]
 
 

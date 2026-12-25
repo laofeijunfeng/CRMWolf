@@ -844,3 +844,55 @@ def has_entries(db: Session, conversation: AssistantConversation) -> bool:
         .first()
         is not None
     )
+
+
+def team_entries_for_trace_export(
+    db: Session,
+    *,
+    team_id: int,
+    since: datetime,
+    until: datetime,
+    limit: int,
+    cursor_time: datetime | None = None,
+    cursor_id: int | None = None,
+) -> list[tuple[int, str, datetime, dict[str, object]]]:
+    """Read-only column projection for admin trace export; never selects ``user_text`` or ``task_snapshot_json``."""
+
+    query = (
+        db.query(
+            AssistantConversationEntry.id,
+            AssistantConversationEntry.public_id,
+            AssistantConversationEntry.created_time,
+            AssistantConversationEntry.command_json,
+        )
+        .join(
+            AssistantConversation,
+            AssistantConversation.id == AssistantConversationEntry.conversation_id,
+        )
+        .filter(
+            AssistantConversationEntry.team_id == team_id,
+            AssistantConversation.team_id == team_id,
+            AssistantConversation.deleted_time.is_(None),
+            AssistantConversationEntry.created_time >= since,
+            AssistantConversationEntry.created_time < until,
+        )
+    )
+    if cursor_time is not None and cursor_id is not None:
+        query = query.filter(
+            or_(
+                AssistantConversationEntry.created_time > cursor_time,
+                and_(
+                    AssistantConversationEntry.created_time == cursor_time,
+                    AssistantConversationEntry.id > cursor_id,
+                ),
+            )
+        )
+    rows = (
+        query.order_by(AssistantConversationEntry.created_time.asc(), AssistantConversationEntry.id.asc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        (int(row[0]), str(row[1]), row[2], row[3] if isinstance(row[3], dict) else {})
+        for row in rows
+    ]

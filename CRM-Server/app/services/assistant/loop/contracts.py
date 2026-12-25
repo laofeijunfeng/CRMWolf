@@ -415,6 +415,8 @@ class LoopTraceToolCall(BaseModel):
     error_code: str | None = Field(default=None, max_length=64)
     # User-facing sentence; raw exception text never reaches this field.
     error_message: str | None = Field(default=None, max_length=300)
+    # Optional CRM-305 tag snapshot (CRM-307); older stored records omit it and stay readable.
+    tags: dict[str, list[str]] | None = None
 
 
 class LoopTraceStep(BaseModel):
@@ -475,8 +477,14 @@ class LoopResult(BaseModel):
     page_target: str | None = None
 
 
-# The two「没覆盖的问题」reasons: what the data layer cannot express today, counted separately from the rest.
-UNCOVERED_REASONS: tuple[str, ...] = ("not_in_crm", "unsupported_combination")
+# All five cannot_answer reasons are recorded into the uncovered-questions workflow (CRM-307).
+UNCOVERED_REASONS: tuple[str, ...] = (
+    "not_in_crm",
+    "unsupported_combination",
+    "permission_denied",
+    "not_found",
+    "out_of_scope",
+)
 
 
 class WaitContext(BaseModel):

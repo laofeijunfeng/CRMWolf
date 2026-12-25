@@ -395,9 +395,10 @@ async def test_only_the_two_uncovered_reasons_are_recorded_and_counted_per_week(
 
     conversation = crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id)
     rows = db.query(AssistantUncoveredQuestion).order_by(AssistantUncoveredQuestion.id).all()
-    # 「不在 CRM 范围」is an honest unknown, not a gap in what the data layer can express.
+    # CRM-307: all five cannot_answer reasons are recorded so admins can triage and dismiss or resolve them.
     assert [(row.reason, row.detail, row.conversation_id) for row in rows] == [
         ("unsupported_combination", "没有按行业看回款的口径", conversation.id),
+        ("out_of_scope", "天气不在 CRM 里", conversation.id),
         ("not_in_crm", "没有客户的行业字段", conversation.id),
     ]
 
@@ -409,10 +410,20 @@ async def test_only_the_two_uncovered_reasons_are_recorded_and_counted_per_week(
         lambda *_args, **_kwargs: [SimpleNamespace(code="ai:manage")],
     )
     body = client.get(path, params={"weeks": 4}).json()
-    assert [week["total"] for week in body["weeks"]] == [0, 0, 0, 2]
-    assert body["weeks"][-1]["by_reason"] == {"not_in_crm": 1, "unsupported_combination": 1}
-    assert body["total"] == 2
-    assert [example["reason"] for example in body["examples"]] == ["not_in_crm", "unsupported_combination"]
+    assert [week["total"] for week in body["weeks"]] == [0, 0, 0, 3]
+    assert body["weeks"][-1]["by_reason"] == {
+        "not_in_crm": 1,
+        "unsupported_combination": 1,
+        "permission_denied": 0,
+        "not_found": 0,
+        "out_of_scope": 1,
+    }
+    assert body["total"] == 3
+    assert [example["reason"] for example in body["examples"]] == [
+        "not_in_crm",
+        "out_of_scope",
+        "unsupported_combination",
+    ]
     assert client.get(path, params={"weeks": 53}).status_code == 422
 
 

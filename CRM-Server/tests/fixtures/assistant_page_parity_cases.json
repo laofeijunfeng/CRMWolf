@@ -1,0 +1,335 @@
+[
+  {
+    "name": "parity_contract_valid_amount",
+    "question": "当前有效合同总金额是多少",
+    "permissions": [
+      "contract:view:all",
+      "customer:view:all"
+    ],
+    "script": [
+      {
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "aggregate",
+            "query": {
+              "resource": "contract",
+              "measures": [
+                {
+                  "key": "valid_total",
+                  "operator": "sum",
+                  "field": "total_amount",
+                  "rule": "valid_contract"
+                }
+              ],
+              "scope": "team"
+            }
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "当前团队有效合同总金额已按页面同口径汇总（不含草稿和已作废合同）。"
+      }
+    ],
+    "tags": {
+      "objects": [
+        "contract"
+      ],
+      "fields": [
+        "contract.total_amount"
+      ],
+      "calibers": [
+        "rule:valid_contract"
+      ]
+    },
+    "page_check": {
+      "kind": "number",
+      "page_path": "/api/v1/contracts/chart",
+      "page_params": {
+        "status": "SIGNED,EFFECTIVE,EXPIRED"
+      },
+      "page_field": "total_amount",
+      "assistant_block": "metric_group",
+      "assistant_column": null,
+      "expected_page_status": 200
+    }
+  },
+  {
+    "name": "parity_opportunity_won_amount",
+    "question": "当前赢单商机的实际成交金额合计是多少",
+    "permissions": [
+      "opportunity:view:all",
+      "customer:view:all"
+    ],
+    "script": [
+      {
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "aggregate",
+            "query": {
+              "resource": "opportunity",
+              "measures": [
+                {
+                  "key": "won_total",
+                  "operator": "sum",
+                  "field": "actual_amount",
+                  "rule": "won_opportunity"
+                }
+              ],
+              "scope": "team"
+            }
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已汇总当前团队赢单商机的实际成交金额。"
+      }
+    ],
+    "tags": {
+      "objects": [
+        "opportunity"
+      ],
+      "fields": [
+        "opportunity.actual_amount"
+      ],
+      "calibers": [
+        "rule:won_opportunity"
+      ]
+    },
+    "page_check": {
+      "kind": "number",
+      "page_path": "/api/v1/opportunities/chart",
+      "page_params": {
+        "status": "1"
+      },
+      "page_field": "total_amount",
+      "assistant_block": "metric_group",
+      "assistant_column": null,
+      "expected_page_status": 200
+    }
+  },
+  {
+    "name": "parity_payment_confirmed_amount",
+    "question": "当前已确认回款总金额是多少",
+    "permissions": [
+      "payment:view:all",
+      "contract:view:all",
+      "customer:view:all"
+    ],
+    "script": [
+      {
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "aggregate",
+            "query": {
+              "resource": "payment",
+              "measures": [
+                {
+                  "key": "confirmed_total",
+                  "operator": "sum",
+                  "field": "actual_amount",
+                  "rule": "confirmed_payment"
+                }
+              ],
+              "scope": "team"
+            }
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已汇总当前团队已确认回款总金额（待确认回款不计入）。"
+      }
+    ],
+    "tags": {
+      "objects": [
+        "payment"
+      ],
+      "fields": [
+        "payment.actual_amount"
+      ],
+      "calibers": [
+        "rule:confirmed_payment"
+      ]
+    },
+    "page_check": {
+      "kind": "number",
+      "page_path": "/api/v1/payments/payment-records/chart",
+      "page_params": {
+        "confirmation_status": "CONFIRMED"
+      },
+      "page_field": "total_amount",
+      "assistant_block": "metric_group",
+      "assistant_column": null,
+      "expected_page_status": 200
+    }
+  },
+  {
+    "name": "parity_journey_contract_amount",
+    "question": "查看云杉科技业务旅程的合同金额",
+    "permissions": [
+      "customer:view:all",
+      "opportunity:view:all",
+      "contract:view:all",
+      "payment:view:all"
+    ],
+    "script": [
+      {
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "query_records",
+            "query": {
+              "resource": "business_journey",
+              "filters": [
+                {
+                  "field": "customer_name",
+                  "operator": "contains",
+                  "value": "云杉科技"
+                }
+              ],
+              "scope": "team",
+              "page_size": 10,
+              "projection": [
+                "name",
+                "customer_name",
+                "contract_amount"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已列出云杉科技的业务旅程合同金额。"
+      }
+    ],
+    "tags": {
+      "objects": [
+        "business_journey"
+      ],
+      "fields": [
+        "business_journey.name",
+        "business_journey.customer_name",
+        "business_journey.contract_amount"
+      ],
+      "calibers": []
+    },
+    "page_check": {
+      "kind": "number",
+      "page_path": "/api/v1/business-journeys",
+      "page_params": {
+        "search": "云杉科技"
+      },
+      "page_field": "items.0.contract_amount",
+      "assistant_block": "table",
+      "assistant_column": "contract_amount",
+      "assistant_row_match": "云杉科技",
+      "expected_page_status": 200
+    }
+  },
+  {
+    "name": "parity_journey_no_plan_shows_dash",
+    "question": "查看无计划测试旅程的待回款金额",
+    "permissions": [
+      "customer:view:all",
+      "opportunity:view:all",
+      "contract:view:all",
+      "payment:view:all"
+    ],
+    "script": [
+      {
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "query_records",
+            "query": {
+              "resource": "business_journey",
+              "filters": [
+                {
+                  "field": "name",
+                  "operator": "contains",
+                  "value": "无计划测试旅程"
+                }
+              ],
+              "scope": "team",
+              "page_size": 10,
+              "projection": [
+                "name",
+                "customer_name",
+                "payment_remaining_amount"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "无计划测试旅程目前还没有回款计划，待回款显示为「-」，不按 0 计算。"
+      }
+    ],
+    "tags": {
+      "objects": [
+        "business_journey"
+      ],
+      "fields": [
+        "business_journey.name",
+        "business_journey.customer_name",
+        "business_journey.payment_remaining_amount"
+      ],
+      "calibers": []
+    },
+    "page_check": {
+      "kind": "null",
+      "page_path": "/api/v1/business-journeys",
+      "page_params": {
+        "search": "无计划测试旅程"
+      },
+      "page_field": "items.0.payment_remaining_amount",
+      "assistant_block": "table",
+      "assistant_column": "payment_remaining_amount",
+      "assistant_row_match": "无计划测试旅程",
+      "expected_page_status": 200
+    }
+  },
+  {
+    "name": "parity_permission_denied_contracts",
+    "question": "帮我看下团队全部有效合同金额",
+    "permissions": [
+      "customer:view:own"
+    ],
+    "script": [
+      {
+        "action": "cannot_answer",
+        "reason": "permission_denied",
+        "missing": "需要合同查看权限（contract:view:own 或 contract:view:all）",
+        "alternatives": [
+          "查看我负责的客户列表"
+        ]
+      }
+    ],
+    "tags": {
+      "objects": [
+        "contract"
+      ],
+      "fields": [
+        "contract.total_amount"
+      ],
+      "calibers": [
+        "rule:valid_contract"
+      ]
+    },
+    "page_check": {
+      "kind": "permission",
+      "page_path": "/api/v1/contracts/chart",
+      "page_params": {},
+      "page_field": null,
+      "assistant_block": "any",
+      "expected_page_status": 403
+    }
+  }
+]

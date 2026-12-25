@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import date  # noqa: TC003 -- FastAPI Query runtime annotation.
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile, status
@@ -62,8 +63,15 @@ from app.schemas.assistant_metric_request import (
     MetricRequestView,
 )
 from app.schemas.assistant_settings import FeedbackRequest, FeedbackResponse
-from app.schemas.assistant_trace import EntryTrace
-from app.schemas.assistant_uncovered import UncoveredWeekly
+from app.schemas.assistant_trace import EntryTrace, TracesExportResponse
+from app.schemas.assistant_uncovered import (
+    UncoveredListResponse,
+    UncoveredReason,
+    UncoveredStatus,
+    UncoveredTransitionRequest,
+    UncoveredView,
+    UncoveredWeekly,
+)
 from app.services.assistant.conversation import ConversationService
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
@@ -1281,9 +1289,68 @@ def list_my_metric_requests(
     return list_own(db, team_id=team_id, user_id=int(current_user.id))
 
 
+@router.get("/traces/export", response_model=TracesExportResponse)
+def export_assistant_traces(
+    since: date | None = Query(default=None),
+    until: date | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=128),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> TracesExportResponse:
+    """Admin-only structured export of stored loop traces for offline aggregation (no user text or result rows)."""
+
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.trace import export_team_traces
+
+    try:
+        return export_team_traces(db, team_id=team_id, since=since, until=until, limit=limit, cursor=cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/uncovered-questions", response_model=UncoveredListResponse)
+def list_uncovered_questions(
+    status: UncoveredStatus | None = Query(default=None),
+    reason: UncoveredReason | None = Query(default=None),
+    object_tag: str | None = Query(default=None, alias="object", max_length=96),
+    field_tag: str | None = Query(default=None, alias="field", max_length=96),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UncoveredListResponse:
+    """Admin list of uncovered questions in this team, filterable by status, reason, object and field."""
+
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.uncovered_questions import (
+        UncoveredQuestionError,
+    )
+    from app.services.assistant.uncovered_questions import (
+        list_uncovered_questions as list_questions,
+    )
+
+    try:
+        return list_questions(
+            db,
+            team_id=team_id,
+            status=status,
+            reason=reason,
+            object_tag=object_tag,
+            field_tag=field_tag,
+            limit=limit,
+            offset=offset,
+        )
+    except UncoveredQuestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
 @router.get("/uncovered-questions/weekly", response_model=UncoveredWeekly)
 def weekly_uncovered_questions(
     weeks: int = Query(default=12, ge=1, le=52),
+    status: UncoveredStatus | None = Query(default=None),
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
@@ -1291,10 +1358,71 @@ def weekly_uncovered_questions(
     """Uncovered questions of this team per ISO week: counts and the model's own words, never the user's sentence."""
 
     _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
-    from app.services.assistant.uncovered_questions import weekly_uncovered_questions as weekly
+    from app.services.assistant.uncovered_questions import (
+        UncoveredQuestionError,
+    )
+    from app.services.assistant.uncovered_questions import (
+        weekly_uncovered_questions as weekly,
+    )
 
-    return weekly(db, team_id=team_id, weeks=weeks)
+    try:
+        return weekly(db, team_id=team_id, weeks=weeks, status=status)
+    except UncoveredQuestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
+
+@router.get("/uncovered-questions/{question_id}", response_model=UncoveredView)
+def get_uncovered_question(
+    question_id: int,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UncoveredView:
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.uncovered_questions import (
+        UncoveredQuestionError,
+    )
+    from app.services.assistant.uncovered_questions import (
+        get_uncovered_question as get_question,
+    )
+
+    try:
+        return get_question(db, team_id=team_id, question_id=question_id)
+    except UncoveredQuestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/uncovered-questions/{question_id}/transition", response_model=UncoveredView)
+def transition_uncovered_question(
+    question_id: int,
+    request: UncoveredTransitionRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UncoveredView:
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.uncovered_questions import (
+        UncoveredQuestionError,
+    )
+    from app.services.assistant.uncovered_questions import (
+        transition_uncovered_question as transition_question,
+    )
+
+    try:
+        return transition_question(
+            db,
+            team_id=team_id,
+            question_id=question_id,
+            admin_user_id=int(current_user.id),
+            status=request.status,
+            resolution_kind=request.resolution_kind,
+            resolution_ref=request.resolution_ref,
+            resolution_case=request.resolution_case,
+            note=request.note,
+        )
+    except UncoveredQuestionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 @router.post("/metric-requests/{public_id}/approve", response_model=MetricRequestView)
 def approve_metric_request(
