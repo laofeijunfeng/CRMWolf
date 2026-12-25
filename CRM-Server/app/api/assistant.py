@@ -1268,6 +1268,19 @@ def list_metric_requests(
     return list_for_team(db, team_id=team_id, status=status)
 
 
+@router.get("/metric-requests/mine", response_model=list[MetricRequestView])
+def list_my_metric_requests(
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[MetricRequestView]:
+    """The signed-in member's own requests in this team: status and outcome, never another member's."""
+
+    from app.services.assistant.metric_requests import list_own
+
+    return list_own(db, team_id=team_id, user_id=int(current_user.id))
+
+
 @router.get("/uncovered-questions/weekly", response_model=UncoveredWeekly)
 def weekly_uncovered_questions(
     weeks: int = Query(default=12, ge=1, le=52),
@@ -1325,6 +1338,31 @@ def reject_metric_request(
             public_id=public_id,
             admin_user_id=int(current_user.id),
             approved=False,
+            note=request.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+
+
+@router.post("/metric-requests/{public_id}/retire", response_model=MetricRequestView)
+def retire_metric_request(
+    public_id: str,
+    request: MetricRequestDecisionRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> MetricRequestView:
+    """Switch an approved caliber off with a reason; the assistant goes back to asking for that threshold."""
+
+    _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
+    from app.services.assistant.metric_requests import retire
+
+    try:
+        return retire(
+            db,
+            team_id=team_id,
+            public_id=public_id,
+            admin_user_id=int(current_user.id),
             note=request.note,
         )
     except ValueError as exc:

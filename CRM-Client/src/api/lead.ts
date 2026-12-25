@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { CommandExecutionResponseSchema, type CommandExecutionResponse, type CommandRequestOptions } from '@/api/command'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
 import type { AcquisitionSourceInfo } from '@/schemas/acquisition-source'
 import type { PaginatedResponse } from '@/types/pagination'
@@ -158,9 +159,10 @@ export type LeadExportTab = 'all' | 'public'
 export const leadApi = {
   exportLeads: (payload: ListExportPayload<LeadExportTab>): Promise<Blob> =>
     postListExport('/v1/leads/export', payload),
-  createLead: (data: LeadCreate): Promise<Lead> => {
-    // eslint-disable-next-line crmwolf/require-zod-schema
-    return request.post<Lead>('/v1/leads/', data)
+  /** 新建线索走命令契约：带操作号，断网或超时后按操作号查结果，不重复建。 */
+  createLead: (data: LeadCreate, commandOptions: CommandRequestOptions): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed at this boundary
+    return request.post('/v1/leads/', data, commandOptions).then((value) => CommandExecutionResponseSchema.parse(value))
   },
 
   batchImport: (data: LeadBatchImportRequest): Promise<LeadBatchImportResponse> => {

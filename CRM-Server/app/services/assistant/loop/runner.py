@@ -89,12 +89,15 @@ from app.services.assistant.model_transport import (
     team_model_credentials,
     team_output_mode,
 )
+from app.services.write_policy import PAGE_BY_KEY, PageKey, PageTarget, adjudge_nomination
 from app.utils.time import business_today
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from sqlalchemy.orm import Session
+
+    from app.schemas.assistant_conversation import ConversationLink
 
 
 logger = logging.getLogger(__name__)
@@ -108,7 +111,7 @@ _UNDERSTAND_TITLE = "理解问题"
 _CANNOT_ANSWER_TITLE = "判断能否回答"
 _ANSWER_TITLE = "整理回答"
 _TODAY_FOCUS_TITLE = "生成今日关注"
-_THRESHOLD_TITLE = "生成门槛候选"
+THRESHOLD_TITLE = "生成门槛候选"  # public: the conversation layer marks this step skipped when a caliber answers it
 _CALIBER_TITLE = "确认统计口径"
 _NOMINATE_WRITE_TITLE = "提名写入"
 _ANSWER_WAIT_TITLE = "回答当前等待"
@@ -342,21 +345,24 @@ class QueryLoopRunner:
                     answer_nomination = cast("LoopAnswer", nomination)
                     write_key = (answer_nomination.capability or "").strip() or None
                     if write_key is not None:
-                        rejection = self._write_rejection(
-                            key=write_key,
-                            permission_codes=permission_codes,
+                        verdict = adjudge_nomination(
+                            write_key,
+                            permission_codes,
                             allow_write=allow_write,
                             require_read=True,
-                            results=results,
+                            has_read=bool(results),
                         )
-                        if rejection is not None:
+                        if verdict.code is not None:
                             steps_used += 1
                             step_record.title = _ANSWER_TITLE
                             step_record.status = "FAILED"
                             step_record.rejected = True
-                            step_record.description = rejection
+                            step_record.rejection_code = verdict.code
+                            step_record.description = verdict.reason
                             step_record.elapsed_ms = _elapsed_ms(step_started)
-                            observations.append({"write_nomination": write_key, "ok": False, "reason": rejection})
+                            observations.append(
+                                {"write_nomination": write_key, "ok": False, "reason": verdict.reason}
+                            )
                             await emit(step_record)
                             continue
                     step_record.title = _ANSWER_TITLE
@@ -382,7 +388,7 @@ class QueryLoopRunner:
                 if action == "ask":
                     ask = cast("AskNomination", nomination).ask
                     if ask.kind == "threshold":
-                        step_record.title = _THRESHOLD_TITLE
+                        step_record.title = THRESHOLD_TITLE
                         result = await self._threshold_ask(
                             db,
                             team_id=team_id,
@@ -433,20 +439,21 @@ class QueryLoopRunner:
                     write_call = cast("NominateWriteCall", nomination)
                     steps_used += 1
                     step_record.title = _NOMINATE_WRITE_TITLE
-                    rejection = self._write_rejection(
-                        key=write_call.capability.strip(),
-                        permission_codes=permission_codes,
+                    verdict = adjudge_nomination(
+                        write_call.capability.strip(),
+                        permission_codes,
                         allow_write=allow_write,
                         require_read=False,
-                        results=[],
+                        has_read=False,
                     )
-                    if rejection is not None:
+                    if verdict.code is not None:
                         step_record.status = "FAILED"
                         step_record.rejected = True
-                        step_record.description = rejection
+                        step_record.rejection_code = verdict.code
+                        step_record.description = verdict.reason
                         step_record.elapsed_ms = _elapsed_ms(step_started)
                         observations.append(
-                            {"write_nomination": write_call.capability.strip(), "ok": False, "reason": rejection}
+                            {"write_nomination": write_call.capability.strip(), "ok": False, "reason": verdict.reason}
                         )
                         await emit(step_record)
                         continue
@@ -875,11 +882,9 @@ class QueryLoopRunner:
         blocks: list[AgentUIBlock]
         page = _page_target(nomination.page)
         if page is not None:
+            # Only the page and what cannot be done here (ADR 0011 §1): never a list of what else the assistant can do.
             target, link = page
-            text = (
-                f"这件事这里不能直接完成：{target.message}。"
-                "现在我可以帮你记跟进或新建资料；别的操作请到对应业务页面处理。"
-            )
+            text = f"这件事这里不能直接完成：{target.message}。"
             blocks = [compose_notice(text, title="请到对应页面处理", tone="warning", actions=alternatives)]
             return LoopResult(
                 kind="cannot_answer",
@@ -931,27 +936,6 @@ class QueryLoopRunner:
             read_only=True,
         )
 
-    def _write_rejection(
-        self,
-        *,
-        key: str,
-        permission_codes: frozenset[str],
-        allow_write: bool,
-        require_read: bool,
-        results: list[Any],
-    ) -> str | None:
-        """Server adjudication of a write nomination; None means accepted (capability in the role catalogue)."""
-
-        from app.services.assistant.write_catalogue import allowed_keys, capability_for
-
-        if capability_for(key) is None or key not in allowed_keys(permission_codes):
-            available = "、".join(sorted(allowed_keys(permission_codes)))
-            return f"不能提名写入能力「{key}」：不在当前账号可用的写入能力目录里（可用：{available}）。这次提名被驳回。"
-        if not allow_write:
-            return "这一轮只开放只读回答，不能提名写入；这次提名被驳回。"
-        if require_read and not results:
-            return "先查再写要先完成至少一次成功的只读查询，才能在同一个回答里提名写入；这次提名被驳回。"
-        return None
 
     def _closing(
         self,
@@ -1108,20 +1092,14 @@ def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRe
             break
     return mentions
 
-
-def _page_target(page: str | None) -> tuple[Any, Any] | None:
+def _page_target(page: str | None) -> tuple[PageTarget, ConversationLink] | None:
     if not page:
         return None
-    from app.services.assistant.write_catalogue import PAGE_BY_KEY
+    from app.schemas.assistant_conversation import ConversationLink
 
     target = PAGE_BY_KEY.get(page)
     if target is None:
         return None
-    from typing import cast
-
-    from app.schemas.assistant_conversation import ConversationLink
-    from app.services.assistant.write_catalogue import PageKey
-
     return target, ConversationLink(page=cast("PageKey", target.page), label=target.label)
 
 

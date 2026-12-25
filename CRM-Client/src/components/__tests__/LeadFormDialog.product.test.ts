@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CommandExecutionResponse } from '@/api/command'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
@@ -15,6 +16,20 @@ const toast = vi.hoisted(() => ({
   error: vi.fn(),
   success: vi.fn(),
   info: vi.fn(),
+  warning: vi.fn<(title: string, options?: { description?: string }) => void>(),
+}))
+const { pollCommandStatus, getCommandStatus } = vi.hoisted(() => ({ pollCommandStatus: vi.fn(), getCommandStatus: vi.fn() }))
+vi.mock('@/api/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/command')>()),
+  pollCommandStatus,
+  getCommandStatus,
+}))
+vi.mock('vue-router', () => ({
+  useRouter: (): { resolve: (to: unknown) => { href: string } } => ({
+    resolve: (to: unknown): { href: string } => ({
+      href: typeof to === 'object' && to !== null && 'name' in to ? `/${String(to.name).toLowerCase()}` : '/resolved',
+    }),
+  }),
 }))
 
 vi.mock('vue-sonner', () => ({ toast }))
@@ -109,18 +124,33 @@ describe('LeadFormDialog product field', () => {
     ])
     vi.mocked(productApi.list).mockResolvedValue([product('prd_crm', 'CRM'), product('prd_oa', 'OA')])
     vi.mocked(leadApi.createLead).mockResolvedValue({
-      id: 'lead-1',
-      public_id: 'LEAD-001',
-      lead_name: '飞驰科技',
-      source: '官网',
-      city: '上海',
-      contact_name: '张三',
-      contact_phone: '13800138000',
-      status: 0,
-      creator_id: 'u',
+      operation_id: 'op_lead_1',
+      status: 'SUCCEEDED',
+      command_type: 'LEAD_CREATE',
+      resource: null,
+      data: {
+        id: 'lead-1',
+        public_id: 'LEAD-001',
+        lead_name: '飞驰科技',
+        source: '官网',
+        city: '上海',
+        contact_name: '张三',
+        contact_phone: '13800138000',
+        status: 0,
+        creator_id: 'u',
+        created_time: '2026-01-01T00:00:00Z',
+        last_modified_time: '2026-01-01T00:00:00Z',
+        version: 1,
+      },
+      effects: [],
+      next_actions: [],
+      retryable: false,
+      queryable: true,
+      error: null,
+      correlation_id: null,
       created_time: '2026-01-01T00:00:00Z',
-      last_modified_time: '2026-01-01T00:00:00Z',
-      version: 1,
+      updated_time: '2026-01-01T00:00:00Z',
+      completed_time: null,
     })
 
     const wrapper = mount(LeadFormDialog, {
@@ -162,12 +192,15 @@ describe('LeadFormDialog product field', () => {
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-
-    expect(leadApi.createLead).toHaveBeenCalledWith(expect.objectContaining({
+    // The create carries the operation the dialog will query after a lost response.
+    expect(leadApi.createLead).toHaveBeenCalledTimes(1)
+    const firstCall = vi.mocked(leadApi.createLead).mock.calls[0]
+    expect(firstCall?.[0]).toMatchObject({
       lead_name: '飞驰科技',
       source_public_id: 'source-1',
       product_public_id: 'prd_crm',
-    }))
+    })
+    expect(firstCall?.[1]?.operationId).toMatch(/^op_/)
     wrapper.unmount()
   })
 
@@ -286,6 +319,164 @@ describe('LeadFormDialog product field', () => {
     await flushPromises()
     expect(confirmDiscardChanges).toHaveBeenCalledTimes(2)
     expect(wrapper.emitted('update:open')).toEqual([[false], [false]])
+    wrapper.unmount()
+  })
+})
+
+describe('LeadFormDialog create outcome', () => {
+  const networkError = (): Error & { code: string } => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+  const succeeded = (overrides: Partial<CommandExecutionResponse> = {}): CommandExecutionResponse => ({
+    operation_id: 'op_lead_lost', status: 'SUCCEEDED', command_type: 'LEAD_CREATE', resource: null,
+    data: { id: 'lead-1', public_id: 'LEAD-001' }, effects: [], next_actions: [], retryable: false, queryable: true,
+    error: null, correlation_id: null, created_time: '2026-01-01T00:00:00Z', updated_time: '2026-01-01T00:00:00Z',
+    completed_time: null, ...overrides,
+  })
+
+  beforeEach(() => {
+    vi.mocked(leadApi.createLead).mockClear()
+    vi.mocked(pollCommandStatus).mockReset()
+    vi.mocked(getCommandStatus).mockReset()
+    toast.warning.mockClear()
+    toast.success.mockClear()
+  })
+
+  /** A create-mode dialog with every required field filled, the way the sales rep leaves it before pressing submit. */
+  const openAndFill = async (): Promise<VueWrapper<InstanceType<typeof LeadFormDialog>>> => {
+    setActivePinia(createPinia())
+    setPermissions(['product:view'])
+    vi.mocked(acquisitionSourceApi.listOptions).mockResolvedValue([
+      { public_id: 'source-1', name: '官网', code: 'WEB', is_system: true, is_active: true, sort_order: 1 },
+    ])
+    vi.mocked(productApi.list).mockResolvedValue([product('prd_crm', 'CRM')])
+    const wrapper = mount(LeadFormDialog, {
+      props: { open: true, mode: 'create' },
+      global: { stubs: { DialogContent: { inheritAttrs: false, template: '<div v-bind="$attrs"><slot /></div>' } } },
+    })
+    await flushPromises()
+    await nextTick()
+    await wrapper.get('#lead-name').setValue('飞驰科技')
+    await wrapper.get('#lead-city').setValue('上海')
+    await wrapper.get('#lead-contact-name').setValue('张三')
+    await wrapper.get('#lead-contact-phone').setValue('13800000000')
+    interface ModelEmitter { $emit: (event: 'update:modelValue', value: string) => void }
+    ;(wrapper.findComponent({ name: 'SelectField' }).vm as unknown as ModelEmitter).$emit('update:modelValue', 'source-1')
+    ;(wrapper.findComponent({ name: 'ProductIntentPicker' }).vm as unknown as ModelEmitter).$emit('update:modelValue', 'prd_crm')
+    await nextTick()
+    return wrapper
+  }
+
+  const submit = async (wrapper: VueWrapper<InstanceType<typeof LeadFormDialog>>): Promise<void> => {
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+  }
+
+  it('reads the first result by its operation after a lost response and never creates twice', async () => {
+    vi.mocked(leadApi.createLead).mockRejectedValueOnce(networkError())
+    vi.mocked(pollCommandStatus).mockResolvedValueOnce(succeeded())
+    const wrapper = await openAndFill()
+
+    await submit(wrapper)
+
+    const operationId = vi.mocked(leadApi.createLead).mock.calls[0]?.[1]?.operationId
+    expect(operationId).toMatch(/^op_/)
+    expect(pollCommandStatus).toHaveBeenCalledWith(operationId, expect.anything())
+    expect(leadApi.createLead).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith('线索创建成功')
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('keeps the form and the same operation while the outcome stays unknown', async () => {
+    vi.mocked(leadApi.createLead)
+      .mockRejectedValueOnce(networkError())
+      .mockResolvedValue(succeeded())
+    vi.mocked(pollCommandStatus).mockResolvedValueOnce(succeeded({ status: 'PENDING', data: null }))
+    const wrapper = await openAndFill()
+
+    await submit(wrapper)
+
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(toast.warning.mock.calls[0]?.[1]?.description).toContain('新建线索')
+    expect(wrapper.emitted('success')).toBeUndefined()
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+    // The next submit carries the same operation, so the server answers from its record instead of writing again.
+    await submit(wrapper)
+    const operations = vi.mocked(leadApi.createLead).mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  const httpError = (status: number, data: unknown): Error & { isAxiosError: true } =>
+    Object.assign(new Error(`Request failed with status code ${status}`), { isAxiosError: true as const, response: { status, data } })
+
+  it('stays unknown and keeps the operation when the earlier result cannot be read just now', async () => {
+    vi.mocked(leadApi.createLead).mockRejectedValueOnce(
+      httpError(409, { detail: { operation_id: 'op_lead_lost', message: '幂等键已用于其他请求' } }),
+    )
+    vi.mocked(getCommandStatus).mockRejectedValueOnce(new Error('Network Error'))
+    vi.mocked(pollCommandStatus).mockResolvedValue(succeeded())
+    const wrapper = await openAndFill()
+
+    await submit(wrapper)
+
+    // A refused submit is never reported as this attempt's success; the next one carries the same operation.
+    expect(toast.warning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(wrapper.emitted('success')).toBeUndefined()
+    await submit(wrapper)
+    const operations = vi.mocked(leadApi.createLead).mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    wrapper.unmount()
+  })
+
+  it('keeps the operation when the server definitely refuses the create', async () => {
+    vi.mocked(leadApi.createLead)
+      .mockRejectedValueOnce(httpError(422, { detail: [{ loc: ['body', 'city'], msg: 'Field required' }] }))
+      .mockResolvedValueOnce(succeeded())
+    const wrapper = await openAndFill()
+
+    await submit(wrapper)
+    expect(toast.error).toHaveBeenCalledWith('创建线索失败')
+    expect(wrapper.emitted('success')).toBeUndefined()
+
+    // Nothing landed under the operation, so the retry under it is a fresh attempt; had the first one
+    // landed, the server would point back to it instead of writing twice.
+    await submit(wrapper)
+    const operations = vi.mocked(leadApi.createLead).mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('says the earlier submit already created a record and keeps this edit unsaved', async () => {
+    vi.mocked(leadApi.createLead)
+      .mockRejectedValueOnce(httpError(409, { detail: { operation_id: 'op_lead_lost', message: '幂等键已用于其他请求' } }))
+      .mockResolvedValueOnce(succeeded())
+    vi.mocked(getCommandStatus).mockResolvedValueOnce(succeeded({ data: { id: 'lead-0', public_id: 'LEAD-000', lead_name: '上一次建成的线索' } }))
+    const wrapper = await openAndFill()
+
+    await submit(wrapper)
+
+    // The server refused this content and named the record the operation already wrote. That record is
+    // spelled out; this edit stays in the form and is not reported as created.
+    expect(getCommandStatus).toHaveBeenCalledWith('op_lead_lost')
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning.mock.calls[0]?.[0]).toBe('上次提交已经创建，这次修改的内容没有保存')
+    expect(toast.warning.mock.calls[0]?.[1]?.description).toContain('上一次建成的线索')
+    expect(wrapper.emitted('success')).toBeUndefined()
+    expect(toast.success).not.toHaveBeenCalled()
+
+    // The next submit is a new operation: what the person is still looking at has not been written.
+    await submit(wrapper)
+    const operations = vi.mocked(leadApi.createLead).mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).not.toBe(operations[0])
+    expect(wrapper.emitted('success')).toHaveLength(1)
     wrapper.unmount()
   })
 })

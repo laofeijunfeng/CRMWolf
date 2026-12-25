@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 
     from app.services.agent.bi.scope_guard import ScopeResolution
     from app.services.agent.bi.semantic_registry import DimensionDefinition, FieldDefinition
+    from app.services.agent.data.contracts import ThresholdSpec
     from app.services.agent.query.schemas import (
         AnalyticsComparePeriod,
         AnalyticsTimeGrain,
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
 MAX_RATIO_GROUPS = 100
 MAX_TOTAL_QUERIES = 8
 THRESHOLD_CONFIRMED_SUFFIX = "门槛由你确认"
+THRESHOLD_TEAM_SUFFIX = "门槛按团队登记口径"
 _OPERATOR_WORDS = {"count": "去重计数", "sum": "合计", "avg": "平均值", "min": "最小值", "max": "最大值"}
 _TEMPORAL_OPERATORS = frozenset({"gte", "lte", "between"})
 _CATEGORY_OPERATORS = frozenset({"eq", "in", "not_in"})
@@ -102,6 +104,77 @@ def amount_label(value: Decimal) -> str:
     if value != 0 and value % wan == 0:
         return f"¥{(value / wan):g}万"
     return format_display(value, "money")
+
+
+def threshold_text(resource: str, threshold: ThresholdSpec, registry: SemanticRegistry = DATA_SEMANTIC_REGISTRY) -> str:
+    """``合同金额 ≥ ¥100万`` or ``合同金额前 20%``: a threshold as a person reads it, named by the registry."""
+
+    theme = registry.get(resource)
+    field = theme.field(threshold.field) if theme is not None else None
+    label = field.label if field is not None else threshold.field
+    if threshold.gte is None:
+        return f"{label}前 {float(threshold.top_fraction or 0):.0%}"
+    return f"{label} ≥ {_bound_label(field.kind if field is not None else 'count', threshold.gte)}"
+
+
+def validate_registered_query(query: AggregateQuery, registry: SemanticRegistry = DATA_SEMANTIC_REGISTRY) -> None:
+    """Check a query against the registries without running it (CRM-306).
+
+    The checks ``MeasureEngine.run`` applies before it compiles anything: the object has an aggregate theme,
+    every measure side resolves to a registered field and rule, filters and groupings name registered fields
+    or dimensions, and a threshold names a registered amount or count field. A caliber is checked this way
+    when it is registered, so an approval can never point at something the query plane would refuse.
+    """
+
+    base = registry.get(query.resource)
+    if base is None:
+        raise _reject("QUERY_UNSUPPORTED", f"{query.resource} 没有登记聚合能力")
+    engine = MeasureEngine(registry)
+    materializer = _Materializer(base)
+    sides = [
+        *query.measures,
+        *(ratio.numerator for ratio in query.ratios),
+        *(ratio.denominator for ratio in query.ratios),
+    ]
+    for measure in sides:
+        try:
+            materializer.define(measure, None)
+        except ValueError as exc:
+            # A rule retired after the approval is a registry lookup miss here, not a query refusal yet.
+            raise _reject("QUERY_INVALID", f"口径规则已不再登记：{measure.rule}") from exc
+    for flt in query.filters:
+        engine._check_filter(base, flt)
+    for key in query.group_by:
+        engine._dimension(base, key)
+    if query.threshold is not None:
+        field = base.field(query.threshold.field)
+        if field is None or not field.aggregable:
+            raise _reject("QUERY_INVALID", f"{base.key} 没有登记金额或数量字段：{query.threshold.field}")
+
+
+def mark_registered_threshold(result: MeasureResult) -> MeasureResult:
+    """The same numbers with the threshold's source named as the team's registered caliber (CRM-306).
+
+    The engine writes「门槛由你确认」when it resolves a threshold, which is true for a click and for a saved
+    preference; a caliber the admin registered is neither, so its definitions and the provenance line say so.
+    """
+
+    definitions = [
+        item.model_copy(
+            update={"definition": item.definition.replace(THRESHOLD_CONFIRMED_SUFFIX, THRESHOLD_TEAM_SUFFIX)}
+        )
+        for item in result.definitions
+    ]
+    provenance = result.provenance
+    if provenance is not None and provenance.metric_definition:
+        provenance = provenance.model_copy(
+            update={
+                "metric_definition": provenance.metric_definition.replace(
+                    THRESHOLD_CONFIRMED_SUFFIX, THRESHOLD_TEAM_SUFFIX
+                )
+            }
+        )
+    return result.model_copy(update={"definitions": definitions, "provenance": provenance})
 
 
 class MeasureEngine:

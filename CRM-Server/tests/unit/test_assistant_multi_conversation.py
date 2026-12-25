@@ -3,6 +3,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 from app.crud import assistant_conversation as crud
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversationEntry
+from app.models.assistant_metric_request import AssistantMetricRequest
 from app.models.assistant_settings import AssistantEntryFeedback, AssistantTeamConvention, AssistantUserPreference
 from app.models.assistant_turn import AssistantTurn
 from app.models.customer import Customer
@@ -30,15 +32,30 @@ from app.services.agent.bi.orchestrator import (
     BIOrchestrationResult,
 )
 from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
-from app.services.agent.query.schemas import CRMAnalyticsResult, ProvenanceMetadata, VerifyRoute
+from app.services.agent.data.contracts import (
+    AggregateQuery,
+    MeasureDefinition,
+    MeasureResult,
+    ThresholdCandidate,
+    ThresholdSpec,
+)
+from app.services.agent.query.schemas import (
+    AggregateBucket,
+    AggregateSeries,
+    CRMAnalyticsResult,
+    ProvenanceMetadata,
+    VerifyRoute,
+)
 from app.services.agent.ui.schemas import InteractionBlock, ProcessBlock, TextBlock
 from app.services.assistant import feedback, pending_summary
 from app.services.assistant.capability_registry import compile_capabilities
 from app.services.assistant.contracts import TaskDraft
 from app.services.assistant.conversation import ConversationService, _mentioned_customer_id
-from app.services.assistant.loop.composer import compose_text_block
-from app.services.assistant.loop.contracts import LoopResult, LoopTraceStep
+from app.services.assistant.loop.composer import compose_text_block, compose_threshold_clarification
+from app.services.assistant.loop.contracts import IssuedLoopClarification, LoopResult, LoopTraceStep
 from app.services.assistant.loop.prompt import build_user_prompt
+from app.services.assistant.loop.trace import process_item_from_trace_step
+from app.services.assistant.metric_requests import retire
 from app.services.assistant.turns import fingerprint
 from app.utils.time import business_now
 from tests.unit.test_assistant_conversation import (
@@ -827,6 +844,205 @@ async def test_a_threshold_ask_is_never_settled_by_a_preference(db):
     assert reply.conversation.messages[-1].text == "这个门槛是多少？"
     assert bi.calls == []
     assert "bi_clarification" not in db.query(AssistantConversationEntry).one().command_json
+
+
+# ------------------------------------------- a caliber the team registered (CRM-306)
+
+
+def _threshold_template() -> AggregateQuery:
+    return AggregateQuery.model_validate(
+        {
+            "resource": "contract",
+            "ratios": [{
+                "key": "big",
+                "label": "大合同占比",
+                "numerator": {"key": "big_amount", "operator": "sum", "field": "total_amount"},
+                "denominator": {"key": "all_amount", "operator": "sum", "field": "total_amount"},
+            }],
+        },
+        strict=False,
+    )
+
+
+def _threshold_ask(conversation_id: int) -> LoopResult:
+    """What the loop returns for a threshold question: a server card.
+
+    The runner closes its candidate step as COMPLETED once the card is issued.
+    """
+    record = IssuedLoopClarification(
+        submit_action_id="loopclar_team",
+        prompt="这个门槛是多少？",
+        query_template=_threshold_template(),
+        threshold_field="total_amount",
+        options=[
+            ThresholdCandidate(
+                label="≥ ¥100 万",
+                description="只统计合同金额不低于 ¥100 万的记录",
+                threshold=ThresholdSpec(field="total_amount", gte=Decimal("1000000")),
+            ),
+            ThresholdCandidate(
+                label="≥ ¥50 万",
+                description="只统计合同金额不低于 ¥50 万的记录",
+                threshold=ThresholdSpec(field="total_amount", gte=Decimal("500000")),
+            ),
+        ],
+        expires_at=(datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
+        conversation_id=conversation_id,
+        team_id=1,
+        user_id=2,
+    )
+    candidate_step = LoopTraceStep(
+        step=1, title="生成门槛候选", status="COMPLETED", description="候选：≥ ¥100 万、≥ ¥50 万"
+    )
+    return LoopResult(
+        kind="ask",
+        text=record.prompt,
+        blocks=[
+            compose_threshold_clarification(
+                prompt=record.prompt, candidates=record.options, submit_action_id=record.submit_action_id
+            )
+        ],
+        process_steps=[process_item_from_trace_step(candidate_step).model_dump(mode="json")],
+        trace=[candidate_step],
+        clarification=record.model_dump(mode="json"),
+        read_only=True,
+    )
+
+
+def _register(db, *, bound: str, action_id: str, status: str = "APPROVED") -> AssistantMetricRequest:
+    query = {
+        **_threshold_template().model_dump(mode="json"),
+        "threshold": {"field": "total_amount", "gte": bound, "top_fraction": None},
+    }
+    row = AssistantMetricRequest(
+        team_id=1,
+        user_id=5,
+        title="大合同占比",
+        definition_text="合同 · 大合同占比 · 合同金额 ≥ ¥100万",
+        resource="contract",
+        query_json=query,
+        threshold_field="total_amount",
+        threshold_value=f"≥ {bound}",
+        source_conversation_id=1,
+        source_entry_id=f"acm_{action_id}",
+        action_id=action_id,
+        status=status,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+class _CaliberTools:
+    """Stands in for the data plane: records the query it was asked and answers with one ratio series."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls: list[AggregateQuery] = []
+        self.fail = fail
+
+    def execute_sync(self, tool_name, query, context):
+        if self.fail:
+            raise RuntimeError("warehouse down")
+        self.calls.append(query)
+        definition = "大合同占比：合同金额合计 / 合同金额合计；门槛由你确认"
+        series = AggregateSeries(
+            key="big",
+            label="大合同占比",
+            metric_key="big",
+            value_format="ratio",
+            role="primary",
+            buckets=[AggregateBucket(key="all", label="全部", value=Decimal("0.4"), display="40%")],
+        )
+        return MeasureResult(
+            query_id="qry_team",
+            resource=query.resource,
+            status="SUCCESS",
+            series=[series],
+            definitions=[MeasureDefinition(key="big", label="大合同占比", definition=definition)],
+            provenance=ProvenanceMetadata(
+                metric_definition=definition,
+                time_window=None,
+                scope_label="你有权查看的范围",
+                scope_clipped=False,
+                verify_route=VerifyRoute(name="Contracts"),
+            ),
+        )
+
+
+async def _ask_with_tools(db, monkeypatch, tools, key):
+    conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
+    monkeypatch.setattr("app.services.agent.data.tools.DataReadTools", lambda: tools)
+    service = loop_service(Loop(_threshold_ask(conversation.id)))
+    view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(view, "本月大合同占比", key))
+    return reply, service
+
+
+async def test_one_registered_team_caliber_answers_a_threshold_ask_without_a_card(db, monkeypatch):
+    registered = _register(db, bound="1000000", action_id="metric_req_team")
+    tools = _CaliberTools()
+
+    reply, _service = await _ask_with_tools(db, monkeypatch, tools, "team-caliber")
+
+    message = reply.conversation.messages[-1]
+    assert not [b for b in all_blocks(message.ui) if isinstance(b, InteractionBlock)]
+    assert message_text_blocks(message)[0] == (
+        "按团队登记口径「大合同占比」（合同 · 大合同占比 · 合同金额 ≥ ¥100万）计算。"
+    )
+    process = next(b for b in all_blocks(message.ui) if isinstance(b, ProcessBlock))
+    assert [(item.title, item.status) for item in process.items] == [
+        ("生成门槛候选", "SKIPPED"),
+        ("按团队登记口径计算", "COMPLETED"),
+    ]
+    stored = db.query(AssistantConversationEntry).one()
+    assert stored.command_json["loop_actions"]["team_caliber"] == registered.public_id
+    assert stored.command_json["loop_actions"]["read_only"] is True
+    assert "loop_clarification" not in stored.command_json, "no card is left for a late click to answer"
+    assert [step["status"] for step in stored.command_json["loop_trace"]] == ["SKIPPED", "COMPLETED"]
+    assert not stored.command_json.get("loop_trace_history"), "the card step is not archived as an earlier attempt"
+    # This question's own query, under the caller's own permissions; only the threshold comes from the registration.
+    assert len(tools.calls) == 1
+    assert tools.calls[0].threshold is not None and tools.calls[0].threshold.gte == Decimal("1000000")
+    assert [ratio.key for ratio in tools.calls[0].ratios] == ["big"]
+    # The numbers say where the threshold came from, and it is not the owner's click.
+    blocks = json.dumps(stored.command_json["query_ui"]["blocks"], ensure_ascii=False)
+    assert "门槛按团队登记口径" in blocks and "门槛由你确认" not in blocks
+
+
+async def test_two_registered_calibers_on_one_field_leave_the_choice_to_the_owner(db, monkeypatch):
+    _register(db, bound="1000000", action_id="metric_req_big")
+    _register(db, bound="500000", action_id="metric_req_medium")
+    tools = _CaliberTools()
+
+    reply, _service = await _ask_with_tools(db, monkeypatch, tools, "team-caliber-ambiguous")
+
+    card = next(b for b in all_blocks(reply.conversation.messages[-1].ui) if isinstance(b, InteractionBlock))
+    assert card.state == "ACTIVE" and tools.calls == []
+    assert db.query(AssistantConversationEntry).one().command_json["loop_clarification"]["consumed_at"] is None
+
+
+async def test_a_retired_caliber_no_longer_answers_and_the_card_is_back(db, monkeypatch):
+    registered = _register(db, bound="1000000", action_id="metric_req_retired")
+    retired = retire(db, team_id=1, public_id=registered.public_id, admin_user_id=9, note="门槛定错了")
+    assert retired.status == "RETIRED"
+    tools = _CaliberTools()
+
+    reply, _service = await _ask_with_tools(db, monkeypatch, tools, "team-caliber-retired")
+
+    card = next(b for b in all_blocks(reply.conversation.messages[-1].ui) if isinstance(b, InteractionBlock))
+    assert card.state == "ACTIVE" and tools.calls == []
+
+
+async def test_a_failing_caliber_calculation_keeps_the_card_answerable(db, monkeypatch):
+    _register(db, bound="1000000", action_id="metric_req_failing")
+
+    reply, _service = await _ask_with_tools(db, monkeypatch, _CaliberTools(fail=True), "team-caliber-fails")
+
+    card = next(b for b in all_blocks(reply.conversation.messages[-1].ui) if isinstance(b, InteractionBlock))
+    assert card.state == "ACTIVE"
+    stored = db.query(AssistantConversationEntry).one()
+    assert stored.command_json["loop_clarification"]["consumed_at"] is None
+    assert "team_caliber" not in stored.command_json["loop_actions"]
 
 
 async def test_a_failing_deterministic_execution_keeps_the_ordinary_card_answerable(db):

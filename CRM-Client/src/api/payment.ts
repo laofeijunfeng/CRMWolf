@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 import type { LicenseType, PurchaseType } from '@/api/contract'
-import type { CommandRequestOptions } from '@/api/command'
+import { CommandExecutionResponseSchema, type CommandRequestOptions } from '@/api/command'
 import type { RequestConfig } from '@/utils/request'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
 import {
@@ -363,8 +363,11 @@ const paymentApi = {
     return request.get<PaymentPlanResponse>(`/v1/payments/payment-plans/${planId}`)
   },
 
-  createPaymentPlans: (contractId: number, data: PaymentPlanBatchCreate) => {
-    return request.post<PaymentPlanResponse[]>(`/v1/payments/contracts/${contractId}/payment-plans`, data)
+  /** 新建回款计划走命令契约：带操作号，断网或超时后按操作号查结果，不重复建一批。 */
+  createPaymentPlans: (contractId: number, data: PaymentPlanBatchCreate, commandOptions: CommandRequestOptions) => {
+    return request
+      .post(`/v1/payments/contracts/${contractId}/payment-plans`, data, commandOptions)
+      .then((value) => CommandExecutionResponseSchema.parse(value))
   },
 
   updatePaymentPlan: (planId: number, data: PaymentPlanUpdate) => {

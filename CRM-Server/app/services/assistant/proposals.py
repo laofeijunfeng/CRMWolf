@@ -33,6 +33,7 @@ from app.services.assistant.task_state import (
     load_authority,
     load_waiting,
 )
+from app.services.write_policy import claimed_proposal_fields, is_claimed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -230,7 +231,7 @@ def proposal_waiting(task: AssistantTask, proposal: ProposalData) -> TaskWaiting
 async def readback_outcome(db: Session, task: AssistantTask, proposal: ProposalData) -> ProposalOutcome | None:
     """Only an exact CRM transaction receipt proves this frozen proposal ran."""
     kind = proposal["kind"]
-    if kind not in {"opportunity_create", "opportunity_stage", "opportunity_lose"}:
+    if not is_claimed(f"proposal:{kind}"):
         return None
     command = build_proposal_command(task, proposal)
     try:
@@ -465,11 +466,7 @@ def has_proposal_claim(db: Session, task: AssistantTask, waiting: TaskWaiting) -
 
 def has_unresolved_proposal_claim(db: Session, task: AssistantTask) -> bool:
     # Entity tasks write exactly one record, so any open claim fences the whole task.
-    if task.task_kind == "customer_activity" and task.waiting_field not in {
-        "proposal:opportunity_create",
-        "proposal:opportunity_stage",
-        "proposal:opportunity_lose",
-    }:
+    if task.task_kind == "customer_activity" and task.waiting_field not in claimed_proposal_fields():
         return False
     rows = db.query(AssistantAction.result_json).filter_by(
         task_id=task.id, team_id=task.team_id, action="proposal_command_claim",
@@ -556,7 +553,7 @@ async def adjudicate_proposal_claim(
         proposal = _proposal_from_waiting(waiting)
     kind = proposal["kind"]
     if (
-        kind not in {"opportunity_create", "opportunity_stage", "opportunity_lose"}
+        not is_claimed(f"proposal:{kind}")
         or (is_form and kind != "opportunity_create")
         or waiting.field != f"proposal:{kind}"
         or proposal["key"] != _candidate_key(proposal)
@@ -625,7 +622,7 @@ async def settle_proposal(
         raise ValueError("proposal already settled")
     command = (
         build_proposal_command(task, proposal)
-        if proposal["kind"] in {"opportunity_create", "opportunity_stage", "opportunity_lose"}
+        if is_claimed(f"proposal:{proposal['kind']}")
         else None
     )
     if command is not None:

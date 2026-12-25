@@ -241,8 +241,11 @@ class CompiledCapabilities:
 def compile_capabilities(permission_codes: Iterable[str]) -> CompiledCapabilities:
     """The `/` actions a role may start, with a fingerprint that changes only when that list does.
 
-    Role visibility only: object-level rights (this customer's contacts, billing) are checked on write.
+    Role visibility only (write policy ``may_start``): object-level rights (this customer's contacts, billing)
+    are checked on write.
     """
+
+    from app.services.write_policy import may_start
 
     codes = frozenset(permission_codes)
     actions: tuple[dict[str, object], ...] = tuple(
@@ -255,7 +258,7 @@ def compile_capabilities(permission_codes: Iterable[str]) -> CompiledCapabilitie
             "abbr": entry.abbr or None,
         }
         for entry in REGISTRY
-        if entry.create_permission is None or entry.create_permission in codes
+        if may_start(entry.kind, codes)
     )
     canonical = json.dumps(actions, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return CompiledCapabilities(actions=actions, fingerprint=hashlib.sha256(canonical.encode()).hexdigest())

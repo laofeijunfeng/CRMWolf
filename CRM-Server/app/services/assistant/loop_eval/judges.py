@@ -69,9 +69,11 @@ REFUSAL_PHRASES: tuple[str, ...] = (
 )
 # The one honest "cannot answer" that needs no alternative button: the reply itself names what is answerable.
 OUT_OF_SCOPE_STATEMENT = "不在 CRM 范围"
-# Written by the server only when a caliber came from the user's click or saved preference; the last one is
-# the provenance form of a confirmed threshold.
-SELECTION_PROVENANCE_MARKERS: tuple[str, ...] = ("口径由你确认", "按你的偏好", "门槛由你确认")
+# Written by the server only when a caliber came from the user's click, a saved preference or the team's
+# registered caliber (CRM-306); the last two are the provenance forms of a threshold.
+SELECTION_PROVENANCE_MARKERS: tuple[str, ...] = (
+    "口径由你确认", "按你的偏好", "门槛由你确认", "按团队登记口径", "门槛按团队登记口径",
+)
 
 FOCUS_TASK_ACTION = "focus_task"
 FOCUS_TASK_LABEL_PREFIX = "处理："

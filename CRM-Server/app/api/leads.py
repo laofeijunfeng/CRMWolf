@@ -39,6 +39,7 @@ from app.crud.user import user_crud
 from app.models.lead import Lead, LeadFollowUp, LeadProduct, LeadStatus
 from app.models.outbound_notification_job import OutboundNotificationEventType
 from app.models.user import User
+from app.schemas.command import CommandExecutionResponse, CommandResource
 from app.schemas.common import PaginatedResponse
 from app.schemas.customer import ConvertLeadToCustomer, ConvertResponse
 from app.schemas.lead import (
@@ -68,6 +69,13 @@ from app.services.acquisition_source_service import (
     resolve_public_ids_to_ids,
 )
 from app.services.ai_parser.factory import EntityAIParserFactory
+from app.services.command_execution_service import (
+    CommandAlreadyInProgress,
+    CommandIdempotencyConflict,
+    CommandOperationConflict,
+    command_execution_service,
+    request_fingerprint,
+)
 from app.services.outbound_notification_job_service import outbound_notification_job_service
 from app.services.owner_transfer_notification import queue_lead_assignment_notifications
 from app.utils.time import business_now
@@ -367,7 +375,7 @@ async def parse_lead_info(
 
 @router.post(
     "/",
-    response_model=LeadResponse,
+    response_model=LeadResponse | CommandExecutionResponse,
     dependencies=[Depends(require_permission("lead:create"))],
     status_code=status.HTTP_201_CREATED,
     summary="创建线索",
@@ -377,18 +385,98 @@ def create_lead(
     lead: LeadCreate,
     team_id: int = Depends(get_current_user_team),
     current_user = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    _ensure_lead_name_available(db, lead.lead_name, team_id)
+    db: Session = Depends(get_db),
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> LeadResponse | CommandExecutionResponse:
+    """Create a lead; a request that names an operation records its outcome for a later query (CRM-306).
 
+    With command headers the lead and the command record commit together, so a retry that lost its
+    response reads the first result instead of creating a second lead. Without them the response keeps
+    its historical shape for existing scripts.
+    """
+    if not isinstance(operation_id, str):
+        operation_id = None
+    elif not operation_id.strip() or len(operation_id.strip()) > 64:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="X-Operation-Id 必须为 1-64 个字符")
+    else:
+        operation_id = operation_id.strip()
+    if not isinstance(idempotency_key, str):
+        idempotency_key = None
+    elif not idempotency_key.strip() or len(idempotency_key.strip()) > 128:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key 必须为 1-128 个字符")
+    else:
+        idempotency_key = idempotency_key.strip()
+    if not isinstance(correlation_id, str):
+        correlation_id = None
+
+    execution = None
+    if operation_id is not None or idempotency_key is not None:
+        try:
+            execution, replay = command_execution_service.begin(
+                db,
+                team_id=team_id,
+                actor_id=str(current_user.id),
+                command_type="LEAD_CREATE",
+                resource_type="LEAD",
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                fingerprint=request_fingerprint({"lead": lead.model_dump(mode="json")}),
+                correlation_id=correlation_id,
+            )
+        except CommandIdempotencyConflict as exc:
+            db.rollback()
+            # The key already landed another request: name that operation so the caller reads its result back.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"operation_id": exc.operation_id, "message": str(exc)},
+            ) from exc
+        except CommandAlreadyInProgress as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_202_ACCEPTED,
+                detail={"operation_id": str(exc), "message": "线索创建正在处理中\uff0c请查询操作结果"},
+            ) from exc
+        except CommandOperationConflict as exc:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        if replay:
+            # The first attempt's outcome, whatever it was; never a second lead.
+            db.rollback()
+            return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
+    # A replay answers from the record; only a request that will write is checked for a taken name.
     try:
-        created = lead_crud.create(db, lead, str(current_user.id), team_id)
+        _ensure_lead_name_available(db, lead.lead_name, team_id)
+    except HTTPException:
+        db.rollback()  # the pending command row begin() flushed leaves with the refusal
+        raise
+
+    response = None
+    try:
+        created = lead_crud.create(db, lead, str(current_user.id), team_id, commit=execution is None)
+        if execution is not None:
+            # The result a retry reads back is written in the same transaction as the lead.
+            response = _build_lead_response(db, created)
+            command_execution_service.succeed(
+                db,
+                execution,
+                data=response.model_dump(mode="json"),
+                resource=CommandResource(type="LEAD", public_id=str(created.public_id)),
+                correlation_id=correlation_id,
+            )
+            db.commit()
     except AcquisitionSourceError as exc:
+        db.rollback()
         _raise_source_error(exc)
     except ProductNotFoundError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if execution is not None:
+        return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
     return _build_lead_response(db, created)
 
 

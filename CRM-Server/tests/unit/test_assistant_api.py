@@ -21,6 +21,7 @@ from app.models.assistant import (
     AssistantTaskStatus,
 )
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_metric_request import AssistantMetricRequest
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.services.assistant.contracts import TaskDraft
 from app.services.assistant.loop.contracts import LoopTeamConventions, LoopUserPreferences
@@ -111,6 +112,7 @@ def db_session():
             AssistantTurnEvent.__table__,
             AssistantConversation.__table__,
             AssistantConversationEntry.__table__,
+            AssistantMetricRequest.__table__,
         ],
     )
     session = sessionmaker(bind=engine)()
@@ -1455,3 +1457,79 @@ def test_capabilities_list_only_the_actions_the_callers_role_may_start_in_the_cu
 
 def test_capabilities_require_a_signed_in_user():
     assert TestClient(app).get("/api/v1/assistant/capabilities").status_code in {401, 403}
+
+
+def test_a_member_reads_their_own_metric_requests_without_the_admin_permission(client, db_session):
+    query = {
+        "resource": "contract", "measures": [], "filters": [], "group_by": [], "sorts": [], "scope": "accessible",
+        "ratios": [{
+            "key": "big", "label": "大合同占比",
+            "numerator": {"key": "big_amount", "operator": "sum", "field": "total_amount"},
+            "denominator": {"key": "all_amount", "operator": "sum", "field": "total_amount"},
+        }],
+        "threshold": {"field": "total_amount", "gte": "1000000", "top_fraction": None},
+    }
+    caliber = {
+        "title": "大合同占比", "definition_text": "合同 · 大合同占比 · 合同金额 ≥ ¥100万", "resource": "contract",
+        "query_json": query, "threshold_field": "total_amount", "threshold_value": "≥ 1000000",
+        "source_conversation_id": 1,
+    }
+    own = AssistantMetricRequest(
+        team_id=1, user_id=2, source_entry_id="acm_mine", action_id="metric_req_mine", status="PENDING", **caliber
+    )
+    colleague = AssistantMetricRequest(
+        team_id=1, user_id=3, source_entry_id="acm_colleague", action_id="metric_req_colleague",
+        status="APPROVED", **caliber,
+    )
+    db_session.add_all([own, colleague])
+    db_session.commit()
+
+    mine = client.get("/api/v1/assistant/metric-requests/mine")
+
+    # The signed-in member (user 2 of team 1) sees their own request with its status; nobody else's.
+    assert mine.status_code == 200
+    assert [(item["public_id"], item["status"]) for item in mine.json()] == [(own.public_id, "PENDING")]
+    assert client.get("/api/v1/assistant/metric-requests").status_code == 403, "the team list stays admin-only"
+
+
+def test_an_admin_cannot_reject_without_a_reason_and_retires_only_an_approved_caliber(client, db_session, monkeypatch):
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions",
+        lambda *_args, **_kwargs: [SimpleNamespace(code="ai:manage")],
+    )
+    query = {
+        "resource": "contract", "measures": [], "filters": [], "group_by": [], "sorts": [], "scope": "accessible",
+        "ratios": [{
+            "key": "big", "label": "大合同占比",
+            "numerator": {"key": "big_amount", "operator": "sum", "field": "total_amount"},
+            "denominator": {"key": "all_amount", "operator": "sum", "field": "total_amount"},
+        }],
+        "threshold": {"field": "total_amount", "gte": "1000000", "top_fraction": None},
+    }
+    caliber = {
+        "title": "大合同占比", "definition_text": "合同 · 大合同占比 · 合同金额 ≥ ¥100万", "resource": "contract",
+        "query_json": query, "threshold_field": "total_amount", "threshold_value": "≥ 1000000",
+        "source_conversation_id": 1, "team_id": 1, "user_id": 3,
+    }
+    pending = AssistantMetricRequest(
+        source_entry_id="acm_pending", action_id="metric_req_pending", status="PENDING", **caliber
+    )
+    approved = AssistantMetricRequest(
+        source_entry_id="acm_approved", action_id="metric_req_approved", status="APPROVED", **caliber
+    )
+    db_session.add_all([pending, approved])
+    db_session.commit()
+    base = "/api/v1/assistant/metric-requests/"
+
+    blank = client.post(f"{base}{pending.public_id}/reject", json={"note": "  "})
+    rejected = client.post(f"{base}{pending.public_id}/reject", json={"note": "口径不清"})
+    not_yet = client.post(f"{base}{pending.public_id}/retire", json={"note": "还没生效"})
+    retired = client.post(f"{base}{approved.public_id}/retire", json={"note": "门槛定错了"})
+
+    # A rejection is stored only with the line the submitter will read.
+    assert blank.status_code == 422 and "不通过理由" in blank.json()["detail"]
+    assert rejected.status_code == 200 and rejected.json()["admin_note"] == "口径不清"
+    # Retiring a caliber that is not in effect conflicts with what the admin is looking at: 409 rereads the page.
+    assert not_yet.status_code == 409 and "已不在生效中" in not_yet.json()["detail"]
+    assert retired.status_code == 200
+    assert (retired.json()["status"], retired.json()["admin_note"]) == ("RETIRED", "门槛定错了")

@@ -167,8 +167,10 @@ def build_user_prompt(
         payload["team_guidance"] = conventions.guidance
     if conventions is not None and conventions.knowledge:
         payload["knowledge_index"] = conventions.knowledge
-    # Write nomination vocabulary the caller's role may start; the model may name only these keys.
-    from app.services.assistant.write_catalogue import page_targets, write_capabilities
+    # Write nomination vocabulary the caller's role may start; the model may name only these keys. Which
+    # writes are not opened, and the page each points at, is the write policy's table.
+    from app.services.assistant.write_catalogue import write_capabilities
+    from app.services.write_policy import page_targets
 
     payload["write_capabilities"] = write_capabilities(permission_codes)
     payload["page_targets"] = page_targets()

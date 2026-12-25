@@ -25,6 +25,7 @@ from app.services.agent.query.schemas import QueryContractModel
 from app.services.agent.ui.schemas import AgentUIAction, AgentUIBlock
 from app.services.assistant.contracts import TaskWaiting
 from app.services.assistant.reply_cards import ReplyCategory
+from app.services.write_policy import NominationRejection, PageKey
 
 LoopAction: TypeAlias = Literal[
     "call_tools",
@@ -36,8 +37,7 @@ LoopAction: TypeAlias = Literal[
     "answer_wait",
 ]
 
-# Unopened writes: the model may only name a page target; copy and link come from the server table.
-PageKey: TypeAlias = Literal["leads", "payments", "contracts", "invoices", "customers", "follow_up_tasks"]
+# Unopened writes: the model may only name a page the write policy lists; copy and link come from the same table.
 
 
 class QueryRecordsCall(QueryContractModel):
@@ -429,6 +429,8 @@ class LoopTraceStep(BaseModel):
     model_ms: int = 0
     tool_ms: int = 0
     rejected: bool = False
+    # Why the server rejected the nomination on this step (CRM-306); None for every other step.
+    rejection_code: NominationRejection | None = None
     calls: list[LoopTraceToolCall] = Field(default_factory=list)
     model_calls: list[LoopTraceModelCall] = Field(default_factory=list)
 

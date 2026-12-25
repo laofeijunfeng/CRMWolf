@@ -183,20 +183,26 @@ async def test_a_record_on_an_answer_needs_one_successful_read_first(fake_db) ->
 
 
 @pytest.mark.parametrize(
-    ("capability", "reason"),
+    ("capability", "code", "reason"),
     [
-        ("activity", "这一轮只开放只读回答"),
-        ("opportunity_create", "不在当前账号可用的写入能力目录里"),
-        ("not_a_capability", "不在当前账号可用的写入能力目录里"),
+        ("activity", "READ_ONLY_TURN", "这一轮只开放只读回答"),
+        ("opportunity_create", "ROLE_DENIED", "不在当前账号可用的写入能力目录里"),
+        ("not_a_capability", "UNKNOWN_CAPABILITY", "不在当前账号可用的写入能力目录里"),
     ],
 )
 @pytest.mark.asyncio
-async def test_a_nomination_outside_what_the_server_allows_is_rejected_and_counted(fake_db, capability, reason) -> None:
+async def test_a_nomination_outside_what_the_server_allows_is_rejected_and_counted(
+    fake_db, capability, code, reason
+) -> None:
     context = {"allow_write": False} if capability == "activity" else {}
     result = await _run(fake_db, [{"action": "nominate_write", "capability": capability}], **context)
 
     assert result.write_nomination is None
-    assert reason in (result.trace[0].description or "")
+    rejected = result.trace[0]
+    # The record keeps why (one fixed category per cause) as well as the sentence the model reads.
+    assert rejected.rejected is True and rejected.rejection_code == code
+    assert reason in (rejected.description or "")
+    assert rejected.model_dump(mode="json")["rejection_code"] == code
 
 
 @pytest.mark.asyncio
@@ -207,7 +213,21 @@ async def test_an_unopened_write_points_at_its_page_with_the_servers_copy(fake_d
 
     assert result.page_target == "contracts" and result.links[0]["page"] == "contracts"
     assert result.blocks[0].title == "请到对应页面处理"
-    assert "这件事这里不能直接完成" in result.text
+    # The page and what cannot be done here, nothing else: no list of what the assistant can do (ADR 0011 §1).
+    assert result.text == "这件事这里不能直接完成：新建合同请到合同管理。"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_of_an_existing_opportunity_points_at_the_opportunities_page(fake_db) -> None:
+    result = await _run(fake_db, [
+        {
+            "action": "cannot_answer", "reason": "unsupported_combination", "missing": "修改商机",
+            "page": "opportunities",
+        },
+    ])
+
+    assert result.page_target == "opportunities" and result.links[0] == {"page": "opportunities", "label": "商机管理"}
+    assert result.text == "这件事这里不能直接完成：修改或推进商机请到商机管理。"
 
 
 # --------------------------------------------------------- the conversation
@@ -255,7 +275,10 @@ async def test_a_capability_the_role_may_not_start_opens_nothing_even_if_the_loo
     )
 
     assert reply.submission is None and db.query(AssistantTask).count() == 0
-    assert "没有新建这项记录的权限" in reply.conversation.messages[-1].text
+    refused = reply.conversation.messages[-1].text
+    # The refusal names the capability, says nothing was written and says who to ask.
+    assert "商机" in refused and "的权限；这次没有开任务，也没有写入" in refused
+    assert "请联系管理员开通" in refused
 
 
 @pytest.mark.asyncio

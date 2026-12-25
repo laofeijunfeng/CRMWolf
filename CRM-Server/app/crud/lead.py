@@ -326,6 +326,8 @@ class LeadCRUD:
         team_id: int,
         *,
         import_by_name: bool = False,
+        # False lets the caller commit the lead together with its command record (CRM-306).
+        commit: bool = True,
     ) -> Lead:
         product = self._resolve_product_for_write(db, team_id, obj_in.product_public_id)
         lead_data = obj_in.model_dump(exclude={"source_public_id", "source", "product_public_id"})
@@ -357,8 +359,9 @@ class LeadCRUD:
             owner_fk="lead_id",
             product=product,
         )
-        db.commit()
-        db.refresh(db_obj)
+        if commit:
+            db.commit()
+            db.refresh(db_obj)
 
         return db_obj
 

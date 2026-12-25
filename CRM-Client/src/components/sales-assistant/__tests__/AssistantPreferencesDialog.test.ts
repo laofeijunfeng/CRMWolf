@@ -1,6 +1,7 @@
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AmbiguityTerm, AssistantPreferenceView, ConventionView } from '@/schemas/assistantSettings'
+import type { MetricRequestView } from '@/schemas/assistantMetricRequest'
 
 const apiMocks = vi.hoisted(() => ({
   getPreferences: vi.fn(),
@@ -12,12 +13,14 @@ const apiMocks = vi.hoisted(() => ({
   publishConvention: vi.fn(),
   setConventionEnabled: vi.fn(),
   deleteConvention: vi.fn(),
+  listMyMetricRequests: vi.fn(),
 }))
 const confirmDelete = vi.hoisted(() => vi.fn())
 const confirmDiscardChanges = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
 vi.mock('@/api/assistantSettings', () => ({ assistantSettingsApi: apiMocks }))
+vi.mock('@/api/assistantMetricRequests', () => ({ listMyMetricRequests: apiMocks.listMyMetricRequests }))
 vi.mock('@/utils/confirmDialog', () => ({ confirmDelete, confirmDiscardChanges }))
 vi.mock('vue-sonner', () => ({ toast }))
 
@@ -94,6 +97,27 @@ const clickButton = async (label: string, scope?: ParentNode): Promise<void> => 
   await flushPromises()
 }
 
+const metricRequestsSection = (): HTMLElement => {
+  const heading = Array.from(document.body.querySelectorAll('h3')).find(node => node.textContent?.trim() === '我的口径申请')
+  const section = heading?.closest('section')
+  if (section === undefined || section === null) throw new Error('metric requests card not rendered')
+  return section
+}
+
+const metricRequest = (overrides: Partial<MetricRequestView> = {}): MetricRequestView => ({
+  public_id: 'amr_1',
+  title: '大合同占比',
+  definition_text: '合同 · 大合同占比 · 合同金额 ≥ ¥100万',
+  resource: 'contract',
+  status: 'PENDING',
+  threshold_field: 'total_amount',
+  threshold_value: '≥ 1000000',
+  admin_note: null,
+  created_time: '2026-12-20T08:00:00Z',
+  updated_time: '2026-12-20T08:00:00Z',
+  ...overrides
+})
+
 /** 字段标签在必填时带一个星号，按去掉星号后的文字找。 */
 const getFieldByLabel = (label: string): HTMLElement => {
   const caption = Array.from(document.body.querySelectorAll('label'))
@@ -138,6 +162,7 @@ beforeEach(() => {
   apiMocks.savePreferences.mockResolvedValue(PREFERENCE_VIEW)
   apiMocks.listAmbiguityTerms.mockResolvedValue(TERMS)
   apiMocks.listConventions.mockResolvedValue([])
+  apiMocks.listMyMetricRequests.mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -403,5 +428,46 @@ describe('AssistantPreferencesDialog · 团队约定', () => {
 
     await clickButton('重试')
     expect(getFieldByLabel('我的角色和负责范围')).toBeTruthy()
+  })
+})
+
+describe('AssistantPreferencesDialog · 我的口径申请', () => {
+  it('lists the member\'s own requests with the caliber, the status and the reason the admin wrote', async () => {
+    apiMocks.listMyMetricRequests.mockResolvedValue([
+      metricRequest(),
+      metricRequest({ public_id: 'amr_2', status: 'APPROVED', admin_note: '团队确认' }),
+      metricRequest({ public_id: 'amr_3', status: 'REJECTED', admin_note: '门槛不清，请写明金额' }),
+      metricRequest({ public_id: 'amr_4', status: 'RETIRED', admin_note: '门槛定错了' }),
+    ])
+    await mountDialog(false)
+
+    const rows = Array.from(metricRequestsSection().querySelectorAll('li'))
+    expect(rows.map(row => row.getAttribute('data-request-status'))).toEqual(['PENDING', 'APPROVED', 'REJECTED', 'RETIRED'])
+    expect(rows[0]?.textContent).toContain('大合同占比')
+    expect(rows[0]?.textContent).toContain('合同 · 大合同占比 · 合同金额 ≥ ¥100万')
+    expect(rows[0]?.querySelector('[data-testid="metric-request-note"]')).toBeNull()
+    expect(rows[1]?.querySelector('[data-testid="metric-request-note"]')?.textContent).toContain('处理备注：团队确认')
+    expect(rows[2]?.querySelector('[data-testid="metric-request-note"]')?.textContent).toContain('未通过原因：门槛不清，请写明金额')
+    expect(rows[3]?.querySelector('[data-testid="metric-request-note"]')?.textContent).toContain('停用原因：门槛定错了')
+    // Status badges stay the only status roles, so the existing badge assertions keep their meaning.
+    expect(metricRequestsSection().querySelectorAll('[role="status"]')).toHaveLength(4)
+    expect(metricRequestsSection().textContent).toContain('这里只有你自己的')
+  })
+
+  it('says so when nothing was submitted, and offers a retry after a failed load', async () => {
+    await mountDialog(false)
+    expect(metricRequestsSection().querySelector('[data-testid="metric-requests-empty"]')?.textContent).toBe('还没有提交过口径申请')
+
+    apiMocks.listMyMetricRequests.mockRejectedValueOnce(httpError(500))
+    await mountDialog(false)
+    expect(metricRequestsSection().textContent).toContain('口径申请加载失败')
+    expect(metricRequestsSection().querySelector('[role="alert"]')).not.toBeNull()
+
+    apiMocks.listMyMetricRequests.mockResolvedValue([metricRequest()])
+    const retry = buttonsWithText('重试', metricRequestsSection())[0]
+    if (retry === undefined) throw new Error('retry not rendered')
+    await new DOMWrapper(retry).trigger('click')
+    await flushPromises()
+    expect(metricRequestsSection().querySelectorAll('li')).toHaveLength(1)
   })
 })
