@@ -791,8 +791,8 @@ const handleCompleteReissueFileUpload = (fileKind: 'red' | 'new', files: File[])
   setCompleteReissueFile(fileKind, files[0] ?? null)
 }
 
+/** An invalid pick only reports the problem; the file already chosen stays until the user replaces or removes it. */
 const handleCompleteReissueFileError = (fileKind: 'red' | 'new', message: string): void => {
-  setCompleteReissueFile(fileKind, null)
   if (fileKind === 'red') {
     completeReissueRedFileError.value = message
   } else {
@@ -880,7 +880,6 @@ const handleRedOffsetFileUpload = (files: File[]): void => {
 }
 
 const handleRedOffsetFileError = (message: string): void => {
-  setRedOffsetFile(null)
   redOffsetFileError.value = message
 }
 
@@ -2311,7 +2310,7 @@ onBeforeUnmount((): void => {
           :required="true"
           :disabled="redOffsetting"
           :allow-download="false"
-          empty-text="还没有红字发票文件"
+          empty-text="点击上传红字发票文件"
           :data-red-offset-file-error="redOffsetFileError !== '' ? 'true' : undefined"
           @upload="handleRedOffsetFileUpload"
           @remove="setRedOffsetFile(null)"
@@ -2459,7 +2458,7 @@ onBeforeUnmount((): void => {
           :required="true"
           :disabled="completingReissue"
           :allow-download="false"
-          empty-text="还没有红字发票文件"
+          empty-text="点击上传红字发票文件"
           @upload="handleCompleteReissueFileUpload('red', $event)"
           @remove="setCompleteReissueFile('red', null)"
           @error="handleCompleteReissueFileError('red', $event)"
@@ -2482,7 +2481,7 @@ onBeforeUnmount((): void => {
           :required="true"
           :disabled="completingReissue"
           :allow-download="false"
-          empty-text="暂无新发票文件"
+          empty-text="点击上传新发票文件"
           @upload="handleCompleteReissueFileUpload('new', $event)"
           @remove="setCompleteReissueFile('new', null)"
           @error="handleCompleteReissueFileError('new', $event)"
