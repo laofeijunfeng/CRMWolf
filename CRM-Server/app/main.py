@@ -32,6 +32,7 @@ from app.api import (
     customers,
     filter_options,
     follow_up_tasks,
+    global_search,
     industry,
     invoices,
     leads,
@@ -142,6 +143,7 @@ api_router.include_router(sales_dashboard.router)
 api_router.include_router(follow_up_tasks.router)
 api_router.include_router(follow_up_tasks.projection_router)
 api_router.include_router(follow_up_tasks.observability_router)
+api_router.include_router(global_search.router)
 api_router.include_router(business_journeys.router)
 api_router.include_router(system_configs.router)
 api_router.include_router(view_preferences.router)

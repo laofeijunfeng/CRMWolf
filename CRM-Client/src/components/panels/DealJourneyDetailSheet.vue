@@ -8,11 +8,12 @@
  * 入口行原地展开 / 一份直开与客户页并排同一套；抬头「所属客户 ›」去客户详情。
  * 手机端（< 768px）沿用原来的 5 层下钻栈，不变。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { DetailSheetContent, DetailSheet, DetailSheetTitle } from '@/components/ui/detail-sheet'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { DetailContextNode } from '@/types/detailContext'
+import { reportRecentViewSilently } from '@/stores/globalSearch'
 
 /** 宿主暴露给外壳的三样：节点栈、逐级退、并排模式 */
 interface HostExpose {
@@ -61,6 +62,16 @@ function handleEscapeKeyDown(event: KeyboardEvent): void {
   event.preventDefault()
   void hostRef.value?.back()
 }
+
+watch(
+  [(): boolean => props.visible, (): string | null => props.journeyId],
+  ([visible, journeyId]): void => {
+    if (visible && journeyId !== null) {
+      reportRecentViewSilently('deal_journey', journeyId)
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

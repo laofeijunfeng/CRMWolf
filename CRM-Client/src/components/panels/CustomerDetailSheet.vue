@@ -114,6 +114,7 @@ import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
+import { reportRecentViewSilently } from '@/stores/globalSearch'
 import { hasCustomerRight, type CustomerRight } from '@/utils/customerRights'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
@@ -144,6 +145,8 @@ interface Props {
   targetPanel?: CustomerDetailPanelTarget | null
   /** 从列表悬停卡「查看全部」进入时停在授权卡 */
   targetSection?: 'licenses' | null
+  /** 从全站跟进内容检索打开时定位并高亮目标活动 */
+  targetActivityId?: number | null
   visible: boolean
   elevated?: boolean
   embedded?: boolean
@@ -156,6 +159,7 @@ const props = withDefaults(defineProps<Props>(), {
   targetJourneyId: null,
   targetPanel: null,
   targetSection: null,
+  targetActivityId: null,
   embedded: false,
   sourceApproval: null,
 })
@@ -178,6 +182,7 @@ const loading = ref(false)  // TODO: Task 3 - 加载客户详情数据时使用
 const detailError = ref<FeedbackError | null>(null)
 const activePanel = ref('customer-info')  // Sidebar 导航切换
 
+const searchHighlightedActivityId = ref<string | null>(null)
 // ==================== Dialog States ====================
 const followUpDialogOpen = ref(false)
 /** 客户动态 inline composer holds an unsaved draft; it unmounts on tab switch, journey drill-down and close. */
@@ -719,6 +724,9 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (loadRequestId !== latestLoadRequestId) return false
 
     customer.value = customerDetailResult.value
+    if (!props.embedded && props.sourceApproval === null) {
+      reportRecentViewSilently('customer', customerDetailResult.value.public_id)
+    }
     if (props.targetSection === 'licenses') {
       await nextTick()
       licensesAnchor.value?.scrollIntoView({ block: 'start' })
@@ -742,6 +750,19 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     const customerRelationsData = readPanel(customerRelationsResult, 'customerRelations', '关联客户', customerRelations.value)
     const customerTradePartiesData = readPanel(customerTradePartiesResult, 'customerTradeParties', '交易主体', customerTradeParties.value)
     if (isCurrentPanelLoad('followUps') && followUpsData !== null) timeline.applyFirstPage(followUpsData, 'merge')
+    if (
+      isCurrentPanelLoad('followUps') &&
+      props.targetActivityId !== null &&
+      props.targetActivityId !== undefined &&
+      !isSourceMode.value
+    ) {
+      const activityDomId = `activity:${props.targetActivityId}`
+      searchHighlightedActivityId.value = activityDomId
+      setActivePanel('followup')
+      await nextTick()
+      const targetEl = document.querySelector<HTMLElement>(`[data-activity-id="${activityDomId}"]`)
+      targetEl?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
     if (isCurrentPanelLoad('journeys')) {
       journeys.value = journeysData
       if (navigationTargetPending && journeysResult.status === 'fulfilled') applyNavigationTarget(true)
@@ -1319,6 +1340,7 @@ watch(() => props.visible, (visible): void => {
     // 清理状态
     resetLocalNavigation()
     customer.value = null
+    searchHighlightedActivityId.value = null
     timeline.reset()
     journeys.value = []
     tradePartyJourneys.value = []
@@ -1360,6 +1382,17 @@ watch(() => props.targetPanel, (panel): void => {
   const hasTargetOpportunity = props.targetOpportunityId !== undefined && props.targetOpportunityId !== null
   if (!props.visible || isSourceMode.value || panel === undefined || panel === null || hasTargetJourney || hasTargetOpportunity) return
   setActivePanel(resolveTargetPanel(panel))
+})
+
+watch(() => props.targetActivityId, (activityId): void => {
+  if (!props.visible || isSourceMode.value || activityId === null || activityId === undefined) return
+  const activityDomId = `activity:${activityId}`
+  searchHighlightedActivityId.value = activityDomId
+  setActivePanel('followup')
+  void nextTick(() => {
+    const targetEl = document.querySelector<HTMLElement>(`[data-activity-id="${activityDomId}"]`)
+    targetEl?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
 })
 
 onBeforeUnmount(() => {
@@ -2641,7 +2674,7 @@ const focusAddLabel = computed<string>(() => {
               v-else-if="activePanel === 'followup' && customerId !== null"
               ref="timelinePanelRef"
               :reader="isMobile ? 'dialog' : 'external'"
-              :highlighted-reading-id="focus?.kind === 'reader' ? (timelinePanelRef?.readingItem?.id ?? null) : null"
+              :highlighted-reading-id="focus?.kind === 'reader' ? (timelinePanelRef?.readingItem?.id ?? null) : searchHighlightedActivityId"
               :timeline="timeline"
               :customer-id="customerId"
               :current-user-id="String(userStore.userInfo?.id ?? '')"

@@ -95,6 +95,11 @@ from app.models.deal_journey import (
 )
 from app.models.deployment import DeploymentInfo
 from app.models.email_verification_code import EmailVerificationCode, VerificationPurpose
+from app.models.global_search import (
+    GlobalSearchEntityType,
+    GlobalSearchEntry,
+    UserRecentView,
+)
 from app.models.im_bot import IMBotProvider
 from app.models.invoice import (
     InvoiceApplication,
@@ -282,6 +287,8 @@ __all__ = [
     "FollowUpTaskSourceType",
     "FollowUpTaskStatus",
     "FollowUpTaskTransitionPolicyDecisionLog",
+    "GlobalSearchEntityType",
+    "GlobalSearchEntry",
     "IMBotProvider",
     "InvoiceApplication",
     "InvoiceApplicationStatus",
@@ -330,6 +337,7 @@ __all__ = [
     "TitleTypeEnum",
     "User",
     "UserOAuthAccount",
+    "UserRecentView",
     "UserRole",
     "UserStatus",
     "UserTeam",
@@ -339,3 +347,8 @@ __all__ = [
     "Workflow",
     "WorkflowStatus",
 ]
+
+# Register transaction-scoped global search index listeners once all models are loaded.
+from app.services.global_search_index import register_global_search_listeners
+
+register_global_search_listeners()

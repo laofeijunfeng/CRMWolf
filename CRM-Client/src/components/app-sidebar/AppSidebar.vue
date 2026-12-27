@@ -19,6 +19,27 @@
           </div>
         </SidebarMenuItem>
       </SidebarMenu>
+      <SidebarMenu class="mt-space-2">
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            :tooltip="`全站搜索 ${searchShortcutLabel}`"
+            class="sidebar-search-btn border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground"
+            aria-label="全站快捷搜索"
+            data-testid="sidebar-global-search-trigger"
+            @click="openGlobalSearch"
+          >
+            <Search class="size-4 shrink-0" aria-hidden="true" />
+            <span class="flex-1 truncate text-left text-control-sm group-data-[collapsible=icon]:hidden">
+              搜索...
+            </span>
+            <kbd
+              class="sidebar-search-kbd shrink-0 rounded-sm border border-border bg-muted/60 px-space-1 font-mono text-caption text-muted-foreground group-data-[collapsible=icon]:hidden"
+            >
+              {{ searchShortcutLabel }}
+            </kbd>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
     </SidebarHeader>
 
     <SidebarContent>
@@ -45,6 +66,7 @@ import {
   GitBranch,
   ListChecks,
   Receipt,
+  Search,
   Stamp,
   TrendingUp,
   Sparkles,
@@ -73,6 +95,7 @@ import {
 import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
+import { useGlobalSearchStore } from '@/stores/globalSearch'
 import { logger } from '@/utils/logger'
 import NavMain, { type NavMainGroup } from './NavMain.vue'
 import NavUser from './NavUser.vue'
@@ -81,6 +104,15 @@ import SettingsSidebar from './SettingsSidebar.vue'
 const router = useRouter()
 const route = useRoute()
 const permissionStore = usePermissionStore()
+const globalSearchStore = useGlobalSearchStore()
+const searchShortcutLabel =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ? '⌘K'
+    : 'Ctrl K'
+
+function openGlobalSearch(): void {
+  globalSearchStore.openModal()
+}
 const isSettingsContext = computed(() => route.meta['settingsContext'] !== false && route.path.startsWith('/settings'))
 const approvalStore = useApprovalStore()
 const { pendingCount: pendingApprovalCount } = storeToRefs(approvalStore)

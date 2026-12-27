@@ -59,6 +59,8 @@ import AssistantWaitingHint from '@/components/sales-assistant/AssistantWaitingH
 import AssistantPendingSummary, { type AssistantPendingScope } from '@/components/sales-assistant/AssistantPendingSummary.vue'
 import SavedQuestionsDialog from '@/components/sales-assistant/SavedQuestionsDialog.vue'
 import { ASSISTANT_CONTEXT_RECORD_KEY, parseContextRecord, type AssistantContextRecord } from '@/components/sales-assistant/assistantContextRecord'
+import { takeAssistantSearchPrompt } from '@/components/sales-assistant/assistantSearchPrompt'
+import { useGlobalSearchStore } from '@/stores/globalSearch'
 import { cardNoticeKey, isSameWait, useInteractionCardState } from '@/components/sales-assistant/useInteractionCardState'
 import { useAssistantAutoScroll } from '@/components/sales-assistant/useAssistantAutoScroll'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -228,6 +230,36 @@ const loadingConversation = ref(true)
 const historyError = ref('')
 /** Why the last conversation load failed; describes the error only while historyError still shows its title. */
 const loadFailure = shallowRef<ConversationLoadError | null>(null)
+const globalSearchStore = getActivePinia() !== undefined ? useGlobalSearchStore() : null
+const applyPendingSearchPrompt = (): void => {
+  const prompt = takeAssistantSearchPrompt()
+  if (prompt === null) return
+  if (inputText.value.trim() === '') {
+    inputText.value = prompt
+  }
+  if (isMobileViewport.value) {
+    mobileComposerExpanded.value = true
+  }
+  void nextTick(() => {
+    syncComposerHeight()
+    const textarea = getComposerEl()
+    if (textarea === null) return
+    textarea.focus({ preventScroll: true })
+    const end = textarea.value.length
+    textarea.setSelectionRange(end, end)
+  })
+}
+if (globalSearchStore !== null) {
+  watch(
+    () => globalSearchStore.assistantPromptRevision,
+    () => {
+      // Only consume immediately when this conversation is already loaded; otherwise loadConversation consumes it.
+      if (conversation.value !== null && !loadingConversation.value) {
+        applyPendingSearchPrompt()
+      }
+    },
+  )
+}
 const retryingLoad = ref(false)
 const routing = ref(false)
 const activeLoopEntryId = ref<string | null>(null)
@@ -3578,6 +3610,7 @@ const loadConversation = async (attempt = 0): Promise<boolean> => {
     reclaimAssistantTurn(opened.public_id)
     // The page context is consumed once per mount; a reload without the stash simply shows none.
     pageContextRecord.value = takeContextRecord()
+    applyPendingSearchPrompt()
     refreshPendingSummary()
     if (props.focusTaskId !== undefined && props.focusTaskId !== null) void bringTaskIntoView(props.focusTaskId)
     if (processingRecovery.value !== null) await recoverProcessingTurn()
