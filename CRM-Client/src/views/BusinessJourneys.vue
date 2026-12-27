@@ -5,7 +5,6 @@ import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import BusinessJourneyBoardView from '@/components/business-journey/BusinessJourneyBoardView.vue'
-import BusinessJourneyChartView from '@/components/business-journey/BusinessJourneyChartView.vue'
 import { TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
 import BusinessJourneyTableView from '@/components/business-journey/BusinessJourneyTableView.vue'
 import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
@@ -21,10 +20,6 @@ import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type {
   BusinessJourneyBoardResponse,
-  BusinessJourneyChartCard,
-  BusinessJourneyChartPreview,
-  BusinessJourneyChartResponse,
-  BusinessJourneyChartSegment,
   BusinessJourneyListItem
 } from '@/schemas/dealJourney'
 import { useHeaderStore } from '@/stores/header'
@@ -64,20 +59,6 @@ const boardErrorMessage = ref('')
 const board = ref<BusinessJourneyBoardResponse | null>(null)
 const boardRequestSequence = ref(0)
 const boardHasSuccess = ref(false)
-const chartLoading = ref(false)
-const chartErrorMessage = ref('')
-const chart = ref<BusinessJourneyChartResponse | null>(null)
-const chartRequestSequence = ref(0)
-const chartHasSuccess = ref(false)
-const segmentOpen = ref(false)
-const segmentLoading = ref(false)
-const segmentError = ref('')
-const segmentLabel = ref('')
-const segmentTotal = ref(0)
-const segmentItems = ref<BusinessJourneyChartPreview[]>([])
-const segmentRequestSequence = ref(0)
-const selectedChartCard = ref<BusinessJourneyChartCard | null>(null)
-const selectedChartSegment = ref<BusinessJourneyChartSegment | null>(null)
 const selectedJourneyCustomerId = ref<string | null>(null)
 const selectedJourneyCustomerName = ref<string | undefined>(undefined)
 const selectedJourneyName = ref<string | undefined>(undefined)
@@ -223,27 +204,6 @@ async function loadBoard(): Promise<boolean> {
   }
 }
 
-async function loadChart(): Promise<boolean> {
-  const requestId = ++chartRequestSequence.value
-  chartLoading.value = true
-  chartErrorMessage.value = ''
-  try {
-    const response = await dealJourneyApi.getChart(projectionQuery())
-    if (requestId !== chartRequestSequence.value || effectiveDisplayMode.value !== 'chart') return false
-    chart.value = response
-    chartHasSuccess.value = true
-    return true
-  } catch (error) {
-    if (requestId !== chartRequestSequence.value || effectiveDisplayMode.value !== 'chart') return false
-    logger.error('[BusinessJourneys]', '加载业务旅程图表失败', { error })
-    chartErrorMessage.value = chartHasSuccess.value
-      ? '旅程图表刷新失败，当前显示上次成功加载的数据'
-      : '旅程图表加载失败，请重试'
-    return false
-  } finally {
-    if (requestId === chartRequestSequence.value) chartLoading.value = false
-  }
-}
 
 function invalidateInactiveProjection(nextMode: ViewDisplayMode): void {
   if (nextMode !== 'table') {
@@ -254,57 +214,11 @@ function invalidateInactiveProjection(nextMode: ViewDisplayMode): void {
     boardRequestSequence.value += 1
     boardLoading.value = false
   }
-  if (nextMode !== 'chart') {
-    chartRequestSequence.value += 1
-    chartLoading.value = false
-    segmentRequestSequence.value += 1
-    segmentOpen.value = false
-  }
 }
 
 function refreshActiveProjection(): Promise<boolean> {
   if (effectiveDisplayMode.value === 'board') return loadBoard()
-  if (effectiveDisplayMode.value === 'chart') return loadChart()
   return loadTable()
-}
-
-
-function rememberChartSegment(card: BusinessJourneyChartCard, segment: BusinessJourneyChartSegment): void {
-  selectedChartCard.value = card
-  selectedChartSegment.value = segment
-  void openChartSegment(card, segment, false)
-}
-
-async function openChartSegment(card: BusinessJourneyChartCard, segment: BusinessJourneyChartSegment, append = false): Promise<void> {
-  const requestId = ++segmentRequestSequence.value
-  segmentOpen.value = true
-  segmentLoading.value = true
-  segmentError.value = ''
-  if (!append) {
-    segmentLabel.value = segment.label
-    segmentTotal.value = segment.count
-    segmentItems.value = []
-  }
-  const skip = append ? segmentItems.value.length : 0
-  try {
-    const response = await dealJourneyApi.getChartSegment({
-      ...projectionQuery(),
-      card: card.key,
-      segment: segment.key,
-      skip,
-      limit: 10,
-    })
-    if (requestId !== segmentRequestSequence.value) return
-    segmentLabel.value = response.label
-    segmentTotal.value = response.total
-    segmentItems.value = append ? [...segmentItems.value, ...response.items] : response.items
-  } catch (error) {
-    if (requestId !== segmentRequestSequence.value) return
-    segmentError.value = '这一段旅程加载失败，请重试'
-    logger.error('[BusinessJourneys]', '加载图表分段失败', { error })
-  } finally {
-    if (requestId === segmentRequestSequence.value) segmentLoading.value = false
-  }
 }
 
 const customFilterViews = useCustomFilterViews({
@@ -332,11 +246,7 @@ watch(isMobile, (mobile) => {
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(builtInTabs))
 const activeProjectionLoading = computed(() => (
-  effectiveDisplayMode.value === 'table'
-    ? tableLoading.value
-    : effectiveDisplayMode.value === 'board'
-      ? boardLoading.value
-      : chartLoading.value
+  effectiveDisplayMode.value === 'table' ? tableLoading.value : boardLoading.value
 ))
 
 useTopBarRegistration({
@@ -364,13 +274,6 @@ async function handleDisplayModeChange(mode: ViewDisplayMode): Promise<void> {
   ])
 }
 
-
-function loadMoreChartSegment(): void {
-  const card = selectedChartCard.value
-  const segment = selectedChartSegment.value
-  if (card === null || segment === null) return
-  void openChartSegment(card, segment, true)
-}
 
 
 async function handleFilterApply(filters: ListFilterCondition[]): Promise<void> {
@@ -633,31 +536,12 @@ onMounted(() => {
           @row-click="handleRowClick"
         />
       </template>
-
-      <template v-else-if="effectiveDisplayMode === 'chart'" #replacement>
-        <BusinessJourneyChartView
-          :chart="chart"
-          :loading="chartLoading"
-          :error-message="chartErrorMessage"
-          :segment-open="segmentOpen"
-          :segment-loading="segmentLoading"
-          :segment-error="segmentError"
-          :segment-label="segmentLabel"
-          :segment-total="segmentTotal"
-          :segment-items="segmentItems"
-          @retry="loadChart"
-          @open-segment="rememberChartSegment($event.card, $event.segment)"
-          @load-more="loadMoreChartSegment"
-          @update:segment-open="segmentOpen = $event"
-          @open-journey="handleRowClick({ customerId: $event.customerId, journeyPublicId: $event.journeyPublicId })"
-        />
-      </template>
     </BusinessJourneyTableView>
   </div>
 
   <DealJourneyDetailSheet
     :customer-id="selectedJourneyCustomerId"
-    :elevated="segmentOpen"
+    :elevated="false"
     :customer-name="selectedJourneyCustomerName"
     :journey-id="selectedJourneyId"
     :journey-name="selectedJourneyName"

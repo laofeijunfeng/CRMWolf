@@ -32,7 +32,13 @@ if TYPE_CHECKING:
 DimensionKind: TypeAlias = Literal["category", "temporal", "entity"]
 JoinCardinality: TypeAlias = Literal["many_to_one", "one_to_many"]
 OwnPredicate: TypeAlias = Literal[
-    "owner_or_member", "owner", "contract_owner", "contract_creator", "journey_visibility"
+    "owner_or_member",
+    "owner",
+    "contract_owner",
+    "contract_creator",
+    "journey_visibility",
+    "applicant",
+    "customer_activity_visibility",
 ]
 MetricBaseRule: TypeAlias = Literal[
     "valid_contract",

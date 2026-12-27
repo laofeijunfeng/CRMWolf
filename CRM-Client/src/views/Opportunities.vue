@@ -22,15 +22,13 @@ import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
+import type { ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { opportunityApi, type Opportunity, type OpportunityChartParams, type OpportunityListParams, type OpportunityListResponse, type OwnerFilterOption, type OpportunityExportTab } from '@/api/opportunity'
-import type { OpportunityChartBucket, OpportunityChartBucketOpportunities, OpportunityChartCard, OpportunityChartResponse } from '@/schemas/opportunity'
+import { opportunityApi, type Opportunity, type OpportunityListParams, type OpportunityListResponse, type OwnerFilterOption, type OpportunityExportTab } from '@/api/opportunity'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
@@ -51,7 +49,6 @@ import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vu
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
 import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vue'
 import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
-import OpportunityChartPage from '@/components/opportunity/OpportunityChartPage.vue'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
@@ -77,25 +74,6 @@ const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<OpportunityListResponse[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
-const displayMode = ref<'table' | 'chart'>('table')
-const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
-
-watch(isMobile, (mobile) => {
-  if (mobile && displayMode.value === 'chart' && tableData.value.length === 0) {
-    void fetchOpportunities()
-  }
-})
-const chart = ref<OpportunityChartResponse | null>(null)
-const chartLoading = ref(false)
-const chartError = ref('')
-const chartBucket = ref<OpportunityChartBucketOpportunities | null>(null)
-const chartBucketLoading = ref(false)
-const chartBucketError = ref('')
-const chartBucketResetToken = ref(0)
-const chartBucketRequest = ref<{ card: OpportunityChartCard, bucket: OpportunityChartBucket } | null>(null)
-let chartRequestId = 0
-let chartBucketRequestId = 0
-const CHART_PAGE_SIZE = 10
 
 
 // 抽屉状态
@@ -271,13 +249,6 @@ const effectiveFilters = computed<ListFilterCondition[]>(() => (
     ? activeFilters.value
     : withoutFilterFields(activeFilters.value, ['status'])
 ))
-watch(
-  [tabStatus, search, effectiveFilters, activeSorts],
-  () => {
-    if (effectiveDisplayMode.value === 'chart' || chartBucketRequest.value !== null) closeOpportunityChartBucket()
-  },
-  { deep: true, flush: 'sync' },
-)
 
 
 // ==================== 权限 ====================
@@ -397,80 +368,6 @@ const fetchOwnerFilterOptions = async (): Promise<void> => {
 }
 
 // ==================== Methods ====================
-const chartQuery = (): OpportunityChartParams => {
-  const params: OpportunityChartParams = {
-    status: tabStatus.value,
-    ...serializeListQuery({ filters: effectiveFilters.value, sorts: activeSorts.value }),
-  }
-  const keyword = search.value.trim()
-  if (keyword !== '') params.search = keyword
-  return params
-}
-
-const fetchOpportunityChart = async (): Promise<boolean> => {
-  const requestId = ++chartRequestId
-  chartError.value = ''
-  chartLoading.value = true
-  try {
-    const response = await opportunityApi.getOpportunityChart(chartQuery())
-    if (requestId !== chartRequestId) return false
-    chart.value = response
-    return true
-  } catch (error) {
-    if (requestId !== chartRequestId) return false
-    chartError.value = toFeedbackError(error, '商机图表').description || '商机图表加载失败，请重试'
-    return false
-  } finally {
-    if (requestId === chartRequestId) chartLoading.value = false
-  }
-}
-
-const loadOpportunityChartBucket = async (card: OpportunityChartCard, bucket: OpportunityChartBucket, append: boolean): Promise<void> => {
-  const requestId = ++chartBucketRequestId
-  chartBucketRequest.value = { card, bucket }
-  chartBucketError.value = ''
-  chartBucketLoading.value = true
-  const skip = append ? (chartBucket.value?.opportunities.length ?? 0) : 0
-  if (!append) chartBucket.value = null
-  try {
-    const response = await opportunityApi.getOpportunityChartBucket({
-      ...chartQuery(),
-      chart: card.key,
-      bucket: bucket.key,
-      skip,
-      limit: CHART_PAGE_SIZE,
-    })
-    if (requestId !== chartBucketRequestId) return
-    chartBucket.value = append && chartBucket.value !== null
-      ? { ...response, opportunities: [...chartBucket.value.opportunities, ...response.opportunities] }
-      : response
-  } catch (error) {
-    if (requestId !== chartBucketRequestId) return
-    chartBucketError.value = toFeedbackError(error, '商机图表').description || '这一段商机加载失败，请重试'
-  } finally {
-    if (requestId === chartBucketRequestId) chartBucketLoading.value = false
-  }
-}
-
-const openOpportunityChartBucket = (card: OpportunityChartCard, bucket: OpportunityChartBucket): Promise<void> => (
-  loadOpportunityChartBucket(card, bucket, false)
-)
-
-const loadMoreOpportunityChartBucket = (): Promise<void> => {
-  const request = chartBucketRequest.value
-  if (request === null) return Promise.resolve()
-  return loadOpportunityChartBucket(request.card, request.bucket, true)
-}
-
-const closeOpportunityChartBucket = (): void => {
-  chartBucketRequestId += 1
-  chartBucketResetToken.value += 1
-  chartBucketRequest.value = null
-  chartBucket.value = null
-  chartBucketError.value = ''
-  chartBucketLoading.value = false
-}
-
 const fetchOpportunities = async (options?: { append?: boolean }): Promise<boolean> => {
   const append = options?.append === true
   const requestId = ++listRequestId.value
@@ -516,22 +413,7 @@ const fetchOpportunities = async (options?: { append?: boolean }): Promise<boole
   }
 }
 
-const refreshActiveOpportunityView = (): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') {
-    closeOpportunityChartBucket()
-    return fetchOpportunityChart()
-  }
-  return fetchOpportunities()
-}
-
-const handleDisplayModeChange = (mode: string): void => {
-  if (mode !== 'table' && mode !== 'chart') return
-  if (mode === displayMode.value) return
-  displayMode.value = mode
-  closeOpportunityChartBucket()
-  void customFilterViews.updateActiveCustomViewConfig()
-  void refreshActiveOpportunityView()
-}
+const refreshActiveOpportunityView = (): Promise<boolean> => fetchOpportunities()
 
 const customFilterViews = useCustomFilterViews({
   viewKey: 'opportunities.list',
@@ -539,8 +421,6 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  activeDisplayMode: displayMode,
-  normalizeDisplayMode: normalizeListChartDisplayMode,
   refresh: refreshActiveOpportunityView,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -619,13 +499,13 @@ const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => 
 
 const handlePageChange = (page: number): void => {
   pagination.current = page
-  if (effectiveDisplayMode.value === 'table') void fetchOpportunities()
+  void fetchOpportunities()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
-  if (effectiveDisplayMode.value === 'table') void fetchOpportunities()
+  void fetchOpportunities()
 }
 
 const handleLoadMore = (): void => {
@@ -661,7 +541,7 @@ async function refreshOpportunityDetailIfOpen(opportunityId: string | null): Pro
 }
 
 function opportunityViewLabel(): string {
-  return effectiveDisplayMode.value === 'chart' ? '商机图表' : '商机列表'
+  return '商机列表'
 }
 
 function getRefreshFailureDescription(viewRefreshed: boolean, detailRefreshed: boolean): string | undefined {
@@ -1079,7 +959,6 @@ defineExpose({
   activeTab,
   activeFilters,
   activeSorts,
-  displayMode,
   selectedOpportunityId,
   sheetVisible,
 })
@@ -1121,7 +1000,6 @@ defineExpose({
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="opportunities.list"
-      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
@@ -1170,33 +1048,6 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           新增商机
         </Button>
-        <span
-          v-if="canCreateOpportunity"
-          class="h-4 w-px mx-1 bg-border shrink-0"
-          aria-hidden="true"
-        />
-        <ListDisplayModeSwitcher
-          :model-value="displayMode"
-          aria-label="商机展示"
-          @update:model-value="handleDisplayModeChange"
-        />
-      </template>
-      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
-        <OpportunityChartPage
-          :chart="chart"
-          :loading="chartLoading"
-          :error="chartError"
-          :bucket-opportunities="chartBucket"
-          :bucket-loading="chartBucketLoading"
-          :bucket-error="chartBucketError"
-          :bucket-reset-token="chartBucketResetToken"
-          @retry="refreshActiveOpportunityView"
-          @retry-bucket="openOpportunityChartBucket"
-          @open-opportunity="openOpportunitySheet"
-          @view-bucket="openOpportunityChartBucket"
-          @load-more="loadMoreOpportunityChartBucket"
-          @close-bucket="closeOpportunityChartBucket"
-        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
@@ -1347,7 +1198,7 @@ defineExpose({
       v-model:visible="sheetVisible"
       ref="opportunityDetailSheetRef"
       :opportunity-id="selectedOpportunityId"
-      :elevated="chartBucket !== null"
+      :elevated="false"
       @refresh="handleSheetRefresh"
     />
 

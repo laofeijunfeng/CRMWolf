@@ -17,8 +17,6 @@ import {
   CustomerDetailResponseSchema,
   ContactResponseSchema,
   CustomerStatisticsSchema,
-  CustomerChartResponseSchema,
-  CustomerChartBucketCustomersSchema,
   CustomerAssignmentPreviewResponseSchema,
   CustomerIndustryHierarchySchema,
   CustomerRelationResponseSchema,
@@ -29,9 +27,6 @@ import {
   TradePartyResponseSchema,
 } from '@/schemas/customer'
 import type {
-  CustomerChartBucketCustomers,
-  CustomerChartKey,
-  CustomerChartResponse,
   CustomerIndustryHierarchy,
   CustomerRelationDirection,
   CustomerRelationResponse,
@@ -441,8 +436,6 @@ export interface CustomerQueryParams {
   order_by?: string
   scope?: 'collaborated' | 'accessible' | 'public' | 'owned_or_collaborated'
 
-  chart?: CustomerChartKey
-  bucket?: string
 }
 
 export type ReturnReasonEnum = '丢单' | '无意向' | '信息错误' | '长期未跟进' | '预算不足' | '其他'
@@ -670,12 +663,6 @@ const customerApi = {
 
   getCustomers: (params?: CustomerQueryParams): Promise<CustomerResponse[] | PaginatedResponse<CustomerResponse>> =>
     api.get<CustomerResponse[] | PaginatedResponse<CustomerResponse>>('/v1/customers/', { params }),
-
-  getCustomerChart: (params?: CustomerQueryParams): Promise<CustomerChartResponse> =>
-    api.get('/v1/customers/chart', { params }, CustomerChartResponseSchema),
-
-  getCustomerChartBucket: (params: CustomerQueryParams): Promise<CustomerChartBucketCustomers> =>
-    api.get('/v1/customers/chart/customers', { params }, CustomerChartBucketCustomersSchema),
 
   exportCustomers: (payload: ListExportPayload<CustomerExportTab>): Promise<Blob> =>
     postListExport('/v1/customers/export', payload),

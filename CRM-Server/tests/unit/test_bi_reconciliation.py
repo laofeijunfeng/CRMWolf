@@ -16,7 +16,7 @@ and cross-tenant isolation (team 7 vs team 8).
 from __future__ import annotations
 
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
-from app.api.sales_dashboard import _date_range, _safe_rate
 from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus
 from app.models.customer import Contact, Customer, CustomerMember
@@ -39,15 +38,39 @@ from app.models.payment import (
     PaymentPlanStatus,
     PaymentRecord,
 )
+from app.models.product import Product
 from app.models.sales_commitment import FollowUpTask
+from app.models.team import UserTeam
+from app.models.user import User
+from app.schemas.dashboard import (
+    DashboardFilterCondition,
+    DashboardFilterGroup,
+    DashboardGlobalFilters,
+    DashboardWidgetConfig,
+)
 from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.query.schemas import CRMFilter, CRMMetric, CRMQuerySpec
 from app.services.agent.tools.base import AgentToolContext
-from app.services.contract_chart_stats import build_contract_chart
 from app.services.customer_analysis_rollup import load_customer_analysis_rollups
-from app.services.opportunity_chart_stats import build_opportunity_chart
-from app.services.payment_record_chart_stats import build_payment_record_chart
+from app.services.dashboard.query_engine import dashboard_query_engine
 
+
+def _date_range(start_date: date, end_date: date) -> tuple[datetime, datetime]:
+    end_exclusive = end_date + timedelta(days=1)
+    return (
+        datetime(start_date.year, start_date.month, start_date.day),
+        datetime(end_exclusive.year, end_exclusive.month, end_exclusive.day),
+    )
+
+
+def _safe_rate(numerator: float, denominator: float) -> float:
+    if denominator <= 0:
+        return 0.0
+    return float(
+        (Decimal(str(numerator)) / Decimal(str(denominator)) * Decimal(100)).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+    )
 ALL_PERMISSIONS = frozenset(
     {
         "customer:view:all",
@@ -88,6 +111,9 @@ def _make_session() -> Session:
         Contract.__table__,
         PaymentPlan.__table__,
         PaymentRecord.__table__,
+        Product.__table__,
+        User.__table__,
+        UserTeam.__table__,
     ):
         with engine.begin() as conn:
             conn.execute(CreateTable(table))
@@ -716,20 +742,10 @@ async def test_reconciliation_2_customer_analysis_rollup_and_member_scope_zero_d
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_mode", ["all", "own"])
-async def test_reconciliation_3_contract_chart_stats_zero_drift(scope_mode: str) -> None:
-    """Module 3: contract_chart_stats.py vs BIAnalyticsExecutor (:all and :own)."""
+async def test_reconciliation_3_contract_dashboard_zero_drift(scope_mode: str) -> None:
+    """Module 3: DashboardQueryEngine (contract) vs BIAnalyticsExecutor (:all and :own)."""
     db = _make_session()
-    team7_contracts, _, _ = _seed_reconciliation_dataset(db)
-
-    valid_contracts = [
-        c
-        for c in team7_contracts
-        if c.deleted_at is None
-        and c.status not in (ContractStatus.DRAFT, ContractStatus.REVOKED)
-        and (scope_mode == "all" or c.owner_id == "42")
-    ]
-    chart = build_contract_chart(None, 7, valid_contracts)
-    cards = {card["key"]: card["buckets"] for card in chart["cards"]}
+    _seed_reconciliation_dataset(db)
 
     executor = BIAnalyticsExecutor()
     perms = ALL_PERMISSIONS if scope_mode == "all" else OWN_PERMISSIONS
@@ -752,22 +768,49 @@ async def test_reconciliation_3_contract_chart_stats_zero_drift(scope_mode: str)
         amounts = {
             b.key: b.value for b in next(s for s in res.series if s.metric_key == "contract_total_amount").buckets
         }
-        for bucket in cards[dim]:
-            key = bucket["key"]
-            assert counts[key] - Decimal(str(bucket["count"])) == Decimal("0")
-            assert amounts[key] - Decimal(str(bucket["amount"])) == Decimal("0.00")
+        dash_cnt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=perms,
+            config=DashboardWidgetConfig(
+                object_key="contract",
+                metric_op="count",
+                base_rule="valid_contract",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        dash_amt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=perms,
+            config=DashboardWidgetConfig(
+                object_key="contract",
+                metric_op="sum",
+                metric_field="total_amount",
+                base_rule="valid_contract",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        d_counts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_cnt.series[0].points}
+        d_amounts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_amt.series[0].points}
+        assert set(d_counts) <= set(counts)
+        for key, val in counts.items():
+            assert val - d_counts.get(key, Decimal("0")) == Decimal("0")
+            assert amounts[key] - d_amounts.get(key, Decimal("0.00")) == Decimal("0.00")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_mode", ["all", "own"])
-async def test_reconciliation_4_opportunity_chart_stats_zero_drift(scope_mode: str) -> None:
-    """Module 4: opportunity_chart_stats.py vs BIAnalyticsExecutor (:all and :own)."""
+async def test_reconciliation_4_opportunity_dashboard_zero_drift(scope_mode: str) -> None:
+    """Module 4: DashboardQueryEngine (opportunity) vs BIAnalyticsExecutor (:all and :own)."""
     db = _make_session()
-    _, team7_opps, _ = _seed_reconciliation_dataset(db)
-
-    scoped_opps = [o for o in team7_opps if scope_mode == "all" or o.owner_id == "42"]
-    chart = build_opportunity_chart(None, 7, scoped_opps)
-    cards = {card["key"]: card["buckets"] for card in chart["cards"]}
+    _seed_reconciliation_dataset(db)
 
     executor = BIAnalyticsExecutor()
     perms = ALL_PERMISSIONS if scope_mode == "all" else OWN_PERMISSIONS
@@ -790,29 +833,47 @@ async def test_reconciliation_4_opportunity_chart_stats_zero_drift(scope_mode: s
         amounts = {
             b.key: b.value for b in next(s for s in res.series if s.metric_key == "opportunity_total_amount").buckets
         }
-        assert set(counts) <= {bucket["key"] for bucket in cards[dim]}
-        for bucket in cards[dim]:
-            key = bucket["key"]
-            assert (counts.get(key) or Decimal("0")) - Decimal(str(bucket["count"])) == Decimal("0")
-            assert (amounts.get(key) or Decimal("0.00")) - Decimal(str(bucket["amount"])) == Decimal("0.00")
+        dash_cnt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=perms,
+            config=DashboardWidgetConfig(
+                object_key="opportunity",
+                metric_op="count",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        dash_amt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=perms,
+            config=DashboardWidgetConfig(
+                object_key="opportunity",
+                metric_op="sum",
+                metric_field="total_amount",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        d_counts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_cnt.series[0].points}
+        d_amounts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_amt.series[0].points}
+        assert set(d_counts) <= set(counts)
+        for key, val in counts.items():
+            assert val - d_counts.get(key, Decimal("0")) == Decimal("0")
+            assert amounts[key] - d_amounts.get(key, Decimal("0.00")) == Decimal("0.00")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_mode", ["all", "own"])
-async def test_reconciliation_5_payment_record_chart_stats_zero_drift(scope_mode: str) -> None:
-    """Module 5: payment_record_chart_stats.py vs BIAnalyticsExecutor (:all and :own)."""
+async def test_reconciliation_5_payment_dashboard_zero_drift(scope_mode: str) -> None:
+    """Module 5: DashboardQueryEngine (payment) vs BIAnalyticsExecutor (:all and :own)."""
     db = _make_session()
-    _, _, team7_payments = _seed_reconciliation_dataset(db)
-
-    # Confirm parity on confirmed payment records for both amount_band and payment_month
-    scoped_payments = [
-        p
-        for p in team7_payments
-        if p.confirmation_status == PaymentConfirmationStatus.CONFIRMED
-        and (scope_mode == "all" or p.creator_id == "42")
-    ]
-    chart = build_payment_record_chart(scoped_payments, today=date(2026, 3, 15))
-    cards = {card["key"]: card["buckets"] for card in chart["cards"]}
+    _seed_reconciliation_dataset(db)
 
     executor = BIAnalyticsExecutor()
     perms = ALL_PERMISSIONS if scope_mode == "all" else OWN_PERMISSIONS
@@ -842,10 +903,41 @@ async def test_reconciliation_5_payment_record_chart_stats_zero_drift(scope_mode
     band_amounts = {
         b.key: b.value for b in next(s for s in band_res.series if s.metric_key == "confirmed_payment_amount").buckets
     }
-    for bucket in cards["amount_band"]:
-        key = bucket["key"]
-        assert band_counts[key] - Decimal(str(bucket["count"])) == Decimal("0")
-        assert band_amounts[key] - Decimal(str(bucket["amount"])) == Decimal("0.00")
+    dash_cnt = dashboard_query_engine.execute_query(
+        db,
+        team_id=7,
+        user_id=42,
+        permission_codes=perms,
+        config=DashboardWidgetConfig(
+            object_key="payment",
+            metric_op="count",
+            base_rule="confirmed_payment",
+            primary_dimension="amount_band",
+            chart_type="bar",
+        ),
+        global_filters=DashboardGlobalFilters(),
+    )
+    dash_amt = dashboard_query_engine.execute_query(
+        db,
+        team_id=7,
+        user_id=42,
+        permission_codes=perms,
+        config=DashboardWidgetConfig(
+            object_key="payment",
+            metric_op="sum",
+            metric_field="actual_amount",
+            base_rule="confirmed_payment",
+            primary_dimension="amount_band",
+            chart_type="bar",
+        ),
+        global_filters=DashboardGlobalFilters(),
+    )
+    d_counts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_cnt.series[0].points}
+    d_amounts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_amt.series[0].points}
+    assert set(d_counts) <= set(band_counts)
+    for key, val in band_counts.items():
+        assert val - d_counts.get(key, Decimal("0")) == Decimal("0")
+        assert band_amounts[key] - d_amounts.get(key, Decimal("0.00")) == Decimal("0.00")
 
     # 2. payment_month reconciliation over Feb-Mar 2026
     month_res = await executor.execute(
@@ -860,6 +952,32 @@ async def test_reconciliation_5_payment_record_chart_stats_zero_drift(scope_mode
         ctx,
     )
     bi_months = {b.key: b.value for b in month_res.series[0].buckets}
-    chart_months = {bucket["key"]: Decimal(str(bucket["amount"])) for bucket in cards["payment_month"]}
+    dash_months_res = dashboard_query_engine.execute_query(
+        db,
+        team_id=7,
+        user_id=42,
+        permission_codes=perms,
+        config=DashboardWidgetConfig(
+            object_key="payment",
+            metric_op="sum",
+            metric_field="actual_amount",
+            base_rule="confirmed_payment",
+            primary_dimension="payment_date",
+            time_grain="month",
+            chart_type="bar",
+            filters=DashboardFilterGroup(
+                logic="and",
+                conditions=[
+                    DashboardFilterCondition(
+                        field="payment_date",
+                        operator="between",
+                        value=["2026-02-01", "2026-03-31"],
+                    )
+                ],
+            ),
+        ),
+        global_filters=DashboardGlobalFilters(),
+    )
+    dash_months = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_months_res.series[0].points}
     for month_key in ("2026-02", "2026-03"):
-        assert bi_months[month_key] - chart_months[month_key] == Decimal("0.00")
+        assert bi_months[month_key] - dash_months[month_key] == Decimal("0.00")

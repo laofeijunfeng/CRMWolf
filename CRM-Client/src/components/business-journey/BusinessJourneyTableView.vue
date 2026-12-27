@@ -118,15 +118,13 @@ const getJourneyProgressPercent = (row: BusinessJourneyListItem): number =>
 const slots = useSlots()
 const isMobile = useMobileViewport()
 
-const sortControlsEnabled = computed(() => props.displayMode !== 'chart')
+const sortControlsEnabled = computed(() => true)
 const columnConfigEnabled = computed(() => props.displayMode === 'table')
-const summaryShowsSorts = computed(() => props.displayMode !== 'chart')
+const summaryShowsSorts = computed(() => true)
 const summaryShowsHiddenColumns = computed(() => props.displayMode === 'table')
-const summaryClearScope = computed(() => {
-  if (props.displayMode === 'chart') return 'filters' as const
-  if (props.displayMode === 'board') return 'filters-and-sorts' as const
-  return 'all' as const
-})
+const summaryClearScope = computed(() => (
+  props.displayMode === 'board' ? 'filters-and-sorts' as const : 'all' as const
+))
 
 const getJourneyProgressLabel = (row: BusinessJourneyListItem): string =>
   `${row.name} 累计进度 ${getJourneyProgressPercent(row)}%`
@@ -144,7 +142,7 @@ const getJourneyPaymentProgressLabel = (row: BusinessJourneyListItem): string =>
   `${row.name} 回款进度 ${getJourneyPaymentProgress(row)}%`
 
 function setDisplayMode(value: string): void {
-  if (value !== 'table' && value !== 'board' && value !== 'chart') return
+  if (value !== 'table' && value !== 'board') return
   if (value === props.displayMode) return
   emit('update:view-display-mode', value)
 }
@@ -226,7 +224,7 @@ function setDisplayMode(value: string): void {
       <ListDisplayModeSwitcher
         v-if="!isMobile"
         :model-value="displayMode"
-        :modes="['table', 'board', 'chart']"
+        :modes="['table', 'board']"
         aria-label="展示模式"
         @update:model-value="setDisplayMode"
       />

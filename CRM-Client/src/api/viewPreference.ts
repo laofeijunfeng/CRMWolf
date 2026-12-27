@@ -4,7 +4,7 @@ import request from '@/utils/request'
 
 export type ViewPreferenceScope = 'personal' | 'team'
 
-export type ViewDisplayMode = 'table' | 'board' | 'chart'
+export type ViewDisplayMode = 'table' | 'board'
 
 export interface ViewPreferenceColumn {
   key: string
@@ -72,7 +72,7 @@ export interface ViewPreferenceCustomViewUpdateRequest {
 }
 
 const ViewPreferenceScopeSchema = z.enum(['personal', 'team'])
-const ViewPreferenceConfigSchema: z.ZodType<ViewPreferenceConfig> = z.object({
+const ViewPreferenceConfigSchema: z.ZodType<ViewPreferenceConfig, z.ZodTypeDef, unknown> = z.object({
   version: z.number(),
   columns: z.array(z.object({
     key: z.string(),
@@ -84,9 +84,12 @@ const ViewPreferenceConfigSchema: z.ZodType<ViewPreferenceConfig> = z.object({
   sorts: z.array(z.record(z.string(), z.unknown())).optional(),
   filters: z.array(z.record(z.string(), z.unknown())).optional(),
   density: z.string().nullable().optional(),
-  display_mode: z.enum(['table', 'board', 'chart']).nullable().optional(),
+  display_mode: z.preprocess(
+    (val) => (val === 'chart' ? 'table' : val),
+    z.enum(['table', 'board']).nullable().optional(),
+  ),
 })
-const ViewPreferenceItemSchema: z.ZodType<ViewPreferenceItem> = z.object({
+const ViewPreferenceItemSchema: z.ZodType<ViewPreferenceItem, z.ZodTypeDef, unknown> = z.object({
   id: z.number(),
   team_id: z.number(),
   user_id: z.number(),
@@ -102,20 +105,24 @@ const ViewPreferenceItemSchema: z.ZodType<ViewPreferenceItem> = z.object({
   created_time: z.string(),
   updated_time: z.string(),
 })
-const ViewPreferenceResponseSchema: z.ZodType<ViewPreferenceResponse> = z.object({
+const ViewPreferenceResponseSchema: z.ZodType<ViewPreferenceResponse, z.ZodTypeDef, unknown> = z.object({
   view_key: z.string(),
   personal: ViewPreferenceItemSchema.nullable(),
   team: ViewPreferenceItemSchema.nullable(),
   effective_scope: ViewPreferenceScopeSchema.nullable(),
   effective_config: ViewPreferenceConfigSchema.nullable(),
 })
-const ViewPreferenceCustomViewListResponseSchema: z.ZodType<ViewPreferenceCustomViewListResponse> = z.object({
+const ViewPreferenceCustomViewListResponseSchema: z.ZodType<ViewPreferenceCustomViewListResponse, z.ZodTypeDef, unknown> = z.object({
   view_key: z.string(),
   items: z.array(ViewPreferenceItemSchema),
 })
 
-export function normalizeListChartDisplayMode(mode: ViewDisplayMode | null | undefined): ViewDisplayMode {
-  return mode === 'chart' ? mode : 'table'
+export function normalizeListDisplayMode(
+  mode: ViewDisplayMode | 'chart' | null | undefined,
+  allowBoard = false,
+): ViewDisplayMode {
+  if (allowBoard && mode === 'board') return 'board'
+  return 'table'
 }
 
 export const viewPreferenceApi = {

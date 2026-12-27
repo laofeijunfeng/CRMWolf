@@ -30,6 +30,7 @@ from app.api import (
     customer_timeline,
     customer_trade_parties,
     customers,
+    dashboards,
     filter_options,
     follow_up_tasks,
     industry,
@@ -49,7 +50,6 @@ from app.api import (
     procurement_stage_templates,
     products,
     roles,
-    sales_dashboard,
     system_configs,
     teams,
     users,
@@ -138,7 +138,7 @@ api_router.include_router(opportunities.analytics_router)
 api_router.include_router(filter_options.router)
 api_router.include_router(contracts.router)
 api_router.include_router(approvals.router)
-api_router.include_router(sales_dashboard.router)
+api_router.include_router(dashboards.router)
 api_router.include_router(follow_up_tasks.router)
 api_router.include_router(follow_up_tasks.projection_router)
 api_router.include_router(follow_up_tasks.observability_router)

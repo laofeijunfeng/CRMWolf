@@ -215,11 +215,19 @@ async def _run_parity_case(case: PageParityCase, log: _TransportLog) -> ParityCa
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://testserver",
             ) as client:
-                response = await client.get(
-                    case.page_check.page_path,
-                    params=case.page_check.page_params,
-                    headers={"Authorization": AUTHORIZATION},
-                )
+                if case.page_check.page_method == "POST":
+                    response = await client.post(
+                        case.page_check.page_path,
+                        params=case.page_check.page_params,
+                        json=case.page_check.page_body,
+                        headers={"Authorization": AUTHORIZATION},
+                    )
+                else:
+                    response = await client.get(
+                        case.page_check.page_path,
+                        params=case.page_check.page_params,
+                        headers={"Authorization": AUTHORIZATION},
+                    )
             content_type = response.headers.get("content-type", "")
             page_json = response.json() if content_type.startswith("application/json") else None
 

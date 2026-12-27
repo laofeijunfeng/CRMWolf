@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
-from app.api.sales_dashboard import _date_range, _safe_rate
 from app.constants.approval_phase import ApprovalPhase
 from app.models.contract import Contract, ContractStatus
 from app.models.customer import Contact, Customer, CustomerMember
@@ -21,14 +20,34 @@ from app.models.customer_activity import CustomerActivity
 from app.models.deployment import DeploymentInfo
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
+from app.models.product import Product
 from app.models.sales_commitment import FollowUpTask
+from app.models.team import UserTeam
+from app.models.user import User
+from app.schemas.dashboard import DashboardGlobalFilters, DashboardWidgetConfig
 from app.services.agent.bi.executor import BIAnalyticsExecutor
 from app.services.agent.query.schemas import CRMFilter, CRMMetric, CRMQuerySpec
 from app.services.agent.tools.base import AgentToolContext
-from app.services.contract_chart_stats import build_contract_chart
 from app.services.customer_analysis_rollup import load_customer_analysis_rollups
-from app.services.opportunity_chart_stats import build_opportunity_chart
+from app.services.dashboard.query_engine import dashboard_query_engine
 
+
+def _date_range(start_date: date, end_date: date) -> tuple[datetime, datetime]:
+    end_exclusive = end_date + timedelta(days=1)
+    return (
+        datetime(start_date.year, start_date.month, start_date.day),
+        datetime(end_exclusive.year, end_exclusive.month, end_exclusive.day),
+    )
+
+
+def _safe_rate(numerator: float, denominator: float) -> float:
+    if denominator <= 0:
+        return 0.0
+    return float(
+        (Decimal(str(numerator)) / Decimal(str(denominator)) * Decimal(100)).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+    )
 
 @compiles(BigInteger, "sqlite")
 def _compile_bigint_sqlite(_type, _compiler, **_kwargs) -> str:
@@ -52,6 +71,9 @@ def _make_session() -> Session:
         Contract.__table__,
         PaymentPlan.__table__,
         PaymentRecord.__table__,
+        Product.__table__,
+        User.__table__,
+        UserTeam.__table__,
     ):
         with engine.begin() as conn:
             conn.execute(CreateTable(table))
@@ -388,12 +410,9 @@ async def test_parity_with_customer_analysis_rollup_overdue_amount() -> None:
 
 
 @pytest.mark.asyncio
-async def test_parity_with_contract_chart_license_type_and_amount_band() -> None:
+async def test_parity_with_dashboard_query_engine_contract_license_type_and_amount_band() -> None:
     db = _make_session()
-    contracts, _ = _seed_parity_dataset(db)
-    valid_contracts = [c for c in contracts if c.status not in (ContractStatus.DRAFT, ContractStatus.REVOKED)]
-    chart = build_contract_chart(None, 7, valid_contracts)
-    cards = {card["key"]: card["buckets"] for card in chart["cards"]}
+    _seed_parity_dataset(db)
 
     executor = BIAnalyticsExecutor()
     ctx = _ctx(db)
@@ -412,21 +431,55 @@ async def test_parity_with_contract_chart_license_type_and_amount_band() -> None
             ctx,
         )
         counts = {b.key: b.value for b in next(s for s in res.series if s.metric_key == "contract_count").buckets}
-        amount_series = next(s for s in res.series if s.metric_key == "contract_total_amount")
-        amounts = {b.key: b.value for b in amount_series.buckets}
-        for bucket in cards[dim]:
-            assert counts[bucket["key"]] == Decimal(str(bucket["count"]))
-            assert amounts[bucket["key"]] == Decimal(str(bucket["amount"]))
+        amounts = {
+            b.key: b.value for b in next(s for s in res.series if s.metric_key == "contract_total_amount").buckets
+        }
+
+        dash_cnt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=ctx.permission_codes,
+            config=DashboardWidgetConfig(
+                object_key="contract",
+                metric_op="count",
+                base_rule="valid_contract",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        dash_amt = dashboard_query_engine.execute_query(
+            db,
+            team_id=7,
+            user_id=42,
+            permission_codes=ctx.permission_codes,
+            config=DashboardWidgetConfig(
+                object_key="contract",
+                metric_op="sum",
+                metric_field="total_amount",
+                base_rule="valid_contract",
+                primary_dimension=dim,
+                chart_type="bar",
+            ),
+            global_filters=DashboardGlobalFilters(),
+        )
+        d_counts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_cnt.series[0].points}
+        d_amounts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_amt.series[0].points}
+        assert set(d_counts) <= set(counts)
+        for key, val in counts.items():
+            assert d_counts.get(key, Decimal("0")) == val
+        for key, val in amounts.items():
+            assert d_amounts.get(key, Decimal("0.00")) == val
 
 
 @pytest.mark.asyncio
-async def test_parity_with_opportunity_chart_status() -> None:
+async def test_parity_with_dashboard_query_engine_opportunity_status() -> None:
     db = _make_session()
-    _, opps = _seed_parity_dataset(db)
-    chart = build_opportunity_chart(None, 7, opps)
-    status_buckets = next(card["buckets"] for card in chart["cards"] if card["key"] == "status")
+    _seed_parity_dataset(db)
 
     executor = BIAnalyticsExecutor()
+    ctx = _ctx(db)
     res = await executor.execute(
         CRMQuerySpec(
             resource="opportunity",
@@ -437,11 +490,44 @@ async def test_parity_with_opportunity_chart_status() -> None:
             ],
             group_by=["status"],
         ),
-        _ctx(db),
+        ctx,
     )
     counts = {b.key: b.value for b in next(s for s in res.series if s.metric_key == "opportunity_count").buckets}
-    opp_amount_series = next(s for s in res.series if s.metric_key == "opportunity_total_amount")
-    amounts = {b.key: b.value for b in opp_amount_series.buckets}
-    for bucket in status_buckets:
-        assert counts[bucket["key"]] == Decimal(str(bucket["count"]))
-        assert amounts[bucket["key"]] == Decimal(str(bucket["amount"]))
+    amounts = {
+        b.key: b.value for b in next(s for s in res.series if s.metric_key == "opportunity_total_amount").buckets
+    }
+
+    dash_cnt = dashboard_query_engine.execute_query(
+        db,
+        team_id=7,
+        user_id=42,
+        permission_codes=ctx.permission_codes,
+        config=DashboardWidgetConfig(
+            object_key="opportunity",
+            metric_op="count",
+            primary_dimension="status",
+            chart_type="bar",
+        ),
+        global_filters=DashboardGlobalFilters(),
+    )
+    dash_amt = dashboard_query_engine.execute_query(
+        db,
+        team_id=7,
+        user_id=42,
+        permission_codes=ctx.permission_codes,
+        config=DashboardWidgetConfig(
+            object_key="opportunity",
+            metric_op="sum",
+            metric_field="total_amount",
+            primary_dimension="status",
+            chart_type="bar",
+        ),
+        global_filters=DashboardGlobalFilters(),
+    )
+    d_counts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_cnt.series[0].points}
+    d_amounts = {p.bucket_key: Decimal(str(p.value or 0)) for p in dash_amt.series[0].points}
+    assert set(d_counts) <= set(counts)
+    for key, val in counts.items():
+        assert d_counts.get(key, Decimal("0")) == val
+    for key, val in amounts.items():
+        assert d_amounts.get(key, Decimal("0.00")) == val

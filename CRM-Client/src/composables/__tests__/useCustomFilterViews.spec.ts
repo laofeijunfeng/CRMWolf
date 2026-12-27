@@ -676,7 +676,7 @@ describe('useCustomFilterViews', () => {
     const activeColumns = ref<ViewPreferenceItem['config']['columns']>([
       { key: 'product_name', order: 1, visible: false },
     ])
-    const displayMode = ref<ViewDisplayMode>('chart')
+    const displayMode = ref<ViewDisplayMode>('board')
     vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValue({
       ...customView,
       config: {
@@ -709,7 +709,7 @@ describe('useCustomFilterViews', () => {
         sorts: [{ field: 'last_event_at', direction: 'desc' }],
       },
     })
-    expect(displayMode.value).toBe('chart')
+    expect(displayMode.value).toBe('board')
     expect(activeTab.value).toBe('custom-view:1')
 
     vi.mocked(viewPreferenceApi.updateCustomView).mockResolvedValue({
@@ -728,7 +728,7 @@ describe('useCustomFilterViews', () => {
     const updated = vi.mocked(viewPreferenceApi.updateCustomView).mock.calls[0]?.[2].config
     expect(updated).not.toHaveProperty('display_mode')
     expect(updated?.sorts).toEqual([{ field: 'last_event_at', direction: 'desc' }])
-    expect(displayMode.value).toBe('chart')
+    expect(displayMode.value).toBe('board')
   })
 
   it('still opens a saved board view when display mode is not persisted', async () => {

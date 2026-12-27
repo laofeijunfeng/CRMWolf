@@ -66,7 +66,7 @@ import {
   APPROVAL_ENTRY_PERMISSIONS,
   APPROVALS_PATH,
   BUSINESS_JOURNEYS_PATH,
-  SALES_DASHBOARD_PATH,
+  DATA_DASHBOARD_PATH,
   visibleBusinessNavGroups,
   type BusinessNavPath,
 } from '@/businessNavigation'
@@ -171,7 +171,7 @@ const NAV_ICONS: Readonly<Record<BusinessNavPath, Component>> = {
   '/payments/plans': Wallet,
   '/payments/records': Receipt,
   '/invoices': Stamp,
-  [SALES_DASHBOARD_PATH]: BarChart3,
+  [DATA_DASHBOARD_PATH]: BarChart3,
 }
 
 // 权限加载完成前保留业务旅程入口，避免首屏闪烁；其余入口按已加载权限判定。

@@ -163,7 +163,6 @@ def scenario_env(monkeypatch):
         "invoice:withdraw",
         "payment:record:edit",
         "payment:record:delete",
-        "sales_dashboard:view:all",
     }
 
     def _permission_stub(_db, user_id, team_id=None):

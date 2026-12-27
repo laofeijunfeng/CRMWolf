@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -68,10 +68,6 @@ from app.schemas.payment import (
     PaymentReminder,
 )
 from app.schemas.payment_composition import composition_payload
-from app.schemas.payment_record_chart import (
-    PaymentRecordChartBucketRecords,
-    PaymentRecordChartResponse,
-)
 from app.services.approval_routing import NODE_TYPE_APPROVAL, current_approver_ids
 from app.services.approval_transaction_manager import approval_transaction_manager
 from app.services.command_execution_service import (
@@ -83,10 +79,6 @@ from app.services.command_execution_service import (
 )
 from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.outbound_notification_job_service import outbound_notification_job_service
-from app.services.payment_record_chart_stats import (
-    build_payment_record_chart,
-    list_chart_bucket_records,
-)
 
 if TYPE_CHECKING:
     from app.models.command_execution import CommandExecution
@@ -107,10 +99,6 @@ _delete_record_permission = Depends(require_permission("payment:record:delete"))
 _submit_payment_permission = Depends(require_permission("payment:submit"))
 _due_date_start_query = Query(None, description="计划回款日期起始\uff08YYYY-MM-DD\uff09")
 _due_date_end_query = Query(None, description="计划回款日期结束\uff08YYYY-MM-DD\uff09")
-_chart_payment_date_start_query = Query(None)
-_chart_payment_date_end_query = Query(None)
-_chart_created_time_start_query = Query(None)
-_chart_created_time_end_query = Query(None)
 _payment_date_start_query = Query(None, description="回款日期起始\uff08YYYY-MM-DD\uff09")
 _payment_date_end_query = Query(None, description="回款日期结束\uff08YYYY-MM-DD\uff09")
 _created_time_start_query = Query(None, description="创建时间起始\uff08YYYY-MM-DD\uff09")
@@ -2081,215 +2069,6 @@ def resolve_payment_record(
         )
     return _payment_record_detail_response(record, team_id, current_user, db, authorized=True)
 
-
-class _PaymentRecordPopulation(TypedDict):
-    contract_id: int | None
-    payment_plan_id: int | None
-    payment_date_start: date | None
-    payment_date_end: date | None
-    min_amount: float | None
-    actual_amount: float | None
-    creator_id: str | None
-    keyword: str | None
-    search: str | None
-    record_number: str | None
-    record_number_exclude: str | None
-    customer_name: str | None
-    customer_name_exclude: str | None
-    actual_payer_name: str | None
-    actual_payer_name_exclude: str | None
-    invoice_title_text: str | None
-    invoice_title_text_exclude: str | None
-    contract_name: str | None
-    contract_name_exclude: str | None
-    owner_name: str | None
-    owner_name_exclude: str | None
-    commission_member_name: str | None
-    commission_member_name_exclude: str | None
-    confirmation_status: str | None
-    confirmation_status_exclude: str | None
-    created_time_start: date | None
-    created_time_end: date | None
-    me: bool
-    approval_status: str | None
-    approval_status_exclude: str | None
-    sort: str | None
-    order_by: str | None
-    order_dir: str | None
-    filters: str | None
-    sorts: str | None
-
-
-def payment_record_population_filters(
-    contract_id: int | None = Query(None),
-    payment_plan_id: int | None = Query(None),
-    payment_date_start: date | None = _chart_payment_date_start_query,
-    payment_date_end: date | None = _chart_payment_date_end_query,
-    min_amount: float | None = Query(None, ge=0),
-    actual_amount: float | None = Query(None, ge=0),
-    creator_id: str | None = Query(None),
-    keyword: str | None = Query(None),
-    search: str | None = Query(None),
-    record_number: str | None = Query(None),
-    record_number_exclude: str | None = Query(None),
-    customer_name: str | None = Query(None),
-    customer_name_exclude: str | None = Query(None),
-    actual_payer_name: str | None = Query(None),
-    actual_payer_name_exclude: str | None = Query(None),
-    invoice_title_text: str | None = Query(None),
-    invoice_title_text_exclude: str | None = Query(None),
-    contract_name: str | None = Query(None),
-    contract_name_exclude: str | None = Query(None),
-    owner_name: str | None = Query(None),
-    owner_name_exclude: str | None = Query(None),
-    commission_member_name: str | None = Query(None),
-    commission_member_name_exclude: str | None = Query(None),
-    confirmation_status: str | None = Query(None),
-    confirmation_status_exclude: str | None = Query(None),
-    created_time_start: date | None = _chart_created_time_start_query,
-    created_time_end: date | None = _chart_created_time_end_query,
-    me: bool = Query(False),
-    approval_status: str | None = Query(None),
-    approval_status_exclude: str | None = Query(None),
-    sort: str | None = Query(None),
-    order_by: str | None = Query(None),
-    order_dir: str | None = Query(None),
-    filters: str | None = Query(None),
-    sorts: str | None = Query(None),
-) -> _PaymentRecordPopulation:
-    """列表和图表共用的筛选参数。图表不分页。"""
-    return {
-        "contract_id": contract_id,
-        "payment_plan_id": payment_plan_id,
-        "payment_date_start": payment_date_start,
-        "payment_date_end": payment_date_end,
-        "min_amount": min_amount,
-        "actual_amount": actual_amount,
-        "creator_id": creator_id,
-        "keyword": keyword,
-        "search": search,
-        "record_number": record_number,
-        "record_number_exclude": record_number_exclude,
-        "customer_name": customer_name,
-        "customer_name_exclude": customer_name_exclude,
-        "actual_payer_name": actual_payer_name,
-        "actual_payer_name_exclude": actual_payer_name_exclude,
-        "invoice_title_text": invoice_title_text,
-        "invoice_title_text_exclude": invoice_title_text_exclude,
-        "contract_name": contract_name,
-        "contract_name_exclude": contract_name_exclude,
-        "owner_name": owner_name,
-        "owner_name_exclude": owner_name_exclude,
-        "commission_member_name": commission_member_name,
-        "commission_member_name_exclude": commission_member_name_exclude,
-        "confirmation_status": confirmation_status,
-        "confirmation_status_exclude": confirmation_status_exclude,
-        "created_time_start": created_time_start,
-        "created_time_end": created_time_end,
-        "me": me,
-        "approval_status": approval_status,
-        "approval_status_exclude": approval_status_exclude,
-        "sort": sort,
-        "order_by": order_by,
-        "order_dir": order_dir,
-        "filters": filters,
-        "sorts": sorts,
-    }
-
-
-def _payment_record_chart_rows(
-    db: Session, team_id: int, current_user: User, population: _PaymentRecordPopulation,
-) -> list[PaymentRecord]:
-    current_user_id = require_view_scope_user_id(
-        db,
-        current_user,
-        team_id,
-        "payment",
-        me=bool(population["me"]),
-        missing_detail="没有查看回款记录的权限",
-    )
-    parsed_filters, parsed_sorts = optional_request_list_query(
-        filters_raw=population["filters"],
-        sorts_raw=population["sorts"],
-    )
-    return run_or_400(lambda: payment_record_crud.build_population_query(
-        db,
-        team_id=team_id,
-        contract_id=population["contract_id"],
-        payment_plan_id=population["payment_plan_id"],
-        payment_date_start=population["payment_date_start"],
-        payment_date_end=population["payment_date_end"],
-        min_amount=population["min_amount"],
-        actual_amount=population["actual_amount"],
-        creator_id=population["creator_id"],
-        keyword=population["keyword"],
-        search=population["search"],
-        record_number=population["record_number"],
-        record_number_exclude=population["record_number_exclude"],
-        customer_name=population["customer_name"],
-        customer_name_exclude=population["customer_name_exclude"],
-        actual_payer_name=population["actual_payer_name"],
-        actual_payer_name_exclude=population["actual_payer_name_exclude"],
-        invoice_title_text=population["invoice_title_text"],
-        invoice_title_text_exclude=population["invoice_title_text_exclude"],
-        contract_name=population["contract_name"],
-        contract_name_exclude=population["contract_name_exclude"],
-        owner_name=population["owner_name"],
-        owner_name_exclude=population["owner_name_exclude"],
-        commission_member_name=population["commission_member_name"],
-        commission_member_name_exclude=population["commission_member_name_exclude"],
-        confirmation_status=population["confirmation_status"],
-        confirmation_status_exclude=population["confirmation_status_exclude"],
-        created_time_start=population["created_time_start"],
-        created_time_end=population["created_time_end"],
-        current_user_id=current_user_id,
-        approval_status=population["approval_status"],
-        approval_status_exclude=population["approval_status_exclude"],
-        sort=population["sort"],
-        order_by=population["order_by"],
-        order_dir=population["order_dir"],
-        filters=parsed_filters,
-        sorts=parsed_sorts,
-    ).all())
-
-
-_population_dependency = Depends(payment_record_population_filters)
-
-
-@router.get("/payment-records/chart", response_model=PaymentRecordChartResponse, summary="查询回款图表")
-def get_payment_record_chart(
-    population: _PaymentRecordPopulation = _population_dependency,
-    team_id: int = _team_dependency,
-    current_user: User = _user_dependency,
-    db: Session = _db_dependency,
-) -> PaymentRecordChartResponse:
-    rows = _payment_record_chart_rows(db, team_id, current_user, population)
-    return PaymentRecordChartResponse.model_validate(build_payment_record_chart(rows))
-
-
-@router.get(
-    "/payment-records/chart/records",
-    response_model=PaymentRecordChartBucketRecords,
-    summary="查询回款图表一段里的回款",
-)
-def get_payment_record_chart_records(
-    chart: str = Query(..., description="图表键"),
-    bucket: str = Query(..., description="段键"),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(10, ge=1, le=100),
-    population: _PaymentRecordPopulation = _population_dependency,
-    team_id: int = _team_dependency,
-    current_user: User = _user_dependency,
-    db: Session = _db_dependency,
-) -> PaymentRecordChartBucketRecords:
-    rows = _payment_record_chart_rows(db, team_id, current_user, population)
-    try:
-        total, records = list_chart_bucket_records(rows, chart, bucket, skip=skip, limit=limit)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return PaymentRecordChartBucketRecords.model_validate(
-        {"chart": chart, "bucket": bucket, "total": total, "records": records}
-    )
 
 
 @router.get(

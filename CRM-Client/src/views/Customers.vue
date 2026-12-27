@@ -31,11 +31,10 @@ import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
 import type { ListFilterCondition, ListFilterOperator } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
+import type { ViewPreferenceConfig } from '@/api/viewPreference'
 import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import {
   Dialog,
   DialogContent,
@@ -56,7 +55,6 @@ import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import CustomerDealJourneyHoverCard from '@/components/customer/CustomerDealJourneyHoverCard.vue'
-import CustomerChartPage from '@/components/customer/CustomerChartPage.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import customerApi, {
   type CustomerResponse,
@@ -67,9 +65,7 @@ import customerApi, {
   type CustomerLoseRequest,
   type OwnerFilterOption,
   type CustomerExportTab,
-  type CustomerQueryParams,
 } from '@/api/customer'
-import type { CustomerChartBucket, CustomerChartBucketCustomers, CustomerChartCard, CustomerChartResponse } from '@/schemas/customer'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
 import { hasCustomerRight } from '@/utils/customerRights'
@@ -325,14 +321,6 @@ const customerViewTemplates: CustomViewTemplate[] = [
 const customerPageScope = 'owned_or_collaborated' as const
 
 const activeTab = ref('all')
-const displayMode = ref<'table' | 'chart'>('table')
-const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
-
-watch(isMobile, (mobile) => {
-  if (mobile && displayMode.value === 'chart' && tableData.value.length === 0) {
-    void fetchCustomerList()
-  }
-})
 
 const search = ref('')
 
@@ -341,7 +329,6 @@ watch(activeTab, (tab) => {
     activeTab.value = 'all'
     return
   }
-  if (tab === 'public') displayMode.value = 'table'
   search.value = ''
 }, { flush: 'sync' })
 
@@ -1210,112 +1197,7 @@ const fetchIndustryFilterOptions = async (): Promise<void> => {
 }
 
 
-const chart = ref<CustomerChartResponse | null>(null)
-const chartLoading = ref(false)
-const chartError = ref('')
-const chartBucket = ref<CustomerChartBucketCustomers | null>(null)
-const chartBucketLoading = ref(false)
-const chartBucketError = ref('')
-const chartBucketRequest = ref<{ card: CustomerChartCard, bucket: CustomerChartBucket } | null>(null)
-let chartRequestId = 0
-let chartBucketRequestId = 0
-const chartBucketResetToken = ref(0)
-const CHART_PAGE_SIZE = 10
-
-const chartQuery = (): CustomerQueryParams => {
-  const params: CustomerQueryParams = {
-    ...serializeListQuery({ filters: activeFilters.value, sorts: activeSorts.value }),
-  }
-  const keyword = search.value.trim()
-  if (keyword !== '') params.search = keyword
-  params.scope = activeTab.value === 'public' ? 'public' : customerPageScope
-  return params
-}
-
-const fetchCustomerChart = async (): Promise<boolean> => {
-  const requestId = ++chartRequestId
-  chartError.value = ''
-  chartLoading.value = true
-  try {
-    const response = await customerApi.getCustomerChart(chartQuery())
-    if (requestId !== chartRequestId) return false
-    chart.value = response
-    return true
-  } catch (error) {
-    if (requestId !== chartRequestId) return false
-    chartError.value = toFeedbackError(error, '客户图表').description || '客户图表加载失败，请重试'
-    return false
-  } finally {
-    if (requestId === chartRequestId) chartLoading.value = false
-  }
-}
-
-const refreshVisibleCustomers = (): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') {
-    closeChartBucket()
-    return fetchCustomerChart()
-  }
-  return fetchCustomerList()
-}
-
-const setCustomerDisplayMode = (value: string): void => {
-  if (value !== 'table' && value !== 'chart') return
-  if (activeTab.value === 'public' && value !== 'table') {
-    closeChartBucket()
-    displayMode.value = 'table'
-    return
-  }
-  if (displayMode.value === value) return
-  displayMode.value = value
-  if (value !== 'chart') closeChartBucket()
-  void refreshVisibleCustomers()
-}
-
-const loadChartBucketPage = async (card: CustomerChartCard, bucket: CustomerChartBucket, append: boolean): Promise<void> => {
-  const requestId = ++chartBucketRequestId
-  chartBucketRequest.value = { card, bucket }
-  chartBucketError.value = ''
-  chartBucketLoading.value = true
-  const skip = append ? (chartBucket.value?.customers.length ?? 0) : 0
-  if (!append) chartBucket.value = null
-  try {
-    const response = await customerApi.getCustomerChartBucket({
-      ...chartQuery(),
-      chart: card.key,
-      bucket: bucket.key,
-      skip,
-      limit: CHART_PAGE_SIZE,
-    })
-    if (requestId !== chartBucketRequestId) return
-    chartBucket.value = append && chartBucket.value !== null
-      ? { ...response, customers: [...chartBucket.value.customers, ...response.customers] }
-      : response
-  } catch (error) {
-    if (requestId !== chartBucketRequestId) return
-    chartBucketError.value = toFeedbackError(error, '客户图表').description || '这一段客户加载失败，请重试'
-  } finally {
-    if (requestId === chartBucketRequestId) chartBucketLoading.value = false
-  }
-}
-
-const openChartBucket = (card: CustomerChartCard, bucket: CustomerChartBucket): Promise<void> => (
-  loadChartBucketPage(card, bucket, false)
-)
-
-const loadMoreChartBucket = (): Promise<void> => {
-  const request = chartBucketRequest.value
-  if (request === null) return Promise.resolve()
-  return loadChartBucketPage(request.card, request.bucket, true)
-}
-
-const closeChartBucket = (): void => {
-  chartBucketRequestId += 1
-  chartBucketResetToken.value += 1
-  chartBucketRequest.value = null
-  chartBucket.value = null
-  chartBucketError.value = ''
-  chartBucketLoading.value = false
-}
+const refreshVisibleCustomers = (): Promise<boolean> => fetchCustomerList()
 
 const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolean> => {
   const append = options?.append === true
@@ -1363,19 +1245,11 @@ const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolea
   }
 }
 
-watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (effectiveDisplayMode.value === 'chart' || chartBucketRequest.value !== null) closeChartBucket()
-}, { flush: 'sync' })
-
-watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (effectiveDisplayMode.value === 'chart') void fetchCustomerChart()
-})
 
 const refreshCustomerListAfterMutation = async (operationLabel: string): Promise<boolean> => {
   const refreshed = await refreshVisibleCustomers()
   if (!refreshed) {
-    const viewLabel = effectiveDisplayMode.value === 'chart' ? '客户图表' : '客户列表'
-    toast.warning(`${operationLabel}已成功，但${viewLabel}刷新失败，请稍后重试。`)
+    toast.warning(`${operationLabel}已成功，但客户列表刷新失败，请稍后重试。`)
   }
   return refreshed
 }
@@ -1386,8 +1260,6 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  activeDisplayMode: displayMode,
-  normalizeDisplayMode: normalizeListChartDisplayMode,
   refresh: refreshVisibleCustomers,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -1543,9 +1415,7 @@ const handleCustomerFormSuccess = async (payload?: FormSuccessPayload): Promise<
   if (!refreshed || !detailRefreshed) {
     const failedScopes: string[] = []
     if (!refreshed) {
-      failedScopes.push(
-        effectiveDisplayMode.value === 'chart' ? '客户图表' : '客户列表',
-      )
+      failedScopes.push('客户列表')
     }
     if (!detailRefreshed) failedScopes.push('客户详情')
     toast.warning(`客户已保存，但${failedScopes.join('和')}刷新失败，请稍后重试。`)
@@ -1979,7 +1849,6 @@ defineExpose({
   activeTab,
   activeFilters,
   activeSorts,
-  displayMode,
   customFilterViews,
 })
 // ✅ 不调用 headerStore.clear()
@@ -2024,7 +1893,6 @@ defineExpose({
       v-model:filters="activeFilters"
       v-model:sorts="activeSorts"
       view-key="customers.list"
-      :view-display-mode="effectiveDisplayMode"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
       @retry-view-apply="customFilterViews.retryViewApply"
@@ -2061,9 +1929,8 @@ defineExpose({
           @change="handleTabChange"
         />
       </template>
-      <template v-if="!isMobile && (canCreateCustomer || activeTab !== 'public')" #tableTools>
+      <template v-if="!isMobile && canCreateCustomer" #tableTools>
         <Button
-          v-if="canCreateCustomer"
           type="button"
           size="sm"
           class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
@@ -2072,33 +1939,6 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           新增客户
         </Button>
-        <span
-          v-if="canCreateCustomer && activeTab !== 'public'"
-          class="h-4 w-px mx-1 bg-border shrink-0"
-          aria-hidden="true"
-        />
-        <ListDisplayModeSwitcher
-          v-if="activeTab !== 'public'"
-          :model-value="displayMode"
-          aria-label="客户展示"
-          @update:model-value="setCustomerDisplayMode"
-        />
-      </template>
-      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
-        <CustomerChartPage
-          :chart="chart"
-          :loading="chartLoading"
-          :error="chartError"
-          :bucket-customers="chartBucket"
-          :bucket-loading="chartBucketLoading"
-          :bucket-error="chartBucketError"
-          :bucket-reset-token="chartBucketResetToken"
-          @retry="fetchCustomerChart"
-          @open-customer="openCustomerDetail"
-          @view-bucket="openChartBucket"
-          @load-more="loadMoreChartBucket"
-          @close-bucket="closeChartBucket"
-        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
@@ -2431,7 +2271,7 @@ defineExpose({
       ref="customerDetailSheetRef"
       v-model:visible="sheetVisible"
       :customer-id="selectedCustomerId ?? null"
-      :elevated="chartBucket !== null"
+      :elevated="false"
       :target-opportunity-id="targetOpportunityId"
       :target-journey-id="targetJourneyId"
       :target-panel="targetCustomerDetailPanel"

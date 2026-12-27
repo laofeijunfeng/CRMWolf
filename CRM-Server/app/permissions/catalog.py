@@ -179,18 +179,6 @@ PERMISSIONS: tuple[PermissionEntry, ...] = (
     _p("opportunity:edit:all", "编辑所有商机", "opportunity", "scope", _SD, description="修改任意商机"),
     _p("opportunity:delete:own", "删除自己的商机", "opportunity", "scope", _SD, _SM, description="删除自己负责的商机"),
     _p("opportunity:delete:all", "删除所有商机", "opportunity", "scope", _SD, description="删除任意商机"),
-    _p(
-        "sales_dashboard:view:own", "查看自己的销售看板", "opportunity", "scope", _SM, _PRE,
-        description="只看自己的业绩与销售漏斗",
-    ),
-    _p(
-        "sales_dashboard:view:team", "查看团队销售看板", "opportunity", "scope", _SD, _FIN,
-        description="查看所在团队的业绩与销售漏斗",
-    ),
-    _p(
-        "sales_dashboard:view:all", "查看全部销售看板", "opportunity", "scope",
-        description="查看全部成员的业绩与销售漏斗",
-    ),
     _p("opportunity:create", "创建商机", "opportunity", "feature", _SD, _SM, description="新建商机"),
     _p("opportunity:win", "标记商机赢单", "opportunity", "feature", _SD, _SM, description="把商机标记为赢单"),
     _p("opportunity:lose", "标记商机输单", "opportunity", "feature", _SD, _SM, description="把商机标记为输单"),
@@ -324,7 +312,7 @@ def catalog_groups() -> list[tuple[PermissionGroup, list[PermissionEntry]]]:
 
 # 管理层只读: 所有 view:all 范围加上这些只读入口。
 _EXEC_READONLY_EXTRA = frozenset({
-    "sales_dashboard:view:all", "follow_up_task:view:all", "product:view", "acquisition_source:view", "automation:read",
+    "follow_up_task:view:all", "product:view", "acquisition_source:view", "automation:read",
 })
 
 

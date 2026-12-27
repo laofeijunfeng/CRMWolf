@@ -45,11 +45,19 @@
     },
     "page_check": {
       "kind": "number",
-      "page_path": "/api/v1/contracts/chart",
-      "page_params": {
-        "status": "SIGNED,EFFECTIVE,EXPIRED"
+      "page_method": "POST",
+      "page_path": "/api/v1/dashboards/query",
+      "page_params": {},
+      "page_body": {
+        "config": {
+          "object_key": "contract",
+          "metric_op": "sum",
+          "metric_field": "total_amount",
+          "base_rule": "valid_contract",
+          "chart_type": "kpi"
+        }
       },
-      "page_field": "total_amount",
+      "page_field": "kpi.value",
       "assistant_block": "metric_group",
       "assistant_column": null,
       "expected_page_status": 200
@@ -101,11 +109,19 @@
     },
     "page_check": {
       "kind": "number",
-      "page_path": "/api/v1/opportunities/chart",
-      "page_params": {
-        "status": "1"
+      "page_method": "POST",
+      "page_path": "/api/v1/dashboards/query",
+      "page_params": {},
+      "page_body": {
+        "config": {
+          "object_key": "opportunity",
+          "metric_op": "sum",
+          "metric_field": "actual_amount",
+          "base_rule": "won_opportunity",
+          "chart_type": "kpi"
+        }
       },
-      "page_field": "total_amount",
+      "page_field": "kpi.value",
       "assistant_block": "metric_group",
       "assistant_column": null,
       "expected_page_status": 200
@@ -158,11 +174,19 @@
     },
     "page_check": {
       "kind": "number",
-      "page_path": "/api/v1/payments/payment-records/chart",
-      "page_params": {
-        "confirmation_status": "CONFIRMED"
+      "page_method": "POST",
+      "page_path": "/api/v1/dashboards/query",
+      "page_params": {},
+      "page_body": {
+        "config": {
+          "object_key": "payment",
+          "metric_op": "sum",
+          "metric_field": "actual_amount",
+          "base_rule": "confirmed_payment",
+          "chart_type": "kpi"
+        }
       },
-      "page_field": "total_amount",
+      "page_field": "kpi.value",
       "assistant_block": "metric_group",
       "assistant_column": null,
       "expected_page_status": 200
@@ -325,7 +349,7 @@
     },
     "page_check": {
       "kind": "permission",
-      "page_path": "/api/v1/contracts/chart",
+      "page_path": "/api/v1/contracts/",
       "page_params": {},
       "page_field": null,
       "assistant_block": "any",

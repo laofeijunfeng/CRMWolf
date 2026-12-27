@@ -37,8 +37,10 @@ class _ParityModel(BaseModel):
 
 class PageCheck(_ParityModel):
     kind: Literal["number", "null", "permission"]
+    page_method: Literal["GET", "POST"] = "GET"
     page_path: str = Field(min_length=1, max_length=256)
     page_params: dict[str, object] = Field(default_factory=dict)
+    page_body: dict[str, object] | None = None
     page_field: str | None = None
     assistant_block: Literal["metric_group", "table", "any"] = "any"
     assistant_column: str | None = None

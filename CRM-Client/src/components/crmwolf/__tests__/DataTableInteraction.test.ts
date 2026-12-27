@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCustomFilterViews } from '@/composables/useCustomFilterViews'
-import { normalizeListChartDisplayMode, viewPreferenceApi, type ViewDisplayMode, type ViewPreferenceConfig, type ViewPreferenceItem } from '@/api/viewPreference'
+import { normalizeListDisplayMode, viewPreferenceApi, type ViewDisplayMode, type ViewPreferenceConfig, type ViewPreferenceItem } from '@/api/viewPreference'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import DataTable from '../DataTable.vue'
@@ -754,27 +754,28 @@ describe('DataTable display mode selector', () => {
   })
 })
 
-describe('customer display mode normalization and saved-view rollback', () => {
-  it('keeps customer chart preferences as chart', () => {
-    expect(normalizeListChartDisplayMode('chart')).toBe('chart')
-    expect(normalizeListChartDisplayMode('board')).toBe('table')
-    expect(normalizeListChartDisplayMode('table')).toBe('table')
-    expect(normalizeListChartDisplayMode(null)).toBe('table')
-    expect(normalizeListChartDisplayMode(undefined)).toBe('table')
+describe('legacy chart display mode normalization and saved-view rollback', () => {
+  it('normalizes retired chart display_mode to table while keeping board where allowed', () => {
+    expect(normalizeListDisplayMode('chart')).toBe('table')
+    expect(normalizeListDisplayMode('chart', true)).toBe('table')
+    expect(normalizeListDisplayMode('board')).toBe('table')
+    expect(normalizeListDisplayMode('board', true)).toBe('board')
+    expect(normalizeListDisplayMode('table')).toBe('table')
+    expect(normalizeListDisplayMode(null)).toBe('table')
+    expect(normalizeListDisplayMode(undefined)).toBe('table')
   })
 
-  it('keeps a non-customer stored chart value unchanged', () => {
+  it('normalizes legacy stored chart display_mode in viewPreferenceApi.parseConfig to table', () => {
     const parsed = viewPreferenceApi.parseConfig({
       version: 1,
       columns: [],
       display_mode: 'chart',
     })
 
-    expect(parsed.display_mode).toBe('chart')
-    expect(normalizeListChartDisplayMode('chart')).toBe('chart')
+    expect(parsed.display_mode).toBe('table')
   })
 
-  it('saves normalized board after a successful customer view apply and rolls back synchronously', async () => {
+  it('applies board view and rolls back synchronously when refresh fails', async () => {
     const activeTab = ref('all')
     const activeFilters = ref<ListFilterCondition[]>([{ field: 'status', op: 'eq', value: 'following' }])
     const activeSorts = ref<ListSortCondition[]>([{ field: 'updated_time', direction: 'desc' }])
@@ -788,20 +789,20 @@ describe('customer display mode normalization and saved-view rollback', () => {
       preferenceItem('board'),
     )
     const views = useCustomFilterViews({
-      viewKey: 'customers.list',
+      viewKey: 'business-journeys.list',
       activeTab,
       activeFilters,
       activeSorts,
       activeColumns,
       activeDisplayMode: displayMode,
-      normalizeDisplayMode: normalizeListChartDisplayMode,
+      normalizeDisplayMode: (mode) => normalizeListDisplayMode(mode, true),
       refresh,
     })
-    views.customViews.value = [preferenceItem('chart')]
+    views.customViews.value = [preferenceItem('board')]
 
     expect(views.applyCustomViewTab('custom-view:7')).toBe(true)
     expect(activeTab.value).toBe('custom-view:7')
-    expect(displayMode.value).toBe('chart')
+    expect(displayMode.value).toBe('board')
     expect(update).not.toHaveBeenCalled()
     expect(refresh).toHaveBeenCalledTimes(1)
 
@@ -824,7 +825,7 @@ describe('customer display mode normalization and saved-view rollback', () => {
     if (resolveRetry === undefined) throw new Error('retry was not started')
     resolveRetry(true)
     await retryPromise
-    expect(displayMode.value).toBe('chart')
+    expect(displayMode.value).toBe('board')
     expect(update).not.toHaveBeenCalled()
   })
 })

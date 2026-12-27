@@ -350,7 +350,7 @@ const desktopActionsColumnWidth = computed(() =>
   getDesktopTableRowActionsWidth(rowActionSets.value)
 )
 const listBodyHidden = computed(() =>
-  props.contentHidden || props.viewDisplayMode === 'board' || props.viewDisplayMode === 'chart'
+  props.contentHidden || props.viewDisplayMode === 'board'
 )
 const tableCardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}

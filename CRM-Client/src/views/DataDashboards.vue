@@ -1,0 +1,606 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import { BarChart3, Plus, RefreshCw, Sparkles } from 'lucide-vue-next'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { InputField } from '@/components/crmwolf'
+import { Skeleton } from '@/components/ui/skeleton'
+import ErrorState from '@/components/crmwolf/ErrorState.vue'
+import DashboardTopBar from '@/components/dashboard/DashboardTopBar.vue'
+import DashboardCanvasGrid from '@/components/dashboard/DashboardCanvasGrid.vue'
+import DashboardTemplateGalleryModal from '@/components/dashboard/DashboardTemplateGalleryModal.vue'
+import DashboardDrilldownSheet from '@/components/dashboard/DashboardDrilldownSheet.vue'
+import DashboardDirectoryView from '@/components/dashboard/DashboardDirectoryView.vue'
+import DashboardShareDialog from '@/components/dashboard/DashboardShareDialog.vue'
+import DashboardFullscreenOverlay from '@/components/dashboard/DashboardFullscreenOverlay.vue'
+import DashboardMobileView from '@/components/dashboard/DashboardMobileView.vue'
+import type { DashboardLayoutItemPayload } from '@/api/dashboard'
+import type {
+  ChartDrilldownPayload,
+  ChartTemplateItemResponse,
+  DashboardGlobalFilters,
+  DashboardSummaryResponse,
+  DashboardWidgetResponse,
+} from '@/schemas/dashboard'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useTeamStore } from '@/stores/team'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { confirmDelete } from '@/utils/confirmDialog'
+import { cloneWidgetConfig } from '@/utils/dashboardLayout'
+import { toast } from 'vue-sonner'
+
+usePageTitle()
+
+const route = useRoute()
+const router = useRouter()
+const dashboardStore = useDashboardStore()
+const teamStore = useTeamStore()
+const isMobile = useMobileViewport()
+
+const {
+  metadata,
+  pinnedDashboards,
+  allDashboards,
+  activeDashboard,
+  activeLoading,
+  activeError,
+  globalFilters,
+  hasActiveGlobalFilters,
+  canEditActiveDashboard,
+  widgetStates,
+  staleWidgetIds,
+  fullscreenMode,
+  fullscreenZoomWidgetId,
+  drilldownOpen,
+  drilldownContext,
+} = storeToRefs(dashboardStore)
+
+const isDirectoryMode = computed<boolean>(
+  () => !isMobile.value && route.meta['dashboardMode'] === 'directory',
+)
+
+const routeBoardId = computed<string | null>(() => {
+  const raw = route.params['boardId']
+  return typeof raw === 'string' && raw !== '' ? raw : null
+})
+
+const refreshing = ref(false)
+const templateModalOpen = ref(false)
+const shareDialogOpen = ref(false)
+
+// Quick create / Save-as-new board modal
+const boardDialogOpen = ref(false)
+const boardDialogMode = ref<'create' | 'save-as' | 'copy-preset'>('create')
+const boardDialogName = ref('')
+const boardDialogSubmitting = ref(false)
+
+// Background freshness check (60s gentle reminder without silent chart jump)
+let freshnessTimer: number | undefined
+
+const otherEditableBoards = computed<DashboardSummaryResponse[]>(() => {
+  const currentId = activeDashboard.value?.public_id
+  return allDashboards.value.filter(
+    (b) =>
+      (b.effective_access === 'edit' || b.effective_access === 'manage') &&
+      !b.is_system_preset &&
+      b.public_id !== currentId,
+  )
+})
+
+const datePresetOptions = computed(() => metadata.value?.date_presets ?? [])
+const memberOptions = computed(() => metadata.value?.members ?? [])
+const productOptions = computed(() => metadata.value?.products ?? [])
+
+async function bootstrapDashboards(): Promise<void> {
+  await Promise.all([
+    metadata.value === null ? dashboardStore.loadMetadata() : Promise.resolve(metadata.value),
+    dashboardStore.loadDashboards(),
+  ])
+
+  if (isDirectoryMode.value) return
+
+  const targetId =
+    routeBoardId.value ??
+    pinnedDashboards.value[0]?.public_id ??
+    allDashboards.value[0]?.public_id ??
+    null
+
+  if (targetId === null) return
+
+  if (routeBoardId.value === null && route.path === '/dashboards') {
+    void router.replace(`/dashboards/${targetId}`)
+    return
+  }
+
+  if (activeDashboard.value?.public_id !== targetId) {
+    await dashboardStore.loadDashboard(targetId)
+  } else if (Object.keys(widgetStates.value).length === 0) {
+    await dashboardStore.queryAllActiveWidgets()
+  }
+}
+
+watch(
+  [routeBoardId, isDirectoryMode],
+  ([boardId, dirMode]) => {
+    if (dirMode) {
+      if (allDashboards.value.length === 0) {
+        void dashboardStore.loadDashboards()
+      }
+      return
+    }
+    if (boardId !== null && activeDashboard.value?.public_id !== boardId) {
+      void dashboardStore.loadDashboard(boardId)
+    } else if (boardId === null && allDashboards.value.length > 0) {
+      const firstId = pinnedDashboards.value[0]?.public_id ?? allDashboards.value[0]?.public_id
+      if (firstId !== undefined) {
+        void router.replace(`/dashboards/${firstId}`)
+      }
+    }
+  },
+)
+
+watch(
+  () => teamStore.currentTeam?.id,
+  (newTeamId, oldTeamId) => {
+    if (oldTeamId !== undefined && newTeamId !== oldTeamId) {
+      dashboardStore.resetForTeamSwitch()
+      void bootstrapDashboards()
+    }
+  },
+)
+
+onMounted(() => {
+  void bootstrapDashboards()
+  freshnessTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && !isDirectoryMode.value && !fullscreenMode.value) {
+      void dashboardStore.checkForStaleData()
+    }
+  }, 60_000)
+})
+
+onBeforeUnmount(() => {
+  window.clearInterval(freshnessTimer)
+  if (fullscreenMode.value) {
+    dashboardStore.exitFullscreen()
+  }
+})
+
+// ------------------------------------------------------------------ Actions
+
+function handleSelectBoard(publicId: string): void {
+  if (routeBoardId.value === publicId && !isDirectoryMode.value) return
+  void router.push(`/dashboards/${publicId}`)
+}
+
+function handleOpenDirectory(): void {
+  void router.push('/dashboards/directory')
+}
+
+function handleBackFromDirectory(): void {
+  const targetId =
+    activeDashboard.value?.public_id ??
+    pinnedDashboards.value[0]?.public_id ??
+    allDashboards.value[0]?.public_id
+  if (targetId !== undefined) {
+    void router.push(`/dashboards/${targetId}`)
+  } else {
+    void router.push('/dashboards')
+  }
+}
+
+function handleUpdateGlobalFilters(filters: DashboardGlobalFilters): void {
+  dashboardStore.setGlobalFilters(filters)
+}
+
+function handleClearFilters(): void {
+  dashboardStore.resetGlobalFilters()
+}
+
+async function handleRefresh(): Promise<void> {
+  if (refreshing.value || activeDashboard.value === null) return
+  refreshing.value = true
+  try {
+    await dashboardStore.queryAllActiveWidgets()
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function openBoardDialog(mode: 'create' | 'save-as' | 'copy-preset'): void {
+  boardDialogMode.value = mode
+  if (mode === 'save-as' && activeDashboard.value !== null) {
+    boardDialogName.value = `${activeDashboard.value.name}（筛选视图）`
+  } else if (mode === 'copy-preset' && activeDashboard.value !== null) {
+    boardDialogName.value = `${activeDashboard.value.name}（我的副本）`
+  } else {
+    boardDialogName.value = ''
+  }
+  boardDialogOpen.value = true
+}
+
+async function handleBoardDialogSubmit(): Promise<void> {
+  const name = boardDialogName.value.trim()
+  if (name === '' || boardDialogSubmitting.value) return
+  boardDialogSubmitting.value = true
+  try {
+    const sourceId =
+      boardDialogMode.value === 'create' ? null : (activeDashboard.value?.public_id ?? null)
+    const defaultFilters =
+      boardDialogMode.value === 'save-as' ? { ...globalFilters.value } : null
+    const created = await dashboardStore.createDashboard({
+      name,
+      source_dashboard_id: sourceId,
+      default_filters: defaultFilters,
+      pin: true,
+    })
+    boardDialogOpen.value = false
+    toast.success(`已创建看板「${created.name}」`)
+    void router.push(`/dashboards/${created.public_id}`)
+  } catch {
+    toast.error('创建看板失败，请重试')
+  } finally {
+    boardDialogSubmitting.value = false
+  }
+}
+
+// ------------------------------------------------------------------ Widgets & Templates
+
+async function handleAddTemplateToBoard(tpl: ChartTemplateItemResponse): Promise<void> {
+  if (activeDashboard.value === null) return
+  try {
+    await dashboardStore.createWidget(activeDashboard.value.public_id, {
+      title: tpl.name,
+      widget_kind: tpl.chart_type === 'kpi' ? 'kpi' : 'chart',
+      chart_type: tpl.chart_type,
+      config: cloneWidgetConfig(tpl.config),
+      source_template_key: tpl.key,
+    })
+    templateModalOpen.value = false
+    toast.success(`已添加「${tpl.name}」到看板`)
+  } catch {
+    toast.error('添加图表失败，请重试')
+  }
+}
+
+function handleCustomizeTemplate(tpl: ChartTemplateItemResponse): void {
+  if (activeDashboard.value === null) return
+  templateModalOpen.value = false
+  void router.push({
+    path: `/dashboards/${activeDashboard.value.public_id}/charts/new`,
+    query: { template: tpl.key },
+  })
+}
+
+function handleCreateBlankChart(): void {
+  if (activeDashboard.value === null) return
+  templateModalOpen.value = false
+  void router.push(`/dashboards/${activeDashboard.value.public_id}/charts/new`)
+}
+
+function handleEditWidget(widget: DashboardWidgetResponse): void {
+  if (activeDashboard.value === null) return
+  void router.push(
+    `/dashboards/${activeDashboard.value.public_id}/charts/${widget.public_id}/edit`,
+  )
+}
+
+async function handleDeleteWidget(widget: DashboardWidgetResponse): Promise<void> {
+  if (activeDashboard.value === null) return
+  const ok = await confirmDelete(`图表「${widget.title}」`)
+  if (!ok) return
+  try {
+    await dashboardStore.deleteWidget(activeDashboard.value.public_id, widget.public_id)
+    toast.success('已移除图表')
+  } catch {
+    toast.error('移除图表失败')
+  }
+}
+
+async function handleCopyWidgetToCurrent(widget: DashboardWidgetResponse): Promise<void> {
+  if (activeDashboard.value === null) return
+  try {
+    await dashboardStore.copyWidget(activeDashboard.value.public_id, widget.public_id, {
+      target_dashboard_id: activeDashboard.value.public_id,
+      title: `${widget.title}（副本）`,
+    })
+    toast.success('已复制到当前看板')
+  } catch {
+    toast.error('复制图表失败')
+  }
+}
+
+async function handleCopyWidgetToOther(
+  widget: DashboardWidgetResponse,
+  targetBoardId: string,
+): Promise<void> {
+  if (activeDashboard.value === null) return
+  try {
+    await dashboardStore.copyWidget(activeDashboard.value.public_id, widget.public_id, {
+      target_dashboard_id: targetBoardId,
+    })
+    toast.success('已复制到目标看板')
+  } catch {
+    toast.error('复制到其他看板失败')
+  }
+}
+
+async function handleLayoutChange(items: DashboardLayoutItemPayload[]): Promise<void> {
+  if (activeDashboard.value === null) return
+  try {
+    await dashboardStore.saveLayout(activeDashboard.value.public_id, items)
+  } catch {
+    toast.error('保存布局失败，已还原最新布局')
+    await dashboardStore.loadDashboard(activeDashboard.value.public_id, true)
+  }
+}
+
+function handleRetryWidget(widget: DashboardWidgetResponse): void {
+  void dashboardStore.querySingleWidget(widget)
+}
+
+function handleDrilldown(widget: DashboardWidgetResponse, payload: ChartDrilldownPayload): void {
+  dashboardStore.openDrilldown({
+    widgetTitle: widget.title,
+    config: widget.config,
+    bucketKey: payload.bucketKey,
+    bucketLabel: payload.bucketLabel,
+    seriesKey: payload.seriesKey,
+    seriesLabel: payload.seriesLabel,
+  })
+}
+
+function handleZoomWidget(widget: DashboardWidgetResponse): void {
+  dashboardStore.enterFullscreen(widget.public_id)
+}
+
+function handleEntityUpdatedInDrilldown(): void {
+  if (activeDashboard.value !== null) {
+    void dashboardStore.queryAllActiveWidgets()
+  }
+}
+</script>
+
+<template>
+  <!-- 移动端只读模式（< 768px） -->
+  <DashboardMobileView
+    v-if="isMobile"
+    :all-dashboards="allDashboards"
+    :active-dashboard="activeDashboard"
+    :active-loading="activeLoading"
+    :widget-states="widgetStates"
+    :global-filters="globalFilters"
+    :members="memberOptions"
+    :refreshing="refreshing"
+    :has-active-filters="hasActiveGlobalFilters"
+    @select-board="handleSelectBoard"
+    @update:global-filters="handleUpdateGlobalFilters"
+    @refresh="handleRefresh"
+    @retry="handleRetryWidget"
+    @drilldown="handleDrilldown"
+    @clear-filters="handleClearFilters"
+  />
+
+  <!-- 桌面端统一工作区 -->
+  <div
+    v-else
+    class="mx-auto flex w-full max-w-[1600px] flex-col gap-space-4 px-space-6 py-space-5"
+    data-testid="data-dashboards-page"
+  >
+    <!-- 目录视图（/dashboards/directory） -->
+    <DashboardDirectoryView
+      v-if="isDirectoryMode"
+      :active-board-id="activeDashboard?.public_id ?? null"
+      @open-board="handleSelectBoard"
+      @back="handleBackFromDirectory"
+    />
+
+    <!-- 画布视图（/dashboards/:boardId） -->
+    <template v-else>
+      <DashboardFullscreenOverlay
+        v-if="fullscreenMode && activeDashboard !== null"
+        :dashboard="activeDashboard"
+        :widget-states="widgetStates"
+        :zoom-widget-id="fullscreenZoomWidgetId"
+        :refreshing="refreshing"
+        @exit="dashboardStore.exitFullscreen()"
+        @update:zoom-widget-id="(id) => { fullscreenZoomWidgetId = id }"
+        @refresh="handleRefresh"
+      />
+
+      <DashboardTopBar
+        v-else
+        :pinned-dashboards="pinnedDashboards"
+        :active-dashboard="activeDashboard"
+        :global-filters="globalFilters"
+        :date-presets="datePresetOptions"
+        :members="memberOptions"
+        :products="productOptions"
+        :can-edit="canEditActiveDashboard"
+        :refreshing="refreshing"
+        :has-stale-updates="staleWidgetIds.length > 0"
+        @select-board="handleSelectBoard"
+        @quick-create="openBoardDialog('create')"
+        @open-directory="handleOpenDirectory"
+        @update:global-filters="handleUpdateGlobalFilters"
+        @save-as-new="openBoardDialog('save-as')"
+        @open-share="shareDialogOpen = true"
+        @enter-fullscreen="dashboardStore.enterFullscreen(null)"
+        @refresh="handleRefresh"
+        @add-chart="templateModalOpen = true"
+        @copy-preset="openBoardDialog('copy-preset')"
+      />
+
+      <!-- 加载骨架屏 -->
+      <div v-if="activeLoading && activeDashboard === null" class="flex flex-col gap-space-4">
+        <div class="grid grid-cols-1 gap-space-4 md:grid-cols-4">
+          <Skeleton v-for="i in 4" :key="i" class="h-32 rounded-xl" />
+        </div>
+        <div class="grid grid-cols-1 gap-space-4 md:grid-cols-12">
+          <Skeleton class="h-72 rounded-xl md:col-span-7" />
+          <Skeleton class="h-72 rounded-xl md:col-span-5" />
+        </div>
+      </div>
+
+      <!-- 错误状态 -->
+      <ErrorState
+        v-else-if="activeError !== null && activeDashboard === null"
+        title="加载数据看板失败"
+        :description="activeError"
+      >
+        <template #action>
+          <Button type="button" variant="outline" size="sm" @click="bootstrapDashboards">
+            <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            重新加载
+          </Button>
+        </template>
+      </ErrorState>
+
+      <!-- 画布主体 -->
+      <template v-else-if="activeDashboard !== null">
+        <!-- 空白看板引导 -->
+        <div
+          v-if="activeDashboard.widgets.length === 0"
+          class="flex flex-col items-center justify-center gap-space-3 rounded-xl border border-dashed border-hairline bg-card py-20 text-center"
+          data-testid="dashboard-empty-canvas"
+        >
+          <span class="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--surface-tint-brand)] text-brand">
+            <BarChart3 class="h-6 w-6" aria-hidden="true" />
+          </span>
+          <h3 class="text-title font-semibold text-foreground">这个看板还没有图表</h3>
+          <p class="max-w-md text-caption text-muted-foreground">
+            从 CRM 常用模板库一键添加图表，或自由选择 9 类核心业务对象组合你的分析视角。
+          </p>
+          <div v-if="canEditActiveDashboard" class="flex items-center gap-space-2 pt-space-2">
+            <Button
+              type="button"
+              class="rounded-pill"
+              data-testid="empty-board-open-templates-btn"
+              @click="templateModalOpen = true"
+            >
+              <Sparkles class="mr-1.5 h-4 w-4" aria-hidden="true" />
+              从模板库添加图表
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              class="rounded-pill"
+              data-testid="empty-board-create-blank-btn"
+              @click="handleCreateBlankChart"
+            >
+              <Plus class="mr-1.5 h-4 w-4" aria-hidden="true" />
+              空白自定义
+            </Button>
+          </div>
+        </div>
+
+        <!-- 12 列自由拼板网格 -->
+        <DashboardCanvasGrid
+          v-else-if="!(fullscreenMode && fullscreenZoomWidgetId !== null)"
+          :widgets="activeDashboard.widgets"
+          :widget-states="widgetStates"
+          :can-edit="canEditActiveDashboard"
+          :fullscreen="fullscreenMode"
+          :other-editable-boards="otherEditableBoards"
+          :has-global-filters="hasActiveGlobalFilters"
+          @layout-change="handleLayoutChange"
+          @edit="handleEditWidget"
+          @delete="handleDeleteWidget"
+          @copy-current="handleCopyWidgetToCurrent"
+          @copy-other="handleCopyWidgetToOther"
+          @retry="handleRetryWidget"
+          @drilldown="handleDrilldown"
+          @clear-filters="handleClearFilters"
+          @zoom="handleZoomWidget"
+        />
+      </template>
+    </template>
+
+    <!-- 模板库选择弹窗（图 2） -->
+    <DashboardTemplateGalleryModal
+      v-model:open="templateModalOpen"
+      @add-template="handleAddTemplateToBoard"
+      @customize-template="handleCustomizeTemplate"
+      @create-blank="handleCreateBlankChart"
+    />
+
+    <!-- 共享设置弹窗（图 6） -->
+    <DashboardShareDialog
+      v-model:open="shareDialogOpen"
+      :dashboard-id="activeDashboard?.public_id ?? null"
+      :dashboard-name="activeDashboard?.name ?? ''"
+    />
+
+    <!-- 快速新建 / 另存为 / 复制预置弹窗 -->
+    <Dialog v-model:open="boardDialogOpen">
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>
+            {{
+              boardDialogMode === 'save-as'
+                ? '另存为新看板'
+                : boardDialogMode === 'copy-preset'
+                  ? '复制改造系统预置看板'
+                  : '新建空白看板'
+            }}
+          </DialogTitle>
+          <DialogDescription>
+            {{
+              boardDialogMode === 'save-as'
+                ? '将当前图表布局与全局筛选条件保存为一个独立的新看板。'
+                : boardDialogMode === 'copy-preset'
+                  ? '复制当前预置看板的全部图表，生成你可自由编辑和共享的新看板。'
+                  : '创建一个新的空白数据看板，自动置顶在顶部栏。'
+            }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form
+          class="flex flex-col gap-space-4 py-space-1"
+          data-testid="quick-create-board-dialog"
+          @submit.prevent="handleBoardDialogSubmit"
+        >
+          <InputField
+            id="quick-board-name"
+            label="看板名称"
+            :model-value="boardDialogName"
+            placeholder="输入看板名称"
+            maxlength="80"
+            data-testid="quick-board-name-input"
+            @update:model-value="(val) => { boardDialogName = String(val) }"
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" class="rounded-pill" @click="boardDialogOpen = false">
+              取消
+            </Button>
+            <Button
+              type="submit"
+              class="rounded-pill"
+              :disabled="boardDialogName.trim() === '' || boardDialogSubmitting"
+              data-testid="quick-board-submit-btn"
+            >
+              {{ boardDialogSubmitting ? '创建中...' : '确认创建' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
+  </div>
+
+  <!-- 75% 纸面下钻抽屉（桌面端 & 移动端共用，图 4） -->
+  <DashboardDrilldownSheet
+    v-model:open="drilldownOpen"
+    :context="drilldownContext"
+    :global-filters="globalFilters"
+    @entity-updated="handleEntityUpdatedInDrilldown"
+  />
+</template>

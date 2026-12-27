@@ -77,8 +77,6 @@ from app.schemas.customer import (
     CustomerAssignmentResult,
     CustomerAssignRequest,
     CustomerAssignResponse,
-    CustomerChartBucketCustomersResponse,
-    CustomerChartResponse,
     CustomerClaimRequest,
     CustomerCreate,
     CustomerDetailResponse,
@@ -2082,101 +2080,6 @@ def export_customers(
     ))
     return list_export_file_response(generated)
 
-
-def _customer_chart_population(
-    db: Session,
-    team_id: int,
-    current_user: User,
-    *,
-    scope: str | None,
-    search: str | None,
-    filters: list[FilterCondition] | None,
-    sorts: list[SortCondition] | None,
-) -> list[Customer]:
-    from app.crud.permission import permission_crud
-
-    _reject_unknown_customer_scope(scope, allow_public=True)
-    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
-    has_view_all = "customer:view:all" in permission_codes
-    if scope == "public":
-        return customer_crud.build_public_list_query(
-            db,
-            team_id=team_id,
-            search=search,
-            filters=filters,
-            sorts=sorts,
-        ).all()
-    crud_scope, include_collaborated, default_to_self = _customer_population_flags(
-        scope, has_view_all=has_view_all,
-    )
-    owner_id = enforce_owner_view_scope(
-        filters,
-        current_user_id=str(current_user.id),
-        has_view_all=has_view_all,
-        permission_detail="只能查看自己负责的客户, 或需要 customer:view:all 权限查看他人数据",
-        default_to_self=default_to_self,
-    )
-    return customer_crud.build_list_query(
-        db,
-        team_id=team_id,
-        owner_id=owner_id,
-        scope=crud_scope,
-        current_user_id=str(current_user.id),
-        include_collaborated=include_collaborated,
-        search=search,
-        filters=filters,
-        sorts=sorts,
-    ).all()
-
-
-@router.get("/chart", response_model=CustomerChartResponse, summary="查询客户图表")
-def get_customer_chart(
-    scope: str | None = Query(None, description="客户范围: collaborated/accessible/owned_or_collaborated/public"),
-    search: str | None = Query(None),
-    filters: str | None = Query(None),
-    sorts: str | None = Query(None),
-    team_id: int = _team_dependency,
-    current_user: User = _user_dependency,
-    db: Session = _db_dependency,
-) -> CustomerChartResponse:
-    from app.services.customer_chart_stats import build_customer_chart
-
-    parsed_filters, parsed_sorts = optional_request_list_query(filters_raw=filters, sorts_raw=sorts)
-    customers = run_or_400(lambda: _customer_chart_population(
-        db, team_id, current_user, scope=scope, search=search, filters=parsed_filters, sorts=parsed_sorts,
-    ))
-    return CustomerChartResponse.model_validate(build_customer_chart(db, team_id, customers))
-
-
-@router.get("/chart/customers", response_model=CustomerChartBucketCustomersResponse, summary="查询图表一段里的客户")
-def get_customer_chart_bucket_customers(
-    chart: str = Query(..., description="图表键"),
-    bucket: str = Query(..., description="段键"),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(10, ge=1, le=100),
-    scope: str | None = Query(None),
-    search: str | None = Query(None),
-    filters: str | None = Query(None),
-    sorts: str | None = Query(None),
-    team_id: int = _team_dependency,
-    current_user: User = _user_dependency,
-    db: Session = _db_dependency,
-) -> CustomerChartBucketCustomersResponse:
-    from app.services.customer_chart_stats import list_chart_bucket_customers
-
-    parsed_filters, parsed_sorts = optional_request_list_query(filters_raw=filters, sorts_raw=sorts)
-    customers = run_or_400(lambda: _customer_chart_population(
-        db, team_id, current_user, scope=scope, search=search, filters=parsed_filters, sorts=parsed_sorts,
-    ))
-    try:
-        total, listed = list_chart_bucket_customers(
-            db, team_id, customers, chart, bucket, skip=skip, limit=limit,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="未知图表") from exc
-    return CustomerChartBucketCustomersResponse.model_validate({
-        "chart": chart, "bucket": bucket, "total": total, "customers": listed,
-    })
 
 @router.get(
     "/identity-resolution",

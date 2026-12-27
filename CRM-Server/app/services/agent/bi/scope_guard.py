@@ -18,10 +18,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from sqlalchemy.orm import Session
-
-    from app.models.opportunity import Opportunity
     from sqlalchemy.sql import ColumnElement
 
+    from app.models.opportunity import Opportunity
     from app.services.agent.bi.semantic_registry import OwnPredicate, ThemeDefinition
     from app.services.agent.query.schemas import CRMResource
     from app.services.agent.tools.base import AgentToolContext
@@ -34,6 +33,8 @@ _PREDICATE_LABELS: dict[OwnPredicate, str] = {
     "contract_owner": "本人负责合同",
     "contract_creator": "本人创建合同",
     "journey_visibility": "本人负责或参与",
+    "applicant": "本人申请",
+    "customer_activity_visibility": "本人可见客户",
 }
 
 
@@ -179,9 +180,22 @@ def apply_theme_scope(theme: ThemeDefinition, scope: ScopeResolution) -> ColumnE
             customer_id=model.customer_id,
             opportunity_id=model.primary_opportunity_id,
         )
+    elif theme.own_predicate == "applicant":
+        own_clause = model.applicant_id == uid
+    elif theme.own_predicate == "customer_activity_visibility":
+        customer_visible = exists(
+            select(literal(1)).where(
+                Customer.team_id == scope.team_id,
+                Customer.id == model.customer_id,
+                customer_own_predicate(scope.team_id, uid),
+            )
+        )
+        own_clause = or_(
+            customer_visible,
+            and_(model.customer_id.is_(None), model.owner_id == uid),
+        )
     else:
         raise ValueError(f"unsupported own_predicate: {theme.own_predicate}")
-
     return and_(team_clause, own_clause)
 
 

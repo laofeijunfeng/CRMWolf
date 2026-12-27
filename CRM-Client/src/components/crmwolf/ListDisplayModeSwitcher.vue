@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { BarChart3, Kanban, List } from 'lucide-vue-next'
+import { Kanban, List } from 'lucide-vue-next'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-export type ListDisplayModeOption = 'table' | 'board' | 'chart'
+export type ListDisplayModeOption = 'table' | 'board'
 
 withDefaults(defineProps<{
   modelValue: string
   modes?: ListDisplayModeOption[]
   ariaLabel?: string
 }>(), {
-  modes: () => ['table', 'chart'],
+  modes: () => ['table', 'board'],
   ariaLabel: '展示模式',
 })
 
@@ -21,7 +21,6 @@ const emit = defineEmits<{
 const modeMeta: Record<ListDisplayModeOption, { label: string; icon: typeof List }> = {
   table: { label: '列表视图', icon: List },
   board: { label: '看板视图', icon: Kanban },
-  chart: { label: '图表视图', icon: BarChart3 },
 }
 </script>
 

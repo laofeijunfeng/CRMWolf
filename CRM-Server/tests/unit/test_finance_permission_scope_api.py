@@ -230,7 +230,6 @@ def test_customer_view_all_without_finance_permissions_cannot_read_any_finance_d
 
     finance_reads = [
         "/v1/contracts/",
-        "/v1/contracts/chart",
         f"/v1/contracts/opportunity/{OPPORTUNITY}",
         f"/v1/contracts/customer/{CUSTOMER}",
         f"/v1/customers/{CUSTOMER}/contracts",

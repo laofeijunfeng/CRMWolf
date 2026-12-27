@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { listFilterOperatorsByType } from '../listFilterTypes'
-import { normalizeListChartDisplayMode, viewPreferenceApi } from '@/api/viewPreference'
+import { normalizeListDisplayMode, viewPreferenceApi } from '@/api/viewPreference'
 
 type BackendCatalogManifest = Record<
   string,
@@ -204,7 +204,7 @@ describe('DataTable frontend/backend list-query contract', () => {
   })
 
 
-  it('normalizes customer chart preferences without rewriting unrelated chart preferences', () => {
+  it('normalizes retired chart preferences back to table while keeping filters and sorts intact', () => {
     const customer = viewPreferenceApi.parseConfig({
       version: 1,
       columns: [{ key: 'account_name', order: 0, visible: true }],
@@ -212,18 +212,9 @@ describe('DataTable frontend/backend list-query contract', () => {
       sorts: [{ field: 'updated_time', direction: 'desc' }],
       display_mode: 'chart',
     })
-    const unrelated = viewPreferenceApi.parseConfig({
-      version: 1,
-      columns: [],
-      display_mode: 'chart',
-    })
 
-    expect(normalizeListChartDisplayMode(customer.display_mode)).toBe('chart')
-    expect({ ...customer, display_mode: normalizeListChartDisplayMode(customer.display_mode) }).toEqual({
-      ...customer,
-      display_mode: 'chart',
-    })
-    expect(unrelated.display_mode).toBe('chart')
+    expect(customer.display_mode).toBe('table')
+    expect(normalizeListDisplayMode(customer.display_mode)).toBe('table')
     expect(customer.filters).toEqual([{ field: 'account_name', op: 'contains', value: '重点' }])
     expect(customer.sorts).toEqual([{ field: 'updated_time', direction: 'desc' }])
   })

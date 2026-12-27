@@ -1,11 +1,11 @@
 <template>
   <SidebarProvider class="app-layout" :class="appLayoutClass">
-    <AppSidebar />
+    <AppSidebar v-if="!hideSidebar" />
 
     <!-- Main Content -->
     <SidebarInset class="main-content" :class="mainContentClass">
       <!-- TopBar（三段式布局） -->
-      <header class="top-bar" :class="{ 'has-tabs': headerHasTabs }">
+      <header v-if="!hideMobileTopBar" class="top-bar" :class="{ 'has-tabs': headerHasTabs }">
         <div class="top-bar-main" :class="{ 'has-mobile-left': hasMobileLeftControl }">
           <!-- 左侧：返回按钮 + TopBarTabs 或自定义按钮 -->
           <div class="header-left">
@@ -187,7 +187,7 @@
  * - UI/UX Pro Max §1 Accessibility (aria-labels, keyboard-nav)
  * - §1.5 shadcn-vue 优先原则（Button 替换 el-button）
  */
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useUserStore } from '@/stores/user'
@@ -195,6 +195,7 @@ import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
 import { usePageTitleStore } from '@/stores/pageTitle'
 import { useHeaderStore } from '@/stores/header'
+import { useDashboardStore } from '@/stores/dashboard'
 import type { HeaderAction } from '@/stores/header'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -222,6 +223,7 @@ const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
 const pageTitleStore = usePageTitleStore()
 const headerStore = useHeaderStore()
+const dashboardStore = useDashboardStore()
 const { title: pageTitle } = storeToRefs(pageTitleStore)
 // Use computed to access reactive properties from headerStore
 const headerTabs = computed(() => headerStore.tabs)
@@ -253,8 +255,15 @@ const mobileOverflowHeaderActions = computed<HeaderAction[]>(() => {
   return visibleHeaderActions.value.filter(action => action.id !== primaryAction.id)
 })
 const isMobile = useMobileViewport()
+const hideSidebar = computed<boolean>(() => (
+  route.meta['hideSidebar'] === true || dashboardStore.fullscreenMode
+))
+const isDashboardRoute = computed<boolean>(() => route.path.startsWith('/dashboards'))
+const hideMobileTopBar = computed<boolean>(() => (
+  dashboardStore.fullscreenMode || (isMobile.value && isDashboardRoute.value)
+))
 const isFixedWorkspaceRoute = computed(() => (
-  (route.name === 'SalesDashboard' || route.name === 'BusinessJourneys') && !isMobile.value
+  route.name === 'BusinessJourneys' && !isMobile.value
 ))
 const appLayoutClass = computed(() => ({
   'app-layout--fixed': isFixedWorkspaceRoute.value,
@@ -340,6 +349,9 @@ const handleTabChange = (key: string): void => {
 }
 
 onUnmounted(watchAssistantBackgroundTurn(router))
+watch(() => teamStore.switchRevision, () => {
+  dashboardStore.resetForTeamSwitch()
+})
 
 onMounted(async () => {
   if (!userStore.isLoggedIn()) {
@@ -470,15 +482,11 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   overflow: hidden;
 }
 
-.main-view--fixed :deep(.sales-dashboard-page) {
-  flex: 1;
-  min-height: 0;
-}
-
 .main-view--fixed :deep(.business-journeys-page) {
   flex: 1;
   min-height: 0;
 }
+
 
 // ==================== Top Bar（三段式布局）====================
 // MASTER.md 6.2: 高度 56px + 三段式

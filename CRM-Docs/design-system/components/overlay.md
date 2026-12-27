@@ -21,7 +21,7 @@
 颜色遵循[颜色令牌](../foundations/color-tokens.md)。圆角、阴影和叠放遵循[圆角与层级](../foundations/radius-elevation.md)：
 
 - 交互型 Menu 与 Panel 一律使用 **100% 不透明实底 `--popover` 表面（禁止半透明毛玻璃透底）**、`--radius-xl` 与 `--shadow-2`；Menu 最小宽度 `--menu-min-width`，Panel 采用标准宽度档位（紧凑型 `--popover-w-sm` / 表单筛选型 `--popover-w-md`），统一使用 `$space-3`（`p-space-3`）内边距。
-- 纯只读悬停提示：Tooltip 使用 `--radius-md` 与 `--shadow-2`；图表悬停读数 Tooltip（如 `AreaTrendChart`）不承担点击交互，允许保留轻毛玻璃（`--surface-glass`）以透出下方数据线。
+- 纯只读悬停提示：Tooltip 使用 `--radius-md` 与 `--shadow-2`；图表悬停读数 Tooltip 不承担点击交互，允许保留轻毛玻璃（`--surface-glass`）以透出下方数据线。
 - Modal（Dialog / AlertDialog / Sheet）主体一律使用 `--card` 表面、`--radius-xl` 与 `--shadow-3`，确保在 `--background` 画布上保持纯白对比。
 - 遮罩使用语义令牌：抽屉类（Sheet / DetailSheet）用 `--scrim-sheet`，模态弹窗（Dialog / AlertDialog）用 `--scrim-modal`，禁止使用高不透明纯黑遮罩。
 - 数值见[令牌数值](../foundations/token-values.md#圆角与阴影)。

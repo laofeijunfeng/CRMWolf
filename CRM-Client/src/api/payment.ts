@@ -3,13 +3,6 @@ import type { LicenseType, PurchaseType } from '@/api/contract'
 import { CommandExecutionResponseSchema, type CommandRequestOptions } from '@/api/command'
 import type { RequestConfig } from '@/utils/request'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
-import {
-  PaymentRecordChartBucketRecordsSchema,
-  PaymentRecordChartResponseSchema,
-  type PaymentRecordChartBucketRecords,
-  type PaymentRecordChartResponse,
-} from '@/schemas/paymentRecordChart'
-import { serializeListQuery } from '@/utils/listQuery'
 
 export type PaymentPlanExportTab = 'all' | 'pending' | 'partial' | 'completed'
 export type PaymentRecordExportTab = 'all' | 'pending_submit' | 'pending_approval' | 'rejected' | 'confirmed'
@@ -320,12 +313,6 @@ export interface PaymentRecordListParams {
   page_size?: number
 }
 
-export interface PaymentRecordChartBucketParams extends Omit<PaymentRecordListParams, 'page' | 'page_size'> {
-  chart: 'license_type' | 'purchase_type' | 'amount_band' | 'payment_month' | 'arr_ratio'
-  bucket: string
-  skip?: number
-  limit?: number
-}
 
 export interface PaymentRecordWithDetails extends PaymentRecordSharedDetails {
   contract_user_count?: number | null
@@ -468,30 +455,6 @@ const paymentApi = {
 
   listPaymentRecords: (params: PaymentRecordListParams) => {
     return request.get<PaginatedResponse<PaymentRecordWithDetails>>('/v1/payments/payment-records', { params })
-  },
-
-  getPaymentRecordChart: async (params?: PaymentRecordListParams): Promise<PaymentRecordChartResponse> => {
-    const serialized = serializeListQuery()
-    const response: unknown = await request.get('/v1/payments/payment-records/chart', {
-      params: {
-        ...params,
-        filters: params?.filters ?? serialized.filters,
-        sorts: params?.sorts ?? serialized.sorts,
-      },
-    })
-    return PaymentRecordChartResponseSchema.parse(response)
-  },
-
-  getPaymentRecordChartRecords: async (params: PaymentRecordChartBucketParams): Promise<PaymentRecordChartBucketRecords> => {
-    const serialized = serializeListQuery()
-    const response: unknown = await request.get('/v1/payments/payment-records/chart/records', {
-      params: {
-        ...params,
-        filters: params.filters ?? serialized.filters,
-        sorts: params.sorts ?? serialized.sorts,
-      },
-    })
-    return PaymentRecordChartBucketRecordsSchema.parse(response)
   },
 
   getBadgeCounts: (): Promise<BadgeCounts> => {

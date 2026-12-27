@@ -214,9 +214,9 @@ const allGroups = computed<MoreGroup[]>(() => [
     title: '洞察与设置',
     items: [
       {
-        label: '销售看板',
-        subtitle: '业绩趋势与核心指标总览',
-        to: '/sales-dashboard',
+        label: '数据看板',
+        subtitle: '多看板自由分析与指标速览',
+        to: '/dashboards',
         icon: BarChart3,
         tone: 'info',
       },

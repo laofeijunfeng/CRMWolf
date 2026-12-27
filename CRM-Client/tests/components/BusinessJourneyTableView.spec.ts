@@ -270,10 +270,10 @@ describe('BusinessJourneyTableView layout', () => {
     expect(badge.attributes('data-tone')).toBe(tone)
   })
 
-  it('offers list, board, and chart modes from the shared DataTable toolbar', () => {
+  it('offers list and board modes from the shared DataTable toolbar', () => {
     const wrapper = mountJourneyTable([])
 
-    expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-label'))).toEqual(['列表视图', '看板视图', '图表视图'])
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-label'))).toEqual(['列表视图', '看板视图'])
   })
 
   it('renders non-list replacement content inside the DataTable frame', () => {
@@ -313,69 +313,6 @@ describe('BusinessJourneyTableView layout', () => {
     contentHidden: true,
   }
 
-  it('shows only the filter on the chart summary and keeps refresh without sort or view config', async () => {
-    const wrapper = mount(BusinessJourneyTableView, {
-      props: { ...filteredJourneyProps, displayMode: 'chart' },
-      slots: {
-        tableTools: '<button type="button">刷新</button>',
-        replacement: '<div data-testid="journey-replacement">图表内容</div>',
-      },
-    })
-    await flushPromises()
-
-    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
-    expect(toolLabels).toContain('刷新')
-    expect(toolLabels.some(label => label.startsWith('筛选'))).toBe(true)
-    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(false)
-    expect(toolLabels.some(label => label.startsWith('字段配置'))).toBe(false)
-    expect(toolLabels.some(label => label.includes('更多列表设置'))).toBe(false)
-
-    const summary = wrapper.get('.list-view-state-summary')
-    expect(summary.get('.list-view-state-summary-filter').attributes('aria-label')).toBe('负责人 属于 “Eddie”')
-    expect(summary.text()).toContain('负责人')
-    expect(summary.text()).toContain('Eddie')
-    expect(summary.text()).toContain('清除')
-    expect(summary.text()).toContain('另存为视图')
-    expect(summary.text()).not.toContain('排序：')
-    expect(summary.text()).not.toContain('已隐藏')
-    expect(wrapper.get('[data-testid="journey-replacement"]').text()).toBe('图表内容')
-
-    await summary.get('.list-view-state-summary-clear').trigger('click')
-    expect(wrapper.emitted('filter-reset')).toEqual([[]])
-    expect(wrapper.emitted('update:filters')).toEqual([[[]]])
-    expect(wrapper.emitted('sort-reset')).toBeUndefined()
-    expect(wrapper.emitted('column-config-reset')).toBeUndefined()
-  })
-
-  it('removes one chart filter without touching the sort or hidden columns', async () => {
-    const wrapper = mount(BusinessJourneyTableView, {
-      props: { ...filteredJourneyProps, displayMode: 'chart' },
-    })
-    await flushPromises()
-
-    await wrapper.get('[aria-label="移除筛选：负责人"]').trigger('click')
-
-    const applied = wrapper.emitted('filter-apply')
-    expect(applied?.[0]?.[0]).toEqual([])
-    expect(wrapper.emitted('sort-reset')).toBeUndefined()
-    expect(wrapper.emitted('column-config-reset')).toBeUndefined()
-    expect(wrapper.emitted('update:view-display-mode')).toBeUndefined()
-  })
-
-  it('hides the chart summary bar when only a sort remains', async () => {
-    const wrapper = mount(BusinessJourneyTableView, {
-      props: {
-        ...filteredJourneyProps,
-        displayMode: 'chart',
-        filters: [],
-      },
-    })
-    await flushPromises()
-
-    expect(wrapper.find('.list-view-state-summary').exists()).toBe(false)
-    const toolLabels = wrapper.findAll('.data-table-tools button').map(button => button.attributes('aria-label') || button.text().trim())
-    expect(toolLabels.some(label => label.startsWith('排序'))).toBe(false)
-  })
 
   it('shows the filter in board summary and keeps sort in toolbar without view config', async () => {
     const wrapper = mount(BusinessJourneyTableView, {

@@ -113,7 +113,6 @@ const journeyPermissionCodes = [
 ] as const
 const firstJourneyPermissionCode = journeyPermissionCodes[0]
 
-const dashboardPermissionCode = 'sales_dashboard:view:own'
 const businessViewCodes = [
   'lead:view:own',
   'customer:view:all',
@@ -138,14 +137,15 @@ describe('AppSidebar business navigation', () => {
   })
 
   it('groups sales work, transactions, finance, and dashboards in the required order', () => {
-    const wrapper = mountSidebar('ready', [...businessViewCodes, dashboardPermissionCode])
+    const wrapper = mountSidebar('ready', businessViewCodes)
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '交易管理', '财务管理', '数据看板'])
     expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '客户追踪', '业务旅程', '审批中心'])
     expect(items(wrapper, '交易管理')).toEqual(['商机管理', '合同管理', '回款计划'])
     expect(items(wrapper, '财务管理')).toEqual(['回款管理', '发票管理'])
-    expect(items(wrapper, '数据看板')).toEqual(['销售看板'])
+    expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
+    expect(pathFor(wrapper, '数据看板')).toBe('/dashboards')
     expect(pathFor(wrapper, '业务旅程')).toBe('/business-journeys')
     const journeyItem = groupsFor(wrapper).flatMap(group => group.items).find(item => item.label === '业务旅程')
     expect(journeyItem?.icon).toBe(GitBranch)
@@ -156,8 +156,9 @@ describe('AppSidebar business navigation', () => {
     const wrapper = mountSidebar('ready', ['customer:view:all'])
     wrappers.push(wrapper)
 
-    expect(groupLabels(wrapper)).toEqual(['销售工作'])
+    expect(groupLabels(wrapper)).toEqual(['销售工作', '数据看板'])
     expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '客户追踪', '业务旅程'])
+    expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
   })
 
   it.each(journeyPermissionCodes)('shows business journeys when ready with %s', (code) => {
@@ -168,7 +169,7 @@ describe('AppSidebar business navigation', () => {
   })
 
   it('hides business journeys when ready without customer or opportunity view permission', () => {
-    const wrapper = mountSidebar('ready', [dashboardPermissionCode])
+    const wrapper = mountSidebar('ready', ['lead:view:own'])
     wrappers.push(wrapper)
 
     expect(items(wrapper, '销售工作')).not.toContain('业务旅程')

@@ -25,15 +25,9 @@ import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
-import ContractChartPage from '@/components/contract/ContractChartPage.vue'
+import type { ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
-import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
 import contractApi, {
-  type ContractChartBucket,
-  type ContractChartBucketContracts,
-  type ContractChartCard,
-  type ContractChartResponse,
   type ContractListResponse,
   type ContractQueryParams,
   type OwnerFilterOption,
@@ -78,8 +72,6 @@ const listRequestId = ref<number>(0)
 const tableData = ref<ContractListResponse[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
 const activeTab = ref('all')
-const displayMode = ref<'table' | 'chart'>('table')
-const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
 
 const search = ref('')
 
@@ -297,7 +289,6 @@ const fetchOwnerFilterOptions = async (): Promise<void> => {
 }
 
 const fetchContractList = async (options?: { append?: boolean }): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') return false
   const append = options?.append === true
   if (!append && isMobile.value) {
     pagination.current = 1
@@ -357,143 +348,11 @@ const fetchContractList = async (options?: { append?: boolean }): Promise<boolea
   }
 }
 
-const contractTabStatuses = ['DRAFT', 'PENDING_REVIEW', 'SIGNED'] as const
-
-const contractTabStatus = computed<string | null>(() => (
-  contractTabStatuses.some((status) => status === activeTab.value) ? activeTab.value : null
-))
-
-const contractEffectiveFilters = computed(() => (
-  contractTabStatus.value === null
-    ? activeFilters.value
-    : withoutFilterFields(activeFilters.value, ['status'])
-))
-
-const chartParams = computed<Omit<ContractQueryParams, 'skip' | 'limit'>>(() => {
-  const serialized = serializeListQuery({
-    filters: contractEffectiveFilters.value,
-    sorts: activeSorts.value,
-  })
-  return {
-    status: contractTabStatus.value,
-    ...(search.value.trim() === '' ? {} : { search: search.value.trim() }),
-    ...serialized,
-  }
-})
-
-const chart = ref<ContractChartResponse | null>(null)
-const chartLoading = ref(false)
-const chartError = ref('')
-const chartBucket = ref<ContractChartBucketContracts | null>(null)
-const chartBucketLoading = ref(false)
-const chartBucketError = ref('')
-const chartBucketRequest = ref<{ card: ContractChartCard, bucket: ContractChartBucket } | null>(null)
-const chartBucketResetToken = ref(0)
-let chartRequestId = 0
-let chartBucketRequestId = 0
-
-const fetchContractChart = async (): Promise<boolean> => {
-  const requestId = ++chartRequestId
-  chartError.value = ''
-  chartLoading.value = true
-  try {
-    const response = await contractApi.getContractChart(chartParams.value)
-    if (requestId !== chartRequestId) return false
-    chart.value = response
-    return true
-  } catch (error) {
-    if (requestId !== chartRequestId) return false
-    chartError.value = toFeedbackError(error, '合同图表').description || '合同图表加载失败，请重试'
-    return false
-  } finally {
-    if (requestId === chartRequestId) chartLoading.value = false
-  }
-}
-
 const refreshActiveContractView = (): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') {
-    closeChartBucket()
-    return fetchContractChart()
-  }
   if (isMobile.value) {
     pagination.current = 1
   }
   return fetchContractList()
-}
-
-const handleDisplayModeChange = (mode: string | number | undefined): void => {
-  if (mode !== 'table' && mode !== 'chart') return
-  if (mode === displayMode.value) return
-  displayMode.value = mode
-  if (mode !== 'chart') closeChartBucket()
-  void refreshActiveContractView()
-}
-
-watch(effectiveDisplayMode, (next, prev) => {
-  if (next === prev) return
-  closeChartBucket()
-  if (next === 'chart') {
-    void fetchContractChart()
-    return
-  }
-  pagination.current = 1
-  void fetchContractList()
-})
-
-watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (effectiveDisplayMode.value === 'chart') closeChartBucket()
-}, { flush: 'sync' })
-
-watch([activeTab, activeFilters, activeSorts, search], () => {
-  if (effectiveDisplayMode.value === 'chart') void fetchContractChart()
-})
-
-const CHART_PAGE_SIZE = 10
-
-const loadChartBucket = async (card: ContractChartCard, bucket: ContractChartBucket, append: boolean): Promise<void> => {
-  const requestId = ++chartBucketRequestId
-  chartBucketRequest.value = { card, bucket }
-  chartBucketError.value = ''
-  chartBucketLoading.value = true
-  const skip = append ? (chartBucket.value?.contracts.length ?? 0) : 0
-  if (!append) chartBucket.value = null
-  try {
-    const response = await contractApi.getContractChartBucket({
-      ...chartParams.value,
-      chart: card.key,
-      bucket: bucket.key,
-      skip,
-      limit: CHART_PAGE_SIZE,
-    })
-    if (requestId !== chartBucketRequestId) return
-    chartBucket.value = append && chartBucket.value !== null
-      ? { ...response, contracts: [...chartBucket.value.contracts, ...response.contracts] }
-      : response
-  } catch (error) {
-    if (requestId !== chartBucketRequestId) return
-    chartBucketError.value = toFeedbackError(error, '合同图表').description || '这一段加载失败，请重试'
-  } finally {
-    if (requestId === chartBucketRequestId) chartBucketLoading.value = false
-  }
-}
-
-const retryChartBucket = (): void => {
-  const request = chartBucketRequest.value
-  if (request) void loadChartBucket(request.card, request.bucket, chartBucket.value !== null)
-}
-
-const loadMoreChartBucket = (): void => {
-  const request = chartBucketRequest.value
-  if (request) void loadChartBucket(request.card, request.bucket, true)
-}
-
-const closeChartBucket = (): void => {
-  chartBucketRequestId += 1
-  chartBucketResetToken.value += 1
-  chartBucketRequest.value = null
-  chartBucket.value = null
-  chartBucketError.value = ''
-  chartBucketLoading.value = false
 }
 
 const customFilterViews = useCustomFilterViews({
@@ -502,8 +361,6 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  activeDisplayMode: displayMode,
-  normalizeDisplayMode: normalizeListChartDisplayMode,
   refresh: refreshActiveContractView,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -631,7 +488,7 @@ async function refreshContractDetailIfOpen(contractId: number | null): Promise<b
 }
 
 function contractViewLabel(): string {
-  return effectiveDisplayMode.value === 'chart' ? '合同图表' : '合同列表'
+  return '合同列表'
 }
 
 function getRefreshFailureDescription(viewRefreshed: boolean, detailRefreshed: boolean): string | undefined {
@@ -870,7 +727,6 @@ defineExpose({
   activeTab,
   activeFilters,
   activeSorts,
-  displayMode,
   viewingContractId,
 })
 
@@ -911,7 +767,6 @@ defineExpose({
       v-model:filters="activeFilters"
       :sorts="activeSorts"
       view-key="contracts.list"
-      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
@@ -962,33 +817,6 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           新增合同
         </Button>
-        <span
-          v-if="canCreateContract"
-          class="h-4 w-px mx-1 bg-border shrink-0"
-          aria-hidden="true"
-        />
-        <ListDisplayModeSwitcher
-          :model-value="displayMode"
-          aria-label="合同展示"
-          @update:model-value="handleDisplayModeChange"
-        />
-      </template>
-      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
-        <ContractChartPage
-          :chart="chart"
-          :loading="chartLoading"
-          :error="chartError"
-          :bucket-contracts="chartBucket"
-          :bucket-loading="chartBucketLoading"
-          :bucket-error="chartBucketError"
-          :bucket-reset-token="chartBucketResetToken"
-          @retry="fetchContractChart"
-          @retry-bucket="retryChartBucket"
-          @open-contract="viewingContractId = $event"
-          @view-bucket="(card, bucket) => loadChartBucket(card, bucket, false)"
-          @load-more="loadMoreChartBucket"
-          @close-bucket="closeChartBucket"
-        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card__header">
@@ -1123,7 +951,7 @@ defineExpose({
       ref="contractDetailSheetRef"
       :contract-id="viewingContractId"
       :visible="viewingContractId !== null"
-      :elevated="chartBucket !== null"
+      :elevated="false"
       @update:visible="(v: boolean) => { if (!v) viewingContractId = null }"
       @refresh="handleContractSheetRefresh"
     />

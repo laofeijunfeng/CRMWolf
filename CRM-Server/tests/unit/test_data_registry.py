@@ -35,6 +35,8 @@ def test_default_and_data_registries_are_unified_with_all_six_themes() -> None:
         "payment",
         "lead",
         "business_journey",
+        "invoice",
+        "customer_activity",
     ]
     assert [theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()] == expected
     assert [theme.key for theme in DATA_SEMANTIC_REGISTRY.themes()] == expected

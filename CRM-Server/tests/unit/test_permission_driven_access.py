@@ -9,7 +9,6 @@ from sqlalchemy import BigInteger, create_engine, event
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
-from app.api import filter_options as filter_options_api
 from app.api import leads as leads_api
 from app.core import deps
 from app.core.database import Base
@@ -69,7 +68,7 @@ def db(tmp_path: Path):
         Team(id=OTHER_TEAM, name="Two", code="TEAM_TWO", owner_id=CREATOR),
     ])
     session.flush()
-    codes = ["lead:assign", "customer:assign", "lead:view:all", "opportunity:create", "sales_dashboard:view:team"]
+    codes = ["lead:assign", "customer:assign", "lead:view:all", "opportunity:create"]
     permissions = {
         code: Permission(id=i, name=code, code=code, resource=code.split(":")[0], action=code.split(":")[1])
         for i, code in enumerate(codes, start=1)
@@ -168,16 +167,3 @@ async def test_assign_lead_rejects_owner_outside_team(db, assign_calls, target):
     assert rejected.value.status_code == 404
     assert assign_calls == []
 
-
-def test_sales_dashboard_owner_filter_lists_opportunity_creators_of_this_team(db):
-    response = filter_options_api.get_filter_owners(
-        resource="sales_dashboard", team_id=TEAM, current_user=_user(db, REGIONAL), db=db
-    )
-    assert [(o.id, o.is_me) for o in response.data] == [(str(REGIONAL), True), (str(REP), False)]
-
-
-def test_sales_dashboard_owner_filter_without_team_view_shows_only_self(db):
-    response = filter_options_api.get_filter_owners(
-        resource="sales_dashboard", team_id=TEAM, current_user=_user(db, REP), db=db
-    )
-    assert [o.id for o in response.data] == [str(REP)]

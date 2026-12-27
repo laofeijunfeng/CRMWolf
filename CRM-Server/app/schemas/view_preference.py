@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 ViewPreferenceScope = Literal["personal", "team"]
 
@@ -20,7 +20,14 @@ class ViewPreferenceConfig(BaseModel):
     sorts: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
     filters: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     density: str | None = Field(None, max_length=20)
-    display_mode: Literal["table", "board", "chart"] | None = None
+    display_mode: Literal["table", "board"] | None = None
+
+    @field_validator("display_mode", mode="before")
+    @classmethod
+    def _normalize_legacy_display_mode(cls, value: Any) -> Any:
+        if value == "chart":
+            return "table"
+        return value
 
 
 class ViewPreferenceSaveRequest(BaseModel):

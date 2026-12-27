@@ -102,7 +102,7 @@ describe('AppLayout user menu', () => {
     }))
   }
 
-  it('disables fixed workspace overflow lock on mobile BusinessJourneys and SalesDashboard while preserving desktop', () => {
+  it('disables fixed workspace overflow lock on mobile BusinessJourneys while preserving desktop and keeping DataDashboards scrollable', () => {
     route.path = '/business-journeys'
     route.name = 'BusinessJourneys'
     stubViewport(true)
@@ -140,8 +140,8 @@ describe('AppLayout user menu', () => {
     expect(wrapper.find('.main-view--fixed').exists()).toBe(true)
     wrapper.unmount()
 
-    route.path = '/sales-dashboard'
-    route.name = 'SalesDashboard'
+    route.path = '/dashboards'
+    route.name = 'DataDashboards'
     stubViewport(true)
     wrapper = mount(AppLayout, {
       global: {
@@ -169,6 +169,6 @@ describe('AppLayout user menu', () => {
       },
     })
 
-    expect(wrapper.find('.main-view--fixed').exists()).toBe(true)
+    expect(wrapper.find('.main-view--fixed').exists()).toBe(false)
   })
 })

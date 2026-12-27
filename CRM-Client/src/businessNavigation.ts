@@ -35,7 +35,7 @@ export const canAccessBusinessPath = (
 
 export const BUSINESS_JOURNEYS_PATH = '/business-journeys'
 export const APPROVALS_PATH = '/approvals'
-export const SALES_DASHBOARD_PATH = '/sales-dashboard'
+export const DATA_DASHBOARD_PATH = '/dashboards'
 
 /**
  * 审批中心入口权限。
@@ -66,7 +66,6 @@ export const APPROVAL_ENTRY_PERMISSIONS: readonly string[] = [
 const NAV_ONLY_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [BUSINESS_JOURNEYS_PATH]: ['customer:view:all', 'customer:view:own', 'opportunity:view:all', 'opportunity:view:own'],
   [APPROVALS_PATH]: APPROVAL_ENTRY_PERMISSIONS,
-  [SALES_DASHBOARD_PATH]: ['sales_dashboard:view:own', 'sales_dashboard:view:team', 'sales_dashboard:view:all'],
 }
 export type BusinessNavPath =
   | '/assistant'
@@ -80,7 +79,7 @@ export type BusinessNavPath =
   | '/payments/plans'
   | '/payments/records'
   | '/invoices'
-  | typeof SALES_DASHBOARD_PATH
+  | typeof DATA_DASHBOARD_PATH
 
 export interface BusinessNavItem {
   label: string
@@ -122,7 +121,7 @@ export const BUSINESS_NAV_GROUPS: readonly BusinessNavGroup[] = [
   },
   {
     label: '数据看板',
-    items: [{ label: '销售看板', path: SALES_DASHBOARD_PATH }],
+    items: [{ label: '数据看板', path: DATA_DASHBOARD_PATH }],
   },
 ]
 

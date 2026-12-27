@@ -23,7 +23,7 @@ router = APIRouter(prefix="/v1/filter-options", tags=["筛选选项"])
     description="获取当前登录用户有权限查看的负责人列表",
 )
 def get_filter_owners(
-    resource: str = Query("customer", description="资源类型：customer、lead、opportunity、contract 或 sales_dashboard"),
+    resource: str = Query("customer", description="资源类型：customer、lead、opportunity 或 contract"),
     team_id: int = Depends(get_current_user_team),
     current_user = Depends(get_current_active_user),
     db: Session = Depends(get_db)
@@ -35,32 +35,13 @@ def get_filter_owners(
         "contract": (Contract, Contract.owner_id, "contract:view:all"),
     }
 
-    if resource != "sales_dashboard" and resource not in resource_config:
+    if resource not in resource_config:
         raise HTTPException(status_code=400, detail="不支持的负责人筛选资源")
 
     permission_codes = {
         permission.code
         for permission in permission_crud.get_user_permissions(db, current_user.id, team_id)
     }
-
-    if resource == "sales_dashboard":
-        has_view_all = (
-            "sales_dashboard:view:team" in permission_codes
-            or "sales_dashboard:view:all" in permission_codes
-        )
-        owners = permission_crud.get_team_users_with_permission(db, team_id, "opportunity:create")
-        if not has_view_all:
-            owners = [user for user in owners if user.id == current_user.id]
-
-        owner_options = []
-        for user in owners:
-            owner_id_str = str(user.id)
-            is_me = user.id == current_user.id
-            display_name = f"{user.name}（我）" if is_me else user.name
-            owner_options.append(OwnerOption(id=owner_id_str, name=display_name, is_me=is_me))
-
-        owner_options.sort(key=lambda x: not x.is_me)
-        return OwnerListResponse(data=owner_options)
 
     owner_model, owner_column, view_all_permission = resource_config[resource]
     has_view_all = view_all_permission in permission_codes

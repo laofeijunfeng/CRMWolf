@@ -145,25 +145,22 @@ describe('DataTable feedback states', () => {
     expect(wrapper.get('.data-table-content').classes()).toContain('data-table-content--page')
   })
 
-  it('keeps fixed card height in chart and board modes so only the replacement region scrolls', async () => {
+  it('keeps fixed card height in board mode so only the replacement region scrolls', async () => {
     const wrapper = mount(DataTable, {
       props: {
         ...baseProps,
         data: [{ name: 'Acme' }],
         heightStrategy: 'fill',
-        viewDisplayMode: 'chart',
+        viewDisplayMode: 'board',
       },
       slots: {
-        replacement: '<div data-testid="chart-replacement">Chart</div>',
+        replacement: '<div data-testid="board-replacement">Board</div>',
       },
     })
 
     const card = wrapper.get('.data-table-card').element as HTMLElement
     expect(card.style.height).toBe('400px')
-    expect(wrapper.find('.data-table-replacement [data-testid="chart-replacement"]').exists()).toBe(true)
-
-    await wrapper.setProps({ viewDisplayMode: 'board' })
-    expect(card.style.height).toBe('400px')
+    expect(wrapper.find('.data-table-replacement [data-testid="board-replacement"]').exists()).toBe(true)
 
     await wrapper.setProps({ heightStrategy: 'page' })
     expect(card.style.height).toBe('')

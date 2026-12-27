@@ -635,16 +635,6 @@ def test_won_opportunity_total_amount_syncs_across_all_journey_views(api_env):
     assert len(customer_journeys) == 1
     assert customer_journeys[0]["amount"] == 150000.0
 
-    # Chart view (summary total_amount and amount_band)
-    chart_resp = api_env.client.get("/v1/business-journeys/chart")
-    assert chart_resp.status_code == 200, chart_resp.text
-    chart_body = chart_resp.json()
-    assert chart_body["summary"]["total_amount"] == 170000.0
-    amount_band_card = next(card for card in chart_body["cards"] if card["key"] == "amount_band")
-    band_100k_500k = next(seg for seg in amount_band_card["segments"] if seg["key"] == "100k_500k")
-    assert band_100k_500k["count"] == 1
-    assert band_100k_500k["amount"] == 150000.0
-
 
 def test_owner_options_contain_only_owners_present_in_visible_rows(api_env):
     seed_journey(api_env, customer_owner="1", opportunity_owner="1")
@@ -781,7 +771,7 @@ def test_board_opportunity_dates_and_last_event_date_are_anded(api_env):
     assert march_early_close.public_id not in _journey_public_ids(response.json())
 
 
-def test_cumulative_progress_range_filters_table_board_chart_and_segment_uniformly(api_env):
+def test_cumulative_progress_range_filters_table_and_board_uniformly(api_env):
     j0 = seed_journey(api_env, win_probability=0)     # 0%
     j20 = seed_journey(api_env, win_probability=40)   # 20%
     j40 = seed_journey(api_env, win_probability=80)   # 40%
@@ -801,21 +791,6 @@ def test_cumulative_progress_range_filters_table_board_chart_and_segment_uniform
     board_resp = api_env.client.get("/v1/business-journeys/board", params=params)
     assert board_resp.status_code == 200, board_resp.text
     assert _journey_public_ids(board_resp.json()) == {j20.public_id, j40.public_id}
-
-    chart_resp = api_env.client.get("/v1/business-journeys/chart", params=params)
-    assert chart_resp.status_code == 200, chart_resp.text
-    assert chart_resp.json()["summary"]["total_count"] == 2
-
-    segment_resp = api_env.client.get(
-        "/v1/business-journeys/chart/segment",
-        params={**params, "card": "amount_band", "segment": "under_100k"},
-    )
-    assert segment_resp.status_code == 200, segment_resp.text
-    segment_body = segment_resp.json()
-    assert segment_body["total"] == 2
-    assert {item["public_id"] for item in segment_body["items"]} == {j20.public_id, j40.public_id}
-    assert j0.public_id not in {item["public_id"] for item in segment_body["items"]}
-    assert j49.public_id not in {item["public_id"] for item in segment_body["items"]}
 
 
 def test_cumulative_progress_range_combines_with_stage_and_rejects_invalid_inputs(api_env):

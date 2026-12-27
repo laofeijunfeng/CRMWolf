@@ -40,35 +40,6 @@
       "status": "active"
     },
     {
-      "id": "GEO-004",
-      "category": "geometry-token",
-      "files": [
-        "CRM-Client/src/components/crmwolf/MetricCard.vue",
-        "CRM-Client/src/components/payment/PaymentRecordChartPage.vue"
-      ],
-      "match": "font-size:\\s*(?:30|25|22)px",
-      "reason": "指标卡与空环形图的大号数字，超出正文字号令牌范围。",
-      "owner": "frontend-platform",
-      "reviewDate": "2027-02-19",
-      "status": "active"
-    },
-    {
-      "id": "GEO-005",
-      "category": "geometry-token",
-      "files": [
-        "CRM-Client/src/components/business-journey/BusinessJourneyChartView.vue",
-        "CRM-Client/src/components/contract/ContractChartPage.vue",
-        "CRM-Client/src/components/customer/CustomerChartPage.vue",
-        "CRM-Client/src/components/opportunity/OpportunityChartPage.vue",
-        "CRM-Client/src/components/payment/PaymentRecordChartPage.vue"
-      ],
-      "match": "(?<![\\w-])h-\\[(?:220|240)px\\]",
-      "reason": "图表画布高度需与 Vis 容器的 :height 数值同步，不是控件高度。",
-      "owner": "frontend-platform",
-      "reviewDate": "2027-02-19",
-      "status": "active"
-    },
-    {
       "id": "GEO-006",
       "category": "geometry-token",
       "files": [

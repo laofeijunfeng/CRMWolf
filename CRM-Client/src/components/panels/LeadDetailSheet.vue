@@ -87,6 +87,7 @@ import { formatDateRelative, formatLocalDate } from '@/utils/format'
 interface Props {
   leadId: string | null
   visible: boolean
+  elevated?: boolean
 }
 
 const props = defineProps<Props>()
@@ -371,7 +372,7 @@ watch(
 
 <template>
   <!-- 线索详情抽屉 -->
-  <DetailSheetSurface :open="visible" @update:open="$emit('update:visible', $event)">
+  <DetailSheetSurface :open="visible" v-bind="elevated ? { elevated: true } : {}" @update:open="$emit('update:visible', $event)">
       <!-- 移动端统一详情顶栏（仅 < 768px 展示） -->
       <MobileDetailBar
         title="线索详情"

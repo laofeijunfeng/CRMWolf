@@ -46,13 +46,11 @@
 | ListFilterPopover | crmwolf | candidate | 列表筛选 | — | 待补 |
 | ListSortPopover | crmwolf | candidate | 列表排序 | — | 待补 |
 | ColumnConfigPopover | crmwolf | candidate | 列配置 | — | 待补 |
-| ListDisplayModeSwitcher | crmwolf | candidate | 列表/看板/图表模式切换 | — | 待补 |
+| ListDisplayModeSwitcher | crmwolf | candidate | 列表/看板模式切换 | — | 待补 |
 | ListViewStateSummary、ListAdvancedTools | crmwolf | candidate | 无框筛选/排序激活状态条；列表高级工具容器 | — | 待补 |
 | TableRowContextMenuContent | crmwolf | candidate | 表格行右键与 Shift+F10 菜单 | — | 待补 |
 | MultiSelect | crmwolf | candidate | 多选 | — | 待补 |
 | ListCard | crmwolf | restricted | 列表卡片（仅非抽屉页面；详情抽屉内改用行型库） | DetailRowList | [列表卡片](list-card.md) |
-| MetricCard | crmwolf | candidate | 指标卡片 | — | 待补 |
-| AreaTrendChart | crmwolf | candidate | 趋势图 | — | 待补 |
 | AmountText | crmwolf | candidate | 金额文本 | — | 待补 |
 | CopyableText | crmwolf | candidate | 可复制文本 | — | 待补 |
 | FileAttachment | crmwolf | candidate | 附件 | — | 待补 |
@@ -63,7 +61,6 @@
 | DetailSheet | ui | candidate | 详情抽屉（`ui/detail-sheet`），页面可直接使用 | `ui/sheet` | [详情抽屉](detail-sheet.md) |
 | DetailSheetHead、DetailHero、DetailInfoStrip、DetailSplitSheet、DetailSplitHeader、EntryRow、EntryRecordRow、PaperList、DetailGroup、DetailRowList、PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow | ui | candidate | 纸面抽屉骨架（单栏 + 两级并排）、入口行、纸面清单与行型库（`ui/detail-sheet`） | DetailColumns（两等栏容器，已删除）、DetailSheetSectionCard、抽屉内 ListCard | [纸面骨架与行型库](detail-sheet-rows.md) |
 | MobileMonogram、MobileStatusDot、MobileAttributeCard、MobileInfiniteSentinel | crmwolf | candidate | 仅窄视口：软渐变首字头像 / 单焦点状态圆点 / 详情属性卡片 / 无限滚动哨兵 | — | 待补 |
-| ChartPageShell、ChartCardFrame、ChartBucketActionList、ChartBucketDialog | crmwolf/chart | candidate | 分析图表页壳层 / 卡片框架 / 分桶动作列表 / 分桶明细钻取弹窗 | — | 待补 |
 ## 反馈
 
 | 组件 | 层 | 状态 | 用途 | 替代 | 契约 |

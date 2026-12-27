@@ -32,6 +32,7 @@ interface RecordContentExpose {
 interface Props {
   planId: number | null
   visible: boolean
+  elevated?: boolean
 }
 
 const props = defineProps<Props>()
@@ -150,6 +151,7 @@ async function handleFocusRefresh(): Promise<void> {
   <DetailSheetSurface
     v-model:open="visibleModel"
     :split="splitMode === 'split'"
+    v-bind="elevated ? { elevated: true } : {}"
     @escape-key-down="handleEscape"
   >
     <DetailSplitSheet

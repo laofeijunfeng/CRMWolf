@@ -67,9 +67,38 @@ const routes: RouteRecordRaw[] = [
     children: [
       {
         path: 'sales-dashboard',
-        name: 'SalesDashboard',
-        component: () => import('@/views/SalesDashboard.vue'),
-        meta: { requiresAuth: true, title: '销售看板' }
+        name: 'SalesDashboardRedirect',
+        redirect: '/dashboards'
+      },
+      {
+        path: 'dashboards',
+        name: 'DataDashboards',
+        component: () => import('@/views/DataDashboards.vue'),
+        meta: { requiresAuth: true, title: '数据看板' }
+      },
+      {
+        path: 'dashboards/directory',
+        name: 'DataDashboardDirectory',
+        component: () => import('@/views/DataDashboards.vue'),
+        meta: { requiresAuth: true, title: '全部看板', dashboardMode: 'directory' }
+      },
+      {
+        path: 'dashboards/:boardId',
+        name: 'DataDashboardDetail',
+        component: () => import('@/views/DataDashboards.vue'),
+        meta: { requiresAuth: true, title: '数据看板' }
+      },
+      {
+        path: 'dashboards/:boardId/charts/new',
+        name: 'DashboardChartCreate',
+        component: () => import('@/views/DashboardChartEditor.vue'),
+        meta: { requiresAuth: true, title: '新建图表', hideSidebar: true }
+      },
+      {
+        path: 'dashboards/:boardId/charts/:widgetId/edit',
+        name: 'DashboardChartEdit',
+        component: () => import('@/views/DashboardChartEditor.vue'),
+        meta: { requiresAuth: true, title: '编辑图表', hideSidebar: true }
       },
       {
         path: 'business-journeys',

@@ -365,43 +365,6 @@ class OpportunityListResponse(OpportunityResponse):
     contract_unavailable_reason: str | None = Field(None, description="新建合同时不可选的原因。可创建时为空")
 
 
-class OpportunityChartPreview(BaseModel):
-    id: str
-    name: str
-    customer_name: str | None = None
-    owner_name: str | None = None
-    amount: float
-    expected_closing_date: date | None = None
-
-
-class OpportunityChartBucket(BaseModel):
-    key: str
-    label: str
-    count: int
-    amount: float
-    ratio: float
-    amount_ratio: float
-    preview: list[OpportunityChartPreview]
-    preview_total: int
-
-
-class OpportunityChartCard(BaseModel):
-    key: str
-    buckets: list[OpportunityChartBucket]
-
-
-class OpportunityChartResponse(BaseModel):
-    population: int
-    total_amount: float
-    cards: list[OpportunityChartCard]
-
-
-class OpportunityChartBucketOpportunities(BaseModel):
-    chart: str
-    bucket: str
-    total: int
-    opportunities: list[OpportunityChartPreview]
-
 
 
 class MessageResponse(BaseModel):

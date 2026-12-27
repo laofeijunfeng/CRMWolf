@@ -24,17 +24,9 @@ import { Button } from '@/components/ui/button'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import { normalizeListChartDisplayMode, type ViewPreferenceConfig } from '@/api/viewPreference'
+import type { ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import PaymentRecordChartPage from '@/components/payment/PaymentRecordChartPage.vue'
-import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
-import type {
-  PaymentRecordChartBucket,
-  PaymentRecordChartBucketRecords,
-  PaymentRecordChartCard,
-  PaymentRecordChartResponse,
-} from '@/schemas/paymentRecordChart'
 import PaymentRecordDetailSheet from '@/components/panels/PaymentRecordDetailSheet.vue'
 import EditRecordDialog from '@/components/dialogs/EditRecordDialog.vue'
 import paymentApi, {
@@ -75,7 +67,6 @@ const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<PaymentRecordWithDetails[]>([])
 const selectedRecord = ref<PaymentRecordWithDetails | null>(null)
-const selectedChartRecordId = ref<number | null>(null)
 const detailSheetVisible = ref(false)
 const editDialogOpen = ref(false)
 const editSubmitting = ref(false)
@@ -85,8 +76,6 @@ const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
 const search = ref('')
-const displayMode = ref<'table' | 'chart'>('table')
-const effectiveDisplayMode = computed<'table' | 'chart'>(() => (isMobile.value ? 'table' : displayMode.value))
 const ownRecordScope = ref(false)
 const pagination = reactive({
   current: 1,
@@ -346,7 +335,6 @@ const canDeleteRecordRow = (row: PaymentRecordWithDetails): boolean => {
 
 // ==================== Methods ====================
 const fetchPaymentRecords = async (options?: { append?: boolean }): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') return false
   const append = options?.append === true
   if (!append && isMobile.value) {
     pagination.current = 1
@@ -425,135 +413,11 @@ const recordEffectiveFilters = computed(() => (
     : withoutFilterFields(activeFilters.value, ['approval_status'])
 ))
 
-const chart = ref<PaymentRecordChartResponse | null>(null)
-const chartLoading = ref(false)
-const chartError = ref('')
-const chartBucket = ref<PaymentRecordChartBucketRecords | null>(null)
-const chartBucketLoading = ref(false)
-const chartBucketError = ref('')
-const chartBucketRequest = ref<{ card: PaymentRecordChartCard, bucket: PaymentRecordChartBucket } | null>(null)
-let chartRequestId = 0
-let chartBucketRequestId = 0
-const chartBucketResetToken = ref(0)
-const CHART_PAGE_SIZE = 10
-
-const chartQuery = (): PaymentRecordListParams => {
-  const serialized = serializeListQuery({
-    filters: recordEffectiveFilters.value,
-    sorts: activeSorts.value,
-  })
-  return {
-    ...(recordTabApprovalStatus.value === null ? {} : { approval_status: recordTabApprovalStatus.value }),
-    ...(search.value.trim() === '' ? {} : { search: search.value.trim() }),
-    ...serialized,
-  }
-}
-
-const closeChartBucket = (): void => {
-  chartBucketRequestId += 1
-  chartBucketResetToken.value += 1
-  chartBucketRequest.value = null
-  chartBucket.value = null
-  chartBucketError.value = ''
-  chartBucketLoading.value = false
-}
-
-const fetchPaymentChart = async (): Promise<boolean> => {
-  const requestId = ++chartRequestId
-  chartError.value = ''
-  chartLoading.value = true
-  try {
-    const response = await paymentApi.getPaymentRecordChart(chartQuery())
-    if (requestId !== chartRequestId) return false
-    chart.value = response
-    return true
-  } catch (error) {
-    if (requestId !== chartRequestId) return false
-    chartError.value = toFeedbackError(error, '回款图表').description || '回款图表加载失败，请重试'
-    return false
-  } finally {
-    if (requestId === chartRequestId) chartLoading.value = false
-  }
-}
-
-const loadChartBucket = async (card: PaymentRecordChartCard, bucket: PaymentRecordChartBucket, append: boolean): Promise<void> => {
-  const requestId = ++chartBucketRequestId
-  chartBucketRequest.value = { card, bucket }
-  chartBucketError.value = ''
-  chartBucketLoading.value = true
-  const skip = append ? (chartBucket.value?.records.length ?? 0) : 0
-  if (!append) chartBucket.value = null
-  try {
-    const response = await paymentApi.getPaymentRecordChartRecords({
-      ...chartQuery(),
-      chart: card.key,
-      bucket: bucket.key,
-      skip,
-      limit: CHART_PAGE_SIZE,
-    })
-    if (requestId !== chartBucketRequestId) return
-    chartBucket.value = append && chartBucket.value !== null
-      ? { ...response, records: [...chartBucket.value.records, ...response.records] }
-      : response
-  } catch (error) {
-    if (requestId !== chartBucketRequestId) return
-    chartBucketError.value = toFeedbackError(error, '回款图表').description || '这一段回款加载失败，请重试'
-  } finally {
-    if (requestId === chartBucketRequestId) chartBucketLoading.value = false
-  }
-}
-
-const openChartBucket = (card: PaymentRecordChartCard, bucket: PaymentRecordChartBucket): Promise<void> => (
-  loadChartBucket(card, bucket, false)
-)
-
-const loadMoreChartBucket = (): Promise<void> => {
-  const request = chartBucketRequest.value
-  if (request === null) return Promise.resolve()
-  return loadChartBucket(request.card, request.bucket, true)
-}
-
-const openChartRecord = (recordId: number): void => {
-  if (!Number.isInteger(recordId) || recordId <= 0) return
-  selectedRecord.value = null
-  selectedChartRecordId.value = recordId
-  detailSheetVisible.value = true
-}
-
-const refreshActivePaymentRecordView = (): Promise<boolean> => {
-  if (effectiveDisplayMode.value === 'chart') {
-    closeChartBucket()
-    return fetchPaymentChart()
-  }
-  return fetchPaymentRecords()
-}
+const refreshActivePaymentRecordView = (): Promise<boolean> => fetchPaymentRecords()
 
 const refreshTableQuery = (): void => {
   void refreshActivePaymentRecordView()
 }
-
-const handleDisplayModeChange = (mode: string | number): void => {
-  if (mode !== 'table' && mode !== 'chart') return
-  if (mode === displayMode.value) return
-  displayMode.value = mode
-  if (mode !== 'chart') closeChartBucket()
-  void refreshActivePaymentRecordView()
-}
-
-watch(effectiveDisplayMode, (next, prev) => {
-  if (next === prev) return
-  closeChartBucket()
-  if (next === 'chart') {
-    void fetchPaymentChart()
-    return
-  }
-  pagination.current = 1
-  void fetchPaymentRecords()
-})
-
-watch([activeTab, activeFilters, activeSorts, search, ownRecordScope], () => {
-  if (effectiveDisplayMode.value === 'chart') void refreshActivePaymentRecordView()
-})
 
 const customFilterViews = useCustomFilterViews({
   viewKey: 'payment-records.list',
@@ -561,8 +425,6 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  activeDisplayMode: displayMode,
-  normalizeDisplayMode: normalizeListChartDisplayMode,
   refresh: refreshActivePaymentRecordView,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -665,7 +527,6 @@ const handleCreateRecord = (): void => {
 }
 
 const handleViewDetail = (record: PaymentRecordWithDetails): void => {
-  selectedChartRecordId.value = null
   selectedRecord.value = record
   detailSheetVisible.value = true
 }
@@ -698,7 +559,6 @@ const handleDetailSheetVisibleChange = (visible: boolean): void => {
   detailSheetVisible.value = visible
   if (!visible && !editDialogOpen.value) {
     selectedRecord.value = null
-    selectedChartRecordId.value = null
   }
 }
 
@@ -775,12 +635,11 @@ const handleDelete = async (record: PaymentRecordWithDetails): Promise<void> => 
   deletingRecordIds.value = new Set(deletingRecordIds.value).add(record.id)
   try {
     await paymentApi.deletePaymentRecord(record.id)
-    if (selectedRecord.value?.id === record.id || selectedChartRecordId.value === record.id) {
+    if (selectedRecord.value?.id === record.id) {
       detailSheetVisible.value = false
       editDialogOpen.value = false
       isResubmitMode.value = false
       selectedRecord.value = null
-      selectedChartRecordId.value = null
     }
     const refreshed = await refreshActivePaymentRecordView()
     toast.success(`回款记录“${recordLabel}”已删除`, refreshed ? undefined : {
@@ -891,7 +750,6 @@ defineExpose({
   tabs,
   activeFilters,
   activeSorts,
-  displayMode,
   selectedRecord,
   detailSheetVisible,
   ownRecordScope,
@@ -919,7 +777,6 @@ defineExpose({
       :page-size="pagination.pageSize"
       :total="pagination.total"
       view-key="payment-records.list"
-      :view-display-mode="effectiveDisplayMode"
       :effective-filters="effectiveFilters"
       :view-applying="customFilterViews.applying.value"
       :view-apply-error="customFilterViews.applyError.value"
@@ -984,34 +841,6 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           登记回款
         </Button>
-        <span
-          v-if="canCreateRecord && !isMobile"
-          class="h-4 w-px mx-1 bg-border shrink-0"
-          aria-hidden="true"
-        />
-        <ListDisplayModeSwitcher
-          v-if="!isMobile"
-          :model-value="displayMode"
-          aria-label="回款展示"
-          @update:model-value="handleDisplayModeChange"
-        />
-      </template>
-      <template v-if="effectiveDisplayMode === 'chart'" #replacement>
-        <PaymentRecordChartPage
-          :chart="chart"
-          :loading="chartLoading"
-          :error="chartError"
-          :bucket-records="chartBucket"
-          :bucket-loading="chartBucketLoading"
-          :bucket-error="chartBucketError"
-          :reset-token="chartBucketResetToken"
-          @retry="fetchPaymentChart"
-          @open-record="openChartRecord"
-          @view-bucket="openChartBucket"
-          @retry-bucket="openChartBucket"
-          @load-more="loadMoreChartBucket"
-          @close-bucket="closeChartBucket"
-        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card__header">
@@ -1185,9 +1014,9 @@ defineExpose({
     </DataTable>
 
     <PaymentRecordDetailSheet
-      :record-id="selectedChartRecordId ?? selectedRecord?.id ?? null"
+      :record-id="selectedRecord?.id ?? null"
       :visible="detailSheetVisible"
-      :elevated="chartBucket !== null"
+      :elevated="false"
       :record="selectedRecord"
       :stage-name="selectedRecord?.stage_name ?? ''"
       :approval="selectedRecord?.approval ?? null"

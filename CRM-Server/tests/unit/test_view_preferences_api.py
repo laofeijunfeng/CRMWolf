@@ -289,8 +289,20 @@ def test_custom_view_list_skips_a_stored_display_mode_this_contract_cannot_read(
         user_id=1,
         view_key="business-journeys.list",
         scope="personal",
+        preference_key="custom:unsupported",
+        name="无效展示模式",
+        is_default=0,
+        config_json='{"version": 1, "columns": [], "filters": [], "sorts": [], "display_mode": "cards"}',
+        created_by=1,
+        updated_by=1,
+    ))
+    db_session.add(ViewPreference(
+        team_id=1,
+        user_id=1,
+        view_key="business-journeys.list",
+        scope="personal",
         preference_key="custom:chart",
-        name="图表视图",
+        name="旧图表视图",
         is_default=0,
         config_json='{"version": 1, "columns": [], "filters": [], "sorts": [], "display_mode": "chart"}',
         created_by=1,
@@ -309,7 +321,11 @@ def test_custom_view_list_skips_a_stored_display_mode_this_contract_cannot_read(
     response = client.get("/api/v1/view-preferences/business-journeys.list/custom-views")
 
     assert response.status_code == 200
-    assert [item["name"] for item in response.json()["items"]] == ["表格视图"]
+    items = response.json()["items"]
+    assert [(item["name"], item["config"]["display_mode"]) for item in items] == [
+        ("旧图表视图", "table"),
+        ("表格视图", "table"),
+    ]
 
 
 def test_view_preference_rejects_unknown_display_mode(client):
