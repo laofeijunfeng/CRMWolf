@@ -83,6 +83,18 @@
               </Button>
             </div>
 
+            <!-- 移动端全站搜索放大镜入口（仅 <768px 显示） -->
+            <Button
+              variant="ghost"
+              size="icon"
+              class="header-search-btn"
+              aria-label="全站搜索"
+              data-testid="mobile-global-search-trigger"
+              @click="globalSearchStore.openModal()"
+            >
+              <Search class="header-circle-icon" aria-hidden="true" />
+            </Button>
+
             <!-- 移动端保留最高优先级操作，其余进入更多菜单 -->
             <div v-if="visibleHeaderActions.length > 0" class="header-actions-mobile">
               <Button
@@ -173,6 +185,9 @@
     </SidebarInset>
 
     <MobileBottomNav v-show="!mobileBottomNavHidden" />
+    <GlobalSearchModal />
+    <GlobalSearchDetailHost />
+
 
   </SidebarProvider>
 </template>
@@ -205,6 +220,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   MoreHorizontal,
+  Search,
 } from 'lucide-vue-next'
 import ApprovalIcon from '@/components/ApprovalIcon.vue'
 import PermissionStatusBanner from '@/components/PermissionStatusBanner.vue'
@@ -214,6 +230,9 @@ import { TopBarTabs } from '@/components/crmwolf'
 import { logger } from '@/utils/logger'
 import { watchAssistantBackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import GlobalSearchModal from '@/components/global-search/GlobalSearchModal.vue'
+import GlobalSearchDetailHost from '@/components/global-search/GlobalSearchDetailHost.vue'
+import { useGlobalSearchStore } from '@/stores/globalSearch'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 
 const router = useRouter()
@@ -221,6 +240,7 @@ const route = useRoute()
 const userStore = useUserStore()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
+const globalSearchStore = useGlobalSearchStore()
 const pageTitleStore = usePageTitleStore()
 const headerStore = useHeaderStore()
 const dashboardStore = useDashboardStore()
@@ -347,6 +367,34 @@ const handleTabChange = (key: string): void => {
   // Emit custom event that page components can listen to via router events or direct callback
   // The page component should watch headerStore.activeTab for changes
 }
+
+const handleGlobalSearchKeydown = (event: KeyboardEvent): void => {
+  if (event.isComposing || event.keyCode === 229) return
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    globalSearchStore.toggleModal()
+    return
+  }
+  if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !globalSearchStore.modalOpen) {
+    const target = event.target
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'))
+    ) {
+      return
+    }
+    event.preventDefault()
+    globalSearchStore.openModal()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalSearchKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalSearchKeydown)
+})
 
 onUnmounted(watchAssistantBackgroundTurn(router))
 watch(() => teamStore.switchRevision, () => {
@@ -622,6 +670,10 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 }
 
 // Header Buttons
+.header-search-btn {
+  display: none;
+}
+
 .header-back-btn,
 .header-left-btn,
 .header-more-btn {
@@ -812,7 +864,11 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 
   .header-back-btn,
   .header-left-btn,
+  .header-search-btn,
   .header-more-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     position: relative;
     width: 38px;
     height: 38px;

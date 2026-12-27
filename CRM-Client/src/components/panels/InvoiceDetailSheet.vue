@@ -114,6 +114,7 @@ import type { ApprovalSourceContext } from '@/types/approvalSource'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
+import { reportRecentViewSilently } from '@/stores/globalSearch'
 import { confirmDialog, confirmDiscardChanges } from '@/utils/confirmDialog'
 import { handleApiError } from '@/utils/errorHandler'
 import { buildInvoiceDownloadFileName } from '@/utils/invoiceFileName'
@@ -1527,6 +1528,9 @@ watch(
       // 再从列表打开（或换了发票）时是一级单抽屉：上次的右栏不还原
       focus.value = null
       void fetchInvoiceDetail(invoiceId)
+      if (!props.embedded && props.sourceApproval === null) {
+        reportRecentViewSilently('invoice', invoiceId)
+      }
     } else {
       resetState()
     }

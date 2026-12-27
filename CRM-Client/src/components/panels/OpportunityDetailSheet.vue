@@ -20,6 +20,7 @@ import type { DealJourneyLink } from '@/types/dealJourneyLink'
 import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
+import { reportRecentViewSilently } from '@/stores/globalSearch'
 
 /** 内容组件暴露给宿主的两样：刷新与路径第一段用的名字 */
 interface OpportunityContentExpose {
@@ -87,9 +88,18 @@ const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handle
   })
 
 /** 再从列表打开（或换了商机）时是一级单抽屉：上次的右栏不还原 */
-watch([(): boolean => props.visible, (): string | null => props.opportunityId], ([visible]): void => {
-  if (visible) focus.value = null
-})
+watch(
+  [(): boolean => props.visible, (): string | null => props.opportunityId],
+  ([visible, opportunityId]): void => {
+    if (visible) {
+      focus.value = null
+      if (opportunityId !== null && !props.embedded && props.sourceApproval === null) {
+        reportRecentViewSilently('opportunity', opportunityId)
+      }
+    }
+  },
+  { immediate: true },
+)
 
 /** 抬头「所属旅程」：审批只读来源不跳；手机沿用跳客户页；电脑端开在右栏 */
 function handleViewJourney(link: DealJourneyLink): void {

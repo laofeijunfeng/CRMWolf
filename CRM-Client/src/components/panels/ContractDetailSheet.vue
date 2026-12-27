@@ -21,6 +21,7 @@ import type { DealJourneyLink } from '@/types/dealJourneyLink'
 import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
+import { reportRecentViewSilently } from '@/stores/globalSearch'
 
 /** 内容组件暴露给宿主的：刷新、路径第一段用的名字、关闭行行尾的「问助手」 */
 interface ContractContentExpose {
@@ -94,9 +95,18 @@ const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handle
   })
 
 /** 再从列表打开（或换了合同）时是一级单抽屉：上次的右栏不还原 */
-watch([(): boolean => props.visible, (): number | null => props.contractId], ([visible]): void => {
-  if (visible) focus.value = null
-})
+watch(
+  [(): boolean => props.visible, (): number | null => props.contractId],
+  ([visible, contractId]): void => {
+    if (visible) {
+      focus.value = null
+      if (contractId !== null && !props.embedded && props.sourceApproval === null) {
+        reportRecentViewSilently('contract', contractId)
+      }
+    }
+  },
+  { immediate: true },
+)
 
 /** 抬头「所属旅程」：审批只读来源不跳；手机沿用跳客户页；电脑端开在右栏 */
 function handleViewJourney(link: DealJourneyLink): void {
