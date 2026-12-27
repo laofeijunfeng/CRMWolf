@@ -23,16 +23,14 @@ from app.services.assistant.activity_channel import (
     FOLLOW_UP_KINDS,
     MEETING_KINDS,
     kind_choice_candidates,
-    kind_hint,
     selected_kind,
 )
 from app.services.assistant.contracts import TaskDraft, TaskWaiting
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
     AssistantInput,
-    NextActionDecision,
 )
-from app.services.assistant.llm_contracts import StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, StructureDraftResult
 from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_draft
 
 
@@ -41,27 +39,16 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
-class StubChooser:
-    """Deterministic fake for the Agent-LLM seam."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def choose(self, task):
-        self.calls += 1
-        return NextActionDecision(action="end", parameters={})
-
-
 class RecordingStructurer:
-    """Classify must never run once the user picked a concrete kind."""
+    """The reading says another kind; the kind the user picked is the one structured."""
 
     def __init__(self) -> None:
-        self.classify_calls = 0
+        self.read_calls = 0
         self.structured_kinds: list[str] = []
 
-    async def classify(self, db, *, team_id, user_text):
-        self.classify_calls += 1
-        raise AssertionError("a chosen kind must not be re-classified")
+    async def read(self, db, *, team_id, user_text, question=None):
+        self.read_calls += 1
+        return ActivityReading(kind="FOLLOW_UP", reason="the reading would mislead")
 
     async def structure(self, db, *, team_id, kind, user_text):
         self.structured_kinds.append(kind)
@@ -116,7 +103,6 @@ def _kind_task(session, **overrides):
                 question_id="q_kind",
                 prompt="这次沟通属于哪种活动？",
                 candidates=kind_choice_candidates(),
-                hint="原文提到：微信",
             ),
             action_actor="SYSTEM",
             action_name="ask_activity_kind",
@@ -151,13 +137,6 @@ def test_kind_choices_are_the_seven_concrete_kinds() -> None:
     assert "FOLLOW_UP" not in CANONICAL_KINDS
 
 
-def test_kind_hint_names_the_channels_the_text_mentioned() -> None:
-    assert kind_hint("今天微信沟通完，下午又开了线上会议") == "原文提到：微信、线上会议"
-    assert kind_hint("打了电话，也在企业微信上聊了，还发邮件确认") == "原文提到：电话、微信、邮件"
-    assert kind_hint("今天和客户聊了很多") is None
-    assert kind_hint("") is None
-
-
 def test_selected_kind_keeps_same_family_options() -> None:
     follow_up = selected_kind("WECHAT_FOLLOW_UP")
     assert follow_up.kind == "WECHAT_FOLLOW_UP"
@@ -178,7 +157,7 @@ def test_selected_kind_keeps_same_family_options() -> None:
 
 async def test_out_of_range_kind_keeps_the_card_with_the_seven_choices(db_session) -> None:
     task = _kind_task(db_session)
-    coordinator = AssistantCoordinator(StubChooser())
+    coordinator = AssistantCoordinator()
 
     current = task
     for rejected in ("FOLLOW_UP", "VIDEO_CALL"):
@@ -198,7 +177,7 @@ async def test_out_of_range_kind_keeps_the_card_with_the_seven_choices(db_sessio
 async def test_offline_meeting_choice_structures_with_the_meeting_schema(db_session) -> None:
     task = _kind_task(db_session)
     structurer = RecordingStructurer()
-    coordinator = AssistantCoordinator(StubChooser(), structurer=structurer)
+    coordinator = AssistantCoordinator(structurer=structurer)
 
     outcome = await coordinator.handle_task(
         db_session, task, AssistantInput(kind="submit_field", choice="OFFLINE_MEETING")
@@ -208,6 +187,6 @@ async def test_offline_meeting_choice_structures_with_the_meeting_schema(db_sess
     draft = load_draft(outcome.task)
     assert draft.channel_kind == "OFFLINE_MEETING"
     assert draft.channel_status_label == "已选择"
-    assert structurer.classify_calls == 0
+    assert structurer.read_calls == 1
     assert structurer.structured_kinds == ["OFFLINE_MEETING"]
     assert outcome.reply.waiting is None or outcome.reply.waiting.type != AssistantWaitingType.ACTIVITY_KIND

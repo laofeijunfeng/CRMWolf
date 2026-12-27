@@ -1,128 +1,199 @@
-"""Execution evidence requires an unambiguous deadline and the current action."""
+"""The evidence of the next step is the sales time the reading resolved, checked against the stored bundle."""
 # ruff: noqa: RUF001
 
-from copy import deepcopy
 from datetime import datetime
 
 import pytest
 
 from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence, validate_action_evidence
 from app.services.assistant.contracts import DraftField, TaskDraft
+from app.services.assistant.llm_contracts import ActivityReading, ModelDraftAction, TimeSlotReading
+from app.services.assistant.time_reading import attach_reading_evidence
 
-ANCHOR = datetime(2026, 10, 8, 23, 59)
+ANCHOR = datetime(2026, 12, 23, 10)
+TEXT = "今天给河南双汇的张工打了电话，我们 12 月 29 日前把方案发过去。"
+DATED = ActivityReading(
+    kind="PHONE_FOLLOW_UP",
+    next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="把方案发过去"),
+)
 
 
-def _meeting(source, *, owner="我", due="下周三", action="发方案"):
+def _draft(reading: ActivityReading | None = None) -> TaskDraft:
     draft = TaskDraft(
-        next_action=DraftField(status="CANDIDATE", value=f"{owner}{action}"),
-        content_json={"action_items": [{"item_id": "act_send", "owner": owner, "action": action, "due_date": due}]},
-        source_records=[SourceSegment(segment_id="seg_original", text=source, recorded_at=ANCHOR)],
-        source_segments=[source],
+        next_action=DraftField(status="CANDIDATE", value="把方案发过去"),
+        content_json={"content": TEXT},
+        source_segments=[TEXT],
+        source_records=[SourceSegment(segment_id="seg_1", text=TEXT, recorded_at=ANCHOR)],
     )
-    reconcile_action_evidence(draft, "ONLINE_MEETING")
+    attach_reading_evidence(draft, reading if reading is not None else DATED, source_text=TEXT)
     return draft
 
 
-@pytest.mark.parametrize(
-    "expression",
-    ["下周三左右", "下周三下午", "下周三下午大概三点", "下周三下午三点左右", "大约下周三", "下周三到下周五"],
-)
-def test_partial_or_uncertain_deadline_never_authorizes_a_task(expression):
-    source = f"我{expression}发方案"
-    draft = _meeting(source, due=expression)
-    assert draft.content_json["action_evidence"][0]["resolution_status"] != "RESOLVED"
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
+def _active(draft: TaskDraft) -> list[dict]:
+    return [item for item in draft.content_json["action_evidence"] if item["state"] == "ACTIVE"]
 
 
-@pytest.mark.parametrize("owner,source", [("", "下周三发方案"), ("我", "我确认预算，小王下周三发方案")])
-def test_missing_or_unrelated_owner_never_authorizes_a_task(owner, source):
-    draft = _meeting(source, owner=owner)
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
+def test_the_resolved_sales_time_is_the_evidence_of_the_next_step() -> None:
+    draft = _draft()
 
-
-@pytest.mark.parametrize("change", ["removed", "owner", "action", "date", "none", "duplicate_id"])
-def test_stale_sidecar_cannot_authorize_changed_or_removed_canonical_action(change):
-    source = "我下周三发方案"
-    draft = _meeting(source)
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is not None
-    content = deepcopy(draft.content_json)
-    if change == "removed":
-        content["action_items"] = []
-    elif change == "none":
-        content["next_action_absence_reason"] = "客户内部盘点，批准前不安排下一步"
-        content["action_items"] = []
-    elif change == "duplicate_id":
-        content["action_items"].append(deepcopy(content["action_items"][0]))
-    else:
-        field, value = {"owner": ("owner", "小王"), "action": ("action", "审预算"), "date": ("due_date", "下周五")}[
-            change
-        ]
-        content["action_items"][0][field] = value
-    assert validate_action_evidence(content, "act_send", source_content=source) is None
-
-
-def test_removed_action_retires_active_evidence_without_erasing_original_quote():
-    source = "我下周三发方案"
-    draft = _meeting(source)
-    draft.content_json["action_items"] = []
-    reconcile_action_evidence(draft, "ONLINE_MEETING")
-    evidence = draft.content_json["action_evidence"][0]
-    assert evidence["state"] == "SUPERSEDED"
-    assert evidence["evidence_quote"] == source
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
-
-
-def test_model_deadline_conflicting_with_source_does_not_authorize_a_task():
-    source = "我下周三发方案"
-    draft = _meeting(source, due="2026-10-16")
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
-
-
-def test_follow_up_summary_binds_only_its_explicit_subject_and_original_deadline():
-    source = "我下周三下午三点发方案"
-    draft = TaskDraft(
-        next_action=DraftField(status="CANDIDATE", value="我发方案"),
-        next_follow_time=DraftField(status="CANDIDATE", value="下周三下午三点"),
-        content_json={"next_action": "我发方案", "next_follow_time_text": "下周三下午三点"},
-        source_records=[SourceSegment(segment_id="seg_follow_up", text=source, recorded_at=ANCHOR)],
-        source_segments=[source],
-    )
     reconcile_action_evidence(draft, "FOLLOW_UP")
-    evidence = draft.content_json["action_evidence"][0]
-    validated = validate_action_evidence(draft.content_json, evidence["action_id"], source_content=source)
-    assert validated is not None
-    assert (validated.action, validated.owner, validated.due_at) == ("发方案", "我", datetime(2026, 10, 14, 15))
-    draft.content_json["next_action"] = "客户自行审预算"
-    assert validate_action_evidence(draft.content_json, evidence["action_id"], source_content=source) is None
+
+    assert len(_active(draft)) == 1
+    evidence = _active(draft)[0]
+    assert (evidence["action"], evidence["owner"], evidence["due_date"]) == ("把方案发过去", "我", "12 月 29 日前")
+    assert evidence["due_at"] == "2026-12-29T00:00:00" and evidence["granularity"] == "DATE"
+    checked = validate_action_evidence(draft.content_json, evidence["action_id"], source_content=TEXT)
+    assert checked is not None and checked.due_at == datetime(2026, 12, 29)
 
 
-@pytest.mark.parametrize("source", ["我发方案，小王下周三审预算", "我发方案，客户下周三答复"])
-def test_other_subject_deadline_cannot_authorize_my_undated_action(source):
-    draft = _meeting(source)
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
+def test_evidence_that_no_longer_matches_the_bundle_or_the_source_authorizes_nothing() -> None:
+    draft = _draft()
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+    content = draft.content_json
+    action_id = _active(draft)[0]["action_id"]
+
+    without_mentions = {**content, "temporal_evidence": {**content["temporal_evidence"], "mentions": []}}
+    assert validate_action_evidence(without_mentions, action_id, source_content=TEXT) is None
+    assert validate_action_evidence(content, action_id, source_content="完全不同的原文") is None
+    absent = {**content, "next_action_absence_reason": "客户暂停采购"}
+    assert validate_action_evidence(absent, action_id, source_content=TEXT) is None
 
 
-@pytest.mark.parametrize(
-    "withdrawal", ["取消：我下周三发方案", "我取消下周三发方案", "更正：我发方案不是下周三，改为下周五"]
-)
-def test_later_accepted_withdrawal_revokes_unchanged_canonical_action(withdrawal):
-    source = "我下周三发方案"
-    draft = _meeting(source)
-    draft.source_records.append(
-        SourceSegment(segment_id="seg_withdrawal", text=withdrawal, recorded_at=datetime(2026, 10, 10, 8))
+def test_a_changed_sales_time_supersedes_the_evidence_of_the_earlier_time() -> None:
+    draft = _draft()
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+    first = _active(draft)[0]
+
+    moved = ActivityReading(
+        kind="PHONE_FOLLOW_UP",
+        next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=26, action_text="把方案发过去"),
     )
-    draft.source_segments.append(withdrawal)
-    stale = deepcopy(draft.content_json)
-    stale["source_records"] = [record.model_dump(mode="json") for record in draft.source_records]
-    full_source = "\n".join(draft.source_segments)
-    assert validate_action_evidence(stale, "act_send", source_content=full_source) is None
-    reconcile_action_evidence(draft, "ONLINE_MEETING")
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=full_source) is None
-    assert draft.content_json["action_evidence"][0]["state"] == "SUPERSEDED"
-    assert draft.content_json["action_evidence"][0]["evidence_quote"] == source
+    attach_reading_evidence(draft, moved, source_text=TEXT)
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+
+    history = draft.content_json["action_evidence"]
+    active = [item for item in history if item["state"] == "ACTIVE"]
+    assert len(active) == 1 and active[0]["revision"] == first["revision"] + 1
+    assert active[0]["due_at"] == "2026-12-26T00:00:00"
+    earlier = next(item for item in history if item["action_id"] == first["action_id"] and item["revision"] == 1)
+    assert earlier["state"] == "SUPERSEDED" and earlier["superseded_by"].endswith(str(first["revision"] + 1))
 
 
-@pytest.mark.parametrize("source", ["我发方案。下周三", "我发方案，改为小王下周三审预算"])
-def test_separate_sentence_or_replacement_subject_cannot_supply_action_deadline(source):
-    draft = _meeting(source)
-    assert validate_action_evidence(draft.content_json, "act_send", source_content=source) is None
+def test_a_time_that_cannot_pin_a_day_leaves_no_active_evidence() -> None:
+    draft = _draft(
+        ActivityReading(
+            kind="PHONE_FOLLOW_UP",
+            next_follow_time=TimeSlotReading(raw_text="月底前", vague=True, action_text="把方案发过去"),
+        )
+    )
+
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+
+    assert _active(draft) == []
+
+
+def test_an_explicitly_absent_next_step_retires_the_evidence() -> None:
+    draft = _draft()
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+
+    draft.next_action = DraftField(status="EXPLICITLY_NONE", value="客户暂停采购")
+    reconcile_action_evidence(draft, "FOLLOW_UP")
+
+    retired = draft.content_json["action_evidence"]
+    assert retired and all(item["state"] == "EXPLICITLY_NONE" and item["due_at"] is None for item in retired)
+
+
+# ---------------------------------------------------------------- acts the model read with a typed due date
+
+
+def _act(**overrides: object) -> ModelDraftAction:
+    values: dict[str, object] = {
+        "action_ref": "a1",
+        "owner_role": "SALES",
+        "owner_text": "小李",
+        "action_text": "准备报价",
+        "action_status": "PLANNED",
+        "due": "2026-12-30",
+        "evidence_quote": "小李准备报价",
+        "quote_start": 0,
+        "quote_end": 6,
+    }
+    return ModelDraftAction(**{**values, **overrides})  # type: ignore[arg-type]
+
+
+def _minutes(text: str) -> TaskDraft:
+    return TaskDraft(
+        next_action=DraftField(status="CANDIDATE", value="准备报价"),
+        content_json={"content": text},
+        source_segments=[text],
+        source_records=[SourceSegment(segment_id="seg_minutes", text=text, recorded_at=ANCHOR)],
+    )
+
+
+def test_the_owners_own_dated_acts_become_evidence_and_validate_against_the_source() -> None:
+    draft = _minutes("小李准备报价，2026-12-30 前发出")
+
+    reconcile_action_evidence(draft, "ONLINE_MEETING", [_act()])
+
+    assert len(_active(draft)) == 1
+    evidence = _active(draft)[0]
+    assert (evidence["owner"], evidence["action"], evidence["due_at_text"]) == ("小李", "准备报价", "2026-12-30")
+    assert evidence["due_at"] == "2026-12-30T00:00:00" and evidence["granularity"] == "DATE"
+    checked = validate_action_evidence(draft.content_json, evidence["action_id"], source_content="小李准备报价，2026-12-30 前发出")
+    assert checked is not None and checked.due_at == datetime(2026, 12, 30)
+    # The evidence is only as good as the stored source: other words, no task.
+    assert validate_action_evidence(draft.content_json, evidence["action_id"], source_content="别的原文") is None
+
+
+def test_acts_that_are_not_the_owners_own_or_have_no_date_are_not_evidence() -> None:
+    draft = _minutes("客户承诺周五前付款；小李随后安排演示")
+
+    reconcile_action_evidence(
+        draft,
+        "FOLLOW_UP",
+        [
+            _act(owner_role="CUSTOMER", owner_text="客户", action_text="付款", action_status="COMMITTED", evidence_quote="客户承诺周五前付款", quote_end=9),
+            _act(action_text="安排演示", due="", evidence_quote="小李随后安排演示", quote_start=10, quote_end=18),
+        ],
+    )
+
+    assert draft.content_json["action_evidence"] == []
+
+
+def test_an_act_whose_date_is_not_iso_or_whose_quote_is_not_in_the_source_is_refused() -> None:
+    with pytest.raises(ValueError, match="not an ISO date"):
+        reconcile_action_evidence(_minutes("小李准备报价"), "FOLLOW_UP", [_act(due="下周三")])
+    with pytest.raises(ValueError, match="not in the source"):
+        reconcile_action_evidence(_minutes("小李准备报价"), "FOLLOW_UP", [_act(evidence_quote="没说过的话")])
+
+
+def test_an_act_that_is_the_read_next_step_is_not_counted_twice() -> None:
+    draft = _draft()
+    reconcile_action_evidence(
+        draft,
+        "FOLLOW_UP",
+        [
+            _act(
+                owner_text="",
+                action_text="把方案发过去",
+                due="2026-12-29",
+                evidence_quote="12 月 29 日前把方案发过去",
+                quote_start=TEXT.index("12"),
+                quote_end=TEXT.index("。"),
+            )
+        ],
+    )
+
+    assert len(_active(draft)) == 1 and _active(draft)[0]["due_at_text"] == "12 月 29 日前"
+
+
+def test_a_dated_act_that_changes_keeps_one_active_evidence_and_marks_what_it_replaced() -> None:
+    draft = _minutes("小李准备报价，2026-12-30 前发出")
+    reconcile_action_evidence(draft, "ONLINE_MEETING", [_act()])
+
+    reconcile_action_evidence(draft, "ONLINE_MEETING", [_act(due="2026-12-31")])
+
+    history = draft.content_json["action_evidence"]
+    assert len(history) == 2 and [item["state"] for item in history] == ["SUPERSEDED", "ACTIVE"]
+    assert history[0]["superseded_by"] == f"{history[1]['action_id']}:2"
+    assert history[1]["revision"] == 2 and history[1]["due_at_text"] == "2026-12-31"

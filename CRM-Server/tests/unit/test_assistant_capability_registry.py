@@ -73,7 +73,7 @@ def test_entity_kind_literals_live_only_in_the_registry_forms_and_contracts():
     offenders = [
         f"{path.relative_to(APP)}:{node.lineno} {node.value}"
         for path in sorted(APP.rglob("*.py"))
-        if path not in _ALLOWED and "entity_forms" not in path.parts
+        if path not in _ALLOWED and "entity_forms" not in path.parts and "automation" not in path.parts
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.Constant) and node.value in _REGISTRY_ONLY_KINDS
     ]

@@ -31,7 +31,7 @@ const iconByTone = {
   <div class="grid min-w-0 gap-space-2">
     <AgentUIBanner
       v-if="block.title === null"
-      tone="neutral"
+      :tone="block.tone"
       role="status"
       :aria-label="block.text"
       data-agent-ui-notice="text"
@@ -47,7 +47,10 @@ const iconByTone = {
       :aria-label="block.title"
       data-agent-ui-notice="titled"
     >
-      <p class="m-0 text-caption text-muted-foreground">{{ block.text }}</p>
+      <p
+        v-if="block.text.trim() !== '' && block.text.trim() !== (block.title ?? '').trim()"
+        class="m-0 text-caption text-muted-foreground"
+      >{{ block.text }}</p>
     </AgentUIBanner>
     <!-- 服务端签发的改问入口：紧挨着没回答的那一项，点击即查；只是次要动作，不是主交互。 -->
     <div

@@ -182,11 +182,11 @@ describe('SalesAssistant CRM-181 interactions', () => {
     // Live process section is rendered and carries the reassurance banner.
     const processSection = wrapper.find('section[aria-label="执行过程"]')
     expect(processSection.exists()).toBe(true)
-    expect(processSection.text()).toContain('原始内容已保存，处理仍在后台继续；关闭或刷新不会取消')
+    expect(processSection.text()).toContain('原始内容已保存，离开页面也会在后台继续处理')
 
     // No duplicate spinning processingHint row above the composer textarea.
     const statusTexts = wrapper.findAll('[role="status"]').map((node) => node.text())
-    expect(statusTexts.some((text) => text.includes('正在整理内容'))).toBe(false)
+    expect(statusTexts.some((text) => text.includes('内容已保存，可以离开本页'))).toBe(false)
   })
 
   it('gates agent-message-enter to newly arrived live assistant entries only', async () => {

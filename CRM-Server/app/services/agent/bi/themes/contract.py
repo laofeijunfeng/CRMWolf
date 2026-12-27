@@ -128,6 +128,14 @@ CONTRACT_THEME = ThemeDefinition(
             base_rule="non_revoked_contract",
         ),
         MetricDefinition(
+            "revoked_contract_count",
+            "作废合同数",
+            "count",
+            "number",
+            "已作废且未删除的合同数量",
+            base_rule="revoked_contract",
+        ),
+        MetricDefinition(
             "dashboard_contract_amount",
             "看板合同金额",
             "sum",

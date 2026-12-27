@@ -412,6 +412,14 @@ def _q(**kwargs: object) -> AggregateQuery:
     [
         (_q(resource="contract", measures=[MeasureSpec(key="x", operator="sum", field="status")]), "QUERY_INVALID"),
         (_q(resource="contract", measures=[MeasureSpec(key="x", operator="sum", field="nope")]), "QUERY_INVALID"),
+        # A metric key put in the rule slot is a refused query, not a server fault.
+        (
+            _q(
+                resource="payment_plan",
+                measures=[MeasureSpec(key="x", operator="sum", field="planned_amount", rule="outstanding_amount")],
+            ),
+            "QUERY_INVALID",
+        ),
         (
             _q(
                 resource="contract",
@@ -457,6 +465,47 @@ def test_named_metric_keys_resolve_to_the_registered_caliber() -> None:
 
     assert result.series[0].buckets[0].value == Decimal(3)  # drafts are not valid contracts
     assert result.definitions[0].definition == "有效合同数量"
+
+
+def test_registered_average_divides_by_a_deduplicated_count_and_cannot_be_bucketed() -> None:
+    db = _session()
+    _seed(db)
+    db.add(
+        Opportunity(
+            id=22,
+            team_id=TEAM,
+            customer_id=1,
+            public_id="opp_22",
+            opportunity_name="Second for Alpha",
+            opportunity_number="OPP-22",
+            product_id=1,
+            procurement_method_id=1,
+            user_count=10,
+            unit_price=Decimal("5000"),
+            license_type="standard",
+            purchase_type="new",
+            expected_closing_date=date(2026, 12, 31),
+            status=OpportunityStatus.FOLLOWING.value,
+            total_amount=Decimal("1000"),
+            owner_id="42",
+            creator_id="42",
+            current_stage_name="初步接触",
+        )
+    )
+    db.commit()
+    measure = MeasureSpec(key="opportunities_per_customer", operator="count")
+
+    result = MeasureEngine().run(
+        AggregateQuery(resource="opportunity", measures=[measure]), _ctx(db)
+    )
+
+    assert result.series[0].buckets[0].display == "1.5"  # 3 opportunities over 2 distinct customers
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        MeasureEngine().run(
+            AggregateQuery(resource="opportunity", measures=[measure], time_field="created_time", time_grain="month"),
+            _ctx(db),
+        )
+    assert excinfo.value.error.code == "QUERY_INVALID"  # per-bucket distinct counts never add up
 
 
 def test_ratio_comparison_is_computed_from_summed_sides_not_from_averages() -> None:

@@ -112,7 +112,7 @@ describe('SalesAssistant stop generation', () => {
 
     const lock = mounted.get('[data-assistant-stop-write-lock]')
     expect(lock.attributes('role')).toBe('status')
-    expect(lock.text()).toContain('正在写入 CRM，无法中途停止')
+    expect(lock.text()).toContain('正在写入 CRM，请稍候完成。')
     expect(mounted.find('[data-assistant-stopped-banner]').exists()).toBe(false)
     expect(mounted.text()).not.toContain('已停止本次生成')
   })

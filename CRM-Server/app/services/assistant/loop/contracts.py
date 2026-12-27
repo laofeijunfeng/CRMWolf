@@ -1,5 +1,4 @@
 # ruff: noqa: TC001 -- Pydantic resolves these contract imports at runtime.
-# ruff: noqa: RUF002, RUF003 -- Chinese docstrings and comments use native punctuation.
 
 """Structured nominations and internal results for the CRM-293 query loop.
 
@@ -8,10 +7,11 @@ Every model is closed and strict: the model cannot add a tool, widen a scope, or
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self, TypeAlias
+from typing import Annotated, Any, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
+from app.services.agent.bi.relative_period import BIPeriod
 from app.services.agent.data.contracts import (
     AggregateQuery,
     ContentSearchQuery,
@@ -23,7 +23,7 @@ from app.services.agent.data.contracts import (
 )
 from app.services.agent.query.schemas import QueryContractModel
 from app.services.agent.ui.schemas import AgentUIAction, AgentUIBlock
-from app.services.assistant.contracts import TaskWaiting
+from app.services.assistant.contracts import EntityKind
 from app.services.assistant.reply_cards import ReplyCategory
 from app.services.write_policy import NominationRejection, PageKey
 
@@ -33,8 +33,6 @@ LoopAction: TypeAlias = Literal[
     "answer",
     "ask",
     "cannot_answer",
-    "nominate_write",
-    "answer_wait",
 ]
 
 # Unopened writes: the model may only name a page the write policy lists; copy and link come from the same table.
@@ -77,6 +75,58 @@ class LookupKnowledgeCall(QueryContractModel):
     title: str = Field(min_length=1, max_length=100)
 
 
+class UpsertEntityDraftCall(QueryContractModel):
+    """Create or update a pre-confirmation CRM entity draft (never commits directly to CRM)."""
+
+    tool: Literal["upsert_entity_draft"]
+    draft_id: str | None = Field(default=None, max_length=64)
+    entity_kind: EntityKind
+    customer_name: str | None = Field(default=None, max_length=200)
+    customer_public_id: str | None = Field(default=None, max_length=64)
+    fields: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+    source_text: str | None = Field(default=None, max_length=4000)
+
+
+class UpsertActivityDraftCall(QueryContractModel):
+    """Create, supplement, or edit a pre-confirmation activity/meeting draft (never commits directly to CRM)."""
+
+    tool: Literal["upsert_activity_draft"]
+    draft_id: str | None = Field(default=None, max_length=64)
+    source_text: str | None = Field(default=None, max_length=100_000)
+    customer_name: str | None = Field(default=None, max_length=200)
+    customer_public_id: str | None = Field(default=None, max_length=64)
+    activity_kind: Literal[
+        "FOLLOW_UP",
+        "PHONE_FOLLOW_UP",
+        "WECHAT_FOLLOW_UP",
+        "EMAIL_FOLLOW_UP",
+        "VISIT_FOLLOW_UP",
+        "OTHER_FOLLOW_UP",
+        "ONLINE_MEETING",
+        "OFFLINE_MEETING",
+    ] | None = None
+    communication_time: str | None = Field(default=None, max_length=64)
+    participants: str | None = Field(default=None, max_length=500)
+    summary: str | None = Field(default=None, max_length=4000)
+    next_action: str | None = Field(default=None, max_length=4000)
+    next_follow_time: str | None = Field(default=None, max_length=64)
+    explicit_no_next_action: bool = False
+    quote: str | None = Field(default=None, max_length=2000)
+class DiscardDraftCall(QueryContractModel):
+    """Cancel an uncommitted draft task without writing anything to CRM."""
+
+    tool: Literal["discard_draft"]
+    draft_id: str = Field(min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=200)
+
+
+class InspectDraftCall(QueryContractModel):
+    """Read the full current state, fields, and gaps of an existing draft task."""
+
+    tool: Literal["inspect_draft"]
+    draft_id: str = Field(min_length=1, max_length=64)
+
+
 LoopToolCall: TypeAlias = Annotated[
     QueryRecordsCall
     | AggregateCall
@@ -84,10 +134,13 @@ LoopToolCall: TypeAlias = Annotated[
     | SearchContentCall
     | GetRulesCall
     | SuggestThresholdsCall
-    | LookupKnowledgeCall,
+    | LookupKnowledgeCall
+    | UpsertEntityDraftCall
+    | UpsertActivityDraftCall
+    | DiscardDraftCall
+    | InspectDraftCall,
     Field(discriminator="tool"),
 ]
-
 
 class CallToolsNomination(QueryContractModel):
     action: Literal["call_tools"]
@@ -113,14 +166,12 @@ class LoopAnswer(QueryContractModel):
     text: str = Field(min_length=1, max_length=4_000)
     # Follow-up questions shown above the input; the server issues them as ask_question actions.
     suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
-    # 先查再写：同一条回答里提名一个写入能力；服务端还要看到至少一次成功的只读调用才受理。
-    capability: str | None = Field(default=None, max_length=64)
-
-
+    uncovered_items: list[str] = Field(default_factory=list, max_length=5)
 class ThresholdAsk(QueryContractModel):
     action: Literal["ask"]
     kind: Literal["threshold"]
-    # A valid aggregate template without a threshold; the server freezes it and adds the selected bound.
+    # The aggregate template the card will execute. The server binds the candidate the user picks
+    # (``_threshold_ask``); a boundless placeholder was already dropped at the wire shape above.
     query: AggregateQuery
     threshold_field: str = Field(min_length=1, max_length=64)
     prompt: str | None = Field(default=None, max_length=500)
@@ -131,8 +182,8 @@ class RegisteredAmbiguityAsk(QueryContractModel):
     kind: Literal["registered_ambiguity"]
     ambiguity_key: str = Field(min_length=1, max_length=64)
     phrase: str | None = Field(default=None, max_length=200)
-
-
+    period: BIPeriod | None = None
+    group_by: list[str] = Field(default_factory=list, max_length=4)
 LoopAsk: TypeAlias = Annotated[ThresholdAsk | RegisteredAmbiguityAsk, Field(discriminator="kind")]
 
 
@@ -141,9 +192,6 @@ _ALTERNATIVE_LABEL_LIMIT = 200
 
 class AlternativeQuestion(QueryContractModel):
     label: str = Field(min_length=1, max_length=200)
-    # Optional: the model may name an answerable replacement. The server validates it when present.
-    call: LoopToolCall | None = None
-
 
 class AskNomination(QueryContractModel):
     action: Literal["ask"]
@@ -160,55 +208,8 @@ class CannotAnswer(QueryContractModel):
         "permission_denied",
     ]
     missing: str = Field(default="", max_length=1_000)
-    alternatives: list[AlternativeQuestion] = Field(default_factory=list, max_length=3)
-    # 没开放的写入指向对应页面（封闭枚举）；文案与链接由服务端映射。
+    alternatives: list[str] = Field(default_factory=list, max_length=3)
     page: PageKey | None = None
-
-
-class NominateWriteCall(QueryContractModel):
-    """写入提名：只报哪一类写入；服务端裁决后开任务、出确认卡，不带字段值、评分或对象引用。"""
-
-    action: Literal["nominate_write"]
-    capability: str = Field(min_length=1, max_length=64)
-
-
-class LoopCorrection(QueryContractModel):
-    """修正待确认草稿的一项：字段、新值、以及原话里连续的引文。"""
-
-    field: str = Field(min_length=1, max_length=64)
-    value: str | None = Field(default=None, max_length=2_000)
-    quote: str = Field(min_length=1, max_length=2_000)
-
-    @model_validator(mode="after")
-    def quote_is_not_blank(self) -> Self:
-        if not self.quote.strip():
-            raise ValueError("correction requires a verbatim quote")
-        return self
-
-
-class AnswerWaitCall(QueryContractModel):
-    action: Literal["answer_wait"]
-    target_wait_id: str = Field(min_length=1, max_length=64)
-    answer_kind: Literal["field_value", "supplement", "correction", "confirm"]
-    field: str | None = Field(default=None, max_length=64)
-    value: str | None = Field(default=None, max_length=2_000)
-    quote: str | None = Field(default=None, max_length=2_000)
-    # 一句话改多项：1 到 6 项，每项都带原话引文；旧的单字段 field/value/quote 继续可用。
-    corrections: list[LoopCorrection] = Field(default_factory=list, max_length=6)
-
-    @model_validator(mode="after")
-    def correction_needs_quote(self) -> Self:
-        if self.answer_kind == "correction":
-            single = bool((self.quote or "").strip())
-            if not single and not self.corrections:
-                raise ValueError("correction requires a verbatim quote")
-            if single and not self.field:
-                raise ValueError("correction requires a field")
-            if self.corrections and single:
-                raise ValueError("correction takes either corrections or field/value/quote")
-            if any(not item.field.strip() for item in self.corrections):
-                raise ValueError("correction requires a field")
-        return self
 
 
 LoopNomination: TypeAlias = Annotated[
@@ -216,12 +217,9 @@ LoopNomination: TypeAlias = Annotated[
     | TodayFocusCall
     | LoopAnswer
     | AskNomination
-    | CannotAnswer
-    | NominateWriteCall
-    | AnswerWaitCall,
+    | CannotAnswer,
     Field(discriminator="action"),
 ]
-
 ReanswerMode: TypeAlias = Literal["again", "detailed", "brief"]
 
 
@@ -259,6 +257,8 @@ class LoopNominationFlat(QueryContractModel):
     query: AggregateQuery | None = None
     threshold_field: str | None = Field(default=None, max_length=64)
     ambiguity_key: str | None = Field(default=None, max_length=64)
+    period: BIPeriod | None = None
+    group_by: list[str] = Field(default_factory=list, max_length=4)
     prompt: str | None = Field(default=None, max_length=500)
     reason: Literal[
         "out_of_scope",
@@ -269,15 +269,24 @@ class LoopNominationFlat(QueryContractModel):
     ] | None = None
     missing: str = Field(default="", max_length=1_000)
     alternatives: list[str] = Field(default_factory=list, max_length=3)
-    capability: str | None = Field(default=None, max_length=64)
     page: PageKey | None = None
-    target_wait_id: str | None = Field(default=None, max_length=64)
-    answer_kind: Literal["field_value", "supplement", "correction", "confirm"] | None = None
-    field: str | None = Field(default=None, max_length=64)
-    value: str | None = Field(default=None, max_length=2_000)
-    quote: str | None = Field(default=None, max_length=2_000)
-    corrections: list[LoopCorrection] = Field(default_factory=list, max_length=6)
     suggestions: list[AnswerSuggestion] = Field(default_factory=list, max_length=3)
+    uncovered_items: list[str] = Field(default_factory=list, max_length=5)
+    @model_validator(mode="before")
+    @classmethod
+    def _boundless_threshold_comes_from_the_server(cls, data: object) -> object:
+        # deepseek-v4.1-flash nominates 「大合同金额占比」 with ``query.threshold = {"field": "total_amount"}``,
+        # a placeholder with neither bound; ``ThresholdSpec.exactly_one_bound`` would reject the whole
+        # nomination. The server binds the candidate the user picks, so the placeholder is dropped here.
+        if not isinstance(data, dict):
+            return data
+        query = data.get("query")
+        if not isinstance(query, dict) or not isinstance(query.get("threshold"), dict):
+            return data
+        threshold = query["threshold"]
+        if threshold.get("gte") is None and threshold.get("top_fraction") is None:
+            return {**data, "query": {key: value for key, value in query.items() if key != "threshold"}}
+        return data
 
     @model_validator(mode="after")
     def action_payload(self) -> Self:
@@ -299,16 +308,6 @@ class LoopNominationFlat(QueryContractModel):
             raise ValueError("registered_ambiguity requires ambiguity_key")
         if self.action == "cannot_answer" and self.reason is None:
             raise ValueError("cannot_answer requires reason")
-        if self.action == "nominate_write" and not (self.capability or "").strip():
-            raise ValueError("nominate_write requires capability")
-        if self.action == "answer_wait" and not (self.target_wait_id or "").strip():
-            raise ValueError("answer_wait requires target_wait_id")
-        if self.answer_kind == "correction":
-            single = bool((self.quote or "").strip())
-            if not single and not self.corrections:
-                raise ValueError("correction requires a verbatim quote")
-            if self.corrections and single:
-                raise ValueError("correction takes either corrections or field/value/quote")
         return self
 
 
@@ -319,7 +318,10 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
         return TodayFocusCall(action="today_focus")
     if flat.action == "answer":
         return LoopAnswer(
-            action="answer", text=flat.text or "", suggestions=flat.suggestions, capability=flat.capability
+            action="answer",
+            text=flat.text or "",
+            suggestions=flat.suggestions,
+            uncovered_items=[item.strip()[:200] for item in flat.uncovered_items if item.strip()],
         )
     if flat.action == "ask":
         if flat.ask_kind == "threshold":
@@ -342,33 +344,21 @@ def nomination_from_flat(flat: LoopNominationFlat) -> LoopNomination:
                 ambiguity_key=flat.ambiguity_key or "",
                 # The card's wording comes from the registry; the model's phrase is only a fallback, kept short.
                 phrase=(flat.prompt or "")[:200],
+                period=flat.period,
+                group_by=[item.strip() for item in flat.group_by if item.strip()],
             ),
         )
-    if flat.action == "cannot_answer":
-        return CannotAnswer(
-            action="cannot_answer",
-            reason=flat.reason or "not_in_crm",
-            missing=flat.missing,
-            # The wire shape limits only the count; a blank or over-long alternative is dropped or cut here.
-            alternatives=[
-                AlternativeQuestion(label=label[: _ALTERNATIVE_LABEL_LIMIT])
-                for label in flat.alternatives
-                if label.strip()
-            ],
-            page=flat.page,
-        )
-    if flat.action == "nominate_write":
-        return NominateWriteCall(action="nominate_write", capability=(flat.capability or "").strip())
-    return AnswerWaitCall(
-        action="answer_wait",
-        target_wait_id=flat.target_wait_id or "",
-        answer_kind=flat.answer_kind or "supplement",
-        field=flat.field,
-        value=flat.value,
-        quote=flat.quote,
-        corrections=flat.corrections,
+    return CannotAnswer(
+        action="cannot_answer",
+        reason=flat.reason or "not_in_crm",
+        missing=flat.missing,
+        alternatives=[
+            label.strip()[:_ALTERNATIVE_LABEL_LIMIT]
+            for label in flat.alternatives
+            if label.strip()
+        ],
+        page=flat.page,
     )
-
 
 class LoopNominationRoot(RootModel[LoopNominationFlat]):
     """Root wrapper so ``ainvoke_structured`` gets a concrete response model."""
@@ -444,8 +434,6 @@ class LoopResult(BaseModel):
         "answer",
         "ask",
         "cannot_answer",
-        "nominate_write",
-        "answer_wait",
         "stopped",
         "budget_exhausted",
         "error",
@@ -464,10 +452,6 @@ class LoopResult(BaseModel):
     error_code: str | None = None
     # A server-issued threshold clarification (serialized IssuedLoopClarification).
     clarification: dict[str, object] | None = None
-    # 写入提名（kind=nominate_write 或带能力的 answer）：服务端据此开任务、出确认卡，不直接写。
-    write_nomination: dict[str, object] | None = None
-    # A wait answer is executed by ConversationService using the existing task submit boundary.
-    wait_answer: dict[str, object] | None = None
     # The follow-up questions issued as ask_question actions in suggested_actions.
     suggestions: list[AnswerSuggestion] = Field(default_factory=list)
     # Why the loop ended the way it did: the cannot_answer reason, with the model's own words on what is missing.
@@ -475,7 +459,11 @@ class LoopResult(BaseModel):
     outcome_detail: str = ""
     # The page an unopened write points to when the model named one (cannot_answer.page).
     page_target: str | None = None
-
+    # Last successful structured query frame ({kind, resource, query, question}) for multi-turn refinement.
+    query_frame: dict[str, Any] | None = None
+    # Draft task created/updated/discarded by a 3.5 draft tool inside this loop turn.
+    draft_task_public_id: str | None = None
+    draft_discarded: bool = False
 
 # All five cannot_answer reasons are recorded into the uncovered-questions workflow (CRM-307).
 UNCOVERED_REASONS: tuple[str, ...] = (
@@ -486,16 +474,6 @@ UNCOVERED_REASONS: tuple[str, ...] = (
     "out_of_scope",
 )
 
-
-class WaitContext(BaseModel):
-    """The only wait data the model sees; never a mutable task draft."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    task_public_id: str
-    task_kind: str
-    waiting: TaskWaiting
-    customer_name: str | None = None
 
 
 class IssuedLoopClarification(QueryContractModel):
@@ -519,17 +497,17 @@ __all__ = [
     "AggregateCall",
     "AlternativeQuestion",
     "AnswerSuggestion",
-    "AnswerWaitCall",
     "AskNomination",
     "CallToolsNomination",
     "CannotAnswer",
+    "DiscardDraftCall",
     "GetRulesCall",
+    "InspectDraftCall",
     "IssuedLoopClarification",
     "LookupKnowledgeCall",
     "LoopAction",
     "LoopAnswer",
     "LoopAsk",
-    "LoopCorrection",
     "LoopNomination",
     "LoopNominationFlat",
     "LoopNominationRoot",
@@ -543,7 +521,6 @@ __all__ = [
     "LoopTraceStepStatus",
     "LoopTraceToolCall",
     "LoopUserPreferences",
-    "NominateWriteCall",
     "PageKey",
     "QueryRecordsCall",
     "ReanswerMode",
@@ -552,6 +529,7 @@ __all__ = [
     "SuggestThresholdsCall",
     "ThresholdAsk",
     "TodayFocusCall",
-    "WaitContext",
+    "UpsertActivityDraftCall",
+    "UpsertEntityDraftCall",
     "nomination_from_flat",
 ]

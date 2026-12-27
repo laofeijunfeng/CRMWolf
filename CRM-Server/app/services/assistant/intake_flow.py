@@ -1,20 +1,16 @@
-"""Kind classification, canonical activity structuring and quality intake."""
+"""Reading a communication, structuring its content and the quality intake."""
 # ruff: noqa: RUF001
 
 from __future__ import annotations
 
 import hashlib
 import time
-from typing import TYPE_CHECKING, Literal, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from pydantic import ValidationError
 
-from app.services.assistant.action_evidence import (
-    append_source,
-    is_action_deadline_correction,
-    reconcile_action_evidence,
-)
-from app.services.assistant.activity_channel import kind_choice_candidates, kind_hint
+from app.services.assistant.action_evidence import append_source, reconcile_action_evidence
+from app.services.assistant.activity_channel import kind_choice_candidates
 from app.services.assistant.contracts import DraftField, TaskDraft, TaskWaiting
 from app.services.assistant.events import (
     NullProgressReporter,
@@ -33,8 +29,15 @@ from app.services.assistant.failure_contract import (
 )
 from app.services.assistant.llm import AssistantLLMError
 from app.services.assistant.quality_gate import QualityGateOutcome
+from app.services.assistant.readiness import (
+    TIME_GAP_MESSAGE,
+    draft_gaps,
+    gap_waiting,
+    next_action_gap,
+)
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT, structure_in_segments
 from app.services.assistant.task_state import TaskUpdate, apply_task_update
+from app.services.assistant.time_reading import attach_reading_evidence, remember_reading, stored_reading
 from app.services.customer_activity_ai.schemas import ActivityContent, normalize_legacy_activity_content
 
 _S_CLASSIFY = mk_stage("classify")
@@ -48,20 +51,20 @@ if TYPE_CHECKING:
 
     from app.models.assistant import AssistantTask
     from app.services.assistant.intake import KindStructurer
+    from app.services.assistant.llm_contracts import ActivityReading
     from app.services.assistant.quality_gate import QualityGate as QualityGateProtocol
 
 
 _KIND_PROMPT = "这次沟通属于哪种活动？"
 
 
-def kind_waiting(task: AssistantTask, *, source_text: str | None = None) -> TaskWaiting:
+def kind_waiting(task: AssistantTask) -> TaskWaiting:
     return TaskWaiting(
         type="ACTIVITY_KIND",
         field="activity_kind",
         question_id=f"q_kind_{task.public_id}_{task.version}",
         prompt=_KIND_PROMPT,
         candidates=kind_choice_candidates(),
-        hint=kind_hint(source_text or ""),
     )
 
 
@@ -75,7 +78,7 @@ def _merge_text(previous: str, incoming: str) -> str:
 
 
 def _merge_canonical(
-    kind: str, previous: dict[str, object], incoming: dict[str, object], *, correction_text: str = ""
+    kind: str, previous: dict[str, object], incoming: dict[str, object]
 ) -> dict[str, object]:
     del kind
     old = ActivityContent.model_validate(normalize_legacy_activity_content(previous)).model_dump(mode="json")
@@ -101,23 +104,20 @@ def _merge_canonical(
                 merged[name] = value
         elif isinstance(value, list):
             if name == "action_items":
-                actions = []
-                corrected = list(old[name])
-                correction_ids = {}
-                for replacement in value:
-                    owner, action = replacement["owner"].strip(), replacement["action"].strip()
-                    matches = [
-                        entry
-                        for entry in corrected
-                        if (entry["owner"].strip(), entry["action"].strip()) == (owner, action)
-                    ]
-                    if len(matches) == 1 and is_action_deadline_correction(correction_text, owner, action):
-                        prior = matches[0]
-                        corrected.remove(prior)
-                        correction_ids[(owner, action, replacement.get("due_date"))] = prior.get("item_id")
-                for item in [*corrected, *value]:
-                    if not item.get("action", "").strip():
-                        continue
+                # The pass read the whole source, so the same owner's same act carries its current due date:
+                # an item the pass lists again replaces the one found earlier, in its place.
+                replacements = {
+                    (item["owner"].strip(), item["action"].strip()): item
+                    for item in value
+                    if item.get("action", "").strip()
+                }
+                merged_items: list[dict[str, object]] = []
+                for entry in old[name]:
+                    owner_act = (entry["owner"].strip(), entry["action"].strip())
+                    merged_items.append(replacements.pop(owner_act, None) or entry)
+                merged_items.extend(item for item in value if item.get("action", "").strip())
+                actions: list[dict[str, object]] = []
+                for item in merged_items:
                     key = (item["owner"].strip(), item["action"].strip(), item.get("due_date"))
                     if any((entry["owner"], entry["action"], entry.get("due_date")) == key for entry in actions):
                         continue
@@ -134,9 +134,7 @@ def _merge_canonical(
                             **item,
                             "owner": key[0],
                             "action": key[1],
-                            "item_id": stable_id
-                            or correction_ids.get(key)
-                            or f"act_{hashlib.sha256(repr(key).encode()).hexdigest()[:16]}",
+                            "item_id": stable_id or f"act_{hashlib.sha256(repr(key).encode()).hexdigest()[:16]}",
                         }
                     )
                 merged[name] = actions
@@ -155,9 +153,8 @@ def apply_structured_draft(
     task: AssistantTask,
     structured: object,
     *,
-    correction_text: str = "",
-    temporal_answer_id: str | None = None,
     model_source_text: str | None = None,
+    reading: ActivityReading | None = None,
 ) -> TaskDraft:
     """Merge typed model facts while preserving user-accepted scalar slots."""
     draft = TaskDraft.model_validate(task.draft_json or {})
@@ -172,7 +169,7 @@ def apply_structured_draft(
         }
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump(mode="json")
-    draft.content_json = _merge_canonical(kind, draft.content_json, payload, correction_text=correction_text)
+    draft.content_json = _merge_canonical(kind, draft.content_json, payload)
     if draft.participants.status == "ACCEPTED" and "participants" in original.content_json:
         # User-edited contacts outrank a re-organized pass, like accepted scalar slots.
         draft.content_json["participants"] = original.content_json["participants"]
@@ -220,51 +217,15 @@ def apply_structured_draft(
     brief_summary = str(getattr(structured, "brief_summary", "") or "").strip()
     if brief_summary:
         draft.brief_summary = brief_summary
-    mentions = list(getattr(structured, "temporal_mentions", []) or [])
-    actions = list(getattr(structured, "actions", []) or [])
-    from app.services.assistant.temporal_evidence import (
-        TemporalContractError,
-        apply_temporal_answer,
-        attach_source_evidence,
-    )
+    from app.services.assistant.temporal_evidence import TemporalContractError
 
-    if temporal_answer_id is not None:
-        record = next((item for item in reversed(draft.source_records) if item.text == correction_text), None)
-        if record is None or model_source_text is None:
-            raise TemporalContractError("temporal answer has no source segment")
-        # Answering a date wait cannot change customer binding or the next action.
-        draft.customer = original.customer
-        draft.next_action = original.next_action
-        draft.content_json["next_action"] = original.next_action.value or ""
-        apply_temporal_answer(
-            draft,
-            target_id=temporal_answer_id,
-            source_text=model_source_text,
-            answer_segment_id=record.segment_id,
-            mentions=mentions,
-            actions=actions,
-        )
-    else:
-        latest = next((item for item in reversed(draft.source_records) if item.text == correction_text), None)
-        attach_source_evidence(
-            draft,
-            source_text=(
-                model_source_text
-                if model_source_text is not None
-                else "\n".join(item.text for item in draft.source_records)
-            ),
-            latest_segment_id=latest.segment_id if latest is not None else None,
-            mentions=mentions,
-            actions=actions,
-            # Legacy drafts without an evidence bundle still resolve an explicitly
-            # accepted date through their existing server-side confirmation parser.
-            scan_dates=kind == "FOLLOW_UP"
-            and not (
-                original.next_follow_time.status == "ACCEPTED"
-                and original.next_follow_time.value == correction_text
-                and "temporal_evidence" not in original.content_json
-            ),
-        )
+    if reading is None:
+        raise TemporalContractError("structured draft has no reading", failure_origin="server_contract")
+    source_text = (
+        model_source_text if model_source_text is not None else "\n".join(item.text for item in draft.source_records)
+    )
+    remember_reading(draft, reading, source_text)
+    attach_reading_evidence(draft, reading, source_text=source_text)
     return draft
 
 
@@ -350,7 +311,7 @@ def fail_model_stage(
         message=message,
     )
     action_name = {
-        "classify": "classify_kind",
+        "classify": "read_activity",
         "quality_gate": "quality_gate",
     }.get(public_stage, "structure_draft")
     result = apply_task_update(
@@ -413,23 +374,15 @@ async def intake_step(
     structurer: KindStructurer,
     gate: QualityGateProtocol | None = None,
     reporter: ProgressReporter | None = None,
-    from_waiting: bool = False,
     accept_source: bool = True,
-    temporal_answer_id: str | None = None,
 ) -> tuple[AssistantTask, str, TaskWaiting | None, bool]:
-    """Run one intake pass; returns (task, message, waiting, failed)."""
-
+    """Run one deterministic structuring + quality-gate pass; returns (task, message, waiting, failed)."""
     if reporter is None:
         reporter = NullProgressReporter()
 
     accepted_draft = TaskDraft.model_validate(task.draft_json or {})
     accepted = append_source(db, task, accepted_draft, user_text) if accept_source else False
-    if (
-        temporal_answer_id is None
-        and accept_source
-        and not accepted
-        and accepted_draft.quality_score.status == "CANDIDATE"
-    ):
+    if accept_source and not accepted and accepted_draft.quality_score.status == "CANDIDATE":
         return task, "整理稿已就绪。", None, False
     accepted_draft.quality_score = DraftField(status="MISSING")
     accepted_draft.score_reason = None
@@ -451,10 +404,8 @@ async def intake_step(
         ).task
         db.commit()
         db.refresh(task)
-    if from_waiting:
-        if task.activity_kind is None:
-            raise ValueError("field answer requires a selected activity kind")
-    elif task.activity_kind is None:
+    reading: ActivityReading | None = None
+    if task.activity_kind is None:
         draft = TaskDraft.model_validate(task.draft_json or {})
         if _budget_exhausted():
             fail_model_stage(db, task, TimeoutError(), stage="classify", draft=draft)
@@ -462,18 +413,18 @@ async def intake_step(
         _t0 = time.monotonic()
         try:
             # The opening of a long transcript decides its kind; noise is still recorded on the full text.
-            decision = await structurer.classify(
-                db, team_id=task.team_id, user_text=user_text[:SINGLE_CALL_LIMIT]
-            )
+            reading = await structurer.read(db, team_id=task.team_id, user_text=user_text[:SINGLE_CALL_LIMIT])
+            decision = reading.decision()
         except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError) as exc:
             fail_model_stage(db, task, exc, stage="classify", draft=draft)
         reporter.stage_done(_S_CLASSIFY, ms=int((time.monotonic() - _t0) * 1000))
         from app.services.assistant.noise import record_noise
 
         noted_draft = TaskDraft.model_validate(task.draft_json or {})
-        channel_text = record_noise(noted_draft, user_text, decision)
+        remember_reading(noted_draft, reading, user_text[:SINGLE_CALL_LIMIT])
+        record_noise(noted_draft, user_text, decision)
         if decision.kind == "UNCLEAR":
-            waiting = kind_waiting(task, source_text=channel_text)
+            waiting = kind_waiting(task)
             result = apply_task_update(
                 db,
                 task,
@@ -504,8 +455,6 @@ async def intake_step(
     # Kind changes pass accept_source=False and still organize.
     reuse_structure = (
         accept_source
-        and not from_waiting
-        and temporal_answer_id is None
         and not accepted
         and task.activity_kind is not None
         and draft.content.status == "CANDIDATE"
@@ -542,19 +491,37 @@ async def intake_step(
             _record_structuring_failure(db, task, draft, exc, stage="structure")
         structured_model = getattr(structured, "structuring_model", "") or ""
 
+        if reading is None:
+            # The kind was read in an earlier step (or turn): reuse that reading when it was made from this
+            # text, and read again when the sources grew since.
+            reading = stored_reading(TaskDraft.model_validate(task.draft_json or {}), structure_text)
+            if reading is None:
+                if _budget_exhausted():
+                    fail_model_stage(
+                        db, task, TimeoutError(), stage="classify", draft=TaskDraft.model_validate(task.draft_json or {})
+                    )
+                try:
+                    reading = await structurer.read(
+                        db, team_id=task.team_id, user_text=structure_text[:SINGLE_CALL_LIMIT]
+                    )
+                except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError) as exc:
+                    fail_model_stage(
+                        db, task, exc, stage="classify", draft=TaskDraft.model_validate(task.draft_json or {})
+                    )
         try:
             draft = apply_structured_draft(
                 task,
                 structured,
-                correction_text=user_text,
-                temporal_answer_id=temporal_answer_id,
                 model_source_text=structure_text,
+                reading=reading,
             )
         except (ValueError, TypeError, ValidationError) as exc:
             draft = TaskDraft.model_validate(task.draft_json or {})
             _record_structuring_failure(db, task, draft, exc, stage="apply")
         try:
-            reconcile_action_evidence(draft, task.activity_kind or "FOLLOW_UP")
+            reconcile_action_evidence(
+                draft, task.activity_kind or "FOLLOW_UP", list(getattr(structured, "actions", []) or [])
+            )
         except (ValueError, TypeError, ValidationError) as exc:
             draft = TaskDraft.model_validate(task.draft_json or {})
             _record_structuring_failure(db, task, draft, exc, stage="reconcile")
@@ -612,14 +579,7 @@ async def intake_step(
         "structuring_model_name": structured_model or None,
     }
     # Scoring and next-action presence are independent prerequisites.
-    from app.services.assistant.temporal_evidence import commitment_only
-
-    action_present = (
-        draft.next_action.status == "EXPLICITLY_NONE"
-        or bool((draft.next_action.value or "").strip())
-        or commitment_only(draft)
-    )
-    passed = gate_outcome.passed and action_present
+    passed = gate_outcome.passed and next_action_gap(draft) is None
     if passed:
         apply_quality_score(draft, gate_outcome.score)
     result = apply_task_update(
@@ -633,38 +593,22 @@ async def intake_step(
         ),
     )
     task = result.task
-    from app.services.assistant.temporal_evidence import temporal_waiting
-
-    if temporal_waiting(draft) is not None:
-        return task, "仍需确认当前动作的时间信息。", None, False
-    if passed:
+    gaps = draft_gaps(draft, gate_outcome)
+    if not gaps:
         return task, "已整理完成。", None, False
-
-    # Quality gap first; the next-action gate opens only once the record clears the bar.
-    gate_stage: Literal["quality", "next_action"]
-    if not gate_outcome.passed:
-        gate_stage = "quality"
-        gap_field = gate_outcome.gap_field or "content"
-        question = gate_outcome.question or "请补充这次沟通的关键信息。"
-    else:
-        gate_stage = "next_action"
-        gap_field, question = "next_action", "下一步是谁在什么时间做什么？如暂无下一步，请明确说明。"
-
-    gap = TaskWaiting(
-        type="FIELD",
-        field=gap_field,
-        question_id=f"q_gap_{task.public_id}_{task.version}",
-        prompt=question,
-        gate_stage=gate_stage,
-    )
+    first = gaps[0]
+    if first.field == "next_follow_time":
+        # Time question is raised where temporal evidence is projected into the card.
+        return task, TIME_GAP_MESSAGE, None, False
+    waiting = gap_waiting(first, f"q_gap_{task.public_id}_{task.version}")
     result = apply_task_update(
         db,
         task,
         TaskUpdate(
-            waiting=gap,
+            waiting=waiting,
             action_actor="SYSTEM",
             action_name="ask_quality_gap",
-            action_result={"prompt": gap.prompt},
+            action_result={"field": first.field, "prompt": waiting.prompt},
         ),
     )
-    return result.task, gap.prompt, gap, False
+    return result.task, waiting.prompt, waiting, False

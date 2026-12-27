@@ -9,22 +9,23 @@ resulting series in ``Decimal``. The model never computes a number; it only name
 
 from __future__ import annotations
 
-import dataclasses
+from contextlib import nullcontext
 import math
 import time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from sqlalchemy import Select, func, select
 
 from app.services.agent.bi.compiler import AggregateCompiler, AggregateWindow, CompiledAggregate
-from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, run_readonly_statement
+from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, readonly_connection, run_readonly_statement
 from app.services.agent.bi.formatting import format_display, format_point_display
 from app.services.agent.bi.relative_period import period_filters, resolve_period
-from app.services.agent.bi.rule_registry import rule_clause, rule_definition
+from app.services.agent.bi.rule_registry import RULES, rule_clause, rule_definition
 from app.services.agent.bi.scope_guard import resolve_scope, theme_visible
 from app.services.agent.bi.semantic_registry import (
+    DerivedMetric,
     MetricDefinition,
     SemanticRegistry,
     ThemeDefinition,
@@ -106,6 +107,14 @@ def amount_label(value: Decimal) -> str:
     return format_display(value, "money")
 
 
+def _owns_time_field(theme: ThemeDefinition, key: str) -> bool:
+    return theme.dimension(key) is not None or theme.field(key) is not None
+
+
+# How a question names a relation column, mapped onto the registered key (see ``MeasureEngine._dimension``).
+_DIMENSION_ALIASES = {"customer": "customer_id", "customer_name": "customer_id", "owner": "owner_id"}
+
+
 def threshold_text(resource: str, threshold: ThresholdSpec, registry: SemanticRegistry = DATA_SEMANTIC_REGISTRY) -> str:
     """``合同金额 ≥ ¥100万`` or ``合同金额前 20%``: a threshold as a person reads it, named by the registry."""
 
@@ -137,6 +146,8 @@ def validate_registered_query(query: AggregateQuery, registry: SemanticRegistry 
         *(ratio.denominator for ratio in query.ratios),
     ]
     for measure in sides:
+        if measure.rule is not None and measure.rule not in RULES:
+            raise _reject("QUERY_INVALID", f"口径规则已不再登记：{measure.rule}")
         try:
             materializer.define(measure, None)
         except ValueError as exc:
@@ -186,6 +197,7 @@ class MeasureEngine:
         runner: Callable[[Any, int], Sequence[Any]] | None = None,
     ) -> None:
         self._registry = registry
+        self._compiler = AggregateCompiler(registry)
         self._runner = runner
 
     def run(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
@@ -196,87 +208,136 @@ class MeasureEngine:
             raise _reject("PERMISSION_DENIED", f"聚合 {base.key} 需要 {base.own_permission_text}")
 
         budget_ms = self._budget_ms(context)
+        query = self._canonicalize_query(base, query)
 
-        def _exec(stmt: Select[Any]) -> Sequence[Any]:
-            if self._runner is not None:
-                return self._runner(stmt, budget_ms)
-            return run_readonly_statement(context.db, stmt, budget_ms=budget_ms)
-
+        # A registered derived metric (回款率) is computed by the semantic-layer compiler, which knows its
+        # numerator and its cross-theme denominator; the materializer only knows plain measures and would
+        # otherwise append the same key as a synthetic metric and trip the registry's duplicate check.
+        derived = [item for item in (base.derived_metric(measure.key) for measure in query.measures) if item]
+        plain_measures = [measure for measure in query.measures if base.derived_metric(measure.key) is None]
         today = business_today()
-        time_field, filters = self._bind_period(base, query, today)
+        time_field, filters = self._bind_period(base, query, today, self._denominator_themes(base, derived))
         self._validate_shape(base, query, time_field, filters)
         self._check_field_access(base, query, filters, context)
 
         materializer = _Materializer(base)
-        definitions = [materializer.define(measure, threshold=None) for measure in query.measures]
+        derived_defs: list[MetricDefinition] = []
+        for item in derived:
+            numerator = base.metric(item.numerator)
+            assert numerator is not None
+            derived_defs.append(
+                MetricDefinition(
+                    key=item.key,
+                    label=item.label,
+                    # The policy matches a derived metric's operator/field against its numerator's.
+                    operator=numerator.operator,
+                    field=numerator.field,
+                    value_format=item.value_format,
+                    definition=item.definition,
+                )
+            )
+        for measure in plain_measures:
+            materializer.define(measure, threshold=None)
         for ratio in query.ratios:
             materializer.define(ratio.numerator, None)
             materializer.define(ratio.denominator, None)
-        compiler = materializer.compiler(self._registry)
+
         # Every side shares group_by, filters and time axis, so one probe spec names every joined theme.
-        probe = self._spec(query, filters, time_field, list(materializer.definitions.values()), None)
-        involved = compiler.involved_themes(probe)
+        probe = self._spec(query, filters, time_field, [*materializer.definitions.values(), *derived_defs], None)
+        involved = self._compiler.involved_themes(probe)
         scope = resolve_scope(context, base, involved, query.scope)
-        universe_rule = materializer.definitions[query.ratios[0].denominator.key].base_rule if query.ratios else None
-        threshold = self._resolve_threshold(base, query, filters, scope, universe_rule, compiler, _exec)
-        definitions = [materializer.redefine(measure, threshold) for measure in query.measures]
-        for ratio in query.ratios:
-            materializer.redefine(ratio.numerator, threshold)
-            definitions.append(materializer.define_ratio(ratio, threshold))
+        if query.ratios:
+            universe_rule = materializer.definitions[query.ratios[0].denominator.key].base_rule
+        elif plain_measures:
+            rules = {materializer.definitions[measure.key].base_rule for measure in plain_measures}
+            universe_rule = next(iter(rules)) if len(rules) == 1 else None
+        else:
+            universe_rule = None
 
         executed: list[CRMQuerySpec] = []
-
-        def run_side(metric_keys: list[str], side_filters: list[CRMFilter], top_n: int | None) -> CompiledAggregate:
-            # The cap counts side statements only; a threshold's two pre-statements are budgeted separately.
-            if len(executed) >= MAX_TOTAL_QUERIES:
-                raise _reject("QUERY_LIMIT_EXCEEDED", f"一次聚合最多执行 {MAX_TOTAL_QUERIES} 条查询")
-            metrics = [materializer.definitions[key] for key in metric_keys]
-            spec = self._spec(query, side_filters, time_field, metrics, top_n)
-            executed.append(spec)
-            return compiler.run(spec, scope, _exec)
-
         series: list[AggregateSeries] = []
         comparisons: list[ComparisonDelta] = []
         warnings: list[QueryWarning] = []
         window = None
         row_count = 0
         grain = query.time_grain
-        if query.measures:
-            # All plain measures share one statement; a threshold narrows a numerator only.
-            compiled = run_side([measure.key for measure in query.measures], filters, query.top_n)
-            series.extend(compiled.series)
-            comparisons.extend(compiled.comparisons)
-            warnings.extend(compiled.warnings)
-            window, row_count, grain = compiled.window, compiled.row_count, compiled.actual_grain
-        threshold_filters = (
-            [CRMFilter(field=threshold.field, operator="gte", value=_json_number(threshold.gte))]
-            if threshold is not None
-            else []
-        )
-        for ratio in query.ratios:
-            numerator_filters = [*filters, *ratio.numerator_filters, *threshold_filters]
-            num = run_side([ratio.numerator.key], numerator_filters, None)
-            den = run_side([ratio.denominator.key], filters, None)
-            ratio_series, ratio_delta, truncated = self._ratio_series(ratio, num, den, query.compare_period)
-            if query.top_n is not None and len(ratio_series[0].buckets) > query.top_n:
-                ratio_series = self._trim_series(ratio_series, query.top_n)
-                truncated = True
-            if truncated:
-                warnings.append(
-                    QueryWarning(
-                        code="RESULT_TRUNCATED",
-                        message=f"分组结果超过上限，已截断保留前 {query.top_n or MAX_RATIO_GROUPS} 项",
-                        resource=query.resource,
-                    )
+
+        conn_cm = nullcontext(None) if self._runner is not None else readonly_connection(context.db)
+        with conn_cm as active_conn:
+            def _exec(stmt: Select[Any]) -> Sequence[Any]:
+                if self._runner is not None:
+                    return self._runner(stmt, budget_ms)
+                return run_readonly_statement(context.db, stmt, budget_ms=budget_ms, conn=active_conn)
+
+            # Resolve threshold BEFORE finalizing synthetic metric definitions so compiler inputs are never stale.
+            threshold = self._resolve_threshold(base, query, filters, scope, universe_rule, self._compiler, _exec)
+            definitions = [materializer.redefine(measure, threshold) for measure in plain_measures]
+            for ratio in query.ratios:
+                materializer.redefine(ratio.numerator, threshold)
+                definitions.append(materializer.define_ratio(ratio, threshold))
+
+            def run_side(metric_keys: list[str], side_filters: list[CRMFilter], top_n: int | None) -> CompiledAggregate:
+                # The cap counts side statements only; a threshold's two pre-statements are budgeted separately.
+                if len(executed) >= MAX_TOTAL_QUERIES:
+                    raise _reject("QUERY_LIMIT_EXCEEDED", f"一次聚合最多执行 {MAX_TOTAL_QUERIES} 条查询")
+                metrics = [materializer.definitions[key] for key in metric_keys]
+                spec = self._spec(query, side_filters, time_field, metrics, top_n)
+                executed.append(spec)
+                return self._compiler.run(spec, scope, _exec, extra_metrics=materializer.synthetic)
+
+            threshold_filters = (
+                [CRMFilter(field=threshold.field, operator="gte", value=_json_number(threshold.gte))]
+                if threshold is not None
+                else []
+            )
+            if derived:
+                # One statement for every derived metric; the compiler resolves numerator and denominator themes.
+                if len(executed) >= MAX_TOTAL_QUERIES:
+                    raise _reject("QUERY_LIMIT_EXCEEDED", f"一次聚合最多执行 {MAX_TOTAL_QUERIES} 条查询")
+                spec = self._spec(query, filters, time_field, derived_defs, query.top_n)
+                executed.append(spec)
+                compiled = self._compiler.run(spec, scope, _exec)
+                series.extend(compiled.series)
+                comparisons.extend(compiled.comparisons)
+                warnings.extend(compiled.warnings)
+                definitions.extend(
+                    MeasureDefinition(key=item.key, label=item.label[:60], definition=item.definition)
+                    for item in derived
                 )
-            series.extend(ratio_series)
-            if ratio_delta is not None:
-                comparisons.append(ratio_delta)
-            window = window or num.window
-            row_count = max(row_count, num.row_count)
+                window, row_count, grain = compiled.window, compiled.row_count, compiled.actual_grain
+            if plain_measures:
+                plain_filters = [*filters, *threshold_filters]
+                compiled = run_side([measure.key for measure in plain_measures], plain_filters, query.top_n)
+                series.extend(compiled.series)
+                comparisons.extend(compiled.comparisons)
+                warnings.extend(compiled.warnings)
+                window = window or compiled.window
+                row_count = max(row_count, compiled.row_count)
+                grain = compiled.actual_grain
+            for ratio in query.ratios:
+                numerator_filters = [*filters, *ratio.numerator_filters, *threshold_filters]
+                num = run_side([ratio.numerator.key], numerator_filters, None)
+                den = run_side([ratio.denominator.key], filters, None)
+                ratio_series, ratio_delta, truncated = self._ratio_series(ratio, num, den, query.compare_period)
+                if query.top_n is not None and len(ratio_series[0].buckets) > query.top_n:
+                    ratio_series = self._trim_series(ratio_series, query.top_n)
+                    truncated = True
+                if truncated:
+                    warnings.append(
+                        QueryWarning(
+                            code="RESULT_TRUNCATED",
+                            message=f"分组结果超过上限，已截断保留前 {query.top_n or MAX_RATIO_GROUPS} 项",
+                            resource=query.resource,
+                        )
+                    )
+                series.extend(ratio_series)
+                if ratio_delta is not None:
+                    comparisons.append(ratio_delta)
+                window = window or num.window
+                row_count = max(row_count, num.row_count)
 
         empty = not series or all(bucket.value is None for item in series for bucket in item.buckets)
-        provenance = self._provenance(query, materializer.theme, definitions, window, grain, scope)
+        provenance = self._provenance(query, base, definitions, window, grain, scope)
         return MeasureResult(
             query_id=f"qry_{uuid4().hex}",
             resource=query.resource,
@@ -289,7 +350,6 @@ class MeasureEngine:
             warnings=warnings,
             executed_queries=executed,
         )
-
     def _spec(
         self,
         query: AggregateQuery,
@@ -323,24 +383,103 @@ class MeasureEngine:
         return min(DEFAULT_QUERY_BUDGET_MS, remaining)
 
     def _bind_period(
-        self, base: ThemeDefinition, query: AggregateQuery, today: date
+        self,
+        base: ThemeDefinition,
+        query: AggregateQuery,
+        today: date,
+        denominator_themes: tuple[ThemeDefinition, ...] = (),
     ) -> tuple[str | None, list[CRMFilter]]:
         if query.period is None:
             return query.time_field, list(query.filters)
         target = query.time_field or base.business_date
         if target is None:
             raise _reject("QUERY_INVALID", f"{base.key} 没有登记业务日期，请指定时间字段")
+        if denominator_themes and not all(_owns_time_field(theme, target) for theme in denominator_themes):
+            # 回款率 divides payments by contracts: the period must be a date both themes own, and the
+            # dashboard's parity case registers that as created_time. The model naming the theme's own
+            # default date is the same as naming none; any other date the denominator lacks is refused
+            # with the dates that work, never reinterpreted.
+            if (query.time_field is not None and query.time_field != base.business_date) or not all(
+                _owns_time_field(theme, "created_time") for theme in (base, *denominator_themes)
+            ):
+                shared = sorted(base.temporal_fields.intersection(*(t.temporal_fields for t in denominator_themes)))
+                raise _reject(
+                    "QUERY_INVALID",
+                    f"回款率的时间范围要按两个对象都有的日期统计，可用：{'、'.join(shared)}",
+                )
+            target = "created_time"
         start, end = resolve_period(query.period, today)
         # The server-owned period replaces any model date on the same field (CRM-286).
         filters = [flt for flt in query.filters if flt.field != target]
         filters.extend(period_filters(target, start, end))
         return target, filters
 
+    def _denominator_themes(self, base: ThemeDefinition, derived: list[DerivedMetric]) -> tuple[ThemeDefinition, ...]:
+        """The other themes whose metrics the derived ratios divide by."""
+
+        themes = []
+        for item in derived:
+            owner = self._registry.metric_owner(item.denominator)
+            if owner is not None and owner[0].key != base.key:
+                themes.append(owner[0])
+        return tuple(themes)
+
+    def _canonical_dimension_key(self, base: ThemeDefinition, key: str) -> str:
+        if "." in key or base.dimension(key) is not None:
+            return key
+        alias = _DIMENSION_ALIASES.get(key)
+        if alias is not None and base.dimension(alias) is not None:
+            return alias
+        if key in {"customer_id", "customer_name"} and base.dimension("customer") is not None:
+            return "customer"
+        return key
+
+    def _canonicalize_query(self, base: ThemeDefinition, query: AggregateQuery) -> AggregateQuery:
+        group_by = [self._canonical_dimension_key(base, key) for key in query.group_by]
+        filters = [
+            flt.model_copy(update={"field": self._canonical_dimension_key(base, flt.field)}) for flt in query.filters
+        ]
+        measure_keys = {m.key for m in query.measures} | {r.key for r in query.ratios}
+        sorts = [
+            sort.model_copy(
+                update={
+                    "field": sort.field
+                    if sort.field in measure_keys
+                    else self._canonical_dimension_key(base, sort.field)
+                }
+            )
+            for sort in query.sorts
+        ]
+        ratios = [
+            ratio.model_copy(
+                update={
+                    "numerator_filters": [
+                        flt.model_copy(update={"field": self._canonical_dimension_key(base, flt.field)})
+                        for flt in ratio.numerator_filters
+                    ]
+                }
+            )
+            for ratio in query.ratios
+        ]
+        time_field = self._canonical_dimension_key(base, query.time_field) if query.time_field is not None else None
+        return query.model_copy(
+            update={
+                "group_by": group_by,
+                "filters": filters,
+                "sorts": sorts,
+                "ratios": ratios,
+                "time_field": time_field,
+            }
+        )
+
     def _validate_shape(
         self, base: ThemeDefinition, query: AggregateQuery, time_field: str | None, filters: list[CRMFilter]
     ) -> None:
         for flt in filters:
             self._check_filter(base, flt)
+        for ratio in query.ratios:
+            for flt in ratio.numerator_filters:
+                self._check_filter(base, flt)
         for key in query.group_by:
             self._dimension(base, key)
         if len(set(query.group_by)) != len(query.group_by):
@@ -422,7 +561,13 @@ class MeasureEngine:
         else:
             dimension = base.dimension(key)
         if dimension is None:
-            raise _reject("QUERY_INVALID", f"{base.key} 没有登记维度：{key}")
+            # 「按客户 / 按负责人」 is how the question names the owner column; the registered key is the id column.
+            alias = _DIMENSION_ALIASES.get(key)
+            if alias is not None:
+                dimension = base.dimension(alias)
+        if dimension is None:
+            available = "、".join(item.key for item in base.dimensions)
+            raise _reject("QUERY_INVALID", f"{base.key} 没有登记维度：{key}；可用维度：{available}")
         return dimension
 
     def _check_filter(self, base: ThemeDefinition, flt: CRMFilter) -> None:
@@ -437,6 +582,27 @@ class MeasureEngine:
         field = base.field(flt.field)
         if field is None or not field.aggregable or flt.operator not in field.filter_ops:
             raise _reject("QUERY_INVALID", f"{base.key} 没有可筛选的登记字段：{flt.field}")
+        if field.kind in {"amount", "count"}:
+            self._check_numeric_value(base, field.key, flt)
+
+    @staticmethod
+    def _check_numeric_value(base: ThemeDefinition, key: str, flt: CRMFilter) -> None:
+        """「¥100万」 is how the question writes an amount; the filter takes the plain number, else refuse.
+
+        The SQL compiler converts these values with ``Decimal(...)``; a string it cannot convert used to
+        surface as INTERNAL_ERROR and kill the whole aggregate (CRM-290 TC2906).
+        """
+
+        values = flt.value if isinstance(flt.value, list) else [flt.value]
+        for value in values:
+            if value is None or isinstance(value, bool):
+                continue
+            try:
+                Decimal(str(value))
+            except (InvalidOperation, ValueError):
+                field = base.field(key)
+                label = field.label if field is not None else key
+                raise _reject("QUERY_INVALID", f"{label} 的筛选值要是纯数字（不要带 ¥、万 等单位）：{value}") from None
 
     # --------------------------------------------------------------- threshold
 
@@ -634,14 +800,13 @@ def _json_number(value: Decimal) -> int | float:
 
 
 class _Materializer:
-    """Turns generic measures into metric definitions on a derived theme; named metrics stay as registered."""
+    """Turns generic measures into synthetic metric definitions passed directly to AggregateCompiler."""
 
     def __init__(self, base: ThemeDefinition) -> None:
         self.base = base
-        self.theme = base
-        # Every measure key the query may run, named or synthetic; synthetic ones are appended to the theme.
+        # Every measure key the query may run, named or synthetic; synthetic ones are passed via extra_metrics.
         self.definitions: dict[str, MetricDefinition] = {}
-        self._synthetic: dict[str, MetricDefinition] = {}
+        self.synthetic: dict[str, MetricDefinition] = {}
 
     def define(self, measure: MeasureSpec, threshold: ResolvedThreshold | None) -> MeasureDefinition:
         existing = self.definitions.get(measure.key)
@@ -655,8 +820,7 @@ class _Materializer:
             definition = named
         else:
             definition = self._synthetic_definition(measure, column, threshold)
-            self._synthetic[measure.key] = definition
-            self.theme = dataclasses.replace(self.theme, metrics=(*self.theme.metrics, definition))
+            self.synthetic[measure.key] = definition
         self.definitions[measure.key] = definition
         return MeasureDefinition(key=definition.key, label=definition.label, definition=definition.definition)
 
@@ -664,15 +828,14 @@ class _Materializer:
         """Same measure, now with the resolved threshold in its caliber text."""
         existing = self.definitions[measure.key]
         column = self._column(measure)
-        if measure.key in self._synthetic:
+        if measure.key in self.synthetic:
             definition = self._synthetic_definition(measure, column, threshold)
-            self._synthetic[measure.key] = definition
-            self.theme = dataclasses.replace(
-                self.theme,
-                metrics=tuple(definition if item.key == measure.key else item for item in self.theme.metrics),
-            )
+            self.synthetic[measure.key] = definition
             self.definitions[measure.key] = definition
             return MeasureDefinition(key=definition.key, label=definition.label, definition=definition.definition)
+        if threshold is not None:
+            text = f"{existing.definition}（{threshold.label}）；{THRESHOLD_CONFIRMED_SUFFIX}"
+            return MeasureDefinition(key=existing.key, label=existing.label, definition=text[:300])
         return MeasureDefinition(key=existing.key, label=existing.label, definition=existing.definition)
 
     def define_ratio(self, ratio: RatioSpec, threshold: ResolvedThreshold | None) -> MeasureDefinition:
@@ -681,13 +844,6 @@ class _Materializer:
         if threshold is not None:
             text = f"{text}；{THRESHOLD_CONFIRMED_SUFFIX}"
         return MeasureDefinition(key=ratio.key, label=ratio.label, definition=text[:300])
-
-    def compiler(self, registry: SemanticRegistry) -> AggregateCompiler:
-        if not self._synthetic:
-            return AggregateCompiler(registry)
-        themes = tuple(self.theme if theme.key == self.base.key else theme for theme in registry.themes())
-        return AggregateCompiler(SemanticRegistry(themes))
-
     def _column(self, measure: MeasureSpec) -> str | None:
         if measure.field is None:
             if measure.operator != "count":
@@ -697,7 +853,10 @@ class _Materializer:
         # ``count`` over a column is a distinct count and may name any registered column (a relation too);
         # sum/avg/min/max need an amount or count column.
         if field is None or (measure.operator != "count" and not field.aggregable):
-            raise _reject("QUERY_INVALID", f"{self.base.key} 没有登记可聚合字段：{measure.field}")
+            available = "、".join(item.key for item in self.base.fields if item.aggregable)
+            raise _reject(
+                "QUERY_INVALID", f"{self.base.key} 没有登记可聚合字段：{measure.field}；可聚合的字段：{available}"
+            )
         return field.column
 
     def _synthetic_definition(
@@ -721,13 +880,16 @@ class _Materializer:
             if measure.operator == "count" and field.kind == "relation":
                 text, label = f"去重{field.label}数", f"{field.label}数"
         if measure.rule is not None:
+            if measure.rule not in RULES:
+                # A rule key the model made up (often a metric key) is a refused query, never a server fault.
+                raise _reject("QUERY_INVALID", f"口径规则没有登记：{measure.rule}；可用的规则：{'、'.join(RULES)}")
             rule = rule_definition(measure.rule)
             if self.base.key not in rule.applies_to:
                 raise _reject("QUERY_INVALID", f"口径规则 {rule.label} 不适用于{self.base.label}")
             text = rule.definition if column is None else f"{rule.label}的{text}"
             label = f"{rule.label}{label}"
-        if threshold is not None and measure.field == threshold.field:
-            text = f"{text}（≥{threshold.label}）"
+        if threshold is not None and (measure.field == threshold.field or measure.field is None):
+            text = f"{text}（{threshold.label}）"
         return MetricDefinition(
             key=measure.key,
             label=(measure.label or label)[:60],

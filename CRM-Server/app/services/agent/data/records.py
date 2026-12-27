@@ -15,6 +15,7 @@ from uuid import uuid4
 from sqlalchemy import exists, select
 
 from app.models.customer import CustomerMember
+from app.services.agent.bi.relative_period import period_filters, resolve_period
 from app.services.agent.data.adapters import (
     CommitmentAdapter,
     LegacyBridgeAdapter,
@@ -63,7 +64,22 @@ class RecordQueryEngine:
         self._check_permission(query, obj, context)
         filters = self._related_filters(query, obj)
         prepared = query.model_copy(update={"filters": [*query.filters, *filters]})
-        self._check_projection(prepared, obj)
+        prepared, pruned = self._prune_projection(prepared, obj)
+        if query.period is not None:
+            # Same contract as aggregates (CRM-286): the server owns the calendar and the model's own
+            # dates on the same field give way to it.
+            target = query.time_field or obj.business_date
+            if target is None:
+                raise reject("QUERY_INVALID", f"{obj.label} 没有登记业务日期，请指定时间字段")
+            start, end = resolve_period(query.period, business_today())
+            prepared = prepared.model_copy(
+                update={
+                    "filters": [
+                        *[flt for flt in prepared.filters if flt.field != target],
+                        *period_filters(target, start, end),
+                    ]
+                }
+            )
         self._check_field_access(prepared, obj, context)
         codes = frozenset(context.permission_codes)
         window = _record_window(obj, prepared.filters, business_today().isoformat())
@@ -100,8 +116,16 @@ class RecordQueryEngine:
                     resource=query.resource,
                 )
             )
+        if pruned:
+            warnings.append(
+                QueryWarning(
+                    code="PROJECTION_PRUNED",
+                    message=f"已忽略{obj.label}没有登记的字段：{'、'.join(pruned[:8])}；其余字段照常返回。",
+                    resource=query.resource,
+                )
+            )
         if page.rows and page.hidden_modules:
-            hidden = _hidden_fields_warning(obj, query.projection, page.hidden_modules)
+            hidden = _hidden_fields_warning(obj, prepared.projection, page.hidden_modules)
             if hidden is not None:
                 warnings.append(hidden)
         return CRMQueryResult(
@@ -149,11 +173,21 @@ class RecordQueryEngine:
         return [CRMFilter(field=registered.query_key, operator="eq", value=query.related_to.public_id)]
 
     @staticmethod
-    def _check_projection(query: RecordQuery, obj: RecordObject) -> None:
+    def _prune_projection(query: RecordQuery, obj: RecordObject) -> tuple[RecordQuery, list[str]]:
+        """Drop the projection fields the object never registered instead of failing the whole call.
+
+        The planner names fields from memory, and one unknown field used to cost the call and a retry step
+        (the same lookup was seen failing eight times in a row). Nothing unregistered is ever returned, so
+        this is the same boundary with one round trip fewer; the result says what was dropped.
+        """
+
         leaked = [field for field in query.projection if field not in obj.projection]
-        if leaked:
-            # The caller supplied the name, so naming the first withheld field back teaches nothing new.
-            raise reject("QUERY_INVALID", f"{obj.label} 没有登记可返回的字段：{leaked[0]}")
+        if not leaked:
+            return query, []
+        kept = [field for field in query.projection if field in obj.projection]
+        kept = kept or [field for field in (obj.id_field, obj.display_field) if field in obj.projection]
+        kept = kept or sorted(obj.projection)[:8]
+        return query.model_copy(update={"projection": kept}), leaked
 
     @staticmethod
     def _check_field_access(query: RecordQuery, obj: RecordObject, context: AgentToolContext) -> None:

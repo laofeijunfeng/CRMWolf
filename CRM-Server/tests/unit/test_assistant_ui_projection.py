@@ -278,33 +278,6 @@ def test_temporal_choice_uses_signed_candidate_ids() -> None:
     assert not any(block.type == "text" for block in envelope.blocks)
 
 
-def test_temporal_role_waiting_uses_role_label_and_non_date_placeholder() -> None:
-    for reason in ("ROLE", "STATUS"):
-        waiting = TaskWaiting.model_validate(
-            {
-                "type": "FIELD",
-                "field": "temporal_choice",
-                "question_id": f"q_{reason}",
-                "prompt": "请补充当前动作的角色或完成状态",
-                "action_id": f"wait_{reason}",
-                "expected_version": 2,
-                "temporal_target": {
-                    "mention_id": "tm_current",
-                    "business_action_id": "business_current",
-                    "reason": reason,
-                },
-            }
-        )
-        message = _message(f"m_{reason}", waiting.prompt, _task(waiting=waiting))
-        envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
-        interaction = next(block for block in envelope.blocks if block.type == "interaction")
-        field = interaction.fields[0]
-        assert ("归属" in field.label) if reason == "ROLE" else ("状态" in field.label)
-        assert "跟进时间" not in field.label
-        assert field.placeholder is not None and "2026-" not in field.placeholder
-        assert interaction.state == "ACTIVE" and interaction.submit_action_id == f"wait_{reason}"
-
-
 def test_live_commitment_wait_labels_its_input_after_snapshot_round_trip() -> None:
     waiting = TaskWaiting.model_validate(
         {
@@ -582,10 +555,10 @@ def test_different_prose_stays_beside_the_field_prompt() -> None:
 
 def test_root_model_failures_use_fixed_copy_and_retry_only_three_codes() -> None:
     cases = {
-        "CONFIGURATION_ERROR": (False, "模型配置不可用"),
-        "UPSTREAM_UNAVAILABLE": (True, "模型服务不可达"),
-        "UPSTREAM_TIMEOUT": (True, "模型服务响应超时"),
-        "MODEL_OUTPUT_INVALID": (True, "模型返回格式异常"),
+        "CONFIGURATION_ERROR": (False, "助手暂不可用"),
+        "UPSTREAM_UNAVAILABLE": (True, "助手暂时无响应"),
+        "UPSTREAM_TIMEOUT": (True, "处理超时"),
+        "MODEL_OUTPUT_INVALID": (True, "整理失败"),
         "INTERNAL_ERROR": (False, "处理失败"),
     }
     for code, (retryable, title) in cases.items():
@@ -602,7 +575,7 @@ def test_root_model_failures_use_fixed_copy_and_retry_only_three_codes() -> None
         assert error.code == code
         assert error.title == title
         assert "secret.example" not in error.message
-        assert "本次没有写入客户活动" in error.message
+        assert "本次未写入 CRM" in error.message
         assert error.trace_id == "acm_123"
         if retryable:
             assert envelope.suggested_actions[0].action_id == "retry:acm_123"
@@ -629,12 +602,12 @@ def test_protocol_and_auth_failures_never_gain_retry_from_message_flags() -> Non
             assert envelope.suggested_actions == []
             assert "secret.example" not in error.message
             assert "sk-live" not in error.message
-            assert "配置" not in error.title
-            assert "本次没有写入客户活动" in error.message
+            assert error.title == "助手暂不可用"
+            assert "本次未写入 CRM" in error.message
             if code == "REQUEST_PROTOCOL_ERROR":
-                assert "协议" in error.message and "兼容" in error.message
+                assert error.message == "助手服务配置异常，本次未写入 CRM，请联系管理员。"
             else:
-                assert "认证" in error.message and "权限" in error.message
+                assert error.message == "助手服务认证异常，本次未写入 CRM，请联系管理员。"
 
 
 def test_organize_failure_keeps_saved_content_sentence_and_skips_root_retry() -> None:
@@ -798,13 +771,13 @@ def test_confirmation_card_labels_a_full_month_without_a_default_day() -> None:
                     "source_segment_id": "seg",
                     "quote_start": 2,
                     "quote_end": 6,
-                    "kind": "UNKNOWN",
+                    "kind": "FULL_MONTH",
                     "role": "CUSTOMER_COMMITMENT",
                     "action_id": "act_customer",
                     "year": 2026,
                     "month": 11,
                     "day": None,
-                    "granularity": "UNKNOWN",
+                    "granularity": "FULL_MONTH",
                     "anchor_at": "2026-10-29T19:00:00",
                     "resolution_status": "RESOLVED",
                     "resolved_at": None,
@@ -973,7 +946,7 @@ def test_communication_time_is_read_only_fact_without_followup_prompt() -> None:
                     "quote_start": 0,
                     "quote_end": 2,
                     "kind": "RELATIVE_DAY",
-                    "role": "OTHER",
+                    "role": "COMMUNICATION_TIME",
                     "granularity": "DATE",
                     "anchor_at": "2026-11-05T10:00:00",
                     "resolution_status": "RESOLVED",
@@ -1140,7 +1113,7 @@ def test_user_edited_communication_time_overrides_temporal_evidence() -> None:
                     "quote_start": 0,
                     "quote_end": 3,
                     "kind": "RELATIVE_DAY",
-                    "role": "OTHER",
+                    "role": "COMMUNICATION_TIME",
                     "granularity": "DATE",
                     "anchor_at": "2026-11-20T10:00:00",
                     "resolution_status": "RESOLVED",
@@ -1212,7 +1185,7 @@ def test_cleared_communication_time_restores_the_evidence_row_like_the_write() -
                             "quote_start": 0,
                             "quote_end": 3,
                             "kind": "RELATIVE_DAY",
-                            "role": "OTHER",
+                            "role": "COMMUNICATION_TIME",
                             "granularity": "DATE",
                             "anchor_at": "2026-11-20T10:00:00",
                             "resolution_status": "RESOLVED",
@@ -1993,8 +1966,10 @@ def test_terminal_create_receipt_requires_tied_approval_and_survives_reprojectio
 def test_receipt_links_open_the_written_record_and_stay_bound_to_its_customer() -> None:
     activity_receipt = {"kind": "customer_activity", "public_id": "activity_one", "customer_id": 11,
                         "customer_public_id": _CUSTOMER_ID}
-    follow_up_receipt = {"kind": "follow_up_task_create", "public_id": f"fut_{'a' * 32}", "proposal_key": "follow_up_key",
-                         "customer_id": 11, "customer_public_id": _CUSTOMER_ID, "name": "发方案", "detail": "发方案"}
+    follow_up_receipt = {
+        "kind": "follow_up_task_create", "public_id": f"fut_{'a' * 32}", "proposal_key": "follow_up_key",
+        "customer_id": 11, "customer_public_id": _CUSTOMER_ID, "name": "发方案", "detail": "发方案",
+    }
     opportunity_receipt = {"kind": "opportunity_create", "public_id": _OPPORTUNITY_ID, "proposal_key": "create_key",
                            "customer_id": 11, "customer_public_id": _CUSTOMER_ID, "name": "睿狐 CRM 项目"}
     task = _task(committed=[activity_receipt, follow_up_receipt, opportunity_receipt])
@@ -2011,9 +1986,13 @@ def test_receipt_links_open_the_written_record_and_stay_bound_to_its_customer() 
     # An activity opens its customer's activity panel; a task or an opportunity opens itself.
     assert activity.entity_ref.resource == "customer" and activity.entity_ref.public_id == _CUSTOMER_ID
     assert activity.entity_ref.attributes == {"customer_tab": "activities"}
-    assert (follow_up.entity_ref.resource, follow_up.entity_ref.public_id) == ("follow_up_task", follow_up_receipt["public_id"])
+    assert (follow_up.entity_ref.resource, follow_up.entity_ref.public_id) == (
+        "follow_up_task", follow_up_receipt["public_id"],
+    )
     assert follow_up.entity_ref.attributes == {"customer_public_id": _CUSTOMER_ID}
-    assert (follow_up.title, follow_up.message, follow_up.entity_ref.display_name) == ("跟进任务已创建", "发方案", "发方案")
+    assert (follow_up.title, follow_up.message, follow_up.entity_ref.display_name) == (
+        "跟进任务已创建", "发方案", "发方案",
+    )
     assert (opportunity.entity_ref.resource, opportunity.entity_ref.display_name) == ("opportunity", "睿狐 CRM 项目")
     assert opportunity.entity_ref.attributes == {"customer_public_id": _CUSTOMER_ID}
     assert [block.type for block in ordinary.ui.blocks] == ["notice"]
@@ -2325,3 +2304,18 @@ def test_entity_form_never_folds_a_parent_away_from_its_child(monkeypatch) -> No
     entry = replace(ENTITIES[OPPORTUNITY_CREATE], field_groups=(("采购", ("procurement_method_id",)),))
     monkeypatch.setattr(ui_projection, "ENTITIES", {**ENTITIES, OPPORTUNITY_CREATE: entry})
     assert [field.group for field in _opportunity_form(_PROCUREMENT, _STAGE).fields] == [None, None]
+
+
+def test_text_input_waiting_card_uses_generic_submit_label() -> None:
+    waiting = TaskWaiting(
+        type="FIELD",
+        field="customer",
+        question_id="q_cust",
+        prompt="存到哪个客户？",
+        action_id="act_cust",
+        expected_version=1,
+    )
+    message = _message("m1", "存到哪个客户？", _task(waiting=waiting))
+    interaction = project_assistant_message(message, active_waiting=True, active_boundary=False).blocks[0]
+    assert interaction.interaction_type == "text_input"
+    assert interaction.submit_label == "提交"

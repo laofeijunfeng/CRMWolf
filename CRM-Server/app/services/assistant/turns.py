@@ -212,14 +212,6 @@ def accept_submit(
         **input_data,
         "action_id": action_id,
         "expected_version": expected_version,
-        **(
-            {"correction": prepared_metadata["correction"]}
-            if prepared_metadata and "correction" in prepared_metadata else {}
-        ),
-        **(
-            {"corrections": prepared_metadata["corrections"]}
-            if prepared_metadata and "corrections" in prepared_metadata else {}
-        ),
     }
     digest = fingerprint(normalized)
     previous = _request(db, team_id=task.team_id, user_id=task.user_id, key=key)
@@ -237,30 +229,6 @@ def accept_submit(
     text = input_data.get("text")
     choices = input_data.get("choices")
     values = input_data.get("values")
-    correction = prepared_metadata.get("correction") if prepared_metadata else None
-    corrections = prepared_metadata.get("corrections") if prepared_metadata else None
-    if corrections is not None:
-        if not (
-            isinstance(corrections, list) and corrections
-            and kind == "text" and choice is None and isinstance(text, str)
-            and waiting is not None and waiting.type in {"CONFIRMATION", "CONFIRMATION_EDIT"}
-            and waiting.field == "activity_write"
-        ):
-            raise AssistantStateConflict("当前没有可以修改的活动草稿")
-        for item in corrections:
-            quote = item.get("quote") if isinstance(item, dict) else None
-            if not isinstance(quote, str) or not quote.strip() or quote not in text:
-                raise AssistantStateConflict("修正内容不匹配原文")
-            field = item.get("field") if isinstance(item, dict) else None
-            if not isinstance(field, str) or not field.strip():
-                raise AssistantStateConflict("修正内容不匹配原文")
-        correction = corrections[0]
-    if correction is not None and corrections is None and (
-        kind != "text" or choice is not None or not isinstance(text, str)
-        or waiting is None or waiting.type not in {"CONFIRMATION", "CONFIRMATION_EDIT"}
-        or waiting.field != "activity_write"
-    ):
-        raise AssistantStateConflict("当前没有可以修改的活动草稿")
     if (values is not None and kind != "submit_form") or (
         input_data.get("form_revision") is not None and kind not in {"submit_form", "revise_confirmation_metadata"}
     ):
@@ -295,40 +263,7 @@ def accept_submit(
             # The edit form is gone (CRM-296); a page still showing it cannot submit it, the card answers.
             raise AssistantStateConflict("表单已变化，请读取最新任务")
         revising = waiting.type == "CONFIRMATION" and kind in {"revise_activity_kind", "revise_confirmation_metadata"}
-        # Typed text on an entity form supplements it (D18) or parks it; it never writes.
-        entity_text = (
-            waiting.type in {"ENTITY_FORM", "ENTITY_DEFERRED"}
-            and kind == "text"
-            and choice is None
-            and isinstance(text, str)
-            and bool(text.strip())
-        )
-        temporal_supplement = False
-        if (
-            correction is None
-            and waiting.type == "CONFIRMATION"
-            and waiting.field == "activity_write"
-            and kind == "text"
-        ):
-            from app.services.assistant.task_state import load_draft
-            from app.services.assistant.temporal_evidence import (
-                is_temporal_supplement_candidate,
-                temporal_supplement_target,
-            )
-
-            temporal_supplement = (
-                choice is None
-                and isinstance(text, str)
-                and is_temporal_supplement_candidate(text)
-                and temporal_supplement_target(load_draft(task)) is not None
-            )
-        if (
-            kind != allowed.get(waiting.type)
-            and not revising
-            and not temporal_supplement
-            and not entity_text
-            and correction is None
-        ):
+        if kind != allowed.get(waiting.type) and not revising:
             raise AssistantStateConflict("当前输入不符合等待动作")
         if waiting.type == "ACTIVITY_KIND":
             offered_ids: set[str] = set()
@@ -369,8 +304,6 @@ def accept_submit(
             ) or len(choices) != len(set(choices)) or choice is not None or text is not None
             if not disposition_ids or (not legacy_refresh and invalid_batch):
                 raise AssistantStateConflict("请选择当前签发的历史任务处理")
-        elif entity_text:
-            pass
         elif waiting.type in FORM_WAITING_TYPES and waiting.type != "CONFIRMATION_EDIT":
             # A CONFIRMATION_EDIT wait has no form any more: its only live input is a correction, admitted above.
             # Entity forms may also be parked ("defer") instead of cancelled.
@@ -413,11 +346,7 @@ def accept_submit(
                     raise AssistantStateConflict("确认卡已变化，请读取最新任务")
                 if preview is not None and crosses_activity_family(preview.activity_kind, choice):
                     raise AssistantStateConflict("会议和跟进之间不能在这里换类型；要换请取消后重新说一次")
-        elif (
-            correction is None
-            and not temporal_supplement
-            and (choice not in {"confirm", "reject"} or text is not None)
-        ):
+        elif choice not in {"confirm", "reject"} or text is not None:
             raise AssistantStateConflict("请选择确认或拒绝当前动作")
     elif waiting is None and kind == "reopen_confirmation":
         # The only card that may be signed again: a write the permission check refused before anything
@@ -698,18 +627,19 @@ def close_overdue_turn(db: Session, task: AssistantTask, turn: AssistantTurn) ->
         .values(active_turn_id=None)
         .execution_options(synchronize_session=False)
     )
-    from app.services.assistant.task_state import TaskUpdate, apply_task_update
+    from app.services.assistant.task_state import _TERMINAL_STATUSES, TaskUpdate, apply_task_update
 
-    apply_task_update(
-        db,
-        task,
-        TaskUpdate(
-            error_code=AssistantFailureCode.UPSTREAM_TIMEOUT.value,
-            action_actor="SYSTEM",
-            action_name="attempt_deadline",
-            action_result={"stage": stage, "retryable": True},
-        ),
-    )
+    if task.status not in _TERMINAL_STATUSES:
+        apply_task_update(
+            db,
+            task,
+            TaskUpdate(
+                error_code=AssistantFailureCode.UPSTREAM_TIMEOUT.value,
+                action_actor="SYSTEM",
+                action_name="attempt_deadline",
+                action_result={"stage": stage, "retryable": True},
+            ),
+        )
     db.refresh(turn)
     add_event(
         db,
@@ -1310,37 +1240,6 @@ async def execute_turn(turn_id: int, *, factory: sessionmaker | None = None) -> 
                 "dict[str, object]",
                 data.get("prepared_metadata") if isinstance(data.get("prepared_metadata"), dict) else metadata,
             )
-            raw_corrections = metadata.get("corrections")
-            if isinstance(raw_corrections, list) and raw_corrections:
-                from app.schemas.assistant_conversation import ActivityCorrection
-
-                correction_text = input_data.get("text")
-                values: dict[str, object] = {}
-                quotes: list[str] = []
-                for item in raw_corrections[:6]:
-                    correction = ActivityCorrection.model_validate(item)
-                    if not isinstance(correction_text, str) or correction.quote not in correction_text:
-                        raise AssistantStateConflict("修正内容不匹配原文")
-                    values[correction.field] = correction.model_dump(mode="json")["new_value"]
-                    quotes.append(correction.quote)
-                if not values:
-                    raise AssistantStateConflict("修正内容不匹配原文")
-                input_data = {
-                    "kind": "correct_activity", "values": values,
-                    "correction_quote": quotes[0], "correction_quotes": quotes,
-                }
-            elif isinstance(data.get("correction"), dict):
-                from app.schemas.assistant_conversation import ActivityCorrection
-
-                correction = ActivityCorrection.model_validate(data["correction"])
-                correction_text = input_data.get("text")
-                if not isinstance(correction_text, str) or correction.quote not in correction_text:
-                    raise AssistantStateConflict("修正内容不匹配原文")
-                value = correction.model_dump(mode="json")["new_value"]
-                input_data = {
-                    "kind": "correct_activity", "values": {correction.field: value},
-                    "correction_quote": correction.quote, "correction_quotes": [correction.quote],
-                }
             reporter = DurableProgressReporter(
                 factory,
                 turn_id=turn_id,

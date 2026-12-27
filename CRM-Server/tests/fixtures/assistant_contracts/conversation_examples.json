@@ -239,7 +239,7 @@
       "kind": "task_boundary"
     },
     "waiting_hint": {
-      "text": "有 1 条跟进等你确认。期间可以继续问只读的问题；要记另一件事会另开一条，这条草稿保留。",
+      "text": "有 1 条跟进待确认，可继续提问或记录其他事",
       "task_public_id": "task-focused"
     },
     "has_pending_request": false,
@@ -759,7 +759,7 @@
       },
       "pending_choice": null,
       "waiting_hint": {
-        "text": "有 1 条跟进等你确认。期间可以继续问只读的问题；要记另一件事会另开一条，这条草稿保留。",
+        "text": "有 1 条跟进待确认，可继续提问或记录其他事",
         "task_public_id": "task-focused"
       },
       "has_pending_request": true,
@@ -888,7 +888,7 @@
       },
       "pending_choice": null,
       "waiting_hint": {
-        "text": "有 1 条跟进等你确认。期间可以继续问只读的问题；要记另一件事会另开一条，这条草稿保留。",
+        "text": "有 1 条跟进待确认，可继续提问或记录其他事",
         "task_public_id": "task-focused"
       },
       "has_pending_request": true,

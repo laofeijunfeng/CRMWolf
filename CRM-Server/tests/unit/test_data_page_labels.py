@@ -132,7 +132,7 @@ def _page_fields(resource: str) -> list[dict[str, str]]:
 
 
 def test_every_object_is_registered_once_with_chinese_names_types_dates_and_rules() -> None:
-    assert len(ALL_RECORD_OBJECTS) == 16
+    assert len(ALL_RECORD_OBJECTS) == 18
     for obj in all_record_objects():
         assert obj.label != obj.resource, obj.resource
         assert object_label(obj.resource) == obj.label

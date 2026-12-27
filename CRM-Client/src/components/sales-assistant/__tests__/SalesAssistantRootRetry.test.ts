@@ -93,8 +93,8 @@ describe('SalesAssistant root retry', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('模型配置不可用')
-    expect(wrapper.text()).toContain('暂时不能重试')
-    expect(wrapper.findAll('button').some((button) => button.text() === '重试')).toBe(false)
+    expect(wrapper.text()).not.toContain('可以稍后重试')
+    expect(wrapper.findAll('button').some((button) => button.text() === '重试' || button.text() === '重新处理')).toBe(false)
     expect(retryConversationEntry).not.toHaveBeenCalled()
   })
 })

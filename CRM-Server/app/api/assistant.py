@@ -41,7 +41,6 @@ from app.schemas.assistant_conversation import (
     ConversationCommandRequest,
     ConversationEntryRetryRequest,
     ConversationFocusRequest,
-    ConversationKindRequest,
     ConversationListResponse,
     ConversationPaginationRequest,
     ConversationReanswerRequest,
@@ -76,12 +75,12 @@ from app.services.assistant.conversation import ConversationService
 from app.services.assistant.coordinator import (
     AssistantCoordinator,
 )
-from app.services.assistant.intent import IntentVerdict, open_verdict_task
 from app.services.assistant.loop.runner import QueryLoopRunner
 from app.services.assistant.presentation import task_view
 from app.services.assistant.turns import (
     AssistantRequestConflict,
     AssistantStateConflict,
+    accept_create,
     accept_submit,
     events_after,
     replayed_create,
@@ -114,26 +113,29 @@ router = APIRouter(
     tags=["CRM Sales Assistant"],
 )
 
+# Accepted conversation turns outlive their SSE stream (ADR 0011 §2); the loop keeps only weak references to
+# tasks, so this set holds the strong one until the turn settles.
+_STREAM_WORKERS: set[asyncio.Task[None]] = set()
+
 
 def _build_coordinator() -> AssistantCoordinator:
-    """Production assembly: real chooser, structurer, gate, and writer."""
+    """Production CommitEngine assembly: structurer, gate, proposal planner, follow-up context, and writer."""
 
-    from app.services.assistant.chooser import AgentLLMChooser
     from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor
     from app.services.assistant.follow_up_context import RealFollowUpContext
     from app.services.assistant.intake import RealKindStructurer
+    from app.services.assistant.next_step import RealNextStepPlanner
     from app.services.assistant.quality_gate import QualityGate
     from app.services.assistant.real_writer import RealActivityWriter
 
     return AssistantCoordinator(
-        next_action_chooser=AgentLLMChooser(),
         structurer=RealKindStructurer(),
         writer=RealActivityWriter(),
         proposal_executor=RealCRMProposalExecutor(),
         quality_gate=QualityGate(),
         follow_up=RealFollowUpContext(),
+        planner=RealNextStepPlanner(),
     )
-
 
 _coordinator = _build_coordinator()
 
@@ -205,26 +207,39 @@ async def create_task(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> AssistantTaskView:
+    from app.crud.permission import permission_crud
+    from app.services.assistant.capability_registry import entity_capability
+    from app.services.customer_activity_access_policy import customer_activity_access_policy
+
+    # The typed entry is gated the same way a nominated write is: the role's create right for an entity,
+    # any customer follow-up right for an activity (ADR 0003 does not widen either).
+    codes = frozenset(
+        permission.code for permission in permission_crud.get_user_permissions(db, int(current_user.id), team_id)
+    )
+    if request.task_kind == "customer_activity":
+        allowed = customer_activity_access_policy.can_record_any(
+            db, team_id=team_id, user_id=int(current_user.id), permission_codes=codes
+        )
+    else:
+        required = entity_capability(request.task_kind).create_permission
+        allowed = required is None or required in codes
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="你没有新建这项记录的权限")
     try:
         task = replayed_create(
             db, team_id=team_id, user_id=current_user.id, key=request.client_request_id, goal=request.goal
         )
         if task is None:
-            # Direct intake is authoritative and typed; plain text no longer goes through a classifier.
-            verdict = IntentVerdict(
-                route="activity" if request.task_kind == "customer_activity" else "entity",
-                task_kind=request.task_kind,
-            )
             conversation = _conversation_for_task(
                 db, team_id=team_id, user_id=current_user.id, public_id=request.conversation_id
             )
-            task = open_verdict_task(
+            task = accept_create(
                 db,
                 team_id=team_id,
                 user_id=current_user.id,
                 key=request.client_request_id,
                 goal=request.goal,
-                verdict=verdict,
+                task_kind=request.task_kind,
                 conversation_id=conversation.id,
             )
     except AssistantRequestConflict as exc:
@@ -1027,20 +1042,6 @@ def conversation_focus(
         raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
 
 
-@router.post("/conversation/change-kind", response_model=ConversationReply)
-def conversation_change_kind(
-    request: ConversationKindRequest,
-    team_id: int = Depends(get_current_user_team),
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-) -> ConversationReply:
-    try:
-        return _conversation_service.change_kind(db, team_id=team_id, user_id=int(current_user.id), request=request)
-    except (ConversationConflict, AssistantRequestConflict, AssistantStateConflict) as exc:
-        db.rollback()
-        raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
-
-
 @router.post("/conversation/pagination", response_model=ConversationReply)
 async def conversation_pagination(
     request: ConversationPaginationRequest,
@@ -1132,18 +1133,20 @@ async def conversation_text_stream(
             await queue.put(None)
 
     worker = asyncio.create_task(run_turn())
+    _STREAM_WORKERS.add(worker)
+    worker.add_done_callback(_STREAM_WORKERS.discard)
 
     async def stream() -> AsyncIterator[str]:
-        try:
-            while True:
-                item = await queue.get()
-                if item is None:
-                    return
-                event_name, payload = item
-                yield encode_sse(event_name, payload)
-        finally:
-            if not worker.done():
-                worker.cancel()
+        # A disconnect (the tab closing, or 「停止生成」 aborting the stream right after asking the server to
+        # stop) does not cancel the accepted turn: ADR 0011 §2 「断流不取消已受理工作」. The turn finishes on
+        # the server — with the stop flag set it closes as 「已停止」 — and the client reads the result back on
+        # refresh. Cancelling here left the entry in ROUTING with the conversation busy.
+        while True:
+            item = await queue.get()
+            if item is None:
+                return
+            event_name, payload = item
+            yield encode_sse(event_name, payload)
 
     return StreamingResponse(
         stream(),

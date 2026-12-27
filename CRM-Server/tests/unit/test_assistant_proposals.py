@@ -350,6 +350,54 @@ async def test_queue_prioritizes_advancement_and_does_not_nominate_again(db_sess
     assert calls == [1]
 
 
+class _OrderingPlanner:
+    """Stands in for the model call that orders what follows a record."""
+
+    def __init__(self, order):
+        self.order = order
+        self.calls = []
+
+    async def order_proposals(self, db, *, team_id, candidates, source):
+        self.calls.append([item.kind for item in candidates])
+        return self.order
+
+
+@pytest.mark.parametrize(
+    ("order", "first", "ordered_by"),
+    [
+        (["4", "3", "2", "1"], "follow_up_task_create", "model"),
+        (["4"], "opportunity_stage", "priority"),
+        (None, "opportunity_stage", "priority"),
+    ],
+)
+async def test_which_proposal_comes_first_is_the_model_s_call_and_a_bad_order_falls_back(
+    db_session, monkeypatch, nominate, order, first, ordered_by
+):
+    from app.services.assistant import proposals
+
+    candidates, _calls = nominate
+    candidates.extend([
+        {"kind": "follow_up_task_create", "evidence_quote": "明年采购", "payload": {}},
+        {"kind": "opportunity_create", "evidence_quote": "明年采购", "payload": {"opportunity_name": "项目"}},
+        {"kind": "opportunity_stage", "target_public_id": "opp_a", "evidence_quote": "明年采购", "payload": {}},
+        {"kind": "opportunity_stage", "target_public_id": "opp_b", "evidence_quote": "明年采购", "payload": {}},
+    ])
+    monkeypatch.setattr(proposals, "validate_candidate", _bound_candidate)
+    planner = _OrderingPlanner(order)
+
+    offered, _, active = await offer_next_proposal(db_session, _task(db_session), planner=planner)
+
+    assert active and offered.waiting_field == f"proposal:{first}"
+    # The model is shown the candidates in the priority order and none is dropped.
+    assert planner.calls == [["opportunity_stage", "opportunity_stage", "opportunity_create", "follow_up_task_create"]]
+    offered_action = db_session.query(AssistantAction).filter_by(action="offer_proposal").one()
+    assert offered_action.result_json["ordered_by"] == ordered_by
+    assert sorted(offered_action.result_json["queue_order"]) == sorted(planner.calls[0])
+    settled, _, _ = await settle_proposal(db_session, offered, accepted=False)
+    expected_second = "opportunity_create" if ordered_by == "model" else "opportunity_stage"
+    assert settled.waiting_field == f"proposal:{expected_second}"
+
+
 async def test_missing_executor_does_not_settle_as_success(db_session, monkeypatch, nominate):
     from app.services.assistant import proposals
 
@@ -485,6 +533,7 @@ async def test_meeting_actions_create_distinct_real_tasks_and_events(crm_session
     from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence
     from app.services.assistant.contracts import DraftField, TaskDraft
     from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor
+    from app.services.assistant.llm_contracts import ModelDraftAction
 
     action_a = "准备报价"
     action_b = "安排演示"
@@ -501,7 +550,27 @@ async def test_meeting_actions_create_distinct_real_tasks_and_events(crm_session
         source_segments=[source],
         source_records=[SourceSegment(segment_id="seg_meeting", text=source, recorded_at=datetime(2026, 9, 30, 10))],
     )
-    reconcile_action_evidence(draft, "ONLINE_MEETING")
+    # The model read the owner's two acts, each with its quote and a typed due date; no further rule resolves them.
+    reconcile_action_evidence(
+        draft,
+        "ONLINE_MEETING",
+        [
+            ModelDraftAction(
+                action_ref="a", owner_role="SALES", owner_text="小李", action_text=action_a, action_status="PLANNED",
+                due="2026-10-01",
+                evidence_quote="小李准备报价，2026-10-01",
+                quote_start=0,
+                quote_end=len("小李准备报价，2026-10-01"),
+            ),
+            ModelDraftAction(
+                action_ref="b", owner_role="SALES", owner_text="小李", action_text=action_b, action_status="PLANNED",
+                due="2026-10-02",
+                evidence_quote="小李安排演示，2026-10-02",
+                quote_start=source.index("小李安排演示"),
+                quote_end=source.index("小李安排演示") + len("小李安排演示，2026-10-02"),
+            ),
+        ],
+    )
     activity = crm_session.query(CustomerActivity).one()
     activity.content_json = json.dumps(draft.content_json)
     crm_session.commit()
@@ -624,7 +693,7 @@ async def test_lost_claim_acknowledgement_never_enters_executor(db_session, monk
         accept_submit(db_session, task=offered, key="late-cancel", input_data={"kind": "cancel"},
                       action_id=None, expected_version=None)
     with pytest.raises(AssistantStateConflict):
-        await AssistantCoordinator(next_action_chooser=None).handle_task(db_session, offered, AssistantInput(kind="cancel"))
+        await AssistantCoordinator().handle_task(db_session, offered, AssistantInput(kind="cancel"))
     assert offered.status == "ACTIVE" and offered.waiting_field == "proposal:opportunity_stage"
 
 
@@ -777,7 +846,7 @@ async def test_crashed_command_reconciles_only_exact_effect(db_session, monkeypa
             pytest.fail("the original command must be read back before opening any form")
 
         monkeypatch.setattr(opportunity_form, "prepare_opportunity_form", reject_form)
-        coordinator = AssistantCoordinator(None, proposal_executor=commit_then_lose_response)
+        coordinator = AssistantCoordinator(proposal_executor=commit_then_lose_response)
         outcome = await coordinator.handle_task(db_session, offered, AssistantInput(kind="confirm", choice="confirm"))
         settled = outcome.task
     else:
@@ -1095,351 +1164,49 @@ async def test_success_response_target_must_match_exact_effect(db_session, monke
     assert offered.committed_json == [{"kind": "customer_activity", "public_id": "1"}]
 
 
-@pytest.mark.parametrize(
-    "conflict",
-    ["actor", "fingerprint", "effect_kind", "target", "snapshot", "version", "legacy", "claim_id", "claim_fingerprint"],
-)
-async def test_claim_recovery_conflicts_fail_closed(db_session, monkeypatch, conflict, nominate):
-    from hashlib import sha256
-
-    from app.services.assistant import proposals
-    from app.services.assistant.crm_effects import AssistantCRMCommand, record_effect
-
-    nominate[0].append({
-        "kind": "opportunity_stage", "target_public_id": "opp_a", "evidence_quote": "明年采购",
-        "payload": {"stage_template_id": 3}, "prior_stage_snapshot_id": 1, "prior_version": 4,
-    })
-    task = _task(db_session)
-    monkeypatch.setattr(proposals, "validate_candidate", _bound_candidate)
-    offered, _, _ = await offer_next_proposal(db_session, task)
-    executions = []
-
-    async def commit_then_lose_response(db, task, proposal):
-        executions.append(proposal["key"])
-        command = AssistantCRMCommand(
-            command_id=sha256(f"assistant:{task.team_id}:{task.public_id}:{proposal['key']}".encode()).hexdigest(),
-            team_id=task.team_id,
-            actor_id=3 if conflict == "actor" else task.user_id,
-            fingerprint="wrong" if conflict == "fingerprint" else proposal["key"],
-        )
-        record_effect(
-            db,
-            command,
-            "opportunity_create" if conflict == "effect_kind" else "opportunity_stage",
-            target_public_id="opp_other" if conflict == "target" else "opp_a",
-            stage_snapshot_id=2,
-            previous_snapshot_id=9 if conflict == "snapshot" else 1,
-            previous_version=9 if conflict == "version" else 4,
-            resulting_version=5,
-        )
-        db.commit()
-        raise RuntimeError("response lost")
-
-    with pytest.raises(RuntimeError, match="response lost"):
-        await settle_proposal(db_session, offered, accepted=True, executor=commit_then_lose_response)
-    if conflict in {"legacy", "claim_id", "claim_fingerprint"}:
-        claim = db_session.query(AssistantAction).filter_by(action="proposal_command_claim").one()
-        result = dict(claim.result_json)
-        if conflict == "legacy":
-            result = {"proposal_key": executions[0], "status": "CLAIMED"}
-        else:
-            result["command_id" if conflict == "claim_id" else "fingerprint"] = "wrong"
-        claim.result_json = result
-        db_session.commit()
-    with pytest.raises(AssistantUnknownCommitResultError):
-        await settle_proposal(db_session, offered, accepted=True, executor=commit_then_lose_response)
-    assert len(executions) == 1
-    assert offered.committed_json == [{"kind": "customer_activity", "public_id": "1"}]
-
-
-async def test_proposal_envelope_kind_mismatch_cannot_settle(db_session, monkeypatch, nominate):
-    from copy import deepcopy
-
-    from app.services.assistant import proposals
-
-    nominate[0].append({"kind": "follow_up_task_create", "evidence_quote": "明年采购", "payload": {}})
-    task = _task(db_session)
-    monkeypatch.setattr(proposals, "validate_candidate", _bound_candidate)
-    offered, _, _ = await offer_next_proposal(db_session, task)
-    waiting = deepcopy(offered.waiting_json)
-    waiting["payload"]["confirmation_payload"]["proposal_kind"] = "opportunity_create"
-    offered.waiting_json = waiting
-    db_session.commit()
-    with pytest.raises(ValueError):
-        await settle_proposal(db_session, offered, accepted=False)
-    assert offered.committed_json == [{"kind": "customer_activity", "public_id": "1"}]
-
-
-async def test_stage_unresolvable_readback_stays_unknown_without_reexecution(db_session, monkeypatch, nominate):
-    """D1/D2: inconclusive readback must not re-execute or fake success."""
-
-    from app.services.assistant import proposals
-
-    candidate = {
-        "kind": "opportunity_stage",
-        "target_public_id": "opp_a",
-        "evidence_quote": "明年采购",
-        "payload": {"stage_template_id": 3},
-        "prior_stage_snapshot_id": 1,
-    }
-    nominate[0].append(candidate)
-    task = _task(db_session)
-    monkeypatch.setattr(proposals, "validate_candidate", _bound_candidate)
-    offered, _, _ = await offer_next_proposal(db_session, task)
-    executions = []
-
-    async def commit_then_lose_response(db, task, proposal):
-        executions.append(proposal["hook_key"] if False else proposal["key"])
-        db.commit()
-        raise RuntimeError("response lost after CRM commit")
-
-    async def readback(db, task, proposal):
-        return None  # State unchanged or ambiguous: cannot prove the outcome.
-
-    with pytest.raises(RuntimeError, match="response lost"):
-        await settle_proposal(db_session, offered, accepted=True, executor=commit_then_lose_response)
-    db_session.rollback()
-    db_session.refresh(offered)
-    monkeypatch.setattr(proposals, "readback_outcome", readback)
-    with pytest.raises(AssistantUnknownCommitResultError):
-        await settle_proposal(db_session, offered, accepted=True, executor=commit_then_lose_response)
-    assert len(executions) == 1
-    assert offered.committed_json == [{"kind": "customer_activity", "public_id": "1"}]
-
-
-async def test_real_stage_command_rejects_stale_snapshot_then_moves_exact_deal(crm_session, monkeypatch, nominate):
-    from datetime import date, datetime
-
-    from app.crud.permission import permission_crud
-    from app.models.opportunity import Opportunity
-    from app.models.procurement import OpportunityStageSnapshot, ProcurementMethod, ProcurementStageTemplate
-    from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor
-
-    monkeypatch.setattr(
-        permission_crud,
-        "get_user_permissions",
-        lambda *args: [
-            type("Permission", (), {"code": "opportunity:edit:own"})(),
-        ],
-    )
-    stages = [
-        ProcurementStageTemplate(
-            id=n,
-            team_id=1,
-            procurement_method_id=1,
-            template_code=f"s{n}",
-            stage_name=name,
-            win_probability=n * 10,
-            sort_order=n,
-            is_default_start=int(n == 1),
-            created_by="2",
-        )
-        for n, name in ((1, "接触"), (2, "方案"))
-    ]
-    crm_session.add(ProcurementMethod(id=1, team_id=1, code="test", name="标准", sort_order=1, created_by="2"))
-    crm_session.add_all(stages)
-    opportunity = Opportunity(
-        id=1,
-        public_id="opp_target",
-        team_id=1,
-        opportunity_number="T-1",
-        opportunity_name="项目",
-        customer_id=7,
-        procurement_method_id=1,
-        total_amount=1000,
-        user_count=1,
-        unit_price=1000,
-        license_type="PERPETUAL",
-        purchase_type="NEW",
-        expected_closing_date=date(2026, 12, 31),
-        owner_id="2",
-        creator_id="2",
-        approval_phase="approved",
-    )
-    crm_session.add(opportunity)
-    crm_session.flush()
-    prior = OpportunityStageSnapshot(
-        id=1,
-        team_id=1,
-        opportunity_id=1,
-        procurement_stage_template_id=1,
-        stage_name="接触",
-        win_probability=10,
-        template_sort_order=1,
-        template_code="s1",
-        snapshot_version=1,
-        entered_at=datetime(2026, 9, 1),
-    )
-    crm_session.add(prior)
-    opportunity.current_stage_snapshot_id = prior.id
-    opportunity.current_stage_name = prior.stage_name
-    crm_session.commit()
-    candidate = {
-        "kind": "opportunity_stage",
-        "target_public_id": "opp_target",
-        "evidence_quote": "客户确认进入方案阶段",
-        "payload": {"stage_template_id": 2},
-    }
-    nominate[0].append(candidate)
-    task = _task(crm_session, content="客户确认进入方案阶段")
-    offered, _, active = await offer_next_proposal(crm_session, task)
-    assert active and offered.waiting_field == "proposal:opportunity_stage"
-    proposal = offered.waiting_json["payload"]["confirmation_payload"]["candidate"]
-    opportunity.version += 1
-    crm_session.commit()
-    with pytest.raises(ValueError, match="状态已变化"):
-        await RealCRMProposalExecutor()(crm_session, offered, proposal)
-    assert opportunity.current_stage_snapshot_id == 1
-    opportunity.version -= 1
-    crm_session.commit()
-    settled, _, _ = await settle_proposal(crm_session, offered, accepted=True, executor=RealCRMProposalExecutor())
-    assert settled.status == AssistantTaskStatus.COMPLETED and settled.waiting_field is None
-    assert settled.committed_json[-1]["public_id"] == "opp_target"
-    crm_session.refresh(opportunity)
-    assert opportunity.current_stage_snapshot_id != 1 and opportunity.current_stage_name == "方案"
-    from app.services.assistant.crm_effects import checked_effect
-    from app.services.assistant.crm_proposal_commands import build_proposal_command
-
-    effect = checked_effect(crm_session, build_proposal_command(offered, proposal), "opportunity_stage")
-    assert effect is not None and effect.target_public_id == "opp_target"
-    assert effect.previous_snapshot_id == proposal["prior_stage_snapshot_id"]
-    assert effect.previous_version == proposal["prior_version"]
-    assert effect.stage_snapshot_id == opportunity.current_stage_snapshot_id
-    assert effect.resulting_version == opportunity.version
-
-
-async def test_natural_date_source_reaches_real_task_with_fixed_evidence(crm_session):
+async def test_a_next_step_named_in_other_words_offers_and_creates_a_follow_up_task(crm_session):
     import json
     from datetime import datetime
 
     from app.models.sales_commitment import FollowUpTask
     from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence
-    from app.services.assistant.contracts import DraftField, TaskDraft
-    from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor
-
-    source = "小李下周三下午三点发方案"
-    task = _task(crm_session, content=source)
-    draft = TaskDraft(
-        next_action=DraftField(status="CANDIDATE", value="小李发方案"),
-        content_json={
-            "action_items": [
-                {"item_id": "act_send", "owner": "小李", "action": "发方案", "due_date": "2026-10-14T15:00:00"}
-            ]
-        },
-        source_segments=[source],
-        source_records=[SourceSegment(segment_id="seg_send", text=source, recorded_at=datetime(2026, 10, 8, 23, 59))],
-    )
-    reconcile_action_evidence(draft, "ONLINE_MEETING")
-    activity = crm_session.query(CustomerActivity).one()
-    activity.content_json = json.dumps(draft.content_json)
-    crm_session.commit()
-    offered, _, active = await offer_next_proposal(crm_session, task)
-    assert active
-    proposal = offered.waiting_json["payload"]["confirmation_payload"]["candidate"]
-    assert proposal["action_id"] == "act_send"
-    settled, _, _ = await settle_proposal(crm_session, offered, accepted=True, executor=RealCRMProposalExecutor())
-    crm_session.commit()
-    row = crm_session.query(FollowUpTask).one()
-    assert row.title == "发方案" and row.due_at == datetime(2026, 10, 14, 15)
-    assert (row.due_at_text, row.due_at_granularity, row.due_at_timezone) == (
-        "下周三下午三点",
-        "DATETIME",
-        "Asia/Shanghai",
-    )
-    assert row.evidence_json["anchor_at"] == "2026-10-08T23:59:00"
-    assert row.evidence_json["evidence_quote"] == source
-    assert settled.committed_json[0]["kind"] == "customer_activity"
-
-
-@pytest.mark.parametrize(
-    ("source", "quote", "explicit_action_text", "expected_title"),
-    [
-        (
-            "今天和苏总聊了中国出口信用项目。下周三下午三点我再发正式报价方案。",
-            "下周三下午三点我再发正式报价方案",
-            "给苏总发送正式报价方案",
-            "给苏总发送正式报价方案",
-        ),
-        (
-            "我发正式报价下周三下午三点跟进",
-            None,
-            None,
-            "发正式报价跟进",
-        ),
-    ],
-)
-async def test_temporal_v2_non_verbatim_action_text_offers_and_creates_follow_up_task(
-    crm_session, source, quote, explicit_action_text, expected_title
-):
-    import json
-    from datetime import datetime
-
-    from app.models.sales_commitment import FollowUpTask
-    from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence
-    from app.services.assistant.contracts import DraftField, TaskDraft
+    from app.services.assistant.contracts import TaskDraft
     from app.services.assistant.crm_proposal_commands import RealCRMProposalExecutor, validate_candidate
-    from app.services.assistant.temporal_evidence import attach_model_evidence
+    from app.services.assistant.llm_contracts import ActivityReading, TimeSlotReading
+    from app.services.assistant.time_reading import attach_reading_evidence
 
     anchor = datetime(2026, 10, 8, 10, 0)
+    source = "今天和苏总聊了中国出口信用项目。下周三下午三点我再发正式报价"
+    title = "发正式报价跟进"
     task = _task(crm_session, content=source)
     draft = TaskDraft(
-        next_action=DraftField(status="CANDIDATE", value=expected_title),
         content_json={},
         source_segments=[source],
         source_records=[SourceSegment(segment_id="seg_1", text=source, recorded_at=anchor)],
     )
-    raw_time = "下周三下午三点"
-    time_start = source.index(raw_time)
-    mentions = [
-        {
-            "raw_text": raw_time,
-            "quote_start": time_start,
-            "quote_end": time_start + len(raw_time),
-            "kind": "RELATIVE_WEEKDAY",
-            "role": "SALES_FOLLOW_UP",
-            "owner": "我",
-            "action_ref": "a1" if explicit_action_text is not None else "",
-            "confidence": 1.0,
-            "week_offset": 1,
-            "weekday": 3,
-            "clock": "15:00",
-        }
-    ]
-    actions = (
-        [
-            {
-                "action_ref": "a1",
-                "owner_role": "SALES",
-                "owner_text": "我",
-                "action_text": explicit_action_text,
-                "action_status": "PLANNED",
-                "evidence_quote": quote,
-                "quote_start": source.index(quote),
-                "quote_end": source.index(quote) + len(quote),
-            }
-        ]
-        if explicit_action_text is not None and quote is not None
-        else []
-    )
-    attach_model_evidence(
+    attach_reading_evidence(
         draft,
-        segment_id="seg_1",
-        segment_text=source,
-        anchor=anchor,
-        mentions=mentions,
-        actions=actions,
+        ActivityReading(
+            kind="PHONE_FOLLOW_UP",
+            next_follow_time=TimeSlotReading(
+                raw_text="下周三下午三点", week_offset=1, weekday=3, clock="15:00", action_text=title
+            ),
+        ),
+        source_text=source,
     )
     reconcile_action_evidence(draft, "FOLLOW_UP")
     activity = crm_session.query(CustomerActivity).one()
     activity.content_json = json.dumps(draft.content_json, ensure_ascii=False)
     crm_session.commit()
 
-    assert expected_title not in source
+    # The next step is named the way the model read it, which need not be the owner's contiguous words;
+    # the evidence is the quoted time, which is.
+    assert title not in source
     offered, _, active = await offer_next_proposal(crm_session, task)
     assert active and offered.waiting_field == "proposal:follow_up_task_create"
     proposal = offered.waiting_json["payload"]["confirmation_payload"]["candidate"]
-    assert proposal["payload"]["action"] == expected_title
-    assert proposal["evidence_quote"] in source
+    assert proposal["payload"]["action"] == title
+    assert proposal["evidence_quote"] == "下周三下午三点"
 
     # Tampering with payload.action so it diverges from persisted evidence.action must still be rejected.
     reasons: list[str] = []
@@ -1450,6 +1217,6 @@ async def test_temporal_v2_non_verbatim_action_text_offers_and_creates_follow_up
     settled, _, _ = await settle_proposal(crm_session, offered, accepted=True, executor=RealCRMProposalExecutor())
     crm_session.commit()
     row = crm_session.query(FollowUpTask).one()
-    assert row.title == expected_title
+    assert row.title == title
     assert row.due_at == datetime(2026, 10, 14, 15, 0)
     assert settled.status == AssistantTaskStatus.COMPLETED

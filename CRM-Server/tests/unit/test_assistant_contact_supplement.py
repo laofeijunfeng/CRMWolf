@@ -16,7 +16,6 @@ from app.services.assistant.contact_matching import (
     merge_contact_remark,
 )
 from app.services.assistant.contracts import EntityCreateReceipt
-from app.services.assistant.entity_tasks import EntityExtraction
 from app.services.assistant.presentation import task_view
 from app.services.assistant.profile_proposals import ProfileExtraction
 from app.services.assistant.task_state import load_waiting
@@ -70,11 +69,11 @@ def _supplement_extraction(
     *,
     customer: str = "睿狐科技",
     fields: list[dict[str, str]],
-) -> EntityExtraction:
-    return EntityExtraction.model_validate({
-        "customer_name": {"value": customer, "quote": customer},
-        "fields": fields,
-    })
+) -> dict[str, object]:
+    return {
+        "customer_name": customer,
+        "fields": {item["key"]: item["value"] for item in fields},
+    }
 
 
 # ---------------------------------------------------------------------------

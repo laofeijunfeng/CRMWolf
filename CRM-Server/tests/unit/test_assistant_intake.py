@@ -15,7 +15,9 @@ from app.models.assistant import (
     AssistantTaskStatus,
     AssistantWaitingType,
 )
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
+from app.services.assistant.action_evidence import SourceSegment
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.failure_contract import (
     ORGANIZE_FAILURE_MESSAGE,
@@ -25,9 +27,12 @@ from app.services.assistant.failure_contract import (
 )
 from app.services.assistant.intake_flow import apply_structured_draft, intake_step
 from app.services.assistant.llm import AssistantLLMError
-from app.services.assistant.llm_contracts import KindDecision, ModelDraftAction, StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, KindDecision, StructureDraftResult
 from app.services.assistant.quality_gate import QualityGateOutcome
 from app.services.assistant.temporal_evidence import TemporalContractError
+from app.services.assistant.time_reading import read_time_answer
+from app.utils.time import business_now
+from tests.unit.assistant_fakes import as_reading, reading, slot
 
 
 class RecordingGate:
@@ -59,12 +64,17 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
 
 
 class FakeStructurer:
-    def __init__(self, kind: KindDecision, structured=None, fail: bool = False):
+    def __init__(self, kind: KindDecision, structured=None, fail: bool = False, reading=None):
         self.kind = kind
         self.structured = structured
         self.fail = fail
+        self.reading = reading
         self.calls: list[str] = []
         self.texts: list[str] = []
+
+    async def read(self, db, *, team_id, user_text, question=None):
+        reading = getattr(self, "reading", None)
+        return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
 
     async def classify(self, db, *, team_id, user_text):
         self.calls.append("classify")
@@ -90,6 +100,7 @@ def db_session():
         tables=[
             AssistantTask.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             AssistantRequest.__table__,
             AssistantTurn.__table__,
             AssistantTurnEvent.__table__,
@@ -258,7 +269,7 @@ async def test_structured_draft_never_overwrites_accepted_slot(db_session):
         customer_name="别的公司",
         next_action="新的下一步",
     )
-    draft = apply_structured_draft(task, structured)
+    draft = apply_structured_draft(task, structured, reading=ActivityReading(kind="FOLLOW_UP"))
 
     # Accepted slots frozen; only the missing slot becomes a candidate.
     assert draft.customer.value == "睿狐科技"
@@ -274,12 +285,16 @@ async def test_structured_draft_keeps_prior_brief_summary_when_model_returns_non
         draft_json=TaskDraft(brief_summary="王总确认预算，下周三复盘。").model_dump(mode="json"),
     )
 
-    kept = apply_structured_draft(task, StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充"))
+    kept = apply_structured_draft(
+        task, StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充"), reading=ActivityReading()
+    )
     assert kept.brief_summary == "王总确认预算，下周三复盘。"
 
     task.draft_json = kept.model_dump(mode="json")
     replaced = apply_structured_draft(
-        task, StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充", brief_summary="预算已批，周五签约。")
+        task,
+        StructureDraftResult(kind_confirmed="FOLLOW_UP", content="补充", brief_summary="预算已批，周五签约。"),
+        reading=ActivityReading(),
     )
     assert replaced.brief_summary == "预算已批，周五签约。"
 
@@ -304,6 +319,7 @@ async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(
             },
         ),
     )
+    first.reading = reading(next_follow_time=slot("周五", "回访", week_offset=0, weekday=5))
     initial = "周一客户说预算待批，POC验收，法务还在确认，周五回访"
     updated, _, _, _ = await intake_step(db_session, task, initial, first, gate)
     supplement = "补充：交付团队指出集成延期风险"
@@ -315,6 +331,7 @@ async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(
             content_json={"content": "预算待批；集成延期", "risks": ["预算延迟", "集成延期"]},
         ),
     )
+    second.reading = first.reading
     updated, _, _, failed = await intake_step(db_session, updated, supplement, second, gate)
     assert not failed
     draft = TaskDraft.model_validate(updated.draft_json)
@@ -337,6 +354,7 @@ async def test_follow_up_supplement_reorganizes_complete_source_and_rescores_it(
             content_json={"content": "预算待批；集成延期；客户想先看演示"},
         ),
     )
+    third.reading = first.reading
     updated, _, _, failed = await intake_step(db_session, updated, again, third, gate)
     assert not failed
     draft = TaskDraft.model_validate(updated.draft_json)
@@ -715,81 +733,6 @@ async def test_meeting_explicit_none_removes_actions_and_dates_after_restructuri
     assert draft.source_segments == ["我下周三发方案", reason]
 
 
-async def test_meeting_natural_deadline_is_anchored_to_accepted_source(db_session, monkeypatch):
-    from datetime import datetime
-
-    accepted_at = datetime(2026, 10, 8, 23, 59)
-    monkeypatch.setattr("app.utils.time.business_now", lambda: accepted_at)
-    source = "我下周三下午三点发方案"
-    task = _make_task(db_session, activity_kind="ONLINE_MEETING")
-    structurer = FakeStructurer(
-        KindDecision(kind="ONLINE_MEETING"),
-        StructureDraftResult(
-            kind_confirmed="ONLINE_MEETING",
-            content="评审方案",
-            next_action="我发方案",
-            content_json={
-                "key_minutes": ["评审方案"],
-                "action_items": [{"owner": "我", "action": "发方案", "due_date": "下周三下午三点"}],
-            },
-        ),
-    )
-    updated, _, _, failed = await intake_step(db_session, task, source, structurer)
-    draft = TaskDraft.model_validate(updated.draft_json)
-    evidence = draft.content_json.get("action_evidence", [])
-    assert not failed and evidence
-    action = evidence[0]
-    assert action["due_at"] == "2026-10-14T15:00:00"
-    assert action["due_at_text"] == "下周三下午三点"
-    assert action["granularity"] == "DATETIME"
-    assert action["anchor_at"] == accepted_at.isoformat()
-    assert action["evidence_quote"] == source
-    monkeypatch.setattr("app.utils.time.business_now", lambda: datetime(2026, 10, 10, 8))
-    updated, _, _, _ = await intake_step(
-        db_session,
-        updated,
-        "补充客户认可方案",
-        FakeStructurer(
-            KindDecision(kind="ONLINE_MEETING"),
-            StructureDraftResult(kind_confirmed="ONLINE_MEETING", content="客户认可方案"),
-        ),
-    )
-    assert TaskDraft.model_validate(updated.draft_json).content_json["action_evidence"][0] == action
-
-
-async def test_explicit_deadline_correction_revokes_old_action_eligibility(db_session):
-    task = _make_task(db_session, activity_kind="ONLINE_MEETING")
-    first = FakeStructurer(
-        KindDecision(kind="ONLINE_MEETING"),
-        StructureDraftResult(
-            kind_confirmed="ONLINE_MEETING",
-            content="评审",
-            next_action="我发方案",
-            content_json={"action_items": [{"owner": "我", "action": "发方案", "due_date": "下周三"}]},
-        ),
-    )
-    updated, _, _, _ = await intake_step(db_session, task, "我下周三发方案", first)
-    before = TaskDraft.model_validate(updated.draft_json).content_json["action_items"][0]
-    correction = "更正：我发方案不是下周三，改为下周五下午三点"
-    second = FakeStructurer(
-        KindDecision(kind="ONLINE_MEETING"),
-        StructureDraftResult(
-            kind_confirmed="ONLINE_MEETING",
-            content="修正时间",
-            next_action="我发方案",
-            content_json={"action_items": [{"owner": "我", "action": "发方案", "due_date": "下周五下午三点"}]},
-        ),
-    )
-    updated, _, _, failed = await intake_step(db_session, updated, correction, second)
-    draft = TaskDraft.model_validate(updated.draft_json)
-    assert not failed
-    assert [(item["item_id"], item["due_date"]) for item in draft.content_json["action_items"]] == [
-        (before["item_id"], "下周五下午三点")
-    ]
-    assert draft.source_segments == ["我下周三发方案", correction]
-    assert [item["state"] for item in draft.content_json["action_evidence"]] == ["SUPERSEDED", "ACTIVE"]
-
-
 async def test_model_cannot_choose_new_action_identity(db_session):
     task = _make_task(db_session, activity_kind="ONLINE_MEETING")
     structurer = FakeStructurer(
@@ -810,35 +753,6 @@ async def test_model_cannot_choose_new_action_identity(db_session):
     action = TaskDraft.model_validate(updated.draft_json).content_json["action_items"][0]
     assert action["item_id"] != "model_authority"
     assert action["item_id"].startswith("act_")
-
-
-async def test_unrelated_correction_does_not_replace_a_second_real_action(db_session):
-    task = _make_task(db_session, activity_kind="ONLINE_MEETING")
-    first = FakeStructurer(
-        KindDecision(kind="ONLINE_MEETING"),
-        StructureDraftResult(
-            kind_confirmed="ONLINE_MEETING",
-            content="分批发方案",
-            next_action="我发方案",
-            content_json={"action_items": [{"owner": "我", "action": "发方案", "due_date": "下周三"}]},
-        ),
-    )
-    updated, _, _, _ = await intake_step(db_session, task, "我下周三发方案", first)
-    before = TaskDraft.model_validate(updated.draft_json).content_json["action_items"][0]
-    second = FakeStructurer(
-        KindDecision(kind="ONLINE_MEETING"),
-        StructureDraftResult(
-            kind_confirmed="ONLINE_MEETING",
-            content="分批发方案",
-            next_action="我发方案",
-            content_json={"action_items": [{"owner": "我", "action": "发方案", "due_date": "下周五"}]},
-        ),
-    )
-    updated, _, _, failed = await intake_step(db_session, updated, "预算不是20万，是30万；我下周五发方案", second)
-    actions = TaskDraft.model_validate(updated.draft_json).content_json["action_items"]
-    assert not failed
-    assert (actions[0]["item_id"], actions[0]["due_date"]) == (before["item_id"], "下周三")
-    assert [item["due_date"] for item in actions] == ["下周三", "下周五"]
 
 
 async def test_same_source_in_new_accepted_turn_is_not_swallowed_as_a_retry(db_session):
@@ -921,6 +835,9 @@ async def test_temporal_contract_failure_keeps_its_cause(db_session):
     task = _make_task(db_session, activity_kind="FOLLOW_UP")
 
     class MissingTime(FakeStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
+
         async def structure(self, db, *, team_id, kind, user_text):
             raise TemporalContractError("temporal mentions do not cover the source")
 
@@ -928,7 +845,7 @@ async def test_temporal_contract_failure_keeps_its_cause(db_session):
         db_session, task, "我下周三联系叶老师", MissingTime(KindDecision(kind="FOLLOW_UP"))
     )
     assert failure.code is AssistantFailureCode.MODEL_OUTPUT_INVALID
-    assert failure.user_message == "整理结果未通过校验，尚未写入客户活动。"
+    assert failure.user_message == "整理结果未通过校验，未写入 CRM。"
     assert updated.waiting_type is None
     assert updated.last_error_code == "MODEL_OUTPUT_INVALID"
     logged = _structure_failure(db_session, updated.id)
@@ -938,42 +855,13 @@ async def test_temporal_contract_failure_keeps_its_cause(db_session):
     assert "temporal mentions do not cover the source" in logged["cause"]
 
 
-async def test_action_contract_failure_is_not_a_draft_merge(db_session):
-    task = _make_task(db_session, activity_kind="FOLLOW_UP")
-    text = "叶老师会完成准备"
-    structured = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content=text,
-        actions=[
-            ModelDraftAction(
-                action_ref="a1",
-                owner_role="CUSTOMER",
-                owner_text="叶老师",
-                action_text="完成准备",
-                action_status="COMMITTED",
-                evidence_quote="不在原文",
-                quote_start=0,
-                quote_end=4,
-            )
-        ],
-    )
-    updated, failure = await _stage_failure(
-        db_session, task, text, FakeStructurer(KindDecision(kind="FOLLOW_UP"), structured)
-    )
-    assert failure.code is AssistantFailureCode.MODEL_OUTPUT_INVALID
-    assert failure.user_message == "整理结果未通过校验，尚未写入客户活动。"
-    assert updated.waiting_type is None
-    logged = _structure_failure(db_session, updated.id)
-    assert logged["failure"] == "action_evidence"
-    assert logged["error_type"] == "ActionContractError"
-    assert "action quote is not in the source" in logged["cause"]
-    assert "model_type" not in logged["cause"]
-
-
 async def test_structure_timeout_keeps_organize_message_and_labels_upstream_timeout(db_session):
     task = _make_task(db_session, activity_kind="FOLLOW_UP")
 
     class TimeoutStructurer(FakeStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
+
         async def structure(self, db, *, team_id, kind, user_text):
             try:
                 raise TimeoutError("read timed out")
@@ -1005,59 +893,18 @@ FUTURES_TEXT = (
 )
 
 
-@pytest.mark.parametrize("month_kind", ["UNKNOWN", "FULL_MONTH"])
-async def test_month_only_commitment_survives_structuring(db_session, month_kind, monkeypatch):
+async def test_month_only_commitment_survives_structuring(db_session, monkeypatch):
     from datetime import datetime
-
-    from app.services.assistant.llm_contracts import ModelTemporalMention
 
     monkeypatch.setattr("app.utils.time.business_now", lambda: datetime(2026, 10, 30, 10))
 
     task = _make_task(db_session, activity_kind="FOLLOW_UP")
-
-    def mention(raw, start, end, kind, role, ref, owner=""):
-        return ModelTemporalMention(
-            raw_text=raw,
-            quote_start=start,
-            quote_end=end,
-            kind=kind,
-            role=role,
-            owner=owner,
-            action_ref=ref,
-            confidence=0.9,
-        )
-
-    def action(ref, role, text, status, start, end, owner=""):
-        return ModelDraftAction(
-            action_ref=ref,
-            owner_role=role,
-            owner_text=owner,
-            action_text=text,
-            action_status=status,
-            evidence_quote=FUTURES_TEXT[start:end],
-            quote_start=start,
-            quote_end=end,
-        )
-
-    assert FUTURES_TEXT[68:72] == "11月份"
     structured = StructureDraftResult(
         kind_confirmed="FOLLOW_UP",
-        content="合同已经走完盖章流程。左总反馈发票今天可以开具，预计11月份可以完成付款。11月15号跟进付款。",
+        content="合同已经走完盖章流程。左总反馈发票今天可以开具，预计11月份可以完成付款。",
         customer_name="上海期货信息技术有限公司",
         next_action="11月15号跟进付款方面的情况",
         next_follow_time_text="11月15号",
-        temporal_mentions=[
-            mention("今天", 0, 2, "RELATIVE_DAY", "SALES_FOLLOW_UP", "a1"),
-            mention("今天", 59, 61, "RELATIVE_DAY", "CUSTOMER_COMMITMENT", "a3", "左总"),
-            mention("11月份", 68, 72, month_kind, "CUSTOMER_COMMITMENT", "a4", "左总"),
-            mention("11月15号", 79, 85, "MONTH_DAY", "SALES_FOLLOW_UP", "a5"),
-        ],
-        actions=[
-            action("a1", "SALES", "微信联系对齐合同和发票", "COMPLETED", 0, 39),
-            action("a3", "CUSTOMER", "发票今天可以开具", "COMMITTED", 53, 65, "左总"),
-            action("a4", "CUSTOMER", "预计11月份可以完成付款", "PLANNED", 66, 78, "左总"),
-            action("a5", "SALES", "11月15号跟进付款方面的情况", "PLANNED", 79, 94),
-        ],
         content_json={
             "content": "合同已经走完盖章流程。左总反馈发票今天可以开具，预计11月份可以完成付款。",
             "customer_feedback": "左总反馈发票今天可以开具，预计11月份可以完成付款。",
@@ -1066,11 +913,16 @@ async def test_month_only_commitment_survives_structuring(db_session, month_kind
             "next_follow_time_text": "11月15号",
         },
     )
+    read = reading(
+        communication_time=slot("今天", day_offset=0),
+        next_follow_time=slot("11月15号", "跟进付款方面的情况", month=11, day=15),
+        customer_commitment_time=[
+            slot("今天", "发票今天可以开具", "左总", day_offset=0),
+            slot("11月份", "可以完成付款", "左总", month=11),
+        ],
+    )
     updated, message, waiting, failed = await intake_step(
-        db_session,
-        task,
-        FUTURES_TEXT,
-        FakeStructurer(KindDecision(kind="FOLLOW_UP"), structured),
+        db_session, task, FUTURES_TEXT, FakeStructurer(KindDecision(kind="FOLLOW_UP"), structured, reading=read)
     )
     assert failed is False
     assert waiting is None
@@ -1081,6 +933,7 @@ async def test_month_only_commitment_survives_structuring(db_session, month_kind
     assert "左总发票今天可以开具。" in commitments
     assert "左总预计11月份可以完成付款。" in commitments
     month = next(item for item in draft.content_json["temporal_evidence"]["mentions"] if item["raw_text"] == "11月份")
+    # A month without a day is the whole month: resolved, but to no single day.
     assert month["kind"] == "FULL_MONTH"
     assert month["granularity"] == "FULL_MONTH"
     assert month["role"] == "CUSTOMER_COMMITMENT"
@@ -1088,128 +941,69 @@ async def test_month_only_commitment_survives_structuring(db_session, month_kind
     assert month["day"] is None
     assert month["resolved_at"] is None
     assert draft.content_json["next_follow_time_text"] == "11月15号"
-    assert "11月15号" in (draft.next_action.value or "")
+    assert draft.next_action.value == "跟进付款方面的情况"
     from app.services.assistant.temporal_evidence import confirmation_time_labels
 
     customer, follow = confirmation_time_labels(draft.content_json)
-    assert customer is not None and "预计11月份可以完成付款（整月，未确定具体日期）" in customer
+    assert customer is not None and "11月份可以完成付款（整月，未确定具体日期）" in customer
     assert follow == "11月15号"
     dated = [item for item in draft.content_json["action_evidence"] if item.get("due_at")]
-    assert dated
     assert {item["due_at"][:10] for item in dated} == {"2026-11-15"}
     assert all(item.get("granularity") == "DATE" for item in dated)
     logged = _structure_failure(db_session, updated.id)
     assert logged["accepted"] is True
 
 
-async def test_conflicting_model_month_kind_uses_server_semantics_through_structuring(db_session):
-    from app.services.assistant.llm_contracts import ModelTemporalMention
+async def test_a_date_answer_fills_the_time_and_a_later_reread_keeps_it(db_session):
+    from app.services.assistant.temporal_evidence import resolved_sales_follow_up, temporal_waiting
 
-    task = _make_task(db_session, activity_kind="FOLLOW_UP")
-    structured = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content="预计11月份可以完成付款。",
-        customer_name="上海期货信息技术有限公司",
-        next_action="11月15号跟进付款方面的情况",
-        next_follow_time_text="11月15号",
-        temporal_mentions=[
-            ModelTemporalMention(
-                raw_text="今天",
-                quote_start=0,
-                quote_end=2,
-                kind="RELATIVE_DAY",
-                role="OTHER",
-                action_ref="a1",
-                confidence=1,
-            ),
-            ModelTemporalMention(
-                raw_text="今天",
-                quote_start=59,
-                quote_end=61,
-                kind="RELATIVE_DAY",
-                role="CUSTOMER_COMMITMENT",
-                action_ref="a3",
-                confidence=1,
-            ),
-            ModelTemporalMention(
-                raw_text="11月份",
-                quote_start=68,
-                quote_end=72,
-                kind="MONTH_SEGMENT",
-                role="CUSTOMER_COMMITMENT",
-                owner="左总",
-                action_ref="a4",
-                confidence=1,
-            ),
-            ModelTemporalMention(
-                raw_text="11月15号",
-                quote_start=79,
-                quote_end=85,
-                kind="MONTH_DAY",
-                role="SALES_FOLLOW_UP",
-                action_ref="a5",
-                confidence=1,
-            ),
-        ],
-        actions=[
-            ModelDraftAction(
-                action_ref="a1",
-                owner_role="SALES",
-                action_text="微信联系对齐合同和发票",
-                action_status="COMPLETED",
-                evidence_quote=FUTURES_TEXT[0:39],
-                quote_start=0,
-                quote_end=39,
-            ),
-            ModelDraftAction(
-                action_ref="a3",
-                owner_role="CUSTOMER",
-                owner_text="左总",
-                action_text="发票今天可以开具",
-                action_status="COMMITTED",
-                evidence_quote=FUTURES_TEXT[53:65],
-                quote_start=53,
-                quote_end=65,
-            ),
-            ModelDraftAction(
-                action_ref="a4",
-                owner_role="CUSTOMER",
-                owner_text="左总",
-                action_text="预计11月份可以完成付款",
-                action_status="PLANNED",
-                evidence_quote=FUTURES_TEXT[66:78],
-                quote_start=66,
-                quote_end=78,
-            ),
-            ModelDraftAction(
-                action_ref="a5",
-                owner_role="SALES",
-                action_text="11月15号跟进付款方面的情况",
-                action_status="PLANNED",
-                evidence_quote=FUTURES_TEXT[79:94],
-                quote_start=79,
-                quote_end=94,
-            ),
-        ],
-        content_json={
-            "content": "预计11月份可以完成付款。",
-            "customer_feedback": "预计11月份可以完成付款。",
-            "current_progress": "目前合同已经走完盖章流程。",
-            "next_action": "11月15号跟进付款方面的情况",
-            "next_follow_time_text": "11月15号",
-        },
+    gate = RecordingGate(_score())
+    original = "今天微信联系了通力电梯，过阵子再联系杨老师"
+    vague = reading(next_follow_time=slot("过阵子", "再联系杨老师", vague=True))
+    first = FakeStructurer(
+        KindDecision(kind="WECHAT_FOLLOW_UP"),
+        StructureDraftResult(kind_confirmed="FOLLOW_UP", content=original, next_action="过阵子再联系杨老师"),
+        reading=vague,
     )
-    updated, _, waiting, failed = await intake_step(
-        db_session,
-        task,
-        FUTURES_TEXT,
-        FakeStructurer(KindDecision(kind="FOLLOW_UP"), structured),
+    updated, message, _, failed = await intake_step(db_session, _make_task(db_session), original, first, gate)
+    assert failed is False and message == "仍需确认当前动作的时间信息。"
+    question = temporal_waiting(TaskDraft.model_validate(updated.draft_json))
+    assert question is not None and question["reason"] == "DATE"
+    target = question["mention_id"]
+
+    # The owner's answer is read as the answer to the question and bound to its own record.
+    answer = "周五下午三点"
+    answered = TaskDraft.model_validate(updated.draft_json)
+    answered.source_segments.append(answer)
+    answered.source_records.append(SourceSegment(segment_id="seg_answer", recorded_at=business_now(), text=answer))
+    answerer = FakeStructurer(
+        KindDecision(kind="FOLLOW_UP"),
+        None,
+        reading=reading(next_follow_time=slot("周五下午三点", "再联系杨老师", week_offset=0, weekday=5, clock="15:00")),
     )
-    assert failed is False and waiting is None
-    draft = TaskDraft.model_validate(updated.draft_json)
-    month = next(item for item in draft.content_json["temporal_evidence"]["mentions"] if item["raw_text"] == "11月份")
-    assert month["kind"] == "FULL_MONTH" and month["day"] is None and month["resolved_at"] is None
-    assert updated.committed_json == []
+    gap, _ = await read_time_answer(
+        db_session, answerer, answered, team_id=1, target_id=target, question="哪天再联系？", text=answer
+    )
+    assert gap is None
+    updated.draft_json = answered.model_dump(mode="json")
+    db_session.commit()
+    assert temporal_waiting(answered) is None
+    assert answered.next_follow_time.status == "ACCEPTED"
+    assert resolved_sales_follow_up(answered)[1] == "DATETIME"
+
+    # A supplement reads the whole source again and may still read the vague phrase: the answer stands.
+    supplement = "补充：杨老师想先看产品演示"
+    third = FakeStructurer(
+        KindDecision(kind="FOLLOW_UP"),
+        StructureDraftResult(kind_confirmed="FOLLOW_UP", content="杨老师想先看产品演示"),
+        reading=vague,
+    )
+    updated, _, _, failed = await intake_step(db_session, updated, supplement, third, gate)
+    assert failed is False
+    final = TaskDraft.model_validate(updated.draft_json)
+    assert temporal_waiting(final) is None
+    assert final.next_follow_time.status == "ACCEPTED"
+    assert resolved_sales_follow_up(final) == resolved_sales_follow_up(answered)
 
 
 async def test_classify_timeout_keeps_saved_source_after_rollback(db_session):
@@ -1221,6 +1015,10 @@ async def test_classify_timeout_keeps_saved_source_after_rollback(db_session):
     class TimeoutClassifier:
         def __init__(self) -> None:
             self.calls = 0
+
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
 
         async def classify(self, db, *, team_id, user_text):
             self.calls += 1
@@ -1255,6 +1053,10 @@ async def test_exhausted_attempt_budget_does_not_call_the_model(db_session):
         def __init__(self) -> None:
             self.calls = 0
 
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             self.calls += 1
             raise AssertionError("model must not be called")
@@ -1275,132 +1077,27 @@ async def test_exhausted_attempt_budget_does_not_call_the_model(db_session):
     assert caught.value.stage == "classify"
 
 
-async def test_date_answer_restructures_full_source_but_only_replaces_waiting_action_time(db_session):
-    from datetime import datetime
+def test_an_act_the_pass_lists_again_with_another_date_replaces_the_earlier_one() -> None:
+    from app.services.assistant.intake_flow import _merge_canonical
 
-    from app.services.assistant.action_evidence import SourceSegment
-    from app.services.assistant.llm_contracts import ModelTemporalMention
-    from app.services.assistant.temporal_evidence import (
-        attach_model_evidence,
-        resolved_sales_follow_up,
-        temporal_waiting,
-    )
+    previous = {
+        "action_items": [
+            {"item_id": "act_send", "owner": "李经理", "action": "发方案", "due_date": "周三"},
+            {"item_id": "act_review", "owner": "王总", "action": "审预算", "due_date": "周五"},
+        ]
+    }
+    # The pass read the whole source again, so the to-do it lists with a new date is that to-do's current date.
+    incoming = {"action_items": [{"owner": "李经理", "action": "发方案", "due_date": "周四"}]}
 
-    original = "今天微信联系了通力电梯，杨老师说没有采购计划。大概明年联系杨老师"
-    answer = "2027年1月15号"
-    old_anchor = datetime(2026, 11, 2, 13)
-    draft = TaskDraft(
-        customer=DraftField(status="ACCEPTED", value="通力电梯"),
-        content=DraftField(status="CANDIDATE", value=original),
-        content_json={"content": original},
-        source_segments=[original],
-        source_records=[SourceSegment(segment_id="seg_original", recorded_at=old_anchor, text=original)],
-    )
-    start = original.index("明年")
-    act_start = original.index("大概")
-    attach_model_evidence(
-        draft,
-        segment_id="seg_original",
-        segment_text=original,
-        anchor=old_anchor,
-        mentions=[
-            ModelTemporalMention(
-                raw_text="明年",
-                quote_start=start,
-                quote_end=start + 2,
-                kind="UNKNOWN",
-                role="SALES_FOLLOW_UP",
-                action_ref="sales",
-            )
-        ],
-        actions=[
-            ModelDraftAction(
-                action_ref="sales",
-                owner_role="SALES",
-                owner_text="我",
-                action_text="联系杨老师",
-                action_status="PLANNED",
-                evidence_quote=original[act_start:],
-                quote_start=act_start,
-                quote_end=len(original),
-            )
-        ],
-    )
-    target = next(
-        m["mention_id"] for m in draft.content_json["temporal_evidence"]["mentions"] if m["raw_text"] == "明年"
-    )
-    assert temporal_waiting(draft)["reason"] == "DATE"
-    old_action = draft.next_action.value
-    task = _make_task(db_session, activity_kind="FOLLOW_UP", draft_json=draft.model_dump(mode="json"))
-    full = original + "\n" + answer
-    new_start = len(original) + 1
-    structured = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content=full,
-        customer_name="不能借日期回复换客户",
-        next_action="不能借日期回复改成签合同",
-        next_follow_time_text=answer,
-        temporal_mentions=[
-            ModelTemporalMention(
-                raw_text="明年",
-                quote_start=start,
-                quote_end=start + 2,
-                kind="UNKNOWN",
-                role="SALES_FOLLOW_UP",
-                action_ref="sales",
-            ),
-            ModelTemporalMention(
-                raw_text=answer,
-                quote_start=new_start,
-                quote_end=len(full),
-                kind="MONTH_DAY",
-                role="SALES_FOLLOW_UP",
-                action_ref="sales",
-            ),
-        ],
-        actions=[
-            ModelDraftAction(
-                action_ref="sales",
-                owner_role="SALES",
-                action_text="联系杨老师",
-                action_status="PLANNED",
-                evidence_quote=original[act_start:],
-                quote_start=act_start,
-                quote_end=len(original),
-            )
-        ],
-    )
+    merged = _merge_canonical("ONLINE_MEETING", previous, incoming)
 
-    class FullStructurer(FakeStructurer):
-        async def structure(self, db, *, team_id, kind, user_text):
-            assert user_text == full
-            return self.structured
-
-    gate = RecordingGate(_score())
-    updated, _, waiting, failed = await intake_step(
-        db_session,
-        task,
-        answer,
-        FullStructurer(KindDecision(kind="FOLLOW_UP"), structured),
-        gate=gate,
-        from_waiting=True,
-        temporal_answer_id=target,
-    )
-    assert failed is False and waiting is None
-    final = TaskDraft.model_validate(updated.draft_json)
-    assert final.customer.value == "通力电梯"
-    assert final.next_action.value == old_action
-    assert final.source_segments == [original, answer]
-    assert final.source_records[0].recorded_at == old_anchor
-    assert temporal_waiting(final) is None
-    assert resolved_sales_follow_up(final) == (datetime(2027, 1, 15), "DATE")
-    assert gate.calls[0]["user_text"] == full
-    assert "没有采购计划" in gate.calls[0]["content"]
-    assert final.quality_score.value == "82"
-    bundle = final.content_json["temporal_evidence"]
-    old = next(m for m in bundle["mentions"] if m["mention_id"] == target)
-    assert old["state"] == "SUPERSEDED" and old["anchor_at"] == old_anchor.isoformat()
-    new = next(m for m in bundle["mentions"] if m["raw_text"] == answer)
-    assert new["source_segment_id"] == final.source_records[-1].segment_id
-    assert new["correction_of"] == target
-    assert updated.committed_json == [] and updated.authority_json.get("frozen_activity_command") is None
+    items = merged["action_items"]
+    assert [(item["owner"], item["action"], item["due_date"]) for item in items] == [
+        ("李经理", "发方案", "周四"),
+        ("王总", "审预算", "周五"),
+    ]
+    # A to-do with another date is another to-do; the one the pass did not list again keeps its identity.
+    assert items[0]["item_id"] != "act_send" and items[1]["item_id"] == "act_review"
+    # A to-do listed again with its own date keeps its identity.
+    again = _merge_canonical("ONLINE_MEETING", merged, {"action_items": [{"owner": "王总", "action": "审预算", "due_date": "周五"}]})
+    assert [item["item_id"] for item in again["action_items"]] == [item["item_id"] for item in items]

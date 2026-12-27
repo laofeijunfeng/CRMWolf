@@ -355,7 +355,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
         data-chart-empty
       >
         <p class="m-0 text-body font-medium text-foreground">暂无可展示的图表数据</p>
-        <p class="m-0 text-caption text-muted-foreground">当前筛选条件下没有符合口径的数值记录。</p>
+        <p class="m-0 text-caption text-muted-foreground">当前条件下暂无数据。</p>
       </div>
 
       <!-- Bar chart -->
@@ -403,7 +403,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
           data-chart-drilldown-bar
         >
           <span class="text-caption text-muted-foreground">
-            {{ block.drilldown_action_template?.label ?? '点击下钻' }}：
+            {{ block.drilldown_action_template?.label ?? '点击查看明细' }}：
           </span>
           <button
             v-for="item in drilldownDatums"

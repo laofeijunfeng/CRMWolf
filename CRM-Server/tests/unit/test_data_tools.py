@@ -115,10 +115,13 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "deployment_info",
         "customer_activity",
         "follow_up_task",
+        "completed_work",
         "sales_commitment",
     ]
     # Every object is narrowed to the caller's own scope unless a ``:view:all`` grant says otherwise (CRM-305).
     assert {o.scope for o in own.objects} == {"own"}
+    customer = next(o for o in own.objects if o.resource == "customer")
+    assert customer.record_query, "customers are a queryable list again (2.0 parity)"
     contract = next(o for o in own.objects if o.resource == "contract")
     assert contract.aggregable and contract.record_query and contract.business_date == "signing_date"
     assert {r.key for r in (x for x in contract.fields if x.aggregable)} >= {"total_amount", "total_paid_amount"}
@@ -150,6 +153,8 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "valid_contract",
         "won_opportunity",
         "non_revoked_contract",
+        "revoked_contract",
+        "unpaid_plan",
         "confirmed_payment",
         "overdue_plan",
         "stalled_opportunity",
@@ -206,7 +211,7 @@ def test_rules_can_be_narrowed_to_one_object() -> None:
         "won_opportunity",
         "stalled_opportunity",
     ]
-    assert len(tools.get_rules(RuleQuery(), _ctx(db))) == 6
+    assert len(tools.get_rules(RuleQuery(), _ctx(db))) == 8
 
 
 def test_threshold_candidates_come_from_the_registered_field() -> None:

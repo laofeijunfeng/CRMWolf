@@ -244,7 +244,7 @@ const evidenceParts = computed(() => {
         v-if="kindOptionsVisible(activityKindFact) && activityKindFact.status_label !== '未识别 · 需要确认'"
         class="m-0 text-caption text-muted-foreground"
         data-agent-ui-kind-family-hint
-      >会议和跟进之间不能在这里换类型；要换请取消后重新说一次。</p>
+      >如需切换为会议纪要或普通跟进，请取消后重新发送。</p>
     </section>
 
     <section
@@ -366,10 +366,6 @@ const evidenceParts = computed(() => {
                 <div v-if="activityTimeFact?.source" class="grid gap-space-1">
                   <h4 class="m-0 text-caption font-medium text-foreground">日期原话</h4>
                   <p class="m-0 text-body text-foreground">{{ activityTimeFact.source }}</p>
-                </div>
-                <div v-if="activitySourceFolded" class="grid gap-space-1">
-                  <h4 class="m-0 text-caption font-medium text-foreground">类型来源</h4>
-                  <p class="m-0 text-body text-foreground">{{ activitySourceFolded }}</p>
                 </div>
                 <p v-if="activityIgnoredNoise" class="m-0 text-caption text-muted-foreground" data-activity-ignored-noise>{{ activityIgnoredNoise.value }}</p>
               </div>

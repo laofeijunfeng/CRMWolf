@@ -21,6 +21,7 @@ ReplyCategory = Literal[
     "cancelled",
     "unclear_intent",
     "needs_info",
+    "confirm_reminder",
     "query_refusal",
     "cannot_handle",
     "saved",
@@ -48,6 +49,7 @@ REPLY_CARD_SPECS: dict[str, ReplyCardSpec] = {
         strip_prefixes=("没太明白要做什么。", "没太明白要做什么，"),
     ),
     "needs_info": ReplyCardSpec(title="需要补充信息", tone="info"),
+    "confirm_reminder": ReplyCardSpec(title="请在卡片上确认", tone="info"),
     "query_refusal": ReplyCardSpec(
         title="销售助手不做查询",
         tone="warning",

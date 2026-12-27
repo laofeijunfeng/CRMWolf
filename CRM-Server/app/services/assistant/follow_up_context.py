@@ -8,8 +8,8 @@ This pack is a separate, permission-filtered read for one follow-up confirmation
 
 from __future__ import annotations
 
+import json
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from time import monotonic
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import ValidationError
 
-from app.services.assistant.action_evidence import SourceSegment, parse_deadline
+from app.services.assistant.action_evidence import SourceSegment
 from app.services.assistant.contracts import ComparisonCurrentSource, ComparisonHistoricalSource, FollowUpComparison
 from app.services.assistant.events import stage
 from app.services.assistant.llm import AssistantLLM, AssistantLLMError
@@ -67,6 +67,9 @@ class EvidenceItem:
     source_type: str
     occurred_at: str | None
     summary: str
+    # Times the reading resolved in that record, as (the quoted phrase, the resolved moment, its granularity,
+    # the act it dates).
+    times: tuple[tuple[str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -217,19 +220,41 @@ def _quote_matches(text: str, start: int, end: int, quote: str) -> bool:
     return 0 <= start < end <= len(text) and text[start:end] == quote
 
 
-def _matter_clause(text: str, subject: str, *, quoted: str) -> str | None:
-    """A quote must include the one complete source clause naming this matter."""
+def _recorded_times(content_json: str | None) -> tuple[tuple[str, str, str, str], ...]:
+    """The times a record's stored evidence resolved, earliest first, each with the act it dates.
 
-    clauses = [match.group().strip() for match in re.finditer(r"[^，,。；;！？!?\n]+", text) if subject in match.group()]
-    if len(clauses) != 1 or clauses[0].count(subject) != 1 or clauses[0] not in quoted:
-        return None
-    return clauses[0]
-
-
-def _matter_predicate(clause: str, subject: str, predicate: str) -> bool:
-    # Do not borrow a predicate/date from an unpunctuated second matter either.
-    suffix = clause.split(subject, 1)[1].strip()
-    return re.match(r"(?:的)?(?:时间|日期|计划)?" + predicate, suffix) is not None
+    An unreadable record contributes none.
+    """
+    try:
+        content = json.loads(content_json or "{}")
+        bundle = content.get("temporal_evidence") if isinstance(content, dict) else None
+        if not isinstance(bundle, dict):
+            return ()
+        mentions, actions = bundle.get("mentions"), bundle.get("actions")
+        if not isinstance(mentions, list) or not isinstance(actions, list):
+            return ()
+        acts = {
+            str(action.get("action_id")): str(action.get("action_text") or "")
+            for action in actions
+            if isinstance(action, dict)
+        }
+        times = [
+            (
+                str(item.get("raw_text")),
+                str(item.get("resolved_at")),
+                str(item.get("granularity")),
+                acts.get(str(item.get("action_id")), ""),
+            )
+            for item in mentions
+            if isinstance(item, dict)
+            and item.get("state") == "ACTIVE"
+            and item.get("resolution_status") == "RESOLVED"
+            and item.get("resolved_at")
+            and item.get("granularity") in {"DATE", "DATETIME"}
+        ]
+    except (ValueError, TypeError):
+        return ()
+    return tuple(sorted(times, key=lambda item: item[1]))
 
 
 def verify_comparison(
@@ -291,27 +316,19 @@ def verify_comparison(
     if action.temporal_mention_id is not None and not any(item.mention_id == action.temporal_mention_id
         for item in linked):
         return None
-    # The same literal matter must be present in both sources and the already accepted action.
+    # The same literal matter must be named once in both quotations and in the already accepted action.
+    # Whether the record shows a change is the model's judgement; the card shows both quotations for the
+    # owner to check, and this server only checks that every quoted word and date is where the model says.
     subject = candidate.subject.strip()
-    if len(subject) < 2 or any(subject not in text for text in (action.action_text, current.quote, previous.quote)):
-        return None
-    historical_clause = _matter_clause(history.summary, subject, quoted=previous.quote)
-    if historical_clause is None:
+    if len(subject) < 2 or any(
+        text.count(subject) != 1 for text in (action.action_text, current.quote, previous.quote)
+    ):
         return None
     previous_date = current_date = None
     if judged.classification == "RESCHEDULE":
         if not candidate.previous_date or not candidate.current_date or not history.occurred_at:
             return None
-        if not _matter_predicate(
-            historical_clause, subject,
-            r"(?:原定|定于|安排在|安排为|原为|为|是|在|于|已确认|确认|定在)?\s*" + re.escape(candidate.previous_date),
-        ):
-            return None
-        current_clause = _matter_clause(action.evidence_quote, subject, quoted=current.quote)
-        if current_clause is None or not _matter_predicate(
-            current_clause, subject,
-            r"(?:现|现已|已)?(?:改至|改到|改为|延期至|延期到|推迟至|推迟到|延后至|延后到)\s*" + re.escape(candidate.current_date),
-        ):
+        if candidate.previous_date not in previous.quote or candidate.current_date not in current.quote:
             return None
         active_dates = [
             item for item in mentions
@@ -328,15 +345,21 @@ def verify_comparison(
             return None
         if not (action.quote_start <= mention.quote_start < mention.quote_end <= action.quote_end):
             return None
-        try:
-            old_at, old_granularity = parse_deadline(candidate.previous_date,
-                anchor=datetime.fromisoformat(history.occurred_at))
-            new_at, new_granularity = parse_deadline(candidate.current_date, anchor=record.recorded_at)
-        except (ValueError, TypeError):
+        # The earlier date is read off what the reading resolved in that record, never parsed again here,
+        # and it must be the date of this same matter: the act it dated names the subject.
+        earlier = next(
+            (
+                item
+                for item in history.times
+                if subject in item[3]
+                and (candidate.previous_date in item[0] or item[0] in candidate.previous_date)
+            ),
+            None,
+        )
+        if earlier is None or earlier[2] not in {"DATE", "DATETIME"} or mention.granularity not in {"DATE", "DATETIME"}:
             return None
-        if old_at is None or new_at is None or old_granularity not in {"DATE",
-            "DATETIME"} or new_granularity not in {"DATE", "DATETIME"}:
-            return None
+        old_at, old_granularity = datetime.fromisoformat(earlier[1]), earlier[2]
+        new_at, new_granularity = mention.resolved_at, mention.granularity
         if old_granularity != new_granularity or new_at != mention.resolved_at or new_at <= old_at:
             return None
         if new_granularity == "DATETIME":
@@ -347,14 +370,7 @@ def verify_comparison(
             previous_date, current_date = old_at.date().isoformat(), new_at.date().isoformat()
         summary = f"{subject}由 {previous_date} 改至 {current_date}。"
     else:
-        # An already recorded commitment is not a new confirmation. With no explicit
-        # historical absence of an arrangement, prefer omitting a speculative increment.
-        if not _matter_predicate(
-            historical_clause, subject,
-            r"(?:仍|还|目前|此前)?(?:尚未|未定|待定|未明确|未确认|待确认|待确定|没有明确)",
-        ):
-            return None
-        summary = f"此前记录：{historical_clause}；本次已明确，具体承诺见上方。"
+        summary = f"此前记录：{previous.quote}；本次已明确，具体承诺见上方。"
     return FollowUpComparison(
         kind=judged.classification, subject=subject, action_id=action.action_id, summary=summary,
         current=ComparisonCurrentSource(**current.model_dump()),
@@ -488,6 +504,7 @@ def read_follow_up_evidence(
                     source_type=str(get_activity_kind_meta(row.activity_kind)["label"]),
                     occurred_at=row.occurred_at.strftime("%Y-%m-%d %H:%M") if row.occurred_at else None,
                     summary=_clip(row.summary or row.source_content or ""),
+                    times=_recorded_times(row.content_json),
                 )
                 for index, row in enumerate(rows, start=1)
                 if _clip(row.summary or row.source_content or "")

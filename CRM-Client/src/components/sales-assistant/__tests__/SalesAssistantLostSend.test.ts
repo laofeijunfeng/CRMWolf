@@ -126,7 +126,7 @@ describe('SalesAssistant lost send response', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     await flushPromises()
 
-    expect(wrapper.find('[data-assistant-lost-send="not_saved"]').text()).toContain('刚才网络不稳定，这条还没有保存')
+    expect(wrapper.find('[data-assistant-lost-send="not_saved"]').text()).toContain('网络不稳定，尚未保存。内容都在，可直接重试。')
     expect(button(wrapper, '提交')?.attributes('disabled')).toBeUndefined()
     expect(api.conversationCommand).toHaveBeenCalledTimes(1)
     expectNeutral(wrapper)
@@ -150,7 +150,7 @@ describe('SalesAssistant lost send response', () => {
     await flushPromises()
 
     expect((input.element as HTMLTextAreaElement).value).toBe('今天和睿狐科技开了线上会')
-    expect(wrapper.text()).toContain('刚才网络不稳定，这条还没有保存')
+    expect(wrapper.text()).toContain('网络不稳定，尚未保存。内容都在，可直接重试。')
 
     await wrapper.get('button[aria-label="发送"]').trigger('click')
     await flushPromises()
@@ -159,7 +159,7 @@ describe('SalesAssistant lost send response', () => {
     expect(keys[1]).toBe(keys[0])
   })
 
-  it('offers only 查看结果 when the save cannot be confirmed', async () => {
+  it('offers only 核对写入结果 when the save cannot be confirmed', async () => {
     api.conversationCommand.mockRejectedValue(timeout())
     api.conversationRequestStatus.mockRejectedValue(new Error('Network Error'))
     wrapper = mount(SalesAssistantChat)
@@ -169,23 +169,23 @@ describe('SalesAssistant lost send response', () => {
     await flushPromises()
 
     expect(api.conversationRequestStatus).toHaveBeenCalledTimes(5)
-    expect(wrapper.find('[data-assistant-lost-send="unconfirmed"]').text()).toContain('结果暂时未确认，为避免重复，先不要再次提交。')
+    expect(wrapper.find('[data-assistant-lost-send="unconfirmed"]').text()).toContain('暂未确认是否写入，为避免重复，请先核对结果。')
     expect(button(wrapper, '刷新状态')).toBeUndefined()
     expect(button(wrapper, '提交')?.attributes('disabled')).toBeDefined()
     expect(wrapper.get('button[aria-label="发送"]').attributes('disabled')).toBeDefined()
     expectNeutral(wrapper)
 
     api.conversationRequestStatus.mockResolvedValue(status('saved', savedView))
-    const check = button(wrapper, '查看结果')
-    if (check === undefined) throw new Error('missing 查看结果')
+    const check = button(wrapper, '核对写入结果')
+    if (check === undefined) throw new Error('missing 核对写入结果')
     await check.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('部署信息「正式环境」已保存')
-    expect(button(wrapper, '查看结果')).toBeUndefined()
+    expect(button(wrapper, '核对写入结果')).toBeUndefined()
     expect(api.conversationCommand).toHaveBeenCalledTimes(1)
   })
 
-  it('releases a held text card once 查看结果 confirms the send landed', async () => {
+  it('releases a held text card once 核对写入结果 confirms the send landed', async () => {
     const textWaiting: TaskWaiting = {
       type: 'FIELD', field: 'content', question_id: 'q-text', prompt: '请补充内容', action_id: 'act-text', expected_version: 3,
     }
@@ -214,12 +214,12 @@ describe('SalesAssistant lost send response', () => {
 
     // Saved, and the server still waits on the same card (it asks again).
     api.conversationRequestStatus.mockResolvedValue(status('saved', textView))
-    const check = button(wrapper, '查看结果')
-    if (check === undefined) throw new Error('missing 查看结果')
+    const check = button(wrapper, '核对写入结果')
+    if (check === undefined) throw new Error('missing 核对写入结果')
     await check.trigger('click')
     await flushPromises()
 
-    expect(button(wrapper, '查看结果')).toBeUndefined()
+    expect(button(wrapper, '核对写入结果')).toBeUndefined()
     expect(button(wrapper, '提交')?.attributes('disabled')).toBeUndefined()
     expect(api.conversationCommand).toHaveBeenCalledTimes(1)
   })

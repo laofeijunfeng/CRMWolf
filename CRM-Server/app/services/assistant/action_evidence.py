@@ -1,15 +1,17 @@
-"""Server-owned source records and deterministic action-date evidence."""
-# Chinese date grammar intentionally accepts full-width punctuation and ideographic zero.
-# ruff: noqa: RUF001
+"""Source records of a draft and the stored evidence of its sales next step.
+
+The evidence of the next step is the sales time the reading resolved (``time_reading``), projected here into the
+shape the write and the follow-up task proposal read and checked against the stored bundle and the immutable
+source. Nothing in this module reads a sentence.
+"""
 
 from __future__ import annotations
 
-import re
 from datetime import datetime  # noqa: TC003
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.utils import time as business_time
 
@@ -18,13 +20,9 @@ if TYPE_CHECKING:
 
     from app.models.assistant import AssistantTask
     from app.services.assistant.contracts import TaskDraft
-    from app.services.assistant.temporal_evidence import FoundSpan
+    from app.services.assistant.llm_contracts import ModelDraftAction
 
-PARSER_VERSION = "assistant-date-v1"
-_CORRECTION = re.compile(r"更正|纠正|不是|改为|改到|应为|而是")
-_REPLACEMENT = re.compile(r"改为|改到|应为|而是")
-_UNCERTAIN = re.compile(r"大概|大约|左右|前后|差不多|可能|也许|有空|暂定|争取|看情况|约")
-_NEGATION = re.compile(r"不(?:会|再|安排|准备|打算|是)|取消|无需|不用|暂无")
+PARSER_VERSION: Literal["assistant-date-v2"] = "assistant-date-v2"
 
 
 class SourceSegment(BaseModel):
@@ -54,7 +52,7 @@ class ActionEvidence(BaseModel):
     due_at_text: str | None = None
     anchor_at: datetime | None = None
     timezone: Literal["Asia/Shanghai"] = "Asia/Shanghai"
-    parser_version: Literal["assistant-date-v1", "assistant-date-v2"] = PARSER_VERSION
+    parser_version: Literal["assistant-date-v2"] = PARSER_VERSION
     granularity: Literal["DATE", "DATETIME", "UNKNOWN"] = "UNKNOWN"
     resolution_status: Literal["RESOLVED", "AMBIGUOUS", "UNRESOLVED", "EXPLICITLY_NONE"] = "UNRESOLVED"
     due_at: datetime | None = None
@@ -62,6 +60,7 @@ class ActionEvidence(BaseModel):
 
 def append_source(db: Session, task: AssistantTask, draft: TaskDraft, text: str) -> bool:
     """Accept each durable input once; identical text in another turn is a new event."""
+
     text = text.strip()
     if not text:
         return False
@@ -96,296 +95,172 @@ def append_source(db: Session, task: AssistantTask, draft: TaskDraft, text: str)
     return True
 
 
-def _deadline_spans(text: str) -> list[FoundSpan]:
-    from app.services.assistant.temporal_evidence import deadline_spans
+def typed_actions(draft: TaskDraft, actions: list[ModelDraftAction]) -> list[ActionEvidence]:
+    """The owner's own dated acts among the actions the model read, as stored evidence.
 
-    return deadline_spans(text)
+    The model states each act's owner, its quote and a typed due date; the server checks the date's shape and
+    that the quote is in one source record. An action with no date, or one that is not the owner's own, is no
+    evidence for a follow-up task.
+    """
 
+    from app.services.assistant.time_reading import typed_time
 
-def _is_deadline_only(text: str) -> bool:
-    stripped = text.strip()
-    if not stripped:
-        return False
-    spans = _deadline_spans(stripped)
-    return len(spans) == 1 and spans[0].start == 0 and spans[0].end == len(stripped)
-
-
-def _is_replacement_deadline(text: str) -> bool:
-    stripped = text.strip()
-    match = _REPLACEMENT.match(stripped)
-    return match is not None and _is_deadline_only(stripped[match.end() :])
-
-
-def _strip_deadlines(text: str) -> str:
-    spans = _deadline_spans(text)
-    if not spans:
-        return text
-    parts: list[str] = []
-    cursor = 0
-    for span in spans:
-        parts.append(text[cursor : span.start])
-        cursor = span.end
-    parts.append(text[cursor:])
-    return "".join(parts)
-
-
-def parse_deadline(text: str, *, anchor: datetime) -> tuple[datetime | None, Literal["DATE", "DATETIME", "UNKNOWN"]]:
-    """No default hour for task dates; ambiguous or invalid expressions stay unresolved."""
-    from app.services.assistant.temporal_evidence import resolve_deadline_text
-
-    return resolve_deadline_text(text, anchor=anchor)
-
-
-def _clauses(text: str) -> list[tuple[int, int, str]]:
-    clauses = []
-    for sentence in re.finditer(r"[^。；;\n！？!?]+", text):
-        for part in re.finditer(r"[^，,]+", sentence.group()):
-            start, end = sentence.start() + part.start(), sentence.start() + part.end()
-            quote = part.group()
-            if (
-                clauses
-                and clauses[-1][0] >= sentence.start()
-                and clauses[-1][1] == start - 1
-                and (
-                    _is_deadline_only(quote)
-                    or _is_replacement_deadline(quote)
-                )
-            ):
-                prior_start = clauses[-1][0]
-                clauses[-1] = (prior_start, end, text[prior_start:end])
-            else:
-                clauses.append((start, end, quote))
-    return clauses
-
-
-def _owned_action(quote: str, owner: str, action: str) -> bool:
-    """Dates may separate the subject and verb; unrelated subjects may not."""
-    if not owner or not action:
-        return False
-    without_dates = re.sub(r"\s+", "", _strip_deadlines(quote))
-    pattern = (
-        rf"(?:^|[，,：:]|由|决定|安排|承诺|确认){re.escape(owner)}"
-        rf"(?:(?:将|会|负责|计划|要|在)|取消|不(?:会|再|安排|准备|打算|是)|无需|不用|暂无)*{re.escape(action)}"
-    )
-    return re.search(pattern, without_dates) is not None
-
-
-def is_action_deadline_correction(text: str, owner: str, action: str) -> bool:
-    """Only an explicit replacement in this action's own clause can revise it."""
-    return any(
-        _owned_action(quote, owner, action) and _CORRECTION.search(quote) and _REPLACEMENT.search(quote)
-        for _, _, quote in _clauses(text)
-    )
-
-
-def _follow_up_action(content: dict[str, object], records: list[SourceSegment]) -> dict[str, object] | None:
-    title = str(content.get("next_action") or "").strip()
-    if not title:
-        return None
-    normalized = re.sub(r"\s+", "", _strip_deadlines(title))
-    subject = re.match(r"^(本人|我)(?:将|会|负责|计划|要|在)?(.+)$", normalized)
-    if subject:
-        owner, action = subject.groups()
-    else:
-        action = normalized
-        owner = next(
-            (
-                alias
-                for record in reversed(records)
-                for _, _, quote in _clauses(record.text)
-                for alias in ("我", "本人")
-                if _owned_action(quote, alias, action)
-            ),
-            "",
-        )
-    return {
-        "item_id": "act_" + sha256(f"{owner}:{action}".encode()).hexdigest()[:16],
-        "owner": owner,
-        "action": action,
-        "due_date": content.get("next_follow_time_text") or None,
-    }
-
-
-def _resolve_action(action: dict[str, object], records: list[SourceSegment], revision: int) -> ActionEvidence:
-    title, owner = str(action.get("action") or "").strip(), str(action.get("owner") or "").strip()
-    result = ActionEvidence(
-        action_id=str(action["item_id"]),
-        revision=revision,
-        action=title,
-        owner=owner,
-        due_date=str(action["due_date"]) if action.get("due_date") else None,
-    )
-    if not title or not owner or not result.due_date:
-        return result
-    for record in reversed(records):
-        matching = [
-            (start, end, quote) for start, end, quote in _clauses(record.text) if _owned_action(quote, owner, title)
-        ]
-        if not matching:
+    dated: list[ActionEvidence] = []
+    for action in actions:
+        if action.owner_role != "SALES" or action.action_status != "PLANNED" or not action.due.strip():
             continue
-        if len(matching) != 1:
-            return result.model_copy(update={"resolution_status": "AMBIGUOUS"})
-        start, end, quote = matching[0]
-        result.segment_id, result.evidence_quote = record.segment_id, quote
-        result.quote_start, result.quote_end, result.anchor_at = start, end, record.recorded_at
-        correction = is_action_deadline_correction(quote, owner, title)
-        effective = _REPLACEMENT.split(quote)[-1] if correction else quote
-        dates = _deadline_spans(effective)
-        if len(dates) != 1 or _UNCERTAIN.search(effective):
-            result.resolution_status = "AMBIGUOUS" if dates else "UNRESOLVED"
-            return result
-        date = dates[0]
-        suffix = effective[date.end :].lstrip()
-        if re.match(
-            r"上午|下午|晚上|中午|早上|[零〇一二两三四五六七八九十\d:：]|前|后|之|以|内|间|至|到|起", suffix
-        ) or (not correction and _NEGATION.search(quote)):
-            return result
-        result.due_at_text = date.raw_text
-        resolved, granularity = parse_deadline(result.due_at_text, anchor=record.recorded_at)
-        canonical_due, canonical_granularity = parse_deadline(result.due_date, anchor=record.recorded_at)
-        if resolved is None or canonical_due != resolved or canonical_granularity != granularity:
-            return result
-        result.due_at, result.granularity, result.resolution_status = resolved, granularity, "RESOLVED"
-        return result
-    return result
+        typed = typed_time(action.due)
+        if typed is None:
+            raise ValueError(f"action due is not an ISO date: {action.due!r}")
+        record = next((item for item in draft.source_records if item.segment_id == _segment_of(draft, action)), None)
+        if record is None or action.evidence_quote not in record.text:
+            raise ValueError("action quote is not in the source")
+        at, granularity = typed
+        dated.append(
+            ActionEvidence(
+                action_id=_action_identity(record.segment_id, action),
+                revision=1,
+                owner=action.owner_text.strip() or "我",
+                action=action.action_text.strip(),
+                due_date=action.due.strip(),
+                segment_id=record.segment_id,
+                evidence_quote=action.evidence_quote,
+                quote_start=action.quote_start,
+                quote_end=action.quote_end,
+                due_at_text=action.due.strip(),
+                anchor_at=record.recorded_at,
+                granularity=granularity,
+                resolution_status="RESOLVED",
+                due_at=at,
+            )
+        )
+    return dated
 
 
-def _withdrawn_after(evidence: ActionEvidence, records: list[SourceSegment]) -> bool:
-    """Later explicit withdrawals override a fixed anchor, not ordinary supplements."""
-    index = next((index for index, record in enumerate(records) if record.segment_id == evidence.segment_id), None)
-    if index is None:
-        return False
-    return any(
-        _owned_action(quote, evidence.owner, evidence.action)
-        and (_NEGATION.search(quote) or is_action_deadline_correction(quote, evidence.owner, evidence.action))
-        for record in records[index + 1 :]
-        for _, _, quote in _clauses(record.text)
-    )
+def _segment_of(draft: TaskDraft, action: ModelDraftAction) -> str | None:
+    """The source record an action's bound quote lies in (quotes are bound on the whole source text)."""
+
+    if action.quote_start is None or action.quote_end is None:
+        return None
+    offset = 0
+    for record in draft.source_records:
+        if offset <= action.quote_start and action.quote_end <= offset + len(record.text):
+            return record.segment_id
+        offset += len(record.text) + 1
+    return None
 
 
-def reconcile_action_evidence(draft: TaskDraft, kind: str) -> None:
-    """Eligibility belongs to current canonical actions, never historical quotes alone."""
+def _action_identity(segment_id: str, action: ModelDraftAction) -> str:
+    return "act_" + sha256(
+        f"{segment_id}:{action.owner_role}:{action.action_text.strip()}:{action.quote_start}:{action.quote_end}".encode()
+    ).hexdigest()[:16]
+
+
+def reconcile_action_evidence(
+    draft: TaskDraft, kind: str, actions: list[ModelDraftAction] | None = None
+) -> None:
+    """Keep the stored next-step evidence in step with the draft, the read acts and the resolved sales time."""
     del kind
+    actions = actions or []
     history = [ActionEvidence.model_validate(item) for item in draft.content_json.get("action_evidence", [])]
     if draft.next_action.status == "EXPLICITLY_NONE":
         for item in history:
             if item.state == "ACTIVE":
                 item.state, item.resolution_status, item.due_at = "EXPLICITLY_NONE", "EXPLICITLY_NONE", None
         draft.content_json["action_items"] = []
-    else:
-        draft.content_json["next_action"] = draft.next_action.value or ""
-        draft.content_json["next_follow_time_text"] = draft.next_follow_time.value or ""
-        raw_items = draft.content_json.get("action_items")
-        actions = (
-            [item for item in raw_items if isinstance(item, dict)]
-            if isinstance(raw_items, list) and raw_items
-            else []
-        )
-        if not actions:
-            action = _follow_up_action(draft.content_json, draft.source_records)
-            actions = [action] if action else []
-        active_ids = {action.get("item_id") for action in actions if isinstance(action, dict)}
-        for item in history:
-            if item.state == "ACTIVE" and item.action_id not in active_ids:
-                item.state = "SUPERSEDED"
-        for action in actions:
-            if not isinstance(action, dict) or not action.get("item_id"):
-                continue
-            prior = next(
-                (item for item in reversed(history) if item.action_id == action["item_id"] and item.state == "ACTIVE"),
-                None,
-            )
-            if (
-                prior is not None
-                and (prior.action, prior.owner, prior.due_date)
-                == (action["action"], action.get("owner", ""), action.get("due_date"))
-                and not _withdrawn_after(prior, draft.source_records)
-            ):
-                continue
-            revision = 1 + max((item.revision for item in history if item.action_id == action["item_id"]), default=0)
-            evidence = _resolve_action(action, draft.source_records, revision)
-            if prior is not None:
-                prior.state, prior.superseded_by = "SUPERSEDED", f"{evidence.action_id}:{revision}"
-            history.append(evidence)
-    draft.content_json["action_evidence"] = [item.model_dump(mode="json") for item in history]
-    draft.content_json["source_records"] = [record.model_dump(mode="json") for record in draft.source_records]
-    _overlay_temporal_sales_evidence(draft)
+        from app.services.assistant.temporal_evidence import retire_sales_follow_up
 
-
-
-def _overlay_temporal_sales_evidence(draft: TaskDraft) -> None:
-    """Keep proposal evidence aligned with the resolved sales mention only."""
-
+        # With no next step there is no next-step evidence, whatever the bundle still resolves.
+        retire_sales_follow_up(draft)
+        draft.content_json["action_evidence"] = [item.model_dump(mode="json") for item in history]
+        draft.content_json["source_records"] = [record.model_dump(mode="json") for record in draft.source_records]
+        return
+    draft.content_json["next_action"] = draft.next_action.value or ""
+    draft.content_json["next_follow_time_text"] = draft.next_follow_time.value or ""
     from app.services.assistant.temporal_evidence import sales_evidence_overlay
 
     overlay = sales_evidence_overlay(draft)
-    if overlay is None:
-        return
-    evidence = ActionEvidence.model_validate(overlay)
-    history = [ActionEvidence.model_validate(item) for item in draft.content_json.get("action_evidence", [])]
+    current: list[ActionEvidence] = []
+    if overlay is not None:
+        current.append(ActionEvidence.model_validate(overlay))
+    for item in typed_actions(draft, actions):
+        # The resolved sales time is the next step's evidence; an act that is the same step is not counted twice.
+        if overlay is not None and (item.action == overlay["action"] or item.due_at == overlay["due_at"]):
+            continue
+        current.append(item)
+    kept: list[ActionEvidence] = []
     for item in history:
-        same_sales_action = item.action == evidence.action or item.due_date == evidence.due_date
-        if item.state == "ACTIVE" and item.parser_version != "assistant-date-v2" and same_sales_action:
+        fresh = next((entry for entry in current if entry.action_id == item.action_id), None)
+        if item.state == "ACTIVE" and (fresh is None or not _same_step(item, fresh)):
             item.state = "SUPERSEDED"
-            item.superseded_by = f"{evidence.action_id}:{evidence.revision}"
-    history.append(evidence)
-    draft.content_json["action_evidence"] = [item.model_dump(mode="json") for item in history]
+        kept.append(item)
+    for entry in current:
+        if any(
+            item.state == "ACTIVE" and item.action_id == entry.action_id and _same_step(item, entry)
+            for item in kept
+        ):
+            continue
+        revision = 1 + max((item.revision for item in kept if item.action_id == entry.action_id), default=0)
+        for item in kept:
+            if item.action_id == entry.action_id and item.state == "SUPERSEDED" and item.superseded_by is None:
+                item.superseded_by = f"{entry.action_id}:{revision}"
+        kept.append(entry.model_copy(update={"revision": revision}))
+    draft.content_json["action_evidence"] = [item.model_dump(mode="json") for item in kept]
+    draft.content_json["source_records"] = [record.model_dump(mode="json") for record in draft.source_records]
+
+
+def _same_step(left: ActionEvidence, right: ActionEvidence) -> bool:
+    """Whether two evidence entries describe the same step with the same date and the same quoted words."""
+
+    return (left.action, left.owner, left.due_at, left.evidence_quote) == (
+        right.action,
+        right.owner,
+        right.due_at,
+        right.evidence_quote,
+    )
 
 
 def validate_action_evidence(
     content: dict[str, object], action_id: str, *, source_content: str
 ) -> ActionEvidence | None:
-    """Jointly verify current canonical identity, immutable source and fixed parser result."""
-    from pydantic import ValidationError
-
+    """The stored next-step evidence of ``action_id``, when it still matches the bundle and the source."""
     try:
         if content.get("next_action_absence_reason"):
             return None
         records = [SourceSegment.model_validate(record) for record in content.get("source_records", [])]
-        raw_items = content.get("action_items")
-        actions = (
-            [item for item in raw_items if isinstance(item, dict)]
-            if isinstance(raw_items, list) and raw_items
-            else []
-        )
-        if not actions:
-            current = _follow_up_action(content, records)
-            actions = [current] if current is not None else []
-        matching = [item for item in actions if isinstance(item, dict) and item.get("item_id") == action_id]
         active = [
             ActionEvidence.model_validate(item)
             for item in content.get("action_evidence", [])
             if isinstance(item, dict) and item.get("action_id") == action_id and item.get("state") == "ACTIVE"
         ]
-        if len(active) == 1 and active[0].parser_version == "assistant-date-v2":
-            return _validate_temporal_evidence(content, active[0], source_content=source_content, records=records)
-        if len(matching) != 1 or len(active) != 1 or active[0].resolution_status != "RESOLVED":
+        if len(active) != 1 or active[0].due_at is None or active[0].resolution_status != "RESOLVED":
             return None
-        evidence, action = active[0], matching[0]
-        if (action.get("action"), action.get("owner"), action.get("due_date")) != (
-            evidence.action,
-            evidence.owner,
-            evidence.due_date,
-        ):
-            return None
-        sources = [record for record in records if record.segment_id == evidence.segment_id]
-        if len(sources) != 1 or sources[0].text not in source_content:
-            return None
-        if _withdrawn_after(evidence, records):
-            return None
-        recomputed = _resolve_action(action, sources, evidence.revision)
-        return evidence if recomputed == evidence else None
+        evidence = active[0]
+        typed = _typed_due(evidence.due_at_text) if evidence.due_at_text else None
+        if typed is not None and typed == (evidence.due_at, evidence.granularity):
+            sources = [record for record in records if record.segment_id == evidence.segment_id]
+            # An act the model read with a typed date: its quote must be in its record and in the stored source.
+            if len(sources) != 1 or evidence.evidence_quote not in sources[0].text:
+                return None
+            return evidence if evidence.evidence_quote in source_content else None
+        return _matches_bundle(evidence, content, records=records, source_content=source_content)
     except (ValidationError, ValueError, TypeError, KeyError):
         return None
 
-def _validate_temporal_evidence(
-    content: dict[str, object], evidence: ActionEvidence, *, source_content: str, records: list[SourceSegment]
+
+def _typed_due(text: str) -> tuple[datetime | None, str] | None:
+    from app.services.assistant.time_reading import typed_time
+
+    return typed_time(text)
+
+
+def _matches_bundle(
+    evidence: ActionEvidence, content: dict[str, object], *, records: list[SourceSegment], source_content: str
 ) -> ActionEvidence | None:
     bundle = content.get("temporal_evidence")
-    if not isinstance(bundle, dict) or evidence.due_at is None or evidence.resolution_status != "RESOLVED":
+    if not isinstance(bundle, dict):
         return None
-    mentions = bundle.get("mentions")
-    actions = bundle.get("actions")
+    mentions, actions = bundle.get("mentions"), bundle.get("actions")
     if not isinstance(mentions, list) or not isinstance(actions, list):
         return None
     mention = next(
@@ -396,7 +271,7 @@ def _validate_temporal_evidence(
             and item.get("state") == "ACTIVE"
             and item.get("raw_text") == evidence.due_at_text
             and item.get("resolution_status") == "RESOLVED"
-            and item.get("resolved_at") == evidence.due_at.isoformat()
+            and item.get("resolved_at") == (evidence.due_at.isoformat() if evidence.due_at else None)
             and item.get("role") == "SALES_FOLLOW_UP"
         ),
         None,
@@ -416,8 +291,6 @@ def _validate_temporal_evidence(
     sources = [record for record in records if record.segment_id == evidence.segment_id]
     if mention is None or action is None or len(sources) != 1 or evidence.evidence_quote not in sources[0].text:
         return None
-    if evidence.evidence_quote not in source_content or _withdrawn_after(evidence, records):
+    if evidence.evidence_quote not in source_content:
         return None
     return evidence
-
-

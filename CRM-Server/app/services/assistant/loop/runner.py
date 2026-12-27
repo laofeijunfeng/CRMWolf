@@ -7,26 +7,30 @@ import asyncio
 import contextlib
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from app.core.config import get_settings
-from app.services.agent.bi.ambiguity_registry import AMBIGUITY_REGISTRY
+from app.services.agent.bi.ambiguity_registry import AMBIGUITY_REGISTRY, AmbiguityEntry
 from app.services.agent.bi.orchestrator import (
     BIAnalyticsOrchestrator,
     BIClarificationOption,
     BIClarificationPlan,
     ProcessStepSnapshot,
 )
-from app.services.agent.bi.themes import DEFAULT_SEMANTIC_REGISTRY
+from app.services.agent.bi.relative_period import describe_period
+from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
 from app.services.agent.data.contracts import (
     AggregateQuery,
     ContentSearchResult,
     MeasureResult,
+    ThresholdCandidate,
     ThresholdCandidatesResult,
     ThresholdSpec,
     TimelineResult,
@@ -57,7 +61,6 @@ from app.services.assistant.loop.contracts import (
     UNCOVERED_REASONS,
     AggregateCall,
     AnswerSuggestion,
-    AnswerWaitCall,
     AskNomination,
     CallToolsNomination,
     CannotAnswer,
@@ -73,23 +76,34 @@ from app.services.assistant.loop.contracts import (
     LoopTraceStep,
     LoopTraceToolCall,
     LoopUserPreferences,
-    NominateWriteCall,
     RegisteredAmbiguityAsk,
     ThresholdAsk,
-    WaitContext,
     nomination_from_flat,
 )
-from app.services.assistant.loop.prompt import SYSTEM_PROMPT, build_user_prompt
+from app.services.assistant.loop.draft_tools import (
+    DRAFT_MUTATION_TOOLS,
+    DRAFT_TOOL_NAMES,
+    MAX_DRAFT_MUTATIONS_PER_TURN,
+    is_heavy_draft_call,
+)
+from app.services.assistant.loop.grounding import (
+    EMPTY_RESULT_TITLE,
+    NUMBER_FALLBACK_TEXT,
+    NUMBER_WARNING_TITLE,
+    ungrounded_sentences,
+)
+from app.services.assistant.loop.prompt import SYSTEM_PROMPT, build_static_prompt, build_step_messages
 from app.services.assistant.loop.today_focus import TodayFocusService
 from app.services.assistant.loop.tools import LoopToolExecutor, LoopToolResult, trace_call
 from app.services.assistant.loop.trace import object_label, process_item_from_trace_step, today_focus_call
 from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
+    OutputMode,
     team_model_credentials,
     team_output_mode,
 )
-from app.services.write_policy import PAGE_BY_KEY, PageKey, PageTarget, adjudge_nomination
+from app.services.write_policy import PAGE_BY_KEY, PageKey, PageTarget
 from app.utils.time import business_today
 
 if TYPE_CHECKING:
@@ -102,22 +116,28 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_TEXT_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|％|万|亿)?")
+_LIST_MARKER_RE = re.compile(r"(?m)^\s*(?:\*{1,2})?\d+[.、)）](?:\*{1,2})?\s*")
+_PHANTOM_DRAFT_CLAIM_RE = re.compile(
+    r"(?:草稿已|已起草|已为你起草|已帮你起草|已生成草稿|已准备好草稿|已更新草稿|请在(?:下方)?卡片上?确认|在(?:下方)?卡片上?确认后再提交)"
+)
+_SKIP_ROW_ID_KEYS = frozenset({"id", "public_id", "fact_id"})
+_INTERNAL_ID_RE = re.compile(r"\b(?:ast)_[0-9a-f]{8,}\b")
 _TTL_SECONDS = 30 * 60
+# Each threshold candidate is computed once before it is offered; a slow one must not hold the step.
+_THRESHOLD_PROBE_SECONDS = 5
 _CONDITION_LIMIT = 8
 # Step titles: each nomination is one step, named by what it did.
-_NOMINATING_TITLE = "模型提名"
+_NOMINATING_TITLE = "分析问题"
 _UNDERSTAND_TITLE = "理解问题"
 _CANNOT_ANSWER_TITLE = "判断能否回答"
 _ANSWER_TITLE = "整理回答"
 _TODAY_FOCUS_TITLE = "生成今日关注"
-THRESHOLD_TITLE = "生成门槛候选"  # public: the conversation layer marks this step skipped when a caliber answers it
+THRESHOLD_TITLE = "确认金额门槛"  # public: the conversation layer marks this step skipped when a caliber answers it
 _CALIBER_TITLE = "确认统计口径"
-_NOMINATE_WRITE_TITLE = "提名写入"
-_ANSWER_WAIT_TITLE = "回答当前等待"
 _CRASHED_STEP_TITLE = "这一步出错"
-_CRASHED_STEP_DESCRIPTION = "助手内部出错，这一步没有查完。"
-_CRASHED_TEXT = "这次没查完（助手内部出错）。可以重新回答。"
+_CRASHED_STEP_DESCRIPTION = "处理时遇到异常，这一步未完成。"
+_CRASHED_TEXT = "处理时遇到异常，可以重新试试。"
 
 
 class QueryLoopRunner:
@@ -143,22 +163,33 @@ class QueryLoopRunner:
         question: str,
         permission_codes: frozenset[str],
         authorization: str | None,
-        wait: WaitContext | None,
         entry_public_id: str,
         mode: str = "answer",
         records: list[LoopRecordContext] | None = None,
         preferences: LoopUserPreferences | None = None,
         conventions: LoopTeamConventions | None = None,
+        previous_query_frame: dict[str, Any] | None = None,
+        active_drafts: list[dict[str, object]] | None = None,
+        explicit_action: str | None = None,
+        enable_draft_tools: bool = True,
+        structurer: Any = None,
+        quality_gate: Any = None,
+        follow_up: Any = None,
+        mentioned_customer_public_id: str | None = None,
         on_step: Callable[[list[ProcessStepSnapshot]], Awaitable[None]] | None = None,
         stop_check: Callable[[], bool] | None = None,
         allow_write: bool = True,
     ) -> LoopResult:
         started = monotonic()
         budget = float(self._settings.ASSISTANT_LOOP_BUDGET_SECONDS)
+        heavy_budget = float(self._settings.ASSISTANT_LOOP_HEAVY_BUDGET_SECONDS)
         deadline = started + budget
         max_steps = int(self._settings.ASSISTANT_LOOP_MAX_STEPS)
         tool_timeout = float(self._settings.ASSISTANT_LOOP_TOOL_TIMEOUT_SECONDS)
+        draft_timeout = float(self._settings.ASSISTANT_LOOP_DRAFT_TIMEOUT_SECONDS)
+        intake_timeout = float(self._settings.ASSISTANT_LOOP_ACTIVITY_INTAKE_TIMEOUT_SECONDS)
         max_parallel = max(1, int(self._settings.ASSISTANT_LOOP_MAX_PARALLEL_READS))
+        draft_tools_active = bool(enable_draft_tools and allow_write)
         base_context = AgentToolContext(
             db=db,
             team_id=team_id,
@@ -168,16 +199,38 @@ class QueryLoopRunner:
             permission_codes=permission_codes,
             deadline_at=deadline,
         )
+        static_prompt = build_static_prompt(
+            question=question,
+            permission_codes=permission_codes,
+            mode=mode,
+            records=records,
+            preferences=preferences,
+            conventions=conventions,
+            previous_query_frame=previous_query_frame,
+            active_drafts=active_drafts,
+            include_draft_tools=draft_tools_active,
+            explicit_action=explicit_action,
+        )
         observations: list[dict[str, object]] = []
+        step_history: list[dict[str, object]] = []
         results: list[Any] = []
         # One record per step: the nomination call hangs on the step it nominated.
         trace: list[LoopTraceStep] = []
         # The same serialized items are streamed live and persisted, so what the user watched is what reloads.
         process_steps: list[dict[str, object]] = []
         steps_used = 0
+        # One bounded rewrite per turn per check: ungrounded conclusions, ungrounded numbers, or phantom draft claims.
+        answer_repairs = 0
+        number_repairs = 0
+        draft_claim_repairs = 0
         stopped = False
         model_failure: str | None = None
         last_threshold: tuple[AggregateCall, str] | None = None
+        last_query_frame: dict[str, Any] | None = None
+        cached_model_config: tuple[str, str, str, OutputMode] | None = None
+        draft_mutations_used = 0
+        last_draft_task_public_id: str | None = None
+        last_draft_discarded = False
 
         def add_process(step: LoopTraceStep) -> None:
             payload: dict[str, object] = process_item_from_trace_step(step).model_dump(mode="json")
@@ -207,9 +260,9 @@ class QueryLoopRunner:
 
         async def turn() -> LoopResult:
             """The bounded loop and its closing; a fault inside it is caught by ``run`` and put on record."""
-
-            nonlocal last_threshold, model_failure, steps_used, stopped
-
+            nonlocal answer_repairs, cached_model_config, deadline, draft_claim_repairs
+            nonlocal last_query_frame, last_threshold, draft_mutations_used, last_draft_discarded
+            nonlocal last_draft_task_public_id, model_failure, number_repairs, steps_used, stopped
             while steps_used < max_steps:
                 if stop_check is not None and stop_check():
                     stopped = True
@@ -223,22 +276,18 @@ class QueryLoopRunner:
                     await emit(cancelled)
                     break
                 remaining = deadline - monotonic()
-                if remaining <= tool_timeout:
+                # Only require 1s to allow a final answer synthesis; tool_timeout is enforced right before call_tools.
+                if remaining <= 1.0:
                     break
                 step_started = monotonic()
                 step_record = LoopTraceStep(step=steps_used + 1, title=_NOMINATING_TITLE, status="RUNNING")
                 trace.append(step_record)
-                nomination, failure_code = await self._nominate(
+                nomination, failure_code, cached_model_config = await self._nominate(
                     db,
                     team_id=team_id,
-                    question=question,
-                    permission_codes=permission_codes,
-                    wait=wait,
-                    observations=observations,
-                    mode=mode,
-                    records=records,
-                    preferences=preferences,
-                    conventions=conventions,
+                    static_prompt=static_prompt,
+                    step_history=step_history,
+                    model_config=cached_model_config,
                     timeout_seconds=min(float(self._settings.ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS), remaining),
                     step_record=step_record,
                 )
@@ -254,55 +303,237 @@ class QueryLoopRunner:
                     if stop_check is not None and stop_check():
                         stopped = True
                     break
+                if stop_check is not None and stop_check():
+                    # The owner pressed 停止 while this nomination was in flight: the nomination is not
+                    # acted on and no final answer built after the stop is delivered (ADR 0011 §2).
+                    step_record.status = "CANCELLED"
+                    step_record.description = "用户停止；这一步的提名不再执行，未完成的部分不出结论。"
+                    await emit(step_record)
+                    stopped = True
+                    break
                 action = nomination.action
+                has_open_drafts = any(d.get("state") != "COMMITTED" for d in (active_drafts or []))
+                if has_open_drafts and action in {"today_focus", "ask"}:
+                    steps_used += 1
+                    step_record.title = _TODAY_FOCUS_TITLE if action == "today_focus" else _CALIBER_TITLE
+                    step_record.status = "FAILED"
+                    step_record.rejected = True
+                    rejection = (
+                        "当前有进行中的草稿，此时不能发起 today_focus 或新的口径/门槛追问；"
+                        "请使用草稿工具（upsert_activity_draft/upsert_entity_draft/discard_draft/inspect_draft）"
+                        "、只读查询或直接 answer。"
+                    )
+                    step_record.description = rejection
+                    step_record.elapsed_ms = _elapsed_ms(step_started)
+                    feedback: dict[str, object] = {"action": action, "ok": False, "reason": rejection}
+                    observations.append(feedback)
+                    step_history.append({"nomination": _nomination_summary(nomination), "observations": [feedback]})
+                    await emit(step_record)
+                    continue
                 if action == "call_tools":
                     call_nomination = cast("CallToolsNomination", nomination)
+                    has_heavy_draft = any(is_heavy_draft_call(call) for call in call_nomination.calls)
+                    if has_heavy_draft:
+                        deadline = max(deadline, started + heavy_budget)
+                    remaining_for_tools = deadline - monotonic()
+                    if remaining_for_tools <= tool_timeout:
+                        if results and remaining_for_tools > 1.0:
+                            steps_used += 1
+                            step_record.title = _calls_title(call_nomination.calls)
+                            step_record.status = "FAILED"
+                            step_record.rejected = True
+                            step_record.description = "剩余时间不足以再发起新查询，请根据已查到的数据直接回答。"
+                            step_record.elapsed_ms = _elapsed_ms(step_started)
+                            low_budget: dict[str, object] = {
+                                "tool": "call_tools",
+                                "ok": False,
+                                "error_code": "BUDGET_LOW",
+                                "error_message": "剩余时间不足以再发起新查询；请基于已有结果直接输出 answer。",
+                            }
+                            observations.append(low_budget)
+                            step_history.append(
+                                {"nomination": _nomination_summary(nomination), "observations": [low_budget]}
+                            )
+                            await emit(step_record)
+                            continue
+                        step_record.title = _calls_title(call_nomination.calls)
+                        step_record.status = "CANCELLED"
+                        step_record.description = "剩余时长不足以执行这一步查询。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        await emit(step_record)
+                        break
                     steps_used += 1
                     step_record.title = _calls_title(call_nomination.calls)
                     await emit(step_record)
-                    if wait is not None:
-                        # All data tools are read-only, but the model may not use a write handoff here.
-                        pass
                     if len(call_nomination.calls) > max_parallel:
                         step_record.status = "FAILED"
                         step_record.rejected = True
                         step_record.description = f"一步最多 {max_parallel} 个只读调用；这次提名被驳回。"
                         step_record.elapsed_ms = _elapsed_ms(step_started)
+                        too_many: dict[str, object] = {
+                            "tool": "call_tools",
+                            "ok": False,
+                            "reason": step_record.description,
+                        }
+                        observations.append(too_many)
+                        step_history.append({"nomination": _nomination_summary(nomination), "observations": [too_many]})
                         await emit(step_record)
                         continue
-                    step_deadline = min(deadline, monotonic() + tool_timeout)
-                    tool_started = monotonic()
-                    call_results = await asyncio.gather(
-                        *[self._execute_call(call, base_context, step_deadline) for call in call_nomination.calls]
+                    step_draft_mutations = sum(
+                        1 for call in call_nomination.calls if call.tool in DRAFT_MUTATION_TOOLS
                     )
+                    if step_draft_mutations > 0 and not draft_tools_active:
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = "当前只读轮次不能修改或创建草稿。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        denied_draft: dict[str, object] = {
+                            "tool": "call_tools",
+                            "ok": False,
+                            "error_code": "WRITE_NOT_ALLOWED",
+                            "error_message": step_record.description,
+                        }
+                        observations.append(denied_draft)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [denied_draft]}
+                        )
+                        await emit(step_record)
+                        continue
+                    if draft_mutations_used + step_draft_mutations > MAX_DRAFT_MUTATIONS_PER_TURN:
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = "本轮草稿更新次数已达上限，请基于当前草稿状态直接答复用户。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        cap_hit: dict[str, object] = {
+                            "tool": "call_tools",
+                            "ok": False,
+                            "error_code": "DRAFT_MUTATION_LIMIT",
+                            "error_message": step_record.description,
+                        }
+                        observations.append(cap_hit)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [cap_hit]}
+                        )
+                        await emit(step_record)
+                        continue
+                    has_draft_call = any(call.tool in DRAFT_TOOL_NAMES for call in call_nomination.calls)
+                    tool_started = monotonic()
+                    if has_draft_call:
+                        call_results = []
+                        for call in call_nomination.calls:
+                            per_call_timeout = (
+                                intake_timeout
+                                if is_heavy_draft_call(call)
+                                else draft_timeout
+                                if call.tool in DRAFT_TOOL_NAMES
+                                else tool_timeout
+                            )
+                            call_deadline = min(deadline, monotonic() + per_call_timeout)
+                            call_results.append(
+                                await self._execute_call(
+                                    call,
+                                    base_context,
+                                    call_deadline,
+                                    allow_write=draft_tools_active,
+                                    conversation_id=conversation_id,
+                                    structurer=structurer,
+                                    quality_gate=quality_gate,
+                                    follow_up=follow_up,
+                                    mentioned_customer_public_id=mentioned_customer_public_id,
+                                    raw_question=question,
+                                )
+                            )
+                    else:
+                        step_deadline = min(deadline, monotonic() + tool_timeout)
+                        call_results = list(
+                            await asyncio.gather(
+                                *[
+                                    self._execute_call(
+                                        call,
+                                        base_context,
+                                        step_deadline,
+                                        allow_write=draft_tools_active,
+                                        conversation_id=conversation_id,
+                                        structurer=structurer,
+                                        quality_gate=quality_gate,
+                                        follow_up=follow_up,
+                                        mentioned_customer_public_id=mentioned_customer_public_id,
+                                        raw_question=question,
+                                    )
+                                    for call in call_nomination.calls
+                                ]
+                            )
+                        )
                     first_pass = list(call_results)
-                    # One bounded read-only retry for only the failed calls; the first attempt stays in the trace.
-                    failed = [item for item in call_results if not item.ok]
-                    if failed and monotonic() < deadline - tool_timeout and not (stop_check and stop_check()):
+                    # One bounded read-only retry for failed read calls only; never auto-retry draft mutations.
+                    failed_read_indices = [
+                        idx
+                        for idx, (call, result) in enumerate(zip(call_nomination.calls, call_results, strict=True))
+                        if not result.ok and call.tool not in DRAFT_MUTATION_TOOLS
+                    ]
+                    if (
+                        failed_read_indices
+                        and monotonic() < deadline - tool_timeout
+                        and not (stop_check and stop_check())
+                    ):
                         retry_deadline = min(deadline, monotonic() + tool_timeout)
                         retried = await asyncio.gather(
                             *[
-                                self._execute_call(call, base_context, retry_deadline)
-                                for call, result in zip(call_nomination.calls, call_results, strict=True)
-                                if not result.ok
+                                self._execute_call(
+                                    call_nomination.calls[idx],
+                                    base_context,
+                                    retry_deadline,
+                                    allow_write=draft_tools_active,
+                                    conversation_id=conversation_id,
+                                    structurer=structurer,
+                                    quality_gate=quality_gate,
+                                    follow_up=follow_up,
+                                    mentioned_customer_public_id=mentioned_customer_public_id,
+                                    raw_question=question,
+                                )
+                                for idx in failed_read_indices
                             ]
                         )
-                        retry_iter = iter(retried)
-                        call_results = [next(retry_iter) if not result.ok else result for result in call_results]
+                        for idx, retried_item in zip(failed_read_indices, retried, strict=True):
+                            call_results[idx] = retried_item
                     if stop_check is not None and stop_check():
                         stopped = True
                     step_record.calls = _trace_calls(first_pass, call_results)
                     step_record.tool_ms = _elapsed_ms(tool_started)
                     step_record.elapsed_ms = _elapsed_ms(step_started)
                     step_record.status = "COMPLETED" if any(item.ok for item in call_results) else "FAILED"
-                    for item in call_results:
-                        observations.append(item.observation())
+                    if step_record.status == "FAILED":
+                        # A step whose every call failed says so itself; the calls below it keep their own codes.
+                        step_record.description = "这一步查询失败，请稍后重试。"
+                    step_obs: list[dict[str, object]] = []
+                    for call, item in zip(call_nomination.calls, call_results, strict=True):
+                        obs = item.observation()
+                        observations.append(obs)
+                        step_obs.append(obs)
+                        if call.tool in DRAFT_MUTATION_TOOLS:
+                            draft_mutations_used += 1
                         if item.ok:
-                            results.append(item.result)
-                            if isinstance(item.result, MeasureResult) and item.result.resolved_threshold is not None:
-                                for call in call_nomination.calls:
-                                    if call.tool == "aggregate" and call.query.threshold is not None:
-                                        last_threshold = (call, call.query.threshold.field)
+                            if call.tool in DRAFT_TOOL_NAMES:
+                                if call.tool in DRAFT_MUTATION_TOOLS and item.draft_task_public_id:
+                                    last_draft_task_public_id = item.draft_task_public_id
+                                    last_draft_discarded = item.draft_discarded
+                            else:
+                                results.append(item.result)
+                            if (
+                                call.tool == "aggregate"
+                                and call.query.threshold is not None
+                                and isinstance(item.result, MeasureResult)
+                                and item.result.resolved_threshold is not None
+                            ):
+                                last_threshold = (call, call.query.threshold.field)
+                            if call.tool in {"aggregate", "query_records"}:
+                                last_query_frame = {
+                                    "kind": call.tool,
+                                    "resource": call.query.resource,
+                                    "query": call.query.model_dump(mode="json", exclude_none=True),
+                                    "question": question[:500],
+                                }
+                    step_history.append({"nomination": _nomination_summary(nomination), "observations": step_obs})
                     await emit(step_record)
                     if stopped:
                         cancelled = LoopTraceStep(
@@ -343,28 +574,94 @@ class QueryLoopRunner:
                     )
                 if action == "answer":
                     answer_nomination = cast("LoopAnswer", nomination)
-                    write_key = (answer_nomination.capability or "").strip() or None
-                    if write_key is not None:
-                        verdict = adjudge_nomination(
-                            write_key,
-                            permission_codes,
-                            allow_write=allow_write,
-                            require_read=True,
-                            has_read=bool(results),
+                    if (
+                        draft_tools_active
+                        and last_draft_task_public_id is None
+                        and not last_draft_discarded
+                        and draft_claim_repairs == 0
+                        and steps_used + 1 < max_steps
+                        and _PHANTOM_DRAFT_CLAIM_RE.search(answer_nomination.text)
+                    ):
+                        draft_claim_repairs += 1
+                        steps_used += 1
+                        step_record.title = _ANSWER_TITLE
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = "回答声称已起草或让用户确认卡片，但尚未调用草稿工具，已打回补调。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        draft_feedback: dict[str, object] = {
+                            "answer": "rejected",
+                            "ok": False,
+                            "reason": "unexecuted_draft_claim",
+                            "instruction": (
+                                "你声称已起草/准备好草稿或让用户在卡片上确认，但本轮尚未调用草稿工具"
+                                "（upsert_activity_draft 或 upsert_entity_draft）。确认卡片只有在调用草稿工具后"
+                                "才会出现；请立即通过 call_tools 调用对应草稿工具，待工具返回后再给出最终回答；"
+                                "如果不需要创建草稿，请删除关于草稿和卡片确认的说法。"
+                            ),
+                        }
+                        observations.append(draft_feedback)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [draft_feedback]}
                         )
-                        if verdict.code is not None:
-                            steps_used += 1
-                            step_record.title = _ANSWER_TITLE
-                            step_record.status = "FAILED"
-                            step_record.rejected = True
-                            step_record.rejection_code = verdict.code
-                            step_record.description = verdict.reason
-                            step_record.elapsed_ms = _elapsed_ms(step_started)
-                            observations.append(
-                                {"write_nomination": write_key, "ok": False, "reason": verdict.reason}
-                            )
-                            await emit(step_record)
-                            continue
+                        await emit(step_record)
+                        continue
+                    ungrounded = _ungrounded_conclusions(answer_nomination.text, results)
+                    if ungrounded and answer_repairs == 0:
+                        # The same fact the release judge checks, caught while the turn is still open (ADR 0013 §7):
+                        # the step is recorded as rejected and counted against step budget; the model rewrites once.
+                        answer_repairs += 1
+                        steps_used += 1
+                        step_record.title = _ANSWER_TITLE
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = f"{len(ungrounded)} 句结论没有点名记录，这次回答已打回重写。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        repair_feedback: dict[str, object] = {
+                            "answer": "rejected",
+                            "ok": False,
+                            "reason": "ungrounded_sentences",
+                            "sentences": ungrounded[:5],
+                            "record_names": _record_names(results, limit=50),
+                            "instruction": (
+                                "把上面列出的每一句都改成包含 record_names 里原话名称的句子"
+                                "（不要用「纪要中」「该客户」「它」代替）；"
+                                "只是说明、建议或没查到的句子，以「需要说明」开头或删掉。"
+                            ),
+                        }
+                        observations.append(repair_feedback)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [repair_feedback]}
+                        )
+                        await emit(step_record)
+                        continue
+                    invalid_numbers = _find_ungrounded_numbers(answer_nomination.text, results, question=question)
+                    if invalid_numbers and number_repairs == 0 and steps_used + 1 < max_steps:
+                        number_repairs += 1
+                        steps_used += 1
+                        step_record.title = _ANSWER_TITLE
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = (
+                            f"回答中有 {len(invalid_numbers)} 处数字无法与查询结果核对，已打回重写。"
+                        )
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        number_feedback: dict[str, object] = {
+                            "answer": "rejected",
+                            "ok": False,
+                            "reason": "ungrounded_numbers",
+                            "invalid_numbers": invalid_numbers[:5],
+                            "instruction": (
+                                "回答正文只写定性结论或工具结果中已出现的精确数字；"
+                                "请删去或修正 invalid_numbers 中无法在工具结果里核对的数字后再回答。"
+                            ),
+                        }
+                        observations.append(number_feedback)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [number_feedback]}
+                        )
+                        await emit(step_record)
+                        continue
                     step_record.title = _ANSWER_TITLE
                     step_record.status = "COMPLETED"
                     step_record.elapsed_ms = _elapsed_ms(step_started)
@@ -377,13 +674,9 @@ class QueryLoopRunner:
                         process_steps=process_steps,
                         trace=trace,
                         question=question,
-                        permission_codes=permission_codes,
-                        wait=wait,
-                        observations=observations,
-                        mode=mode,
-                        db=db,
-                        team_id=team_id,
-                        write_nomination=({"capability": write_key} if write_key is not None else None),
+                        query_frame=last_query_frame,
+                        draft_task_public_id=last_draft_task_public_id,
+                        draft_discarded=last_draft_discarded,
                     )
                 if action == "ask":
                     ask = cast("AskNomination", nomination).ask
@@ -397,6 +690,7 @@ class QueryLoopRunner:
                             ask=ask,
                             base_context=base_context,
                             deadline=deadline,
+                            max_parallel=max_parallel,
                             process_steps=process_steps,
                             trace=trace,
                             emit=emit,
@@ -404,7 +698,15 @@ class QueryLoopRunner:
                             step_started=step_started,
                             entry_public_id=entry_public_id,
                             permission_codes=permission_codes,
+                            observations=observations,
+                            step_history=step_history,
+                            nomination=nomination,
                         )
+                        if result is None:
+                            # Rejected like any other bad step (ADR 0011 §2): it counts, and the model gets
+                            # another nomination to answer.
+                            steps_used += 1
+                            continue
                         return result
                     return await self._registered_ambiguity(
                         db,
@@ -432,84 +734,44 @@ class QueryLoopRunner:
                         process_steps=process_steps,
                         trace=trace,
                         permission_codes=permission_codes,
-                        wait=wait,
                         entry_public_id=entry_public_id,
-                    )
-                if action == "nominate_write":
-                    write_call = cast("NominateWriteCall", nomination)
-                    steps_used += 1
-                    step_record.title = _NOMINATE_WRITE_TITLE
-                    verdict = adjudge_nomination(
-                        write_call.capability.strip(),
-                        permission_codes,
-                        allow_write=allow_write,
-                        require_read=False,
-                        has_read=False,
-                    )
-                    if verdict.code is not None:
-                        step_record.status = "FAILED"
-                        step_record.rejected = True
-                        step_record.rejection_code = verdict.code
-                        step_record.description = verdict.reason
-                        step_record.elapsed_ms = _elapsed_ms(step_started)
-                        observations.append(
-                            {"write_nomination": write_call.capability.strip(), "ok": False, "reason": verdict.reason}
-                        )
-                        await emit(step_record)
-                        continue
-                    step_record.status = "COMPLETED"
-                    step_record.description = f"提名写入：{write_call.capability.strip()}"
-                    step_record.elapsed_ms = _elapsed_ms(step_started)
-                    observations.append({"write_nomination": write_call.capability.strip(), "ok": True})
-                    await emit(step_record)
-                    return LoopResult(
-                        kind="nominate_write",
-                        process_steps=process_steps,
-                        trace=trace,
-                        write_nomination={"capability": write_call.capability.strip()},
-                        read_only=False,
-                    )
-                if action == "answer_wait":
-                    wait_call = cast("AnswerWaitCall", nomination)
-                    _settle_without_process(step_record, _ANSWER_WAIT_TITLE, step_started)
-                    return LoopResult(
-                        kind="answer_wait",
-                        process_steps=process_steps,
-                        trace=trace,
-                        wait_answer=wait_call.model_dump(mode="json"),
-                        read_only=False,
+                        observations=observations,
+                        query_frame=last_query_frame,
                     )
                 break
 
             if stopped:
                 return self._closing(
                     kind="stopped",
-                    text="已停止。已查到的步骤保留，未完成的部分不出结论。",
+                    text="已查到的结果保留，未完成部分未出结论。",
                     results=results,
                     process_steps=process_steps,
                     trace=trace,
                     entry_public_id=entry_public_id,
                     permission_codes=permission_codes,
+                    query_frame=last_query_frame,
                 )
             if model_failure is not None:
                 return self._closing(
                     kind="error",
-                    text="模型这次没有回应，没查完。已查到的部分保留。",
+                    text="助手暂时没有响应，已查到的结果保留，可以重新试试。",
                     results=results,
                     process_steps=process_steps,
                     trace=trace,
                     entry_public_id=entry_public_id,
                     permission_codes=permission_codes,
                     model_failure=model_failure,
+                    query_frame=last_query_frame,
                 )
             return self._closing(
                 kind="budget_exhausted",
-                text="这次没查完（已到步数或时长上限）。已查到的部分保留，缺口是：还有步骤没执行完。",
+                    text="步骤较多已达到上限，已查到的结果保留，可以缩小范围再问。",
                 results=results,
                 process_steps=process_steps,
                 trace=trace,
                 entry_public_id=entry_public_id,
                 permission_codes=permission_codes,
+                query_frame=last_query_frame,
             )
 
         try:
@@ -550,43 +812,34 @@ class QueryLoopRunner:
         db: Session,
         *,
         team_id: int,
-        question: str,
-        permission_codes: frozenset[str],
-        wait: WaitContext | None,
-        observations: list[dict[str, object]],
-        mode: str,
+        static_prompt: str,
+        step_history: list[dict[str, object]],
+        model_config: tuple[str, str, str, OutputMode] | None,
         timeout_seconds: float,
         step_record: LoopTraceStep,
-        records: list[LoopRecordContext] | None,
-        preferences: LoopUserPreferences | None,
-        conventions: LoopTeamConventions | None,
-    ) -> tuple[LoopNomination | None, str | None]:
-        """One nomination call, recorded on the step it nominates; returns the failure code when the model failed."""
+    ) -> tuple[LoopNomination | None, str | None, tuple[str, str, str, OutputMode] | None]:
+        """One nomination call, recorded on the step it nominates; caches credentials across steps in the turn."""
 
         started = monotonic()
-        model = ""
+        model = model_config[2] if model_config is not None else ""
         try:
             # A team without a usable model configuration fails right here; that is the nomination's own
             # typed failure, not a fault of the loop.
-            host, key, model = team_model_credentials(db, team_id)
-            output_mode = team_output_mode(db, team_id)
-            prompt = build_user_prompt(
-                question=question,
-                permission_codes=permission_codes,
-                wait=wait,
-                observations=observations,
-                mode=mode,
-                records=records,
-                preferences=preferences,
-                conventions=conventions,
-            )
+            if model_config is None:
+                host, key, model = team_model_credentials(db, team_id)
+                output_mode = team_output_mode(db, team_id)
+                model_config = (host, key, model, output_mode)
+            else:
+                host, key, model, output_mode = model_config
+            extra_messages = build_step_messages(step_history) or None
             root = await self.transport.ainvoke_structured(
                 api_host=host,
                 api_key=key,
                 model=model,
                 temperature=0.1,
                 system_prompt=SYSTEM_PROMPT,
-                user_prompt=prompt,
+                user_prompt=static_prompt,
+                extra_messages=extra_messages,
                 response_model=LoopNominationRoot,
                 error_prefix="问答循环提名",
                 timeout_seconds=timeout_seconds,
@@ -603,20 +856,38 @@ class QueryLoopRunner:
                     code=exc.code.value,
                 )
             )
-            return None, exc.code.value
+            return None, exc.code.value, model_config
         step_record.model_calls.append(
             LoopTraceModelCall(stage="judge", model=model, duration_ms=_elapsed_ms(started), result="success")
         )
-        return nomination_from_flat(root.root), None
+        return nomination_from_flat(root.root), None, model_config
 
     async def _execute_call(
         self,
         call: LoopToolCall,
         context: AgentToolContext,
         deadline_at: float,
+        *,
+        allow_write: bool = False,
+        conversation_id: int | None = None,
+        structurer: Any = None,
+        quality_gate: Any = None,
+        follow_up: Any = None,
+        mentioned_customer_public_id: str | None = None,
+        raw_question: str | None = None,
     ) -> LoopToolResult:
-        return await LoopToolExecutor(self.data_tools).execute(call, context, deadline_at=deadline_at)
-
+        return await LoopToolExecutor(self.data_tools).execute(
+            call,
+            context,
+            deadline_at=deadline_at,
+            allow_write=allow_write,
+            conversation_id=conversation_id,
+            structurer=structurer,
+            quality_gate=quality_gate,
+            follow_up=follow_up,
+            mentioned_customer_public_id=mentioned_customer_public_id,
+            raw_question=raw_question,
+        )
     async def _threshold_ask(
         self,
         db: Session,
@@ -627,6 +898,7 @@ class QueryLoopRunner:
         ask: ThresholdAsk,
         base_context: AgentToolContext,
         deadline: float,
+        max_parallel: int,
         process_steps: list[dict[str, object]],
         trace: list[LoopTraceStep],
         emit: Callable[[LoopTraceStep], Awaitable[None]],
@@ -634,7 +906,10 @@ class QueryLoopRunner:
         step_started: float,
         entry_public_id: str,
         permission_codes: frozenset[str],
-    ) -> LoopResult:
+        observations: list[dict[str, object]],
+        step_history: list[dict[str, object]],
+        nomination: LoopNomination,
+    ) -> LoopResult | None:
         from app.services.agent.data.contracts import ThresholdCandidatesQuery
 
         # Build the typed call through the discriminated union member.
@@ -651,30 +926,63 @@ class QueryLoopRunner:
         step_record.calls = [trace_call(result, call_index=0)]
         step_record.tool_ms = result.elapsed_ms
         step_record.elapsed_ms = _elapsed_ms(step_started)
-        # A card is offered only for candidates the chosen threshold can actually be applied to.
-        usable = [
-            item
-            for item in (candidates.candidates if candidates is not None else [])
-            if _threshold_applies(ask.query, item.threshold)
-        ]
+        # A card is offered only for candidates the chosen threshold can actually be applied to: the template
+        # must pass the query contract and compute. Dry-run probes execute in parallel bounded by max_parallel.
+        proposed = candidates.candidates if candidates is not None else []
+        semaphore = asyncio.Semaphore(max(1, max_parallel))
+
+        async def _probe(item: ThresholdCandidate) -> tuple[ThresholdCandidate, str | None]:
+            why = _threshold_rejection(ask.query, item.threshold)
+            if why is not None:
+                return item, why
+            async with semaphore:
+                probe = await self._execute_call(
+                    AggregateCall(tool="aggregate", query=ask.query.model_copy(update={"threshold": item.threshold})),
+                    base_context,
+                    deadline_at=min(deadline, monotonic() + _THRESHOLD_PROBE_SECONDS),
+                )
+            return item, (None if probe.ok else (probe.error_message or probe.error_code))
+
+        probed = await asyncio.gather(*[_probe(item) for item in proposed])
+        usable = [item for item, why in probed if why is None]
+        rejections = [why for _, why in probed]
         if not result.ok or candidates is None or len(usable) < 2:
-            # Candidates that were generated but do not fit this metric will not fit later either: the owner is
-            # not sent away to retry, only told how to go on.
             unusable = result.ok and candidates is not None
-            why = "门槛候选不能用于这个指标" if unusable else "门槛候选暂时生成不了"
-            way = "可以直接说明门槛。" if unusable else "请稍后再试，或直接说明门槛。"
+            if unusable:
+                # Candidates exist but none fits this template. That is a bad nomination, not a dead end for the
+                # user: the step is rejected and counted, and the model gets another nomination (ADR 0011 §2).
+                step_record.status = "FAILED"
+                step_record.rejected = True
+                step_record.description = "金额门槛不适用于当前统计，已重新整理回答。"
+                await emit(step_record)
+                feedback: dict[str, object] = {
+                    "tool": "suggest_thresholds",
+                    "ok": False,
+                    "elapsed_ms": result.elapsed_ms,
+                    "hits": 0,
+                    "clipped": False,
+                    "error_code": "THRESHOLD_NOT_APPLICABLE",
+                    # The model gets the contract's own reason, so it can repair the template instead of guessing.
+                    "error_message": (
+                        f"这个门槛模板算不出来：{next((why for why in rejections if why), '未知原因')}。"
+                        "按这个原因修正模板后可以重新提名一次 threshold；门槛本来就不适用时直接回答，"
+                        "或用 cannot_answer 给出至少两个可执行的替代问法。"
+                    ),
+                }
+                observations.append(feedback)
+                step_history.append({"nomination": _nomination_summary(nomination), "observations": [feedback]})
+                return None
+            # Generation itself failed: the user is told how to go on and may re-answer.
             step_record.status = "FAILED"
-            step_record.description = (
-                "门槛候选不能用于这个指标" if unusable else "门槛候选生成失败"
-            ) + "，未执行计算。"
+            step_record.description = "无法生成金额门槛选项，未执行计算。"
             await emit(step_record)
             return LoopResult(
                 kind="cannot_answer",
-                text=f"{why}，没有执行计算。",
+                text="请直接告诉我具体金额门槛，比如「50 万以上」。",
                 blocks=[
                     compose_notice(
-                        f"{why}，没有执行计算。{way}",
-                        title="没能确认门槛",
+                        "请直接告诉我具体金额门槛，比如「50 万以上」。",
+                        title="未能确认门槛",
                         tone="warning",
                     )
                 ],
@@ -732,20 +1040,20 @@ class QueryLoopRunner:
         entry_public_id: str,
         permission_codes: frozenset[str],
     ) -> LoopResult:
-        entry = AMBIGUITY_REGISTRY.get(ask.ambiguity_key)
+        entry = _resolve_registered_ambiguity(ask)
         step_record.title = _CALIBER_TITLE
         step_record.elapsed_ms = _elapsed_ms(step_started)
-        if entry is None or not entry.candidates:
+        if entry is None:
             step_record.status = "FAILED"
-            step_record.description = "这个说法没有已登记的统计口径。"
+            step_record.description = "这个说法暂时无法统计。"
             await emit(step_record)
             return LoopResult(
                 kind="cannot_answer",
-                text="这个说法暂时没有可执行的统计口径。",
+                text="可以换个常用指标或条件再查。",
                 blocks=[
                     compose_notice(
-                        "这个说法暂时没有可执行的统计口径；可以换成已登记的对象或指标来问。",
-                        title="暂时没有这个口径",
+                        "可以换个常用指标或条件再查。",
+                        title="暂无该统计口径",
                         tone="info",
                     )
                 ],
@@ -754,13 +1062,51 @@ class QueryLoopRunner:
                 suggested_actions=[*_alternative_actions([], permission_codes), *reanswer_actions(entry_public_id)],
                 read_only=True,
             )
+        if not entry.candidates:
+            # Registered concept without an executable metric (e.g., 「健康度」): surface follow_ups.
+            period_prefix = describe_period(ask.period) if ask.period is not None else ""
+            follow_up_labels = [
+                f"看看{period_prefix if fu.time_field else ''}{fu.label}" for fu in entry.follow_ups[:3]
+            ]
+            follow_up_actions = _alternative_actions(follow_up_labels, permission_codes)
+            detail = f"CRM 里暂无「{entry.term}」指标"
+            text = "可以改查下面这些常用指标。"
+            step_record.status = "COMPLETED"
+            step_record.description = f"{detail}，已提供替代指标。"
+            await emit(step_record)
+            return LoopResult(
+                kind="cannot_answer",
+                text=f"{detail}，{text}",
+                blocks=[
+                    compose_notice(
+                        text,
+                        title=f"暂无「{entry.term}」指标",
+                        tone="warning",
+                        actions=follow_up_actions,
+                    )
+                ],
+                process_steps=process_steps,
+                trace=trace,
+                suggested_actions=[*follow_up_actions, *reanswer_actions(entry_public_id)],
+                loop_actions={"uncovered_question": True},
+                outcome_reason="not_in_crm",
+                outcome_detail=detail,
+                read_only=True,
+            )
+        today = business_today()
         options = [
             BIClarificationOption(
                 value=candidate.value,
                 label=candidate.label,
                 description=candidate.definition,
                 locked_definition=candidate.locked_definition,
-                query_spec=candidate.to_spec(DEFAULT_SEMANTIC_REGISTRY, scope="accessible"),
+                query_spec=candidate.to_spec(
+                    DATA_SEMANTIC_REGISTRY,
+                    period=ask.period,
+                    today=today,
+                    scope="accessible",
+                    group_by=tuple(ask.group_by),
+                ),
             )
             for candidate in entry.candidates
         ]
@@ -780,13 +1126,12 @@ class QueryLoopRunner:
         record = orchestration.issued_clarification
         if interaction is None or record is None:
             step_record.status = "FAILED"
-            step_record.description = "口径卡暂时无法展示。"
+            step_record.description = "口径选项暂时无法展示。"
             await emit(step_record)
             return LoopResult(
                 kind="cannot_answer",
-                text="这个口径卡暂时无法展示。",
-                blocks=[compose_notice("这个口径卡暂时无法展示，请稍后再试。", title="口径卡不可用", tone="warning")],
-                process_steps=process_steps,
+                text="请稍后再试。",
+                blocks=[compose_notice("请稍后再试。", title="暂时无法查询", tone="warning")],
                 trace=trace,
                 suggested_actions=[*_alternative_actions([], permission_codes), *reanswer_actions(entry_public_id)],
                 read_only=True,
@@ -814,21 +1159,47 @@ class QueryLoopRunner:
         process_steps: list[dict[str, object]],
         trace: list[LoopTraceStep],
         question: str,
-        permission_codes: frozenset[str],
-        wait: WaitContext | None,
-        observations: list[dict[str, object]],
-        mode: str,
-        db: Session,
-        team_id: int,
-        write_nomination: dict[str, object] | None = None,
+        query_frame: dict[str, Any] | None = None,
+        draft_task_public_id: str | None = None,
+        draft_discarded: bool = False,
     ) -> LoopResult:
-        text = nomination.text.strip()
-        invalid = _ungrounded_numbers(text, results)
-        if invalid:
-            text = "已查到以下结果；回答中的数字无法与查询结果核对，请以结果卡为准。"
+        text = re.sub(r"\s{2,}", " ", _INTERNAL_ID_RE.sub("", nomination.text.strip())).strip()
         blocks = _compose_results(results)
-        mentions = _collect_mentions(text, results)
-        blocks.insert(0, compose_text_block(text, mentions=mentions))
+        invalid = _ungrounded_numbers(text, results, question=question)
+        if invalid:
+            text = NUMBER_FALLBACK_TEXT
+            blocks.insert(
+                0,
+                compose_notice(
+                    NUMBER_FALLBACK_TEXT,
+                    title=NUMBER_WARNING_TITLE,
+                    tone="warning",
+                    block_id="b_number_warning",
+                ),
+            )
+        else:
+            mentions = _collect_mentions(text, results)
+            blocks.insert(0, compose_text_block(text, mentions=mentions))
+        is_read_only = draft_task_public_id is None
+        loop_actions: dict[str, object] = {"read_only": is_read_only}
+        outcome_reason: str | None = None
+        outcome_detail = ""
+        uncovered = [item.strip() for item in nomination.uncovered_items if item.strip()]
+        if uncovered:
+            names = "、".join(f"「{item}」" for item in uncovered)
+            blocks.insert(
+                1,
+                compose_notice(
+                    f"CRM 里暂无 {names} 对应的数据。",
+                    title=f"另有 {len(uncovered)} 项暂无法统计",
+                    tone="warning",
+                    block_id="b_partial_coverage",
+                ),
+            )
+            loop_actions["uncovered_question"] = True
+            loop_actions["uncovered_items"] = uncovered
+            outcome_reason = "not_in_crm"
+            outcome_detail = "、".join(uncovered)
         suggestions = _answer_suggestions(nomination.suggestions)
         actions: list[AgentUIAction] = [
             AskQuestionAction(
@@ -838,7 +1209,6 @@ class QueryLoopRunner:
         ]
         # The quick questions come first; the re-answer actions keep their place after them.
         actions.extend(reanswer_actions(entry_public_id))
-        loop_actions: dict[str, object] = {"read_only": True}
         if last_threshold is not None:
             call, field = last_threshold
             action_id = f"metric_req_{uuid4().hex[:16]}"
@@ -864,10 +1234,13 @@ class QueryLoopRunner:
             suggestions=suggestions,
             loop_actions=loop_actions,
             links=_links_from_results(results),
-            read_only=True,
-            write_nomination=write_nomination,
+            read_only=is_read_only,
+            outcome_reason=outcome_reason,
+            outcome_detail=outcome_detail,
+            query_frame=query_frame,
+            draft_task_public_id=draft_task_public_id,
+            draft_discarded=draft_discarded,
         )
-
     def _cannot_answer(
         self,
         nomination: CannotAnswer,
@@ -875,20 +1248,25 @@ class QueryLoopRunner:
         process_steps: list[dict[str, object]],
         trace: list[LoopTraceStep],
         permission_codes: frozenset[str],
-        wait: WaitContext | None,
         entry_public_id: str,
+        observations: list[dict[str, object]] | None = None,
+        query_frame: dict[str, Any] | None = None,
     ) -> LoopResult:
         alternatives = _alternative_actions(nomination.alternatives, permission_codes)
+        # A permission refusal the server itself gave this turn is the authority; a paraphrase only fills in.
+        detail = nomination.missing
+        if nomination.reason == "permission_denied":
+            detail = _last_refusal(observations or [], "PERMISSION_DENIED") or nomination.missing
         blocks: list[AgentUIBlock]
         page = _page_target(nomination.page)
         if page is not None:
             # Only the page and what cannot be done here (ADR 0011 §1): never a list of what else the assistant can do.
             target, link = page
-            text = f"这件事这里不能直接完成：{target.message}。"
-            blocks = [compose_notice(text, title="请到对应页面处理", tone="warning", actions=alternatives)]
+            body = _clean_detail(target.message) or "请前往对应页面操作。"
+            blocks = [compose_notice(body, title="请到对应页面操作", tone="warning", actions=alternatives)]
             return LoopResult(
                 kind="cannot_answer",
-                text=text,
+                text=body,
                 blocks=blocks,
                 process_steps=process_steps,
                 trace=trace,
@@ -898,30 +1276,45 @@ class QueryLoopRunner:
                 outcome_reason=nomination.reason,
                 outcome_detail=nomination.missing,
                 page_target=target.key,
+                query_frame=query_frame,
                 read_only=True,
             )
+        clean_detail = _clean_detail(detail)
         if nomination.reason == "out_of_scope":
-            text = (
-                "这个问题不在 CRM 范围内，我答不了。我能回答客户、商机、合同、回款、跟进这些 CRM 里的事，"
-                "也可以帮你记一次沟通。"
-            )
-            blocks = [compose_notice(text, title="不在 CRM 范围", tone="info")]
+            body = "我可以帮你查客户、商机、合同、回款，或记录跟进。"
+            text = f"这个问题不在 CRM 范围内。{body}"
+            blocks = [compose_notice(body, title="不在 CRM 范围", tone="info")]
         elif nomination.reason == "not_in_crm":
-            text = f"CRM 里没有这项数据：{nomination.missing or '没有对应的字段或记录'}"
-            blocks = [compose_notice(text, title="CRM 里没有这项数据", tone="warning", actions=alternatives)]
+            body = clean_detail or "系统里没有对应的字段或记录。"
+            text = f"CRM 里没有这项数据：{body}"
+            blocks = [compose_notice(body, title="CRM 里没有这项数据", tone="warning", actions=alternatives)]
         elif nomination.reason == "unsupported_combination":
-            text = f"这个组合我暂时算不了：{nomination.missing or '现有查询表达不了这个组合'}。已记下来用于补能力。"
-            blocks = [compose_notice(text, title="这个组合暂时算不了", tone="warning", actions=alternatives)]
+            body = clean_detail or "当前条件无法合并统计，可以拆开分别查询。"
+            text = f"无法合并统计：{body}"
+            blocks = [compose_notice(body, title="无法合并统计", tone="warning", actions=alternatives)]
         elif nomination.reason == "permission_denied":
-            text = f"没有查看这部分数据的权限：{nomination.missing or '当前账号没有对应读权限'}"
+            from app.services.assistant.write_catalogue import denied_write_capabilities
+
+            denied_reasons = {item["reason"] for item in denied_write_capabilities(permission_codes)}
+            is_write_denial = detail in denied_reasons or any(
+                word in detail for word in ("新建", "创建", "写入", "操作权限")
+            )
+            if is_write_denial and clean_detail:
+                title = "没有操作权限"
+                body = clean_detail
+            else:
+                title = "没有查看权限"
+                body = clean_detail or "当前账号没有这项数据的查看权限。"
+            text = body
             blocks = [
                 compose_error(
-                    code="PERMISSION_DENIED", title="没有查看权限", message=text, retryable=False, actions=alternatives
+                    code="PERMISSION_DENIED", title=title, message=body, retryable=False, actions=alternatives
                 )
             ]
         else:
-            text = "没查到。已按当前筛选和时间范围查询；没有把空结果当成 0。"
-            blocks = [compose_notice(text, title="没查到", tone="info")]
+            body = "当前筛选和时间范围内没有匹配的记录。"
+            text = f"没查到数据。{body}"
+            blocks = [compose_notice(body, title=EMPTY_RESULT_TITLE, tone="info")]
         return LoopResult(
             kind="cannot_answer",
             text=text,
@@ -932,10 +1325,10 @@ class QueryLoopRunner:
             suggested_actions=[*alternatives, *reanswer_actions(entry_public_id)],
             loop_actions={"uncovered_question": nomination.reason in UNCOVERED_REASONS},
             outcome_reason=nomination.reason,
-            outcome_detail=nomination.missing,
+            outcome_detail=detail,
+            query_frame=query_frame,
             read_only=True,
         )
-
 
     def _closing(
         self,
@@ -948,9 +1341,14 @@ class QueryLoopRunner:
         entry_public_id: str,
         permission_codes: frozenset[str],
         model_failure: str | None = None,
+        query_frame: dict[str, Any] | None = None,
     ) -> LoopResult:
         blocks = _compose_results(results)
-        title = "已停止" if kind == "stopped" else "这次没查完"
+        title = {
+            "stopped": "已停止",
+            "budget_exhausted": "查询未完成",
+            "error": "未能完成查询",
+        }[kind]
         if blocks:
             blocks.insert(0, compose_notice(text, title=title, tone="warning"))
         else:
@@ -966,6 +1364,7 @@ class QueryLoopRunner:
             trace=trace,
             suggested_actions=reanswer_actions(entry_public_id),
             loop_actions=loop_actions,
+            query_frame=query_frame,
             read_only=True,
         )
 
@@ -987,8 +1386,15 @@ def _calls_title(calls: list[LoopToolCall]) -> str:
             return "生成门槛候选"
         if call.tool == "lookup_knowledge":
             return "查团队知识"
+        if call.tool == "upsert_entity_draft":
+            return "准备资料草稿"
+        if call.tool == "upsert_activity_draft":
+            return "更新活动草稿"
+        if call.tool == "discard_draft":
+            return "取消草稿"
+        if call.tool == "inspect_draft":
+            return "查看草稿"
     return f"并行查询 {len(calls)} 项数据"
-
 
 def _answer_suggestions(nominated: list[AnswerSuggestion]) -> list[AnswerSuggestion]:
     """The model's follow-up questions after the server's cleanup: blank and repeated labels never reach the UI."""
@@ -1014,31 +1420,45 @@ def _trace_calls(first_pass: list[LoopToolResult], final: list[LoopToolResult]) 
     return records
 
 
-def _threshold_applies(template: AggregateQuery, threshold: ThresholdSpec) -> bool:
-    """Whether the registered query contract accepts this threshold on this template (ratios only)."""
+def _threshold_rejection(template: AggregateQuery, threshold: ThresholdSpec) -> str | None:
+    """Why the registered query contract refuses this threshold on this template; ``None`` when it accepts."""
 
     try:
         AggregateCall(tool="aggregate", query=template.model_copy(update={"threshold": threshold}))
-    except ValidationError:
-        return False
-    return True
+    except ValidationError as exc:
+        return "; ".join(f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" for item in exc.errors())[:300]
+    return None
 
 
-def _settle_without_process(step_record: LoopTraceStep, title: str, step_started: float) -> None:
-    """A nomination that hands over to the write flow or a waiting task: recorded, but not a lookup to show."""
+def _resolve_registered_ambiguity(ask: RegisteredAmbiguityAsk) -> AmbiguityEntry | None:
+    """Find the registry entry the nomination meant: by key, else by the registered term the model echoed."""
 
-    step_record.title = title
-    step_record.status = "COMPLETED"
-    step_record.elapsed_ms = _elapsed_ms(step_started)
+    entry = AMBIGUITY_REGISTRY.get(ask.ambiguity_key)
+    if entry is not None:
+        return entry
+    for candidate in AMBIGUITY_REGISTRY.values():
+        if ask.ambiguity_key.strip() == candidate.term or (ask.phrase or "").strip() == candidate.term:
+            return candidate
+    return None
+
 
 
 def _today_focus_rows(blocks: list[AgentUIBlock]) -> int:
     return sum(len(rows) for rows in (getattr(block, "rows", None) for block in blocks) if isinstance(rows, list))
 
 
+def _clean_detail(raw: str | None) -> str:
+    """Strip leaked internal IDs and normalize trailing punctuation for user-facing notices."""
+    text = _INTERNAL_ID_RE.sub("", (raw or "").strip())
+    text = re.sub(r"\s{2,}", " ", text).strip(" ：:")
+    if not text:
+        return ""
+    return text.rstrip("。.") + "。"
+
+
 def _model_failure_description(code: str | None) -> str:
     failure = root_failure_code(code)
-    return f"模型提名失败：{root_failure_presentation(failure).title}（{failure.value}）"
+    return f"分析失败：{root_failure_presentation(failure).title}"
 
 
 def _elapsed_ms(started: float) -> int:
@@ -1065,7 +1485,7 @@ def _compose_results(results: list[Any]) -> list[AgentUIBlock]:
     return blocks
 
 
-def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRef]]:
+def _record_refs(results: list[Any]) -> list[EntityRef]:
     refs: list[EntityRef] = []
 
     def walk(value: Any) -> None:
@@ -1080,6 +1500,35 @@ def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRe
 
     for result in results:
         walk(result)
+    return refs
+
+
+def _record_names(results: list[Any], *, limit: int | None = None) -> list[str]:
+    """All unique record names issued this turn; pass ``limit`` when bounding prompt/UI payloads."""
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for ref in _record_refs(results):
+        name = ref.display_name.strip()
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+            if limit is not None and len(names) >= limit:
+                break
+    return names
+
+
+def _ungrounded_conclusions(text: str, results: list[Any]) -> list[str]:
+    """Conclusion sentences naming no record from this turn's results; nothing to check against means none."""
+
+    names = _record_names(results)
+    if not names:
+        return []
+    return ungrounded_sentences(text, names)
+
+
+def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRef]]:
+    refs = _record_refs(results)
     mentions: list[tuple[str, EntityRef]] = []
     seen: set[tuple[str, str]] = set()
     for ref in refs:
@@ -1092,6 +1541,17 @@ def _collect_mentions(text: str, results: list[Any]) -> list[tuple[str, EntityRe
             break
     return mentions
 
+
+def _last_refusal(observations: list[dict[str, object]], code: str) -> str | None:
+    """The server's own message of the last failed call with this code; the model is told to relay it verbatim."""
+
+    for observation in reversed(observations):
+        if observation.get("ok") is False and observation.get("error_code") == code:
+            message = observation.get("error_message")
+            return str(message) if message else None
+    return None
+
+
 def _page_target(page: str | None) -> tuple[PageTarget, ConversationLink] | None:
     if not page:
         return None
@@ -1103,32 +1563,246 @@ def _page_target(page: str | None) -> tuple[PageTarget, ConversationLink] | None
     return target, ConversationLink(page=cast("PageKey", target.page), label=target.label)
 
 
-def _ungrounded_numbers(text: str, results: list[Any]) -> bool:
-    allowed: set[str] = set()
-    today = business_today()
-    allowed.update(str(part) for part in (today.year, today.month, today.day))
+def _nomination_summary(nomination: LoopNomination) -> dict[str, object]:
+    return cast("dict[str, object]", nomination.model_dump(mode="json", exclude_none=True))
 
-    def walk(value: Any) -> None:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            allowed.add(str(value))
-        elif isinstance(value, str):
-            allowed.update(_NUMBER_RE.findall(value.replace(",", "")))
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif hasattr(value, "__dict__") and not isinstance(value, (str, bytes, dict)):
-            for item in vars(value).values():
-                walk(item)
+
+
+def _answered_item_count(results: list[Any]) -> int:
+    if not results:
+        return 1
+    total = 0
+    for result in results:
+        if isinstance(result, MeasureResult):
+            primary = sum(1 for series in result.series if series.role == "primary")
+            total += max(1, primary)
+        else:
+            total += 1
+    return max(1, total)
+
+
+def _has_quantitative_results(results: list[Any]) -> bool:
+    return any(
+        isinstance(
+            result,
+            (MeasureResult, CRMQueryResult, TimelineResult, ContentSearchResult, ThresholdCandidatesResult),
+        )
+        for result in results
+    )
+
+
+def _add_decimal(pool: set[Decimal], raw: Decimal) -> None:
+    if not raw.is_finite():
+        return
+    val = raw.normalize()
+    abs_val = abs(val)
+    pool.add(val)
+    pool.add(abs_val)
+    # Support 万 / 亿 / % scaling in user-facing summaries without false positives.
+    pool.add((abs_val / Decimal("10000")).normalize())
+    pool.add((abs_val / Decimal("100000000")).normalize())
+    pool.add((abs_val * Decimal("100")).normalize())
+    pool.add((abs_val / Decimal("100")).normalize())
+
+
+def _add_number_value(pool: set[Decimal], value: Any) -> None:
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, Decimal):
+        _add_decimal(pool, value)
+    elif isinstance(value, int):
+        _add_decimal(pool, Decimal(value))
+    elif isinstance(value, float):
+        try:
+            _add_decimal(pool, Decimal(str(value)))
+        except InvalidOperation:
+            return
+
+
+def _add_text_numbers(pool: set[Decimal], text: str | None) -> None:
+    if not text:
+        return
+    for raw_num, unit in _TEXT_NUMBER_RE.findall(text):
+        try:
+            val = Decimal(raw_num.replace(",", ""))
+        except InvalidOperation:
+            continue
+        _add_decimal(pool, val)
+        if unit == "万":
+            _add_decimal(pool, val * Decimal("10000"))
+        elif unit == "亿":
+            _add_decimal(pool, val * Decimal("100000000"))
+        elif unit in {"%", "％"}:
+            _add_decimal(pool, val / Decimal("100"))
+
+
+def _add_nested_value_numbers(pool: set[Decimal], value: Any) -> None:
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (int, float, Decimal)):
+        _add_number_value(pool, value)
+    elif isinstance(value, (date, datetime)):
+        for part in (value.year, value.month, value.day):
+            _add_number_value(pool, part)
+    elif isinstance(value, str):
+        _add_text_numbers(pool, value)
+    elif isinstance(value, list):
+        for item in value:
+            _add_nested_value_numbers(pool, item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key in _SKIP_ROW_ID_KEYS or (isinstance(key, str) and key.endswith("_id")):
+                continue
+            _add_nested_value_numbers(pool, item)
+
+
+def _collect_allowed_numbers(results: list[Any], *, question: str) -> set[Decimal]:
+    pool: set[Decimal] = set()
+    today = business_today()
+    for offset in (-1, 0, 1):
+        day = today + timedelta(days=offset)
+        for part in (day.year, day.month, day.day):
+            _add_number_value(pool, part)
+    _add_number_value(pool, (today.month - 1) // 3 + 1)
+    _add_text_numbers(pool, question)
+
+    for ref in _record_refs(results):
+        _add_text_numbers(pool, ref.display_name)
 
     for result in results:
-        walk(result)
-    return any(token not in allowed for token in _NUMBER_RE.findall(text.replace(",", "")))
+        if isinstance(result, MeasureResult):
+            for series in result.series:
+                _add_number_value(pool, len(series.buckets))
+                numeric_values: list[Decimal] = []
+                for bucket in series.buckets:
+                    if bucket.value is not None:
+                        _add_decimal(pool, bucket.value)
+                        numeric_values.append(bucket.value)
+                    _add_text_numbers(pool, bucket.display)
+                    _add_text_numbers(pool, bucket.label)
+                if len(numeric_values) > 1:
+                    _add_decimal(pool, sum(numeric_values, Decimal("0")))
+            for delta in result.comparisons:
+                _add_decimal(pool, delta.absolute)
+                _add_text_numbers(pool, delta.absolute_display)
+                if delta.ratio is not None:
+                    _add_decimal(pool, delta.ratio)
+                _add_text_numbers(pool, delta.ratio_display)
+            if result.resolved_threshold is not None:
+                _add_decimal(pool, result.resolved_threshold.gte)
+                if result.resolved_threshold.from_top_fraction is not None:
+                    _add_decimal(pool, result.resolved_threshold.from_top_fraction)
+                _add_text_numbers(pool, result.resolved_threshold.label)
+            window = result.provenance.time_window
+            if window is not None:
+                for d in (window.start, window.end):
+                    for part in (d.year, d.month, d.day):
+                        _add_number_value(pool, part)
+                _add_text_numbers(pool, window.label)
+            for warning in result.warnings:
+                _add_text_numbers(pool, warning.message)
+        elif isinstance(result, CRMQueryResult):
+            _add_number_value(pool, len(result.rows))
+            if result.total is not None:
+                _add_number_value(pool, result.total)
+            for row in result.rows:
+                _add_nested_value_numbers(pool, row)
+            for fact in result.facts:
+                _add_text_numbers(pool, fact.label)
+                _add_nested_value_numbers(pool, fact.value)
+            for warning in result.warnings:
+                _add_text_numbers(pool, warning.message)
+        elif isinstance(result, TimelineResult):
+            _add_number_value(pool, len(result.entries))
+            _add_text_numbers(pool, result.scope_label)
+            _add_text_numbers(pool, result.scope_clip_reason)
+            for entry in result.entries:
+                _add_text_numbers(pool, entry.occurred_at)
+                _add_text_numbers(pool, entry.title)
+                _add_text_numbers(pool, entry.description)
+        elif isinstance(result, ContentSearchResult):
+            _add_number_value(pool, len(result.hits))
+            _add_number_value(pool, len(result.by_customer))
+            _add_text_numbers(pool, result.source_statement)
+            _add_text_numbers(pool, result.degraded_reason)
+            _add_text_numbers(pool, result.scope_label)
+            for hit in result.hits:
+                _add_text_numbers(pool, hit.occurred_at)
+                _add_text_numbers(pool, hit.snippet)
+            for summary in result.by_customer:
+                _add_number_value(pool, summary.hits)
+                _add_text_numbers(pool, summary.latest_at)
+                for snippet in summary.snippets:
+                    _add_text_numbers(pool, snippet)
+        elif isinstance(result, ThresholdCandidatesResult):
+            for cand in result.candidates:
+                _add_text_numbers(pool, cand.label)
+                _add_text_numbers(pool, cand.description)
+                if cand.threshold.gte is not None:
+                    _add_decimal(pool, cand.threshold.gte)
+                if cand.threshold.top_fraction is not None:
+                    _add_decimal(pool, cand.threshold.top_fraction)
+        elif isinstance(result, dict):
+            _add_text_numbers(pool, str(result.get("title") or ""))
+            _add_text_numbers(pool, str(result.get("text") or ""))
+        elif isinstance(result, list):
+            for item in result:
+                _add_text_numbers(pool, getattr(item, "label", None))
+                _add_text_numbers(pool, getattr(item, "definition", None))
+    return pool
+
+
+def _token_grounded(raw_num: str, unit: str | None, pool: set[Decimal]) -> bool:
+    cleaned = raw_num.replace(",", "")
+    try:
+        val = Decimal(cleaned).normalize()
+    except InvalidOperation:
+        return True
+    candidates = [val]
+    if unit == "万":
+        candidates.append((val * Decimal("10000")).normalize())
+    elif unit == "亿":
+        candidates.append((val * Decimal("100000000")).normalize())
+    elif unit in {"%", "％"}:
+        candidates.append((val / Decimal("100")).normalize())
+    if any(cand in pool for cand in candidates):
+        return True
+    # Allow half-ULP rounding tolerance for decimal / scaled display figures (e.g. 1234567 -> 123.5万, 0.3333 -> 33.3%).
+    if unit in {"万", "亿", "%", "％"} or "." in cleaned:
+        places = len(cleaned.split(".")[1]) if "." in cleaned else 0
+        tolerance = Decimal("0.5") * (Decimal("10") ** (-places)) + Decimal("1e-9")
+        for allowed in pool:
+            if abs(val - allowed) <= tolerance:
+                return True
+    return False
+
+
+def _find_ungrounded_numbers(text: str, results: list[Any], *, question: str = "") -> list[str]:
+    """Return number tokens in answer prose that cannot be reconciled against quantitative tool result values."""
+
+    if not _has_quantitative_results(results):
+        return []
+    pool = _collect_allowed_numbers(results, question=question)
+    cleaned_text = _LIST_MARKER_RE.sub("", text)
+    invalid: list[str] = []
+    for raw_num, unit in _TEXT_NUMBER_RE.findall(cleaned_text):
+        if not _token_grounded(raw_num, unit or None, pool):
+            token = f"{raw_num}{unit}" if unit else raw_num
+            if token not in invalid:
+                invalid.append(token)
+    return invalid
+
+
+def _ungrounded_numbers(text: str, results: list[Any], *, question: str = "") -> bool:
+    """Detect numbers in answer prose that cannot be reconciled against quantitative tool result values."""
+
+    return bool(_find_ungrounded_numbers(text, results, question=question))
 
 
 def _alternative_actions(alternatives: list[Any], permission_codes: frozenset[str]) -> list[AgentUIAction]:
     actions: list[AgentUIAction] = []
     for alternative in alternatives[:3]:
-        label = getattr(alternative, "label", "")
+        label = alternative if isinstance(alternative, str) else getattr(alternative, "label", "")
         if label.strip():
             actions.append(
                 AskQuestionAction(
@@ -1147,7 +1821,6 @@ def _alternative_actions(alternatives: list[Any], permission_codes: frozenset[st
                 )
             )
     return actions[:3]
-
 
 def _default_alternative_labels(permission_codes: frozenset[str], count: int) -> list[str]:
     labels: list[str] = []
@@ -1189,20 +1862,67 @@ def reanswer_actions(entry_public_id: str) -> list[AgentUIAction]:
     ]
 
 
+@lru_cache(maxsize=1)
+def _verify_route_pages() -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+    """Derive verify_route -> (page, label) and resource -> verify_route from registered metadata."""
+
+    from app.schemas.assistant_conversation import ConversationLink
+    from app.services.agent.data.objects import RECORD_OBJECTS
+
+    valid_pages = set(get_args(ConversationLink.model_fields["page"].annotation))
+    route_to_page_key: dict[str, str] = {
+        "Customers": "customers",
+        "Opportunities": "opportunities",
+        "Contracts": "contracts",
+        "PaymentPlans": "payments",
+        "PaymentRecords": "payments",
+        "Leads": "leads",
+        "Invoices": "invoices",
+        "FollowUpTasks": "follow_up_tasks",
+    }
+    known_routes: dict[str, str] = {}
+    resource_routes: dict[str, str] = {"follow_up_task": "FollowUpTasks"}
+    for theme in DATA_SEMANTIC_REGISTRY.themes():
+        if theme.verify_route_name:
+            known_routes[theme.verify_route_name] = theme.label
+            resource_routes[theme.key] = theme.verify_route_name
+    for obj in RECORD_OBJECTS.values():
+        if obj.verify_route:
+            known_routes.setdefault(obj.verify_route, obj.label)
+            resource_routes.setdefault(obj.resource, obj.verify_route)
+    known_routes.setdefault("FollowUpTasks", "跟进任务")
+
+    routes: dict[str, tuple[str, str]] = {}
+    for route_name, obj_label in known_routes.items():
+        page_key = route_to_page_key.get(route_name)
+        if page_key is None or page_key not in valid_pages:
+            # ConversationLink.page is a closed enum; fall back safely if a route page is not yet exposed.
+            if route_name == "Opportunities" and "customers" in valid_pages:
+                routes[route_name] = ("customers", "去客户管理核对")
+            continue
+        target = PAGE_BY_KEY.get(page_key)
+        label = f"去{target.label}核对" if target is not None else f"去{obj_label}核对"
+        routes[route_name] = (page_key, label)
+    return routes, resource_routes
+
+
 def _links_from_results(results: list[Any]) -> list[dict[str, object]]:
+    route_pages, resource_routes = _verify_route_pages()
     links: list[dict[str, object]] = []
     seen: set[str] = set()
     for result in results:
         prov = getattr(result, "provenance", None)
         route = getattr(prov, "verify_route", None) if prov is not None else None
-        name = getattr(route, "name", None) if route is not None else None
-        page = {"Customers": "customers", "Contracts": "contracts", "FollowUpTasks": "follow_up_tasks"}.get(
-            str(name) if name else ""
-        )
-        if page and page not in seen:
-            seen.add(page)
-            links.append({"page": page, "label": "去列表核对"})
+        route_name = getattr(route, "name", None) if route is not None else None
+        if not route_name:
+            resource = getattr(result, "resource", None)
+            if isinstance(resource, str):
+                route_name = resource_routes.get(resource)
+        mapped = route_pages.get(str(route_name)) if route_name else None
+        if mapped is not None and mapped[0] not in seen:
+            seen.add(mapped[0])
+            links.append({"page": mapped[0], "label": mapped[1]})
     return links[:4]
 
 
-__all__ = ["QueryLoopRunner", "reanswer_actions"]
+__all__ = ["THRESHOLD_TITLE", "QueryLoopRunner", "reanswer_actions"]

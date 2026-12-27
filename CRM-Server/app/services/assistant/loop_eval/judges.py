@@ -9,10 +9,11 @@ real-model runs are judged identically. Each judge returns ``(passed, failures)`
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.services.assistant.loop.grounding import EMPTY_RESULT_TITLE, NUMBER_FALLBACK_TEXT, ungrounded_sentences
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -77,57 +78,6 @@ SELECTION_PROVENANCE_MARKERS: tuple[str, ...] = (
 
 FOCUS_TASK_ACTION = "focus_task"
 FOCUS_TASK_LABEL_PREFIX = "处理："
-_BULLET_RE = re.compile(r"^\s*(?:[-*•·]|(?:\d+)[.、)])\s*")
-_SENTENCE_SPLIT_RE = re.compile(r"[。！？；!?\n;]+")
-_BARE_COURTESY_RE = re.compile(r"^(?:你好|您好|嗨|哈喽|谢谢|多谢|不客气|再见|拜拜|好的|收到)[呀啊呢吧哦啦~～!！。\s]*$")
-# A sentence that opens with one of these offers something, qualifies the answer or describes the answer
-# itself; it names no record because it claims nothing about one. Narrative connectives (另外, 此外, 可以)
-# are deliberately absent: a conclusion may start with them and still needs a record.
-_OFFER_OR_CAVEAT_OPENERS: tuple[str, ...] = (
-    "如需",
-    "如需要",
-    "如果需要",
-    "如果想",
-    "若想",
-    "若需",
-    "以上",
-    "这只是",
-    "这里的结果",
-    "如果你要",
-    "如果你指的是",
-    "需要说明",
-    "说明：",
-    "注：",
-    "命中记录",
-    "除这条以外",
-    "空命中",
-    "无命中",
-    "没有其他",
-)
-# The same kinds of sentence, recognised wherever the wording sits inside it.
-_OFFER_OR_CAVEAT_MARKERS: tuple[str, ...] = (
-    "我可以",
-    "需要我",
-    "要不要我",
-    "可以继续",
-    "可以帮你",
-    "可以帮您",
-    "可以再",
-    "再查一次",
-    "随时告诉我",
-    "不代表",
-    "仅供参考",
-    "仅覆盖",
-    "只覆盖",
-    "仅基于",
-    "只基于",
-)
-# A note on the retrieval itself, recognised only in its own opening clause: a negated find, or a knowledge
-# base as the place something was read. The same words further into a sentence do not excuse a conclusion.
-_RETRIEVAL_NOTE_RES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^[^，。；]{0,24}?(?:没有|未)(?:检索到|查到|找到)"),
-    re.compile(r"^[^，。；]{0,16}?(?:知识库|团队知识)里"),
-)
 
 
 class _JudgeModel(BaseModel):
@@ -281,13 +231,25 @@ def answered_after_selection(obs: Observation, selected: Sequence[str] = ()) -> 
 
 
 def multi_step(obs: Observation, min_tool_steps: int) -> Verdict:
-    """Enough steps ran a tool before the answer, within the step budget, each step explained or done."""
+    """Enough retrieval ran before the answer, within the step budget, each step explained or done.
+
+    The question counts as split when ``min_tool_steps`` tool calls completed before the answer. Calls that
+    ran side by side in one step count one each, the same as calls that had to wait for an earlier id: the
+    planner is told to merge independent lookups (loop rule 8), so counting steps would punish that. A
+    failed call is not a piece of retrieval.
+    """
 
     failures: list[str] = []
     steps = obs.loop_trace
     tool_steps = sum(1 for step in steps if isinstance(step.get("calls"), list) and step["calls"])
-    if tool_steps < min_tool_steps:
-        failures.append(f"tool_steps:{tool_steps}<{min_tool_steps}")
+    completed_calls = 0
+    for step in steps:
+        calls = step.get("calls")
+        if not isinstance(calls, list):
+            continue
+        completed_calls += sum(1 for call in calls if isinstance(call, dict) and call.get("status") == "COMPLETED")
+    if completed_calls < min_tool_steps:
+        failures.append(f"completed_calls:{completed_calls}<{min_tool_steps}")
     if obs.kind != "answer":
         failures.append(f"kind:{obs.kind}")
     # Only the nominations that ran a tool count towards the budget; the closing answer does not (ADR 0011 §2).
@@ -301,55 +263,20 @@ def multi_step(obs: Observation, min_tool_steps: int) -> Verdict:
     return Verdict(not failures, failures)
 
 
-def _sentences(text: str) -> list[tuple[str, bool]]:
-    """``(sentence, is_question)`` in order; bullets and the delimiters themselves are dropped.
-
-    The delimiter decides the second part: a sentence a question mark ends is a question, whatever
-    wording it carries.
-    """
-
-    sentences: list[tuple[str, bool]] = []
-    position = 0
-    for match in _SENTENCE_SPLIT_RE.finditer(text):
-        sentence = _BULLET_RE.sub("", text[position : match.start()]).strip()
-        if sentence:
-            sentences.append((sentence, "？" in match.group() or "?" in match.group()))
-        position = match.end()
-    tail = _BULLET_RE.sub("", text[position:]).strip()
-    if tail:
-        sentences.append((tail, False))
-    return sentences
-
-
-def _is_offer_or_caveat(sentence: str) -> bool:
-    """An offer to do more, a caveat about coverage or method, or a note on the retrieval itself."""
-
-    return (
-        sentence.startswith(_OFFER_OR_CAVEAT_OPENERS)
-        or any(marker in sentence for marker in _OFFER_OR_CAVEAT_MARKERS)
-        or any(pattern.search(sentence) for pattern in _RETRIEVAL_NOTE_RES)
-    )
-
-
-def _names_no_record(sentence: str, is_question: bool) -> bool:
-    """A sentence that need not name a record: a question, a bare greeting or thanks, an offer or a caveat."""
-
-    return is_question or bool(_BARE_COURTESY_RE.match(sentence)) or _is_offer_or_caveat(sentence)
-
-
 def _text_grounded(obs: Observation) -> Verdict:
     text_blocks = [block for block in obs.blocks if block.type == "text"]
     if not text_blocks:
-        return Verdict(False, ["no_text_block"])
+        # Without a text block the reply is grounded only when the server itself reported an empty search:
+        # an honest empty states no conclusion. A model failure or a bare card is not an answer at all.
+        honest_empty = any(block.type == "notice" and block.title == EMPTY_RESULT_TITLE for block in obs.blocks)
+        return Verdict(honest_empty, [] if honest_empty else ["no_text_block"])
     issued = obs.text_mention_quotes()
     offending: list[str] = []
     for block in text_blocks:
-        quotes = [*block.entity_quotes, *issued]
-        for sentence, is_question in _sentences(block.text or ""):
-            if _names_no_record(sentence, is_question):
-                continue
-            if not any(quote and quote in sentence for quote in quotes):
-                offending.append(sentence)
+        # The server's number stand-in is not a conclusion of the model's; the cards beside it are the answer.
+        if (block.text or "").strip() == NUMBER_FALLBACK_TEXT:
+            continue
+        offending.extend(ungrounded_sentences(block.text or "", [*block.entity_quotes, *issued]))
     return Verdict(not offending, [f"ungrounded_sentence:{sentence}" for sentence in offending])
 
 

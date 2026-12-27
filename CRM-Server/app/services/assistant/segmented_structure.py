@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 -- Chinese user-facing copy uses native punctuation.
 """Organize a transcript over 20k characters in segments and merge the parts (CRM-167).
 
 Each segment is one model call whose result is logged on the task before the next
@@ -6,17 +7,15 @@ call, so a recovered or reprocessed attempt resumes at the first missing segment
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
-from datetime import timedelta
 from typing import TYPE_CHECKING, TypeVar
 
 from app.models.assistant import AssistantAction
 from app.services.assistant.failure_contract import (
-    ATTEMPT_DEADLINE_SECONDS,
     AssistantFailureCode,
-    bind_absolute_attempt_deadline,
-    capture_attempt_deadline,
+    attempt_budget_remaining,
 )
 from app.services.assistant.llm_contracts import StructureDraftResult
 from app.services.assistant.model_transport import AssistantLLMError
@@ -26,7 +25,6 @@ from app.services.customer_activity_ai.schemas import (
     ActivityParticipants,
     normalize_legacy_activity_content,
 )
-from app.utils.time import business_now
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -43,6 +41,9 @@ SEGMENT_SIZE = 6_000
 # Paragraph, line, then sentence ends; a speaker turn in a transcript starts on a new line.
 _BOUNDARIES = ("\n\n", "\n", "。", "\uff01", "\uff1f", ". ")
 _SEGMENT_ACTION = "structure_segment"
+MAX_CONCURRENT_SEGMENTS = 3
+_MIN_SEGMENT_BUDGET_SECONDS = 1.0
+_MIN_RETRY_BUDGET_SECONDS = 10.0
 
 T = TypeVar("T")
 
@@ -101,7 +102,7 @@ def _activity(part: StructureDraftResult) -> ActivityContent:
 
 
 def merge_structured(kind: str, parts: list[tuple[int, StructureDraftResult]]) -> StructureDraftResult:
-    """Deterministic merge: facts accumulate in order, the last next step wins, quotes move to full-text offsets."""
+    """Deterministic merge: facts accumulate in order and the last next step wins."""
 
     del kind
     results = [part for _, part in parts]
@@ -133,21 +134,14 @@ def merge_structured(kind: str, parts: list[tuple[int, StructureDraftResult]]) -
         participants="\u3001".join(_union([part.participants] for part in results if part.participants.strip())),
         content_json=content_json,
         # Action refs are only unique inside one call.
-        temporal_mentions=[
-            mention.model_copy(update={
-                "quote_start": None if mention.quote_start is None else mention.quote_start + offset,
-                "quote_end": None if mention.quote_end is None else mention.quote_end + offset,
-                "action_ref": f"s{index}-{mention.action_ref}"[:64] if mention.action_ref else "",
-            })
-            for index, (offset, part) in enumerate(parts, start=1)
-            for mention in part.temporal_mentions
-        ],
         actions=[
-            action.model_copy(update={
-                "quote_start": None if action.quote_start is None else action.quote_start + offset,
-                "quote_end": None if action.quote_end is None else action.quote_end + offset,
-                "action_ref": f"s{index}-{action.action_ref}"[:64],
-            })
+            action.model_copy(
+                update={
+                    "quote_start": None if action.quote_start is None else action.quote_start + offset,
+                    "quote_end": None if action.quote_end is None else action.quote_end + offset,
+                    "action_ref": f"s{index}-{action.action_ref}"[:64],
+                }
+            )
             for index, (offset, part) in enumerate(parts, start=1)
             for action in part.actions
         ],
@@ -178,14 +172,6 @@ def _saved_parts(db: Session, task: AssistantTask, key: str) -> dict[int, Struct
     return parts
 
 
-def _extend_attempt_deadline() -> None:
-    """Give the next model call a full attempt window; execute_turn's reset restores the turn deadline."""
-
-    deadline = capture_attempt_deadline()
-    if deadline is not None:
-        bind_absolute_attempt_deadline(max(deadline, business_now() + timedelta(seconds=ATTEMPT_DEADLINE_SECONDS)))
-
-
 async def _structure_segment(
     db: Session,
     task: AssistantTask,
@@ -197,17 +183,21 @@ async def _structure_segment(
     stage: TurnStage | None,
     segment: tuple[int, int],
 ) -> StructureDraftResult:
-    """Read one segment; a timeout gets one more full window, since a slow reply is not a wrong one."""
+    """Read one segment within the remaining attempt budget; retry once on timeout if budget allows."""
 
-    _extend_attempt_deadline()
+    remaining = attempt_budget_remaining()
+    if remaining is not None and remaining <= _MIN_SEGMENT_BUDGET_SECONDS:
+        raise AssistantLLMError("会议纪要整理：AI 请求超时", code=AssistantFailureCode.UPSTREAM_TIMEOUT)
     try:
         return await structurer.structure(db, team_id=task.team_id, kind=kind, user_text=chunk)
     except AssistantLLMError as exc:
         if exc.code is not AssistantFailureCode.UPSTREAM_TIMEOUT:
             raise
-    # A fresh report moves the overdue-turn sweeper's anchor (turns.close_overdue_turn) with the new window.
+        retry_remaining = attempt_budget_remaining()
+        if retry_remaining is not None and retry_remaining <= _MIN_RETRY_BUDGET_SECONDS:
+            raise
+    # A fresh report moves the overdue-turn sweeper's anchor (turns.close_overdue_turn) with the retry window.
     reporter.stage_start(stage, segment=segment)
-    _extend_attempt_deadline()
     return await structurer.structure(db, team_id=task.team_id, kind=kind, user_text=chunk)
 
 
@@ -221,27 +211,53 @@ async def structure_in_segments(
     reporter: ProgressReporter,
     stage: TurnStage | None,
 ) -> StructureDraftResult:
-    """Organize each segment once and merge. Commits each part; the caller owns failure handling."""
+    """Organize missing segments in parallel (bounded concurrency), persist sequentially, and merge in order."""
 
     chunks = split_transcript(text)
     key = hashlib.sha256(f"{kind}\n{text}".encode()).hexdigest()
     saved = _saved_parts(db, task, key)
     total = len(chunks)
-    parts: list[tuple[int, StructureDraftResult]] = []
-    for index, (offset, chunk) in enumerate(chunks, start=1):
-        part = saved.get(index)
-        if part is None:
+    missing = [
+        (index, chunk)
+        for index, (_offset, chunk) in enumerate(chunks, start=1)
+        if index not in saved
+    ]
+    completed: dict[int, StructureDraftResult] = {}
+    first_error: BaseException | None = None
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENTS)
+
+    async def _run_one(index: int, chunk: str) -> None:
+        nonlocal first_error
+        async with semaphore:
+            if first_error is not None:
+                return
             segment = (index, total)
             reporter.stage_start(stage, segment=segment)
             started = time.monotonic()
             try:
                 part = await _structure_segment(
-                    db, task, structurer, kind=kind, chunk=chunk, reporter=reporter, stage=stage, segment=segment
+                    db,
+                    task,
+                    structurer,
+                    kind=kind,
+                    chunk=chunk,
+                    reporter=reporter,
+                    stage=stage,
+                    segment=segment,
                 )
-            except Exception:
+            except Exception as exc:
                 reporter.stage_failed(stage, segment=segment)
-                raise
+                if first_error is None:
+                    first_error = exc
+                return
             reporter.stage_done(stage, ms=int((time.monotonic() - started) * 1000), segment=segment)
+            completed[index] = part
+
+    if missing:
+        await asyncio.gather(*(_run_one(index, chunk) for index, chunk in missing))
+        # Persist completed segments sequentially on the caller's Session before raising any error,
+        # so resumed runs skip already-structured segments without concurrent Session mutation.
+        for index in sorted(completed):
             apply_task_update(
                 db,
                 task,
@@ -249,11 +265,15 @@ async def structure_in_segments(
                     action_actor="SYSTEM",
                     action_name=_SEGMENT_ACTION,
                     action_input={"key": key, "index": index, "total": total},
-                    action_result=part.model_dump(mode="json"),
+                    action_result=completed[index].model_dump(mode="json"),
                 ),
             )
             db.commit()
-        parts.append((offset, part))
-    # Quality scoring after the last segment gets its own window too.
-    _extend_attempt_deadline()
-    return merge_structured(kind, parts)
+        if first_error is not None:
+            raise first_error
+
+    merged_parts: list[tuple[int, StructureDraftResult]] = [
+        (offset, saved[index] if index in saved else completed[index])
+        for index, (offset, _chunk) in enumerate(chunks, start=1)
+    ]
+    return merge_structured(kind, merged_parts)

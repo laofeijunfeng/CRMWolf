@@ -48,6 +48,8 @@ class RuleDefinition:
     definition: str
     applies_to: frozenset[CRMResource]
     clause: ClauseBuilder
+    # Other objects the clause reads; the compiler joins them so the clause never fans rows out.
+    requires: frozenset[CRMResource] = frozenset()
 
 
 def _stalled_opportunity_clause() -> ColumnElement[bool]:
@@ -85,6 +87,26 @@ RULES: Mapping[str, RuleDefinition] = MappingProxyType(
             applies_to=frozenset({"contract"}),
             clause=non_revoked_contract_clause,
         ),
+        "revoked_contract": RuleDefinition(
+            key="revoked_contract",
+            label="作废合同",
+            definition="已作废且未删除的合同",
+            applies_to=frozenset({"contract"}),
+            clause=lambda: and_(Contract.deleted_at.is_(None), Contract.status == ContractStatus.REVOKED),
+        ),
+        "unpaid_plan": RuleDefinition(
+            key="unpaid_plan",
+            label="待回款计划",
+            definition="有效合同下尚未完成（待回款、已逾期、部分回款）的回款计划",
+            applies_to=frozenset({"payment_plan"}),
+            clause=lambda: and_(
+                PaymentPlan.status.in_(
+                    (PaymentPlanStatus.PENDING, PaymentPlanStatus.OVERDUE, PaymentPlanStatus.PARTIAL)
+                ),
+                valid_contract_clause(),
+            ),
+            requires=frozenset({"contract"}),
+        ),
         "confirmed_payment": RuleDefinition(
             key="confirmed_payment",
             label="已确认回款",
@@ -98,6 +120,7 @@ RULES: Mapping[str, RuleDefinition] = MappingProxyType(
             definition="有效合同下已逾期的回款计划",
             applies_to=frozenset({"payment_plan"}),
             clause=lambda: and_(PaymentPlan.status == PaymentPlanStatus.OVERDUE, valid_contract_clause()),
+            requires=frozenset({"contract"}),
         ),
         "stalled_opportunity": RuleDefinition(
             key="stalled_opportunity",

@@ -18,6 +18,7 @@ from pydantic import BaseModel, TypeAdapter
 from app.core.list_query.catalogs.approvals import APPROVALS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.business_journeys import BUSINESS_JOURNEYS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.contracts import CONTRACTS_LIST_QUERY_CATALOG
+from app.core.list_query.catalogs.customers import CUSTOMERS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.invoices import INVOICES_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.leads import LEADS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.opportunities import OPPORTUNITIES_LIST_QUERY_CATALOG
@@ -27,6 +28,7 @@ from app.permissions.catalog import CATALOG_CODES, INVOICE_TITLE_READ_CODES
 from app.schemas.approval_generic import ApprovalGenericListResponse
 from app.schemas.common import PaginatedResponse
 from app.schemas.contract import ContractListResponse
+from app.schemas.customer import CustomerListResponse
 from app.schemas.deal_journey import BusinessJourneyListItem
 from app.schemas.invoice import InvoiceApplicationResponse, InvoiceTitleListResponse
 from app.schemas.lead import LeadListResponse
@@ -42,6 +44,13 @@ from app.services.agent.data.record_meta import (
 )
 from app.services.agent.query.catalog import CRMQueryCatalog
 from app.services.business_journey_query_service import JOURNEY_TEAM_WIDE_PERMISSIONS, JOURNEY_VIEW_PERMISSIONS
+from app.utils.time import (
+    FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK,
+    FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE,
+    FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK,
+    FOLLOW_UP_TASK_DUE_WINDOW_TODAY,
+    FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -132,6 +141,10 @@ _TASK_ACCESS = ObjectAccess(
     team_denied_hint="跟进任务只支持按本人或按客户查询，不支持查看全团队",
 )
 _PRODUCT_ACCESS = ObjectAccess(view_codes=frozenset({"product:view"}), all_or_nothing=True)
+_COMPLETED_WORK_ACCESS = ObjectAccess(
+    view_codes=_CUSTOMER_VIEW,
+    team_denied_hint="已完成工作只支持按本人查询，不支持查看全团队",
+)
 
 
 # ------------------------------------------------------------------ field registration
@@ -161,6 +174,20 @@ def _F(
 
 _CONTRACT_VIEW = frozenset({"contract:view:own", "contract:view:all"})
 _PAYMENT_VIEW = frozenset({"payment:view:own", "payment:view:all"})
+_CUSTOMER_FIELDS = (
+    _F("id", "编号", "text"),
+    _F("public_id", "业务 ID", "text"),
+    _F("account_name", "客户名称", "text"),
+    _F("industry", "行业", "category"),
+    _F("city", "城市", "category"),
+    _F("company_scale", "规模", "category"),
+    _F("source", "来源", "category"),
+    _F("acquisition_source", "客户来源", "category", catalog_key="source"),
+    _F("owner_id", "负责人", "owner"),
+    _F("status", "状态", "status"),
+    _F("created_time", "创建时间", "datetime"),
+    _F("last_modified_time", "最后修改时间", "datetime"),
+)
 
 _OPPORTUNITY_FIELDS = (
     _F("id", "编号", "text"),
@@ -177,6 +204,7 @@ _OPPORTUNITY_FIELDS = (
     _F("purchase_type", "采购类型", "category"),
     _F("status", "状态", "status"),
     _F("stage_name", "销售阶段", "category"),
+    _F("current_stage_name", "当前阶段", "category", catalog_key="stage_name"),
     _F("expected_closing_date", "预计成交日期", "date"),
     _F("actual_closing_date", "实际成交日期", "date"),
     _F("actual_amount", "成交金额", "amount"),
@@ -429,6 +457,16 @@ _TASK_FIELDS = (
     _F("created_time", "创建时间", "datetime"),
     _F("updated_time", "最后更新", "datetime"),
 )
+_COMPLETED_WORK_FIELDS = (
+    _F("fact_id", "记录编号", "text"),
+    _F("fact_type", "事实类型", "category"),
+    _F("source_group", "来源分组", "category"),
+    _F("occurred_at", "发生时间", "datetime"),
+    _F("customer", "客户", "text"),
+    _F("attribution", "归属信息", "text"),
+    _F("title", "标题", "text"),
+    _F("payload", "详情内容", "text"),
+)
 _COMMITMENT_FIELDS = (
     _F("public_id", "业务 ID", "text"),
     _F("customer_id", "客户", "relation", "customer"),
@@ -470,6 +508,10 @@ class RecordObject:
     default_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     # Served by the existing 2.0 adapter for that endpoint (customer-scoped lists), reused unchanged.
     legacy_adapter: bool = False
+    field_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    filter_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    mine_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    accessible_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     fields: tuple[RecordField, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -482,12 +524,20 @@ class RecordObject:
                 params=self.params,
                 legacy_sorts=self.legacy_sorts,
                 customer_param=self.customer_param,
+                filter_aliases=self.filter_aliases,
             ),
         )
 
     @property
     def projection(self) -> frozenset[str]:
         return frozenset(item.key for item in self.fields)
+
+    @property
+    def permissions(self) -> frozenset[str] | None:
+        codes = (
+            self.access.view_codes - {code for code in self.access.view_codes if code.endswith(":view:all")}
+        ) | self.access.team_codes
+        return codes or None
 
     def field(self, key: str) -> RecordField | None:
         for item in self.fields:
@@ -503,20 +553,23 @@ def _resolve_fields(
     params: Mapping[str, ParamField],
     legacy_sorts: frozenset[str],
     customer_param: str | None,
+    filter_aliases: Mapping[str, str] = MappingProxyType({}),
 ) -> tuple[RecordField, ...]:
     """Registered names and types plus the capabilities the page's own list catalog already declares."""
 
     fields: list[RecordField] = []
     for spec in specs:
         ops: set[str] = set()
-        sortable = spec.key in legacy_sorts
-        catalog_field = catalog.get(spec.catalog_key or spec.key) if catalog is not None else None
+        base_key = spec.catalog_key or spec.key
+        aliased_key = filter_aliases.get(base_key, base_key)
+        sortable = spec.key in legacy_sorts or aliased_key in legacy_sorts
+        catalog_field = catalog.get(aliased_key) if catalog is not None else None
         if catalog_field is not None:
             if catalog_field.supports_filtering():
                 by_type = RECORD_OPERATOR_BY_TYPE.get(catalog_field.type, {})
                 ops |= {op for op, mapped in by_type.items() if mapped in catalog_field.ops()}
             sortable = sortable or catalog_field.supports_sorting()
-        for key in (spec.key, spec.catalog_key or spec.key):
+        for key in (spec.key, base_key, aliased_key):
             param = params.get(key)
             if param is not None:
                 ops |= set(param.ops)
@@ -606,6 +659,37 @@ _APPROVAL_PARAMS = MappingProxyType(
 
 RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
     {
+        "customer": RecordObject(
+            resource="customer",
+            label="客户",
+            path="/v1/customers/",
+            pagination="skip_limit",
+            response=TypeAdapter(PaginatedResponse[CustomerListResponse]),
+            items_key="items",
+            id_field="public_id",
+            display_field="account_name",
+            specs=_CUSTOMER_FIELDS,
+            default_sort="created_time",
+            access=_CUSTOMER_ACCESS,
+            business_date="created_time",
+            verify_route="Customers",
+            catalog=CUSTOMERS_LIST_QUERY_CATALOG,
+            params=MappingProxyType(
+                {
+                    "status": _P("status", _EQ),
+                    "industry": _P("industry", _EQ),
+                    "city": _P("city", _EQ),
+                    "company_scale": _P("company_scale", _EQ),
+                    "source": _P("source_public_id", _EQ),
+                    "owner_id": _P("owner_id", _IN, legacy_only=False),
+                }
+            ),
+            legacy_sorts=frozenset(
+                {"account_name", "city", "status", "industry", "created_time", "last_modified_time", "owner_id"}
+            ),
+            field_aliases=MappingProxyType({"acquisition_source": "source"}),
+            accessible_params=MappingProxyType({"scope": "accessible"}),
+        ),
         "opportunity": RecordObject(
             resource="opportunity",
             label="商机",
@@ -618,12 +702,27 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             specs=_OPPORTUNITY_FIELDS,
             default_sort="created_time",
             access=_own_all("opportunity"),
-            business_date="created_time",
+            business_date="actual_closing_date",
             verify_route="Opportunities",
             catalog=OPPORTUNITIES_LIST_QUERY_CATALOG,
             params=_OPPORTUNITY_PARAMS,
-            legacy_sorts=frozenset(_OPPORTUNITY_PARAMS),
+            legacy_sorts=frozenset(
+                {
+                    "created_time",
+                    "opportunity_name",
+                    "customer_name",
+                    "total_amount",
+                    "status",
+                    "license_type",
+                    "purchase_type",
+                    "expected_closing_date",
+                    "stage_name",
+                    "owner_id",
+                }
+            ),
             customer_param="customer_id",
+            field_aliases=MappingProxyType({"current_stage_name": "stage_name"}),
+            filter_aliases=MappingProxyType({"actual_closing_date": "expected_closing_date"}),
         ),
         "contract": RecordObject(
             resource="contract",
@@ -637,7 +736,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             specs=_CONTRACT_FIELDS,
             default_sort="created_time",
             access=_own_all("contract"),
-            business_date="created_time",
+            business_date="signing_date",
             verify_route="Contracts",
             catalog=CONTRACTS_LIST_QUERY_CATALOG,
             params=_CONTRACT_PARAMS,
@@ -661,6 +760,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             catalog=PAYMENT_PLANS_LIST_QUERY_CATALOG,
             params=_PLAN_PARAMS,
             legacy_sorts=frozenset(_PLAN_PARAMS) - {"owner_id"},
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "payment": RecordObject(
             resource="payment",
@@ -689,6 +789,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
                     "created_time",
                 }
             ),
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "invoice": RecordObject(
             resource="invoice",
@@ -718,6 +819,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
                 }
             ),
             customer_param="customer_id",
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "license": RecordObject(
             resource="license",
@@ -830,6 +932,26 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
 )
 
 
+# The closed vocabularies of enum-like filter parameters the list endpoints accept, with the label a
+# salesperson reads; the catalog hands them to the model so an enum filter is chosen, not guessed.
+FILTER_VOCABULARY: Mapping[tuple[str, str], tuple[tuple[str, str], ...]] = MappingProxyType(
+    {
+        ("follow_up_task", "due_window"): (
+            (FOLLOW_UP_TASK_DUE_WINDOW_TODAY, "今天到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW, "明天到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK, "本周到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK, "下周到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE, "已逾期"),
+        ),
+        ("approval", "tab"): (
+            ("pending", "待我审批"),
+            ("processed", "我已处理"),
+            ("submitted", "我提交的"),
+            ("cc", "抄送我的"),
+        ),
+    }
+)
+
 _LEGACY_SPECS: Mapping[str, tuple[tuple[_FieldSpec, ...], str, str, bool]] = MappingProxyType(
     {
         # resource: (fields, business date, verify route, customer required)
@@ -837,6 +959,7 @@ _LEGACY_SPECS: Mapping[str, tuple[tuple[_FieldSpec, ...], str, str, bool]] = Map
         "deployment_info": (_DEPLOYMENT_FIELDS, "created_time", "Customers", True),
         "customer_activity": (_ACTIVITY_FIELDS, "occurred_at", "Customers", True),
         "follow_up_task": (_TASK_FIELDS, "due_at", "CustomerTracking", False),
+        "completed_work": (_COMPLETED_WORK_FIELDS, "occurred_at", "CustomerTracking", False),
     }
 )
 _LEGACY_LABELS: Mapping[str, str] = MappingProxyType(
@@ -845,24 +968,32 @@ _LEGACY_LABELS: Mapping[str, str] = MappingProxyType(
         "deployment_info": "部署信息",
         "customer_activity": "客户活动",
         "follow_up_task": "跟进任务",
+        "completed_work": "已完成工作",
     }
 )
 
 
 def _legacy_object(resource: str) -> RecordObject:
-    """The four customer-scoped lists the 2.0 adapters already serve; capabilities come from the query catalog."""
+    """Lists the 2.0 adapters already serve; capabilities come from the query catalog."""
 
     definition = CRMQueryCatalog().resolve(resource)  # type: ignore[arg-type]
     specs, business_date, verify_route, customer_required = _LEGACY_SPECS[resource]
     params = MappingProxyType(
         {key: _P(key, frozenset(ops), legacy_only=False) for key, ops in definition.filterable_fields.items()}
     )
-    access = _TASK_ACCESS if resource == "follow_up_task" else _CUSTOMER_ACCESS
+    access = (
+        _TASK_ACCESS
+        if resource == "follow_up_task"
+        else _COMPLETED_WORK_ACCESS
+        if resource == "completed_work"
+        else _CUSTOMER_ACCESS
+    )
     display_field = {
         "contact": "name",
         "deployment_info": "deployment_name",
         "customer_activity": "title",
         "follow_up_task": "title",
+        "completed_work": "title",
     }[resource]
     return RecordObject(
         resource=cast("CRMResource", resource),
@@ -871,7 +1002,7 @@ def _legacy_object(resource: str) -> RecordObject:
         pagination="skip_limit",
         response=TypeAdapter(list[dict[str, object]]),
         items_key=None,
-        id_field="public_id" if resource == "follow_up_task" else "id",
+        id_field={"follow_up_task": "public_id", "completed_work": "fact_id"}.get(resource, "id"),
         display_field=display_field,
         specs=specs,
         default_sort=next(iter(definition.sortable_fields), business_date),
@@ -960,6 +1091,7 @@ def record_object(resource: str) -> RecordObject | None:
 
 __all__ = [
     "COMMITMENT_OBJECT",
+    "FILTER_VOCABULARY",
     "LEGACY_RECORD_OBJECTS",
     "RECORD_OBJECTS",
     "ParamField",

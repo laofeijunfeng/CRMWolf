@@ -39,7 +39,7 @@ const openRow = (row: EntityListRow): void => {
 <template>
   <ListCard
     density="compact"
-    :title="block.entity_type === 'customer' ? '公司列表' : '实体列表'"
+    :title="block.entity_type === 'customer' ? '客户列表' : '相关记录'"
     :items="rows"
     empty-text="没有符合条件的记录。"
     :row-interactive="(row: EntityListRow) => row.openable"

@@ -164,8 +164,8 @@ class AgentUIComposer:
         """A selected option whose query did not finish: the choice stands, only the query can be retried."""
 
         notice = NoticeBlock(
-            id="b_notice_bi_retry_1", type="notice", tone="warning", title="查询没完成 · 可以重试",
-            text=f"「{label}」这次没有查到结果。重试只重跑这项查询，不会再让你选口径。",  # noqa: RUF001
+            id="b_notice_bi_retry_1", type="notice", tone="warning", title="查询未完成",
+            text=f"「{label}」暂时没有查出结果，点击重试会按原口径重新查询。",  # noqa: RUF001
         )
         content = bi_plain_content([notice.model_dump(mode="json")])
         return AgentUIComposition(

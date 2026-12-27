@@ -33,7 +33,7 @@ from app.services.assistant.contracts import (
     TaskWaiting,
 )
 from app.services.assistant.conversation import ConversationService
-from app.services.assistant.loop.contracts import LoopResult, LoopTeamConventions, LoopUserPreferences
+from app.services.assistant.loop.contracts import LoopTeamConventions, LoopUserPreferences
 from app.services.assistant.reply_cards import (
     FALLBACK_REPLY_CARD_SPEC,
     REPLY_CARD_SPECS,
@@ -260,15 +260,6 @@ def test_parse_reply_category_rejects_unknown_values() -> None:
     assert parse_reply_category("unknown_category") is None
     assert parse_reply_category(None) is None
     assert parse_reply_category(123) is None
-class _StrayWaitAnswer:
-    """A wait answer that names no waiting task: the server answers on the card's state, category `cannot_handle`."""
-
-    async def run(self, db, **kwargs):
-        return LoopResult(
-            kind="answer_wait",
-            wait_answer={"target_wait_id": "ast_none", "answer_kind": "supplement"},
-            read_only=False,
-        )
 
 
 @pytest.mark.asyncio
@@ -281,8 +272,10 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
         "app.services.assistant.loop_context.build_loop_team_conventions",
         lambda *_args, **_kwargs: LoopTeamConventions(),
     )
-    service = ConversationService(loop_runner=_StrayWaitAnswer())
+    service = ConversationService()
     opened = service.open(db, team_id=1, user_id=2)
+    # User 2 lacks `customer:create`; the empty `/` entity shortcut hits DraftToolError(PERMISSION_DENIED)
+    # and persists reply_category="cannot_handle" on the entry.
     response = await service.submit_text(
         db,
         team_id=1,
@@ -291,10 +284,10 @@ async def test_persisted_reply_category_matches_between_live_submit_and_reload(d
             conversation_id=opened.public_id,
             client_request_id="req-cannot-handle-1",
             expected_version=opened.version,
-            text="把时间改成下午三点",
+            text="",
+            explicit_action="customer_create",
         ),
     )
-
     live_reply = response.conversation.messages[-1]
     assert live_reply.ui is not None
     assert [block.type for block in live_reply.ui.blocks] == ["notice"]

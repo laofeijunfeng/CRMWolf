@@ -2,7 +2,7 @@
 # ruff: noqa: RUF001 -- Tests use the exact Chinese UI copy.
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +29,8 @@ from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
 from app.models.sales_commitment import FollowUpTask
+from app.models.team import Team, UserTeam
+from app.models.user import User
 from app.schemas.assistant_conversation import (
     ConversationRecordRef,
     ConversationTextRequest,
@@ -70,6 +72,9 @@ def db(monkeypatch):
             FollowUpTask,
             Opportunity,
             Contract,
+            User,
+            Team,
+            UserTeam,
         )
     ]
     renamed_indexes = []
@@ -92,9 +97,12 @@ def db(monkeypatch):
         ],
     )
     with sessionmaker(bind=engine)() as session:
+        session.add(User(id=2, email="owner@example.com", name="测试销售"))
+        session.add(Team(id=1, name="测试团队", code="TEST01", owner_id=2))
+        session.add(UserTeam(user_id=2, team_id=1, current_team=True))
+        session.commit()
         yield session
     engine.dispose()
-
 
 class Loop:
     """Fake query loop: records every call and answers with the queued results in order."""
@@ -108,49 +116,33 @@ class Loop:
         return self.results.pop(0)
 
 
-def nominated(capability="activity"):
-    """The loop nominates one write capability; the server, not the model, decides what opens."""
-    return LoopResult(kind="nominate_write", write_nomination={"capability": capability}, read_only=False)
+def answering(reply="已处理"):
+    """Single-loop stub that answers directly without touching CRM."""
+    return Loop(LoopResult(kind="answer", text=reply, read_only=True))
 
 
-def nominating():
-    """The vehicle for a sentence that only records one communication."""
-    return Loop(nominated())
+class DraftCreatingLoop:
+    """Single-loop stub that creates a real ACTIVE draft task in DB and returns its public_id."""
 
-
-def supplement_result(task_public_id):
-    """The loop's nomination of a sentence as a supplement to that task's current wait."""
-    return LoopResult(
-        kind="answer_wait",
-        wait_answer={"target_wait_id": task_public_id, "answer_kind": "supplement"},
-        read_only=False,
-    )
-
-
-def supplementing(task_public_id):
-    return Loop(supplement_result(task_public_id))
-
-
-class FieldAnswerLoop:
-    """Answers the task's current wait with the sentence itself, the way the loop does: a field wait takes it
-    as the field's value (``next_follow_time``), a confirmation card takes it as a correction of that field."""
-
-    def __init__(self, task_public_id, field="next_follow_time"):
-        self.task_public_id = task_public_id
-        self.field = field
+    def __init__(self, reply="已整理好草稿，请核对。"):
+        self.reply = reply
         self.calls = []
+        self.created_task_public_ids = []
 
     async def run(self, db, **kwargs):
         self.calls.append(kwargs)
-        text = kwargs["question"]
-        waiting = getattr(kwargs.get("wait"), "waiting", None)
-        if getattr(waiting, "type", None) == "FIELD":
-            answer = {"answer_kind": "field_value", "value": text}
-        else:
-            answer = {"answer_kind": "correction", "field": self.field, "value": text, "quote": text}
+        draft = task(
+            db,
+            team_id=kwargs["team_id"],
+            user_id=kwargs["user_id"],
+            conversation_id=kwargs["conversation_id"],
+            goal=kwargs["question"] or "新沟通",
+        )
+        self.created_task_public_ids.append(draft.public_id)
         return LoopResult(
-            kind="answer_wait",
-            wait_answer={"target_wait_id": self.task_public_id, **answer},
+            kind="answer",
+            text=self.reply,
+            draft_task_public_id=draft.public_id,
             read_only=False,
         )
 
@@ -212,7 +204,7 @@ class _NoopVisionExtractor:
 
 
 def test_open_is_shared_by_owner_but_isolated_by_team_and_user(db):
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     one = service.open(db, team_id=1, user_id=2)
     assert service.open(db, team_id=1, user_id=2).public_id == one.public_id
     assert service.open(db, team_id=2, user_id=2).public_id != one.public_id
@@ -220,66 +212,42 @@ def test_open_is_shared_by_owner_but_isolated_by_team_and_user(db):
 
 
 async def test_new_turn_is_durable_and_retry_does_not_create_twice(db):
-    classifier = nominating()
+    classifier = DraftCreatingLoop()
     service = ConversationService(loop_runner=classifier)
     initial = service.open(db, team_id=1, user_id=2)
     req = text(initial)
     first = await service.submit_text(db, team_id=1, user_id=2, request=req)
     second = await service.submit_text(db, team_id=1, user_id=2, request=req)
-    assert first.submission.turn_id == second.submission.turn_id
-    assert db.query(AssistantTask).count() == db.query(AssistantTurn).count() == 1
+    assert first.conversation.messages == second.conversation.messages
+    assert db.query(AssistantTask).count() == 1
+    assert db.query(AssistantConversationEntry).count() == 1
     assert len(classifier.calls) == 1
     assert service.read(db, team_id=1, user_id=2, conversation_id=cid(db)).messages[0].text == req.text
 
 
 async def test_completed_task_does_not_swallow_next_communication(db):
     old = task(db, status="COMPLETED", committed_json=[{"kind": "customer_activity", "public_id": "act_old"}])
-    service = ConversationService(loop_runner=nominating())
+    loop = DraftCreatingLoop()
+    service = ConversationService(loop_runner=loop)
     initial = service.open(db, team_id=1, user_id=2)
     result = await service.submit_text(db, team_id=1, user_id=2, request=text(initial))
-    assert result.submission.task_public_id != old.public_id
+    assert result.conversation.focused_task is not None
+    assert result.conversation.focused_task.public_id != old.public_id
     db.refresh(old)
     assert old.status == "COMPLETED" and old.committed_json[0]["public_id"] == "act_old"
-
-
-async def test_field_reply_uses_current_signed_wait_but_new_event_keeps_old_draft(db):
-    old = task(
-        db,
-        waiting_type="FIELD",
-        waiting_field="customer",
-        waiting_json={"action_id": "signed-customer", "payload": {"question_id": "q_customer", "prompt": "客户名称？"}},
-        version=3,
-    )
-    classifier = FieldAnswerLoop(old.public_id)
-    service = ConversationService(loop_runner=classifier)
-    state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "睿狐科技", "field-reply")
-    )
-    assert response.submission.input.kind == "submit_field"
-    assert response.submission.input.action_id == "signed-customer"
-    assert response.submission.input.expected_version == 3
-    service = ConversationService(loop_runner=nominating())
-    next_one = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(response.conversation, "今天与另一客户讨论采购", "another-event")
-    )
-    assert next_one.submission.task_public_id != old.public_id
-    db.refresh(old)
-    assert old.status == "ACTIVE" and old.waiting_field == "customer"
 
 
 async def test_stale_window_and_changed_retry_are_rejected_without_duplicate_turn(db):
     from app.crud.assistant_conversation import ConversationConflict
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     with pytest.raises(ConversationConflict):
         await service.submit_text(db, team_id=1, user_id=2, request=text(state, "另一件", "stale-window"))
     with pytest.raises(ConversationConflict):
         await service.submit_text(db, team_id=1, user_id=2, request=text(state, "换掉内容"))
-    assert db.query(AssistantTurn).count() == 1
-
+    assert db.query(AssistantConversationEntry).count() == 1
 
 async def test_model_error_fails_closed_and_releases_conversation(db):
     from app.services.assistant.failure_contract import AssistantFailureCode
@@ -298,12 +266,12 @@ async def test_model_error_fails_closed_and_releases_conversation(db):
     assert response.conversation.pending_choice is None
     assert response.conversation.has_pending_request is False
     message = response.conversation.messages[-1]
-    assert message.text == "模型服务响应超时，本次没有写入客户活动。"
+    assert message.text == "助手响应超时，本次未写入 CRM，请稍后重试。"
     assert message.ui is not None
     error = message.ui.blocks[0]
     assert error.type == "error"
     assert error.code == "UPSTREAM_TIMEOUT"
-    assert error.title == "模型服务响应超时"
+    assert error.title == "处理超时"
     assert error.retryable is True
     assert error.trace_id is not None
     assert message.ui.suggested_actions[0].action_id == f"retry:{error.trace_id}"
@@ -321,7 +289,7 @@ async def test_model_error_fails_closed_and_releases_conversation(db):
 
 def test_history_paginates_more_than_fifty_entries_without_cross_owner_data(db):
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     for i in range(65):
@@ -365,7 +333,7 @@ async def test_reopen_recovers_persisted_text_after_process_crash(db):
     from app.crud import assistant_conversation as crud
     from app.utils.time import business_now
 
-    classifier = nominating()
+    classifier = DraftCreatingLoop("已恢复处理")
     service = ConversationService(loop_runner=classifier)
     state = service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
@@ -381,12 +349,11 @@ async def test_reopen_recovers_persisted_text_after_process_crash(db):
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
     response = await service.resume(db, team_id=1, user_id=2, conversation_id=cid(db))
-    assert response.submission is not None
     assert not response.conversation.has_pending_request
-    assert response.submission.input.text == "原句"
+    assert len(classifier.calls) == 1
+    assert classifier.calls[0]["question"] == "原句"
     assert db.query(AssistantTask).count() == 1
     assert not service.open(db, team_id=1, user_id=3).has_pending_request
-
 
 async def test_command_recovers_after_acceptance_before_link_without_replaying_write(db, monkeypatch):
     from datetime import timedelta
@@ -396,7 +363,7 @@ async def test_command_recovers_after_acceptance_before_link_without_replaying_w
     from app.utils.time import business_now
 
     old = task(db)
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     original = module.accept_submit
 
@@ -421,49 +388,6 @@ async def test_command_recovers_after_acceptance_before_link_without_replaying_w
     assert response.submission.turn_id == db.query(AssistantTurn).one().public_id
     assert db.query(AssistantTurn).count() == 1
     assert not response.conversation.has_pending_request
-
-
-def test_kind_change_is_versioned_durable_and_idempotent(db):
-    from app.schemas.assistant_conversation import ConversationKindRequest
-
-    old = task(db, version=3)
-    service = ConversationService(loop_runner=nominating())
-    state = service.open(db, team_id=1, user_id=2)
-    req = ConversationKindRequest(
-        task_public_id=old.public_id,
-        kind="ONLINE_MEETING",
-        task_version=3,
-        conversation_id=state.public_id,
-        expected_version=state.version,
-        client_request_id="kind-001",
-    )
-    result = service.change_kind(db, team_id=1, user_id=2, request=req)
-    replay = service.change_kind(db, team_id=1, user_id=2, request=req)
-    assert result.conversation.messages == replay.conversation.messages
-    assert result.conversation.focused_task.activity_kind == "ONLINE_MEETING"
-    assert any(m.text == "改为线上会议" for m in result.conversation.messages)
-    assert "已切换为线上会议" in service.open(db, team_id=1, user_id=2).messages[-1].text
-    assert db.query(AssistantAction).filter_by(action="change_kind").count() == 1
-
-
-def test_stale_kind_change_releases_lease_without_changing_draft(db):
-    from app.schemas.assistant_conversation import ConversationKindRequest
-
-    old = task(db, version=3)
-    service = ConversationService(loop_runner=nominating())
-    state = service.open(db, team_id=1, user_id=2)
-    req = ConversationKindRequest(
-        task_public_id=old.public_id,
-        kind="ONLINE_MEETING",
-        task_version=2,
-        conversation_id=state.public_id,
-        expected_version=state.version,
-        client_request_id="kind-stale",
-    )
-    response = service.change_kind(db, team_id=1, user_id=2, request=req)
-    assert not response.conversation.has_pending_request
-    db.refresh(old)
-    assert old.activity_kind is None and old.version == 3
 
 
 def test_legacy_cards_require_real_frozen_payload_and_receipts_require_evidence(db):
@@ -517,7 +441,7 @@ def test_legacy_cards_require_real_frozen_payload_and_receipts_require_evidence(
     for data in actions:
         db.add(AssistantAction(team_id=1, task_id=old.id, **data))
     db.commit()
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     assert any(m.text == "线上会议" for m in state.messages)
     assert any(m.text == "客户名称：旧客户" for m in state.messages)
@@ -547,7 +471,7 @@ async def test_command_labels_never_expose_customer_or_kind_ids(db):
             },
         },
     )
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     request = ConversationCommandRequest(
         task_public_id=old.public_id,
@@ -564,31 +488,6 @@ async def test_command_labels_never_expose_customer_or_kind_ids(db):
     response = await service.command(db, team_id=1, user_id=2, request=request)
     assert any(m.text == "可读客户" for m in response.conversation.messages)
     assert not any(m.text == "cus_opaque" for m in response.conversation.messages)
-
-
-@pytest.mark.parametrize(
-    "wait_type,field_name",
-    [("FIELD", "next_action"), ("ACTIVITY_KIND", "activity_kind"), ("OBJECT_SELECTION", "customer")],
-)
-async def test_general_supplement_is_not_forced_into_a_waiting_field(db, wait_type, field_name):
-    old = task(
-        db,
-        version=3,
-        waiting_type=wait_type,
-        waiting_field=field_name,
-        waiting_json={"action_id": "old-question", "payload": {"question_id": "q_old", "prompt": "原问题"}},
-    )
-    service = ConversationService(loop_runner=supplementing(old.public_id))
-    state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "补充一个背景：客户完成安全测评", "supplement-facts")
-    )
-    assert response.submission.task_public_id == old.public_id
-    assert response.submission.input.kind == "text"
-    assert response.submission.input.action_id is None
-    db.refresh(old)
-    assert old.waiting_type is None
-    assert old.draft_json["next_action"]["status"] == "MISSING"
 
 
 
@@ -628,7 +527,7 @@ def test_bootstrapped_live_frozen_card_is_not_rendered_twice(db):
         )
     )
     db.commit()
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     cards = [m for m in state.messages if m.task and m.task.waiting]
     assert len(cards) == 1
@@ -639,7 +538,7 @@ def test_proposal_confirmation_does_not_forge_another_activity_written_receipt(d
     from app.services.assistant.presentation import task_view
 
     old = task(db, committed_json=[{"kind": "customer_activity", "public_id": "act_already"}])
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     for i, field_name in enumerate(["activity_write", "proposal:follow_up_task_create"]):
@@ -694,7 +593,7 @@ def test_post_write_proposal_warning_is_not_normal_completion(db):
 
     receipt = {"kind": "customer_activity", "public_id": "1"}
     row = task(db, committed_json=[receipt])
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     snapshot = task_view(row, db).model_dump(mode="json")
@@ -763,7 +662,7 @@ def test_structured_disposition_event_preserves_batch_projection_and_activity_re
         },
         committed_json=[{"kind": "customer_activity", "public_id": "act_source"}],
     )
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     request = AssistantRequest(
@@ -828,7 +727,7 @@ async def test_expired_root_reclaim_does_not_restart_the_model(db):
     conv.lease_expires_at = business_now() - timedelta(seconds=1)
     db.commit()
 
-    classifier = nominating()
+    classifier = answering()
     result = await ConversationService(loop_runner=classifier).resume(db, team_id=1, user_id=2, conversation_id=cid(db))
     assert classifier.calls == []
     assert result.submission is None
@@ -858,7 +757,8 @@ def test_first_open_does_not_import_another_windows_accepted_input_twice(db, mon
     from app.crud import assistant_conversation as crud
 
     old = task(db, goal="原有旧稿")
-    service = ConversationService(loop_runner=nominating())
+    loop = DraftCreatingLoop()
+    service = ConversationService(loop_runner=loop)
     bootstrap = crud.bootstrap_active
     content = "另一个窗口已经接受的新沟通"
     accepted_id = None
@@ -870,7 +770,7 @@ def test_first_open_does_not_import_another_windows_accepted_input_twice(db, mon
             accepted = asyncio.run(
                 service.submit_text(second, team_id=1, user_id=2, request=text(opened, content))
             )
-            accepted_id = accepted.submission.task_public_id
+            accepted_id = accepted.conversation.focused_task.public_id
         bootstrap(session, conversation)
 
     monkeypatch.setattr(crud, "bootstrap_active", submit_from_second_window)
@@ -878,14 +778,12 @@ def test_first_open_does_not_import_another_windows_accepted_input_twice(db, mon
     assert [m.text for m in result.messages if m.role == "user"].count(content) == 1
     assert result.focused_task.public_id == accepted_id
     assert db.query(AssistantConversationEntry).count() == 1
-    assert db.query(AssistantTurn).count() == 1
     db.refresh(old)
     assert old.status == "ACTIVE"
 
-
 def test_single_broken_history_projection_keeps_other_entries_readable(db, monkeypatch):
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     db.add_all(
@@ -930,7 +828,7 @@ def test_schema_mismatch_is_not_downgraded_to_a_broken_history_entry(db, monkeyp
     from sqlalchemy.exc import OperationalError
 
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     db.add(
@@ -955,78 +853,78 @@ def test_schema_mismatch_is_not_downgraded_to_a_broken_history_entry(db, monkeyp
         service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
 
 
-MONTH_TEXT = "叶老师反馈本月底会完成；等 30 号再联系叶老师"
+TWO_STEPS_TEXT = "下周三找陈老师，下个月 5 号给客户发报价"
 
 
-def month_ambiguity(db):
+def two_next_steps(db):
+    """A record whose reading left two possible next steps: the server asks which one is the next step."""
     from datetime import datetime
 
+    from app.services.assistant.action_evidence import SourceSegment
     from app.services.assistant.contracts import DraftField
-    from app.services.assistant.temporal_evidence import attach_model_evidence, find_time_spans, temporal_waiting
+    from app.services.assistant.llm_contracts import ActivityReading, TimeSlotReading
+    from app.services.assistant.temporal_evidence import temporal_waiting
+    from app.services.assistant.time_reading import attach_reading_evidence
 
-    spans = find_time_spans(MONTH_TEXT)
-    mentions = []
-    actions = []
-    for index, span in enumerate(spans):
-        mentions.append(
-            {
-                "raw_text": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-                "kind": span.kind,
-                "role": "OTHER",
-                "owner": "",
-                "action_ref": f"a{index}",
-                "confidence": 0.9,
-            }
-        )
-        actions.append(
-            {
-                "action_ref": f"a{index}",
-                "owner_role": "SALES",
-                "owner_text": "我",
-                "action_text": "完成准备" if span.kind == "MONTH_SEGMENT" else "联系叶老师",
-                "action_status": "PLANNED",
-                "evidence_quote": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-            }
-        )
     draft = TaskDraft(
-        content=DraftField(status="CANDIDATE", value=MONTH_TEXT),
-        content_json={"content": MONTH_TEXT},
-        source_segments=[MONTH_TEXT],
+        content=DraftField(status="CANDIDATE", value=TWO_STEPS_TEXT),
+        content_json={"content": TWO_STEPS_TEXT},
+        source_segments=[TWO_STEPS_TEXT],
+        source_records=[
+            SourceSegment(segment_id="seg_steps", text=TWO_STEPS_TEXT, recorded_at=datetime(2026, 11, 26, 10))
+        ],
         quality_score=DraftField(status="CANDIDATE", value="80"),
     )
-    attach_model_evidence(
+    attach_reading_evidence(
         draft,
-        segment_id="seg_month",
-        segment_text=MONTH_TEXT,
-        anchor=datetime(2026, 10, 27, 15, 0),
-        mentions=mentions,
-        actions=actions,
+        ActivityReading(
+            kind="OTHER_FOLLOW_UP",
+            next_follow_time=TimeSlotReading(raw_text="下周三", week_offset=1, weekday=3, action_text="找陈老师"),
+        ),
+        source_text=TWO_STEPS_TEXT,
+    )
+    bundle = draft.content_json["temporal_evidence"]
+    bundle["actions"].append(
+        {
+            **bundle["actions"][0],
+            "action_id": "act_quote",
+            "action_text": "给客户发报价",
+            "temporal_mention_id": "tm_quote",
+            "evidence_quote": "下个月 5 号",
+            "quote_start": 7,
+            "quote_end": 14,
+        }
+    )
+    bundle["mentions"].append(
+        {
+            **bundle["mentions"][0],
+            "mention_id": "tm_quote",
+            "raw_text": "下个月 5 号",
+            "action_id": "act_quote",
+            "kind": "RELATIVE_MONTH",
+            "quote_start": 7,
+            "quote_end": 14,
+            "resolved_at": "2026-12-05T00:00:00",
+            "source_quotes": [],
+        }
     )
     spec = temporal_waiting(draft)
-    assert spec is not None
+    assert spec is not None and spec["reason"] == "PRIMARY"
     row = task(
         db,
-        goal=MONTH_TEXT,
+        goal=TWO_STEPS_TEXT,
         version=3,
         activity_kind="FOLLOW_UP",
         draft_json=draft.model_dump(mode="json"),
         waiting_type="FIELD",
         waiting_field="temporal_choice",
         waiting_json={
-            "action_id": "awa_month",
+            "action_id": "awa_primary",
             "payload": {
-                "question_id": "q_month",
+                "question_id": "q_primary",
                 "prompt": spec["prompt"],
                 "candidates": spec["candidates"],
-                "temporal_target": {
-                    "mention_id": spec["mention_id"],
-                    "business_action_id": spec["business_action_id"],
-                    "reason": spec["reason"],
-                },
+                "temporal_target": {"reason": "PRIMARY", "time_role": "SALES_FOLLOW_UP"},
             },
         },
     )
@@ -1034,7 +932,7 @@ def month_ambiguity(db):
 
 
 def temporal_command(
-    conversation, public_id, key, *, choice=None, text_value=None, action_id="awa_month", task_version=3
+    conversation, public_id, key, *, choice=None, text_value=None, action_id="awa_primary", task_version=3
 ):
     from app.schemas.assistant import SubmitInputRequest
     from app.schemas.assistant_conversation import ConversationCommandRequest
@@ -1060,103 +958,57 @@ async def execute_accepted_turn(db, monkeypatch, turn_public_id):
     from app.services.assistant.coordinator import AssistantCoordinator
     from app.services.assistant.turns import execute_turn
 
-    class NoChooser:
-        async def choose(self, current):
-            raise AssertionError(f"time choice must not replan task {current.public_id}")
-
-    monkeypatch.setattr("app.api.assistant._coordinator", AssistantCoordinator(NoChooser()))
+    monkeypatch.setattr("app.api.assistant._coordinator", AssistantCoordinator())
     turn = db.query(AssistantTurn).filter_by(public_id=turn_public_id).one()
     await execute_turn(turn.id, factory=sessionmaker(bind=db.get_bind()))
     db.expire_all()
 
 
-def assert_october_follow_up(row):
-    from datetime import datetime
-
+def assert_next_step(row, action_id: str, expected):
     from app.services.assistant.task_state import load_draft, load_waiting
     from app.services.assistant.temporal_evidence import resolved_sales_follow_up, temporal_waiting
 
     draft = load_draft(row)
     assert temporal_waiting(draft) is None
-    resolved, granularity = resolved_sales_follow_up(draft)
-    assert (resolved, granularity) == (datetime(2026, 10, 30), "DATE")
+    assert draft.content_json["temporal_evidence"]["primary_action_id"] == action_id
+    assert resolved_sales_follow_up(draft) == (expected, "DATE")
     waiting = load_waiting(row)
     assert waiting is not None and waiting.field == "customer"
 
 
-@pytest.mark.parametrize("answer", ["本月 30 号", "本月30号"])
-async def test_temporal_month_text_maps_through_the_message_entry(db, monkeypatch, answer):
-    row, _spec = month_ambiguity(db)
-    service = ConversationService(
-        loop_runner=FieldAnswerLoop(row.public_id)
-    )
-    state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, answer, f"month-text-{answer}")
-    )
-    assert response.submission is not None
-    assert response.submission.input.kind == "submit_field"
-    assert response.submission.input.choice is None
-    assert response.submission.input.text == answer
-    assert any(message.text == answer for message in response.conversation.messages)
-    await execute_accepted_turn(db, monkeypatch, response.submission.turn_id)
-    db.refresh(row)
-    assert_october_follow_up(row)
-    assert db.query(AssistantTurn).filter_by(public_id=response.submission.turn_id).one().status == "SUCCEEDED"
-
-
-async def test_independent_action_supplement_does_not_answer_pending_date(db):
-    row, _spec = month_ambiguity(db)
-    original_draft = dict(row.draft_json)
-    service = ConversationService(loop_runner=supplementing(row.public_id))
-    opened = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(
-        db,
-        team_id=1,
-        user_id=2,
-        request=text(opened, "另外客户12月6号付款", "independent-customer-action"),
-    )
-    assert response.submission is not None
-    assert response.submission.input.kind == "text"
-    assert response.submission.input.action_id is None
-    db.refresh(row)
-    assert row.waiting_type is None
-    assert row.draft_json == original_draft
-
-
-async def test_temporal_month_button_enters_a_durable_turn_and_keeps_the_label(db, monkeypatch):
-    row, spec = month_ambiguity(db)
+async def test_the_next_step_button_enters_a_durable_turn_and_keeps_the_label(db, monkeypatch):
+    row, spec = two_next_steps(db)
     choice_id = spec["candidates"][0]["id"]
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
-    request = temporal_command(state, row.public_id, "month-button", choice=choice_id)
+    request = temporal_command(state, row.public_id, "next-step-button", choice=choice_id)
     response = await service.command(db, team_id=1, user_id=2, request=request)
     replay = await service.command(db, team_id=1, user_id=2, request=request)
     assert response.submission is not None and replay.submission is not None
     assert response.submission.turn_id == replay.submission.turn_id
     assert response.submission.input.choice == choice_id
     assert db.query(AssistantTurn).count() == 1
-    assert any(message.text == "本月30号" for message in response.conversation.messages)
+    assert any(message.text == "找陈老师（2026-12-02）" for message in response.conversation.messages)
     assert not any(message.text == choice_id for message in response.conversation.messages)
     await execute_accepted_turn(db, monkeypatch, response.submission.turn_id)
     db.refresh(row)
-    assert_october_follow_up(row)
+    assert_next_step(row, choice_id.removeprefix("primary:"), datetime(2026, 12, 2))
     assert row.waiting_field != "temporal_choice"
 
 
-async def test_temporal_choice_failures_do_not_write_a_date(db, monkeypatch):
+async def test_next_step_choice_failures_do_not_write_a_date(db, monkeypatch):
     from app.services.assistant.task_state import load_draft
     from app.services.assistant.temporal_evidence import resolved_sales_follow_up
 
-    row, spec = month_ambiguity(db)
+    row, spec = two_next_steps(db)
     choice_id = spec["candidates"][0]["id"]
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     rejected = [
-        ("month-unknown", {"choice": "tm_missing:0"}),
-        ("month-stale-action", {"choice": choice_id, "action_id": "awa_old"}),
-        ("month-stale-version", {"choice": choice_id, "task_version": 2}),
-        ("month-both", {"choice": choice_id, "text_value": "本月30号"}),
+        ("next-step-unknown", {"choice": "primary:act_missing"}),
+        ("next-step-stale-action", {"choice": choice_id, "action_id": "awa_old"}),
+        ("next-step-stale-version", {"choice": choice_id, "task_version": 2}),
+        ("next-step-both", {"choice": choice_id, "text_value": "找陈老师（2026-12-02）"}),
     ]
     for key, options in rejected:
         response = await service.command(
@@ -1174,48 +1026,20 @@ async def test_temporal_choice_failures_do_not_write_a_date(db, monkeypatch):
     resolved, granularity = resolved_sales_follow_up(load_draft(row))
     assert (resolved, granularity) == (None, "UNKNOWN")
 
-    classifier = FieldAnswerLoop(row.public_id)
-    service = ConversationService(loop_runner=classifier)
-    opened = service.open(db, team_id=1, user_id=2)
-    unmapped = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(opened, "2026-10-30", "month-unmapped")
-    )
-    assert unmapped.submission is not None
-    await execute_accepted_turn(db, monkeypatch, unmapped.submission.turn_id)
-    db.refresh(row)
-    assert_october_follow_up(row)
-
-
-async def test_duplicate_temporal_labels_do_not_guess(db, monkeypatch):
-    row = task(
+    # The question is which act is the next step: a raw date text does not answer it, so the choice stays as it was.
+    unmapped = await service.command(
         db,
-        version=2,
-        waiting_type="FIELD",
-        waiting_field="temporal_choice",
-        waiting_json={
-            "action_id": "awa_dup",
-            "payload": {
-                "question_id": "q_dup",
-                "prompt": "请选择时间",
-                "candidates": [
-                    {"id": "tm_one:0", "label": "本月30号"},
-                    {"id": "tm_two:0", "label": "本月 30 号"},
-                ],
-            },
-        },
+        team_id=1,
+        user_id=2,
+        request=temporal_command(state, row.public_id, "next-step-unmapped", text_value="2026-12-05"),
     )
-    service = ConversationService(
-        loop_runner=FieldAnswerLoop(row.public_id)
-    )
-    state = service.open(db, team_id=1, user_id=2)
-    response = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "本月30号", "month-dup"))
-    assert response.submission is not None
-    await execute_accepted_turn(db, monkeypatch, response.submission.turn_id)
+    if unmapped.submission is not None:
+        await execute_accepted_turn(db, monkeypatch, unmapped.submission.turn_id)
     db.refresh(row)
-    assert row.waiting_field == "content"
-    assert row.waiting_json["action_id"] != "awa_dup"
+    draft = load_draft(row)
+    assert row.waiting_field == "temporal_choice"
+    assert resolved_sales_follow_up(draft) == (None, "UNKNOWN")
     assert row.committed_json == []
-    assert row.draft_json["next_follow_time"]["status"] == "MISSING"
 
 
 async def test_other_waiting_inputs_keep_their_existing_constraints(db):
@@ -1226,7 +1050,7 @@ async def test_other_waiting_inputs_keep_their_existing_constraints(db):
         waiting_field="content",
         waiting_json={"action_id": "awa_content", "payload": {"question_id": "q_content", "prompt": "补充内容"}},
     )
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     state = service.open(db, team_id=1, user_id=2)
     rejected = await service.command(
         db,
@@ -1318,7 +1142,7 @@ async def test_root_configuration_failure_has_no_retry_and_hides_provider_text(d
     state = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     message = response.conversation.messages[-1]
-    assert message.text == "模型配置暂不可用，本次没有写入客户活动，请联系管理员。"
+    assert message.text == "助手服务未配置完成，本次未写入 CRM，请联系管理员。"
     assert message.ui is not None
     assert message.ui.blocks[0].retryable is False
     assert message.ui.suggested_actions == []
@@ -1380,7 +1204,7 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
             self.deadlines.append(failure_contract.capture_attempt_deadline())
             if self.calls == 1:
                 raise AssistantLLMError("down", code=AssistantFailureCode.UPSTREAM_UNAVAILABLE)
-            return nominated()
+            return LoopResult(kind="answer", text="重试成功", read_only=True)
 
     classifier = Once()
     service = ConversationService(loop_runner=classifier)
@@ -1409,7 +1233,7 @@ async def test_root_retry_reuses_the_same_entry_and_rejects_a_second_claim(db):
     assert entry.command_json["operation"] == "text"
     assert entry.command_json["text"] == original[4]["text"]
     assert entry.error_code is None
-    assert retried.submission is not None
+    assert retried.conversation.messages[-1].text == "重试成功"
     assert classifier.calls == 2
     first, retry = classifier.deadlines
     assert first is not None and retry is not None and retry > first
@@ -1450,7 +1274,7 @@ async def test_root_retry_failure_updates_the_original_entry(db):
     assert entry.error_code == "MODEL_OUTPUT_INVALID"
     assert entry.state == "READY"
     assert again.conversation.has_pending_request is False
-    assert again.conversation.messages[-1].text == "模型返回结果格式异常，本次没有写入客户活动。"
+    assert again.conversation.messages[-1].text == "整理结果异常，本次未写入 CRM，请重试。"
     assert db.query(AssistantTask).count() == 0
 
 
@@ -1462,26 +1286,18 @@ async def test_lost_root_lease_is_not_stored_as_model_failure(db):
 
     class Slow:
         async def run(self, db, **kwargs):
-            return nominated()
+            conv = owner_conversation(db)
+            conv.lease_expires_at = business_now() - timedelta(seconds=1)
+            db.commit()
+            return LoopResult(kind="answer", text="慢结果", read_only=True)
 
     service = ConversationService(loop_runner=Slow())
     state = service.open(db, team_id=1, user_id=2)
     conversation = owner_conversation(db)
 
-    real_save = crud.save
+    with pytest.raises(crud.ConversationConflict):
+        await service.submit_text(db, team_id=1, user_id=2, request=text(state))
 
-    def expire(db, conversation, entry, **kwargs):
-        conversation.lease_expires_at = business_now() - timedelta(seconds=1)
-        db.commit()
-        return real_save(db, conversation, entry, **kwargs)
-
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(crud, "save", expire)
-    try:
-        with pytest.raises(crud.ConversationConflict):
-            await service.submit_text(db, team_id=1, user_id=2, request=text(state))
-    finally:
-        monkeypatch.undo()
     entry = db.query(AssistantConversationEntry).one()
     assert entry.error_code is None
     assert entry.state == "ROUTING"
@@ -1493,7 +1309,7 @@ async def test_request_status_answers_lost_response_without_writing(db):
     from app.crud import assistant_conversation as crud
     from app.utils.time import business_now
 
-    classifier = nominating()
+    classifier = answering("已恢复并保存")
     service = ConversationService(loop_runner=classifier)
     initial = service.open(db, team_id=1, user_id=2)
     req = text(initial, key="request-lost")
@@ -1531,16 +1347,8 @@ async def test_request_status_answers_lost_response_without_writing(db):
 
     # Resending the same key resumes the stalled entry instead of creating another one.
     resumed = await service.submit_text(db, team_id=1, user_id=2, request=req)
-    assert resumed.submission is not None
+    assert resumed.submission is None
     assert db.query(AssistantConversationEntry).count() == 1
-    turn = db.query(AssistantTurn).one()
-    assert turn.status == "PENDING"
-    assert service.request_status(
-        db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost"
-    ).state == "running"
-
-    turn.status = "SUCCEEDED"
-    db.commit()
     saved = service.request_status(db, team_id=1, user_id=2, conversation_id=cid(db), client_request_id="request-lost")
     assert saved.state == "saved"
     assert saved.conversation.messages[0].text == req.text
@@ -1552,7 +1360,7 @@ async def test_request_status_never_offers_a_resend_the_server_would_refuse(db):
     from app.crud import assistant_conversation as crud
     from app.utils.time import business_now
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     initial = service.open(db, team_id=1, user_id=2)
     conv = owner_conversation(db)
     entry, _, _ = crud.claim(
@@ -1581,7 +1389,7 @@ async def test_request_status_never_offers_a_resend_the_server_would_refuse(db):
 async def test_request_status_is_owner_scoped(db):
     from app.crud.assistant_conversation import ConversationConflict
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     initial = service.open(db, team_id=1, user_id=2)
     await service.submit_text(db, team_id=1, user_id=2, request=text(initial, key="request-mine"))
     foreign = service.open(db, team_id=1, user_id=3)
@@ -1610,7 +1418,7 @@ async def test_stale_second_request_is_rejected_and_reports_none(db):
     """Two tabs sending from the same version: the stale one stores nothing, so it may be resent."""
     from app.crud.assistant_conversation import ConversationConflict
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     initial = service.open(db, team_id=1, user_id=2)
     await service.submit_text(db, team_id=1, user_id=2, request=text(initial, key="request-first"))
     with pytest.raises(ConversationConflict):
@@ -1625,7 +1433,7 @@ async def test_stale_second_request_is_rejected_and_reports_none(db):
 
 
 async def test_double_click_with_same_key_saves_once(db):
-    classifier = nominating()
+    classifier = answering()
     service = ConversationService(loop_runner=classifier)
     initial = service.open(db, team_id=1, user_id=2)
     req = text(initial, key="request-double")
@@ -1638,7 +1446,6 @@ async def test_double_click_with_same_key_saves_once(db):
     assert len(failures) < len(results)
     assert all("仍在处理中" in str(item) for item in failures)
     assert db.query(AssistantConversationEntry).count() == 1
-    assert db.query(AssistantTurn).count() == 1
     assert len(classifier.calls) == 1
 
 
@@ -1679,7 +1486,7 @@ async def test_workflow_mention_of_unviewable_customer_rejects_the_send(db, monk
     )
     db.commit()
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=answering())
     initial = service.open(db, team_id=1, user_id=2)
     # The write intake rejects a customer the caller may not even read: nothing is claimed, so nothing is created.
     from app.crud.assistant_conversation import ConversationConflict
@@ -1741,3 +1548,25 @@ async def test_loop_result_projects_process_and_reanswer_actions(db):
     assert any(block.type == "process" for block in message.ui.blocks)
     assert any(block.type == "text" for block in message.ui.blocks)
     assert any(action.type == "reanswer" for action in message.ui.suggested_actions)
+
+
+@pytest.mark.asyncio
+async def test_choose_returns_conflict_after_boundary_choice_retirement(db):
+    from app.crud.assistant_conversation import ConversationConflict
+    from app.schemas.assistant_conversation import ConversationChoiceRequest
+
+    service = ConversationService(loop_runner=answering())
+    opened = service.open(db, team_id=1, user_id=2)
+    with pytest.raises(ConversationConflict):
+        await service.choose(
+            db,
+            team_id=1,
+            user_id=2,
+            request=ConversationChoiceRequest(
+                conversation_id=opened.public_id,
+                entry_id="acm_stale_choice",
+                choice="NEW",
+                expected_version=opened.version,
+                client_request_id="choose-retired-001",
+            ),
+        )

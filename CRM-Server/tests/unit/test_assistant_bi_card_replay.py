@@ -169,7 +169,8 @@ def test_an_issued_clarification_only_takes_its_own_live_option():
 
 @pytest.mark.asyncio
 async def test_a_caliber_card_click_replays_without_a_model_and_its_refinements_replay_the_same_way(
-    contract_reader, db  # noqa: F811 -- db fixture
+    db,  # noqa: F811 -- contract_reader must patch after db's own permission stub, so it comes last
+    contract_reader,
 ):
     conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
     _record, ask = registered_ask(conversation.id)

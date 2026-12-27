@@ -21,6 +21,7 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.models.assistant import AssistantAction, AssistantTask
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.schemas.assistant_conversation import ConversationAttachmentRef
 from app.services import file_storage as file_storage_module
@@ -49,17 +50,15 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
 
 
 class _Root:
-    """The loop for a send with a screenshot: it nominates a write capability and keeps the text it judged."""
+    """Single-loop stub that records the vision-enriched question it received and answers directly."""
 
-    def __init__(self, capability: str = "activity_from_image") -> None:
+    def __init__(self, reply_text: str = "已识别截图内容") -> None:
         self.seen_texts: list[str] = []
-        self.capability = capability
+        self.reply_text = reply_text
 
     async def run(self, db, **kwargs):
         self.seen_texts.append(kwargs["question"])
-        return LoopResult(
-            kind="nominate_write", write_nomination={"capability": self.capability}, read_only=False
-        )
+        return LoopResult(kind="answer", text=self.reply_text, read_only=True)
 
 
 class _FakeVision:
@@ -82,6 +81,7 @@ def db_session():
         tables=[
             AssistantTask.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             AssistantRequest.__table__,
             AssistantTurn.__table__,
             AssistantTurnEvent.__table__,
@@ -200,15 +200,17 @@ def test_upload_rejects_image_over_10mb(client, upload_dir):
     assert _stored_files(upload_dir) == []
 
 
-def test_text_accepts_own_uploaded_attachment(client, db_session, root_classifier):
-    # A sentence that says what to record goes straight to the activity intake.
-    root_classifier.capability = "activity"
+def test_text_accepts_own_uploaded_attachment(client, db_session, root_classifier, fake_vision):
     uploaded = client.post(UPLOAD_URL, files={"file": ("wechat.png", PNG_BYTES, "image/png")}).json()
 
     response = _send_text(client, uploaded, "attachment-own-0001")
 
     assert response.status_code == 200
-    assert db_session.query(AssistantTurn).count() == 1
+    assert len(fake_vision.calls) == 1
+    assert "张总（睿狐科技）" in root_classifier.seen_texts[0]
+    assert db_session.query(AssistantConversationEntry).count() == 1
+    assistant_messages = [m for m in response.json()["conversation"]["messages"] if m["role"] == "assistant"]
+    assert assistant_messages[-1]["text"] == "已识别截图内容"
 
 
 @pytest.mark.parametrize(
@@ -272,10 +274,9 @@ def test_image_only_message_runs_vision_and_exposes_user_attachments(client, db_
     assert len(user_messages) == 1
     assert user_messages[0]["text"] == ""
     assert user_messages[0]["attachments"] == [uploaded | {"expired": False}]
-    task = db_session.query(AssistantTask).one()
-    # The screenshot intake first asks record-or-profile on its own task; nothing runs until that is answered.
-    assert (task.waiting_type, task.waiting_field) == ("OBJECT_SELECTION", "intent")
-    assert db_session.query(AssistantTurn).count() == 0
+    assistant_messages = [msg for msg in messages if msg["role"] == "assistant"]
+    assert assistant_messages[-1]["text"] == "已识别截图内容"
+    assert db_session.query(AssistantTask).count() == 0
 
 
 def test_vision_unsupported_error_surfaces_actionable_copy(client, db_session, fake_vision):

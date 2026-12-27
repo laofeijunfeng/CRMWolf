@@ -39,10 +39,22 @@ class QueryAudit:
         self._started = time.monotonic()
         self.row_count: int | None = None
         self.error_code: str | None = None
+        self.scope_clipped: bool | None = None
+        self.time_window: str | None = None
 
-    def finish(self, db: ORMSession, *, row_count: int | None = None, error_code: str | None = None) -> dict[str, Any]:
+    def finish(
+        self,
+        db: ORMSession,
+        *,
+        row_count: int | None = None,
+        error_code: str | None = None,
+        scope_clipped: bool | None = None,
+        time_window: str | None = None,
+    ) -> dict[str, Any]:
         self.row_count = row_count
         self.error_code = error_code
+        self.scope_clipped = scope_clipped
+        self.time_window = time_window
         content: dict[str, Any] = {
             "tool": self._tool,
             **{key: value for key, value in self._shape.items() if value not in (None, [], ())},
@@ -50,6 +62,10 @@ class QueryAudit:
             "elapsed_ms": int((time.monotonic() - self._started) * 1000),
             "error_code": error_code,
         }
+        if scope_clipped is not None:
+            content["scope_clipped"] = scope_clipped
+        if time_window is not None:
+            content["time_window"] = time_window
         session_id = self._context.session_id
         if session_id > 0:
             self._persist(db, session_id, content)

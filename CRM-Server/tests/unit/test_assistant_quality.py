@@ -11,8 +11,9 @@ from app.core.database import Base
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus, AssistantWaitingType
 from app.services.assistant.contracts import TaskDraft
 from app.services.assistant.intake_flow import intake_step
-from app.services.assistant.llm_contracts import KindDecision, StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, KindDecision, StructureDraftResult
 from app.services.assistant.quality_gate import QualityGateOutcome
+from tests.unit.assistant_fakes import as_reading
 
 # ruff: noqa: RUF001
 
@@ -35,6 +36,10 @@ class FailGate:
 
 
 class GoodStructurer:
+    async def read(self, db, *, team_id, user_text, question=None):
+        reading = getattr(self, "reading", None)
+        return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
     async def classify(self, db, *, team_id, user_text):
         return KindDecision(kind="FOLLOW_UP")
 
@@ -98,6 +103,9 @@ async def test_failed_gate_asks_single_gap_not_confirmation(db_session):
 
 
 class NoActionStructurer(GoodStructurer):
+    async def read(self, db, *, team_id, user_text, question=None):
+        return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
+
     async def structure(self, db, *, team_id, kind, user_text):
         result = await super().structure(db, team_id=team_id, kind=kind, user_text=user_text)
         return result.model_copy(update={"next_action": ""})
@@ -152,6 +160,9 @@ class CountingStructurer(GoodStructurer):
     def __init__(self):
         self.calls = 0
 
+    async def read(self, db, *, team_id, user_text, question=None):
+        return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
+
     async def structure(self, db, *, team_id, kind, user_text):
         self.calls += 1
         return await super().structure(db, team_id=team_id, kind=kind, user_text=user_text)
@@ -181,6 +192,9 @@ async def test_expired_attempt_budget_still_scores_a_saved_draft(db_session):
     class ExpireDuringStructure(GoodStructurer):
         def __init__(self):
             self.token = None
+
+        async def read(self, db, *, team_id, user_text, question=None):
+            return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
 
         async def structure(self, db, *, team_id, kind, user_text):
             self.token = bind_attempt_deadline(business_now() - timedelta(seconds=1))

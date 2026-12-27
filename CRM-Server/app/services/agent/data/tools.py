@@ -28,16 +28,16 @@ from app.services.agent.data.contracts import (
     TimelineResult,
 )
 from app.services.agent.data.measures import MeasureEngine
-from app.services.agent.data.records import RecordQueryEngine
+from app.services.agent.data.records import ALL_RECORD_OBJECTS, RecordQueryEngine
 from app.services.agent.data.thresholds import suggest_thresholds
 from app.services.agent.data.timeline import TimelineEngine
 from app.services.agent.query.executor import CRMQueryExecutionError
+from app.services.agent.query.schemas import CRMFilter, CRMQueryResult
 from app.services.agent.tools.api_client import InternalCRMAPIClient
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
-    from app.services.agent.query.schemas import CRMQueryResult
     from app.services.agent.tools.base import AgentToolContext
 
 TOOL_NAMES: tuple[str, ...] = (
@@ -58,6 +58,60 @@ def _row_count(result: object) -> int | None:
         if isinstance(value, list):
             return len(value)
     return None
+
+
+def _format_window(since: str | None, until: str | None) -> str | None:
+    if not since and not until:
+        return None
+    return f"{since or ''}..{until or ''}"
+
+
+def _is_iso_date_text(value: object) -> bool:
+    return isinstance(value, str) and len(value) >= 10 and value[4:5] == "-" and value[7:8] == "-"
+
+
+def _filters_time_window(filters: Sequence[CRMFilter]) -> str | None:
+    bounds: dict[str, list[str | None]] = {}
+    for flt in filters:
+        if flt.operator == "between" and isinstance(flt.value, list) and len(flt.value) == 2:
+            if _is_iso_date_text(flt.value[0]) and _is_iso_date_text(flt.value[1]):
+                return f"{str(flt.value[0])[:10]}..{str(flt.value[1])[:10]}"
+        elif flt.operator in {"gte", "lte"} and _is_iso_date_text(flt.value):
+            pair = bounds.setdefault(flt.field, [None, None])
+            pair[0 if flt.operator == "gte" else 1] = str(flt.value)[:10]
+    for low, high in bounds.values():
+        if low or high:
+            return _format_window(low, high)
+    return None
+
+
+def _record_scope_clipped(resource: str, requested_scope: str, permission_codes: frozenset[str]) -> bool | None:
+    obj = ALL_RECORD_OBJECTS.get(resource)
+    if obj is None or obj.permissions is None:
+        return None
+    all_codes = {code for code in obj.permissions if code.endswith(":view:all")}
+    if not all_codes:
+        return False
+    return requested_scope != "mine" and not bool(all_codes & permission_codes)
+
+
+def _audit_metadata(
+    result: object,
+    *,
+    fallback_clipped: bool | None = None,
+    fallback_window: str | None = None,
+) -> tuple[bool | None, str | None]:
+    if isinstance(result, MeasureResult):
+        tw = result.provenance.time_window
+        window = f"{tw.start.isoformat()}..{tw.end.isoformat()}" if tw is not None else fallback_window
+        return result.provenance.scope_clipped, window
+    if isinstance(result, TimelineResult):
+        return result.scope_clipped, fallback_window
+    if isinstance(result, CRMQueryResult):
+        window = _filters_time_window(result.applied_filters) or fallback_window
+        clipped = True if any(w.code == "SCOPE_CLIPPED" for w in result.warnings) else fallback_clipped
+        return clipped, window
+    return fallback_clipped, fallback_window
 
 
 class DataReadTools:
@@ -87,7 +141,12 @@ class DataReadTools:
             filters=[flt.field for flt in query.filters],
             scope=query.scope,
         )
-        return await self._run(audit, context, lambda: self._records.execute(query, context))
+        return await self._run(
+            audit,
+            context,
+            lambda: self._records.execute(query, context),
+            fallback_clipped=_record_scope_clipped(query.resource, query.scope, context.permission_codes),
+        )
 
     def aggregate_sync(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
         audit = QueryAudit(
@@ -105,7 +164,8 @@ class DataReadTools:
         except CRMQueryExecutionError as exc:
             audit.finish(context.db, error_code=exc.error.code)
             raise
-        audit.finish(context.db, row_count=_row_count(result))
+        scope_clipped, time_window = _audit_metadata(result)
+        audit.finish(context.db, row_count=_row_count(result), scope_clipped=scope_clipped, time_window=time_window)
         return result
 
     async def aggregate(self, query: AggregateQuery, context: AgentToolContext) -> MeasureResult:
@@ -138,7 +198,8 @@ class DataReadTools:
         except CRMQueryExecutionError as exc:
             audit.finish(context.db, error_code=exc.error.code)
             raise
-        audit.finish(context.db, row_count=_row_count(result))
+        scope_clipped, time_window = _audit_metadata(result, fallback_window=_format_window(query.since, query.until))
+        audit.finish(context.db, row_count=_row_count(result), scope_clipped=scope_clipped, time_window=time_window)
         return result
 
     async def get_timeline(self, query: TimelineQuery, context: AgentToolContext) -> TimelineResult:
@@ -153,6 +214,7 @@ class DataReadTools:
             ),
             context,
             lambda: self._timeline.run(query, context),
+            fallback_window=_format_window(query.since, query.until),
         )
 
     async def search_content(self, query: ContentSearchQuery, context: AgentToolContext) -> ContentSearchResult:
@@ -164,7 +226,13 @@ class DataReadTools:
             until=query.until,
             customer=query.customer_public_id,
         )
-        return await self._run(audit, context, lambda: self._content_search.run(query, context))
+        return await self._run(
+            audit,
+            context,
+            lambda: self._content_search.run(query, context),
+            fallback_clipped="customer:view:all" not in context.permission_codes,
+            fallback_window=_format_window(query.since, query.until),
+        )
 
     def get_rules(self, query: RuleQuery, context: AgentToolContext) -> list[RuleInfo]:
         audit = QueryAudit(context, "get_rules", resource=query.resource)
@@ -215,21 +283,46 @@ class DataReadTools:
         raise ValueError(f"{tool_name} is not a sync read tool")
 
     @staticmethod
-    async def _run(audit: QueryAudit, context: AgentToolContext, call: Callable[[], Awaitable[T]]) -> T:
+    async def _run(
+        audit: QueryAudit,
+        context: AgentToolContext,
+        call: Callable[[], Awaitable[T]],
+        *,
+        fallback_clipped: bool | None = None,
+        fallback_window: str | None = None,
+    ) -> T:
         try:
             result = await call()
         except CRMQueryExecutionError as exc:
             audit.finish(context.db, error_code=exc.error.code)
             raise
-        audit.finish(context.db, row_count=_row_count(result))
+        scope_clipped, time_window = _audit_metadata(
+            result,
+            fallback_clipped=fallback_clipped,
+            fallback_window=fallback_window,
+        )
+        audit.finish(context.db, row_count=_row_count(result), scope_clipped=scope_clipped, time_window=time_window)
         return result
 
     @staticmethod
-    async def _run_sync(audit: QueryAudit, context: AgentToolContext, call: Callable[[], T]) -> T:
+    async def _run_sync(
+        audit: QueryAudit,
+        context: AgentToolContext,
+        call: Callable[[], T],
+        *,
+        fallback_clipped: bool | None = None,
+        fallback_window: str | None = None,
+    ) -> T:
         async def invoke() -> T:
             return call()
 
-        return await DataReadTools._run(audit, context, invoke)
+        return await DataReadTools._run(
+            audit,
+            context,
+            invoke,
+            fallback_clipped=fallback_clipped,
+            fallback_window=fallback_window,
+        )
 
 
 __all__ = ["TOOL_NAMES", "CRMQueryExecutionError", "DataReadTools"]

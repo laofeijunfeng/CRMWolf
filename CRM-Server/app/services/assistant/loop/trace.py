@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from app.services.agent.data.labels import field_label, object_label
+from app.services.agent.query.catalog import CRMQueryCatalog
 from app.services.agent.ui.schemas import ProcessItem, ProcessItemCall
 from app.services.assistant.loop.contracts import LoopToolCall, LoopTraceStep, LoopTraceToolCall
 
@@ -137,7 +139,11 @@ def describe_call(
                 )
             )
         scope_label = getattr(provenance, "scope_label", None)
-        scope = scope_label if isinstance(scope_label, str) and scope_label else _SCOPE_TEXT[records.scope]
+        if isinstance(scope_label, str) and scope_label:
+            scope = scope_label
+        else:
+            effective = _effective_scope(records.resource, records.scope)
+            scope = _SCOPE_TEXT.get(effective, effective)
         conditions.append(f"范围：{scope} · 每页 {records.page_size} 条")
         route = getattr(getattr(provenance, "verify_route", None), "name", None)
         return pack(object_label(records.resource), conditions, route if isinstance(route, str) else None)
@@ -184,7 +190,30 @@ def describe_call(
         # The title is written only once the data layer matched it to a published document.
         matched = isinstance(result, dict) and result.get("title") == call.title
         return pack("团队知识", [f"标题：{_clip(call.title, 100)}"] if matched else [])
+    if call.tool == "upsert_entity_draft":
+        from app.services.assistant.capability_registry import CAPABILITIES
+
+        cap = CAPABILITIES.get(call.entity_kind)
+        label = cap.task_label if cap is not None else "资料"
+        return pack("准备资料草稿", [f"类型：{label}"])
+    if call.tool == "upsert_activity_draft":
+        return pack("更新跟进草稿", [])
+    if call.tool == "discard_draft":
+        return pack("取消草稿", [])
+    if call.tool == "inspect_draft":
+        return pack("查看草稿", [])
     return CallDescription(call.tool)
+
+
+@lru_cache(maxsize=64)
+def _effective_scope(resource: str, requested: str) -> str:
+    """The scope a record query really runs with: an owner-only object is 仅本人 whatever was asked for."""
+
+    try:
+        definition = CRMQueryCatalog().resolve(resource)  # type: ignore[arg-type]
+    except Exception:
+        return requested
+    return requested if requested in definition.allowed_scopes else definition.default_scope
 
 
 def scope_of(result: object | None) -> tuple[bool, str | None]:

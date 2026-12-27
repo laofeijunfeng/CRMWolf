@@ -243,16 +243,16 @@ const requestKey = (fingerprint: string): string => {
   return lost?.phase === 'not_saved' && lost.fingerprint === fingerprint ? lost.key : crypto.randomUUID()
 }
 
-const SESSION_UPDATED_MESSAGE = '会话已更新，请查看当前提示；未接受的内容可重新发送。'
-const REJECTED_SUBMIT_MESSAGE = '这次提交没有被接受，请按当前提示修改后再提交。'
-const NOT_SAVED_MESSAGE = '刚才网络不稳定，这条还没有保存。内容都在，可以直接再提交。'
-const UNCONFIRMED_MESSAGE = '结果暂时未确认，为避免重复，先不要再次提交。'
-const WEAK_NETWORK_NOTICE = '网络波动，正在自动恢复进度…'
-const RECONCILE_LOCKED_HINT = '正在核对上一条保存结果，暂不可输入'
-const RECONCILE_CHECKING_STATUS = '正在自动核对是否已保存到 CRM…'
+const SESSION_UPDATED_MESSAGE = '会话已更新，请查看最新提示；未发送的内容可重新提交。'
+const REJECTED_SUBMIT_MESSAGE = '提交未成功，请按提示修改后再试。'
+const NOT_SAVED_MESSAGE = '网络不稳定，尚未保存。内容都在，可直接重试。'
+const UNCONFIRMED_MESSAGE = '暂未确认是否写入，为避免重复，请先核对结果。'
+const WEAK_NETWORK_NOTICE = '网络波动，正在恢复进度…'
+const RECONCILE_LOCKED_HINT = '正在核对保存结果，暂不可输入'
+const RECONCILE_CHECKING_STATUS = '正在核对是否已保存到 CRM…'
 const RECONCILE_BANNER_TITLE = '正在核对保存结果'
-const RECONCILE_BANNER_BODY = '刚才提交后未立即收到确认，系统正在自动核对是否已保存到 CRM，期间不会重复写入。'
-const RECONCILE_NOT_WRITTEN_NOTICE = '刚才未能完成保存，内容都在，可以重新确认。'
+const RECONCILE_BANNER_BODY = '暂未收到确认，正在核对是否已写入 CRM，期间不会重复提交。'
+const RECONCILE_NOT_WRITTEN_NOTICE = '上次未写入，内容都在，可重新确认。'
 const PENDING_RESUME_FALLBACK_NOTICE = '上一条发送尚未完成'
 // Lost-response checks back off 2/4/8/16/30 s (about one minute) before handing over to 「查看结果」.
 const LOST_SEND_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000]
@@ -285,7 +285,7 @@ interface CommandDispatch {
 
 const OUT_OF_RANGE_KIND = '请从卡片给出的活动类型中选择'
 const EMPTY_CONVERSATION_TITLE = '问我客户、商机、合同、回款的任何事'
-const EMPTY_CONVERSATION_HINT = '也可以直接说一次刚发生的沟通。我会先整理给你确认，确认后才会写进 CRM。'
+const EMPTY_CONVERSATION_HINT = '也可以直接说一次刚发生的沟通，我会先整理草稿，确认后再写入 CRM。'
 const SAMPLE_CUSTOMER = '云杉科技'
 interface EmptySuggestion {
   label: string
@@ -935,7 +935,7 @@ const publishTask = (updated: AssistantTaskView, message?: string, allowCompleti
     }
   }
   if (completed && !entries.value.some((entry) => entry.outcome === 'task_completed' && entry.ownTask?.public_id === updated.public_id)) {
-    pushEntry('assistant', '本次任务已完成')
+    pushEntry('assistant', '已处理完成')
     const entry = entries.value[entries.value.length - 1]
     if (entry !== undefined) {
       entry.serverId = `current:completion:${updated.public_id}`
@@ -1680,7 +1680,7 @@ const stopGeneration = async (): Promise<void> => {
     if (disposed) return
     if (res.reason === 'WRITE_IN_PROGRESS') {
       userStoppedStream = false
-      stopWriteInProgressNotice.value = '正在写入 CRM，无法中途停止，请等待写入完成。'
+      stopWriteInProgressNotice.value = '正在写入 CRM，请稍候完成。'
       publishTask(res.task)
       if (res.task.processing_turn_id != null) {
         adoptProcessingTurn(res.task)
@@ -2170,17 +2170,21 @@ const detectSlashTrigger = (): void => {
   }
 }
 
+/** Take the 「/…」 trigger out of the composer: it named the command, it is not part of what the rep typed. */
+const consumeSlashTrigger = (): void => {
+  const start = slashTriggerStart.value
+  if (start === null) return
+  const el = getComposerEl()
+  const caretPos = el?.selectionStart ?? inputText.value.length
+  const end = Math.max(start + 1, caretPos)
+  const before = inputText.value.slice(0, start)
+  const after = inputText.value.slice(end)
+  inputText.value = `${before}${after}`.replace(/^\s+/, '')
+}
+
 const selectSlashAction = (action: SlashAction): void => {
   selectedAction.value = action
-  const start = slashTriggerStart.value
-  if (start !== null) {
-    const el = getComposerEl()
-    const caretPos = el?.selectionStart ?? inputText.value.length
-    const end = Math.max(start + 1, caretPos)
-    const before = inputText.value.slice(0, start)
-    const after = inputText.value.slice(end)
-    inputText.value = `${before}${after}`.replace(/^\s+/, '')
-  }
+  consumeSlashTrigger()
   closeSlashPopover()
   void nextTick(() => { getComposerEl()?.focus({ preventScroll: true }) })
 }
@@ -2610,8 +2614,7 @@ interface QuickQuestion {
   /** Text put into the composer for a `fill` chip. */
   fill?: string
 }
-const CONFIRM_WAITING_TYPES: readonly string[] = ['CONFIRMATION', 'CONFIRMATION_EDIT', 'PROPOSAL_FORM', 'FOLLOW_UP_DISPOSITION', 'PROFILE_PROPOSALS']
-const ASK_SOMETHING_ELSE = '另外，这个月回款率多少'
+const ACTIVITY_TIME_EDIT_WAITING_TYPES: readonly string[] = ['CONFIRMATION', 'CONFIRMATION_EDIT']
 const idleQuestions = computed<QuickQuestion[]>(() => {
   // Fixed starters (idea §11); the carried customer's name replaces the sample one.
   const carried = pageContextRecord.value?.kind === 'customer' ? pageContextRecord.value.name : ''
@@ -2628,8 +2631,16 @@ const answerQuestions = computed<QuickQuestion[]>(() => {
     const entry = visibleEntries.value[index]
     if (entry === undefined || isSeparator(entry)) continue
     if (entry.role !== 'assistant' || entry.ui === null || entry.ui === undefined) return []
+    const inlineLabels = new Set(
+      entry.ui.blocks
+        .flatMap((block) => (block.type === 'notice' ? (block.actions ?? []) : []))
+        .filter((action): action is Extract<AgentUIAction, { type: 'ask_question' }> => action.type === 'ask_question')
+        .map((action) => action.label.trim())
+    )
     return entry.ui.suggested_actions
-      .filter((action): action is Extract<AgentUIAction, { type: 'ask_question' }> => action.type === 'ask_question')
+      .filter((action): action is Extract<AgentUIAction, { type: 'ask_question' }> => (
+        action.type === 'ask_question' && !inlineLabels.has(action.label.trim())
+      ))
       .slice(0, 3)
       .map((action) => ({ key: action.action_id, label: action.label, write: action.write === true, kind: 'send' as const }))
   }
@@ -2637,14 +2648,10 @@ const answerQuestions = computed<QuickQuestion[]>(() => {
 })
 const waitingQuestions = computed<QuickQuestion[]>(() => {
   if (waiting.value === null) return []
-  const confirm = CONFIRM_WAITING_TYPES.includes(waiting.value.type)
-  return [
-    ...(confirm
-      ? [{ key: 'wait-edit', label: '把时间改成', write: false, kind: 'fill' as const, fill: '把这条的时间改成' }]
-      : []),
-    { key: 'wait-cancel', label: '取消这条', write: false, kind: 'cancel' },
-    { key: 'wait-else', label: ASK_SOMETHING_ELSE, write: false, kind: 'send' }
-  ]
+  if (ACTIVITY_TIME_EDIT_WAITING_TYPES.includes(waiting.value.type)) {
+    return [{ key: 'wait-edit', label: '把时间改成', write: false, kind: 'fill' as const, fill: '把这条的时间改成' }]
+  }
+  return []
 })
 const quickQuestions = computed<QuickQuestion[]>(() => {
   // An empty conversation shows only the three start cards (idea Q2 = A); chips join once it has content.
@@ -2712,7 +2719,7 @@ const showMobileCollapsedPill = computed(() => mobileComposerState.value !== nul
 // The carried record floats one band above the collapsed pill; the root then tells the message list and the
 // transient stack to keep that band clear.
 const showMobileContext = computed(() => showMobileCollapsedPill.value && contextRecordLabel.value !== '')
-const MOBILE_PILL_PLACEHOLDER = '说一句话或打字…'
+const MOBILE_PILL_PLACEHOLDER = '输入问题或跟进内容…'
 const mobileDraftSummary = computed((): string => {
   const parts: string[] = []
   if (selectedAction.value !== null) parts.push(`/${selectedAction.value.label}`)
@@ -2730,7 +2737,7 @@ const mobileProcessingLabel = computed((): string => {
   if (lostSend.value?.phase === 'unconfirmed') return lostSendNotice.value || '正在确认是否已保存…'
   if (autoResumingPending.value && !processing.value.active && !recoveryNotice.value) return '正在恢复上一条请求…'
   if (showContinuePending.value) return PENDING_RESUME_FALLBACK_NOTICE
-  if (routing.value) return '正在理解这次沟通…'
+  if (routing.value) return '正在处理…'
   return recoveryNotice.value || processingHint.value || '正在处理…'
 })
 const expandMobileComposer = (focusInput = true): void => {
@@ -3677,6 +3684,8 @@ const filteredSavedQuestions = computed<readonly SavedQuestionView[]>(() => {
   return savedQuestions.value.filter((question) => question.title.toLowerCase().includes(q) || question.content.toLowerCase().includes(q))
 })
 const openSaveQuestion = (): void => {
+  // Before the dialog prefills from the composer: a lone 「/」 must not become the saved question.
+  consumeSlashTrigger()
   closeSlashPopover()
   saveQuestionOpen.value = true
 }
@@ -3817,6 +3826,9 @@ void loadConversation()
         >
           <template #error-action>
             <Button type="button" variant="outline" size="sm" :loading="retryingLoad" @click="runLoadFailureAction">{{ loadFailurePolicy?.actionLabel ?? '重试' }}</Button>
+            <!-- Nothing else on screen leads out of a deleted address: the top bar renders only with a conversation. -->
+            <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="emit('switch-conversation', { kind: 'new' })">新建会话</Button>
+            <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="emit('switch-conversation', { kind: 'latest' })">最近会话</Button>
           </template>
         </DataViewStatePanel>
         <template v-for="(entry, index) in visibleEntries" :key="entry.id">
@@ -3890,9 +3902,9 @@ void loadConversation()
               <div v-if="entry.text" class="whitespace-pre-wrap">{{ entry.text }}</div>
             </div>
           </div>
-          <div v-else-if="entry.outcome === 'task_completed'" role="separator" aria-label="本次任务已完成" class="flex items-center gap-space-3" :class="entrySpacing(index)">
+          <div v-else-if="entry.outcome === 'task_completed'" role="separator" aria-label="已处理完成" class="flex items-center gap-space-3" :class="entrySpacing(index)">
             <span aria-hidden="true" class="min-w-0 flex-1 border-t border-border"></span>
-            <span class="shrink-0 whitespace-nowrap text-caption text-muted-foreground">本次任务已完成</span>
+            <span class="shrink-0 whitespace-nowrap text-caption text-muted-foreground">已处理完成</span>
             <span aria-hidden="true" class="min-w-0 flex-1 border-t border-border"></span>
           </div>
           <div v-else class="flex items-start gap-space-2" :class="[entrySpacing(index), entry.animateEnter === true ? 'agent-message-enter' : '']" :data-assistant-task-id="entry.ownTask?.public_id">
@@ -4013,7 +4025,7 @@ void loadConversation()
       @go="() => { if (waitingHint !== null) void bringTaskIntoView(waitingHint.task_public_id) }"
     />
     <AssistantPendingSummary
-      v-if="pendingStore !== null && pendingStore.summary !== null"
+      v-if="waitingHint === null && pendingStore !== null && pendingStore.summary !== null"
       class="mt-space-3 shrink-0"
       :summary="pendingStore.summary"
       :disabled="busy"
@@ -4054,9 +4066,10 @@ void loadConversation()
         :step-started-at="activeStepStartedAt"
       />
       <AgentUIBanner
+        v-if="processingInFlight"
         tone="info"
         :icon="Info"
-        :title="processingInFlight ? '原始内容已保存，处理仍在后台继续；关闭或刷新不会取消' : '原始内容已保存'"
+        title="原始内容已保存，离开页面也会在后台继续处理"
         role="status"
         aria-live="polite"
       />
@@ -4070,7 +4083,7 @@ void loadConversation()
       aria-live="polite"
       data-assistant-streaming-bar
     >
-      <span class="text-caption text-muted-foreground">内容正在流式生成，尚未写入 CRM</span>
+      <span class="text-caption text-muted-foreground">正在整理内容，尚未写入 CRM</span>
       <div class="flex flex-wrap items-center gap-space-2">
         <Button
           type="button"
@@ -4093,7 +4106,7 @@ void loadConversation()
           data-assistant-cancel-during-stream
           @click="cancelTaskDuringStream"
         >
-          <X class="size-icon-sm" aria-hidden="true" />{{ isMobileViewport ? '算了（取消任务）' : '取消' }}
+          <X class="size-icon-sm" aria-hidden="true" />取消
         </Button>
       </div>
     </div>
@@ -4117,7 +4130,7 @@ void loadConversation()
       role="status"
       data-assistant-stopped-banner
     >
-      <p class="m-0 text-caption text-muted-foreground">未执行任何 CRM 写入操作。你可以直接补充说明，或基于原输入重新生成。</p>
+      <p class="m-0 text-caption text-muted-foreground">未写入 CRM，你可以直接补充说明或重新生成。</p>
       <template #actions>
         <Button
           v-if="stoppedGeneration.text.trim() !== ''"
@@ -4167,7 +4180,7 @@ void loadConversation()
       class="mt-space-3 shrink-0"
       tone="info"
       :icon="Info"
-      :title="`已恢复上次未发送的本地草稿（${draftRestoredAt} 自动保存）`"
+      :title="`已恢复未发送内容（${draftRestoredAt}）`"
       role="status"
       data-assistant-draft-banner
     >
@@ -4374,16 +4387,13 @@ void loadConversation()
         </Tooltip>
       </div>
       <p v-if="reconciliationRequired" class="mb-space-2 flex items-center gap-space-2 text-caption text-muted-foreground" data-assistant-reconcile-lock>
-        <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
+        <LoaderCircle v-if="reconcilePhase === 'checking'" class="size-icon-sm shrink-0 animate-spin text-brand motion-reduce:animate-none" aria-hidden="true" />
+        <Lock v-else class="size-icon-sm shrink-0" aria-hidden="true" />
         <span>{{ RECONCILE_LOCKED_HINT }}</span>
       </p>
       <div v-if="lostSend?.phase === 'checking'" class="mb-space-2 flex items-center gap-space-2 text-caption font-medium text-brand" role="status" data-assistant-lost-send="checking">
         <LoaderCircle class="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
         <span>保存中…</span>
-      </div>
-      <div v-else-if="reconciliationRequired && reconcilePhase === 'checking'" class="mb-space-2 flex items-center gap-space-2 text-caption font-medium text-brand" role="status" data-assistant-reconcile-status="checking">
-        <LoaderCircle class="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        <span>{{ RECONCILE_CHECKING_STATUS }}</span>
       </div>
       <div v-else-if="autoResumingPending && !processing.active && !recoveryNotice" class="mb-space-2 flex items-center gap-space-2 text-caption font-medium text-brand" role="status">
         <LoaderCircle class="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -4391,7 +4401,7 @@ void loadConversation()
       </div>
       <div v-else-if="routing || recoveryNotice || (processing.active && !(showProcessCard && liveProcess))" class="mb-space-2 flex items-center gap-space-2 text-caption font-medium text-brand" role="status" aria-live="polite">
         <LoaderCircle v-if="routing || processing.active || autoRecovering" class="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        <span>{{ routing ? '正在理解这次沟通…' : (recoveryNotice || processingHint) }}</span>
+        <span>{{ routing ? '正在处理…' : (recoveryNotice || processingHint) }}</span>
       </div>
       <p v-if="reconciliationRequired && reconcilePhase === 'unconfirmed'" class="mb-space-2 flex items-center gap-space-2 text-caption text-muted-foreground" role="status" data-assistant-reconcile="unconfirmed">
         <Info class="size-icon-sm shrink-0" aria-hidden="true" />
@@ -4471,7 +4481,7 @@ void loadConversation()
           class="inline-flex max-w-full items-center gap-space-1 rounded-md border border-border bg-muted px-space-2 py-space-1 text-caption text-foreground"
           data-assistant-attachment-chip
         >
-          <span class="shrink-0 rounded-sm bg-secondary px-1 text-caption font-semibold text-secondary-foreground">IMG</span>
+          <span class="shrink-0 rounded-sm bg-secondary px-1 text-caption font-semibold text-secondary-foreground">图片</span>
           <Tooltip>
             <TooltipTrigger as-child>
               <span class="max-w-[160px] truncate">{{ att.file_name }}</span>
@@ -4569,10 +4579,10 @@ void loadConversation()
           <Badge v-if="activityBadge" variant="secondary" class="hidden sm:inline-flex">{{ activityBadge }}</Badge>
         </div>
         <div class="flex flex-wrap items-center gap-space-2">
-          <p v-if="showReprocess" class="m-0 text-caption text-muted-foreground">使用同一条任务重新处理，不会重复写入。</p>
+          <p v-if="showReprocess" class="m-0 text-caption text-muted-foreground">重新处理不会重复写入。</p>
           <Button v-if="showReprocess" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="reprocessTurn">重新处理</Button>
-          <Button v-if="reconciliationRequired && reconcilePhase === 'unconfirmed'" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="manualReconcileCheck">查看结果</Button>
-          <Button v-else-if="lostSend?.phase === 'unconfirmed'" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="checkLostSend">查看结果</Button>
+          <Button v-if="reconciliationRequired && reconcilePhase === 'unconfirmed'" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="manualReconcileCheck">核对写入结果</Button>
+          <Button v-else-if="lostSend?.phase === 'unconfirmed'" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="checkLostSend">核对写入结果</Button>
           <Button v-if="showContinuePending" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="retryPending">继续处理</Button>
           <Button v-if="!canStopGeneration && ((!isTerminal && task !== null) || conversation?.pending_choice != null)" variant="ghost" class="max-[767px]:min-h-touch-target" :disabled="busy || resultPending" @click="cancelTask()">
             <X aria-hidden="true" />算了

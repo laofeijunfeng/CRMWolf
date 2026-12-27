@@ -119,9 +119,15 @@ def record_uncovered_question(
     entry_public_id: str,
     reason: str | None,
     detail: str,
+    question: str = "",
     tags: TagSet | Mapping[str, object] | None = None,
 ) -> bool:
-    """Record one uncovered entry inside the caller's transaction; False when nothing was written."""
+    """Record one uncovered entry inside the caller's transaction; False when nothing was written.
+
+    Nothing is written for a reason outside ``UNCOVERED_REASONS`` (``None`` included) or for an entry the team
+    already recorded. The detail is what the model said is missing; any run of the owner's own sentence it
+    quoted is replaced (ADR 0013 §6: the row never carries the user's original words).
+    """
     if reason is None or reason not in UNCOVERED_REASONS:
         return False
     normalized = _normalize_tags(tags)
@@ -133,9 +139,44 @@ def record_uncovered_question(
         conversation_id=conversation_id,
         entry_public_id=entry_public_id,
         reason=reason,
-        detail=detail[:DETAIL_MAX_CHARS],
+        detail=strip_verbatim(detail, question)[:DETAIL_MAX_CHARS],
         tags_json=tags_json,
     )
+
+
+# A clause-length quote, not a topic phrase: 「没有按行业看回款的口径」 names what is missing and stays.
+VERBATIM_MIN_CHARS = 10
+
+
+def strip_verbatim(detail: str, question: str, *, min_chars: int = VERBATIM_MIN_CHARS) -> str:
+    """Replace every clause-length run copied from ``question`` with an ellipsis."""
+
+    if not question or not detail:
+        return detail
+    out: list[str] = []
+    position = 0
+    while position < len(detail):
+        run = _longest_run(detail, question, position, min_chars)
+        if run:
+            out.append("…")
+            position += run
+        else:
+            out.append(detail[position])
+            position += 1
+    return "".join(out)
+
+
+def _longest_run(detail: str, question: str, position: int, min_chars: int) -> int:
+    """Length of the longest detail[position:position + n] that occurs in question, or 0 below ``min_chars``."""
+
+    low, high, best = min_chars, len(detail) - position, 0
+    while low <= high:
+        mid = (low + high) // 2
+        if detail[position : position + mid] in question:
+            best, low = mid, mid + 1
+        else:
+            high = mid - 1
+    return best
 
 
 def list_uncovered_questions(
@@ -345,6 +386,7 @@ __all__ = [
     "get_uncovered_question",
     "list_uncovered_questions",
     "record_uncovered_question",
+    "strip_verbatim",
     "transition_uncovered_question",
     "weekly_uncovered_questions",
 ]

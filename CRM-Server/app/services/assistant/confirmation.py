@@ -29,6 +29,7 @@ from app.services.write_policy import ACTIVITY_PERMISSION_REFUSED_MESSAGE
 from app.utils.public_id import generate_public_id
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -36,9 +37,23 @@ if TYPE_CHECKING:
 # ruff: noqa: RUF001
 
 CONFIRM_PROMPT = "确认后写入这条客户活动？"
-RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存，这条跟进在客户追踪。正在继续后续整理。"
-RECONCILE_NOT_WRITTEN_MESSAGE = "核对完成：上次确认没有写入，已回到确认卡，可以继续确认、修改或取消。"
-RECONCILE_NOOP_MESSAGE = "当前任务无需核对。"
+# The card names what is about to be written; a meeting's record is minutes, not a follow-up.
+MEETING_CONFIRM_PROMPT = "确认后写入会议纪要？"
+
+
+def confirm_prompt_for(command: dict[str, object]) -> str:
+    """The meeting prompt when the frozen command is a meeting, the generic prompt otherwise."""
+
+    kind = str(command.get("activity_kind") or "")
+    return MEETING_CONFIRM_PROMPT if kind in {"ONLINE_MEETING", "OFFLINE_MEETING"} else CONFIRM_PROMPT
+
+
+# A permission change is the one refusal that is known to have written nothing: the check runs before the
+# write. The organized content stays, and the card can be signed again once the owner is back in charge.
+PERMISSION_REFUSED_MESSAGE = "你当前不再负责这家客户，未写入 CRM。已整理的内容仍保留，权限恢复后可再次确认。"
+RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存到客户追踪。"
+RECONCILE_NOT_WRITTEN_MESSAGE = "核对完成：上次未写入，已回到确认卡，可继续确认、修改或取消。"
+RECONCILE_NOOP_MESSAGE = "当前无需核对。"
 ActivityReconcileOutcome = Literal["WRITTEN", "NOT_WRITTEN", "STILL_UNKNOWN", "NOOP"]
 
 
@@ -61,7 +76,7 @@ def build_confirmation_waiting_from_command(
         field="activity_write",
         action_id=generate_public_id("awa"),
         question_id=f"q_confirm_{task.public_id}_{task.version}",
-        prompt=CONFIRM_PROMPT,
+        prompt=confirm_prompt_for(command),
         fingerprint=str(command["fingerprint"]),
         form_revision=task.version,
         confirmation_payload=ActivityWriteConfirmation.model_validate(
@@ -71,6 +86,8 @@ def build_confirmation_waiting_from_command(
             }
         ),
     )
+
+
 _ACTIVITY_PREVIEW_KEYS = (
     "customer_name",
     "activity_kind",
@@ -120,6 +137,7 @@ _PROJECTION_STATUS_MAP: dict[str, Literal["QUEUED", "COMPLETED", "SKIPPED", "FAI
 
 def normalize_projection_status(raw: str) -> Literal["QUEUED", "COMPLETED", "SKIPPED", "FAILED", "EXHAUSTED"]:
     return _PROJECTION_STATUS_MAP.get(raw, "QUEUED")
+
 
 @dataclass(frozen=True)
 class WriteActivityResult:
@@ -176,9 +194,7 @@ def build_activity_confirmation(
     source_content = "\n".join(draft.source_segments)
     raw_next_action = None if draft.next_action.status == "EXPLICITLY_NONE" else draft.next_action.value
     next_action = (
-        strip_internal_action_ids(raw_next_action) or None
-        if isinstance(raw_next_action, str)
-        else raw_next_action
+        strip_internal_action_ids(raw_next_action) or None if isinstance(raw_next_action, str) else raw_next_action
     )
     next_follow_time_text = (draft.next_follow_time.value or "").strip()
     stamped_content_json = stamp_markdown_format_version(draft.content_json, activity_kind=kind or task.activity_kind)
@@ -340,7 +356,7 @@ def _confirmation_receipt_message(projection: FollowUpProjectionReceipt | None) 
     if projection.status == "SKIPPED":
         return "活动已写入，无需生成跟进任务"
     if projection.status in {"FAILED", "EXHAUSTED"}:
-        return "活动已写入，跟进任务投影失败"
+        return "跟进已保存，但后续待办任务未能同步生成"
     return "活动已写入"
 
 
@@ -374,7 +390,8 @@ async def execute_confirmation(
                 action_actor="SYSTEM",
                 action_name="reject_activity_write",
                 action_result={
-                    "accepted": False, "code": code,
+                    "accepted": False,
+                    "code": code,
                     **({"reopenable": True, "confirmation": waiting} if code == "PERMISSION_DENIED" else {}),
                 },
             ),
@@ -450,6 +467,7 @@ def settle_activity_confirmation_receipt(
                 value=confirmed_customer_name,
             )
         draft_update = current_draft.model_copy(update=draft_updates)
+        _record_activity_effect(db, task, command=command, activity_public_id=activity_public_id)
     committed_entries: list[dict[str, object]] | None = (
         None
         if already_committed
@@ -516,6 +534,36 @@ def settle_activity_confirmation_receipt(
     return result.task, receipt_message
 
 
+def _record_activity_effect(
+    db: Session, task: AssistantTask, *, command: Mapping[str, object], activity_public_id: str
+) -> None:
+    """The activity write gets the same target-effect receipt as every other assistant write.
+
+    ``crm_assistant_crm_effects`` is what tells a multi-atom command which atoms already succeeded
+    (CONTEXT invariant 12); the task's own ``committed_json`` is the display copy of the same fact.
+    """
+
+    from app.services.assistant.crm_effects import AssistantCRMCommand, read_effect, record_effect
+
+    submission_id = str(command["submission_id"])
+    if (
+        read_effect(db, team_id=int(task.team_id), command_id=submission_id, effect_kind="customer_activity")
+        is not None
+    ):
+        return
+    record_effect(
+        db,
+        AssistantCRMCommand(
+            command_id=submission_id,
+            team_id=int(task.team_id),
+            actor_id=int(task.user_id),
+            fingerprint=str(command["fingerprint"]),
+        ),
+        "customer_activity",
+        target_public_id=activity_public_id,
+    )
+
+
 def revise_frozen_activity_kind(
     db: Session, task: AssistantTask, kind: str, *, metadata_only: bool = False
 ) -> tuple[AssistantTask, TaskWaiting]:
@@ -574,7 +622,7 @@ def revise_frozen_activity_kind(
         type=AssistantWaitingType.CONFIRMATION,
         field="activity_write",
         question_id=f"q_confirm_{task.public_id}_{task.version}",
-        prompt=CONFIRM_PROMPT,
+        prompt=confirm_prompt_for(updated),
         fingerprint=updated["fingerprint"],
         form_revision=task.version,
         confirmation_payload={
@@ -595,7 +643,9 @@ def revise_frozen_activity_kind(
             action_name="revise_confirmation_metadata" if metadata_only else "revise_activity_kind",
             action_input={"kind": kind},
             action_result={
-                "accepted": True, "kind": kind, "fingerprint": updated["fingerprint"],
+                "accepted": True,
+                "kind": kind,
+                "fingerprint": updated["fingerprint"],
                 **({"metadata_only": True} if metadata_only else {}),
             },
             event_type="user_choice",
@@ -703,12 +753,12 @@ def reopen_activity_confirmation(db: Session, task: AssistantTask) -> tuple[Assi
             # The card is the same content, so the rows the owner's edit moved keep their marks.
             action_input={"previous": refused_card_marks(db, task)},
             action_result={
-                "reopened": True, "fingerprint": fingerprint, "confirmation": waiting.model_dump(mode="json"),
+                "reopened": True,
+                "fingerprint": fingerprint,
+                "confirmation": waiting.model_dump(mode="json"),
             },
             event_type=(
-                "meeting_card"
-                if task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}
-                else "follow_up_card"
+                "meeting_card" if task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"} else "follow_up_card"
             ),
             event_key=f"card:{waiting.action_id}",
             correlation_id=waiting.action_id,
@@ -817,9 +867,7 @@ def _read_existing_projection_receipt(
             task_ids.extend(value for value in raw_ids if isinstance(value, int))
     try:
         public_task_ids = (
-            follow_up_task_crud.list_public_ids_by_ids(db, team_id=team_id, task_ids=task_ids)
-            if task_ids
-            else []
+            follow_up_task_crud.list_public_ids_by_ids(db, team_id=team_id, task_ids=task_ids) if task_ids else []
         )
     except SQLAlchemyError:
         public_task_ids = []
@@ -835,9 +883,7 @@ def _read_existing_projection_receipt(
         task_public_id=public_task_ids[0] if public_task_ids else None,
         skip_reason=raw_skip_reason if isinstance(raw_skip_reason, str) else None,
         error_message=(
-            error_text
-            if isinstance(error_text, str)
-            else (str(fallback_error) if fallback_error is not None else None)
+            error_text if isinstance(error_text, str) else (str(fallback_error) if fallback_error is not None else None)
         ),
     )
 
@@ -944,10 +990,7 @@ def reconcile_unknown_activity(
         )
 
     if existing is not None:
-        if (
-            existing.submission_source != "ASSISTANT_2"
-            or existing.submission_fingerprint != expected_fingerprint
-        ):
+        if existing.submission_source != "ASSISTANT_2" or existing.submission_fingerprint != expected_fingerprint:
             if expected_decision is not None:
                 raise TaskStateConflictError("活动记录指纹不匹配，结果仍待核对。")
             return ActivityReconcileResult(
@@ -1103,9 +1146,7 @@ def reconcile_unknown_activity(
                     "confirmation": rebuilt_waiting.model_dump(mode="json"),
                 },
                 event_type=(
-                    "meeting_card"
-                    if task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}
-                    else "follow_up_card"
+                    "meeting_card" if task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"} else "follow_up_card"
                 ),
                 event_key=f"card:{rebuilt_waiting.action_id}",
                 correlation_id=rebuilt_waiting.action_id,

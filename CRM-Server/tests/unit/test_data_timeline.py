@@ -313,16 +313,35 @@ def test_finance_sources_are_clipped_and_named_without_the_permission() -> None:
     )
 
     kinds = {entry.kind for entry in result.entries}
-    assert kinds == {"activity", "task", "stage", "journey_event"}
+    assert kinds == {"activity", "task"}
     assert result.scope_clipped is True
     assert result.scope_clip_reason == "；".join(
         [
+            "无 opportunity:view:own，已略去商机阶段与里程碑",
             "无 contract:view:own，已略去合同签约与作废",
-            "无 payment:view:own，已略去回款计划与回款记录",
-            "无 invoice:view:own，已略去发票与回款里程碑",
+            "无 payment:view:own，已略去回款计划、回款记录与回款里程碑",
+            "无 invoice:view:own，已略去发票里程碑",
         ]
     )
     assert all(entry.title != "发票已开具" for entry in result.entries)
+
+
+def test_own_scope_payment_permission_keeps_the_timeline_running_and_scopes_before_the_cap() -> None:
+    db = _session()
+    _seed(db)
+    # A sales rep with payment:view:own (not :all): the scope predicate must be applied before the
+    # per-source limit; after it, SQLAlchemy refuses the query and the whole timeline fails.
+    own = frozenset(p if p != "payment:view:all" else "payment:view:own" for p in ALL)
+    query = TimelineQuery(subject=CUSTOMER, since="2026-12-01", until="2026-12-31")
+
+    owner = TimelineEngine().run(query, _ctx(db, own, user_id=7))
+    assert {"payment", "payment_plan"} <= {entry.kind for entry in owner.entries}
+    assert any("PP-200" in entry.title for entry in owner.entries)
+
+    other = TimelineEngine().run(query, _ctx(db, own, user_id=42))
+    # The only contract (and its plan) belongs to another owner: nothing of it leaks, and nothing crashes.
+    assert not {"payment", "payment_plan"} & {entry.kind for entry in other.entries}
+    assert all("PP-200" not in entry.title for entry in other.entries)
 
 
 def test_opportunity_and_contract_subjects_scope_to_their_own_rows() -> None:
@@ -351,7 +370,7 @@ def test_opportunity_and_contract_subjects_scope_to_their_own_rows() -> None:
         _ctx(db, frozenset({"contract:view:all", "payment:view:all"})),
     )
     # A contract inherits its customer's activities and tasks; they are the only follow-up rows it has.
-    assert [entry.kind for entry in contract.entries] == ["task", "payment", "stage"]
+    assert [entry.kind for entry in contract.entries] == ["task", "payment", "payment_plan"]
     assert contract.truncated is True
 
 

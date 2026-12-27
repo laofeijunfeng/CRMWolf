@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import Base
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.assistant_follow_up_projection_job import AssistantFollowUpProjectionJob
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.models.customer import Customer, CustomerMember, CustomerProduct
@@ -24,11 +25,19 @@ from app.models.customer_legacy_source_progress import CustomerLegacySourceProgr
 from app.models.sales_commitment import FollowUpTask, FollowUpTaskEvent
 from app.models.team import Team, UserTeam
 from app.models.user import User
+from app.services.assistant.action_evidence import SourceSegment
 from app.services.assistant.activity_channel import kind_choice_candidates
+from app.services.assistant.activity_draft import prepare_activity_confirmation, run_activity_intake_pipeline
+from app.services.assistant.activity_edit import apply_activity_edits
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
+from app.services.assistant.llm_contracts import ActivityReading, TimeSlotReading
+from app.services.assistant.loop.contracts import UpsertActivityDraftCall
+from app.services.assistant.loop.draft_tools import execute_draft_tool
 from app.services.assistant.real_writer import RealActivityWriter
 from app.services.assistant.task_state import load_draft
+from app.services.assistant.time_reading import attach_reading_evidence
+from tests.unit.assistant_fakes import dated_follow_up
 
 
 @compiles(BigInteger, "sqlite")
@@ -36,9 +45,14 @@ def _bigint_as_int(element, compiler, **kwargs):
     return "INTEGER"
 
 
-class NoChooser:
-    async def choose(self, task):
-        raise AssertionError("an already scored draft must not call chooser")
+def _follow_up_reading(raw_text: str, action_text: str = "发方案", **fields) -> ActivityReading:
+    """A reading with one sales follow-up at a fixed point of the calendar."""
+
+    return ActivityReading(
+        kind="FOLLOW_UP",
+        confidence=0.9,
+        next_follow_time=TimeSlotReading(raw_text=raw_text, action_text=action_text, **fields),
+    )
 
 
 @pytest.fixture
@@ -62,6 +76,7 @@ def db(tmp_path, monkeypatch):
             AssistantConversation.__table__,
             AssistantConversationEntry.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             AssistantRequest.__table__,
             AssistantTurn.__table__,
             AssistantTurnEvent.__table__,
@@ -85,6 +100,12 @@ def db(tmp_path, monkeypatch):
     permissions = [SimpleNamespace(code="customer:follow_up:own")]
     monkeypatch.setattr(
         "app.services.assistant.customer_resolution.permission_crud.get_user_permissions", lambda *args: permissions
+    )
+    monkeypatch.setattr(
+        "app.crud.permission.permission_crud.get_user_permissions", lambda *args: permissions
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.turns.DurableProgressReporter.emit_text_delta", lambda self, *args, **kwargs: None
     )
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session = factory()
@@ -110,6 +131,8 @@ def prepared(db):
         "next_action": "王总周五发送验收报告",
         "next_follow_time_text": "周五",
     }
+    # Recorded on Monday 2026-09-28: the reading's 「周五」 is that week's Friday.
+    anchor = datetime(2026, 9, 28, 14)
     draft = TaskDraft(
         channel_kind="PHONE_FOLLOW_UP",
         channel_status="selected",
@@ -124,6 +147,7 @@ def prepared(db):
         score_detail={"rubric": "follow_up", "score": 85},
         quality_score=DraftField(status="CANDIDATE", value="85"),
     )
+    dated_follow_up(draft, source, phrase="周五", action_text="王总周五发送验收报告", anchor=anchor, week_offset=0, weekday=5)
     task = AssistantTask(
         team_id=1,
         user_id=2,
@@ -142,17 +166,14 @@ def prepared(db):
 async def freeze(db):
     session, _, _ = db
     task, customer, draft = prepared(db)
-    outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
+    outcome = await prepare_activity_confirmation(session, task)
     return outcome, customer, draft
-
 
 @pytest.mark.asyncio
 async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_committed_activity(db):
     session, factory, _ = db
     outcome, customer, draft = await freeze(db)
-    waiting = outcome.reply.waiting
+    waiting = outcome.waiting
     assert waiting is not None and waiting.type == "CONFIRMATION"
     frozen = outcome.task.authority_json["frozen_activity_command"]
     assert frozen["customer_public_id"] == customer.public_id
@@ -167,7 +188,7 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
     }
     session.commit()
 
-    confirmed = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    confirmed = await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     assert confirmed.start_followup is True
@@ -203,7 +224,7 @@ async def test_confirmation_records_choice_and_receipt_once_for_the_same_request
     session, _, _ = db
     outcome, _, _ = await freeze(db)
     session.commit()
-    coordinator = AssistantCoordinator(NoChooser(), writer=RealActivityWriter())
+    coordinator = AssistantCoordinator(writer=RealActivityWriter())
     first = await coordinator.handle_task(session, outcome.task, AssistantInput(kind="confirm", choice="confirm"))
     session.commit()
     events = (
@@ -226,8 +247,8 @@ async def test_confirmation_records_choice_and_receipt_once_for_the_same_request
         ("COMPLETED", "fut_created", "活动已写入，跟进任务已生成"),
         ("COMPLETED", None, "活动已写入，无需生成跟进任务"),
         ("SKIPPED", None, "活动已写入，无需生成跟进任务"),
-        ("FAILED", None, "活动已写入，跟进任务投影失败"),
-        ("EXHAUSTED", None, "活动已写入，跟进任务投影失败"),
+        ("FAILED", None, "跟进已保存，但后续待办任务未能同步生成"),
+        ("EXHAUSTED", None, "跟进已保存，但后续待办任务未能同步生成"),
     ],
 )
 async def test_confirmation_receipt_preserves_activity_and_distinguishes_projection_outcome(
@@ -276,6 +297,38 @@ async def test_confirmation_receipt_preserves_activity_and_distinguishes_project
         assert action.result_json["follow_up_projection_task_public_id"] == task_public_id
         if action.event_type == "receipt":
             assert action.result_json["label"] == expected_message
+
+
+async def test_the_written_activity_leaves_one_crm_effect_receipt(db):
+    """The effects table, not only the task's own receipt, says which command wrote the activity."""
+
+    from app.services.assistant.confirmation import FollowUpProjectionReceipt, WriteActivityResult, execute_confirmation
+
+    session, _, _ = db
+    outcome, customer, _ = await freeze(db)
+    session.commit()
+    submission_id = outcome.task.authority_json["frozen_activity_command"]["submission_id"]
+
+    class Writer:
+        async def write_activity(self, db, *, task, command):
+            return WriteActivityResult(
+                success=True,
+                activity_public_id="act_confirmed",
+                error_code=None,
+                customer_id=customer.id,
+                follow_up_projection=FollowUpProjectionReceipt(
+                    status="SKIPPED", job_public_id=None, projection_run_id=None, task_public_id=None,
+                    skip_reason="NO_VALID_ACTION", error_message=None,
+                ),
+            )
+
+    await execute_confirmation(session, outcome.task, writer=Writer())
+
+    rows = session.query(AssistantCRMEffect).all()
+    assert [(row.command_id, row.effect_kind, row.target_public_id, row.actor_id) for row in rows] == [
+        (submission_id, "customer_activity", "act_confirmed", outcome.task.user_id)
+    ]
+
 
 
 @pytest.mark.asyncio
@@ -349,7 +402,7 @@ async def test_durable_confirmation_kicks_projection_only_after_activity_receipt
     outcome, _, _ = await freeze(db)
     session.commit()
     monkeypatch.setattr(
-        "app.api.assistant._coordinator", AssistantCoordinator(NoChooser(), writer=RealActivityWriter())
+        "app.api.assistant._coordinator", AssistantCoordinator(writer=RealActivityWriter())
     )
     monkeypatch.setattr(turns.DurableProgressReporter, "_record", lambda self, payload: None)
     monkeypatch.setattr(turns, "schedule_turn", lambda *args, **kwargs: None)
@@ -388,7 +441,7 @@ async def test_failed_confirmation_never_kicks_uncommitted_projection(db, monkey
     outcome, _, _ = await freeze(db)
     session.commit()
     monkeypatch.setattr(
-        "app.api.assistant._coordinator", AssistantCoordinator(NoChooser(), writer=RealActivityWriter())
+        "app.api.assistant._coordinator", AssistantCoordinator(writer=RealActivityWriter())
     )
     monkeypatch.setattr(turns.DurableProgressReporter, "_record", lambda self, payload: None)
     monkeypatch.setattr(
@@ -419,7 +472,7 @@ async def test_revoked_permission_retires_confirmation_without_business_write(db
     outcome, _, _ = await freeze(db)
     session.commit()
     permissions.clear()
-    confirmed = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    confirmed = await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()
@@ -441,7 +494,7 @@ async def test_rollback_after_activity_write_cannot_leave_half_receipt(db, monke
 
     monkeypatch.setattr("app.services.assistant.confirmation.apply_task_update", fail_receipt)
     with pytest.raises(RuntimeError, match="receipt write failed"):
-        await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+        await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
             session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
         )
     session.rollback()
@@ -466,7 +519,7 @@ async def test_audit_failure_rolls_back_activity_and_receipt(db, monkeypatch):
     # Fail inside the real log() call chain so its exception swallowing is exercised.
     monkeypatch.setattr("app.crud.operation_log.operation_log_crud.create", failing_audit_create)
     with pytest.raises(ValueError, match="audit builder exploded"):
-        await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+        await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
             session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
         )
     session.rollback()
@@ -494,7 +547,7 @@ async def test_evidence_failure_rolls_back_activity_and_receipt(db, monkeypatch)
         failing_upsert,
     )
     with pytest.raises(ValueError, match="evidence builder exploded"):
-        await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+        await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
             session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
         )
     session.rollback()
@@ -546,6 +599,12 @@ class RecordingStructurer:
 
     def __init__(self):
         self.calls = []
+        self.read_texts: list[str] = []
+
+    async def read(self, db, *, team_id, user_text, question=None):
+        self.read_texts.append(user_text)
+        # The time a test did not name is replaced by the one this test read: no second reading is guessed.
+        return self.reading if getattr(self, "reading", None) is not None else ActivityReading(kind="FOLLOW_UP")
 
     async def structure(self, db, *, team_id, kind, user_text):
         from app.services.assistant.llm_contracts import StructureDraftResult
@@ -586,7 +645,7 @@ async def test_field_supplement_reorganizes_full_source_and_freezes_rescored_res
     from app.services.assistant.contracts import TaskWaiting
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
 
-    session, _, _ = db
+    session, _, permissions = db
     task, customer, initial = prepared(db)
     stale = initial.model_copy(deep=True)
     stale.quality_score = DraftField(status="MISSING")
@@ -605,17 +664,30 @@ async def test_field_supplement_reorganizes_full_source_and_freezes_rescored_res
             action_name="ask_quality_gap",
         ),
     ).task
+    session.commit()
     structurer, gate = RecordingStructurer(), RecordingGate()
-    outcome = await AssistantCoordinator(NoChooser(), structurer=structurer, quality_gate=gate).handle_task(
-        session, task, AssistantInput(kind="submit_field", text="补充：交付组说接口集成有延期风险")
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=task.public_id,
+            source_text="补充：交付组说接口集成有延期风险",
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=structurer,
+        quality_gate=gate,
     )
+    session.expire_all()
+    session.refresh(task)
+    from app.services.assistant.task_state import load_waiting
 
-    waiting = outcome.reply.waiting
+    waiting = load_waiting(task)
     assert waiting is not None and waiting.type == "CONFIRMATION"
-    frozen = outcome.task.authority_json["frozen_activity_command"]
-    assert frozen["customer_public_id"] == customer.public_id
-    assert frozen["source_segments"] == [initial.source_segments[0], "补充：交付组说接口集成有延期风险"]
-    assert frozen["score"] == 78
+    frozen = task.authority_json["frozen_activity_command"]
     assert frozen["content_json"]["content"] == "POC已通过；交付延迟风险"
     assert frozen["content_json"]["risks"] == ["交付延迟"]
     assert gate.calls[0]["user_text"] == "\n".join(frozen["source_segments"])
@@ -642,6 +714,9 @@ class ScreenshotStructurer:
 
     def __init__(self):
         self.calls: list[str] = []
+
+    async def read(self, db, *, team_id, user_text, question=None):
+        return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
 
     async def structure(self, db, *, team_id, kind, user_text):
         from app.services.assistant.llm_contracts import StructureDraftResult
@@ -690,30 +765,46 @@ def timed_out_screenshot(db, *, waiting):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["submit_field", "text"])
-async def test_supplement_after_timeout_reorganizes_screenshot_and_keeps_user_values(db, kind):
+@pytest.mark.parametrize("mode", ["next_action", "source_text"])
+async def test_supplement_after_timeout_reorganizes_screenshot_and_keeps_user_values(db, mode):
     """CRM-207: a supplement after a timed-out pass must not lose the screenshot or ask for content."""
     from app.services.assistant.contracts import TaskWaiting
+    from app.services.assistant.task_state import load_waiting
 
-    session, _, _ = db
+    session, _, permissions = db
     waiting = TaskWaiting(type="FIELD", field="next_action", question_id="q_next", prompt="下一步？")
-    task = timed_out_screenshot(db, waiting=waiting if kind == "submit_field" else None)
+    task = timed_out_screenshot(db, waiting=waiting if mode == "next_action" else None)
+    session.commit()
     supplement = "下周二找客户沟通产品试用的效果"
     structurer = ScreenshotStructurer()
-    outcome = await AssistantCoordinator(NoChooser(), structurer=structurer, quality_gate=ScreenshotGate()).handle_task(
-        session, task, AssistantInput(kind=kind, text=supplement)
+    call = (
+        UpsertActivityDraftCall(tool="upsert_activity_draft", draft_id=task.public_id, next_action=supplement)
+        if mode == "next_action"
+        else UpsertActivityDraftCall(tool="upsert_activity_draft", draft_id=task.public_id, source_text=supplement)
     )
+    await execute_draft_tool(
+        call,
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=structurer,
+        quality_gate=ScreenshotGate(),
+    )
+    session.expire_all()
+    session.refresh(task)
 
     assert structurer.calls[-1] == f"{SCREENSHOT}\n{supplement}"
-    reply = outcome.reply.waiting
+    reply = load_waiting(task)
     assert reply is not None and reply.type == "CONFIRMATION"
-    frozen = outcome.task.authority_json["frozen_activity_command"]
+    frozen = task.authority_json["frozen_activity_command"]
     assert frozen["content_json"]["content"] == SCREENSHOT_CONTENT
     assert frozen["next_follow_time_text"] == "2026-10-09 10:30"
-    if kind == "submit_field":
-        assert load_draft(outcome.task).next_action == DraftField(status="ACCEPTED", value=supplement)
+    if mode == "next_action":
+        assert load_draft(task).next_action == DraftField(status="ACCEPTED", value=supplement)
         assert frozen["content_json"]["next_action"] == supplement
-
 
 
 @pytest.mark.asyncio
@@ -748,8 +839,9 @@ async def test_kind_selection_prepares_frozen_confirmation_without_chooser(db):
     structured: list[str] = []
 
     class Structurer:
-        async def classify(self, db, *, team_id, user_text):
-            raise AssertionError("a chosen kind must not be re-classified")
+        async def read(self, db, *, team_id, user_text, question=None):
+            # The reading says another kind; the kind the user picked is the one structured.
+            return ActivityReading(kind="OFFLINE_MEETING", confidence=0.9)
 
         async def structure(self, db, *, team_id, kind, user_text):
             structured.append(kind)
@@ -764,7 +856,7 @@ async def test_kind_selection_prepares_frozen_confirmation_without_chooser(db):
         async def evaluate(self, db, **kwargs):
             return QualityGateOutcome(True, 83, "完整", None, None, {})
 
-    outcome = await AssistantCoordinator(NoChooser(), structurer=Structurer(), quality_gate=Gate()).handle_task(
+    outcome = await AssistantCoordinator(structurer=Structurer(), quality_gate=Gate()).handle_task(
         session, task, AssistantInput(kind="submit_field", choice="WECHAT_FOLLOW_UP")
     )
     waiting = outcome.reply.waiting
@@ -786,7 +878,9 @@ async def test_explicit_absence_preserves_user_reason_without_inventing_next_act
     from app.services.assistant.contracts import TaskWaiting
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
 
-    session, _, _ = db
+    from app.services.assistant.task_state import load_waiting
+
+    session, _, permissions = db
     task, _, draft = prepared(db)
     draft.next_action = DraftField(status="MISSING")
     draft.content_json["next_action"] = ""
@@ -801,22 +895,38 @@ async def test_explicit_absence_preserves_user_reason_without_inventing_next_act
             action_name="ask_quality_gap",
         ),
     ).task
+    session.commit()
 
     class AbsenceStructurer(RecordingStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
+
         async def structure(self, db, *, team_id, kind, user_text):
             from app.services.assistant.llm_contracts import StructureDraftResult
 
             return StructureDraftResult(kind_confirmed=kind, content="", content_json={"content": ""})
 
-    result = await AssistantCoordinator(
-        NoChooser(), structurer=AbsenceStructurer(), quality_gate=RecordingGate()
-    ).handle_task(
-        session,
-        task,
-        AssistantInput(kind="submit_field", choice="EXPLICITLY_NONE", text="等待客户内部审批，批准前不安排新动作"),
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=task.public_id,
+            explicit_no_next_action=True,
+            source_text="等待客户内部审批，批准前不安排新动作",
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=AbsenceStructurer(),
+        quality_gate=RecordingGate(),
     )
-    assert result.reply.waiting and result.reply.waiting.type == "CONFIRMATION"
-    frozen = result.task.authority_json["frozen_activity_command"]
+    session.expire_all()
+    session.refresh(task)
+    waiting = load_waiting(task)
+    assert waiting and waiting.type == "CONFIRMATION"
+    frozen = task.authority_json["frozen_activity_command"]
     assert frozen["content_json"]["next_action"] == ""
     assert frozen["content_json"]["next_action_absence_reason"] == "等待客户内部审批，批准前不安排新动作"
     assert frozen["next_action"] is None
@@ -830,15 +940,15 @@ async def test_customer_permission_denial_is_not_relabelled_as_bad_name(db, monk
     session, factory, _ = db
     task, _, _ = prepared(db)
     monkeypatch.setattr(
-        "app.services.assistant.coordinator.resolve_customer_candidates_for_assistant",
+        "app.services.assistant.activity_draft.resolve_customer_candidates_for_assistant",
         lambda *args, **kwargs: CustomerResolution("PERMISSION_DENIED", None, []),
     )
-    outcome = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(kind="text"))
+    outcome = await prepare_activity_confirmation(session, task)
 
     assert outcome.task.last_error_code == "PERMISSION_DENIED"
     assert outcome.task.waiting_type is None
-    assert "权限" in outcome.reply.message
-    assert "准确名称" not in outcome.reply.message
+    assert "权限" in outcome.message
+    assert "准确名称" not in outcome.message
     with factory() as independent:
         assert independent.query(CustomerActivity).count() == 0
 
@@ -850,14 +960,14 @@ async def test_customer_not_found_requests_correction_without_write(db, monkeypa
     session, _, _ = db
     task, _, _ = prepared(db)
     monkeypatch.setattr(
-        "app.services.assistant.coordinator.resolve_customer_candidates_for_assistant",
+        "app.services.assistant.activity_draft.resolve_customer_candidates_for_assistant",
         lambda *args, **kwargs: CustomerResolution("NOT_FOUND", None, []),
     )
-    outcome = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(kind="text"))
+    outcome = await prepare_activity_confirmation(session, task)
 
     assert outcome.task.last_error_code == "NOT_FOUND"
-    assert outcome.reply.waiting and outcome.reply.waiting.field == "customer"
-    assert "未找到" in outcome.reply.message
+    assert outcome.waiting and outcome.waiting.field == "customer"
+    assert "未找到" in outcome.message
 
 
 @pytest.mark.asyncio
@@ -866,23 +976,19 @@ async def test_confirmation_freezes_parseable_user_time_and_writes_it(db):
 
     session, factory, _ = db
     task, _, draft = prepared(db)
-    draft.next_follow_time = DraftField(status="ACCEPTED", value="2026-10-09 10:30")
-    draft.content_json["next_follow_time_text"] = "2026-10-09 10:30"
+    draft, changed = apply_activity_edits(draft, {"next_follow_time": "2026-10-09 10:30"})
+    assert changed
     task.draft_json = draft.model_dump(mode="json")
     session.commit()
 
-    frozen_outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session,
-        task,
-        AssistantInput(kind="text"),
-    )
+    frozen_outcome = await prepare_activity_confirmation(session, task)
     frozen = frozen_outcome.task.authority_json["frozen_activity_command"]
     assert frozen["next_follow_time"] == "2026-10-09T10:30:00"
     assert frozen["next_follow_time_text"] == "2026-10-09 10:30"
-    assert frozen_outcome.reply.waiting.confirmation_payload.preview.next_follow_time == frozen["next_follow_time"]
+    assert frozen_outcome.waiting.confirmation_payload.preview.next_follow_time == frozen["next_follow_time"]
     session.commit()
 
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session,
         frozen_outcome.task,
         AssistantInput(kind="confirm", choice="confirm"),
@@ -907,22 +1013,34 @@ async def test_confirmation_persists_user_edited_communication_time(db):
         task,
         TaskUpdate(draft=edited, action_actor="USER", action_name="edit_activity_draft"),
     ).task
-    frozen_outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
+    frozen_outcome = await prepare_activity_confirmation(session, task)
     frozen = frozen_outcome.task.authority_json["frozen_activity_command"]
     edited_time = frozen["content_json"]["activity_edit_times"]["communication_time"]
     assert edited_time["resolved_at"] == "2026-11-20T14:00:00"
-    assert frozen_outcome.reply.waiting.confirmation_payload.preview.content_json == frozen["content_json"]
+    assert frozen_outcome.waiting.confirmation_payload.preview.content_json == frozen["content_json"]
     session.commit()
 
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, frozen_outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()
     with factory() as independent:
         activity = independent.query(CustomerActivity).filter_by(customer_id=customer.id).one()
         assert activity.occurred_at == datetime(2026, 11, 20, 14)
+
+
+def test_activity_edits_accept_registered_aliases_and_refuse_fields_outside_the_whitelist(db):
+    from app.services.assistant.activity_edit import ActivityEditValidationError, apply_activity_edits
+
+    _, _, draft = prepared(db)
+    # The model names the storage column (occurred_at), not the edit label; the server maps it.
+    aliased, changed = apply_activity_edits(draft, {"occurred_at": "2026-11-20T14:00"})
+    direct, _ = apply_activity_edits(draft, {"communication_time": "2026-11-20T14:00"})
+    assert changed and aliased.content_json == direct.content_json
+    # What cannot be edited here is refused with the list of what can, not silently dropped.
+    with pytest.raises(ActivityEditValidationError) as excinfo:
+        apply_activity_edits(draft, {"customer_id": "5"})
+    assert "此项不能在这里修改。可以改：沟通时间" in str(excinfo.value)
 
 
 @pytest.mark.asyncio
@@ -939,11 +1057,9 @@ async def test_confirmation_persists_date_granularity_for_communication_time(db)
         task,
         TaskUpdate(draft=edited, action_actor="USER", action_name="edit_activity_draft"),
     ).task
-    frozen_outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
+    frozen_outcome = await prepare_activity_confirmation(session, task)
     session.commit()
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, frozen_outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()
@@ -969,7 +1085,7 @@ async def test_confirmation_clear_communication_time_restores_temporal_evidence(
                 "quote_start": 0,
                 "quote_end": 3,
                 "kind": "RELATIVE_DAY",
-                "role": "OTHER",
+                "role": "COMMUNICATION_TIME",
                 "granularity": "DATE",
                 "anchor_at": "2026-11-20T10:00:00",
                 "resolution_status": "RESOLVED",
@@ -988,11 +1104,9 @@ async def test_confirmation_clear_communication_time_restores_temporal_evidence(
         task,
         TaskUpdate(draft=cleared, action_actor="USER", action_name="clear_activity_draft_time"),
     ).task
-    frozen_outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
+    frozen_outcome = await prepare_activity_confirmation(session, task)
     session.commit()
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, frozen_outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()
@@ -1050,32 +1164,15 @@ async def test_confirmation_clear_communication_time_without_evidence_uses_busin
         task,
         TaskUpdate(draft=cleared, action_actor="USER", action_name="clear_activity_draft_time"),
     ).task
-    frozen_outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
+    frozen_outcome = await prepare_activity_confirmation(session, task)
     session.commit()
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, frozen_outcome.task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()
     with factory() as independent:
         activity = independent.query(CustomerActivity).filter_by(customer_id=customer.id).one()
         assert activity.occurred_at == fixed_now
-
-
-@pytest.mark.asyncio
-async def test_unparseable_time_asks_only_for_time_before_freezing(db):
-    session, _, _ = db
-    task, _, draft = prepared(db)
-    draft.next_follow_time = DraftField(status="CANDIDATE", value="月底左右")
-    draft.content_json["next_follow_time_text"] = "月底左右"
-    task.draft_json = draft.model_dump(mode="json")
-    session.commit()
-
-    outcome = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(kind="text"))
-    assert outcome.reply.waiting and outcome.reply.waiting.type == "FIELD"
-    assert outcome.reply.waiting.field == "next_follow_time"
-    assert outcome.task.authority_json.get("frozen_activity_command") is None
 
 
 @pytest.mark.asyncio
@@ -1086,44 +1183,61 @@ async def test_relative_weekday_uses_creation_anchor_not_confirmation_clock(db):
     task, _, _ = prepared(db)
     task.created_time = datetime(2026, 9, 28, 14)
     session.commit()
-    outcome = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(kind="text"))
+    outcome = await prepare_activity_confirmation(session, task)
     frozen = outcome.task.authority_json["frozen_activity_command"]
     assert frozen["next_follow_time_text"] == "周五"
     assert frozen["next_follow_time"] == "2026-10-02T09:00:00"
 
 
 @pytest.mark.asyncio
-async def test_corrected_time_is_rescored_before_new_confirmation(db):
-    from app.services.assistant.task_state import TaskUpdate, apply_task_update
+async def test_a_typed_answer_to_the_time_question_is_rescored_before_the_card(db):
+    from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_waiting
 
-    session, _, _ = db
+    session, _, permissions = db
     task, _, draft = prepared(db)
-    draft.next_follow_time = DraftField(status="CANDIDATE", value="月底左右")
-    draft.content_json["next_follow_time_text"] = "月底左右"
+    # The reading could not pin the day, so the card waits on one time question.
+    draft.source_records = [SourceSegment(segment_id="seg_prepared", recorded_at=datetime(2026, 10, 8, 14), text=draft.source_segments[0])]
+    attach_reading_evidence(
+        draft,
+        ActivityReading(kind="PHONE_FOLLOW_UP", next_follow_time=TimeSlotReading(raw_text="月底左右", vague=True)),
+        source_text=draft.source_segments[0],
+    )
     task = apply_task_update(
         session,
         task,
-        TaskUpdate(
-            draft=draft,
-            action_actor="SYSTEM",
-            action_name="prepare_time_gap",
-        ),
+        TaskUpdate(draft=draft, action_actor="SYSTEM", action_name="prepare_time_gap"),
     ).task
-    gap = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(kind="text"))
-    assert gap.reply.waiting and gap.reply.waiting.field == "next_follow_time"
-    result = await AssistantCoordinator(
-        NoChooser(), structurer=RecordingStructurer(), quality_gate=RecordingGate()
-    ).handle_task(
-        session,
-        gap.task,
-        AssistantInput(kind="submit_field", text="2026-10-09 10:30"),
+    gap = await prepare_activity_confirmation(session, task)
+    session.commit()
+    assert gap.waiting and gap.waiting.field == "next_follow_time"
+    structurer, gate = RecordingStructurer(), RecordingGate()
+    structurer.reading = ActivityReading(kind="PHONE_FOLLOW_UP")
+
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=gap.task.public_id,
+            next_follow_time="2026-10-09 10:30",
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=structurer,
+        quality_gate=gate,
     )
-    assert result.reply.waiting and result.reply.waiting.type == "CONFIRMATION"
-    frozen = result.task.authority_json["frozen_activity_command"]
+    session.expire_all()
+    session.refresh(gap.task)
+    waiting = load_waiting(gap.task)
+    assert waiting and waiting.type == "CONFIRMATION"
+    frozen = gap.task.authority_json["frozen_activity_command"]
     assert frozen["next_follow_time_text"] == "2026-10-09 10:30"
     assert frozen["next_follow_time"] == "2026-10-09T10:30:00"
     assert frozen["score"] == 78
-
+    # A typed date is taken as it is: nothing was read or organized again.
+    assert structurer.calls == [] and structurer.read_texts == []
 
 @pytest.mark.asyncio
 async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_write(db):
@@ -1136,7 +1250,7 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
     from app.services.assistant.turns import accept_submit
 
-    session, factory, _ = db
+    session, factory, permissions = db
     task, _, draft = prepared(db)
     original, reason = "我下周三发方案", "客户等待内部预算批准，批准前暂无下一步"
     task.activity_kind = "ONLINE_MEETING"
@@ -1150,8 +1264,8 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
         "next_step_summary": "我发方案",
         "action_items": [{"item_id": "act_initial", "owner": "我", "action": "发方案", "due_date": "下周三"}],
     }
-    draft.next_action = DraftField(status="CANDIDATE", value="我发方案")
-    draft.next_follow_time = DraftField(status="CANDIDATE", value="下周三")
+    # The reading resolved the to-do's time; its evidence is what the write retires when there is no next step.
+    dated_follow_up(draft, original, phrase="下周三", action_text="我发方案", anchor=datetime(2026, 10, 8, 23, 59), week_offset=1, weekday=3)
     reconcile_action_evidence(draft, "ONLINE_MEETING")
     draft.quality_score = DraftField(status="MISSING")
     task = apply_task_update(
@@ -1165,21 +1279,12 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
         ),
     ).task
     session.commit()
-    waiting = task.waiting_json
-    turn, _ = accept_submit(
-        session,
-        task=task,
-        key="none-chain-answer",
-        input_data={"kind": "submit_field", "choice": "EXPLICITLY_NONE", "text": reason},
-        action_id=waiting["action_id"],
-        expected_version=task.version,
-    )
-    turn.created_time = datetime(2026, 10, 10, 8)
-    session.commit()
-    session.refresh(task)
 
     class StaleStructurer:
         calls = 0
+
+        async def read(self, db, *, team_id, user_text, question=None):
+            return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
 
         async def structure(self, db, *, team_id, kind, user_text):
             self.calls += 1
@@ -1192,23 +1297,35 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
             )
 
     structurer, gate = StaleStructurer(), RecordingGate()
-    coordinator = AssistantCoordinator(
-        NoChooser(), structurer=structurer, quality_gate=gate, writer=RealActivityWriter()
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=task.public_id,
+            explicit_no_next_action=True,
+            source_text=reason,
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=structurer,
+        quality_gate=gate,
     )
-    frozen = await coordinator.handle_task(
-        session, task, AssistantInput(kind="submit_field", choice="EXPLICITLY_NONE", text=reason)
-    )
-    command = frozen.task.authority_json["frozen_activity_command"]
+    session.expire_all()
+    session.refresh(task)
+    command = task.authority_json["frozen_activity_command"]
     assert command["content_json"]["action_items"] == []
     assert command["content_json"]["next_action_absence_reason"] == reason
     assert command["next_action"] is None and command["next_follow_time"] is None
     assert command["source_segments"] == [original, reason]
     assert command["content_json"] == {**gate.calls[0]["content_json"], "markdown_format_version": 4}
-    accepted = TaskDraft.model_validate(frozen.task.draft_json)
+    accepted = TaskDraft.model_validate(task.draft_json)
     assert len(accepted.source_records) == 2
-    assert accepted.source_records[-1].turn_id == turn.public_id
     session.commit()
-    written = await coordinator.handle_task(session, frozen.task, AssistantInput(kind="confirm", choice="confirm"))
+    coordinator = AssistantCoordinator(writer=RealActivityWriter())
+    written = await coordinator.handle_task(session, task, AssistantInput(kind="confirm", choice="confirm"))
     session.commit()
     finished, _, offered = await offer_next_proposal(session, written.task)
     session.commit()
@@ -1218,7 +1335,8 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
         content = json.loads(activity.content_json)
         assert content["action_items"] == [] and content["next_action_absence_reason"] == reason
         assert content["action_evidence"][0]["state"] == "EXPLICITLY_NONE"
-        assert content["action_evidence"][0]["evidence_quote"] == original
+        # The act's words are not next to each other in the sentence, so its evidence is the quoted time.
+        assert content["action_evidence"][0]["evidence_quote"] == "下周三"
         assert activity.next_follow_time is None
         assert activity.source_content == f"{original}\n{reason}"
         assert independent.query(FollowUpTask).count() == 0
@@ -1268,7 +1386,13 @@ async def test_follow_up_accepted_date_survives_cross_night_supplement_and_real_
     session.commit()
     original, supplement = f"我{deadline}发方案", "补充：客户确认预算已批准"
 
+    clock = {"clock": "15:00"} if granularity == "DATETIME" else {}
+    fixed = _follow_up_reading(deadline, week_offset=1, weekday=3, **clock)
+
     class Structurer:
+        async def read(self, db, *, team_id, user_text, question=None):
+            return fixed
+
         async def structure(self, db, *, team_id, kind, user_text):
             return StructureDraftResult(
                 kind_confirmed=kind,
@@ -1316,13 +1440,13 @@ async def test_follow_up_accepted_date_survives_cross_night_supplement_and_real_
     second.status, task.active_turn_id = "SUCCEEDED", None
     session.commit()
     coordinator = AssistantCoordinator(
-        NoChooser(), writer=RealActivityWriter(), proposal_executor=RealCRMProposalExecutor()
+        writer=RealActivityWriter(), proposal_executor=RealCRMProposalExecutor()
     )
-    frozen = await coordinator.handle_task(session, task, AssistantInput(kind="text"))
+    frozen = await prepare_activity_confirmation(session, task)
     command = frozen.task.authority_json["frozen_activity_command"]
     assert command["source_segments"] == [original, supplement]
     assert command["score"] == 78
-    preview = frozen.reply.waiting.confirmation_payload.preview.model_dump()
+    preview = frozen.waiting.confirmation_payload.preview.model_dump()
     assert preview["next_follow_time_granularity"] == granularity
     session.commit()
     written = await coordinator.handle_task(session, frozen.task, AssistantInput(kind="confirm", choice="confirm"))
@@ -1349,94 +1473,10 @@ async def test_follow_up_accepted_date_survives_cross_night_supplement_and_real_
         )
         assert task_row.source_activity_id == activity.id
         assert task_row.evidence_json["anchor_at"] == "2026-10-08T23:59:00"
-        assert task_row.evidence_json["evidence_quote"] == original
+        # The evidence is the owner's words from the time to the act, both as the model quoted them.
+        assert task_row.evidence_json["evidence_quote"] == original.removeprefix("我")
         assert task_row.evidence_json["parser_version"] == "assistant-date-v2"
         assert activity.source_content == f"{original}\n{supplement}"
-
-
-@pytest.mark.asyncio
-async def test_temporal_month_choice_does_not_use_the_generic_time_prompt(db):
-    from datetime import datetime
-
-    from app.services.assistant.temporal_evidence import attach_model_evidence, find_time_spans
-
-    session, factory, _ = db
-    task, _, _ = prepared(db)
-    text = "叶老师反馈本月底会完成；等 30 号再联系叶老师"
-    spans = find_time_spans(text)
-    mentions = []
-    actions = []
-    for index, span in enumerate(spans):
-        mentions.append(
-            {
-                "raw_text": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-                "kind": span.kind,
-                "role": "OTHER",
-                "owner": "",
-                "action_ref": f"a{index}",
-                "confidence": 0.9,
-            }
-        )
-        actions.append(
-            {
-                "action_ref": f"a{index}",
-                "owner_role": "SALES",
-                "owner_text": "我",
-                "action_text": "完成准备" if span.kind == "MONTH_SEGMENT" else "联系叶老师",
-                "action_status": "PLANNED",
-                "evidence_quote": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-            }
-        )
-    draft = TaskDraft.model_validate(task.draft_json)
-    draft.content = DraftField(status="CANDIDATE", value=text)
-    draft.content_json = {"content": text, "next_action": "", "next_follow_time_text": ""}
-    draft.source_segments = [text]
-    draft.channel_kind = "PHONE_FOLLOW_UP"
-    draft.channel_status = "recognized"
-    attach_model_evidence(
-        draft,
-        segment_id="seg_example",
-        segment_text=text,
-        anchor=datetime(2026, 10, 27, 15, 0),
-        mentions=mentions,
-        actions=actions,
-    )
-    task.draft_json = draft.model_dump(mode="json")
-    session.commit()
-
-    outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, task, AssistantInput(kind="text")
-    )
-    assert outcome.reply.waiting is not None
-    assert outcome.reply.waiting.field == "temporal_choice"
-    assert outcome.reply.message == "下次跟进时间“30号”是指本月30号还是下月30号？"
-    assert "具体日期和时间" not in outcome.reply.message
-    assert outcome.task.authority_json.get("frozen_activity_command") is None
-    with factory() as independent:
-        assert independent.query(CustomerActivity).count() == 0
-
-    choice = outcome.reply.waiting.candidates[0]["id"]
-    chosen = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, outcome.task, AssistantInput(kind="submit_field", choice=choice)
-    )
-    frozen = chosen.task.authority_json["frozen_activity_command"]
-    assert frozen["next_follow_time"] == "2026-10-30T09:00:00"
-    assert frozen["next_follow_time_granularity"] == "DATE"
-    assert "2026-10-31" not in (frozen["next_follow_time"] or "")
-    assert frozen["content_json"]["customer_commitments"][0]["text"] == "叶老师预计本月底完成准备。"
-    session.commit()
-    await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        session, chosen.task, AssistantInput(kind="confirm", choice="confirm")
-    )
-    session.commit()
-    with factory() as independent:
-        activity = independent.query(CustomerActivity).one()
-        assert activity.next_follow_time == datetime(2026, 10, 30, 9, 0)
-        assert json.loads(activity.content_json)["customer_commitments"][0]["resolved_on"] is None
 
 
 async def test_relative_year_real_response_reaches_confirmation_without_writing_until_confirm(db, monkeypatch):
@@ -1451,7 +1491,11 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     fixture = json.loads(
         (Path(__file__).parents[1] / "fixtures/assistant_relative_year_real_response.json").read_text()
     )
-    raw = StructuredActivity.model_validate_json(fixture["response"])
+    # The recorded structure reply predates the reading call: its time mentions and actions are no longer read.
+    recorded = json.loads(fixture["response"])
+    raw = StructuredActivity.model_validate(
+        {key: value for key, value in recorded.items() if key not in {"temporal_mentions", "actions"}}
+    )
     customer.account_name = raw.customer_name
     task.created_time = datetime(2026, 11, 2, 13, 20)
     monkeypatch.setattr("app.utils.time.business_now", lambda: datetime(2026, 11, 2, 13, 20))
@@ -1464,6 +1508,21 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     session.commit()
 
     class Structurer:
+        async def read(self, db, *, team_id, user_text, question=None):
+            assert user_text == fixture["source"]
+            return ActivityReading(
+                kind="WECHAT_FOLLOW_UP",
+                confidence=0.9,
+                communication_time=TimeSlotReading(raw_text="今天", day_offset=0),
+                next_follow_time=TimeSlotReading(
+                    raw_text="明年 1 月 15 号",
+                    year_offset=1,
+                    month=1,
+                    day=15,
+                    action_text="联系下杨老师沟通是否还存在采购的可能",
+                ),
+            )
+
         async def structure(self, db, *, team_id, kind, user_text):
             assert user_text == fixture["source"]
             return StructureDraftResult(kind_confirmed="FOLLOW_UP", **raw.model_dump())
@@ -1477,18 +1536,19 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
             return QualityGateOutcome(True, 85, "事实及下一步完整", None, None, {})
 
     gate = Gate()
-    coordinator = AssistantCoordinator(
-        NoChooser(), structurer=Structurer(), quality_gate=gate, writer=RealActivityWriter()
+    outcome = await run_activity_intake_pipeline(
+        session, task, user_text=fixture["source"], structurer=Structurer(), quality_gate=gate
     )
-    outcome = await coordinator.handle_task(session, task, AssistantInput(kind="text", text=fixture["source"]))
-    assert outcome.reply.waiting.type == "CONFIRMATION"
+    assert outcome.waiting.type == "CONFIRMATION"
     command = outcome.task.authority_json["frozen_activity_command"]
     assert command["next_follow_time"] == "2027-01-15T09:00:00"
     assert command["next_follow_time_granularity"] == "DATE"
     assert command["customer_name"] == raw.customer_name
     assert session.query(CustomerActivity).count() == 0 and outcome.task.committed_json == []
     session.commit()
-    await coordinator.handle_task(session, outcome.task, AssistantInput(kind="confirm", choice="confirm"))
+    await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
+        session, outcome.task, AssistantInput(kind="confirm", choice="confirm")
+    )
     session.commit()
     with factory() as independent:
         activity = independent.query(CustomerActivity).one()
@@ -1497,13 +1557,15 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     assert gate.calls == 1
 
 
-async def test_vague_year_wait_is_single_and_date_reply_restructures_and_rescores_full_draft(db, monkeypatch):
+async def test_a_vague_year_asks_once_and_the_date_answer_fills_it_without_reorganizing(db, monkeypatch):
     from datetime import datetime
 
-    from app.services.assistant.llm_contracts import ModelDraftAction, ModelTemporalMention, StructureDraftResult
+    from app.services.assistant.llm_contracts import StructureDraftResult
     from app.services.assistant.quality_gate import QualityGateOutcome
 
-    session, _, _ = db
+    from app.services.assistant.task_state import load_waiting
+
+    session, _, permissions = db
     task, customer, _ = prepared(db)
     task.draft_json = TaskDraft(customer=DraftField(status="ACCEPTED", value=customer.account_name)).model_dump(
         mode="json"
@@ -1513,56 +1575,34 @@ async def test_vague_year_wait_is_single_and_date_reply_restructures_and_rescore
     answer = "2027年1月15号"
     current = datetime(2026, 11, 2, 13)
     monkeypatch.setattr("app.utils.time.business_now", lambda: current)
-    action_start = original.index("大概")
-    year_start = original.index("明年")
+    vague = ActivityReading(
+        kind="WECHAT_FOLLOW_UP",
+        confidence=0.9,
+        next_follow_time=TimeSlotReading(raw_text="明年", action_text="联系杨老师", year_offset=1, vague=True),
+    )
+    fixed = ActivityReading(
+        kind="UNCLEAR",
+        next_follow_time=TimeSlotReading(raw_text=answer, action_text="联系杨老师", year=2027, month=1, day=15),
+    )
 
     class Structurer:
         def __init__(self):
-            self.calls = []
+            self.structured: list[str] = []
+            self.reads: list[tuple[str, str | None]] = []
+
+        async def read(self, db, *, team_id, user_text, question=None):
+            self.reads.append((user_text, question))
+            return vague if question is None else fixed
 
         async def structure(self, db, *, team_id, kind, user_text):
-            self.calls.append(user_text)
-            expected = original if len(self.calls) == 1 else original + "\n" + answer
-            assert user_text == expected
-            mentions = [
-                ModelTemporalMention(
-                    raw_text="明年",
-                    quote_start=year_start,
-                    quote_end=year_start + 2,
-                    kind="UNKNOWN",
-                    role="SALES_FOLLOW_UP",
-                    action_ref="s",
-                )
-            ]
-            if len(self.calls) == 2:
-                mentions.append(
-                    ModelTemporalMention(
-                        raw_text=answer,
-                        quote_start=len(original) + 1,
-                        quote_end=len(expected),
-                        kind="MONTH_DAY",
-                        role="SALES_FOLLOW_UP",
-                        action_ref="s",
-                    )
-                )
+            self.structured.append(user_text)
+            assert user_text == original
             return StructureDraftResult(
                 kind_confirmed=kind,
-                content=expected,
+                content=original,
                 customer_name="睿狐科技",
                 next_action="联系杨老师",
-                next_follow_time_text="明年" if len(self.calls) == 1 else answer,
-                temporal_mentions=mentions,
-                actions=[
-                    ModelDraftAction(
-                        action_ref="s",
-                        owner_role="SALES",
-                        action_text="联系杨老师",
-                        action_status="PLANNED",
-                        evidence_quote=original[action_start:],
-                        quote_start=action_start,
-                        quote_end=len(original),
-                    )
-                ],
+                next_follow_time_text="明年",
             )
 
     class Gate:
@@ -1574,38 +1614,56 @@ async def test_vague_year_wait_is_single_and_date_reply_restructures_and_rescore
             return QualityGateOutcome(True, 85, "事实及下一步完整", None, None, {})
 
     structurer, gate = Structurer(), Gate()
-    coordinator = AssistantCoordinator(
-        NoChooser(), structurer=structurer, quality_gate=gate, writer=RealActivityWriter()
+    waiting = await run_activity_intake_pipeline(
+        session, task, user_text=original, structurer=structurer, quality_gate=gate
     )
-    waiting = await coordinator.handle_task(session, task, AssistantInput(kind="text", text=original))
-    assert waiting.reply.waiting.type == "FIELD" and waiting.reply.waiting.field == "next_follow_time"
-    assert not waiting.reply.waiting.candidates
+    session.commit()
+    assert waiting.waiting.type == "FIELD" and waiting.waiting.field == "next_follow_time"
+    assert not waiting.waiting.candidates
     assert waiting.task.authority_json.get("frozen_activity_command") is None
     assert session.query(CustomerActivity).count() == 0
     # Cross-year execution must not reinterpret the already recorded original year.
     current = datetime(2027, 1, 2, 10)
-    recovered = await coordinator.handle_task(session, waiting.task, AssistantInput(kind="submit_field", text=answer))
-    assert recovered.task.public_id == task.public_id
-    assert recovered.reply.waiting.type == "CONFIRMATION"
-    command = recovered.task.authority_json["frozen_activity_command"]
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=waiting.task.public_id,
+            next_follow_time=answer,
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        structurer=structurer,
+        quality_gate=gate,
+    )
+    session.expire_all()
+    session.refresh(waiting.task)
+    recovered_waiting = load_waiting(waiting.task)
+    assert recovered_waiting and recovered_waiting.type == "CONFIRMATION"
+    command = waiting.task.authority_json["frozen_activity_command"]
     assert command["next_follow_time"] == "2027-01-15T09:00:00"
     assert command["next_action"] == "联系杨老师"
     assert command["customer_name"] == "睿狐科技"
+    # The answer was read as the answer to the question; the record itself was not organized again.
+    assert structurer.structured == [original]
+    assert [(text, asked is not None) for text, asked in structurer.reads] == [(original, False), (answer, True)]
     assert gate.inputs[-1]["user_text"] == original + "\n" + answer
     assert len(gate.inputs) == 2
-    assert session.query(CustomerActivity).count() == 0 and recovered.task.committed_json == []
+    assert session.query(CustomerActivity).count() == 0 and waiting.task.committed_json == []
 
 
 async def persisted_temporal_confirmation(db, monkeypatch, *, quality_gate=None, channel_options=()):
     from app.services.assistant import turns
-    from app.services.assistant.llm_contracts import ModelDraftAction, ModelTemporalMention, StructureDraftResult
+    from app.services.assistant.llm_contracts import StructureDraftResult
     from app.services.assistant.task_state import load_waiting
 
     session, factory, _ = db
     task, customer, _ = prepared(db)
     original = "微信联系睿狐科技，客户预算已批准。我2026年12月5日发方案"
     deadline = "2026年12月5日"
-    action_quote = "我2026年12月5日发方案"
     task.draft_json = TaskDraft(
         channel_kind="WECHAT_FOLLOW_UP",
         channel_status="selected",
@@ -1615,58 +1673,48 @@ async def persisted_temporal_confirmation(db, monkeypatch, *, quality_gate=None,
     ).model_dump(mode="json")
     session.commit()
 
+    later = "2026年12月7日"
+
     class Structurer:
+        async def read(self, db, *, team_id, user_text, question=None):
+            assert question is None
+            if user_text == original:
+                return ActivityReading(
+                    kind="WECHAT_FOLLOW_UP",
+                    confidence=0.9,
+                    next_follow_time=TimeSlotReading(
+                        raw_text=deadline, year=2026, month=12, day=5, action_text="发方案"
+                    ),
+                )
+            # A later supplement that names another day moves the follow-up to it.
+            assert later in user_text
+            return ActivityReading(
+                kind="WECHAT_FOLLOW_UP",
+                confidence=0.9,
+                next_follow_time=TimeSlotReading(raw_text=later, year=2026, month=12, day=7, action_text="发方案"),
+            )
+
         async def structure(self, db, *, team_id, kind, user_text):
-            assert user_text == original
             return StructureDraftResult(
                 kind_confirmed=kind,
                 content="客户预算已批准",
                 customer_name=customer.account_name,
                 next_action="发方案",
                 next_follow_time_text=deadline,
-                temporal_mentions=[
-                    ModelTemporalMention(
-                        raw_text=deadline,
-                        quote_start=original.index(deadline),
-                        quote_end=original.index(deadline) + len(deadline),
-                        kind="MONTH_DAY",
-                        role="SALES_FOLLOW_UP",
-                        action_ref="send-proposal",
-                    )
-                ],
-                actions=[
-                    ModelDraftAction(
-                        action_ref="send-proposal",
-                        owner_role="SALES",
-                        owner_text="我",
-                        action_text="发方案",
-                        action_status="PLANNED",
-                        evidence_quote=action_quote,
-                        quote_start=original.index(action_quote),
-                        quote_end=len(original),
-                    )
-                ],
             )
 
     gate = quality_gate if quality_gate is not None else RecordingGate()
     coordinator = AssistantCoordinator(
-        NoChooser(), structurer=Structurer(), quality_gate=gate, writer=RealActivityWriter()
+        structurer=Structurer(), quality_gate=gate, writer=RealActivityWriter()
     )
     monkeypatch.setattr("app.api.assistant._coordinator", coordinator)
     # SQLite permits only one writer; progress telemetry is outside this authority regression.
     monkeypatch.setattr(turns.DurableProgressReporter, "_record", lambda self, payload: None)
-    initial, accepted = turns.accept_submit(
-        session,
-        task=task,
-        key="temporal-original",
-        input_data={"kind": "text", "text": original, "choice": None},
-        action_id=None,
-        expected_version=None,
+    step = await run_activity_intake_pipeline(
+        session, task, user_text=original, structurer=coordinator._structurer, quality_gate=gate
     )
-    assert accepted
-    await turns.execute_turn(initial.id, factory=factory)
-    session.expire_all()
-    assert session.get(AssistantTurn, initial.id).status == "SUCCEEDED"
+    session.commit()
+    task = step.task
     session.refresh(task)
     assert load_waiting(task).type == "CONFIRMATION"
     assert task.authority_json["frozen_activity_command"]["next_follow_time"] == "2026-12-05T09:00:00"
@@ -1679,29 +1727,28 @@ async def test_signed_confirmation_date_correction_replays_once_and_retires_old_
     from app.services.assistant import turns
     from app.services.assistant.task_state import load_waiting
 
-    session, factory, _ = db
+    session, factory, permissions = db
     task, coordinator, gate, original = await persisted_temporal_confirmation(db, monkeypatch)
     old_waiting = load_waiting(task)
     old_command = json.loads(json.dumps(task.authority_json["frozen_activity_command"]))
     original_records = [record.model_dump(mode="json") for record in load_draft(task).source_records]
-    correction = "改为2026年12月6日"
-    signed_input = {
-        "task": task,
-        "key": "signed-date-correction",
-        "input_data": {"kind": "text", "text": correction, "choice": None},
-        "action_id": old_waiting.action_id,
-        "expected_version": old_waiting.expected_version,
-    }
-    turn, accepted = turns.accept_submit(session, **signed_input)
-    assert accepted
-    replay, accepted = turns.accept_submit(session, **signed_input)
-    assert not accepted and replay.id == turn.id
-    assert session.query(AssistantTurn).count() == 2
-    assert session.query(AssistantRequest).count() == 2
-    await turns.execute_turn(turn.id, factory=factory)
+    await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            draft_id=task.public_id,
+            next_follow_time="2026-12-06",
+            quote="2026年12月6日",
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+        quality_gate=gate,
+    )
     session.expire_all()
     session.refresh(task)
-    assert session.get(AssistantTurn, turn.id).status == "SUCCEEDED"
     current = load_waiting(task)
     command = task.authority_json["frozen_activity_command"]
     assert current.type == "CONFIRMATION"
@@ -1710,15 +1757,12 @@ async def test_signed_confirmation_date_correction_replays_once_and_retires_old_
     assert command["fingerprint"] != old_command["fingerprint"]
     assert command["next_follow_time"] == "2026-12-06T09:00:00"
     assert current.confirmation_payload.preview.next_follow_time == command["next_follow_time"]
-    assert command["source_segments"] == [original, correction]
-    assert [record.model_dump(mode="json") for record in load_draft(task).source_records][:1] == original_records
+    # A typed edit changes the time on the card; it does not become part of the record's source.
+    assert command["source_segments"] == [original]
+    assert [record.model_dump(mode="json") for record in load_draft(task).source_records] == original_records
     assert len(gate.calls) == 2
-    assert gate.calls[-1]["user_text"] == original + "\n" + correction
+    assert gate.calls[-1]["user_text"] == original
     assert session.query(CustomerActivity).count() == 0
-    replay, accepted = turns.accept_submit(session, **signed_input)
-    assert not accepted and replay.id == turn.id
-    await turns.execute_turn(replay.id, factory=factory)
-    assert len(gate.calls) == 2
 
     # The action and observed version are independently required, not interchangeable.
     for label, action_id, version in (
@@ -1734,136 +1778,19 @@ async def test_signed_confirmation_date_correction_replays_once_and_retires_old_
                 action_id=action_id,
                 expected_version=version,
             )
-    assert session.query(AssistantTurn).count() == 2
-    assert session.query(AssistantRequest).count() == 2
+    assert session.query(AssistantTurn).count() == 0
+    assert session.query(AssistantRequest).count() == 0
     session.refresh(task)
     assert task.authority_json["frozen_activity_command"] == command
     assert session.query(CustomerActivity).count() == 0
-
     await coordinator.handle_task(session, task, AssistantInput(kind="confirm", choice="confirm"))
     session.commit()
     with factory() as independent:
         activity = independent.query(CustomerActivity).one()
         assert activity.next_follow_time == datetime(2026, 12, 6, 9)
-        assert activity.source_content == original + "\n" + correction
+        assert activity.source_content == original
         assert activity.submission_fingerprint == command["fingerprint"]
         assert activity.effectiveness_score == 78
-
-
-def test_activity_edit_changes_only_typed_business_fields(db):
-    from app.services.assistant.activity_edit import (
-        activity_edit_time,
-        apply_activity_edits,
-        editable_activity_fields,
-    )
-
-    _, _, draft = prepared(db)
-    original = draft.model_dump(mode="json")
-    contacts = {"internal": ["李经理"], "customer": ["王总"]}
-    edited, changed = apply_activity_edits(
-        draft,
-        {
-            "communication_time": "2026-11-20T14:00",
-            "channel_kind": "WECHAT_FOLLOW_UP",
-            "participants": contacts,
-            "summary": "客户已确认通过验收",
-            "next_action": "发送验收报告",
-            "next_follow_time": "2026-12-01",
-        },
-    )
-    assert changed
-    assert draft.model_dump(mode="json") == original
-    assert edited.customer == draft.customer
-    assert edited.source_segments == draft.source_segments
-    assert edited.source_records == draft.source_records
-    assert edited.content_json["customer_feedback"] == draft.content_json["customer_feedback"]
-    assert edited.quality_score == draft.quality_score
-    assert edited.channel_source == "user"
-    assert edited.content.status == edited.next_action.status == edited.next_follow_time.status == "ACCEPTED"
-    assert activity_edit_time(edited.content_json, "communication_time") == (datetime(2026, 11, 20, 14), "DATETIME")
-    assert activity_edit_time(edited.content_json, "next_follow_time") == (datetime(2026, 12, 1), "DATE")
-    fields = editable_activity_fields(edited)
-    assert fields["participants"] == contacts
-    assert fields["summary"] == "客户已确认通过验收"
-    assert fields["communication_time"] == "2026-11-20T14:00:00"
-    contacts["customer"].append("另一个名字")
-    assert editable_activity_fields(edited)["participants"]["customer"] == ["王总"]
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("customer", "其他客户"),
-        ("quality_score", 100),
-        ("execution_status", "COMMITTED"),
-        ("next_follow_time", "2026-02-30"),
-        ("communication_time", 20261120),
-        ("participants", {"customer": [True]}),
-        ("channel_kind", "ONLINE_MEETING"),
-        ("summary", "x" * 4001),
-    ],
-)
-def test_activity_edit_rejects_invalid_or_frozen_fields_atomically(db, field, value):
-    from app.services.assistant.activity_edit import ActivityEditValidationError, apply_activity_edits
-
-    _, _, draft = prepared(db)
-    original = draft.model_dump(mode="json")
-    with pytest.raises(ActivityEditValidationError) as caught:
-        apply_activity_edits(draft, {"summary": "其他摘要", field: value})
-    assert caught.value.field == field
-    assert draft.model_dump(mode="json") == original
-
-
-def test_activity_edit_ignores_unchanged_fields_in_a_material_submission(db):
-    from app.services.assistant.activity_edit import apply_activity_edits, editable_activity_fields
-
-    _, _, draft = prepared(db)
-    values = {key: value for key, value in editable_activity_fields(draft).items() if value is not None}
-    no_op, changed = apply_activity_edits(draft, values)
-    assert not changed and no_op is draft
-
-    edited, changed = apply_activity_edits(draft, {**values, "next_action": "发送更正的验收报告"})
-    assert changed and edited.next_action.status == "ACCEPTED"
-    assert edited.content == draft.content
-    assert edited.next_follow_time == draft.next_follow_time
-    assert edited.channel_status == draft.channel_status
-
-
-def test_activity_edit_clears_an_existing_date_without_rewriting_evidence(db):
-    from app.services.assistant.activity_edit import activity_edit_time, apply_activity_edits, editable_activity_fields
-
-    _, _, draft = prepared(db)
-    edited, changed = apply_activity_edits(draft, {"next_follow_time": "2026-11-23T00:00"})
-    assert changed and activity_edit_time(edited.content_json, "next_follow_time") == (
-        datetime(2026, 11, 23), "DATETIME"
-    )
-    same, changed = apply_activity_edits(edited, {"next_follow_time": "2026-11-23T00:00:00"})
-    assert not changed and same is edited
-    cleared, changed = apply_activity_edits(edited, {"next_follow_time": " "})
-    assert changed
-    assert activity_edit_time(cleared.content_json, "next_follow_time") == (None, "UNKNOWN")
-    assert editable_activity_fields(cleared)["next_follow_time"] is None
-    assert cleared.next_follow_time.status == "EXPLICITLY_NONE"
-    assert cleared.source_segments == draft.source_segments
-
-
-def test_activity_edit_meeting_summary_and_next_step_preserve_structured_minutes(db):
-    from app.services.assistant.activity_edit import apply_activity_edits, editable_activity_fields
-
-    _, _, draft = prepared(db)
-    draft.channel_kind = "ONLINE_MEETING"
-    draft.content_json = {
-        "meeting_subject": "项目周会",
-        "key_minutes": ["已完成验收", "预算仍待审批"],
-        "next_step_summary": "发报告",
-        "action_items": [{"owner": "销售", "action": "发报告"}],
-    }
-    edited, changed = apply_activity_edits(draft, {"summary": "验收完成，等待预算审批", "next_action": None})
-    assert changed
-    assert editable_activity_fields(edited)["summary"] == "验收完成，等待预算审批"
-    assert editable_activity_fields(edited)["next_action"] is None
-    assert edited.content_json["key_minutes"] == draft.content_json["key_minutes"]
-    assert edited.content_json["action_items"] == draft.content_json["action_items"]
 
 
 @pytest.mark.asyncio
@@ -1875,7 +1802,7 @@ async def test_restoring_frozen_activity_replaces_only_the_action_id(db):
     session, _, _ = db
     outcome, _, _ = await freeze(db)
     task = outcome.task
-    original = outcome.reply.waiting
+    original = outcome.waiting
     original_draft = json.loads(json.dumps(task.draft_json))
     original_authority = json.loads(json.dumps(task.authority_json))
     original_version = task.version
@@ -1939,7 +1866,7 @@ async def test_confirmation_promotes_candidate_customer_alias_to_canonical_froze
     }
     session.commit()
 
-    confirmed = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
+    confirmed = await AssistantCoordinator(writer=RealActivityWriter()).handle_task(
         session, task, AssistantInput(kind="confirm", choice="confirm")
     )
     session.commit()

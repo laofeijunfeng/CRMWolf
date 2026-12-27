@@ -41,12 +41,18 @@ class Settings(BaseSettings):
     ASSISTANT_DETERMINISTIC_UI_MODE: bool = True
     # 每个轮次独占一个线程和一条数据库连接;须小于 DB_POOL_SIZE + DB_MAX_OVERFLOW,给请求留出连接。
     ASSISTANT_TURN_WORKERS: int = 4
-    # 问答循环上限 (CRM-293 / ADR 0011): 服务端强制, 不靠提示词。
+    # 问答循环上限 (CRM-293 / ADR 0011 §2, 2026-12-21 复核): 服务端强制, 不靠提示词。
+    # 实测 deepseek-v4.1-flash 关推理后单次提名中位 6.4 秒、离群 23 秒; 60 秒预算够 5 到 8 步。
     ASSISTANT_LOOP_MAX_STEPS: int = 8
-    ASSISTANT_LOOP_BUDGET_SECONDS: float = 30.0
+    ASSISTANT_LOOP_BUDGET_SECONDS: float = 60.0
+    ASSISTANT_LOOP_HEAVY_BUDGET_SECONDS: float = 180.0
     ASSISTANT_LOOP_TOOL_TIMEOUT_SECONDS: float = 5.0
+    ASSISTANT_LOOP_DRAFT_TIMEOUT_SECONDS: float = 15.0
+    ASSISTANT_LOOP_ACTIVITY_INTAKE_TIMEOUT_SECONDS: float = 150.0
     ASSISTANT_LOOP_MAX_PARALLEL_READS: int = 4
-    ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS: float = 25.0
+    ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS: float = 30.0
+    # 发给模型网关的 reasoning_effort; 网关默认开隐藏推理 (每次提名 2K-6K 字符, 10-30 秒), 置空则不带该参数。
+    ASSISTANT_MODEL_REASONING_EFFORT: str | None = "none"
     # 助手设置 (CRM-294): 生效中的指导合计、单份知识正文、每人保存的问法条数; 服务端强制。
     ASSISTANT_GUIDANCE_MAX_CHARS: int = 30000
     ASSISTANT_KNOWLEDGE_MAX_CHARS: int = 100000

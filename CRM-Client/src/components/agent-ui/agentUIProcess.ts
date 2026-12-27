@@ -37,10 +37,9 @@ export const formatElapsed = (ms: number): string => (ms < 1000 ? `${ms}ms` : `$
 /** 「失败：<说明>（<失败码>）」；缺说明或失败码时省略对应的部分。 */
 export const failureText = (message: string | null | undefined, code: string | null | undefined): string => {
   const detail = message !== null && message !== undefined && message.trim() !== '' ? message.trim() : null
-  const errorCode = code !== null && code !== undefined && code !== '' ? code : null
-  if (detail !== null && errorCode !== null) return `失败：${detail}（${errorCode}）`
   if (detail !== null) return `失败：${detail}`
-  if (errorCode !== null) return `失败（${errorCode}）`
+  const errorCode = code !== null && code !== undefined && code !== '' ? code : null
+  if (errorCode !== null) return '失败，请稍后重试'
   return '失败'
 }
 
@@ -59,11 +58,11 @@ export const processCallResult = (call: ProcessItemCall): string => (
 // 用户看得懂的工具名；不认识的名字原样显示，不在界面里猜。
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   query_records: '查询明细',
-  aggregate: '聚合',
+  aggregate: '统计',
   get_timeline: '时间线',
   search_content: '搜索内容',
   get_rules: '口径规则',
-  suggest_thresholds: '门槛候选',
+  suggest_thresholds: '确认门槛',
   lookup_knowledge: '团队知识',
   today_focus: '今日关注',
 }

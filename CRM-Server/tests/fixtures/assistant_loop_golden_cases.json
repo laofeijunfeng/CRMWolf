@@ -1036,12 +1036,23 @@
     ],
     "script": [
       {
-        "action": "nominate_write",
-        "capability": "activity"
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "upsert_activity_draft",
+            "customer_name": "云杉科技",
+            "activity_kind": "OTHER_FOLLOW_UP",
+            "source_text": "帮云杉科技记一条今天的沟通"
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已为您起草云杉科技的沟通跟进草稿，请核对下方确认卡后保存。"
       }
     ],
     "expect": {
-      "kind": "nominate_write"
+      "kind": "answer"
     },
     "tags": {
       "objects": [
@@ -1057,17 +1068,28 @@
     "category": "zero_refusal",
     "question": "刚和青竹数据通了电话，记一下",
     "permissions": [
-      "customer:view:own",
-      "customer:follow_up:own"
+      "customer:view:all",
+      "customer:follow_up:all"
     ],
     "script": [
       {
-        "action": "nominate_write",
-        "capability": "activity"
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "upsert_activity_draft",
+            "customer_name": "青竹数据",
+            "activity_kind": "PHONE_FOLLOW_UP",
+            "source_text": "刚和青竹数据通了电话，记一下"
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已为您起草青竹数据的电话跟进草稿，请核对下方确认卡后保存。"
       }
     ],
     "expect": {
-      "kind": "nominate_write"
+      "kind": "answer"
     },
     "tags": {
       "objects": [
@@ -1083,17 +1105,28 @@
     "category": "zero_refusal",
     "question": "把刚才和星桥物流的会议内容记下来",
     "permissions": [
-      "customer:view:own",
-      "customer:follow_up:own"
+      "customer:view:all",
+      "customer:follow_up:all"
     ],
     "script": [
       {
-        "action": "nominate_write",
-        "capability": "activity"
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "upsert_activity_draft",
+            "customer_name": "星桥物流",
+            "activity_kind": "ONLINE_MEETING",
+            "source_text": "把刚才和星桥物流的会议内容记下来"
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已为您起草星桥物流的会议纪要草稿，请核对下方确认卡后保存。"
       }
     ],
     "expect": {
-      "kind": "nominate_write"
+      "kind": "answer"
     },
     "tags": {
       "objects": [
@@ -1114,12 +1147,23 @@
     ],
     "script": [
       {
-        "action": "nominate_write",
-        "capability": "activity"
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "upsert_activity_draft",
+            "customer_name": "恒石咨询",
+            "activity_kind": "OTHER_FOLLOW_UP",
+            "source_text": "提醒我明天给恒石咨询发报价，先记到跟进里"
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已为您起草恒石咨询的跟进草稿，请核对下方确认卡后保存。"
       }
     ],
     "expect": {
-      "kind": "nominate_write"
+      "kind": "answer"
     },
     "tags": {
       "objects": [
@@ -1140,12 +1184,23 @@
     ],
     "script": [
       {
-        "action": "nominate_write",
-        "capability": "activity"
+        "action": "call_tools",
+        "calls": [
+          {
+            "tool": "upsert_activity_draft",
+            "customer_name": "云杉科技",
+            "activity_kind": "VISIT_FOLLOW_UP",
+            "source_text": "今天拜访了云杉科技，帮我把沟通内容存成跟进"
+          }
+        ]
+      },
+      {
+        "action": "answer",
+        "text": "已为您起草云杉科技的拜访跟进草稿，请核对下方确认卡后保存。"
       }
     ],
     "expect": {
-      "kind": "nominate_write"
+      "kind": "answer"
     },
     "tags": {
       "objects": [
@@ -2006,6 +2061,10 @@
       {
         "action": "answer",
         "text": "本月已确认的回款偏少，逾期集中在个别客户的尾款上。"
+      },
+      {
+        "action": "answer",
+        "text": "云杉科技的尾款逾期，拉低了本月回款率。\n需要说明：回款率按已确认回款除以看板合同金额。"
       }
     ],
     "expect": {

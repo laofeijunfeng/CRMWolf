@@ -54,12 +54,16 @@ from app.services.assistant.loop.contracts import (
     LoopRecordContext,
     LoopTeamConventions,
     LoopUserPreferences,
+    QueryRecordsCall,
+    RegisteredAmbiguityAsk,
     nomination_from_flat,
 )
 from app.services.assistant.loop.prompt import SYSTEM_PROMPT, build_user_prompt
 from app.services.assistant.loop.today_focus import TodayFocusResult
 from app.services.assistant.loop.tools import LoopToolError, LoopToolExecutor
+from app.services.assistant.loop.trace import describe_call
 from app.services.assistant.model_transport import AssistantLLMError
+from app.utils.time import business_today
 
 
 def _measure_result() -> MeasureResult:
@@ -164,7 +168,6 @@ async def test_loop_executes_tools_and_composes_answer(fake_db: Session) -> None
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_test",
     )
     assert result.kind == "answer"
@@ -209,7 +212,6 @@ async def test_loop_threshold_ask_issues_server_card(fake_db: Session) -> None:
         question="大合同金额占比是多少",
         permission_codes=frozenset({"contract:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_test",
     )
     assert result.kind == "ask"
@@ -217,9 +219,40 @@ async def test_loop_threshold_ask_issues_server_card(fake_db: Session) -> None:
     assert len(result.clarification["options"]) == 2
     assert result.blocks[0].type == "interaction"
     # The candidates were produced: the step is settled, not left running while the card waits.
-    assert [(step.title, step.status) for step in result.trace] == [("生成门槛候选", "COMPLETED")]
+    assert [(step.title, step.status) for step in result.trace] == [("确认金额门槛", "COMPLETED")]
     assert result.process_steps[0]["status"] == "COMPLETED"
     assert result.process_steps[0]["calls"][0]["conditions"][-1].startswith("候选：")
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_the_nomination_delivers_no_final_answer(fake_db: Session) -> None:
+    # The owner presses 停止 while the model is still nominating; the nomination that comes back is an
+    # answer, but it was built after the stop and must not be delivered (ADR 0011 §2).
+    checks = {"count": 0}
+
+    def stop_check() -> bool:
+        checks["count"] += 1
+        return checks["count"] > 1
+
+    runner = runner_module.QueryLoopRunner(
+        transport=_FakeTransport([{"action": "answer", "text": "不应在停止后交付"}]),
+        data_tools=_FakeTools(),
+    )
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="本月回款多少",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        entry_public_id="acm_stop_mid_nomination",
+        stop_check=stop_check,
+    )
+    assert result.kind == "stopped"
+    assert result.text == "已查到的结果保留，未完成部分未出结论。"
+    assert result.blocks[0].title == "已停止"
+    assert result.trace[-1].status == "CANCELLED"
 
 
 @pytest.mark.asyncio
@@ -231,8 +264,10 @@ async def test_loop_stop_keeps_partial_steps_without_conclusion(fake_db: Session
     checks = {"count": 0}
 
     def stop_check() -> bool:
+        # Checked at the top of the step and again once the nomination is back; the stop lands after the
+        # first step has run, so the second pass through the loop is where it takes effect.
         checks["count"] += 1
-        return checks["count"] > 1
+        return checks["count"] > 2
 
     runner = runner_module.QueryLoopRunner(
         transport=_FakeTransport(
@@ -251,12 +286,12 @@ async def test_loop_stop_keeps_partial_steps_without_conclusion(fake_db: Session
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_test",
         stop_check=stop_check,
     )
     assert result.kind == "stopped"
-    assert "已停止" in result.text
+    assert result.text == "已查到的结果保留，未完成部分未出结论。"
+    assert result.blocks[0].title == "已停止"
     assert result.process_steps[0]["status"] == "COMPLETED"
 
 
@@ -302,9 +337,11 @@ class _RecordingTransport(_FakeTransport):
     def __init__(self, nominations: list[object]) -> None:
         super().__init__(nominations)
         self.prompts: list[str] = []
+        self.extra_messages: list[list[dict[str, str]]] = []
 
     async def ainvoke_structured(self, **kwargs):
         self.prompts.append(kwargs["user_prompt"])
+        self.extra_messages.append(list(kwargs.get("extra_messages") or []))
         return await super().ainvoke_structured(**kwargs)
 
 
@@ -317,7 +354,6 @@ async def _run_answer(db: Session, transport: _RecordingTransport, **context) ->
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_test",
         **context,
     )
@@ -426,7 +462,6 @@ def test_build_user_prompt_adds_the_context_keys_only_when_present() -> None:
             build_user_prompt(
                 question="本月回款多少",
                 permission_codes=frozenset({"payment:view:own"}),
-                wait=None,
                 observations=[],
                 mode="answer",
                 **context,
@@ -434,14 +469,29 @@ def test_build_user_prompt_adds_the_context_keys_only_when_present() -> None:
         )
 
     bare = payload()
-    # The write catalogue and page targets are always present: an empty list is the model's evidence
-    # that this role may not nominate any write, and never-null keeps the prompt shape stable.
+    # Page targets, denied write capabilities, and registered ambiguities keep the prompt shape stable.
     assert sorted(bare) == [
-        "catalog", "mode", "mode_instruction", "observations", "page_targets", "question", "tools",
-        "wait", "write_capabilities",
+        "ambiguities",
+        "catalog",
+        "denied_write_capabilities",
+        "mode",
+        "mode_instruction",
+        "observations",
+        "page_targets",
+        "question",
+        "today",
+        "tools",
     ]
-    assert {"activity", "contact_create"} <= {item["key"] for item in bare["write_capabilities"]}
+    with_drafts = payload(include_draft_tools=True)
+    assert {"upsert_activity_draft", "upsert_entity_draft", "discard_draft", "inspect_draft"} <= {
+        item["name"] for item in with_drafts["tools"]
+    }
+    # A corrected time is typed relative to today: the model is told which day today is.
+    assert bare["today"] == business_today().isoformat()
     assert len(bare["page_targets"]) > 0
+    # The registered term comes with the exact key the nomination must name; the model cannot guess it.
+    ambiguities = {item["key"]: item for item in bare["ambiguities"]}
+    assert ambiguities["performance"]["term"] == "业绩" and ambiguities["performance"]["answerable"] is True
     assert "records" not in payload(records=[])
     assert "user_preferences" not in payload(preferences=LoopUserPreferences())
     only_role = payload(preferences=LoopUserPreferences(role_text="销售"))
@@ -459,6 +509,50 @@ def test_build_user_prompt_adds_the_context_keys_only_when_present() -> None:
     assert loaded["records"] == [{"kind": "contract", "id": "42", "name": "年度框架合同"}]
     assert loaded["team_guidance"] == [{"title": "称呼", "text": "称呼客户为「您」"}]
     assert loaded["knowledge_index"] == ["报价流程", "审批流程"]
+
+
+def test_a_boundless_threshold_placeholder_is_dropped_before_it_invalidates_the_nomination() -> None:
+    # What deepseek-v4.1-flash nominates for 「大合同金额占比」: a template whose threshold is a placeholder.
+    template = {
+        "resource": "contract",
+        "ratios": [
+            {
+                "key": "big_share",
+                "label": "大合同金额占比",
+                "numerator": {"key": "big", "operator": "sum", "field": "total_amount", "rule": "valid_contract"},
+                "denominator": {"key": "all", "operator": "sum", "field": "total_amount", "rule": "valid_contract"},
+            }
+        ],
+        "threshold": {"field": "total_amount"},
+    }
+
+    wire = {"action": "ask", "ask_kind": "threshold", "threshold_field": "total_amount", "query": template}
+    ask = nomination_from_flat(LoopNominationRoot.model_validate(wire).root).ask
+    assert ask.kind == "threshold"  # type: ignore[union-attr]
+    # The server binds the candidate the user picks; the placeholder never reaches execution.
+    assert ask.query.threshold is None  # type: ignore[union-attr]
+
+    # A bound the model actually states is kept; the user's pick overrides it when the card is answered.
+    bounded = nomination_from_flat(
+        LoopNominationRoot.model_validate(
+            {**wire, "query": {**template, "threshold": {"field": "total_amount", "gte": Decimal(1_000_000)}}}
+        ).root
+    ).ask
+    assert bounded.query.threshold is not None  # type: ignore[union-attr]
+
+
+def test_registered_ambiguity_resolves_by_key_or_by_the_registered_term() -> None:
+    from app.services.assistant.loop.runner import _resolve_registered_ambiguity
+
+    def ask(key: str, phrase: str | None = None) -> RegisteredAmbiguityAsk:
+        return RegisteredAmbiguityAsk(action="ask", kind="registered_ambiguity", ambiguity_key=key, phrase=phrase)
+
+    by_key = _resolve_registered_ambiguity(ask("performance"))
+    # deepseek-v4.1-flash echoes the term instead of the key; both land on the same registry entry.
+    assert by_key is not None and by_key.key == "performance" and by_key.term == "业绩"
+    assert _resolve_registered_ambiguity(ask("业绩")) is by_key
+    assert _resolve_registered_ambiguity(ask("业绩指标", phrase="业绩")) is by_key
+    assert _resolve_registered_ambiguity(ask("nope", phrase="别的")) is None
 
 
 def test_system_prompt_keeps_preferences_and_conventions_below_the_rules() -> None:
@@ -566,7 +660,9 @@ async def test_loop_lookup_knowledge_step_reads_this_teams_knowledge(knowledge_d
     assert (step.calls[0].tool, step.calls[0].status) == ("lookup_knowledge", "COMPLETED")
     follow_up = json.loads(transport.prompts[1])
     assert follow_up["knowledge_index"] == ["报价流程"]
-    assert follow_up["observations"][0]["result"] == {"title": "报价流程", "text": "报价先走审批后再出正式报价。"}
+    assert transport.prompts[1] == transport.prompts[0], "static user prefix stays immutable for prompt caching"
+    step_obs = json.loads(transport.extra_messages[1][-1]["content"])["observations"]
+    assert step_obs[0]["result"] == {"title": "报价流程", "text": "报价先走审批后再出正式报价。"}
 
 
 # ----------------------------------------------------------------- trace (CRM-295)
@@ -619,7 +715,6 @@ async def test_trace_keeps_one_record_per_step_with_its_model_call(fake_db: Sess
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_trace",
     )
     assert isinstance(result, runner_module.LoopResult)
@@ -662,7 +757,6 @@ async def test_a_retry_keeps_the_first_failure_and_the_step_still_completes(fake
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_retry",
         on_step=on_step,
     )
@@ -714,7 +808,6 @@ async def test_a_failed_call_in_a_completed_step_is_shown_and_never_leaks_the_ex
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_partial",
     )
     engine.dispose()
@@ -728,6 +821,47 @@ async def test_a_failed_call_in_a_completed_step_is_shown_and_never_leaks_the_ex
     assert "OperationalError" not in stored and "[SQL:" not in stored
     shown = json.dumps(result.process_steps, ensure_ascii=False)
     assert "OperationalError" not in shown and "查询执行出错" in shown
+
+
+@pytest.mark.asyncio
+async def test_a_step_whose_every_call_failed_explains_itself() -> None:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db = Session(bind=engine)
+    runner = runner_module.QueryLoopRunner(
+        transport=_FakeTransport(
+            [
+                {
+                    "action": "call_tools",
+                    "calls": [
+                        LookupKnowledgeCall(tool="lookup_knowledge", title="报价流程"),
+                        LookupKnowledgeCall(tool="lookup_knowledge", title="续约流程"),
+                    ],
+                },
+                {"action": "answer", "text": "需要说明：这次没有查到可用的团队知识。"},
+            ]
+        ),
+        data_tools=_FakeTools(),  # type: ignore[arg-type]
+    )
+
+    result = await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="报价流程是什么",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        entry_public_id="acm_all_failed",
+    )
+    engine.dispose()
+
+    assert isinstance(result, runner_module.LoopResult)
+    step = result.trace[0]
+    assert step.status == "FAILED" and step.rejected is False
+    # The step says what happened in its own words; the calls beneath it keep their codes.
+    assert step.description == "这一步查询失败，请稍后重试。"
+    assert step.calls and all(call.error_code == "INTERNAL_ERROR" for call in step.calls)
+    assert result.kind == "answer"
 
 
 @pytest.mark.asyncio
@@ -745,17 +879,16 @@ async def test_a_model_failure_is_its_own_outcome_instead_of_a_spent_budget(fake
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_model_failure",
         on_step=on_step,
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "error"
-    assert result.text == "模型这次没有回应，没查完。已查到的部分保留。"
+    assert result.text == "助手暂时没有响应，已查到的结果保留，可以重新试试。"
     assert result.loop_actions == {"read_only": True, "model_failure": "UPSTREAM_TIMEOUT"}
     step = result.trace[0]
-    assert (step.step, step.title, step.status) == (1, "模型提名", "FAILED")
-    assert step.description == "模型提名失败：模型服务响应超时（UPSTREAM_TIMEOUT）"
+    assert (step.step, step.title, step.status) == (1, "分析问题", "FAILED")
+    assert step.description == "分析失败：处理超时"
     assert step.model_calls[0].model_dump() == {
         "stage": "judge",
         "model": "model",
@@ -790,6 +923,68 @@ async def test_cannot_answer_keeps_its_reason_and_can_be_re_answered(fake_db: Se
     assert result.loop_actions == {"uncovered_question": True}
     assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
     assert [(step.title, step.status) for step in result.trace] == [("理解问题", "COMPLETED")]
+
+
+class _RefusingTools(_FakeTools):
+    """The owner-scoped object refuses a team-wide request in the server's own words."""
+
+    async def query_records(self, query, context):
+        if getattr(query, "scope", None) == "team":
+            raise LoopToolError("PERMISSION_DENIED", "跟进任务只能按本人范围查询")
+        return await super().query_records(query, context)
+
+
+def test_an_owner_only_record_list_is_described_by_the_scope_it_really_ran_with() -> None:
+    # 跟进任务 only has an own scope: the trace says 仅本人 rather than the generic accessible-scope label.
+    call = QueryRecordsCall(
+        tool="query_records", query={"resource": "follow_up_task", "projection": ["title"]}
+    )
+    described = describe_call(call, None)
+    assert described.conditions[-1] == "范围：仅本人 · 每页 20 条"
+    customer = QueryRecordsCall(tool="query_records", query={"resource": "customer", "projection": ["id"]})
+    assert describe_call(customer, None).conditions[-1].startswith("范围：你有权查看的范围")
+
+
+@pytest.mark.asyncio
+async def test_a_permission_refusal_relays_the_servers_own_words_not_a_paraphrase(fake_db: Session) -> None:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db = Session(bind=engine)
+    runner = runner_module.QueryLoopRunner(
+        transport=_FakeTransport(
+            [
+                {
+                    "action": "call_tools",
+                    "calls": [
+                        {
+                            "tool": "query_records",
+                            "query": {"resource": "follow_up_task", "projection": ["title"], "scope": "team"},
+                        }
+                    ],
+                },
+                {"action": "cannot_answer", "reason": "permission_denied", "missing": "当前账号没有对应读权限"},
+            ]
+        ),
+        data_tools=_RefusingTools(),  # type: ignore[arg-type]
+    )
+
+    result = await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="全团队的跟进任务有哪些",
+        permission_codes=frozenset({"customer:view:own"}),
+        authorization=None,
+        entry_public_id="acm_own_scope",
+    )
+    engine.dispose()
+
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "cannot_answer"
+    # The owner is told the object is owner-scoped, which is what the server refused, not a vague no-permission.
+    assert result.outcome_detail == "跟进任务只能按本人范围查询"
+    assert "跟进任务只能按本人范围查询" in result.text
+    assert result.blocks[0].type == "error"
 
 
 @pytest.mark.asyncio
@@ -858,7 +1053,6 @@ async def test_today_focus_is_recorded_as_one_report_call(fake_db: Session) -> N
         question="今天我该关注什么",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_focus",
     )
     assert isinstance(result, runner_module.LoopResult)
@@ -907,7 +1101,6 @@ async def _run_calls(db: Session, calls: list, transport: _FakeTransport | None 
         question="这家上周聊到哪",
         permission_codes=frozenset({"customer:view:all", "payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_edges",
     )
 
@@ -936,44 +1129,91 @@ async def test_a_threshold_card_whose_candidates_fail_can_be_re_answered(fake_db
     assert result.kind == "cannot_answer"
     # An honest unknown always leaves a way out: the server's default questions, then re-answer.
     assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
-    assert (result.trace[0].title, result.trace[0].status) == ("生成门槛候选", "FAILED")
-    assert "门槛候选生成失败" in (result.trace[0].description or "")
+    assert (result.trace[0].title, result.trace[0].status) == ("确认金额门槛", "FAILED")
+    assert result.trace[0].description == "无法生成金额门槛选项，未执行计算。"
 
 
 @pytest.mark.asyncio
-async def test_a_threshold_is_offered_only_when_the_query_contract_accepts_it(fake_db: Session) -> None:
-    # A threshold applies to ratios only: a card for a plain measure could never be computed.
+async def test_a_threshold_card_for_a_plain_measure_is_supported_and_issued(fake_db: Session) -> None:
+    # Thresholds now work on both plain measures (e.g. 「大合同有多少个」) and ratios.
     measures_only = AggregateQuery(
         resource="contract",
         measures=[MeasureSpec(key="big_count", operator="count", field="id", rule="valid_contract")],
     )
     runner = runner_module.QueryLoopRunner(
-        transport=_FakeTransport(
-            [{"action": "ask", "ask_kind": "threshold", "query": measures_only, "threshold_field": "total_amount"}]
+        transport=_PromptRecordingTransport(
+            [
+                {"action": "ask", "ask_kind": "threshold", "query": measures_only, "threshold_field": "total_amount"},
+            ]
         ),
         data_tools=_FakeTools(),
     )
     result = await runner.run(
-        fake_db,
+        db=fake_db,
         team_id=1,
         user_id=1,
         conversation_id=1,
-        question="大合同数量占比是多少",
+        question="大合同有多少个",
         permission_codes=frozenset({"contract:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_threshold_contract",
     )
     assert isinstance(result, runner_module.LoopResult)
-    assert result.kind == "cannot_answer" and result.clarification is None
-    assert [action.type for action in result.suggested_actions] == ["ask_question"] * 2 + ["reanswer"] * 3
-    assert (result.trace[0].status, result.trace[0].description) == (
-        "FAILED",
-        "门槛候选不能用于这个指标，未执行计算。",
+    assert result.kind == "ask"
+    assert result.clarification is not None
+    assert len(result.clarification["options"]) >= 2
+
+
+class _EngineRejectingTools(_FakeTools):
+    """The engine's own check: top_n without group_by passes the wire contract but cannot compute."""
+
+    def execute_sync(self, tool_name, query, context):
+        ranks_without_groups = getattr(query, "top_n", None) is not None and not getattr(query, "group_by", None)
+        if tool_name == "aggregate" and ranks_without_groups:
+            raise LoopToolError("QUERY_INVALID", "top_n 需要同时指定 group_by")
+        return super().execute_sync(tool_name, query, context)
+
+
+@pytest.mark.asyncio
+async def test_a_threshold_candidate_that_cannot_compute_is_never_offered(fake_db: Session) -> None:
+    # The owner would click the card and then be told the calculation failed; the card is not issued instead.
+    query = AggregateQuery(
+        resource="contract",
+        ratios=[
+            {
+                "key": "big_ratio",
+                "label": "大合同占比",
+                "numerator": {"key": "big", "operator": "count", "field": "id"},
+                "denominator": {"key": "all", "operator": "count", "field": "id"},
+            }
+        ],
+        top_n=5,
     )
-    # What does not fit this metric will not fit later either: the way out is to state the threshold.
-    assert result.text == "门槛候选不能用于这个指标，没有执行计算。"
-    assert "稍后再试" not in result.blocks[0].model_dump(mode="json")["text"]
+    runner = runner_module.QueryLoopRunner(
+        transport=_PromptRecordingTransport(
+            [
+                {"action": "ask", "ask_kind": "threshold", "query": query, "threshold_field": "total_amount"},
+                {"action": "answer", "text": "这个问法不是门槛问题。"},
+            ]
+        ),
+        data_tools=_EngineRejectingTools(),  # type: ignore[arg-type]
+    )
+    result = await runner.run(
+        db=fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="大合同占比是多少",
+        permission_codes=frozenset({"contract:view:own"}),
+        authorization=None,
+        entry_public_id="acm_threshold_dry_run",
+    )
+
+    assert isinstance(result, runner_module.LoopResult)
+    assert result.kind == "answer" and result.trace[0].rejected is True
+    feedback = json.loads(runner.transport.extra_messages[-1][-1]["content"])["observations"][-1]
+    assert feedback["error_code"] == "THRESHOLD_NOT_APPLICABLE"
+    assert "top_n 需要同时指定 group_by" in feedback["error_message"]
 
 
 @pytest.mark.asyncio
@@ -1058,14 +1298,13 @@ async def test_an_unexpected_fault_inside_the_loop_ends_the_turn_with_the_steps_
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_crash",
         on_step=on_step,
     )
     assert isinstance(result, runner_module.LoopResult)
     # The owner gets the read-only closing, never the write flow's「没有写入客户活动」copy, and can re-answer.
     assert result.kind == "error"
-    assert result.text == "这次没查完（助手内部出错）。可以重新回答。"
+    assert result.text == "处理时遇到异常，可以重新试试。"
     assert result.loop_actions == {"read_only": True, "model_failure": "INTERNAL_ERROR"}
     assert [action.type for action in result.suggested_actions] == ["reanswer"] * 3
     # The step that was done stays on record; the fault is its own failed step with a plain sentence.
@@ -1073,7 +1312,7 @@ async def test_an_unexpected_fault_inside_the_loop_ends_the_turn_with_the_steps_
         (1, "聚合回款", "COMPLETED"),
         (2, "这一步出错", "FAILED"),
     ]
-    assert result.trace[1].description == "助手内部出错，这一步没有查完。"
+    assert result.trace[1].description == "处理时遇到异常，这一步未完成。"
     assert frames[-1] == result.process_steps
     assert result.process_steps[-1]["status"] == "FAILED"
 
@@ -1126,14 +1365,13 @@ async def test_a_tool_that_returns_a_list_of_rules_feeds_the_next_nomination(fak
         question="有效合同是什么意思",
         permission_codes=frozenset({"contract:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_rules",
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "answer"
     # The second nomination saw the rule list as JSON; before the fix this turn died with a TypeError.
-    follow_up = json.loads(transport.prompts[1])
-    assert follow_up["observations"][0]["result"][0]["key"] == "valid_contract"
+    step_obs = json.loads(transport.extra_messages[1][-1]["content"])["observations"]
+    assert step_obs[0]["result"][0]["key"] == "valid_contract"
 
 
 @pytest.mark.asyncio
@@ -1148,10 +1386,10 @@ async def test_a_team_without_a_usable_model_is_the_nominations_typed_failure_no
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "error"
     assert result.loop_actions == {"read_only": True, "model_failure": "CONFIGURATION_ERROR"}
-    assert result.text == "模型这次没有回应，没查完。已查到的部分保留。"
+    assert result.text == "助手暂时没有响应，已查到的结果保留，可以重新试试。"
     step = result.trace[0]
-    assert (step.title, step.status) == ("模型提名", "FAILED")
-    assert step.description == "模型提名失败：模型配置不可用（CONFIGURATION_ERROR）"
+    assert (step.title, step.status) == ("分析问题", "FAILED")
+    assert step.description == "分析失败：助手暂不可用"
     assert [(call.result, call.code) for call in step.model_calls] == [("error", "CONFIGURATION_ERROR")]
 
 
@@ -1190,7 +1428,6 @@ async def test_a_caliber_card_shows_its_own_waiting_step_in_the_process_block(fa
         question="本月业绩多少",
         permission_codes=frozenset({"contract:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_card",
         on_step=on_step,
     )
@@ -1245,3 +1482,188 @@ async def test_the_record_name_lookup_can_neither_fail_nor_delay_the_call(monkey
     # The lookup waited for nothing: the call came back around its own deadline, long before the 0.3 s lookup.
     assert monotonic() - started < 0.28
     engine.dispose()
+
+
+class _PromptRecordingTransport(_FakeTransport):
+    """Keeps every user prompt so a test can read what the model was told after a rejection."""
+
+    def __init__(self, nominations: list[object]) -> None:
+        super().__init__(nominations)
+        self.prompts: list[str] = []
+        self.extra_messages: list[list[dict[str, str]]] = []
+
+    async def ainvoke_structured(self, **kwargs):
+        self.prompts.append(kwargs["user_prompt"])
+        self.extra_messages.append(list(kwargs.get("extra_messages") or []))
+        return await super().ainvoke_structured(**kwargs)
+
+
+async def _run_over_records(
+    transport: type[_FakeTransport], answers: list[str]
+) -> tuple[runner_module.LoopResult, _FakeTransport]:
+    # The timeline call resolves the subject record on a worker thread, so the engine must allow that.
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db = Session(bind=engine)
+    subject = EntityRef(ref_id="eref_s", resource="customer", public_id="cus_s", display_name="河南双汇")
+    nominations: list[object] = [
+        {"action": "call_tools", "calls": [GetTimelineCall(tool="get_timeline", query=TimelineQuery(subject=subject))]},
+        *({"action": "answer", "text": text} for text in answers),
+    ]
+    transport = transport(nominations)
+    runner = runner_module.QueryLoopRunner(transport=transport, data_tools=_TimelineTools())  # type: ignore[arg-type]
+    result = await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="这家最近聊到哪",
+        permission_codes=frozenset({"customer:view:all"}),
+        authorization=None,
+        entry_public_id="acm_grounded",
+    )
+    engine.dispose()
+    assert isinstance(result, runner_module.LoopResult)
+    return result, transport
+
+
+@pytest.mark.asyncio
+async def test_an_answer_whose_conclusion_names_no_record_goes_back_to_the_model_once() -> None:
+    result, transport = await _run_over_records(
+        _PromptRecordingTransport,
+        [
+            "12 月中旬有一次拜访，聊了数据安全。",
+            "河南双汇 12 月中旬有一次拜访，聊了数据安全。\n需要说明：只看了最近三个月。",
+        ],
+    )
+
+    assert result.kind == "answer"
+    assert result.text.startswith("河南双汇 12 月中旬有一次拜访")
+    rejected, accepted = (step for step in result.trace if step.title == "整理回答")
+    assert rejected.status == "FAILED" and rejected.rejected is True
+    assert "1 句结论没有点名记录" in (rejected.description or "")
+    assert accepted.status == "COMPLETED" and accepted.rejected is False
+    # The rewrite is told exactly which sentence fell short and which names count as a record.
+    feedback = json.loads(transport.extra_messages[-1][-1]["content"])["observations"][-1]
+    assert feedback["reason"] == "ungrounded_sentences"
+    assert feedback["sentences"] == ["12 月中旬有一次拜访，聊了数据安全"]
+    assert feedback["record_names"] == ["河南双汇"]
+    text_block = next(block for block in result.blocks if block.type == "text")
+    assert [mention.quote for mention in text_block.entity_mentions or []] == ["河南双汇"]
+
+
+@pytest.mark.asyncio
+async def test_a_second_answer_that_still_names_no_record_is_delivered_rather_than_looped() -> None:
+    # Two answers only: a third model call would pop from an empty script and fail the test.
+    result, _ = await _run_over_records(_FakeTransport, ["还有一句没点名。", "改写后还是没点名。"])
+
+    assert result.kind == "answer"
+    assert result.text == "改写后还是没点名。"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_whose_every_conclusion_names_a_record_is_accepted_at_once() -> None:
+    result, _ = await _run_over_records(
+        _FakeTransport, ["河南双汇 12 月中旬有一次拜访。\n需要说明：只看了最近三个月。\n要不要我展开这次拜访？"]
+    )
+
+    assert result.kind == "answer"
+    assert [step.status for step in result.trace] == ["COMPLETED", "COMPLETED"]
+
+
+def test_find_ungrounded_numbers_ignores_chinese_list_markers_and_grounds_entity_ref_names() -> None:
+    from app.services.agent.query.schemas import CRMQueryResult, EntityRef
+
+    res = CRMQueryResult(
+        query_id="q_opp",
+        resource="opportunity",
+        status="SUCCESS",
+        rows=[{"opportunity_name": "河南双汇发展股份有限公司-100人-订阅1年", "win_rate": 20}],
+        entity_refs=[
+            EntityRef(
+                ref_id="ref_1",
+                resource="opportunity",
+                public_id="opp_1",
+                display_name="河南双汇发展股份有限公司-100人-订阅1年",
+            )
+        ],
+    )
+    text = (
+        "1、商机：河南双汇发展股份有限公司-100人-订阅1年，赢率 20%。\n"
+        "2、回款：暂无合同。\n"
+        "3、承诺：暂无未兑现承诺。"
+    )
+    assert runner_module._find_ungrounded_numbers(text, [res], question="明天要见双汇") == []
+    assert runner_module._find_ungrounded_numbers("河南双汇金额为 999 万。", [res]) == ["999万"]
+
+
+@pytest.mark.asyncio
+async def test_phantom_draft_claim_without_draft_tool_is_rejected_for_repair() -> None:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db = Session(bind=engine)
+    transport = _PromptRecordingTransport(
+        [
+            {"action": "answer", "text": "草稿已按你口述内容起草，请在卡片上确认后再提交。"},
+            {"action": "answer", "text": "需要说明：尚未生成草稿。"},
+        ]
+    )
+    runner = runner_module.QueryLoopRunner(transport=transport, data_tools=_TimelineTools())  # type: ignore[arg-type]
+    result = await runner.run(
+        db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="顺便起草一条电话跟进",
+        permission_codes=frozenset({"customer:view:all", "activity:create"}),
+        authorization=None,
+        entry_public_id="acm_phantom",
+        enable_draft_tools=True,
+    )
+    engine.dispose()
+    assert isinstance(result, runner_module.LoopResult)
+    rejected, accepted = (step for step in result.trace if step.title == "整理回答")
+    assert rejected.status == "FAILED" and rejected.rejected is True
+    feedback = json.loads(transport.extra_messages[-1][-1]["content"])["observations"][-1]
+    assert feedback["reason"] == "unexecuted_draft_claim"
+    assert accepted.status == "COMPLETED"
+
+
+def test_pre_loop_confirmation_guard_reshows_card_on_verbal_confirmation() -> None:
+    from app.services.assistant.waiting_router import pre_loop_confirmation_guard
+
+    assert pre_loop_confirmation_guard("CONFIRMATION", "确认写入") == "reshow_card"
+    assert pre_loop_confirmation_guard("ENTITY_FORM", "确认提交") == "reshow_card"
+    assert pre_loop_confirmation_guard("CONFIRMATION", "帮我把金额改成 50 万") is None
+    assert pre_loop_confirmation_guard(None, "确认写入") is None
+
+
+def test_cannot_answer_unsupported_combination_sanitizes_internal_ids_and_deduplicates_notice() -> None:
+    from app.services.agent.ui.schemas import NoticeBlock
+    from app.services.assistant.loop.contracts import CannotAnswer
+
+    runner = runner_module.QueryLoopRunner(transport=_FakeTransport([]))
+    nomination = CannotAnswer(
+        action="cannot_answer",
+        reason="unsupported_combination",
+        missing="草稿 ast_0123456789abcdef 暂不支持按行业和回款交叉汇总。",
+        alternatives=["看看本月回款明细"],
+    )
+
+    result = runner._cannot_answer(
+        nomination,
+        results=[],
+        process_steps=[],
+        trace=[],
+        permission_codes=frozenset({"payment:view:own"}),
+        entry_public_id="acm_sanitize",
+    )
+
+    notice = result.blocks[0]
+    assert isinstance(notice, NoticeBlock)
+    assert notice.title == "无法合并统计"
+    assert "无法合并统计" not in notice.text
+    for rendered in (result.text, notice.text):
+        assert "ast_" not in rendered
+        assert "。。" not in rendered
+        assert "已记下来用于补能力" not in rendered
+    assert notice.text == "草稿 暂不支持按行业和回款交叉汇总。"
+    assert result.text == "无法合并统计：草稿 暂不支持按行业和回款交叉汇总。"

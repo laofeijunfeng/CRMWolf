@@ -97,10 +97,10 @@ def _with_derived(
     return [replace(_theme("customer"), fields=(field,), derived_tables=tables)]
 
 
-def test_default_registry_declares_the_four_core_themes() -> None:
+def test_default_registry_declares_all_core_themes() -> None:
     keys = {theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()}
 
-    assert keys == {"customer", "opportunity", "contract", "payment_plan", "payment"}
+    assert keys == {"customer", "opportunity", "contract", "payment_plan", "payment", "lead", "business_journey"}
 
 
 @pytest.mark.parametrize(

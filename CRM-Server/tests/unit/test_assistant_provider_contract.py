@@ -125,3 +125,19 @@ async def test_truncated_response_is_not_accepted_even_when_json_parses(monkeypa
     with pytest.raises(AssistantLLMError) as error:
         await invoke()
     assert error.value.code.value == "MODEL_OUTPUT_INVALID"
+    # The log names the kind of invalid output, so the failure is not filed under "the model".
+    assert error.value.provider_error_type == "finish_reason.length"
+
+
+async def test_invalid_structured_output_names_its_kind_without_its_content(monkeypatch):
+    def respond(request):
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"kind": 42}'}}],
+        })
+    provider(monkeypatch, respond)
+    with pytest.raises(AssistantLLMError) as error:
+        await invoke()
+    assert error.value.code.value == "MODEL_OUTPUT_INVALID"
+    assert error.value.provider_error_type == "schema.literal_error"
+    # The label carries the error kind only: the offending value (42) and any business text stay out of the logs.
+    assert "42" not in str(error.value) + str(error.value.provider_error_type)
