@@ -7,7 +7,6 @@ import { splitTextByTerms } from './highlightText'
 const props = defineProps<{
   item: ActivitySearchItem
   active: boolean
-  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -30,10 +29,7 @@ const occurredDate = computed(() => {
     role="option"
     :aria-selected="active"
     class="gs-activity-row flex w-full flex-col gap-space-2 rounded-lg px-space-3 py-space-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    :class="[
-      active ? 'bg-brand/10' : 'hover:bg-accent/50',
-      compact ? 'gs-activity-row--compact' : '',
-    ]"
+    :class="active ? 'bg-brand/10' : 'hover:bg-accent/50'"
     @click="emit('select')"
     @mouseenter="emit('hover')"
   >
@@ -70,8 +66,8 @@ const occurredDate = computed(() => {
           {{ occurredDate }}<template v-if="item.author_name"> · {{ item.author_name }}</template>
         </span>
         <CornerDownLeft
-          v-if="active && !compact"
-          class="hidden size-3.5 text-brand sm:block"
+          v-if="active"
+          class="size-3.5 text-brand"
           aria-hidden="true"
         />
       </div>
@@ -88,13 +84,7 @@ const occurredDate = computed(() => {
 
 <style scoped lang="scss">
 .gs-activity-row {
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-
-.gs-activity-row--compact {
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-lg);
+  transition: background-color var(--duration-base) var(--ease-standard);
 }
 
 .gs-activity-monogram {

@@ -8,7 +8,6 @@ import { splitTextByRanges } from './highlightText'
 const props = defineProps<{
   item: QuickSearchItem
   active: boolean
-  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -60,10 +59,7 @@ const avatarTone = computed<string>(() => {
     role="option"
     :aria-selected="active"
     class="gs-result-row group flex w-full items-center gap-space-3 rounded-lg px-space-3 py-space-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    :class="[
-      active ? 'gs-result-row--active bg-brand/10' : 'hover:bg-accent/50',
-      compact ? 'gs-result-row--compact' : '',
-    ]"
+    :class="active ? 'gs-result-row--active bg-brand/10' : 'hover:bg-accent/50'"
     @click="emit('select')"
     @mouseenter="emit('hover')"
   >
@@ -153,21 +149,14 @@ const avatarTone = computed<string>(() => {
         {{ item.badge.label }}
       </Badge>
       <span
-        v-else-if="item.open_hint && compact"
-        class="tone-surface inline-flex shrink-0 items-center rounded-pill px-space-2 py-0.5 text-caption font-medium"
-        data-tone="brand"
-      >
-        所属客户
-      </span>
-      <span
         v-else-if="item.open_hint"
         class="text-caption text-muted-foreground"
       >
         {{ item.open_hint }}
       </span>
       <CornerDownLeft
-        v-if="active && !compact"
-        class="hidden size-3.5 shrink-0 text-brand sm:block"
+        v-if="active"
+        class="size-3.5 shrink-0 text-brand"
         aria-hidden="true"
       />
     </span>
@@ -176,15 +165,8 @@ const avatarTone = computed<string>(() => {
 
 <style scoped lang="scss">
 .gs-result-row {
-  transition: background-color var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-base) var(--ease-standard);
   min-height: var(--control-h-lg);
-}
-
-.gs-result-row--compact {
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-lg);
-  padding: var(--space-3);
 }
 
 .gs-result-avatar {
