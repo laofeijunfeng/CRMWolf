@@ -8,9 +8,26 @@ import procurementApi from '@/api/procurement'
 import { acquisitionSourceApi } from '@/api/acquisition-source'
 import { customerCreateSchema, customerEditSchema, customerFormSchema } from '@/schemas/customer-form'
 import type * as ConfirmDialogModule from '@/utils/confirmDialog'
+import type * as CommandModule from '@/api/command'
+import { getCommandStatus, pollCommandStatus, type CommandExecutionResponse } from '@/api/command'
 
 const { confirmDiscardChanges } = vi.hoisted(() => ({
   confirmDiscardChanges: vi.fn<(kind?: 'close' | 'leave') => Promise<boolean>>(),
+}))
+const { toastSuccess, toastWarning } = vi.hoisted(() => ({
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn<(title: string, options?: { description?: string }) => void>(),
+}))
+vi.mock('vue-sonner', () => ({ toast: { success: toastSuccess, error: vi.fn(), warning: toastWarning } }))
+vi.mock('@/api/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandModule>()),
+  pollCommandStatus: vi.fn(),
+  getCommandStatus: vi.fn(),
+}))
+vi.mock('vue-router', () => ({
+  useRouter: (): { resolve: (to: unknown) => { href: string } } => ({
+    resolve: (): { href: string } => ({ href: '/resolved' }),
+  }),
 }))
 vi.mock('@/utils/confirmDialog', async (importOriginal) => {
   const actual = await importOriginal<typeof ConfirmDialogModule>()
@@ -972,9 +989,20 @@ describe('CustomerFormDialog progressive edit sections', () => {
     vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
     vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
     const createCustomer = vi.spyOn(customerApi, 'createCustomer').mockResolvedValue({
-      ...customerDetail,
-      id: 'customer-new',
-      license_authorized_users: 50,
+      operation_id: 'op_customer_1',
+      status: 'SUCCEEDED',
+      command_type: 'CUSTOMER_CREATE',
+      resource: null,
+      data: { ...customerDetail, id: 'customer-new', license_authorized_users: 50 },
+      effects: [],
+      next_actions: [],
+      retryable: false,
+      queryable: true,
+      error: null,
+      correlation_id: null,
+      created_time: '2026-01-01T00:00:00Z',
+      updated_time: '2026-01-01T00:00:00Z',
+      completed_time: null,
     })
     const wrapper = mountCreate()
     await flushPromises()
@@ -1004,6 +1032,158 @@ describe('CustomerFormDialog progressive edit sections', () => {
     expect(vm.errors['license_authorized_users']).toBe('手填授权需要先填写授权类型和到期日')
     expect(wrapper.emitted('update:open')).toBeUndefined()
     wrapper.unmount()
+  })
+
+
+  describe('CustomerFormDialog · create outcome the page could not see', () => {
+    const fillCreateForm = async (wrapper: VueWrapper<InstanceType<typeof CustomerFormDialog>>): Promise<void> => {
+      await flushPromises()
+      const vm = wrapper.vm as unknown as {
+        setValues: (values: Record<string, unknown>) => void
+        onSubmit: (event: Event) => Promise<void>
+      }
+      vm.setValues({
+        account_name: '新客户',
+        city: '瑞安',
+      company_scale: '1-50人',
+        source_public_id: 'source-1',
+        product_public_id: 'prd_crm',
+        default_procurement_method_id: 1,
+        contact_name: '张三',
+        contact_mobile: '13800000000',
+        contact_position: '经理',
+        contact_gender: '男',
+      })
+      await vm.onSubmit(new Event('submit'))
+      await flushPromises()
+    }
+
+    const stubOptions = (): void => {
+      vi.spyOn(procurementApi, 'getProcurementMethodOptions').mockResolvedValue([])
+      vi.spyOn(acquisitionSourceApi, 'listOptions').mockResolvedValue([])
+    }
+
+    const networkError = (): Error & { code: string } => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+    const created = (overrides: Partial<CommandExecutionResponse> = {}): CommandExecutionResponse => ({
+      operation_id: 'op_lost', status: 'SUCCEEDED', command_type: 'CUSTOMER_CREATE', resource: null,
+      data: { ...customerDetail, id: 'customer-new' }, effects: [], next_actions: [], retryable: false, queryable: true,
+      error: null, correlation_id: null, created_time: '2026-01-01T00:00:00Z', updated_time: '2026-01-01T00:00:00Z',
+      ...overrides,
+    })
+
+    it('reads the first result by its operation after a lost response and never creates twice', async () => {
+      stubOptions()
+      const createCustomer = vi.spyOn(customerApi, 'createCustomer').mockRejectedValueOnce(networkError())
+      vi.mocked(pollCommandStatus).mockResolvedValueOnce(created())
+      const wrapper = mountCreate()
+
+      await fillCreateForm(wrapper)
+
+      const operationId = vi.mocked(createCustomer).mock.calls[0]?.[1]?.operationId
+      expect(operationId).toMatch(/^op_/)
+      expect(pollCommandStatus).toHaveBeenCalledWith(operationId, expect.anything())
+      expect(createCustomer).toHaveBeenCalledTimes(1)
+      expect(wrapper.emitted('success')?.[0]?.[0]).toMatchObject({
+        entityType: 'customer', entityId: 'customer-new', operation: 'create', outcome: 'success',
+      })
+      wrapper.unmount()
+    })
+
+    it('keeps the form and the same operation while the outcome stays unknown', async () => {
+      stubOptions()
+      const createCustomer = vi.spyOn(customerApi, 'createCustomer')
+        .mockRejectedValueOnce(networkError())
+        .mockResolvedValue(created())
+      vi.mocked(pollCommandStatus).mockResolvedValueOnce(created({ status: 'PENDING', data: null }))
+      const wrapper = mountCreate()
+
+      await fillCreateForm(wrapper)
+
+      expect(toastWarning).toHaveBeenCalledTimes(1)
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(toastWarning.mock.calls[0]?.[1]?.description).toContain('新建客户')
+      expect(wrapper.emitted('success')).toBeUndefined()
+      expect(wrapper.emitted('update:open')).toBeUndefined()
+      // The next submit carries the same operation, so the server answers from its record instead of writing again.
+      await fillCreateForm(wrapper)
+      const operations = vi.mocked(createCustomer).mock.calls.map(call => call[1]?.operationId)
+      expect(operations).toHaveLength(2)
+      expect(operations[1]).toBe(operations[0])
+      wrapper.unmount()
+    })
+
+  it('stays unknown and keeps the operation when the earlier result cannot be read just now', async () => {
+    stubOptions()
+    const reused = Object.assign(new Error('Request failed with status code 409'), {
+      isAxiosError: true as const,
+      response: { status: 409, data: { detail: { operation_id: 'op_lost', message: '幂等键已用于其他请求' } } },
+    })
+    const createCustomer = vi.spyOn(customerApi, 'createCustomer')
+      .mockRejectedValueOnce(reused)
+      .mockResolvedValueOnce(created())
+    vi.mocked(getCommandStatus).mockRejectedValueOnce(new Error('Network Error'))
+    vi.mocked(pollCommandStatus).mockResolvedValue(created())
+    const wrapper = mountCreate()
+
+    await fillCreateForm(wrapper)
+
+    // A refused submit is never reported as this attempt's success; the next one carries the same operation.
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(wrapper.emitted('success')).toBeUndefined()
+    await fillCreateForm(wrapper)
+    const operations = createCustomer.mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    wrapper.unmount()
+  })
+
+  it('keeps the operation when the server definitely refuses the create', async () => {
+    stubOptions()
+    const refused = Object.assign(new Error('Request failed with status code 400'), {
+      isAxiosError: true as const, response: { status: 400, data: { detail: '客户名称已存在' } },
+    })
+    const createCustomer = vi.spyOn(customerApi, 'createCustomer')
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue(created())
+    const wrapper = mountCreate()
+
+    await fillCreateForm(wrapper)
+    expect(wrapper.emitted('success')).toBeUndefined()
+
+    // Nothing landed under the operation, so the retry under it is a fresh attempt.
+    await fillCreateForm(wrapper)
+    const operations = createCustomer.mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('says the earlier submit already created a customer and keeps this edit unsaved', async () => {
+    stubOptions()
+    const reused = Object.assign(new Error('Request failed with status code 409'), {
+      isAxiosError: true as const,
+      response: { status: 409, data: { detail: { operation_id: 'op_lost', message: '幂等键已用于其他请求' } } },
+    })
+    const createCustomer = vi.spyOn(customerApi, 'createCustomer')
+      .mockRejectedValueOnce(reused)
+      .mockResolvedValueOnce(created())
+    vi.mocked(getCommandStatus).mockResolvedValueOnce(created())
+    const wrapper = mountCreate()
+
+    await fillCreateForm(wrapper)
+
+    // The server refused this content and named the record the operation already wrote; that record is
+    // spelled out and this edit is neither reported as created nor written under the same operation.
+    expect(getCommandStatus).toHaveBeenCalledWith('op_lost')
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('上次提交已经创建，这次修改的内容没有保存')
+    expect(wrapper.emitted('success')).toBeUndefined()
+    await fillCreateForm(wrapper)
+    const operations = createCustomer.mock.calls.map(call => call[1]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).not.toBe(operations[0])
+    wrapper.unmount()
+  })
   })
 
 })
@@ -1358,4 +1538,5 @@ describe('CustomerFormDialog recovery and close guards', () => {
     expect(wrapper.emitted('update:open')).toContainEqual([false])
     wrapper.unmount()
   })
+
 })

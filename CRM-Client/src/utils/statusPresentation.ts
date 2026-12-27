@@ -30,6 +30,10 @@ export type StatusDomain =
   | 'agentInteraction'
   | 'agentFact'
   | 'agentDisposition'
+  | 'automation'
+  | 'automationRun'
+  | 'automationStep'
+  | 'automationConfirmation'
 
 interface StatusConfig {
   readonly label: string
@@ -207,6 +211,34 @@ const statusMaps: Partial<Record<StatusDomain, Record<string, StatusConfig>>> = 
     skip: { label: '不管了', tone: 'neutral' },
     failed: { label: '未能完成', tone: 'danger' },
     unknown: { label: '结果待核对', tone: 'warning' },
+  },
+  automation: {
+    published: { label: '已发布', tone: 'success' },
+    draft: { label: '草稿', tone: 'neutral' },
+    paused: { label: '已暂停', tone: 'warning' },
+  },
+  automationRun: {
+    QUEUED: { label: '排队中', tone: 'neutral' },
+    RUNNING: { label: '运行中', tone: 'info' },
+    WAITING_CONFIRMATION: { label: '等待确认', tone: 'info' },
+    COMPLETED: { label: '成功', tone: 'success' },
+    SKIPPED: { label: '已跳过', tone: 'neutral' },
+    FAILED: { label: '失败', tone: 'danger' },
+  },
+  automationStep: {
+    PENDING: { label: '未开始', tone: 'neutral' },
+    RUNNING: { label: '执行中', tone: 'info' },
+    COMPLETED: { label: '已完成', tone: 'success' },
+    SKIPPED: { label: '已跳过', tone: 'neutral' },
+    WAITING_CONFIRMATION: { label: '等待确认', tone: 'info' },
+    FAILED: { label: '失败', tone: 'danger' },
+  },
+  automationConfirmation: {
+    PENDING: { label: '等待确认', tone: 'info' },
+    CONFIRMED: { label: '已确认写入', tone: 'success' },
+    CANCELLED: { label: '已取消', tone: 'neutral' },
+    EXPIRED: { label: '已过期', tone: 'warning' },
+    FAILED: { label: '写入失败', tone: 'danger' },
   },
 }
 

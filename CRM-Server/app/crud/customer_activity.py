@@ -322,8 +322,28 @@ class CustomerActivityCRUD:
             event_time=db_obj.occurred_at,
             actor_id=creator_id,
             summary=f"新增客户活动: {label}",
+            metadata={"submission_source": db_obj.submission_source},
             enqueue_customer_intelligence=not is_assistant2,
         )
+        if (
+            db_obj.deal_journey_id is None
+            and db_obj.submission_source != CustomerActivitySubmissionSource.AUTOMATION.value
+        ):
+            from app.services.automation.events import enqueue_deal_journey_event
+
+            enqueue_deal_journey_event(
+                db,
+                team_id=team_id,
+                customer_id=customer_id,
+                deal_journey_id=None,
+                event_type=DealJourneyEventType.ACTIVITY_ADDED,
+                source_type=DealJourneySourceType.CUSTOMER_ACTIVITY,
+                source_id=int(db_obj.id),
+                event_time=db_obj.occurred_at,
+                actor_id=creator_id,
+                summary=f"新增客户活动: {label}",
+                metadata={"submission_source": db_obj.submission_source},
+            )
 
 
         operation_log_service.log_customer_activity(

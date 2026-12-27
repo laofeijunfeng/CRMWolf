@@ -67,11 +67,13 @@ const LIST_PAGE_ROUTES = {
   leads: { name: 'Leads' },
   payments: { name: 'PaymentRecords' },
   invoices: { name: 'Invoices' },
-  contracts: { name: 'Contracts' }
+  contracts: { name: 'Contracts' },
+  opportunities: { name: 'Opportunities' }
 } as const satisfies Partial<Record<ConversationLink['page'], RouteLocationRaw>>
 
 export const assistantPageRoute = (link: ConversationLink): RouteLocationRaw | null => {
-  if (link.page === 'leads' || link.page === 'payments' || link.page === 'invoices' || link.page === 'contracts') {
+  if (link.page === 'leads' || link.page === 'payments' || link.page === 'invoices'
+    || link.page === 'contracts' || link.page === 'opportunities') {
     return LIST_PAGE_ROUTES[link.page]
   }
   if (link.page === 'customers') {

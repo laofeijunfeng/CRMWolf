@@ -1,13 +1,17 @@
 import request from '@/utils/request'
 import {
-  ProductCreateSchema, ProductListResponseSchema, ProductResponseSchema, ProductModuleCreateSchema, ProductModuleResponseSchema, ProductModuleUpdateSchema, ProductUpdateSchema,
-  type ProductCreate, type ProductModuleCreate, type ProductModuleResponse, type ProductModuleUpdate, type ProductResponse, type ProductUpdate,
+  ProductCreateSchema, ProductFilterOptionListSchema, ProductListResponseSchema, ProductResponseSchema, ProductModuleCreateSchema, ProductModuleResponseSchema, ProductModuleUpdateSchema, ProductUpdateSchema,
+  type ProductCreate, type ProductFilterOption, type ProductModuleCreate, type ProductModuleResponse, type ProductModuleUpdate, type ProductResponse, type ProductUpdate,
 } from '@/schemas/product'
 
 const productApi = {
   async list(isActive?: boolean): Promise<ProductResponse[]> {
     const params = isActive === undefined ? undefined : { is_active: isActive }
     return ProductListResponseSchema.parse(await request.get<ProductResponse[]>('/v1/products/', { params }))
+  },
+  /** 列表筛选面板用：当前团队启用中的产品；失败不弹提示，由调用方决定降级。 */
+  async listFilterOptions(): Promise<ProductFilterOption[]> {
+    return ProductFilterOptionListSchema.parse(await request.get<ProductFilterOption[]>('/v1/filter-options/products', { skipErrorNotification: true }))
   },
   async get(publicId: string): Promise<ProductResponse> {
     return ProductResponseSchema.parse(await request.get<ProductResponse>(`/v1/products/${publicId}`))

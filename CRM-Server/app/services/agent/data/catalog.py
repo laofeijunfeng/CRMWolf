@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, cast
 
 from app.services.agent.bi.rule_registry import RULES
 from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
-from app.services.agent.data.adapters import COMMITMENT_OBJECT
 from app.services.agent.data.contracts import (
     CatalogDenied,
     CatalogDimension,
@@ -18,12 +17,8 @@ from app.services.agent.data.contracts import (
     MeasureOperator,
     RuleInfo,
 )
-from app.services.agent.data.objects import (
-    FILTER_VOCABULARY,
-    LEGACY_RECORD_OBJECTS,
-    RECORD_OBJECTS,
-    RecordObject,
-)
+from app.services.agent.data.labels import all_record_objects
+from app.services.agent.data.objects import FILTER_VOCABULARY, RECORD_OBJECTS, RecordObject
 
 if TYPE_CHECKING:
     from app.services.agent.query.schemas import AnalyticsComparePeriod, AnalyticsTimeGrain, CRMResource
@@ -33,20 +28,17 @@ TIME_GRAINS: tuple[AnalyticsTimeGrain, ...] = ("day", "week", "month", "quarter"
 COMPARE_PERIODS: tuple[AnalyticsComparePeriod, ...] = ("mom", "qoq", "yoy", "previous_period")
 
 
-def _record_field_metadata(obj: RecordObject) -> tuple[dict[str, list[str]], set[str]]:
-    catalog = obj.catalog
-    filterable = (
-        {item.key: sorted(item.ops()) for item in catalog.fields if item.supports_filtering()}
-        if catalog is not None
-        else {}
-    )
-    for key, param in obj.params.items():
-        filterable.setdefault(key, sorted(param.ops))
-    if obj.customer_param:
-        filterable.setdefault(obj.customer_param, ["eq"])
-    sortable = {item.key for item in catalog.fields if item.supports_sorting()} if catalog is not None else set()
-    sortable |= set(obj.legacy_sorts)
-    return filterable, sortable
+_FILTER_PARAM_LABELS: dict[str, str] = {
+    "due_window": "到期范围",
+    "tab": "列表页签",
+    "window": "时间范围",
+    "customer_id": "客户",
+    "customer_name": "客户名称",
+    "tracking_content": "追踪内容",
+    "status_label": "状态说明",
+    "tracking_time": "追踪时间",
+    "keyword": "关键词",
+}
 
 
 def _vocab_values(resource: str, key: str, alias: str | None = None) -> list[CatalogValue]:
@@ -56,54 +48,78 @@ def _vocab_values(resource: str, key: str, alias: str | None = None) -> list[Cat
     return [CatalogValue(value=value, label=label) for value, label in (raw or ())]
 
 
+def _extra_filter_fields(obj: RecordObject, covered: set[str]) -> list[CatalogField]:
+    """Parameters that only filter (跟进任务的 due_window, 审批的 tab) so the model can name them."""
+
+    extra_keys = sorted(
+        (set(obj.params) | ({obj.customer_param} if obj.customer_param else set())) - covered
+    )
+    result: list[CatalogField] = []
+    for key in extra_keys:
+        param = obj.params.get(key)
+        filter_ops = sorted(param.ops) if param is not None else (["eq"] if key == obj.customer_param else [])
+        result.append(
+            CatalogField(
+                key=key,
+                label=_FILTER_PARAM_LABELS.get(key, key),
+                kind="filter",
+                aggregable=False,
+                filter_ops=filter_ops,
+                sortable=key in obj.legacy_sorts,
+                entity="customer" if key == obj.customer_param else None,
+                values=_vocab_values(obj.resource, key),
+            )
+        )
+    return result
+
+
 def _record_object_entry(obj: RecordObject, permission_codes: frozenset[str]) -> CatalogObject | None:
-    if obj.permissions is not None and not obj.permissions & permission_codes:
+    """One record-only object as the caller may see it: every fact comes from the registration."""
+
+    if not obj.access.allows(permission_codes):
         return None
-    # An object whose grant has no ``:view:all`` variant (team master data) is all-or-nothing.
-    all_codes = {code for code in (obj.permissions or ()) if code.endswith(":view:all")}
-    filterable, sortable = _record_field_metadata(obj)
-    # A parameter that only filters (跟进任务的 due_window, 审批的 tab) is listed too: the model can only
-    # filter by what the catalog names.
     fields = [
         CatalogField(
-            key=key,
-            label=key,
-            kind="attribute" if key in obj.projection else "filter",
+            key=item.key,
+            label=item.label,
+            kind=item.kind,
+            # Record-only objects stay detail-only this round (decision Q4=A); the field type still says what it is.
             aggregable=False,
-            filter_ops=filterable.get(key, []),
-            sortable=key in sortable,
-            values=_vocab_values(obj.resource, key),
+            filter_ops=sorted(item.filter_ops),
+            sortable=item.sortable,
+            entity=item.entity,
+            values=_vocab_values(obj.resource, item.key),
         )
-        for key in sorted(set(obj.projection) | set(obj.params))
+        for item in obj.fields
+        if not item.view_codes or item.view_codes & permission_codes
     ]
-    relations = ["customer"] if obj.customer_param else []
+    fields.extend(_extra_filter_fields(obj, {item.key for item in obj.fields}))
+    relations = {item.entity for item in obj.fields if item.entity}
+    if obj.customer_param:
+        relations.add("customer")
     return CatalogObject(
         resource=obj.resource,
         label=obj.label,
         aggregable=False,
         record_query=True,
-        scope="all" if (not all_codes or all_codes & permission_codes) else "own",
+        scope=cast("Literal['all', 'own']", obj.access.catalog_scope(permission_codes)),
         business_date=obj.business_date,
         fields=fields,
         dimensions=[],
         named_metrics=[],
-        rules=[],
-        relations=relations,
+        rules=[rule.key for rule in RULES.values() if obj.resource in rule.applies_to],
+        relations=sorted(relations),
     )
-
-
-def _readable(permissions: frozenset[str], own: str, all_: str) -> bool:
-    return bool({own, all_} & permissions)
-
 
 def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
     objects: list[CatalogObject] = []
     denied: dict[CRMResource, str] = {}
     for theme in DATA_SEMANTIC_REGISTRY.themes():
-        if not _readable(permission_codes, theme.own_permission, theme.all_permission):
+        if not theme.has_view(permission_codes):
             denied.setdefault(theme.key, theme.label)
             continue
         record = RECORD_OBJECTS.get(theme.key)
+        theme_keys = {item.key for item in theme.fields}
         fields = [
             CatalogField(
                 key=item.key,
@@ -119,27 +135,31 @@ def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
                     record.field_aliases.get(item.key) if record is not None else None,
                 ),
             )
+            # A field guarded by a view permission the caller lacks is not offered at all (CRM-305).
             for item in theme.fields
+            if not item.view_codes or item.view_codes & permission_codes
         ]
         if record is not None:
-            filterable, sortable = _record_field_metadata(record)
-            covered = {item.key for item in theme.fields} | set(record.field_aliases.values())
-            extra_keys = sorted(
-                (set(record.params) | ({record.customer_param} if record.customer_param else set())) - covered
-            )
-            for key in extra_keys:
-                fields.append(
-                    CatalogField(
-                        key=key,
-                        label=key,
-                        kind="attribute" if key in record.projection else "filter",
-                        aggregable=False,
-                        filter_ops=filterable.get(key, []),
-                        sortable=key in sortable,
-                        values=_vocab_values(theme.key, key),
-                    )
+            # Projection-only fields (names, summaries, the journey metrics) are registered on the record
+            # object; they are filterable and sortable there but never aggregable.
+            fields.extend(
+                CatalogField(
+                    key=item.key,
+                    label=item.label,
+                    kind=item.kind,
+                    aggregable=False,
+                    filter_ops=sorted(item.filter_ops),
+                    sortable=item.sortable,
+                    entity=item.entity,
+                    values=_vocab_values(theme.key, item.key),
                 )
+                for item in record.fields
+                if item.key not in theme_keys and (not item.view_codes or item.view_codes & permission_codes)
+            )
+            covered = theme_keys | {item.key for item in record.fields} | set(record.field_aliases.values())
+            fields.extend(_extra_filter_fields(record, covered))
         dimensions = [CatalogDimension(key=item.key, label=item.label, kind=item.kind) for item in theme.dimensions]
+        hidden = {item.key for item in theme.fields if item.view_codes and not item.view_codes & permission_codes}
         named = [
             CatalogMeasure(
                 key=metric.key,
@@ -149,6 +169,7 @@ def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
                 field=metric.field,
             )
             for metric in theme.metrics
+            if metric.field not in hidden
         ]
         # A derived metric is called the way its numerator is; the compiler resolves both sides from the key.
         for derived in theme.derived_metrics:
@@ -166,14 +187,13 @@ def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
         if record is not None and record.customer_param:
             relation_set.add("customer")
         relations: list[str] = sorted(relation_set)
-        all_codes = {theme.all_permission}
         objects.append(
             CatalogObject(
                 resource=theme.key,
                 label=theme.label,
                 aggregable=True,
                 record_query=record is not None,
-                scope="all" if all_codes & permission_codes else "own",
+                scope="all" if theme.has_team(permission_codes) else "own",
                 business_date=theme.business_date,
                 fields=fields,
                 dimensions=dimensions,
@@ -183,7 +203,7 @@ def build_data_catalog(permission_codes: frozenset[str]) -> DataCatalog:
             )
         )
     # Objects that are also themes were already emitted above (with aggregation); the rest are record-only.
-    for obj in (*RECORD_OBJECTS.values(), *LEGACY_RECORD_OBJECTS.values(), COMMITMENT_OBJECT):
+    for obj in all_record_objects():
         if DATA_SEMANTIC_REGISTRY.get(obj.resource) is not None:
             continue
         entry = _record_object_entry(obj, permission_codes)

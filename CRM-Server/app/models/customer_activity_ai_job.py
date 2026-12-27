@@ -64,7 +64,7 @@ class CustomerActivityAIJob(Base):
             name="ck_customer_activity_ai_job_status",
         ),
         CheckConstraint(
-            "submission_source IN ('FORM', 'CUTOVER_MIGRATION')",
+            "submission_source IN ('FORM', 'CUTOVER_MIGRATION', 'AUTOMATION')",
             name="ck_customer_activity_ai_job_submission_source",
         ),
         UniqueConstraint(

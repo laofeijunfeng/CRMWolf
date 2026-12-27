@@ -27,4 +27,4 @@
 
 按轮次和阶段关联模型调用、错误、写命令及确认状态；用户按服务端事件和回执区分处理中、确定失败、结果待核对和已提交。
 循环的每一轮都留下一步一条的追踪记录（含每次模型调用）；过程块与「这一轮的记录」取自同一份记录，内部错误的原文不得进入用户可见字段。
-发布前跑一次真实模型版评测并留存报告：固定脚本版随单测全过，四类通过率不低于达标线（[ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)）。
+发布前跑一次真实模型版评测并留存报告：固定脚本版与页面-助手同数套件随单测全过（含四维切片、`write_gate` 与 `no_business_writes`），真实模型报告经 `scripts/check_assistant_loop_live_eval_gate.py` 核对已确认达标线（[ADR 0013](../../../docs/adr/0013-sales-assistant-trace-eval-and-uncovered-questions.md)）。

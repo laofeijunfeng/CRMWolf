@@ -182,6 +182,6 @@ describe('buildPermissionPreview', () => {
 
   it('设置菜单按非所有者计算', () => {
     const preview = buildPermissionPreview(modules, new Set(['role:view', 'automation:read']))
-    expect(preview.settingsMenus.map(entry => entry.id)).toEqual(['account', 'roles', 'reminder-rules'])
+    expect(preview.settingsMenus.map(entry => entry.id)).toEqual(['account', 'roles', 'automation'])
   })
 })

@@ -2,9 +2,9 @@
 /**
  * DealJourneysPanel.vue - 业务旅程面板组件
  *
- * 桌面（v2 纸面抽屉）：DetailGroup（标题 · 计数 + ＋）+ 入口行 EntryRow
- * （图标片 + 名称 + 阶段 · 金额 · 进度 + 复制 + 箭头）；
- * 移动端（< 768px）沿用分行皮肤与行内「复制」按钮。
+ * 桌面（v2 纸面抽屉）：不画分组标题——这一段就是页签里的清单，入口行直接排开
+ * （图标片 + 名称 + 阶段 · 金额 · 进度 + 复制 + 箭头）；「新建商机」在页签条右端（宿主放）。
+ * 移动端（< 768px）沿用子面板卡片皮肤（标题 · 计数 + 行内「复制」按钮）。
  * 技术栈：shadcn-vue + base.css 设计令牌
  */
 import { computed, nextTick, ref, watch } from 'vue'
@@ -86,6 +86,7 @@ watch(
     title="业务旅程"
     :count="journeys.length"
     mobile-card
+    :show-head="isMobile"
   >
     <template #action>
       <Tooltip v-if="showAdd">
@@ -111,6 +112,7 @@ watch(
         :key="journey.id"
         :icon="Briefcase"
         :label="journey.name"
+        tone="success"
         :summary="`${journey.current_board_stage_label} · ${formatCurrency(journey.amount)} · 进度 ${journey.cumulative_progress_percent}%`"
         layout="flow"
         interactive

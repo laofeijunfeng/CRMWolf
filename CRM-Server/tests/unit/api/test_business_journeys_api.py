@@ -386,7 +386,100 @@ def test_progress_agrees_across_business_and_customer_reads_without_changing_sta
 
     journey.status = DealJourneyStatus.COMPLETED
     api_env.db.commit()
-    assert_progress(100, "completed")
+    # The status column changes the stage only; the number stays the milestone
+    # sum (deal 40 + signed 20 + invoiced 10 + paid 0), as CRM-311 requires.
+    assert_progress(70, "completed")
+
+
+def test_fully_paid_journey_with_a_revoked_sibling_moves_to_the_completed_column(api_env):
+    """Acceptance 2 + 3 of CRM-311 through the read APIs: the last confirmed payment
+    completes the journey even though a revoked sibling contract is still unpaid,
+    and the invoice gap stays visible as 90%."""
+    journey = seed_journey(api_env, status=DealJourneyStatus.WON)
+    opportunity = api_env.db.get(Opportunity, journey.primary_opportunity_id)
+    opportunity.status = 1
+    customer = api_env.db.get(Customer, journey.customer_id)
+    contract_kwargs = {
+        "team_id": 1,
+        "customer_id": customer.id,
+        "opportunity_id": opportunity.id,
+        "deal_journey_id": journey.id,
+        "user_count": 10,
+        "total_amount": Decimal("10000"),
+        "license_type": "SUBSCRIPTION",
+        "subscription_years": 1,
+        "standard_unit_price": Decimal("1000"),
+        "owner_id": "1",
+        "creator_id": "1",
+    }
+    paid = Contract(
+        contract_number="CONTRACT-PAID",
+        contract_name="已回清合同",
+        status=ContractStatus.SIGNED,
+        payment_status=PaymentStatus.COMPLETED,
+        total_paid_amount=Decimal("10000"),
+        signing_date=date(2026, 8, 1),
+        **contract_kwargs,
+    )
+    revoked = Contract(
+        contract_number="CONTRACT-REVOKED",
+        contract_name="已撤销合同",
+        status=ContractStatus.REVOKED,
+        payment_status=PaymentStatus.UNPAID,
+        **contract_kwargs,
+    )
+    api_env.db.add_all([paid, revoked])
+    api_env.db.flush()
+    plan = PaymentPlan(
+        team_id=1,
+        contract_id=paid.id,
+        deal_journey_id=journey.id,
+        plan_number="PLAN-PAID",
+        stage_name="全款",
+        planned_amount=Decimal("10000"),
+        due_date=date(2026, 9, 1),
+        status=PaymentPlanStatus.COMPLETED,
+    )
+    api_env.db.add(plan)
+    api_env.db.flush()
+    api_env.db.add(PaymentRecord(
+        team_id=1,
+        payment_plan_id=plan.id,
+        deal_journey_id=journey.id,
+        record_number="RECORD-PAID",
+        actual_amount=Decimal("10000"),
+        payment_date=date(2026, 9, 20),
+        creator_id="1",
+        confirmation_status=PaymentConfirmationStatus.CONFIRMED,
+        approval_phase=ApprovalPhase.APPROVED.value,
+        confirmed_time=datetime(2026, 9, 20, 15, 30),
+    ))
+    api_env.db.commit()
+
+    from app.services.deal_journey_service import deal_journey_service
+
+    # The payment write path calls this; here it stands in for the approval.
+    refreshed = deal_journey_service.refresh_closure_status(api_env.db, journey.id)
+    api_env.db.commit()
+    assert refreshed.status == DealJourneyStatus.COMPLETED
+
+    api_env.permissions = ["customer:view:all", "contract:view:all", "payment:view:all"]
+    board_body = api_env.client.get("/v1/business-journeys/board").json()
+    completed = next(column for column in board_body["columns"] if column["key"] == "completed")
+    assert [card["public_id"] for card in completed["cards"]] == [journey.public_id]
+    assert completed["count"] == 1
+    assert board_body["summary"]["completed_count"] == 1
+    assert board_body["summary"]["active_count"] == 0
+
+    list_body = api_env.client.get("/v1/business-journeys").json()
+    item = next(item for item in list_body["items"] if item["public_id"] == journey.public_id)
+    assert item["status"] == DealJourneyStatus.COMPLETED
+    assert item["current_board_stage"] == "completed"
+    assert item["current_board_stage_label"] == "已完成"
+    assert item["cumulative_progress_percent"] == 90
+    assert item["contract_summary"]["count"] == 1  # the revoked sibling is out of scope
+    assert item["payment_summary"]["remaining_amount"] == 0.0
+    assert item["closed_at"] == "2026-09-20T15:30:00"
 
 
 
@@ -857,3 +950,94 @@ def test_list_and_detail_expose_permission_gated_contract_and_payment_summaries(
     board = api_env.client.get("/v1/business-journeys/board").json()
     card = next(card for column in board["columns"] for card in column["cards"])
     assert (card["contract_summary"], card["payment_summary"]) == (visible_contract, paid)
+
+
+def test_metric_fields_are_explicit_nulls_with_permission_markers(api_env):
+    """三个派生值由服务端给出：有依据且有权查看才有数；被权限隐藏的指标组列在 hidden_metrics 里。"""
+    journey = seed_journey(api_env)
+    seed_contract_plan_and_record(api_env, journey)
+
+    def metrics(path: str):
+        body = api_env.client.get(path).json()
+        if "columns" in body:
+            items = [card for column in body["columns"] for card in column["cards"]]
+        else:
+            items = body["items"] if "items" in body else [body]
+        return [
+            (item["contract_amount"], item["payment_remaining_amount"], item["payment_progress"], item["hidden_metrics"])
+            for item in items
+        ]
+
+    board_cards = "/v1/business-journeys/board"
+    api_env.permissions = ["customer:view:all"]
+    hidden = [(None, None, None, ["contract", "payment"])]
+    assert metrics("/v1/business-journeys") == hidden
+    assert metrics(f"/v1/business-journeys/{journey.public_id}") == hidden
+    assert metrics(board_cards) == hidden
+
+    api_env.permissions = ["customer:view:all", "contract:view:own"]
+    assert metrics("/v1/business-journeys") == [(548000.0, None, None, ["payment"])]
+
+    api_env.permissions = ["customer:view:all", "contract:view:own", "payment:view:own"]
+    shown = [(548000.0, 192000.0, 65, [])]
+    assert metrics("/v1/business-journeys") == shown
+    assert metrics(f"/v1/business-journeys/{journey.public_id}") == shown
+    assert metrics(board_cards) == shown
+
+
+def test_journey_without_contract_or_plan_reports_null_not_zero(api_env):
+    """没有合同、没有回款计划时三个值都是空，不是 0，也不算被权限隐藏。"""
+    seed_journey(api_env)
+    api_env.permissions = ["customer:view:all", "contract:view:all", "payment:view:all"]
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert (item["contract_amount"], item["payment_remaining_amount"], item["payment_progress"]) == (None, None, None)
+    assert item["hidden_metrics"] == []
+
+
+def test_customer_collaborator_sees_contract_summary_without_contract_permission(api_env):
+    """验收 3 (CRM-302): 旅程看板 / 列表 / 详情的合同统计对该客户的有效协作成员一并可见；回款统计不放开。"""
+    journey = seed_journey(api_env, customer_owner="2", opportunity_owner="2")
+    seed_contract_plan_and_record(api_env, journey)
+    seed_customer_member(api_env, customer_id=journey.customer_id, user_id="1", access_level="VIEW")
+    visible_contract = {"count": 1, "signed_count": 1, "amount": 548000.0}
+    empty_contract = {"count": 0, "signed_count": 0, "amount": 0.0}
+    empty_payment = {
+        "plan_count": 0,
+        "record_count": 0,
+        "planned_amount": 0.0,
+        "paid_amount": 0.0,
+        "remaining_amount": 0.0,
+    }
+    api_env.permissions = []
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    detail = api_env.client.get(f"/v1/business-journeys/{journey.public_id}").json()
+    board = api_env.client.get("/v1/business-journeys/board").json()
+    card = next(card for column in board["columns"] for card in column["cards"])
+    for contract_summary, payment_summary in (
+        (item["contract_summary"], item["payment_summary"]),
+        (detail["contract_summary"], detail["payment_summary"]),
+        (card["contract_summary"], card["payment_summary"]),
+    ):
+        assert contract_summary == visible_contract
+        assert payment_summary == empty_payment
+
+    # 停用成员后立即回到原有规则：旅程仍可见（这里靠客户查看权限），合同统计不再输出
+    api_env.db.query(CustomerMember).filter_by(user_id="1").update({"is_active": False})
+    api_env.db.commit()
+    api_env.permissions = ["customer:view:all"]
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert item["contract_summary"] == empty_contract
+
+
+def test_customer_summary_ignores_membership_in_another_team(api_env):
+    journey = seed_journey(api_env, customer_owner="2", opportunity_owner="2")
+    seed_contract_plan_and_record(api_env, journey)
+    member = seed_customer_member(api_env, customer_id=journey.customer_id, user_id="1", access_level="EDIT")
+    member.team_id = 2
+    api_env.db.commit()
+    api_env.permissions = ["customer:view:all"]
+
+    item = api_env.client.get("/v1/business-journeys").json()["items"][0]
+    assert item["contract_summary"]["count"] == 0

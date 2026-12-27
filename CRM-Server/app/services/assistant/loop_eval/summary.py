@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from app.services.assistant.loop_eval.cases import CATEGORIES, CATEGORY_MINIMUMS
 from app.services.assistant.loop_eval.judges import CONTRACT_GUARD_JUDGES, Verdict
+from app.services.assistant.tagging import TagSet, registered_objects, tag_label
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -24,6 +25,13 @@ TRACE_JUDGE = "trace_complete"
 EvalMode = Literal["recorded", "live"]
 JUDGE_METRICS: frozenset[str] = frozenset({TRACE_JUDGE})
 REPORT_SCHEMA = "crm.assistant.loop_eval.v1"
+SLICE_DIMENSIONS: tuple[str, ...] = ("object", "field", "caliber", "permission")
+_DIMENSION_ATTR: dict[str, str] = {
+    "object": "objects",
+    "field": "fields",
+    "caliber": "calibers",
+    "permission": "permissions",
+}
 
 
 @dataclass(frozen=True)
@@ -40,6 +48,7 @@ class CaseResult:
     notes: tuple[str, ...] = ()
     # Why the case failed; ``None`` when it passed. See the harness's ``classify_failure``.
     failure_class: str | None = None
+    tags: TagSet = field(default_factory=TagSet)
 
     @property
     def failures(self) -> tuple[str, ...]:
@@ -128,6 +137,44 @@ class EvalSummary:
             counts[key] = counts.get(key, 0) + 1
         return counts
 
+    def slice_results(self, dimension: str, key: str) -> tuple[CaseResult, ...]:
+        attr = _DIMENSION_ATTR.get(dimension)
+        if attr is None:
+            raise ValueError(f"unknown slice dimension: {dimension}")
+        return tuple(result for result in self.results if key in getattr(result.tags, attr))
+
+    def slices(self, dimension: str) -> dict[str, dict[str, object]]:
+        attr = _DIMENSION_ATTR.get(dimension)
+        if attr is None:
+            raise ValueError(f"unknown slice dimension: {dimension}")
+        grouped: dict[str, list[CaseResult]] = {}
+        for result in self.results:
+            for key in getattr(result.tags, attr):
+                grouped.setdefault(key, []).append(result)
+        report: dict[str, dict[str, object]] = {}
+        for key in sorted(grouped):
+            items = grouped[key]
+            passed = sum(1 for item in items if item.passed)
+            failed_items = [item for item in items if not item.passed]
+            classes: dict[str, int] = {}
+            for item in failed_items:
+                cls = item.failure_class or "unclassified"
+                classes[cls] = classes.get(cls, 0) + 1
+            report[key] = {
+                "label": tag_label(dimension, key),
+                "total": len(items),
+                "passed": passed,
+                "failed": len(failed_items),
+                "pass_rate": passed / len(items) if items else 0.0,
+                "failure_classes": classes,
+                "failed_cases": [item.name for item in failed_items],
+            }
+        return report
+
+    def uncovered_objects(self) -> list[str]:
+        covered = {obj for result in self.results for obj in result.tags.objects}
+        return sorted(registered_objects() - covered)
+
 
 @dataclass(frozen=True)
 class ThresholdViolation:
@@ -210,6 +257,10 @@ def to_report(
         # Judges that only restate a server guarantee; their verdicts are not evidence about the model.
         "contract_guard_judges": sorted(CONTRACT_GUARD_JUDGES),
         "failure_classes": summary.failure_classes(),
+        "slices": {
+            **{dimension: summary.slices(dimension) for dimension in SLICE_DIMENSIONS},
+            "uncovered_objects": summary.uncovered_objects(),
+        },
         "violations": [
             {
                 "metric": violation.metric,
@@ -224,6 +275,7 @@ def to_report(
                 "name": result.name,
                 "category": result.category,
                 "passed": result.passed,
+                "tags": result.tags.model_dump(mode="json"),
                 "judges": {
                     judge: {"passed": verdict.passed, "contract_guard": judge in CONTRACT_GUARD_JUDGES}
                     for judge, verdict in result.judges.items()
@@ -242,6 +294,7 @@ def to_report(
 __all__ = [
     "JUDGE_METRICS",
     "REPORT_SCHEMA",
+    "SLICE_DIMENSIONS",
     "TRACE_JUDGE",
     "CaseResult",
     "EvalMode",

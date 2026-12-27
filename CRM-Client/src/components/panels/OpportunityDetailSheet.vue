@@ -5,19 +5,26 @@
  * 仅负责 Sheet 容器与外层导航动作，详情内容由
  * OpportunityDetailContent.vue 复用组件承载。
  * 传入 sourceApproval 时为审批下钻只读查看模式。
+ * 抬头「所属旅程」是二级：电脑端开在右栏（商机留作左栏目录，路径 商机 › 旅程），
+ * 手机沿用跳客户页的旅程页签。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import DetailSheetSurface from '@/components/ui/detail-sheet/DetailSheetSurface.vue'
+import { DetailSheetSurface, DetailSplitSheet } from '@/components/ui/detail-sheet'
 import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
-import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
-import { dealJourneyRoute } from '@/utils/customerRoutes'
+import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
+import type { DealJourneyLink } from '@/types/dealJourneyLink'
+import { dealJourneyRoute } from '@/utils/customerRoutes'
+import { useMobileViewport } from '@/composables/useMobileViewport'
+import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 
-interface OpportunityDetailContentExpose {
+/** 内容组件暴露给宿主的两样：刷新与路径第一段用的名字 */
+interface OpportunityContentExpose {
   refresh: () => Promise<boolean>
+  title: string
 }
 
 interface Props {
@@ -40,8 +47,7 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const opportunityDetailContentRef = ref<OpportunityDetailContentExpose | null>(null)
-
+const isMobile = useMobileViewport()
 const isSourceMode = computed(() => props.sourceApproval !== null)
 
 const visibleModel = computed({
@@ -49,47 +55,117 @@ const visibleModel = computed({
   set: (value: boolean) => emit('update:visible', value)
 })
 
+const opportunityDetailContentRef = ref<OpportunityContentExpose | null>(null)
+
 function closeSheet(): void {
   emit('update:visible', false)
-}
-
-function handleRefresh(): void {
-  emit('refresh')
 }
 
 async function refresh(): Promise<boolean> {
   return opportunityDetailContentRef.value?.refresh() ?? false
 }
 
-function handleViewJourney(payload: DealJourneyLinkPayload): void {
-  if (isSourceMode.value) return
-  void router.push(dealJourneyRoute(payload))
-  closeSheet()
+defineExpose({ refresh })
+
+/** 右栏只有一种：所属旅程（旅程 › 记录的下钻栈） */
+interface OpportunityFocus {
+  kind: 'journey'
+  link: DealJourneyLink
 }
 
-defineExpose({ refresh })
+const hostRef = ref<SplitFocusHost | null>(null)
+/** 路径第一段 = 这条商机自己的名字（内容组件暴露 title），还没加载到就叫「商机」 */
+const rootLabel = computed<string>(() => {
+  const name = opportunityDetailContentRef.value?.title
+  return name === undefined || name === '' ? '商机' : name
+})
+
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack, handleNavigate, handleEscape } =
+  useDetailSplitFocus<OpportunityFocus>({
+    disabled: () => props.embedded || props.sourceApproval !== null,
+    shape: () => stackSplitShape(rootLabel.value, hostRef.value),
+  })
+
+/** 再从列表打开（或换了商机）时是一级单抽屉：上次的右栏不还原 */
+watch([(): boolean => props.visible, (): string | null => props.opportunityId], ([visible]): void => {
+  if (visible) focus.value = null
+})
+
+/** 抬头「所属旅程」：审批只读来源不跳；手机沿用跳客户页；电脑端开在右栏 */
+function handleViewJourney(link: DealJourneyLink): void {
+  if (props.sourceApproval !== null) return
+  if (isMobile.value) {
+    void router.push(dealJourneyRoute(link))
+    closeSheet()
+    return
+  }
+  openFocus({ kind: 'journey', link })
+}
+
+/** 右栏里动了商机之后：左栏这条商机与外层列表一起刷新 */
+async function handleFocusRefresh(): Promise<void> {
+  await refresh()
+  emit('refresh')
+}
 </script>
 
 <template>
-  <DetailSheetSurface v-model:open="visibleModel" :embedded="embedded" title="商机详情" v-bind="elevated ? { elevated: true } : {}">
-      <ApprovalSourceHeader
-        v-if="sourceApproval"
-        :source="sourceApproval"
-        subject-label="商机详情"
-        @back="emit('back')"
-      />
-      <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
-        v-if="opportunityId !== null"
-        ref="opportunityDetailContentRef"
-        :class="{ 'flex-1 min-h-0': isSourceMode }"
-        :opportunity-id="opportunityId"
-        :embedded="isSourceMode"
-        :show-breadcrumb="!isSourceMode"
-        :readonly="isSourceMode"
-        @close="closeSheet"
-        @refresh="handleRefresh"
-        @view-journey="handleViewJourney"
-      />
-      <ApprovalSourceFooter v-if="sourceApproval" @back="emit('back')" />
+  <DetailSheetSurface
+    v-model:open="visibleModel"
+    :embedded="embedded"
+    title="商机详情"
+    :split="splitMode === 'split'"
+    v-bind="elevated ? { elevated: true } : {}"
+    @escape-key-down="handleEscape"
+  >
+    <DetailSplitSheet
+      :mode="splitMode"
+      :path="splitPath"
+      :drilled="splitDrilled"
+      close-label="关闭商机详情"
+      @back="handleBack"
+      @navigate="handleNavigate"
+      @close="closeSheet"
+    >
+      <template #directory>
+        <ApprovalSourceHeader
+          v-if="sourceApproval"
+          :source="sourceApproval"
+          subject-label="商机详情"
+          @back="emit('back')"
+        />
+        <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
+          v-if="opportunityId !== null"
+          ref="opportunityDetailContentRef"
+          :class="{ 'flex-1 min-h-0': isSourceMode }"
+          :opportunity-id="opportunityId"
+          :embedded="isSourceMode"
+          :show-breadcrumb="!isSourceMode"
+          :readonly="isSourceMode"
+          :hide-footer="splitMode !== 'single'"
+          @close="closeSheet"
+          @refresh="emit('refresh')"
+          @view-journey="handleViewJourney"
+        />
+        <ApprovalSourceFooter v-if="sourceApproval" @back="emit('back')" />
+      </template>
+
+      <template #focus>
+        <DealJourneyDetailHost
+          v-if="focus?.kind === 'journey'"
+          ref="hostRef"
+          v-bind="elevated ? { elevated: true } : {}"
+          hide-header
+          embedded
+          :max-depth="2"
+          :customer-id="focus.link.customerId"
+          :customer-name="focus.link.customerName"
+          :journey-id="focus.link.journeyPublicId"
+          :journey-name="focus.link.journeyName"
+          @close="closeFocus"
+          @refresh="handleFocusRefresh"
+        />
+      </template>
+    </DetailSplitSheet>
   </DetailSheetSurface>
 </template>

@@ -25,6 +25,7 @@ from app.services.assistant.task_state import (
     apply_task_update,
     load_authority,
 )
+from app.services.write_policy import ACTIVITY_PERMISSION_REFUSED_MESSAGE
 from app.utils.public_id import generate_public_id
 
 if TYPE_CHECKING:
@@ -45,6 +46,8 @@ def confirm_prompt_for(command: dict[str, object]) -> str:
 
     kind = str(command.get("activity_kind") or "")
     return MEETING_CONFIRM_PROMPT if kind in {"ONLINE_MEETING", "OFFLINE_MEETING"} else CONFIRM_PROMPT
+
+
 # A permission change is the one refusal that is known to have written nothing: the check runs before the
 # write. The organized content stays, and the card can be signed again once the owner is back in charge.
 PERMISSION_REFUSED_MESSAGE = "你当前不再负责这家客户，未写入 CRM。已整理的内容仍保留，权限恢复后可再次确认。"
@@ -394,7 +397,7 @@ async def execute_confirmation(
             ),
         )
         if code == "PERMISSION_DENIED":
-            return result.task, PERMISSION_REFUSED_MESSAGE
+            return result.task, ACTIVITY_PERMISSION_REFUSED_MESSAGE
         return result.task, "本次确认未写入客户活动；请检查客户权限或重新整理稿件。"
     settled, receipt_message = settle_activity_confirmation_receipt(
         db,

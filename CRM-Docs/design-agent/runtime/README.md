@@ -12,5 +12,6 @@
 | [分析澄清契约](analytics-clarification-contract.md) | 冻结口径歧义登记、澄清卡生命周期、回答状态与改问入口、相对周期。 |
 | [分析归因证据契约](analytics-attribution-evidence.md) | 冻结回款率归因问题的服务端事实包：两张查询、过程、状态条与追问入口。 |
 | [销售助手命令契约](assistant-command-contract.md) | 冻结确认、幂等、目标效果、对账权限及恢复。 |
+| [写入策略](write-policy.md) | 冻结每一类写入的确认、幂等、结果不确定与提名方式，以及页面关键操作清单。 |
 
 [返回 Agent 根入口](../README.md)

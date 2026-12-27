@@ -20,7 +20,7 @@ from pydantic import JsonValue, ValidationError
 from app.crud.sales_commitment import SalesCommitmentCRUD
 from app.models.customer import Customer
 from app.services.agent.bi.scope_guard import can_view_customer_row
-from app.services.agent.data.objects import ParamField, RecordObject
+from app.services.agent.data.record_meta import RECORD_OPERATOR_BY_TYPE
 from app.services.agent.query.adapters import (
     CompletedWorkAPIAdapter,
     CRMQueryAdapter,
@@ -41,30 +41,24 @@ from app.utils.time import business_now
 if TYPE_CHECKING:
     from app.core.list_query.catalog import ListQueryCatalog
     from app.services.agent.data.contracts import RecordQuery
+    from app.services.agent.data.objects import ParamField, RecordObject
     from app.services.agent.tools.base import AgentToolContext
 
 MAX_PAGE = 50
-_OP_BY_TYPE: dict[str, dict[str, str]] = {
-    "text": {"eq": "eq", "neq": "neq", "contains": "contains", "is_null": "is_empty"},
-    "enum": {"eq": "eq", "neq": "neq", "in": "in", "not_in": "not_in", "contains": "contains", "is_null": "is_empty"},
-    "date": {"eq": "eq", "gte": "after", "lte": "before", "between": "between", "is_null": "is_empty"},
-    "number": {
-        "eq": "eq",
-        "neq": "neq",
-        "gt": "gt",
-        "gte": "gte",
-        "lt": "lt",
-        "lte": "lte",
-        "between": "between",
-        "is_null": "is_empty",
-    },
-}
 
 
-def _sortable_keys(catalog: ListQueryCatalog | None) -> frozenset[str]:
+def _sortable_keys(obj: RecordObject) -> frozenset[str]:
+    """Registered fields the page catalog can sort on, named by the key the assistant uses."""
+
+    catalog = obj.catalog
     if catalog is None:
         return frozenset()
-    return frozenset(item.key for item in catalog.fields if item.supports_sorting())
+    keys = set()
+    for item in obj.fields:
+        catalog_field = catalog.get(item.query_key)
+        if catalog_field is not None and catalog_field.supports_sorting():
+            keys.add(item.key)
+    return frozenset(keys)
 
 
 def _supports_unified_filter(catalog: ListQueryCatalog | None, field: str, operator: str) -> bool:
@@ -73,7 +67,7 @@ def _supports_unified_filter(catalog: ListQueryCatalog | None, field: str, opera
     catalog_field = catalog.get(field)
     if catalog_field is None:
         return False
-    op = _OP_BY_TYPE.get(catalog_field.type, {}).get(operator)
+    op = RECORD_OPERATOR_BY_TYPE.get(catalog_field.type, {}).get(operator)
     return op is not None and op in catalog_field.ops()
 
 
@@ -87,6 +81,8 @@ class RecordPage:
     entity_refs: list[EntityRef]
     total: int | None
     next_cursor: str | None
+    # Metric groups the page endpoint withheld from this caller for lack of a view permission (e.g. ``payment``).
+    hidden_modules: frozenset[str] = frozenset()
 
 
 def encode_cursor(offset: int, page_size: int) -> str:
@@ -164,13 +160,22 @@ class ListAPIAdapter:
         ]
         refs = [self._ref(obj, item) for item in page_items if isinstance(item, dict)]
         more = total is not None and consumed < total and bool(page_items)
-        return RecordPage(rows, refs, total, encode_cursor(consumed, query.page_size) if more else None)
+        hidden_modules = frozenset(
+            str(module)
+            for item in page_items
+            if isinstance(item, dict)
+            for module in (item.get("hidden_metrics") or ())
+        )
+        return RecordPage(
+            rows, refs, total, encode_cursor(consumed, query.page_size) if more else None, hidden_modules
+        )
 
     # ------------------------------------------------------------------ planning
 
     @staticmethod
     def _api_filter_field(obj: RecordObject, field: str) -> str:
-        mapped = obj.field_aliases.get(field, field)
+        registered = obj.field(field)
+        mapped = registered.query_key if registered is not None else obj.field_aliases.get(field, field)
         return obj.filter_aliases.get(mapped, mapped)
 
     def _plan(
@@ -178,10 +183,9 @@ class ListAPIAdapter:
     ) -> tuple[dict[str, object], list[dict[str, str]]]:
         params: dict[str, object] = {**obj.default_params}
         catalog = obj.catalog
-        has_view_all = obj.permissions is not None and any(
-            code.endswith(":view:all") and code in context.permission_codes for code in obj.permissions
-        )
+        has_view_all = obj.access.grants_team(frozenset(context.permission_codes))
         mine_uses_dedicated_param = bool(obj.mine_params) or (bool(obj.accessible_params) and not has_view_all)
+        sortable = _sortable_keys(obj)
         needs_unified = any(
             not (
                 (api_field := self._api_filter_field(obj, flt.field)) in obj.params
@@ -191,8 +195,7 @@ class ListAPIAdapter:
             and _supports_unified_filter(catalog, api_field, flt.operator)
             for flt in query.filters
         ) or any(
-            (api_sort := self._api_filter_field(obj, sort.field)) in _sortable_keys(catalog)
-            and api_sort not in obj.legacy_sorts
+            sort.field in sortable and self._api_filter_field(obj, sort.field) not in obj.legacy_sorts
             for sort in query.sorts
         )
         # The endpoint switches to the unified branch as soon as ``filters`` or ``sorts`` is present and then
@@ -206,8 +209,7 @@ class ListAPIAdapter:
                 for flt in query.filters
             )
             or any(
-                (api_sort := self._api_filter_field(obj, sort.field)) not in _sortable_keys(catalog)
-                and api_sort in obj.legacy_sorts
+                sort.field not in sortable and self._api_filter_field(obj, sort.field) in obj.legacy_sorts
                 for sort in query.sorts
             )
             or (
@@ -233,13 +235,15 @@ class ListAPIAdapter:
             if api_field == obj.customer_param and flt.operator == "eq" and isinstance(flt.value, str):
                 params[obj.customer_param] = flt.value
                 continue
-
+            registered = obj.field(flt.field)
+            if registered is None or not registered.filter_ops or flt.operator not in registered.filter_ops:
+                raise reject("QUERY_INVALID", f"{obj.label} 没有可筛选的登记字段：{flt.field}")
             catalog_field = catalog.get(api_field) if catalog is not None else None
             if catalog_field is None:
                 raise reject("QUERY_INVALID", f"{obj.label} 没有可筛选的登记字段：{flt.field}")
             if legacy:
                 raise reject("QUERY_INVALID", f"{flt.field} 不能与只支持旧参数的筛选同时使用")
-            op = _OP_BY_TYPE.get(catalog_field.type, {}).get(flt.operator)
+            op = RECORD_OPERATOR_BY_TYPE.get(catalog_field.type, {}).get(flt.operator)
             if op is None or op not in catalog_field.ops():
                 raise reject("QUERY_INVALID", f"{flt.field} 不支持算子 {flt.operator}")
             unified_filters.append({"field": api_field, "op": op, "value": flt.value})
@@ -259,7 +263,7 @@ class ListAPIAdapter:
         sorts: list[dict[str, str]] = []
         for sort in query.sorts:
             api_sort = self._api_filter_field(obj, sort.field)
-            if not legacy and catalog is not None and api_sort in _sortable_keys(catalog):
+            if not legacy and sort.field in sortable:
                 sorts.append({"field": api_sort, "direction": sort.direction})
             elif api_sort in obj.legacy_sorts:
                 params.setdefault("order_by", api_sort)
@@ -403,36 +407,6 @@ class CommitmentAdapter:
         )
 
 
-COMMITMENT_OBJECT = RecordObject(
-    resource="sales_commitment",
-    label="承诺",
-    path="",
-    pagination="skip_limit",
-    response=None,  # type: ignore[arg-type]
-    items_key=None,
-    id_field="public_id",
-    display_field="title",
-    projection=frozenset(
-        {
-            "public_id",
-            "customer_id",
-            "title",
-            "content",
-            "commitment_type",
-            "status",
-            "owner_id",
-            "due_at",
-            "created_time",
-        }
-    ),
-    default_sort="due_at",
-    permissions=None,
-    customer_param="customer_id",
-    customer_required=True,
-    business_date="due_at",
-)
-
-
 class LegacyBridgeAdapter:
     """The lists the 2.0 adapters already serve reuse them unchanged: same endpoints, same parity.
 
@@ -470,8 +444,9 @@ class LegacyBridgeAdapter:
             )
         filters, sorts = self._translate(query, obj, definition, filters)
         scope = query.scope if query.scope in definition.allowed_scopes else definition.default_scope
-        if query.scope == "team" and scope != "team":
-            # Never narrow a team-wide request silently: say the object is owner-scoped instead.
+        if query.scope == "team" and scope != "team" and not obj.access.grants_team(context.permission_codes):
+            # These customer-scoped lists have no team mode of their own; without the team-wide grant a team
+            # request is refused rather than silently narrowed (with the grant, accessible already spans the team).
             raise reject("PERMISSION_DENIED", f"{obj.label}只能按本人范围查询")
         # The 2.0 adapters build no refs for these lists; fetch the identity columns alongside so we can.
         identity = [field for field in (obj.id_field, obj.display_field) if field not in query.projection]

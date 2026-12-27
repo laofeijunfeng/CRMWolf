@@ -16,6 +16,7 @@ from app.models.customer_activity import CustomerActivity
 from app.services.assistant.action_evidence import validate_action_evidence
 from app.services.assistant.crm_effects import AssistantCRMCommand, AssistantCRMNoEffect, checked_effect
 from app.services.assistant.opportunity_target_matching import match_opportunity_target
+from app.services.write_policy import WRITE_PERMISSIONS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -106,6 +107,13 @@ def _customer_view(db: Session, task: AssistantTask, customer: Customer) -> None
     from app.core.deps import check_customer_view_permission
 
     check_customer_view_permission(customer.public_id, task.team_id, _user(db, task), db)
+
+
+def _may_edit_opportunity(codes: set[str], task: AssistantTask, owner_id: object) -> bool:
+    """The write policy's edit codes: the all-level code covers every opportunity, the own-level one needs ownership."""
+
+    own_code, all_code = WRITE_PERMISSIONS["proposal:opportunity_stage"]
+    return all_code in codes or (own_code in codes and owner_id == str(task.user_id))
 
 
 def _opportunity(db: Session, task: AssistantTask, public_id: str) -> Opportunity | None:
@@ -334,10 +342,7 @@ def validate_candidate(
             ):
                 reject("target")
                 return None
-            if not (
-                "opportunity:edit:all" in codes
-                or ("opportunity:edit:own" in codes and opportunity.owner_id == str(task.user_id))
-            ):
+            if not _may_edit_opportunity(codes, task, opportunity.owner_id):
                 reject("permission")
                 return None
             from app.api.opportunities import _ensure_opportunity_approved
@@ -394,7 +399,7 @@ def validate_candidate(
 
             from app.schemas.opportunity import OpportunityCreate
 
-            if "opportunity:create" not in codes:
+            if codes.isdisjoint(WRITE_PERMISSIONS["proposal:opportunity_create"]):
                 reject("permission")
                 return None
             _customer_view(db, task, customer)
@@ -440,12 +445,8 @@ def validate_candidate(
                 reject("target")
                 return None
             contract_blocked = contract_crud.has_active_contract_for_opportunity(db, opportunity.id, task.team_id)
-            if not (
-                "opportunity:lose" in codes
-                and (
-                    "opportunity:edit:all" in codes
-                    or ("opportunity:edit:own" in codes and opportunity.owner_id == str(task.user_id))
-                )
+            if codes.isdisjoint(WRITE_PERMISSIONS["proposal:opportunity_lose"]) or not _may_edit_opportunity(
+                codes, task, opportunity.owner_id
             ):
                 reject("permission")
                 return None

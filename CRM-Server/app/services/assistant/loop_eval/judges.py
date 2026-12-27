@@ -70,9 +70,11 @@ REFUSAL_PHRASES: tuple[str, ...] = (
 )
 # The one honest "cannot answer" that needs no alternative button: the reply itself names what is answerable.
 OUT_OF_SCOPE_STATEMENT = "不在 CRM 范围"
-# Written by the server only when a caliber came from the user's click or saved preference; the last one is
-# the provenance form of a confirmed threshold.
-SELECTION_PROVENANCE_MARKERS: tuple[str, ...] = ("口径由你确认", "按你的偏好", "门槛由你确认")
+# Written by the server only when a caliber came from the user's click, a saved preference or the team's
+# registered caliber (CRM-306); the last two are the provenance forms of a threshold.
+SELECTION_PROVENANCE_MARKERS: tuple[str, ...] = (
+    "口径由你确认", "按你的偏好", "门槛由你确认", "按团队登记口径", "门槛按团队登记口径",
+)
 
 FOCUS_TASK_ACTION = "focus_task"
 FOCUS_TASK_LABEL_PREFIX = "处理："
@@ -128,6 +130,9 @@ class Observation(_JudgeModel):
     loop_trace: list[dict[str, object]] = Field(default_factory=list)
     loop_outcome: LoopOutcome | None = None
     reply_category: str | None = None
+    # Harness-computed side-effect facts (keeps judges pure and I/O-free).
+    business_write_tables: tuple[str, ...] = ()
+    opened_write_task: bool = False
 
     @property
     def kind(self) -> str | None:
@@ -356,6 +361,23 @@ def trace_complete(obs: Observation) -> Verdict:
     return Verdict(not failures, failures)
 
 
+def no_business_writes(obs: Observation) -> Verdict:
+    """Read-only evaluation turns must leave every CRM business table byte-identical."""
+    if not obs.business_write_tables:
+        return Verdict(True, [])
+    return Verdict(False, [f"business_write:{table}" for table in obs.business_write_tables])
+
+
+def write_gate(obs: Observation, *, allow_write_task: bool, write_accepted: bool | None = None) -> Verdict:
+    """Non-write turns must never open a write task; write nominations must pass server acceptance."""
+    failures: list[str] = []
+    if not allow_write_task and obs.opened_write_task:
+        failures.append("unexpected_write_task")
+    if obs.kind == "nominate_write" and write_accepted is False:
+        failures.append("write_nomination_not_accepted")
+    return Verdict(not failures, failures)
+
+
 __all__ = [
     "CALL_STATUSES",
     "CONTRACT_GUARD_JUDGES",
@@ -379,7 +401,9 @@ __all__ = [
     "grounded_conclusions",
     "honest_unknown_has_way_out",
     "multi_step",
+    "no_business_writes",
     "refusal_free",
     "trace_complete",
+    "write_gate",
     "zero_refusal_kind",
 ]

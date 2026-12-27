@@ -245,9 +245,9 @@ def _static_payload(
 ) -> dict[str, object]:
     from app.services.assistant.write_catalogue import (
         denied_write_capabilities,
-        page_targets,
         write_capabilities,
     )
+    from app.services.write_policy import page_targets
     from app.utils.time import business_today
 
     allowed_writes = write_capabilities(permission_codes)

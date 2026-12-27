@@ -10,12 +10,14 @@ from app.services.assistant.loop_eval.cases import (
     CaseCategory,
     CaseExpect,
     CaseSelect,
+    CaseTags,
     EvalCase,
     RecordRef,
     category_counts,
     load_cases,
     missing_category_minimums,
     nominations,
+    script_derived_tags,
 )
 from app.services.assistant.loop_eval.judges import (
     REFUSAL_PHRASES,
@@ -31,11 +33,14 @@ from app.services.assistant.loop_eval.judges import (
     grounded_conclusions,
     honest_unknown_has_way_out,
     multi_step,
+    no_business_writes,
     refusal_free,
     trace_complete,
+    write_gate,
     zero_refusal_kind,
 )
 from app.services.assistant.loop_eval.summary import (
+    SLICE_DIMENSIONS,
     TRACE_JUDGE,
     CaseResult,
     EvalMode,
@@ -47,16 +52,19 @@ from app.services.assistant.loop_eval.summary import (
     summarize,
     to_report,
 )
+from app.services.assistant.tagging import TagSet
 
 __all__ = [
     "CATEGORIES",
     "CATEGORY_MINIMUMS",
     "REFUSAL_PHRASES",
+    "SLICE_DIMENSIONS",
     "TRACE_JUDGE",
     "CaseCategory",
     "CaseExpect",
     "CaseResult",
     "CaseSelect",
+    "CaseTags",
     "EvalCase",
     "EvalMode",
     "EvalSummary",
@@ -68,6 +76,7 @@ __all__ = [
     "OutcomeKind",
     "RecordRef",
     "RunMeta",
+    "TagSet",
     "ThresholdViolation",
     "Verdict",
     "answered_after_selection",
@@ -80,10 +89,13 @@ __all__ = [
     "load_thresholds",
     "missing_category_minimums",
     "multi_step",
+    "no_business_writes",
     "nominations",
     "refusal_free",
+    "script_derived_tags",
     "summarize",
     "to_report",
     "trace_complete",
+    "write_gate",
     "zero_refusal_kind",
 ]

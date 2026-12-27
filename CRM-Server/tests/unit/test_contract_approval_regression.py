@@ -19,28 +19,41 @@ fixture 仿 A5/A6/B2：内存 SQLite + StaticPool（跨线程共享同一连接�
 只建本测试所需表（Contract / ApprovalFlow / ApprovalNode / Approval /
 ApprovalRecord），FK 指向的 customers 等表不建（SQLite 不强制 FK）。
 """
-import pytest
+from datetime import date
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.types import BigInteger
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.types import BigInteger
 
-
-from app.core.database import Base
 from app.constants.business_types import BusinessType
+from app.core.database import Base
+from app.crud.approval import approval_crud, approval_flow_crud
+from app.crud.contract import contract_crud
 from app.models.approval import (
-    Approval, ApprovalRecord, ApprovalFlow, ApprovalNode, ApprovalParticipant,
-    ApprovalStatus, ApprovalAction,
+    Approval,
+    ApprovalAction,
+    ApprovalFlow,
+    ApprovalNode,
+    ApprovalParticipant,
+    ApprovalRecord,
+    ApprovalStatus,
 )
+from app.models.contract import Contract, ContractStatus, PaymentStatus
+from app.models.customer import Customer, CustomerProduct
+from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
+from app.models.deal_journey import CustomerDealJourney, CustomerDealJourneyEvent, DealJourneyStatus
+from app.models.operation_log import OperationLog
+from app.models.opportunity import Opportunity, OpportunityStatus
+from app.models.payment import PaymentPlan, PaymentRecord
+from app.models.product import Product
 from app.models.role import Role
 from app.models.user import User, UserStatus
 from app.models.user_role import UserRole
-from app.models.contract import Contract, ContractStatus
-from app.crud.approval import approval_crud, approval_flow_crud
-from app.models.customer import Customer
-from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
+from app.schemas.approval import ApprovalActionRequest
+from app.schemas.contract import ContractInternalCreate
 
 
 # SQLite 把 BigInteger 编译为 INTEGER，确保 BigInteger 主键在 SQLite 上能自增
@@ -65,17 +78,29 @@ def db_session():
     tables = [
         User.__table__, Role.__table__, UserRole.__table__,
         Customer.__table__, CustomerLegacySourceProgress.__table__,
-        Contract.__table__, ApprovalFlow.__table__, ApprovalNode.__table__,
+        Opportunity.__table__, Contract.__table__, ApprovalFlow.__table__, ApprovalNode.__table__,
         Approval.__table__, ApprovalRecord.__table__, ApprovalParticipant.__table__,
+        OperationLog.__table__,
+        CustomerProduct.__table__, Product.__table__,
+        PaymentPlan.__table__, PaymentRecord.__table__,
+        CustomerDealJourney.__table__, CustomerDealJourneyEvent.__table__,
     ]
-    # Customer and Contract both define idx_team_id; this SQLite fixture
-    # omits the customer's redundant index without changing model metadata.
-    customer_index = next(index for index in Customer.__table__.indexes if index.name == "idx_team_id")
-    Customer.__table__.indexes.discard(customer_index)
+    # Several models declare an index called idx_team_id; SQLite index names are
+    # database-wide, so keep the first declaration and skip the duplicates.
+    seen_index_names: set[str] = set()
+    removed_indexes: list[tuple[object, object]] = []
+    for table in tables:
+        for index in list(table.indexes):
+            if index.name in seen_index_names:
+                table.indexes.discard(index)
+                removed_indexes.append((table, index))
+            else:
+                seen_index_names.add(index.name)
     try:
         Base.metadata.create_all(engine, tables=tables)
     finally:
-        Customer.__table__.indexes.add(customer_index)
+        for table, index in removed_indexes:
+            table.indexes.add(index)
     Session = sessionmaker(bind=engine)
     session = Session()
     session.add_all([
@@ -156,7 +181,8 @@ def _make_flow_with_node(db, *, flow_code, flow_name, min_amount=None,
 
 def _make_contract(db, *, total_amount, license_type="SUBSCRIPTION",
                    contract_number="CON-REG-001", team_id=TEAM_ID,
-                   status=ContractStatus.DRAFT):
+                   status=ContractStatus.DRAFT, deal_journey_id=None,
+                   payment_status=PaymentStatus.UNPAID):
     """建一条合同（DRAFT 默认），返回 contract。"""
     contract = Contract(
         team_id=team_id,
@@ -171,6 +197,8 @@ def _make_contract(db, *, total_amount, license_type="SUBSCRIPTION",
         subscription_years=1,
         standard_unit_price=10000,
         status=status,
+        payment_status=payment_status,
+        deal_journey_id=deal_journey_id,
         owner_id="1",
         creator_id="1",
     )
@@ -491,3 +519,91 @@ def test_e2e_submit_cancel_back_to_draft(db_session):
     db_session.refresh(ap)
     assert contract.status == ContractStatus.DRAFT
     assert ap.status == ApprovalStatus.CANCELLED
+
+
+# ---------- CRM-311：合同签署 / 新建 / 删除都立即重判旅程状态 ----------
+
+def _make_journey(db, *, status=DealJourneyStatus.WON):
+    journey = CustomerDealJourney(
+        team_id=TEAM_ID, customer_id=1, primary_opportunity_id=1, name="旅程-触发", status=status,
+    )
+    db.add(journey)
+    db.commit()
+    db.refresh(journey)
+    return journey
+
+
+def _make_won_opportunity(db, *, journey_id):
+    opportunity = Opportunity(
+        id=1, team_id=TEAM_ID, opportunity_number="OPP-1", opportunity_name="商机-1", customer_id=1,
+        deal_journey_id=journey_id, total_amount=100000, user_count=10, unit_price=10000,
+        license_type="SUBSCRIPTION", subscription_years=1, purchase_type="NEW",
+        expected_closing_date=date(2026, 12, 31),
+        status=OpportunityStatus.WON.value, owner_id="1", creator_id="1",
+    )
+    db.add(opportunity)
+    db.commit()
+    return opportunity
+
+
+def test_e2e_sign_realigns_journey_status(db_session):
+    """A fully paid draft contract already satisfies the completion rule; the
+    journey is stale until the approval that signs the contract re-derives it."""
+    flow, _node = _make_flow_with_node(
+        db_session, flow_code="E2E_SIGN_J", flow_name="端到端-签署重判",
+        min_amount=1, max_amount=1000000, license_type=None,
+    )
+    journey = _make_journey(db_session)
+    contract = _make_contract(
+        db_session, total_amount=100000, contract_number="CON-SIGN-J",
+        deal_journey_id=journey.id, payment_status=PaymentStatus.COMPLETED,
+    )
+    ap = approval_crud.create_approval(
+        db_session, contract, flow, submitter_id="1", submitter_name="提交人",
+    )
+    assert journey.status == DealJourneyStatus.WON
+
+    approval_crud.approve(
+        db_session, ap,
+        ApprovalActionRequest(action=ApprovalAction.APPROVE, comment="同意", updated_time=ap.updated_time),
+        approver_id="2", approver_name="销售审批人",
+    )
+    db_session.refresh(journey)
+    assert contract.status == ContractStatus.SIGNED
+    assert journey.status == DealJourneyStatus.COMPLETED
+
+
+def test_new_contract_reopens_and_deleting_it_recompletes_the_journey(db_session):
+    """Q1=A: status is a pure derivative. A completed journey that gains an unpaid
+    draft goes back to in progress; deleting that draft completes it again."""
+    journey = _make_journey(db_session, status=DealJourneyStatus.COMPLETED)
+    _make_won_opportunity(db_session, journey_id=journey.id)
+    # The journey's paid contract sits on another opportunity of the same journey,
+    # so the draft below can still be created for opportunity 1.
+    paid = Contract(
+        team_id=TEAM_ID, contract_number="CON-PAID-1", contract_name="已回清合同", customer_id=1,
+        opportunity_id=2, signing_contact_id=1, user_count=10, total_amount=100000,
+        license_type="SUBSCRIPTION", subscription_years=1, standard_unit_price=10000,
+        status=ContractStatus.SIGNED, payment_status=PaymentStatus.COMPLETED,
+        deal_journey_id=journey.id, owner_id="1", creator_id="1",
+    )
+    db_session.add(paid)
+    db_session.commit()
+
+    draft = contract_crud.create(
+        db_session,
+        ContractInternalCreate(
+            contract_name="补签合同", customer_id=1, opportunity_id=1, signing_contact_id=1,
+            user_count=10, total_amount=50000, license_type="SUBSCRIPTION", subscription_years=1,
+        ),
+        creator_id="1", team_id=TEAM_ID,
+    )
+    db_session.refresh(journey)
+    assert draft.deal_journey_id == journey.id
+    assert journey.status == DealJourneyStatus.WON
+    assert journey.closed_at is None
+
+    assert contract_crud.delete(db_session, draft.id) is True
+    db_session.refresh(journey)
+    assert journey.status == DealJourneyStatus.COMPLETED
+    assert journey.closed_at is not None

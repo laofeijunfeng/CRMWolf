@@ -705,4 +705,59 @@ defineExpose({
     margin-left: 0;
   }
 }
+
+// 桌面：客户动态和线索跟进记录同一种纸面行——20px 类型图标片 + 内容，行间只有发丝线；
+// 没有竖向时间轴、没有圆节点；悬停 / 正在阅读的带子是直边的整行
+@media (min-width: $bp-sm) {
+  .customer-timeline__list {
+    gap: 0;
+
+    &::before {
+      display: none;
+    }
+  }
+
+  .customer-timeline__entry {
+    grid-template-columns: var(--entry-record-icon) minmax(0, 1fr);
+    column-gap: 8px;
+    margin: 0 -8px;
+    padding: 8px;
+    transition: background-color var(--duration-base) var(--ease-standard);
+
+    & + & {
+      border-top: 1px solid var(--hairline);
+    }
+
+    &:hover {
+      background: var(--wash-hover);
+    }
+
+    &:has(.is-highlighted) {
+      background: var(--wash-selected);
+    }
+  }
+
+  .customer-timeline__node {
+    width: var(--entry-record-icon);
+    height: var(--entry-record-icon);
+    margin-top: 2px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+  }
+
+  .customer-timeline__node-surface {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--radius-sm);
+  }
+
+  .customer-timeline__node-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  .customer-timeline__month-label {
+    margin: $space-4 0 $space-1;
+  }
+}
 </style>

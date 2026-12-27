@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.crud.permission import permission_crud
+from app.crud.product import product_crud
 from app.models.contract import Contract
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity
 from app.models.user import User
 from app.schemas.customer import OwnerListResponse, OwnerOption
+from app.schemas.product import ProductFilterOption
 
 router = APIRouter(prefix="/v1/filter-options", tags=["筛选选项"])
 
@@ -88,3 +90,27 @@ def get_filter_owners(
     owner_options.sort(key=lambda x: not x.is_me)
 
     return OwnerListResponse(data=owner_options)
+
+
+
+_products_team_dependency = Depends(get_current_user_team)
+_products_db_dependency = Depends(get_db)
+_products_user_dependency = Depends(get_current_active_user)
+
+
+@router.get(
+    "/products",
+    response_model=list[ProductFilterOption],
+    summary="获取可筛选的产品选项",
+    description="返回当前团队启用中的产品 (value 为产品对外 ID, label 为产品名称), 供列表筛选面板使用; 团队隔离。",
+)
+def get_filter_products(
+    team_id: int = _products_team_dependency,
+    db: Session = _products_db_dependency,
+    current_user: User = _products_user_dependency,
+) -> list[ProductFilterOption]:
+    del current_user
+    return [
+        ProductFilterOption(value=public_id, label=name)
+        for public_id, name in product_crud.filter_option_rows(db, team_id)
+    ]

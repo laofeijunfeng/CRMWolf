@@ -7,20 +7,21 @@
  * 只从旅程详情的「授权」入口行进入（桌面）；手机端仍由 LicensePanel 的行内操作承担。
  */
 import { computed, ref, watch } from 'vue'
-import { Download, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { Download, KeyRound, ListChecks, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -29,7 +30,6 @@ import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { RefreshProgressBar } from '@/components/crmwolf'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
-import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useUserStore } from '@/stores/user'
 import licenseApplicationApi, { type LicenseApplicationResponse } from '@/api/licenseApplication'
 import { handleApiError } from '@/utils/errorHandler'
@@ -59,7 +59,6 @@ const emit = defineEmits<{
 }>()
 
 const userStore = useUserStore()
-const isMobile = useMobileViewport()
 
 const detail = ref<LicenseApplicationResponse | null>(props.application)
 const loading = ref<boolean>(false)
@@ -175,18 +174,6 @@ const formatDateTime = (value: string | null | undefined): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-const archiveItems = computed<SpecTableItem[]>(() => {
-  const current = detail.value
-  if (current === null) return []
-  return [
-    { key: 'created_time', label: '创建时间', value: formatDateTime(current.created_time) },
-    { key: 'last_modified_time', label: '最后修改', value: formatDateTime(current.last_modified_time) },
-    ...(current.approved_time !== null && current.approved_time.trim() !== ''
-      ? [{ key: 'approved_time', label: '审批时间', value: formatDateTime(current.approved_time) }]
-      : []),
-  ]
-})
-
 const canDownload = computed<boolean>(() => detail.value?.status === 'ISSUED')
 const canRemove = computed<boolean>(() => detail.value?.status === 'DRAFT' && props.canDelete)
 const isSubmitter = computed<boolean>(() => detail.value?.applicant_id === currentUserId.value)
@@ -254,7 +241,7 @@ const handleDelete = async (): Promise<void> => {
 
     <ScrollArea class="flex-1">
       <RefreshProgressBar :active="loading && Boolean(detail)" label="正在刷新授权详情…" />
-      <div class="flex flex-col gap-space-4 p-space-6">
+      <div class="flex flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <DetailSheetSkeleton v-if="loading && detail === null" :cards="2" />
 
         <ErrorState
@@ -279,13 +266,12 @@ const handleDelete = async (): Promise<void> => {
           </DetailInfoStrip>
 
           <div class="flex min-w-0 flex-col">
-            <DetailGroup title="授权信息" data-testid="license-info-fields">
-              <SpecTable :items="fieldItems" :columns="4" />
+            <DetailGroup title="授权信息" :icon="KeyRound" tone="success" data-testid="license-info-fields">
+              <DetailFieldTable :items="fieldItems" />
             </DetailGroup>
 
-            <DetailGroup title="审批进度">
+            <DetailGroup title="审批进度" :icon="ListChecks" tone="info">
               <ApprovalProcessGeneric
-                :compact="!isMobile"
                 entity-type="LICENSE"
                 :entity-id="detail.id"
                 :is-submitter="isSubmitter"
@@ -297,9 +283,16 @@ const handleDelete = async (): Promise<void> => {
               />
             </DetailGroup>
 
-            <DetailGroup title="档案">
-              <SpecTable :items="archiveItems" :columns="4" />
-            </DetailGroup>
+            <!-- 档案：什么时候建、改、批——字段表底下一行，不再单独成组 -->
+            <DetailRecordMeta v-if="detail">
+              <span>创建 · {{ formatDateTime(detail.created_time) }}</span>
+              <span class="record-meta__sep" aria-hidden="true">·</span>
+              <span>最后修改 {{ formatDateTime(detail.last_modified_time) }}</span>
+              <template v-if="detail.approved_time !== null && detail.approved_time.trim() !== ''">
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>审批 {{ formatDateTime(detail.approved_time) }}</span>
+              </template>
+            </DetailRecordMeta>
           </div>
         </template>
       </div>

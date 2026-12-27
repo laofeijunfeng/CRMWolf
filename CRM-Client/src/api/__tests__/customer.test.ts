@@ -1,7 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CommandExecutionResponse } from '@/api/command'
 import { CustomerDetailResponseSchema, CustomerResponseSchema } from '@/schemas/customer'
 
 const post = vi.fn()
+/** 新建走命令契约：接口返回命令结果，建成的记录在 data 里。 */
+const commandResult = (data: unknown): CommandExecutionResponse => ({
+  operation_id: 'op_1',
+  status: 'SUCCEEDED',
+  command_type: 'CUSTOMER_CREATE',
+  resource: null,
+  data,
+  effects: [],
+  next_actions: [],
+  retryable: false,
+  queryable: true,
+  error: null,
+  correlation_id: null,
+  created_time: '2026-01-01T00:00:00Z',
+  updated_time: '2026-01-01T00:00:00Z',
+  completed_time: null,
+})
+
 const put = vi.fn()
 const patch = vi.fn()
 const get = vi.fn()
@@ -112,16 +131,19 @@ describe('customerApi lifecycle, license snapshot, and industry hierarchy', () =
   })
 
   it('keeps authorized users out of all customer write payloads', async () => {
-    post.mockResolvedValue(customerResponse)
+    post.mockResolvedValue(commandResult(customerResponse))
     put.mockResolvedValue(customerResponse)
     patch.mockResolvedValue(customerResponse)
     const { default: customerApi } = await import('../customer')
 
-    await customerApi.createCustomer({
-      account_name: 'Acme Corp',
-      city: '上海',
-      product_public_id: 'prd_crm',
-    })
+    const created = await customerApi.createCustomer(
+      {
+        account_name: 'Acme Corp',
+        city: '上海',
+        product_public_id: 'prd_crm',
+      },
+      { operationId: 'op_1', idempotencyKey: 'key_1', correlationId: 'corr_1' }
+    )
     await customerApi.updateCustomer('customer-1', { city: '深圳' })
     await customerApi.updateCustomerLicenseSnapshot('customer-1', {
       expected_version: 3,
@@ -129,6 +151,9 @@ describe('customerApi lifecycle, license snapshot, and industry hierarchy', () =
       license_expiry_date: '2027-01-01',
     })
 
+    // The create carries the operation the page will query after a lost response.
+    expect(post.mock.calls[0]?.[2]).toMatchObject({ operationId: 'op_1', idempotencyKey: 'key_1' })
+    expect(created.status).toBe('SUCCEEDED')
     expect(post.mock.calls[0]?.[1]).not.toHaveProperty('license_authorized_users')
     expect(put.mock.calls[0]?.[1]).not.toHaveProperty('license_authorized_users')
     expect(patch.mock.calls[0]?.[1]).not.toHaveProperty('license_authorized_users')

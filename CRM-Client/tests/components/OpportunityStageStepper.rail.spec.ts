@@ -1,5 +1,6 @@
 /**
- * 嵌入纸面抽屉的采购阶段轨（v2 图 72 / 77）：10px 节点 + 阶段名，已过 / 当前 / 未到三种状态，不显示百分比。
+ * 嵌入纸面抽屉的采购阶段轨：画的是全系统共用的流程轨 ProgressDots——10px 节点 + 阶段名，
+ * 已过 / 当前 / 未到三种状态，不显示百分比；只有下一阶段可点。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -26,41 +27,40 @@ const stages = [
 const mountRail = (props: Record<string, unknown> = {}) =>
   mount(OpportunityStageStepper, { props: { opportunityId: 'opp_1', embedded: true, ...props } })
 
+const stateOf = (step: { classes(): string[] }): string =>
+  step.classes().find((name) => name === 'step--done' || name === 'step--now') ?? 'todo'
+
 describe('OpportunityStageStepper embedded rail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     procurementApi.getOpportunityProcurementStages.mockResolvedValue(stages)
   })
 
-  it('draws the stages as a rail: done / current / todo, no percentages, connectors between steps', async () => {
+  it('draws the stages on the shared flow rail: done / current / todo, no percentages, connectors between steps', async () => {
     const wrapper = mountRail()
     await flushPromises()
 
     const rail = wrapper.get('[aria-label="采购阶段进度"]')
-    const steps = rail.findAll('.stage-rail__step')
+    const steps = rail.findAll('[role="listitem"]')
     expect(steps.map((step) => step.text())).toEqual(['需求确认', '方案交流', '产品试用', '合同签约'])
-    expect(steps.map((step) => step.classes().filter((name) => name.startsWith('stage-rail__step--')))).toEqual([
-      ['stage-rail__step--done'],
-      ['stage-rail__step--done'],
-      ['stage-rail__step--current'],
-      ['stage-rail__step--todo'],
-    ])
-    expect(rail.findAll('.stage-rail__link')).toHaveLength(3)
-    expect(rail.findAll('.stage-rail__link.is-done')).toHaveLength(2)
+    expect(steps.map(stateOf)).toEqual(['step--done', 'step--done', 'step--now', 'todo'])
+    expect(rail.findAll('.step__bar')).toHaveLength(3)
+    // 当前阶段前面的两段连线是走过的
+    expect(rail.findAll('.step__bar.is-done')).toHaveLength(2)
     expect(rail.text()).not.toContain('%')
     expect(steps[2]!.attributes('aria-current')).toBe('step')
   })
 
-  it('only the next stage is clickable and advancing it confirms, moves and reloads', async () => {
+  it('only the next stage is a button and advancing it confirms, moves and reloads', async () => {
     confirmDialog.mockResolvedValue(true)
     procurementApi.moveOpportunityStage.mockResolvedValue({} as never)
     const wrapper = mountRail()
     await flushPromises()
 
-    const steps = wrapper.findAll('.stage-rail__step')
-    expect(steps.map((step) => step.attributes('tabindex'))).toEqual([undefined, undefined, undefined, '0'])
+    const steps = wrapper.findAll('[role="listitem"]')
+    expect(steps.map((step) => step.find('button').exists())).toEqual([false, false, false, true])
 
-    await steps[3]!.trigger('click')
+    await steps[3]!.get('button').trigger('click')
     await flushPromises()
 
     expect(confirmDialog).toHaveBeenCalledTimes(1)
@@ -72,7 +72,7 @@ describe('OpportunityStageStepper embedded rail', () => {
   it('is not interactive in readonly mode and renders nothing before the stages load', async () => {
     const readonly = mountRail({ canAdvance: false })
     await flushPromises()
-    expect(readonly.findAll('.stage-rail__step.is-clickable')).toHaveLength(0)
+    expect(readonly.findAll('[aria-label="采购阶段进度"] button')).toHaveLength(0)
 
     procurementApi.getOpportunityProcurementStages.mockReturnValue(new Promise(() => undefined) as never)
     const loading = mountRail()

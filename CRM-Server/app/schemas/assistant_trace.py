@@ -6,7 +6,13 @@ from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict
 
-from app.services.assistant.loop.contracts import LoopTraceStep  # noqa: TC001 -- Pydantic runtime model.
+from app.services.assistant.loop.contracts import (  # noqa: TC001 -- Pydantic runtime model.
+    LoopTraceCallStatus,
+    LoopTraceModelCall,
+    LoopTraceStepStatus,
+)
+from app.services.assistant.tagging import TagSet  # noqa: TC001 -- Pydantic runtime model.
+from app.services.write_policy import NominationRejection  # noqa: TC001 -- Pydantic runtime model.
 
 LoopOutcome: TypeAlias = Literal[
     "answer",
@@ -45,6 +51,45 @@ LOOP_OUTCOME_REASONS: frozenset[str] = frozenset(
 )
 
 
+class EntryTraceToolCall(BaseModel):
+    """Single-entry trace call wire shape (unchanged for strict frontend compatibility; tags live in export)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: str
+    call_index: int = 0
+    attempt: int = 1
+    arguments_summary: str = ""
+    source: str = ""
+    conditions: list[str] = []
+    verify_route: str | None = None
+    status: LoopTraceCallStatus = "RUNNING"
+    elapsed_ms: int = 0
+    hits: int | None = None
+    empty: bool = False
+    clipped: bool = False
+    scope_clipped: bool = False
+    scope_clip_reason: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+class EntryTraceStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    step: int
+    title: str
+    status: LoopTraceStepStatus = "COMPLETED"
+    description: str | None = None
+    elapsed_ms: int = 0
+    model_ms: int = 0
+    tool_ms: int = 0
+    rejected: bool = False
+    rejection_code: NominationRejection | None = None
+    calls: list[EntryTraceToolCall] = []
+    model_calls: list[LoopTraceModelCall] = []
+
+
 class TraceAttempt(BaseModel):
     """A finished earlier attempt of the same entry (same-entry retry); oldest first."""
 
@@ -52,7 +97,7 @@ class TraceAttempt(BaseModel):
 
     outcome: LoopOutcome | None
     elapsed_ms: int
-    steps: list[LoopTraceStep]
+    steps: list[EntryTraceStep]
 
 
 class EntryTrace(BaseModel):
@@ -69,15 +114,73 @@ class EntryTrace(BaseModel):
     # Stored records that did not parse and were left out: whole steps, and calls that were not records.
     invalid_steps: int
     # Every model call stays on the step it nominated (`steps[].model_calls`); nothing is flattened or duplicated.
-    steps: list[LoopTraceStep]
+    steps: list[EntryTraceStep]
     previous: list[TraceAttempt]
+
+
+class TraceExportCall(BaseModel):
+    """Whitelist-only tool call record for admin export (no arguments_summary, source, conditions or text)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: str
+    status: LoopTraceCallStatus
+    elapsed_ms: int
+    hits: int | None
+    empty: bool
+    clipped: bool
+    scope_clipped: bool
+    error_code: str | None
+    retry_count: int
+    tags: TagSet | None = None
+
+
+class TraceExportStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    step: int
+    title: str
+    status: LoopTraceStepStatus
+    elapsed_ms: int
+    model_ms: int
+    tool_ms: int
+    rejected: bool
+    rejection_code: NominationRejection | None
+    calls: list[TraceExportCall]
+
+
+class TraceExportEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_id: str
+    created_time: str
+    outcome: LoopOutcome | None
+    outcome_reason: LoopOutcomeReason | None
+    attempts: int
+    elapsed_ms: int
+    invalid_steps: int
+    steps: list[TraceExportStep]
+
+
+class TracesExportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[TraceExportEntry]
+    next_cursor: str | None
+    invalid_steps_dropped: int
 
 
 __all__ = [
     "LOOP_OUTCOMES",
     "LOOP_OUTCOME_REASONS",
     "EntryTrace",
+    "EntryTraceStep",
+    "EntryTraceToolCall",
     "LoopOutcome",
     "LoopOutcomeReason",
     "TraceAttempt",
+    "TraceExportCall",
+    "TraceExportEntry",
+    "TraceExportStep",
+    "TracesExportResponse",
 ]

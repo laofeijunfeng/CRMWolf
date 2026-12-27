@@ -14,15 +14,21 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
 from app.core.deps import (
+    ContractFinanceView,
     check_contract_delete_permission,
     check_contract_edit_permission,
     check_contract_view_permission,
     check_customer_view_permission,
     check_opportunity_view_permission,
+    contract_finance_view,
+    customer_contract_owner_scope,
     get_current_active_user,
     get_current_user_team,
     require_permission,
     require_view_scope_user_id,
+    user_can_read_contract,
+    user_is_customer_collaborator,
+    view_scope_from_codes,
 )
 from app.core.list_export import (
     CONTRACTS_LIST_EXPORT_CATALOG,
@@ -66,6 +72,7 @@ from app.schemas.contract import (
     MessageResponse,
     contract_change_response,
     contract_revoke_response,
+    fulfillment_snapshot_for_view,
 )
 from app.schemas.list_export import ContractListExportRequest
 from app.services import contract_chart_stats
@@ -83,6 +90,7 @@ from app.services.contract_revoke import (
     ContractRevokeError,
     contract_revoke_service,
 )
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
@@ -429,8 +437,8 @@ def _trade_party_detail_fields(
     db: Session, team_id: int, contract: Contract, current_user: User, perm_codes: set[str]
 ) -> dict[str, Any]:
     """合同详情里的交易主体: 展示字段按查看人可见性给, 开票与付款信息按抬头读取权限给。"""
-    from app.api.invoices import _INVOICE_TITLE_READ_CODES
     from app.crud.invoice import invoice_title_crud
+    from app.permissions.catalog import INVOICE_TITLE_READ_CODES
 
     fields = trade_party_display_fields(db, team_id, contract.trade_party_customer_id, current_user.id)
     trade_party_customer = (
@@ -456,7 +464,7 @@ def _trade_party_detail_fields(
     billing: ContractTradePartyBilling | None = None
     # 默认付款方 = 交易主体名称; 未指定主体时就是客户自己。
     payer = trade_party_customer or db.query(Customer).filter(Customer.id == contract.customer_id).first()
-    can_read_titles = bool(perm_codes & _INVOICE_TITLE_READ_CODES) or (
+    can_read_titles = bool(perm_codes & INVOICE_TITLE_READ_CODES) or (
         "customer:billing_edit:own" in perm_codes
         and payer is not None
         and str(payer.owner_id) == str(current_user.id)
@@ -526,6 +534,23 @@ def _lock_created_contract_for_file_commit(
         db.rollback()
         raise ValueError("合同所属客户已变更\uff0c请重试")
     return locked
+
+
+def _discard_contract_after_file_failure(db: Session, contract: Contract, *, team_id: int) -> None:
+    """Remove a just-created contract whose attachment could not be stored.
+
+    ``contract_crud.create`` already committed the contract and re-derived its
+    journey status with that unpaid draft in scope. Removing the contract puts
+    the journey back where it was, so the status is re-derived again before the
+    commit (CRM-311).
+    """
+    from app.services.deal_journey_service import deal_journey_service
+
+    locked = _lock_created_contract_for_file_commit(db, contract, team_id=team_id)
+    deal_journey_id = locked.deal_journey_id
+    db.delete(locked)
+    deal_journey_service.refresh_closure_status(db, deal_journey_id)
+    db.commit()
 
 
 @router.post(
@@ -619,9 +644,7 @@ async def create_contract(
                 content=file_content,
             )
         except FileStorageError as file_error:
-            db_contract = _lock_created_contract_for_file_commit(db, db_contract, team_id=team_id)
-            db.delete(db_contract)
-            db.commit()
+            _discard_contract_after_file_failure(db, db_contract, team_id=team_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(file_error)
@@ -773,9 +796,7 @@ async def create_contract_from_opportunity(
                 content=file_content,
             )
         except FileStorageError as file_error:
-            db_contract = _lock_created_contract_for_file_commit(db, db_contract, team_id=team_id)
-            db.delete(db_contract)
-            db.commit()
+            _discard_contract_after_file_failure(db, db_contract, team_id=team_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(file_error)
@@ -1178,12 +1199,27 @@ def get_contract_by_opportunity(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> ContractListResponse | None:
-    opportunity = check_opportunity_view_permission(opportunity_id, team_id, current_user, db)
-    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+    from app.crud.permission import permission_crud
 
+    opportunity = check_opportunity_view_permission(opportunity_id, team_id, current_user, db)
     contract = contract_crud.get_by_opportunity_id(db, opportunity.id, team_id)
-    if not contract or (owner_id is not None and contract.owner_id != owner_id):
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    if contract is None:
+        # 还没有合同: 有合同查看范围的人、该客户的协作成员看到空; 其他人沿用 403
+        has_contract_scope = view_scope_from_codes(permission_codes, "contract") is not None
+        if not has_contract_scope and not user_is_customer_collaborator(
+            db, team_id, opportunity.customer_id, current_user.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="缺少权限: contract:view:own 或 contract:view:all",
+            )
         return None
+    if not user_can_read_contract(db, team_id, contract, current_user.id, permission_codes):
+        # 非该客户协作成员: 查看自己的合同 -> 只看负责人是自己的
+        owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+        if owner_id is not None and contract.owner_id != owner_id:
+            return None
 
     customer_info = _get_customer_basic_info(db, contract.customer_id)
     opportunity_info: _OpportunityInfo = {
@@ -1411,7 +1447,7 @@ def _chart_population(query: _ChartQuery) -> list[Contract]:
         license_expiry_date_end=query.license_expiry_date_end,
         filters=parsed_filters,
         sorts=parsed_sorts,
-    ).filter(Contract.status != ContractStatus.REVOKED).all())
+    ).filter(non_revoked_contract_clause()).all())
 
 
 @router.get("/chart", response_model=ContractChartResponse, summary="查询合同图表")
@@ -1546,7 +1582,16 @@ async def create_contract_revoke(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     except ContractRevokeError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
-    return contract_revoke_response(revoke)
+    # 创建人自己发起的撤销: 履约快照完整给 (能发起撤销的只有创建人 / 负责人)
+    return contract_revoke_response(revoke, finance_view=None)
+
+
+def _viewer_finance_view(db: Session, team_id: int, contract: Contract, current_user: User) -> ContractFinanceView:
+    """查看人在一份合同下能看到的回款 / 发票数字; 撤销记录里的履约快照与合同详情的顶层字段同一条口径 (CRM-302)."""
+    from app.crud.permission import permission_crud
+
+    permission_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
+    return contract_finance_view(contract, current_user.id, permission_codes)
 
 
 @router.get("/{contract_id}/revokes", response_model=list[ContractRevokeResponse], summary="查询合同撤销记录")
@@ -1556,8 +1601,12 @@ def list_contract_revokes(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> list[ContractRevokeResponse]:
-    check_contract_view_permission(contract_id, team_id, current_user, db)
-    return [contract_revoke_response(item) for item in contract_revoke_service.list_history(db, team_id, contract_id)]
+    contract = check_contract_view_permission(contract_id, team_id, current_user, db)
+    finance_view = _viewer_finance_view(db, team_id, contract, current_user)
+    return [
+        contract_revoke_response(item, finance_view=finance_view)
+        for item in contract_revoke_service.list_history(db, team_id, contract_id)
+    ]
 
 
 @router.get(
@@ -1571,9 +1620,11 @@ def get_pending_contract_revoke(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> ContractRevokeResponse | None:
-    check_contract_view_permission(contract_id, team_id, current_user, db)
+    contract = check_contract_view_permission(contract_id, team_id, current_user, db)
     pending = contract_revoke_service.get_pending(db, team_id, contract_id)
-    return contract_revoke_response(pending) if pending else None
+    if pending is None:
+        return None
+    return contract_revoke_response(pending, finance_view=_viewer_finance_view(db, team_id, contract, current_user))
 
 
 @router.get("/{contract_id}", response_model=ContractDetailResponse, summary="获取合同详情", description="""
@@ -1636,14 +1687,8 @@ def get_contract(
 
     perm_codes = {p.code for p in permission_crud.get_user_permissions(db, current_user.id, team_id)}
     contract_dict.update(_trade_party_detail_fields(db, team_id, contract, current_user, perm_codes))
-    can_view_payment = (
-        "payment:view:all" in perm_codes
-        or ("payment:view:own" in perm_codes and contract.owner_id == str(current_user.id))
-    )
-    can_view_invoice = (
-        "invoice:view:all" in perm_codes
-        or ("invoice:view:own" in perm_codes and contract.owner_id == str(current_user.id))
-    )
+    finance_view = contract_finance_view(contract, current_user.id, perm_codes)
+    can_view_payment, can_view_invoice = finance_view
     snapshot = (
         contract_change_service.get_financial_snapshot(db, team_id, contract.id)
         if (can_view_payment or can_view_invoice)
@@ -1691,11 +1736,15 @@ def get_contract(
         ),
         "can_request_revoke": can_request_revoke,
         "revoke_disabled_reason": revoke_disabled_reason,
-        "pending_revoke": contract_revoke_response(pending_revoke) if pending_revoke else None,
-        "revoke_history": [contract_revoke_response(item) for item in revoke_history],
+        "pending_revoke": (
+            contract_revoke_response(pending_revoke, finance_view=finance_view) if pending_revoke else None
+        ),
+        "revoke_history": [contract_revoke_response(item, finance_view=finance_view) for item in revoke_history],
         "revoke_fulfillment_snapshot": (
-            ContractRevokeFulfillmentSnapshotResponse(**revoke_snapshot.to_dict())
-            if (can_view_payment or can_view_invoice)
+            ContractRevokeFulfillmentSnapshotResponse(
+                **fulfillment_snapshot_for_view(revoke_snapshot.to_dict(), finance_view)
+            )
+            if finance_view.any
             else None
         ),
     })
@@ -1731,7 +1780,7 @@ def get_customer_contracts(
     db: Session = _db_dependency,
 ) -> list[ContractListResponse]:
     customer = check_customer_view_permission(customer_id, team_id, current_user, db)
-    owner_id = require_view_scope_user_id(db, current_user, team_id, "contract")
+    owner_id = customer_contract_owner_scope(db, team_id, customer.id, current_user)
 
     contracts, _total = contract_crud.get_by_customer_id(
         db=db,
@@ -1795,7 +1844,6 @@ async def update_contract(
     # check_contract_edit_permission 已处理存在性和权限检查
     # 这里只需检查状态
     
-    from app.models.contract import ContractStatus
     if contract.status != ContractStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

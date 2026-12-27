@@ -1,8 +1,15 @@
 import type { ViewPreferenceColumn } from '@/api/viewPreference'
-import type { BusinessJourneyContractSummary, BusinessJourneyPaymentSummary } from '@/schemas/dealJourney'
+import type {
+  BusinessJourneyContractSummary,
+  BusinessJourneyMetricFields,
+  BusinessJourneyPaymentSummary
+} from '@/schemas/dealJourney'
 
-/** 列表、看板卡片、详情头部共用的取值来源：服务端已按查看权限裁剪过的两份汇总。 */
-export interface JourneyPaymentMetricsSource {
+/** 服务端按登记口径算好的三个派生指标；没有依据或没有查看权限时为空（界面显示「-」）。 */
+export type JourneyPaymentMetricsSource = Partial<Pick<
+  BusinessJourneyMetricFields,
+  'contract_amount' | 'payment_remaining_amount' | 'payment_progress' | 'hidden_metrics'
+>> & {
   contract_summary?: BusinessJourneyContractSummary | null | undefined
   payment_summary?: BusinessJourneyPaymentSummary | null | undefined
 }
@@ -12,29 +19,25 @@ export interface JourneyPaymentMetrics {
   contractAmount: number | null
   /** 按回款计划还差多少；没排计划或没有查看权限时为 null（全部收回为 0）。 */
   remainingAmount: number | null
-  /** 已回款 ÷ 回款计划总额，取整并夹在 0–100；没有计划基数时为 null。 */
+  /** 已回款 ÷ 回款计划总额，取整百分比；没有计划基数或没有查看权限时为 null。 */
   paymentProgress: number | null
 }
 
-/** 四个数的取值规则只有这一份，三处界面共用。 */
+/**
+ * 三处界面共用的取值：只读取服务端给的三个值，前端不再相除、不再按份数猜「-」。
+ * 旧后端没给这三个字段时一律当作空（未知），不拿汇总现场补算。
+ */
 export function resolveJourneyPaymentMetrics(
   source: JourneyPaymentMetricsSource | null | undefined
 ): JourneyPaymentMetrics {
-  const contract = source?.contract_summary ?? null
-  const payment = source?.payment_summary ?? null
-  const hasPlan = payment !== null && payment.plan_count > 0
-  const plannedAmount = hasPlan && payment !== null ? payment.planned_amount : 0
-  const paidAmount = hasPlan && payment !== null ? payment.paid_amount : 0
   return {
-    contractAmount: contract !== null && contract.count > 0 ? contract.amount : null,
-    remainingAmount: hasPlan && payment !== null ? payment.remaining_amount : null,
-    paymentProgress: hasPlan && plannedAmount > 0
-      ? Math.min(100, Math.max(0, Math.round((paidAmount / plannedAmount) * 100)))
-      : null
+    contractAmount: source?.contract_amount ?? null,
+    remainingAmount: source?.payment_remaining_amount ?? null,
+    paymentProgress: source?.payment_progress ?? null
   }
 }
 
-/** 看板卡片与手机列表卡片：没有合同、也没有回款计划或记录（或没有查看权限）时整节不渲染。 */
+/** 看板卡片与手机列表卡片：既没有合同、也没有回款计划或记录（或没有查看权限）时整节不渲染。 */
 export function hasJourneyPaymentMetricsSection(source: JourneyPaymentMetricsSource | null | undefined): boolean {
   return (source?.contract_summary?.count ?? 0) > 0
     || (source?.payment_summary?.plan_count ?? 0) > 0

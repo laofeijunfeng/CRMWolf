@@ -1,4 +1,4 @@
-import { defineComponent, h, nextTick, ref, type VNode } from 'vue'
+import { defineComponent, h, nextTick, ref, type Ref, type VNode } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PaymentPlanFormDialog from '../PaymentPlanFormDialog.vue'
@@ -8,6 +8,41 @@ import customerApi from '@/api/customer'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import paymentApi, { type PaymentPlanResponse } from '@/api/payment'
 import { formatCurrency } from '@/utils/format'
+import type { CommandExecutionResponse } from '@/api/command'
+const { toastWarning, pollCommandStatus, getCommandStatus } = vi.hoisted(() => ({
+  toastWarning: vi.fn<(title: string, options?: { description?: string }) => void>(),
+  pollCommandStatus: vi.fn(),
+  getCommandStatus: vi.fn(),
+}))
+vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: toastWarning } }))
+vi.mock('@/api/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/command')>()),
+  pollCommandStatus,
+  getCommandStatus,
+}))
+vi.mock('vue-router', () => ({
+  useRouter: (): { resolve: (to: unknown) => { href: string } } => ({
+    resolve: (): { href: string } => ({ href: '/resolved' }),
+  }),
+}))
+
+/** 新建走命令契约：接口返回命令结果，建成的记录在 data 里。 */
+const createdCommand = (data: unknown): CommandExecutionResponse => ({
+  operation_id: 'op_1',
+  status: 'SUCCEEDED',
+  command_type: 'PAYMENT_PLAN_CREATE',
+  resource: null,
+  data,
+  effects: [],
+  next_actions: [],
+  retryable: false,
+  queryable: true,
+  error: null,
+  correlation_id: null,
+  created_time: '2026-01-01T00:00:00Z',
+  updated_time: '2026-01-01T00:00:00Z',
+  completed_time: null,
+})
 
 const passthrough = defineComponent({
   inheritAttrs: false,
@@ -121,7 +156,7 @@ describe('PaymentPlanFormDialog', () => {
   })
 
   it('does not reopen after a successful create when the parent controls open state', async () => {
-    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 1 } as PaymentPlanResponse])
+    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 1 }]))
 
     const open = ref(true)
     const Parent = defineComponent({
@@ -141,7 +176,7 @@ describe('PaymentPlanFormDialog', () => {
   })
 
   it('emits an object-level success outcome after create', async () => {
-    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 1 } as PaymentPlanResponse])
+    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 1 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -165,7 +200,7 @@ describe('PaymentPlanFormDialog', () => {
   })
 
   it('ignores a stale open event while the successful save close is pending', async () => {
-    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 1 } as PaymentPlanResponse])
+    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 1 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -185,7 +220,7 @@ describe('PaymentPlanFormDialog', () => {
   })
 
   it('ignores a stale open event after the parent has applied the successful close', async () => {
-    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 1 } as PaymentPlanResponse])
+    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 1 }]))
 
     const open = ref(true)
     const Parent = defineComponent({
@@ -229,7 +264,7 @@ describe('PaymentPlanFormDialog', () => {
 
   it('prefills remaining allocatable amount after existing plans load', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlans').mockResolvedValue([existingPlan(12000)])
-    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 2 } as PaymentPlanResponse])
+    vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 2 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -250,7 +285,7 @@ describe('PaymentPlanFormDialog', () => {
 
   it('shows an over-cap field error on input and does not submit', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlans').mockResolvedValue([existingPlan(12000)])
-    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 2 } as PaymentPlanResponse])
+    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 2 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -280,7 +315,7 @@ describe('PaymentPlanFormDialog', () => {
 
   it('clears the over-cap error and submits the remaining amount', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlans').mockResolvedValue([existingPlan(12000)])
-    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 2 } as PaymentPlanResponse])
+    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 2 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -349,7 +384,7 @@ describe('PaymentPlanFormDialog', () => {
 
   it('skips over-cap errors when existing plans fail to load and still submits', async () => {
     vi.spyOn(paymentApi, 'getPaymentPlans').mockRejectedValue(new Error('network'))
-    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue([{ id: 2 } as PaymentPlanResponse])
+    const createSpy = vi.spyOn(paymentApi, 'createPaymentPlans').mockResolvedValue(createdCommand([{ id: 2 }]))
 
     const wrapper = mount(PaymentPlanFormDialog, {
       props: {
@@ -545,5 +580,133 @@ describe('PaymentPlanFormDialog', () => {
       `还可分配 ${formatCurrency(100)}`,
     )
     wrapper.unmount()
+  })
+})
+
+describe('PaymentPlanFormDialog create outcome', () => {
+  const networkError = (): Error & { code: string } => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+  const mountWithParent = (): { open: Ref<boolean>; dialog: ReturnType<typeof mount<typeof PaymentPlanFormDialog>> } => {
+    const open = ref(true)
+    const Parent = defineComponent({
+      components: { PaymentPlanFormDialog },
+      setup: () => ({ open }),
+      template: '<PaymentPlanFormDialog v-model:open="open" mode="create" :fixed-contract="{ id: 1, contract_name: \'合同\', total_amount: 100 }" />',
+    })
+    const wrapper = mount(Parent, { global: { stubs: formStubs } })
+    return { open, dialog: wrapper.findComponent(PaymentPlanFormDialog) as ReturnType<typeof mount<typeof PaymentPlanFormDialog>> }
+  }
+
+  beforeEach(() => {
+    vi.spyOn(paymentApi, 'getPaymentPlans').mockResolvedValue([])
+    vi.spyOn(contractApi, 'getContract').mockResolvedValue(contractFixture())
+    vi.spyOn(customerApi, 'getCustomers').mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.mocked(pollCommandStatus).mockReset()
+  })
+
+  it('reads the first batch by its operation after a lost response and never creates twice', async () => {
+    const createPlans = vi.spyOn(paymentApi, 'createPaymentPlans').mockRejectedValueOnce(networkError())
+    vi.mocked(pollCommandStatus).mockResolvedValueOnce(createdCommand([{ id: 1 }]))
+    const { open, dialog } = mountWithParent()
+
+    await fillAndSubmit(dialog)
+
+    const operationId = createPlans.mock.calls[0]?.[2]?.operationId
+    expect(operationId).toMatch(/^op_/)
+    expect(pollCommandStatus).toHaveBeenCalledWith(operationId, expect.anything())
+    expect(createPlans).toHaveBeenCalledTimes(1)
+    expect(open.value).toBe(false)
+  })
+
+  it('keeps the form and the same operation while the outcome stays unknown', async () => {
+    const createPlans = vi.spyOn(paymentApi, 'createPaymentPlans')
+      .mockRejectedValueOnce(networkError())
+      .mockResolvedValue(createdCommand([{ id: 1 }]))
+    vi.mocked(pollCommandStatus).mockResolvedValueOnce(createdCommand([]) as CommandExecutionResponse)
+    vi.mocked(pollCommandStatus).mockResolvedValueOnce({ ...createdCommand([]), status: 'PENDING', data: null })
+    const { open, dialog } = mountWithParent()
+
+    await fillAndSubmit(dialog)
+
+    expect(toastWarning).toHaveBeenCalledTimes(1)
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(toastWarning.mock.calls[0]?.[1]?.description).toContain('新建回款计划')
+    expect(open.value).toBe(true)
+    // The next submit carries the same operation, so the server answers from its record instead of writing again.
+    await fillAndSubmit(dialog)
+    const operations = createPlans.mock.calls.map(call => call[2]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    expect(open.value).toBe(false)
+  })
+
+  it('stays unknown and keeps the operation when the earlier result cannot be read just now', async () => {
+    const reused = Object.assign(new Error('Request failed with status code 409'), {
+      isAxiosError: true as const,
+      response: { status: 409, data: { detail: { operation_id: 'op_lost', message: '幂等键已用于其他请求' } } },
+    })
+    const createPlans = vi.spyOn(paymentApi, 'createPaymentPlans')
+      .mockRejectedValueOnce(reused)
+      .mockResolvedValue(createdCommand([{ id: 1 }]))
+    vi.mocked(getCommandStatus).mockRejectedValueOnce(new Error('Network Error'))
+    vi.mocked(pollCommandStatus).mockResolvedValue(createdCommand([{ id: 1 }]))
+    const { open, dialog } = mountWithParent()
+
+    await fillAndSubmit(dialog)
+
+    // A refused submit is never reported as this attempt's success; the next one carries the same operation.
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('登记结果暂未确认')
+    expect(open.value).toBe(true)
+    await fillAndSubmit(dialog)
+    const operations = createPlans.mock.calls.map(call => call[2]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+  })
+
+  it('keeps the operation when the server definitely refuses the create', async () => {
+    const refused = Object.assign(new Error('Request failed with status code 400'), {
+      isAxiosError: true as const, response: { status: 400, data: { detail: '阶段名称重复' } },
+    })
+    const createPlans = vi.spyOn(paymentApi, 'createPaymentPlans')
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue(createdCommand([{ id: 1 }]))
+    const { open, dialog } = mountWithParent()
+
+    await fillAndSubmit(dialog)
+    expect(open.value).toBe(true)
+
+    // Nothing landed under the operation, so the retry under it is a fresh attempt.
+    await fillAndSubmit(dialog)
+    const operations = createPlans.mock.calls.map(call => call[2]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).toBe(operations[0])
+    expect(open.value).toBe(false)
+  })
+
+  it('says the earlier submit already created plans and keeps this edit unsaved', async () => {
+    const reused = Object.assign(new Error('Request failed with status code 409'), {
+      isAxiosError: true as const,
+      response: { status: 409, data: { detail: { operation_id: 'op_lost', message: '幂等键已用于其他请求' } } },
+    })
+    const createPlans = vi.spyOn(paymentApi, 'createPaymentPlans')
+      .mockRejectedValueOnce(reused)
+      .mockResolvedValue(createdCommand([{ id: 1 }]))
+    vi.mocked(getCommandStatus).mockResolvedValueOnce(createdCommand([{ id: 1 }]))
+    const { open, dialog } = mountWithParent()
+
+    await fillAndSubmit(dialog)
+
+    // The server refused this content and named the batch the operation already wrote; that batch is
+    // spelled out and this edit is neither reported as created nor written under the same operation.
+    expect(getCommandStatus).toHaveBeenCalledWith('op_lost')
+    expect(toastWarning.mock.calls[0]?.[0]).toBe('上次提交已经创建，这次修改的内容没有保存')
+    expect(open.value).toBe(true)
+    await fillAndSubmit(dialog)
+    const operations = createPlans.mock.calls.map(call => call[2]?.operationId)
+    expect(operations).toHaveLength(2)
+    expect(operations[1]).not.toBe(operations[0])
   })
 })

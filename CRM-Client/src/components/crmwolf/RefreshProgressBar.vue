@@ -53,8 +53,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="refresh-progress-anchor" aria-hidden="true">
-    <div v-if="visible" class="refresh-progress-track">
+  <!-- 不在刷新时整个锚点不渲染：0 高的元素在有 gap 的 flex 列里会白占一个间距 -->
+  <div v-if="visible" class="refresh-progress-anchor" aria-hidden="true">
+    <div class="refresh-progress-track">
       <div class="refresh-progress-bar" />
     </div>
   </div>

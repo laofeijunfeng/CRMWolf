@@ -62,7 +62,7 @@ vi.mock('@/components/crmwolf/DetailContextHost.vue', () => ({
     setup: (props, { slots }) => () => h('div', {
       'data-testid': 'detail-context-host',
       'data-show-header': String(props.showHeader),
-    }, slots.default?.()),
+    }, [slots.directory?.(), slots.focus?.()]),
   }),
 }))
 

@@ -31,6 +31,12 @@ describe('EntryRow', () => {
     expect(wrapper.get('.entry').attributes('role')).toBeUndefined()
   })
 
+  it('paints the icon tile with the object tone and leaves it grey without one', () => {
+    expect(mountRow({ icon: Briefcase, tone: 'success' }).get('.entry__icon').attributes('data-tone')).toBe('success')
+    expect(mountRow({ icon: Briefcase, tone: 'neutral' }).get('.entry__icon').attributes('data-tone')).toBe('neutral')
+    expect(mountRow({ icon: Briefcase }).get('.entry__icon').attributes('data-tone')).toBeUndefined()
+  })
+
   it('interactive rows are buttons for keyboard users and swallow clicks that come from nested controls', async () => {
     const wrapper = mountRow({ interactive: true, addable: true, addLabel: '添加商机' })
     const row = wrapper.get('.entry')
@@ -46,6 +52,16 @@ describe('EntryRow', () => {
 
     expect(wrapper.emitted('add')).toHaveLength(1)
     expect(wrapper.emitted('click')).toHaveLength(3)
+  })
+
+  it('an add-only row keeps the ＋ but drops the arrow (the whole row adds, it does not open a list)', () => {
+    const empty = mountRow({ interactive: true, addable: true, summary: '还没有', addOnly: true })
+    expect(empty.find('.entry__chev').exists()).toBe(false)
+    expect(empty.get('.entry__add').exists()).toBe(true)
+    expect(empty.get('.entry').attributes('role')).toBe('button')
+    // 仍然可点：点了发 click（宿主据此弹添加框）
+    expect(mountRow({ interactive: true, addable: true, addOnly: true }).find('.entry__chev').exists()).toBe(false)
+    expect(mountRow({ interactive: true }).find('.entry__chev').exists()).toBe(true)
   })
 
   it('hides the ＋ entirely without permission and shows its tooltip with the add label', () => {

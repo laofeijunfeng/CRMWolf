@@ -399,7 +399,7 @@ export const ConversationProjectionSchema = z.object({
 }).strict()
 export type ConversationProjection = z.infer<typeof ConversationProjectionSchema>
 export const ConversationLinkSchema = z.object({
-  page: z.enum(['leads', 'payments', 'invoices', 'contracts', 'customers', 'follow_up_tasks']),
+  page: z.enum(['leads', 'payments', 'invoices', 'contracts', 'customers', 'follow_up_tasks', 'opportunities']),
   label: z.string().min(1).max(40),
   customer_public_id: z.string().min(1).max(64).nullable().optional()
 }).strict()

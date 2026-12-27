@@ -9,7 +9,7 @@
  * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
@@ -19,11 +19,13 @@ import { getStatusPresentation, type StatusPresentation, type StatusTone } from 
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
   DetailSheetAddMenu,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -31,7 +33,6 @@ import {
   EntryRow,
   EntryRecordRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type DetailInfoTone,
   type DetailSheetAddMenuItem,
@@ -74,10 +75,14 @@ import MobileAttributeCard, {
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { Opportunity } from '@/api/opportunity'
-import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
+import { dealJourneyApi, type BusinessJourneyContractSummary, type BusinessJourneyDetailResponse, type BusinessJourneyPaymentSummary, type DealJourney } from '@/api/dealJourney'
 import { resolveJourneyPaymentMetrics } from '@/components/business-journey/businessJourneyMetrics'
 import approvalGenericApi from '@/api/approvalGeneric'
-import customerApi, { type CustomerDetailResponse, type CustomerMemberResponse } from '@/api/customer'
+import customerApi, {
+  type CustomerDetailResponse,
+  type CustomerMemberAccessLevel,
+  type CustomerMemberResponse,
+} from '@/api/customer'
 import contractApi, { type ContractListResponse, type ContractStatus } from '@/api/contract'
 import {
   createCommandRequestOptions,
@@ -123,8 +128,15 @@ interface Props {
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
   canEditCustomerBilling?: boolean | null
+  /**
+   * 当前用户在该客户的协作成员级别 (CRM-302)：宿主已算好时传入，null = 宿主已确认不是成员；
+   * 不传 = 宿主不知道，组件在请求合同之前自己拉成员列表。
+   */
+  customerMemberLevel?: CustomerMemberAccessLevel | null | undefined
   /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
   activeRecord?: JourneyActiveRecord | null
+  /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -133,7 +145,9 @@ const props = withDefaults(defineProps<Props>(), {
   showBreadcrumb: true,
   customerContext: null,
   canEditCustomerBilling: null,
-  activeRecord: null
+  customerMemberLevel: undefined,
+  activeRecord: null,
+  hideFooter: false
 })
 
 const emit = defineEmits<{
@@ -174,6 +188,11 @@ const journeyDetail = ref<DealJourney | null>(props.journey ?? null)
 const opportunity = ref<Opportunity | null>(null)
 const contractSummary = ref<BusinessJourneyContractSummary | null>(null)
 const paymentSummary = ref<BusinessJourneyPaymentSummary | null>(null)
+/** 服务端按登记口径给出的三个派生值；加载前与无权限/无依据时都是空，界面显示「-」。 */
+const journeyMetricFields = ref<Pick<
+  BusinessJourneyDetailResponse,
+  'contract_amount' | 'payment_remaining_amount' | 'payment_progress' | 'hidden_metrics'
+> | null>(null)
 const relatedContract = ref<ContractListResponse | null>(null)
 const contractLoading = ref(false)
 const relationLoading = ref(false)
@@ -184,6 +203,8 @@ const licenseApplicationsLoadError = ref(false)
 const deployments = ref<DeploymentInfoResponse[]>([])
 const customerPermissionDetail = ref<CustomerDetailResponse | null>(null)
 const customerPermissionMembers = ref<CustomerMemberResponse[]>([])
+/** 上面这份成员列表属于哪个客户：换了客户才清空，同一客户刷新时沿用 (协作成员的合同行不闪没) */
+const customerPermissionCustomerId = ref<string | null>(null)
 const downloadingInvoiceApplicationId = ref<number | null>(null)
 const isStageComplete = ref(false)
 const stageWinProbability = ref(0)
@@ -218,6 +239,36 @@ const isOwner = computed(() =>
 const currentCustomerPermissionMember = computed(() =>
   customerPermissionMembers.value.find(member => member.user_id === currentUserId.value)
 )
+/**
+ * 当前用户在该客户的协作成员级别：宿主给了就用 (null = 已确认不是成员)；否则看自己拉的成员列表。
+ * 列表还没到位时按「不是成员」处理: 只影响能不能凭成员身份看到合同 (看不到), 写入口另有不依赖它的判定。
+ */
+const resolvedMemberLevel = computed<CustomerMemberAccessLevel | null | undefined>(() => {
+  if (props.customerMemberLevel !== undefined) return props.customerMemberLevel
+  return currentCustomerPermissionMember.value?.access_level ?? null
+})
+const isCustomerCollaborator = computed(() => resolvedMemberLevel.value !== undefined && resolvedMemberLevel.value !== null)
+/**
+ * 只凭客户协作成员身份看合同 (CRM-302)：是成员、没有「查看所有合同」、也不是合同负责人。
+ * 这种查看者只看合同：回款 / 发票区块不显示 (后端对非合同负责人同样会拒), 商机还没有合同时也不给「添加合同」
+ * (商机负责人除外, 见 canCreateRelatedContract)。合同负责人与成员身份取并集, 不因为同时是成员就被当成只读。
+ * 成员级别未知时为 false，按原规则显示 (后端对创建合同本就只看 contract:create)。
+ */
+const ownsRelatedContract = computed(() =>
+  relatedContract.value !== null && relatedContract.value.owner_id === currentUserId.value
+)
+const seesContractsByMembershipOnly = computed(() =>
+  isCustomerCollaborator.value
+  && !permissionStore.hasPermission('contract:view:all')
+  && !ownsRelatedContract.value
+)
+/**
+ * 协作成员只读 (CRM-302)：合同看得到、没有「查看所有合同」、也不是负责人，那只可能是凭客户协作成员身份看到的。
+ * 这种查看者只看合同，不出现任何合同写入口；判定只看合同本身，成员列表没到位或拉取失败也不会漏出写入口。
+ */
+const contractReadOnlyByMembership = computed(() =>
+  relatedContract.value !== null && !permissionStore.hasPermission('contract:view:all') && !ownsRelatedContract.value
+)
 const resolvedCanEditCustomerBilling = computed(() => {
   if (props.canEditCustomerBilling !== null) return props.canEditCustomerBilling
   return hasCustomerRight('billing', {
@@ -241,9 +292,21 @@ const canWin = computed(() =>
 const canLose = computed(() =>
   canEditOpportunity.value && permissionStore.hasPermission('opportunity:lose')
 )
-const canViewContracts = computed(() => permissionStore.hasAnyPermission(['contract:view:all', 'contract:view:own']))
-const canViewPayments = computed(() => permissionStore.hasAnyPermission(['payment:view:all', 'payment:view:own']))
-const canViewInvoices = computed(() => permissionStore.hasAnyPermission(['invoice:view:all', 'invoice:view:own']))
+const canViewContracts = computed(() =>
+  permissionStore.hasAnyPermission(['contract:view:all', 'contract:view:own']) || isCustomerCollaborator.value
+)
+/**
+ * 回款 / 发票区块不随协作成员身份放开：只凭成员身份看合同的人，按「查看自己的」范围不给看
+ * (后端同样会拒)；角色本身有「查看所有」的照旧显示。
+ */
+const canViewPayments = computed(() =>
+  permissionStore.hasPermission('payment:view:all')
+    || (permissionStore.hasPermission('payment:view:own') && !seesContractsByMembershipOnly.value)
+)
+const canViewInvoices = computed(() =>
+  permissionStore.hasPermission('invoice:view:all')
+    || (permissionStore.hasPermission('invoice:view:own') && !seesContractsByMembershipOnly.value)
+)
 const canCreateContractPermission = computed(() => permissionStore.hasPermission('contract:create'))
 const canEditAllContract = computed(() => permissionStore.hasPermission('contract:edit:all'))
 const canEditOwnContract = computed(() => permissionStore.hasPermission('contract:edit:own'))
@@ -329,7 +392,7 @@ const displayCustomerName = computed(() =>
 const displayJourneyName = computed(() => journeyDetail.value?.name ?? '业务旅程')
 const displayJourneyAmount = computed(() => journeyDetail.value?.amount ?? opportunity.value?.total_amount ?? 0)
 const journeyMetrics = computed(() =>
-  resolveJourneyPaymentMetrics({ contract_summary: contractSummary.value, payment_summary: paymentSummary.value })
+  resolveJourneyPaymentMetrics(journeyMetricFields.value)
 )
 const journeyContractAmountText = computed(() =>
   journeyMetrics.value.contractAmount === null ? null : formatCurrency(journeyMetrics.value.contractAmount)
@@ -361,6 +424,7 @@ const canCreateRelatedContract = computed(() =>
     && opportunity.value?.status === 1
     && isApprovalApproved.value
     && relatedContract.value === null
+    && !(seesContractsByMembershipOnly.value && !isOwner.value)
 )
 const canCreateLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
 const canDeleteLicenseApplication = computed(() => resolvedCanEditCustomerBilling.value)
@@ -380,9 +444,8 @@ const toInfoTone = (tone: StatusTone): DetailInfoTone | undefined => (tone === '
 // 抬头事实行只写客户；产品、负责人在「基本信息」
 const journeyFacts = computed<string[]>(() => [displayCustomerName.value])
 
-const paidPaymentAmount = computed(() =>
-  paymentPlans.value.reduce((total, plan) => total + Number(plan.paid_amount ?? 0), 0),
-)
+/** 已回款金额取旅程接口按登记口径给的汇总（已确认入账），不再把各计划的已审批金额相加。 */
+const paidPaymentAmount = computed(() => paymentSummary.value?.paid_amount ?? 0)
 const rejectedStageTone = getStatusPresentation('businessJourney', 'approval_rejected').tone
 const pendingStageSub = computed(() => {
   const phase = approvalPhase.value
@@ -444,7 +507,9 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
   items.push({
     key: 'payment',
     label: '回款',
-    value: isRelatedContractApproved.value && canViewPayments.value && paymentPlans.value.length > 0 ? formatCurrency(paidPaymentAmount.value) : '-',
+    value: isRelatedContractApproved.value && canViewPayments.value && paymentPlans.value.length > 0
+      ? formatCurrency(paymentSummary.value?.paid_amount ?? 0)
+      : '-',
     progress: paymentProgress === null ? undefined : paymentProgress,
     sub: paymentSub === '' ? undefined : paymentSub,
   })
@@ -480,7 +545,6 @@ const journeySpecItems = computed<SpecTableItem[]>(() => {
     { key: 'license_type', label: '授权模式', value: getLicenseTypeText(data.license_type) },
     { key: 'subscription_years', label: '订阅年限', value: (data.subscription_years ?? 0) > 0 ? `${data.subscription_years} 年` : '-' },
     { key: 'actual_closing_date', label: '实际成交日期', value: formatDate(data.actual_closing_date) },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(data.created_time) },
     ...(data.status === 2 ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(data.loss_reason), wide: true }] : []),
   ]
 })
@@ -498,6 +562,7 @@ const toggleEntry = (kind: JourneyEntryKind): void => {
 const isEntryExpanded = (kind: JourneyEntryKind): boolean => expandedEntry.value === kind
 const isRecordActive = (kind: JourneyRecordKind, id: number | string): boolean =>
   props.activeRecord?.kind === kind && String(props.activeRecord.id) === String(id)
+/** 入口行自己就是那条开着的记录时才高亮（只有 1 份、点行直接换右栏）；带记录块的入口行不铺选中底色——展开 ≠ 选中，选中的只有记录行 */
 const isEntryActive = (kind: JourneyRecordKind): boolean => props.activeRecord?.kind === kind
 
 // 右栏打开了某条记录 → 它所在的入口行保持展开（‹ 回旅程时展开块还在、那行高亮）
@@ -695,12 +760,14 @@ const paymentRecordDefaultPayerName = computed(() => {
 })
 
 const canEditContractRow = (contract: ContractListResponse): boolean => {
+  if (contractReadOnlyByMembership.value) return false
   if (contract.status !== 'DRAFT') return false
   if (canEditAllContract.value) return true
   return canEditOwnContract.value && contract.owner_id === currentUserId.value
 }
 
 const canDeleteContractRow = (contract: ContractListResponse): boolean => {
+  if (contractReadOnlyByMembership.value) return false
   if (contract.approval_phase === 'pending_review' || contract.approval_phase === 'approved') return false
   if (contract.status !== 'DRAFT') return false
   if (canDeleteAllContract.value) return true
@@ -708,11 +775,12 @@ const canDeleteContractRow = (contract: ContractListResponse): boolean => {
 }
 
 const canSubmitContractApproval = (contract: ContractListResponse): boolean => {
-  return contract.status === 'DRAFT'
+  return contract.status === 'DRAFT' && !contractReadOnlyByMembership.value
 }
 
 const canWithdrawContractApproval = (contract: ContractListResponse): boolean => {
   return contract.status === 'PENDING_REVIEW' && contract.creator_id === currentUserId.value
+    && !contractReadOnlyByMembership.value
 }
 
 interface ResponseStatusError {
@@ -742,6 +810,12 @@ async function fetchJourneyDetail(): Promise<boolean> {
     journeyDetail.value = detail.journey
     contractSummary.value = detail.contract_summary
     paymentSummary.value = detail.payment_summary
+    journeyMetricFields.value = {
+      contract_amount: detail.contract_amount,
+      payment_remaining_amount: detail.payment_remaining_amount,
+      payment_progress: detail.payment_progress,
+      hidden_metrics: detail.hidden_metrics,
+    }
     const data = detail.primary_opportunity
     if (data === null) {
       opportunity.value = null
@@ -755,6 +829,7 @@ async function fetchJourneyDetail(): Promise<boolean> {
     }
     opportunity.value = data
     syncStageStateFromOpportunity(data)
+    await resolveCustomerPermissionContext(data.customer_id)
     await fetchRelatedContract(data.id)
     await fetchRelatedBusinessData(data)
     return true
@@ -786,6 +861,22 @@ async function fetchRelatedContract(opportunityId: string): Promise<void> {
   }
 }
 
+/**
+ * 成员身份先于合同请求解析 (CRM-302)：协作成员能不能看合同取决于这份成员列表，
+ * 所以它必须在 fetchRelatedContract 之前到位；宿主已给出成员级别时不再请求。
+ */
+async function resolveCustomerPermissionContext(customerId: string): Promise<void> {
+  if (props.customerMemberLevel !== undefined) return
+  if (customerPermissionCustomerId.value !== customerId) {
+    customerPermissionDetail.value = null
+    customerPermissionMembers.value = []
+  }
+  const context = await fetchCustomerPermissionContext(customerId)
+  customerPermissionDetail.value = context.detail
+  customerPermissionMembers.value = context.members
+  customerPermissionCustomerId.value = customerId
+}
+
 async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<void> {
   relationLoading.value = true
   paymentPlans.value = []
@@ -793,10 +884,6 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
   licenseApplications.value = []
   licenseApplicationsLoadError.value = false
   deployments.value = []
-  if (props.canEditCustomerBilling === null) {
-    customerPermissionDetail.value = null
-    customerPermissionMembers.value = []
-  }
 
   const contract = relatedContract.value
   try {
@@ -805,8 +892,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
       plansData,
       invoicesData,
       licensesData,
-      deploymentsData,
-      customerPermissionData
+      deploymentsData
     ] = await Promise.all([
       hasApprovedContract && canViewPayments.value
         ? paymentApi.getPaymentPlans(contract.id).catch(() => [])
@@ -824,10 +910,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
         (data) => ({ ok: true as const, data }),
         (error: unknown) => ({ ok: false as const, error })
       ),
-      deploymentApi.list(opportunityData.customer_id).catch(() => []),
-      props.canEditCustomerBilling === null
-        ? fetchCustomerPermissionContext(opportunityData.customer_id)
-        : Promise.resolve(null)
+      deploymentApi.list(opportunityData.customer_id).catch(() => [])
     ])
 
     paymentPlans.value = plansData
@@ -841,10 +924,6 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
       handleApiError(licensesData.error, '获取许可证申请')
     }
     deployments.value = deploymentsData
-    if (customerPermissionData !== null) {
-      customerPermissionDetail.value = customerPermissionData.detail
-      customerPermissionMembers.value = customerPermissionData.members
-    }
   } finally {
     relationLoading.value = false
   }
@@ -1304,7 +1383,9 @@ function retryFetchJourneyDetail(): void {
 
 defineExpose({
   refresh: fetchJourneyDetail,
-  canDeleteLicenseApplication
+  canDeleteLicenseApplication,
+  /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
+  journeyName: displayJourneyName
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -1390,11 +1471,13 @@ const canAdvanceStage = computed<boolean>(() => stageStepperRef.value?.canAdvanc
 const hasDesktopFooterActions = computed<boolean>(() =>
   canAdvanceStage.value || canShowOpportunityWin.value || canShowOpportunityLose.value || canShowOpportunityEdit.value
 )
-// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示。
+// 手机嵌在客户详情里时没有底栏（流转在商机行的「···」菜单里）；桌面并排右栏虽是 embedded，底栏仍要显示；
+// 作为并排左栏的目录（hideFooter）时不带底栏。
 // 手机端底栏与 v1 完全一致：只有「复制」一个自然宽度的按钮
-const showJourneyFooter = computed<boolean>(() =>
-  isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
-)
+const showJourneyFooter = computed<boolean>(() => {
+  if (props.hideFooter) return false
+  return isMobile.value ? (!props.embedded && canCopyOpportunity.value) : hasDesktopFooterActions.value
+})
 
 const dealJourneyMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!opportunity.value) return []
@@ -1526,7 +1609,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
-      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-4 p-space-6">
+      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <!-- 错误态：普通卡片容器承载，不走分组骨架 -->
@@ -1673,7 +1756,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                  商机点行进商机详情；合同 / 回款计划 / 发票 / 授权：一份点了直接换右栏单据，
                  多于一份在行下原地展开记录行（v3 方案 A，图 86–92） -->
             <section class="deal-journey-entry">
-              <EntryRow :icon="Target" label="商机" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
+              <EntryRow :icon="Target" label="商机" tone="success" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
                 <template v-if="canCopyOpportunity" #actions>
                   <Tooltip>
                     <TooltipTrigger as-child>
@@ -1705,7 +1788,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 :addable="canCreateRelatedContract"
                 add-label="添加合同"
                 :interactive="contractRecords || canCreateRelatedContract"
-                :highlighted="isEntryActive('contract')"
+                :add-only="!contractRecords && canCreateRelatedContract"
+                :highlighted="!contractExpandable && isEntryActive('contract')"
                 :expandable="contractExpandable"
                 :expanded="isEntryExpanded('contract')"
                 :count-label="countLabel(relatedContracts.length)"
@@ -1763,11 +1847,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="Wallet"
                 label="回款计划"
+                tone="info"
                 :summary="paymentPlanEntrySummary"
                 :addable="canCreatePaymentPlan"
                 add-label="添加回款计划"
                 :interactive="paymentPlanRecords || canCreatePaymentPlan"
-                :highlighted="isEntryActive('payment-plan')"
+                :add-only="!paymentPlanRecords && canCreatePaymentPlan"
+                :highlighted="!planExpandable && isEntryActive('payment-plan')"
                 :expandable="planExpandable"
                 :expanded="isEntryExpanded('payment-plan')"
                 :count-label="countLabel(paymentPlans.length)"
@@ -1799,11 +1885,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="ReceiptText"
                 label="发票"
+                tone="warning"
                 :summary="invoiceEntrySummary"
                 :addable="canCreateInvoice"
                 add-label="添加发票"
                 :interactive="invoiceRecords || canCreateInvoice"
-                :highlighted="isEntryActive('invoice')"
+                :add-only="!invoiceRecords && canCreateInvoice"
+                :highlighted="!invoiceExpandable && isEntryActive('invoice')"
                 :expandable="invoiceExpandable"
                 :expanded="isEntryExpanded('invoice')"
                 :count-label="countLabel(invoiceApplications.length)"
@@ -1839,11 +1927,13 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               <EntryRow
                 :icon="KeyRound"
                 label="授权"
+                tone="success"
                 :summary="licenseEntrySummary"
                 :addable="canCreateLicenseApplication && hasPrimaryOpportunity"
                 add-label="添加授权"
                 :interactive="licenseRecords || (canCreateLicenseApplication && hasPrimaryOpportunity)"
-                :highlighted="isEntryActive('license')"
+                :add-only="!licenseRecords && canCreateLicenseApplication && hasPrimaryOpportunity"
+                :highlighted="!licenseExpandable && isEntryActive('license')"
                 :expandable="licenseExpandable"
                 :expanded="isEntryExpanded('license')"
                 :count-label="countLabel(licenseApplications.length)"
@@ -1889,7 +1979,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               >
               <template #records>
                 <div class="deal-journey-entry__records deal-journey-entry__records--archive">
-                <SpecTable :items="journeySpecItems" :columns="4">
+                <DetailFieldTable :items="journeySpecItems">
                 <template #value-approval_phase>
                   <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
                 </template>
@@ -1916,14 +2006,17 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   </Badge>
                   <span v-else>-</span>
                 </template>
-                </SpecTable>
+                </DetailFieldTable>
+                <DetailRecordMeta v-if="opportunity" offset>
+                  <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+                </DetailRecordMeta>
                 </div>
               </template>
               </EntryRow>
             </section>
 
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-            <DetailGroup title="审批进度">
+            <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
                 {{ NO_PRIMARY_OPPORTUNITY_COPY }}
               </p>
@@ -1933,7 +2026,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  compact
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
@@ -1964,7 +2056,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  :compact="!isMobile"
                   @submitted="fetchJourneyDetail"
                   @approved="fetchJourneyDetail"
                   @rejected="fetchJourneyDetail"
@@ -2386,6 +2477,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
   gap: $space-2;
   min-width: 0;
+  // 细轨属于上面的摘要（离信息条一个正文间距），离下面的入口清单留一个段落间距：原先紧贴第一行入口行，看着挤
+  margin-bottom: $space-6;
 }
 
 .opportunity-actions {
@@ -2420,6 +2513,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
 }
 
+// 入口清单和审批进度是两段：清单最后一行的发丝线到分组标题留一个段落间距（分组自带 12px 上内边距）
+.deal-journey-approval-group {
+  margin-top: $space-3;
+}
+
 // 入口行之间发丝线：每个入口行各占一个 section，EntryRow 自带的 border-top 落不到这里
 .deal-journey-entry + .deal-journey-entry {
   border-top: 1px solid var(--hairline);
@@ -2440,6 +2538,11 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   padding: 0 8px;
   font-size: var(--font-size-body);
   color: hsl(var(--muted-foreground));
+}
+
+// 档案展开的字段表与入口行同一条左右边线（入口行左右各 8px 内边距），上面留一行空
+.deal-journey-entry__records--archive {
+  padding: $space-2 8px $space-4;
 }
 
 // 只有「档案」在行下原地展开字段网格（其余入口行的展开块由 EntryRow 画发丝线与平铺记录行）

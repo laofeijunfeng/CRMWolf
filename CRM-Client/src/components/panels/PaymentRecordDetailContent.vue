@@ -18,6 +18,8 @@ import {
   FileText,
   Hash,
   Layers,
+  ListChecks,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   User,
@@ -26,16 +28,17 @@ import {
   Wallet
 } from 'lucide-vue-next'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   FileRow,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -69,12 +72,7 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
-import {
-  toDealJourneyLink,
-  toDealJourneyLinkPayload,
-  type DealJourneyLink,
-  type DealJourneyLinkPayload
-} from '@/components/panels/journeyLink'
+import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 
 /**
  * Local type extending PaymentRecordInfo for detail sheet display.
@@ -115,6 +113,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这条记录）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -125,6 +125,7 @@ const props = withDefaults(defineProps<Props>(), {
   approval: null,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -133,7 +134,7 @@ const emit = defineEmits<{
   refresh: []
   edit: []
   resubmit: []
-  'view-journey': [payload: DealJourneyLinkPayload]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const permissionStore = usePermissionStore()
@@ -457,7 +458,7 @@ const journeyLinkLabel = computed<string>(() =>
 const handleViewJourney = (): void => {
   const link = journeyLink.value
   if (link === null) return
-  emit('view-journey', toDealJourneyLinkPayload(link))
+  emit('view-journey', link)
 }
 
 /** 构成一行：续购 / 增购各写「人数 金额」，与回款记录列表同口径，人数与金额都为 0 的段不显示 */
@@ -501,17 +502,6 @@ const recordFieldItems = computed<SpecTableItem[]>(() => {
     // 抬头事实行不再放合同名，这笔回款属于哪份合同在字段网格里看
     ...(contractName !== '' ? [{ key: 'contract_name', label: '合同', value: contractName, wide: true }] : []),
     ...(notes !== '' ? [{ key: 'notes', label: '备注', value: notes, wide: true }] : [])
-  ]
-})
-
-// 档案
-const archiveItems = computed<SpecTableItem[]>(() => {
-  const record = detailRecord.value
-  if (record === null) return []
-  return [
-    { key: 'creator', label: '登记人' },
-    { key: 'created_time', label: '登记时间', value: formatDateTime(record.created_time), mono: true },
-    { key: 'updated_time', label: '最后更新', value: formatDateTime(record.updated_time), mono: true }
   ]
 })
 
@@ -619,6 +609,11 @@ watch(
   },
   { immediate: true }
 )
+
+defineExpose({
+  refresh: loadDetail,
+  title: heroTitle
+})
 </script>
 
 <template>
@@ -680,7 +675,7 @@ watch(
       <ScrollArea class="flex-1">
         <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
         <RefreshProgressBar :active="loading && hasRecord" label="正在刷新回款详情…" />
-        <div class="sheet-body relative flex h-full flex-col gap-space-4 p-space-6">
+        <div class="sheet-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
           <template v-if="loading && !hasRecord">
             <DetailSheetSkeleton :cards="2" aria-live="polite" aria-busy="true" />
           </template>
@@ -864,22 +859,21 @@ watch(
               </Alert>
 
               <div class="payment-detail-columns flex min-w-0 flex-col">
-                <DetailGroup title="回款信息">
-                  <SpecTable :items="recordFieldItems" :columns="4">
+                <DetailGroup title="回款信息" :icon="Wallet" tone="info">
+                  <DetailFieldTable :items="recordFieldItems">
                     <!-- 备注是自由文本：字段网格的值默认单行截断，这里放行换行 -->
                     <template #value-notes>
                       <span class="whitespace-normal">{{ detailRecord?.notes?.trim() }}</span>
                     </template>
-                  </SpecTable>
+                  </DetailFieldTable>
                 </DetailGroup>
 
                 <!-- 审批进度：紧凑形态只读进度点，提交 / 撤回 / 同意 / 驳回等操作不变 -->
-                <DetailGroup v-if="!readonly && recordEntityId !== null" title="审批进度">
+                <DetailGroup v-if="!readonly && recordEntityId !== null" title="审批进度" :icon="ListChecks" tone="info">
                   <ApprovalProcessGeneric
                     entity-type="PAYMENT"
                     :entity-id="recordEntityId"
                     :is-submitter="isSubmitterGeneric"
-                    compact
                     @submitted="handleApprovalChanged"
                     @approved="handleApprovalChanged"
                     @rejected="handleApprovalChanged"
@@ -892,6 +886,8 @@ watch(
                 <DetailGroup
                   v-if="hasProofAttachment && proofFile !== null"
                   title="凭证"
+                  :icon="Receipt"
+                  tone="neutral"
                   action-label="预览凭证"
                   action-aria-label="预览凭证附件"
                   @action="openProofPreview"
@@ -918,17 +914,19 @@ watch(
                   </FileRow>
                 </DetailGroup>
 
-                <DetailGroup title="档案">
-                  <SpecTable :items="archiveItems" :columns="4">
-                    <template #value-creator>
-                      <PersonAvatar
-                        :name="detailRecord?.creator_name"
-                        :seed="detailRecord?.creator_id ?? detailRecord?.creator_name"
-                        empty-text="未知登记人"
-                      />
-                    </template>
-                  </SpecTable>
-                </DetailGroup>
+                <!-- 档案：谁登记、什么时候——字段表底下一行，不再单独成组 -->
+                <DetailRecordMeta v-if="detailRecord">
+                  <span class="record-meta__who">
+                    <PersonAvatar
+                      :name="detailRecord.creator_name"
+                      :seed="detailRecord.creator_id ?? detailRecord.creator_name"
+                      empty-text="未知登记人"
+                    />
+                  </span>
+                  <span>登记 · {{ formatDateTime(detailRecord.created_time) }}</span>
+                  <span class="record-meta__sep" aria-hidden="true">·</span>
+                  <span>最后修改 {{ formatDateTime(detailRecord.updated_time) }}</span>
+                </DetailRecordMeta>
               </div>
             </template>
 
@@ -989,7 +987,7 @@ watch(
       </ScrollArea>
 
       <DetailSheetFooter
-        v-if="!readonly && canEditRecord"
+        v-if="!readonly && canEditRecord && !hideFooter"
         class="record-sheet-footer mobile-detail-sheet-footer"
       >
         <Button

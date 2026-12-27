@@ -35,6 +35,7 @@ class FollowUpTaskStatus:
 class FollowUpTaskSourceType:
     CUSTOMER_ACTIVITY = "CUSTOMER_ACTIVITY"
     HISTORICAL_BACKFILL = "HISTORICAL_BACKFILL"
+    AUTOMATION = "AUTOMATION"
 
 
 class FollowUpTaskEventType:

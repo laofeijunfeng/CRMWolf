@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import {
   Dialog,
@@ -25,7 +26,16 @@ import paymentApi, {
   type PaymentPlanResponse,
   type PaymentPlanUpdate,
 } from '@/api/payment'
-import { handleApiError } from '@/utils/errorHandler'
+import {
+  createCommandRequestOptions,
+  isNetworkOrTimeoutError,
+  operationIdFromError,
+  pollCommandStatus,
+  reusedOperationIdFromError,
+  type CommandExecutionResponse,
+  type CommandRequestOptions,
+} from '@/api/command'
+import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown, reportReusedOperation, type ReusedOperationRecord } from '@/utils/errorHandler'
 import { formatCurrency } from '@/utils/format'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import { normalizePaginatedResponse } from '@/types/pagination'
@@ -87,6 +97,8 @@ const contractTotalOverride = ref<string | null>(null)
 const contractTotalLoading = ref(false)
 const contractTotalFailed = ref(false)
 const submitting = ref(false)
+/** 新建回款计划的命令标识：结果未知时留着它查结果，同一个键重试不会建第二条。 */
+const createCommandOptions = ref<CommandRequestOptions | null>(null)
 const customerSearchKeyword = ref('')
 let allocationLoadGeneration = 0
 
@@ -338,6 +350,62 @@ function handleContractChange(value: unknown): void {
   form.contractId = nextContractId
 }
 
+interface CreateRecovery {
+  planId: number | null
+  keepCommand: boolean
+}
+
+/** 命令结果里存的是这次新建的那批计划；弹窗只需要第一条的 id。读不出 id 就按没有建成处理。 */
+function createdPlanId(data: unknown): number | null {
+  if (!Array.isArray(data)) return null
+  const first: unknown = data[0]
+  if (typeof first !== 'object' || first === null || !('id' in first)) return null
+  const id: unknown = first.id
+  return typeof id === 'number' ? id : null
+}
+
+const router = useRouter()
+
+/** 那一次提交建成的那批计划：提示里说有几条，「查看」打开第一条的详情。 */
+function planCreatedRecord(data: unknown): ReusedOperationRecord {
+  const planId = createdPlanId(data)
+  return {
+    name: Array.isArray(data) ? `${data.length} 条回款计划` : '一批回款计划',
+    href: planId === null
+      ? router.resolve({ name: 'PaymentPlans' }).href
+      : router.resolve({ name: 'PaymentPlanDetail', params: { id: String(planId) } }).href,
+  }
+}
+
+function commandErrorMessage(error: Record<string, unknown> | null | undefined): string {
+  const message = error?.['message']
+  return typeof message === 'string' && message.length > 0 ? message : '请稍后重试'
+}
+
+/** 断网、超时或服务端说结果待确认时，只按操作号查结果，不重新提交。 */
+async function recoverPlanCreate(options: CommandRequestOptions): Promise<CreateRecovery> {
+  try {
+    const result: CommandExecutionResponse = await pollCommandStatus(options.operationId ?? '', {
+      attempts: 8,
+      intervalMs: 500,
+    })
+    if (result.status === 'SUCCEEDED') {
+      const planId = createdPlanId(result.data)
+      if (planId === null) throw new Error('回款计划创建结果读不出来')
+      return { planId, keepCommand: false }
+    }
+    if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+      handleOutcomeUnknown('新建回款计划')
+      return { planId: null, keepCommand: true }
+    }
+    toast.error('回款计划创建失败', { description: commandErrorMessage(result.error) })
+    return { planId: null, keepCommand: false }
+  } catch {
+    handleOutcomeUnknown('新建回款计划')
+    return { planId: null, keepCommand: true }
+  }
+}
+
 async function handleSubmit(): Promise<void> {
   if (submitting.value || !validateForm()) return
 
@@ -346,14 +414,56 @@ async function handleSubmit(): Promise<void> {
     let entityId: number
     let operation: FormSuccessPayload['operation']
     if (isCreateMode.value) {
-      const createdPlans = await paymentApi.createPaymentPlans(Number(form.contractId), {
-        plans: [buildCreatePayload()],
-      })
-      const createdPlan = createdPlans[0]
-      if (createdPlan === undefined) {
-        throw new Error('回款计划创建结果为空')
+      const options = createCommandOptions.value ?? createCommandRequestOptions()
+      createCommandOptions.value = options
+      let planId: number | null = null
+      let keepCommand = true
+      try {
+        const result = await paymentApi.createPaymentPlans(
+          Number(form.contractId),
+          { plans: [buildCreatePayload()] },
+          options
+        )
+        if (result.status === 'SUCCEEDED') {
+          planId = createdPlanId(result.data)
+          if (planId === null) throw new Error('回款计划创建结果读不出来')
+        } else if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+          const recovery = await recoverPlanCreate(options)
+          planId = recovery.planId
+          keepCommand = recovery.keepCommand
+        } else {
+          // 确定失败：服务端给的原因原样给销售，改完可以重新提交。
+          toast.error('回款计划创建失败', { description: commandErrorMessage(result.error) })
+          keepCommand = false
+        }
+      } catch (error: unknown) {
+        const reusedOperationId = reusedOperationIdFromError(error)
+        if (reusedOperationId !== null) {
+          if (await reportReusedOperation(reusedOperationId, planCreatedRecord)) {
+            // 那一批已经创建，这次改过的内容留在表单里；下一次按新的操作提交。
+            createCommandOptions.value = null
+          } else {
+            // 那一批暂时读不到：结果仍未知，操作号留着，下一次同号提交会被再次指回那一批。
+            handleOutcomeUnknown('新建回款计划')
+          }
+          return
+        }
+        const operationId = operationIdFromError(error)
+        if (isNetworkOrTimeoutError(error) || operationId !== null || isOutcomeUnknown(error)) {
+          const recovery = await recoverPlanCreate(operationId === null ? options : { ...options, operationId })
+          planId = recovery.planId
+          keepCommand = recovery.keepCommand
+        } else {
+          // 服务端明确拒绝：操作号留着。上一次若已落地，改完再提会被指回那一次的结果；没有记录就是新的一次提交。
+          throw error
+        }
       }
-      entityId = createdPlan.id
+      if (planId === null) {
+        // 结果未知时弹窗留着、内容都在，下次重试用同一个键；只有服务端记下确定失败才换新的一次提交。
+        if (!keepCommand) createCommandOptions.value = null
+        return
+      }
+      entityId = planId
       operation = 'create'
       toast.success('回款计划创建成功')
     } else if (props.plan !== null) {
@@ -610,6 +720,7 @@ watch(
   ([open]) => {
     if (open) {
       closeGuard.reset()
+      createCommandOptions.value = null
       customerSearchKeyword.value = ''
       resetForm()
       resetAllocationState()

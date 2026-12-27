@@ -1,8 +1,13 @@
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+if TYPE_CHECKING:
+    from app.core.deps import ContractFinanceView
 
 
 class ContractStatusEnum(str, Enum):
@@ -233,9 +238,24 @@ class ContractRevokeResponse(BaseModel):
     class Config:
         from_attributes = True
 
+def fulfillment_snapshot_for_view(
+    snapshot: Mapping[str, Any], finance_view: "ContractFinanceView | None",
+) -> dict[str, Any]:
+    """合同撤销履约快照的可见版本: 回款、发票笔数各按可见性置零; finance_view 为 None 表示不裁剪 (CRM-302)."""
+    if finance_view is None:
+        return dict(snapshot)
+    trimmed = dict(snapshot)
+    for key in ("payment_record_count", "pending_payment_plan_count", "invoice_count"):
+        visible = finance_view.invoice if key == "invoice_count" else finance_view.payment
+        if key in trimmed and not visible:
+            trimmed[key] = 0
+    return trimmed
 
-def contract_revoke_response(revoke) -> ContractRevokeResponse:
-    snapshot_raw = revoke.fulfillment_snapshot_json or {}
+
+def contract_revoke_response(
+    revoke, *, finance_view: "ContractFinanceView | None",
+) -> ContractRevokeResponse:
+    snapshot_raw = fulfillment_snapshot_for_view(revoke.fulfillment_snapshot_json or {}, finance_view)
     return ContractRevokeResponse(
         id=revoke.id,
         contract_id=revoke.contract_id,

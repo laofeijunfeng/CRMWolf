@@ -373,7 +373,8 @@ class PaymentPlanCRUD:
         return db_plan
 
     def batch_create(
-        self, db: Session, contract_id: int, plans_data: list[PaymentPlanCreate], creator_id: str, team_id: int
+        self, db: Session, contract_id: int, plans_data: list[PaymentPlanCreate], creator_id: str, team_id: int,
+        *, commit: bool = True,
     ) -> list[PaymentPlan]:
         from app.crud.customer import customer_crud
         from app.crud.user import user_crud
@@ -392,12 +393,14 @@ class PaymentPlanCRUD:
             # 生成计划编号
             plan_number = BusinessNumberGenerator.generate('PP', db)
 
+            # Money precision from the start: the command path builds the response before a commit,
+            # so a float straight from the request schema would meet the Decimal arithmetic of paid amounts.
             db_plan = PaymentPlan(
                 contract_id=contract_id,
                 team_id=team_id,
                 plan_number=plan_number,
                 deal_journey_id=contract.deal_journey_id,
-                **plan_data.model_dump()
+                **{**plan_data.model_dump(), "planned_amount": as_money(plan_data.planned_amount)},
             )
             db.add(db_plan)
             db.flush()
@@ -447,9 +450,11 @@ class PaymentPlanCRUD:
             commit=False,
         )
 
-        db.commit()
-        for plan in plans:
-            db.refresh(plan)
+        # False lets the caller commit the plans together with their command record (CRM-306).
+        if commit:
+            db.commit()
+            for plan in plans:
+                db.refresh(plan)
 
         return plans
 

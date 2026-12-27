@@ -39,13 +39,26 @@ class CustomerDealJourneyResponse(BaseModel):
     cumulative_progress_percent: int
 
 
+HiddenJourneyMetric = Literal["contract", "payment"]
+
+
+class BusinessJourneyMetricFields(BaseModel):
+    """页面展示的三个派生指标：服务端按登记口径算好，没有依据或没有查看权限时为空，前端不再计算。"""
+
+    contract_amount: float | None
+    payment_remaining_amount: float | None
+    payment_progress: int | None
+    # 因权限而不显示的指标组；与「没有数据」区分开，助手据此说明缺哪个权限。
+    hidden_metrics: list[HiddenJourneyMetric] = []
+
+
 class BusinessJourneyOwner(BaseModel):
     id: str
     name: str
     avatar_url: str | None = None
 
 
-class BusinessJourneyListItem(CustomerDealJourneyResponse):
+class BusinessJourneyListItem(BusinessJourneyMetricFields, CustomerDealJourneyResponse):
     customer_id: str
     customer_name: str
     owner: BusinessJourneyOwner | None
@@ -61,7 +74,7 @@ class BusinessJourneyListResponse(PaginatedResponse[BusinessJourneyListItem]):
     pass
 
 
-class BusinessJourneyDetailResponse(BaseModel):
+class BusinessJourneyDetailResponse(BusinessJourneyMetricFields, BaseModel):
     journey: CustomerDealJourneyResponse
     primary_opportunity: OpportunityDetailResponse | None
     contract_summary: BusinessJourneyContractSummary
@@ -79,7 +92,7 @@ class BusinessJourneyBoardOpportunitySummary(BaseModel):
     expected_closing_date: date | None = None
 
 
-class BusinessJourneyBoardCard(BaseModel):
+class BusinessJourneyBoardCard(BusinessJourneyMetricFields, BaseModel):
     public_id: str
     journey_name: str
     customer_id: str

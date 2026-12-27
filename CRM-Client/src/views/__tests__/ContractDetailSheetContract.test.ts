@@ -15,9 +15,11 @@ vi.mock('@/stores/user', () => ({
 }))
 
 vi.mock('@/stores/permissions', () => ({
-  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean } => ({
+  usePermissionStore: (): { canEditAll: () => boolean; canEditOwn: () => boolean; hasAnyPermission: (codes: string[]) => boolean } => ({
     canEditAll: (): boolean => false,
-    canEditOwn: (): boolean => true
+    canEditOwn: (): boolean => true,
+    // 没有任何「查看所有」权限：只读判定 (CRM-302) 只认合同负责人
+    hasAnyPermission: (): boolean => false
   })
 }))
 vi.mock('@/components/ui/dialog', () => ({
@@ -228,14 +230,19 @@ describe('journey link', () => {
     deal_journey_customer_name: '华东物流集团',
   }
 
-  it('emits the customer and journey keys when the hero journey link is clicked', async () => {
+  it('emits the full journey link (keys + names for the split path) when the hero journey link is clicked', async () => {
     const wrapper = await renderDetail(contract(journeyFields))
 
     const link = wrapper.get('[data-testid="contract-journey-link"]')
     expect(link.text()).toBe('所属旅程 ›')
     expect(link.attributes('aria-label')).toBe('所属旅程 华东物流年度续约')
     await link.trigger('click')
-    expect(wrapper.emitted('view-journey')).toEqual([[{ customerId: 'customer-1', journeyPublicId: 'djy_1' }]])
+    expect(wrapper.emitted('view-journey')).toEqual([[{
+      customerId: 'customer-1',
+      journeyPublicId: 'djy_1',
+      journeyName: '华东物流年度续约',
+      customerName: '华东物流集团',
+    }]])
   })
 
   it.each([

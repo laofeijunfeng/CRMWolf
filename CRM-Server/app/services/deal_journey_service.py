@@ -423,6 +423,7 @@ class DealJourneyService:
 
         if journey.last_event_at is None or normalized_event_time > journey.last_event_at:
             journey.last_event_at = normalized_event_time
+        self._enqueue_automation_event(db, event, metadata=metadata)
         return event
 
     def _upsert_event_evidence(self, db: Session, event: CustomerDealJourneyEvent) -> None:
@@ -436,6 +437,35 @@ class DealJourneyService:
                 customer_vector_document_service.upsert_deal_journey_event(db, event, commit=False)
         except Exception:
             logger.exception("成交旅程事件证据元数据写入失败: event_id=%s", event.id)
+
+    @staticmethod
+    def _enqueue_automation_event(
+        db: Session,
+        event: CustomerDealJourneyEvent,
+        *,
+        metadata: JsonObject | None = None,
+    ) -> None:
+        if (
+            event.event_type == DealJourneyEventType.ACTIVITY_ADDED
+            and isinstance(metadata, dict)
+            and metadata.get("submission_source") == "AUTOMATION"
+        ):
+            return
+        from app.services.automation.events import enqueue_deal_journey_event
+
+        enqueue_deal_journey_event(
+            db,
+            team_id=int(event.team_id),
+            customer_id=int(event.customer_id),
+            deal_journey_id=int(event.deal_journey_id),
+            event_type=str(event.event_type),
+            source_type=str(event.source_type),
+            source_id=int(event.source_id) if event.source_id is not None else None,
+            event_time=event.event_time,
+            actor_id=str(event.actor_id) if event.actor_id is not None else None,
+            summary=str(event.summary) if event.summary is not None else None,
+            metadata=metadata,
+        )
 
     def record_opportunity_created(self, db: Session, opportunity, actor_id: str | None = None) -> None:
         journey = self.ensure_for_opportunity(db, opportunity, actor_id)
@@ -538,7 +568,9 @@ class DealJourneyService:
 
         from app.models.contract import Contract, PaymentStatus
         from app.models.opportunity import Opportunity
-        from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentRecord
+        from app.models.payment import PaymentPlan, PaymentRecord
+        from app.services.customer_analysis_rules import confirmed_payment_record_clause
+        from app.services.journey_metric_rules import journey_contract_conditions
 
         # Resolve only the ownership key before locking: a journey row lock here
         # would invert the customer -> source order used by payment writers.
@@ -574,24 +606,36 @@ class DealJourneyService:
             if closed_at is None:
                 closed_at = journey.closed_at if journey.status == status else business_now()
         else:
-            contracts = db.query(Contract).filter(
-                Contract.deal_journey_id == journey.id,
-                Contract.team_id == team_id,
-                Contract.customer_id == customer_id,
-                Contract.deleted_at.is_(None),
-            ).populate_existing().with_for_update().all()
-            if contracts and all(contract.payment_status == PaymentStatus.COMPLETED for contract in contracts):
-                confirmed_records = db.query(PaymentRecord.confirmed_time, PaymentRecord.payment_date).join(
-                    PaymentPlan, PaymentPlan.id == PaymentRecord.payment_plan_id,
-                ).join(Contract, Contract.id == PaymentPlan.contract_id).filter(
-                    PaymentRecord.deal_journey_id == journey.id,
-                    PaymentRecord.team_id == team_id,
-                    PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
-                    PaymentPlan.team_id == team_id,
-                    Contract.team_id == team_id,
+            # Ownership fence on top of the shared scope: the API can only link a
+            # contract to a journey of the same customer, so this never drops a
+            # real contract (trade-party ones included); it only stops a stray
+            # cross-customer link from closing this customer's journey.
+            contracts = (
+                db.query(Contract)
+                .filter(
+                    *journey_contract_conditions(team_id=team_id, journey_ids=[int(journey.id)]),
                     Contract.customer_id == customer_id,
-                    Contract.deleted_at.is_(None),
-                ).with_for_update().all()
+                )
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            if contracts and all(contract.payment_status == PaymentStatus.COMPLETED for contract in contracts):
+                confirmed_records = (
+                    db.query(PaymentRecord.confirmed_time, PaymentRecord.payment_date)
+                    .join(PaymentPlan, PaymentPlan.id == PaymentRecord.payment_plan_id)
+                    .join(Contract, Contract.id == PaymentPlan.contract_id)
+                    .filter(
+                        *journey_contract_conditions(team_id=team_id, journey_ids=[int(journey.id)]),
+                        Contract.customer_id == customer_id,
+                        PaymentRecord.deal_journey_id == journey.id,
+                        PaymentRecord.team_id == team_id,
+                        confirmed_payment_record_clause(),
+                        PaymentPlan.team_id == team_id,
+                    )
+                    .with_for_update()
+                    .all()
+                )
                 last_confirmed_at = max(
                     (row.confirmed_time for row in confirmed_records if row.confirmed_time is not None),
                     default=None,

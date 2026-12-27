@@ -93,8 +93,8 @@ const handleUpload = (kind: 'red' | 'new', files: File[]): void => {
   setFile(kind, files[0] ?? null)
 }
 
+/** An invalid pick only reports the problem; the file already chosen stays until the user replaces or removes it. */
 const handleError = (kind: 'red' | 'new', message: string): void => {
-  setFile(kind, null)
   if (kind === 'red') {
     redFileError.value = message
   } else {
@@ -207,7 +207,7 @@ onUnmounted(() => {
           :required="true"
           :disabled="submitting"
           :allow-download="false"
-          empty-text="暂无红字发票文件"
+          empty-text="点击上传红字发票文件"
           @upload="handleUpload('red', $event)"
           @remove="setFile('red', null)"
           @error="handleError('red', $event)"
@@ -234,7 +234,7 @@ onUnmounted(() => {
           :required="true"
           :disabled="submitting"
           :allow-download="false"
-          empty-text="暂无新发票文件"
+          empty-text="点击上传新发票文件"
           @upload="handleUpload('new', $event)"
           @remove="setFile('new', null)"
           @error="handleError('new', $event)"

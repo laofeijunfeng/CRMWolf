@@ -23,7 +23,7 @@ from app.services.agent.bi.executor import DEFAULT_QUERY_BUDGET_MS, readonly_con
 from app.services.agent.bi.formatting import format_display, format_point_display
 from app.services.agent.bi.relative_period import period_filters, resolve_period
 from app.services.agent.bi.rule_registry import RULES, rule_clause, rule_definition
-from app.services.agent.bi.scope_guard import resolve_scope
+from app.services.agent.bi.scope_guard import resolve_scope, theme_visible
 from app.services.agent.bi.semantic_registry import (
     DerivedMetric,
     MetricDefinition,
@@ -58,6 +58,7 @@ from app.services.agent.query.schemas import (
     QueryWarning,
     VerifyRoute,
 )
+from app.services.journey_metric_rules import JOURNEY_METRIC_DEFINITIONS
 from app.utils.time import business_today
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
 
     from app.services.agent.bi.scope_guard import ScopeResolution
     from app.services.agent.bi.semantic_registry import DimensionDefinition, FieldDefinition
+    from app.services.agent.data.contracts import ThresholdSpec
     from app.services.agent.query.schemas import (
         AnalyticsComparePeriod,
         AnalyticsTimeGrain,
@@ -76,6 +78,7 @@ if TYPE_CHECKING:
 MAX_RATIO_GROUPS = 100
 MAX_TOTAL_QUERIES = 8
 THRESHOLD_CONFIRMED_SUFFIX = "门槛由你确认"
+THRESHOLD_TEAM_SUFFIX = "门槛按团队登记口径"
 _OPERATOR_WORDS = {"count": "去重计数", "sum": "合计", "avg": "平均值", "min": "最小值", "max": "最大值"}
 _TEMPORAL_OPERATORS = frozenset({"gte", "lte", "between"})
 _CATEGORY_OPERATORS = frozenset({"eq", "in", "not_in"})
@@ -112,6 +115,79 @@ def _owns_time_field(theme: ThemeDefinition, key: str) -> bool:
 _DIMENSION_ALIASES = {"customer": "customer_id", "customer_name": "customer_id", "owner": "owner_id"}
 
 
+def threshold_text(resource: str, threshold: ThresholdSpec, registry: SemanticRegistry = DATA_SEMANTIC_REGISTRY) -> str:
+    """``合同金额 ≥ ¥100万`` or ``合同金额前 20%``: a threshold as a person reads it, named by the registry."""
+
+    theme = registry.get(resource)
+    field = theme.field(threshold.field) if theme is not None else None
+    label = field.label if field is not None else threshold.field
+    if threshold.gte is None:
+        return f"{label}前 {float(threshold.top_fraction or 0):.0%}"
+    return f"{label} ≥ {_bound_label(field.kind if field is not None else 'count', threshold.gte)}"
+
+
+def validate_registered_query(query: AggregateQuery, registry: SemanticRegistry = DATA_SEMANTIC_REGISTRY) -> None:
+    """Check a query against the registries without running it (CRM-306).
+
+    The checks ``MeasureEngine.run`` applies before it compiles anything: the object has an aggregate theme,
+    every measure side resolves to a registered field and rule, filters and groupings name registered fields
+    or dimensions, and a threshold names a registered amount or count field. A caliber is checked this way
+    when it is registered, so an approval can never point at something the query plane would refuse.
+    """
+
+    base = registry.get(query.resource)
+    if base is None:
+        raise _reject("QUERY_UNSUPPORTED", f"{query.resource} 没有登记聚合能力")
+    engine = MeasureEngine(registry)
+    materializer = _Materializer(base)
+    sides = [
+        *query.measures,
+        *(ratio.numerator for ratio in query.ratios),
+        *(ratio.denominator for ratio in query.ratios),
+    ]
+    for measure in sides:
+        if measure.rule is not None and measure.rule not in RULES:
+            raise _reject("QUERY_INVALID", f"口径规则已不再登记：{measure.rule}")
+        try:
+            materializer.define(measure, None)
+        except ValueError as exc:
+            # A rule retired after the approval is a registry lookup miss here, not a query refusal yet.
+            raise _reject("QUERY_INVALID", f"口径规则已不再登记：{measure.rule}") from exc
+    for flt in query.filters:
+        engine._check_filter(base, flt)
+    for key in query.group_by:
+        engine._dimension(base, key)
+    if query.threshold is not None:
+        field = base.field(query.threshold.field)
+        if field is None or not field.aggregable:
+            raise _reject("QUERY_INVALID", f"{base.key} 没有登记金额或数量字段：{query.threshold.field}")
+
+
+def mark_registered_threshold(result: MeasureResult) -> MeasureResult:
+    """The same numbers with the threshold's source named as the team's registered caliber (CRM-306).
+
+    The engine writes「门槛由你确认」when it resolves a threshold, which is true for a click and for a saved
+    preference; a caliber the admin registered is neither, so its definitions and the provenance line say so.
+    """
+
+    definitions = [
+        item.model_copy(
+            update={"definition": item.definition.replace(THRESHOLD_CONFIRMED_SUFFIX, THRESHOLD_TEAM_SUFFIX)}
+        )
+        for item in result.definitions
+    ]
+    provenance = result.provenance
+    if provenance is not None and provenance.metric_definition:
+        provenance = provenance.model_copy(
+            update={
+                "metric_definition": provenance.metric_definition.replace(
+                    THRESHOLD_CONFIRMED_SUFFIX, THRESHOLD_TEAM_SUFFIX
+                )
+            }
+        )
+    return result.model_copy(update={"definitions": definitions, "provenance": provenance})
+
+
 class MeasureEngine:
     """Validate, compile, execute and explain generic measures for one object."""
 
@@ -128,8 +204,8 @@ class MeasureEngine:
         base = self._registry.get(query.resource)
         if base is None:
             raise _reject("QUERY_UNSUPPORTED", f"{query.resource} 没有登记聚合能力")
-        if not {base.own_permission, base.all_permission} & context.permission_codes:
-            raise _reject("PERMISSION_DENIED", f"聚合 {base.key} 需要 {base.own_permission}")
+        if not theme_visible(context, base):
+            raise _reject("PERMISSION_DENIED", f"聚合 {base.key} 需要 {base.own_permission_text}")
 
         budget_ms = self._budget_ms(context)
         query = self._canonicalize_query(base, query)
@@ -142,6 +218,7 @@ class MeasureEngine:
         today = business_today()
         time_field, filters = self._bind_period(base, query, today, self._denominator_themes(base, derived))
         self._validate_shape(base, query, time_field, filters)
+        self._check_field_access(base, query, filters, context)
 
         materializer = _Materializer(base)
         derived_defs: list[MetricDefinition] = []
@@ -453,6 +530,30 @@ class MeasureEngine:
         if (ends - starts).days > limit:
             raise _reject("QUERY_LIMIT_EXCEEDED", f"时间范围超过 {limit} 天")
 
+    @staticmethod
+    def _check_field_access(
+        base: ThemeDefinition, query: AggregateQuery, filters: list[CRMFilter], context: AgentToolContext
+    ) -> None:
+        """A field guarded by its own view permission may not be aggregated, filtered or thresholded without it."""
+        codes = frozenset(context.permission_codes)
+        measures = [
+            *query.measures,
+            *(ratio.numerator for ratio in query.ratios),
+            *(ratio.denominator for ratio in query.ratios),
+        ]
+        referenced = [measure.field for measure in measures if measure.field is not None]
+        referenced += [flt.field for flt in filters if base.dimension(flt.field) is None]
+        if query.threshold is not None:
+            referenced.append(query.threshold.field)
+        for key in dict.fromkeys(referenced):
+            field = base.field(key)
+            if field is None or not field.view_codes or field.view_codes & codes:
+                continue
+            raise _reject(
+                "PERMISSION_DENIED",
+                f"按{field.label}计算或筛选需要 {' 或 '.join(sorted(field.view_codes))}",
+            )
+
     def _dimension(self, base: ThemeDefinition, key: str) -> DimensionDefinition:
         if "." in key:
             resolved = self._registry.resolve_path(base.key, key)
@@ -525,30 +626,27 @@ class MeasureEngine:
         if spec.gte is not None and bound is not None:
             return ResolvedThreshold(field=spec.field, gte=spec.gte, label=f"{field.label}≥{bound}")
         assert spec.top_fraction is not None
-        col = getattr(base.model, field.column)
         # The universe obeys the same joins and scope as the sides, so a filter on a related object applies here too.
+        threshold_path = compiler._resolve_field(base, spec.field)
         resolved_paths = [compiler._resolve_field(base, flt.field) for flt in filters]
+        if threshold_path not in resolved_paths:
+            resolved_paths = [*resolved_paths, threshold_path]
         from_clause, where, _paid = compiler._build_from_and_scope(base, scope, resolved_paths, [])
+        col = compiler.column_expr(base, field.column)
         where = [*where, col.is_not(None), *compiler._filter_clauses(base, filters)]
         if universe_rule is not None:
             where.append(rule_clause(universe_rule))
-        table = base.model.__table__
-        total = _exec(select(func.count(table.c[field.column])).select_from(from_clause).where(*where))
+        total = _exec(select(func.count(col)).select_from(from_clause).where(*where))
         count = int(total[0][0]) if total else 0
         if count == 0:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         keep = max(1, math.ceil(count * float(spec.top_fraction)))
         if keep > 1:
             rows = _exec(
-                select(table.c[field.column])
-                .select_from(from_clause)
-                .where(*where)
-                .order_by(table.c[field.column].desc())
-                .limit(1)
-                .offset(keep - 1)
+                select(col).select_from(from_clause).where(*where).order_by(col.desc()).limit(1).offset(keep - 1)
             )
         else:
-            rows = _exec(select(func.max(table.c[field.column])).select_from(from_clause).where(*where))
+            rows = _exec(select(func.max(col)).select_from(from_clause).where(*where))
         if not rows or rows[0][0] is None:
             raise _reject("QUERY_EMPTY", "当前范围内没有可用于计算门槛的记录")
         value = Decimal(str(rows[0][0]))
@@ -774,6 +872,11 @@ class _Materializer:
             word = _OPERATOR_WORDS[measure.operator]
             text = f"{field.label}去重计数" if measure.operator == "count" else f"{field.label}{word}"
             label = f"{field.label}数" if measure.operator == "count" else f"{field.label}{word}"
+            caliber = JOURNEY_METRIC_DEFINITIONS.get(field.key)
+            if caliber is not None and measure.operator != "count":
+                # A derived journey field's caliber is registered once; the caption names it instead of echoing
+                # the label back (「待回款金额合计：待回款金额合计」 told the reader nothing).
+                text = f"各旅程{field.label}的{word}；{field.label}：{caliber}"
             if measure.operator == "count" and field.kind == "relation":
                 text, label = f"去重{field.label}数", f"{field.label}数"
         if measure.rule is not None:

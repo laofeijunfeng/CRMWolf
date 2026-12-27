@@ -1456,6 +1456,7 @@ onBeforeUnmount(() => {
               v-for="(row, index) in data"
               :key="getRowKey(row, index)"
               class="data-table-row"
+              :tabindex="rowInteractive ? -1 : undefined"
               :class="{
                 'is-interactive': rowInteractive,
                 'is-context-open': rowMenuOpen && rowMenuRow === row,
@@ -1753,7 +1754,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
  * The row remains a pointer enhancement, not a focusable table row.
  * This control is intentionally quiet in the visual design: sighted users
  * still use the existing row click, while keyboard and screen-reader users
- * get a real, named details entry in the tab order.
+ * get a real, named details entry in the tab order. Closing a detail sheet
+ * puts focus back on the ROW (tabindex=-1, ring on the whole row) — not on
+ * this trigger, which would pop the「查看…详情」button into the first cell.
  */
 .data-table-row-detail-trigger,
 .data-table-mobile-detail-trigger {

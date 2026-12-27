@@ -103,7 +103,13 @@ const builtInTabs = [
   { key: 'approval_rejected', label: '已驳回' }
 ]
 
-const fields = computed(() => createBusinessJourneyListFields(ownerOptions.value))
+const fields = computed(() =>
+  createBusinessJourneyListFields(ownerOptions.value, {
+    // 没有对应查看权限的人看不到这些金额（显示「-」），筛选、排序入口同样关闭；接口侧也会拒绝。
+    contractView: permissionStore.hasAnyPermission(['contract:view:own', 'contract:view:all']),
+    paymentView: permissionStore.hasAnyPermission(['payment:view:own', 'payment:view:all'])
+  })
+)
 // 已保存的视图里没有新增的三个金额列时，展示时补在「商机金额」之后；不回写视图。
 const tableColumns = computed<ViewPreferenceConfig['columns']>(() =>
   ensureBusinessJourneyMetricColumns(activeColumns.value)

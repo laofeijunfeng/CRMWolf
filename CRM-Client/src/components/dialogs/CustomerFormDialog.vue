@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useForm, useField, Field } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { toast } from 'vue-sonner'
@@ -26,19 +27,30 @@ import {
 } from '@/components/crmwolf'
 import FormErrorSummary from '@/components/crmwolf/FormErrorSummary.vue'
 import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
-import { handleApiError } from '@/utils/errorHandler'
+import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown, reportReusedOperation, type ReusedOperationRecord } from '@/utils/errorHandler'
+import { customerDetailRoute, isCustomerPublicId } from '@/utils/customerRoutes'
 import { formatLocalDate } from '@/utils/format'
 import { licenseDisplayStatus } from '@/utils/licenseStatus'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { productPublicIdFromIntent } from '@/utils/productIntent'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
+import {
+  createCommandRequestOptions,
+  isNetworkOrTimeoutError,
+  operationIdFromError,
+  pollCommandStatus,
+  reusedOperationIdFromError,
+  type CommandExecutionResponse,
+  type CommandRequestOptions,
+} from '@/api/command'
 import customerApi, {
   type CustomerCreate,
   type CustomerCreatePrefill,
   type CustomerDetailResponse,
   type CustomerResponse,
 } from '@/api/customer'
+import { CustomerResponseSchema } from '@/schemas/customer'
 import procurementApi, { type ProcurementMethodOption } from '@/api/procurement'
 import { buildCustomerUpdatePayload, type CustomerEditableSnapshot } from './customerFormDiff'
 import {
@@ -89,6 +101,8 @@ function licenseTypeOption(
 }
 const customerLicenseTypeOptions = [licenseTypeOption('TRIAL', 'trial'), licenseTypeOption('OFFICIAL', 'official')]
 const submitting = ref(false)
+/** 新建客户的命令标识：结果未知时留着它查结果，同一个键重试不会建第二条。 */
+const createCommandOptions = ref<CommandRequestOptions | null>(null)
 const loading = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const submitError = ref<FeedbackError | null>(null)
@@ -539,6 +553,7 @@ watch(
     closeGuard.reset()
     loadError.value = null
     submitError.value = null
+    createCommandOptions.value = null
     moreInfoOpen.value = false
     industryHierarchyError.value = null
     if (props.mode === 'edit' && customerId !== undefined) {
@@ -672,6 +687,51 @@ function syncMoreInfoFormValues(): void {
   setFieldValue('license_is_permanent', licenseIsPermanentValue.value)
   setFieldValue('license_authorized_users', licenseAuthorizedUsersValue.value)
 }
+
+interface CreateRecovery {
+  customerId: string | null
+  keepCommand: boolean
+}
+
+function commandErrorMessage(error: Record<string, unknown> | null | undefined): string {
+  const message = error?.['message']
+  return typeof message === 'string' && message.length > 0 ? message : '请稍后重试'
+}
+
+/** 断网、超时或服务端说结果待确认时，只按操作号查结果，不重新提交。 */
+const router = useRouter()
+
+/** 那一次提交建成的客户：提示里叫它的名字，「查看」打开它的详情页。 */
+function customerCreatedRecord(data: unknown): ReusedOperationRecord {
+  const record = typeof data === 'object' && data !== null ? data : {}
+  const id = 'id' in record ? record.id : undefined
+  const accountName = 'account_name' in record ? record.account_name : undefined
+  const publicId = typeof id === 'string' && isCustomerPublicId(id) ? id : null
+  return {
+    name: typeof accountName === 'string' && accountName.trim() !== '' ? accountName : '一个客户',
+    href: publicId === null ? router.resolve({ name: 'Customers' }).href : router.resolve(customerDetailRoute(publicId)).href,
+  }
+}
+
+async function recoverCustomerCreate(options: CommandRequestOptions): Promise<CreateRecovery> {
+  try {
+    const result: CommandExecutionResponse = await pollCommandStatus(options.operationId ?? '', {
+      attempts: 8,
+      intervalMs: 500,
+    })
+    if (result.status === 'SUCCEEDED') return { customerId: CustomerResponseSchema.parse(result.data).id, keepCommand: false }
+    if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+      handleOutcomeUnknown('新建客户')
+      return { customerId: null, keepCommand: true }
+    }
+    toast.error('客户创建失败', { description: commandErrorMessage(result.error) })
+    return { customerId: null, keepCommand: false }
+  } catch {
+    handleOutcomeUnknown('新建客户')
+    return { customerId: null, keepCommand: true }
+  }
+}
+
 function emitSuccessfulClose(entityId: string, operation: 'create' | 'update'): void {
   isDirty.value = false
   closeGuard.approveClose()
@@ -723,9 +783,52 @@ const submitForm = handleSubmit(async (formValues): Promise<void> => {
       const createAuthorizedUsers = parseAuthorizedUsers(licenseAuthorizedUsersValue.value)
       if (typeof createAuthorizedUsers === 'number') createPayload.license_authorized_users = createAuthorizedUsers
       if (createPayload.license_type !== undefined) createPayload.license_product_public_id = licenseProductValue.value
-      const createdCustomer = await customerApi.createCustomer(createPayload)
+      const options = createCommandOptions.value ?? createCommandRequestOptions()
+      createCommandOptions.value = options
+      let createdId: string | null = null
+      let keepCommand = true
+      try {
+        const result = await customerApi.createCustomer(createPayload, options)
+        if (result.status === 'SUCCEEDED') {
+          createdId = CustomerResponseSchema.parse(result.data).id
+        } else if (result.status === 'PENDING' || result.status === 'UNKNOWN') {
+          const recovery = await recoverCustomerCreate(options)
+          createdId = recovery.customerId
+          keepCommand = recovery.keepCommand
+        } else {
+          // 确定失败：服务端给的原因原样给销售，改完可以重新提交。
+          toast.error('客户创建失败', { description: commandErrorMessage(result.error) })
+          keepCommand = false
+        }
+      } catch (error: unknown) {
+        const reusedOperationId = reusedOperationIdFromError(error)
+        if (reusedOperationId !== null) {
+          if (await reportReusedOperation(reusedOperationId, customerCreatedRecord)) {
+            // 那一条已经创建，这次改过的内容留在表单里；下一次按新的操作提交。
+            createCommandOptions.value = null
+          } else {
+            // 那一条暂时读不到：结果仍未知，操作号留着，下一次同号提交会被再次指回那一条。
+            handleOutcomeUnknown('新建客户')
+          }
+          return
+        }
+        const operationId = operationIdFromError(error)
+        if (isNetworkOrTimeoutError(error) || operationId !== null || isOutcomeUnknown(error)) {
+          const recovery = await recoverCustomerCreate(operationId === null ? options : { ...options, operationId })
+          createdId = recovery.customerId
+          keepCommand = recovery.keepCommand
+        } else {
+          // 服务端明确拒绝：操作号留着。上一次若已落地，改完再提会被指回那一次的结果；没有记录就是新的一次提交。
+          throw error
+        }
+      }
+      if (createdId === null) {
+        // 结果未知时弹窗留着、内容都在，下次重试用同一个键；只有服务端记下确定失败才换新的一次提交。
+        if (!keepCommand) createCommandOptions.value = null
+        return
+      }
       toast.success('客户创建成功')
-      emitSuccessfulClose(createdCustomer.id, 'create')
+      emitSuccessfulClose(createdId, 'create')
       return
     }
 

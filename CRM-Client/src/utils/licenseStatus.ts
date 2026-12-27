@@ -241,3 +241,34 @@ export function formatProductNames(names: readonly string[] | undefined, fallbac
   const list = (names ?? []).map((name) => name.trim()).filter((name) => name !== '')
   return list.length > 0 ? list.join('、') : fallback
 }
+
+/** 关联客户 / 交易主体带的授权摘要字段 */
+export interface RelatedCustomerLicenseSummary extends LicenseSnapshot {
+  license_product_count?: number | undefined
+  city?: string | null | undefined
+}
+
+const RELATED_LICENSE_META_LABELS: Record<LicenseDisplayStatusValue, string> = {
+  permanent: '永久授权',
+  official: '正式授权',
+  trial: '试用授权',
+  expired: '授权已过期',
+  none: '未授权',
+}
+
+/** 关联客户 / 交易主体的授权信息：显示最紧急的一条，并写明共几个产品、到期日和城市。 */
+export function relatedCustomerLicenseMeta(customer: RelatedCustomerLicenseSummary): string {
+  const status = licenseDisplayStatus(customer)
+  const parts: string[] = [RELATED_LICENSE_META_LABELS[status]]
+  if ((customer.license_product_count ?? 0) > 0) parts.push(`共 ${customer.license_product_count} 个产品`)
+  const rawExpiry = customer.license_expiry_date
+  const expiry = typeof rawExpiry === 'string' ? rawExpiry.trim() : rawExpiry == null ? '' : String(rawExpiry)
+  if (status !== 'permanent' && status !== 'none' && expiry !== '') {
+    parts.push(`到期 ${expiry}`)
+  }
+  const city = customer.city?.trim() ?? ''
+  if (city !== '') {
+    parts.push(city)
+  }
+  return parts.join(' · ')
+}

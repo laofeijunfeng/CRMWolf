@@ -20,15 +20,12 @@ import { DetailGroup, DetailRowList, RelationRow } from '@/components/ui/detail-
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import type { CustomerRelationResponse, RelatedCustomerSummary } from '@/api/customer'
+import type { CustomerRelationResponse } from '@/api/customer'
 import {
   CUSTOMER_RELATION_DIRECTION_META,
   getCustomerRelationBadgeClass,
 } from '@/utils/customerRelation'
-import {
-  licenseDisplayStatus,
-  type LicenseDisplayStatusValue,
-} from '@/utils/licenseStatus'
+import { licenseDisplayStatus, relatedCustomerLicenseMeta } from '@/utils/licenseStatus'
 
 interface Props {
   relations: CustomerRelationResponse[]
@@ -56,29 +53,6 @@ const emit = defineEmits<{
 
 const isMobile = useMobileViewport()
 
-const LICENSE_META_LABELS: Record<LicenseDisplayStatusValue, string> = {
-  permanent: '永久授权',
-  official: '正式授权',
-  trial: '试用授权',
-  expired: '授权已过期',
-  none: '未授权',
-}
-
-/** 授权信息显示最紧急的一条，并写明共几个产品。 */
-function formatRelationMetaText(customer: RelatedCustomerSummary): string {
-  const status = licenseDisplayStatus(customer)
-  const parts: string[] = [LICENSE_META_LABELS[status]]
-  if (customer.license_product_count > 0) parts.push(`共 ${customer.license_product_count} 个产品`)
-  const expiry = customer.license_expiry_date?.trim() ?? ''
-  if (status !== 'permanent' && status !== 'none' && expiry !== '') {
-    parts.push(`到期 ${expiry}`)
-  }
-  const city = customer.city?.trim() ?? ''
-  if (city !== '') {
-    parts.push(city)
-  }
-  return parts.join(' · ')
-}
 </script>
 
 <template>
@@ -139,7 +113,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
                 :class="`is-${licenseDisplayStatus(item.related_customer)}`"
                 aria-hidden="true"
               />
-              {{ formatRelationMetaText(item.related_customer) }}
+              {{ relatedCustomerLicenseMeta(item.related_customer) }}
             </span>
           </template>
           <template v-if="canEdit || canDelete" #actions>
@@ -244,7 +218,7 @@ function formatRelationMetaText(customer: RelatedCustomerSummary): string {
                 :class="`is-${licenseDisplayStatus(item.related_customer)}`"
                 aria-hidden="true"
               />
-              <span>{{ formatRelationMetaText(item.related_customer) }}</span>
+              <span>{{ relatedCustomerLicenseMeta(item.related_customer) }}</span>
             </div>
 
             <!-- 第三行（可选）：浅灰备注条 -->

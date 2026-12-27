@@ -17,9 +17,12 @@ import {
   Handshake,
   KeyRound,
   Layers,
+  ListChecks,
   RefreshCw,
+  Route,
   ShieldCheck,
   ShoppingBag,
+  Target,
   Sparkles,
   User,
   Users,
@@ -32,15 +35,16 @@ import { getStatusPresentation } from '@/utils/statusPresentation'
 import { formatOpportunityProductName, formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailRecordMeta,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
@@ -77,6 +81,7 @@ import MobileAttributeCard, {
   type MobileAttributeTile,
 } from '@/components/crmwolf/MobileAttributeCard.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import type { DealJourneyLink } from '@/components/panels/journeyLink'
 
 interface CustomerContext {
   customerId: string
@@ -99,6 +104,8 @@ interface Props {
   readonly?: boolean
   /** 从业务旅程打开时传 true：抬头右侧不再放「所属旅程 ›」（路径里已有旅程） */
   hideJourneyLink?: boolean
+  /** 并排右栏开着时传 true：目录（这条商机）不带底栏 */
+  hideFooter?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -107,6 +114,7 @@ const props = withDefaults(defineProps<Props>(), {
   customerContext: null,
   readonly: false,
   hideJourneyLink: false,
+  hideFooter: false,
 })
 
 const emit = defineEmits<{
@@ -114,7 +122,7 @@ const emit = defineEmits<{
   'close': []
   'refresh': []
   'edit': [opportunityId: string]
-  'view-journey': [{ customerId: string, journeyPublicId: string }]
+  'view-journey': [link: DealJourneyLink]
 }>()
 
 const permissionStore = usePermissionStore()
@@ -386,6 +394,7 @@ function handleCopySuccess(): void {
   emit('refresh')
 }
 
+/** 商机不带旅程名：链接里只有两把钥匙 + 客户名，旅程名由旅程宿主自己取 */
 function handleViewJourney(): void {
   const current = opportunity.value
   const journeyPublicId = current?.deal_journey_id
@@ -393,6 +402,8 @@ function handleViewJourney(): void {
   emit('view-journey', {
     customerId: current.customer_id,
     journeyPublicId,
+    journeyName: '',
+    customerName: current.customer_name ?? '',
   })
 }
 
@@ -412,8 +423,12 @@ function retryFetchOpportunityDetail(): void {
   fetchOpportunityDetail()
 }
 
+/** 路径第一段用的商机名；宿主在它为空时回落到类型名 */
+const title = computed<string>(() => opportunity.value?.opportunity_name?.trim() ?? '')
+
 defineExpose({
-  refresh: fetchOpportunityDetail
+  refresh: fetchOpportunityDetail,
+  title
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -611,16 +626,6 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       : []),
   ]
 })
-
-const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
-  const current = opportunity.value
-  if (!current) return []
-  return [
-    { key: 'creator', label: '创建人' },
-    { key: 'created_time', label: '创建时间', value: formatDateTime(current.created_time), mono: true },
-    { key: 'updated_time', label: '最后修改', value: formatDateTime(current.updated_time), mono: true },
-  ]
-})
 </script>
 
 <template>
@@ -705,7 +710,7 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(opportunity)" label="正在刷新商机详情…" />
-      <div class="opportunity-detail-body relative flex h-full flex-col gap-space-4 p-space-6">
+      <div class="opportunity-detail-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
         <div v-if="loading && !opportunity" role="status" aria-live="polite" aria-busy="true">
           <span class="sr-only">正在加载商机详情，加载中...</span>
           <DetailSheetSkeleton :cards="2" />
@@ -845,8 +850,8 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
             <DetailInfoStrip :items="opportunityInfoItems" />
 
             <div class="flex min-w-0 flex-col">
-              <DetailGroup title="商机信息">
-                <SpecTable :items="opportunitySpecItems" :columns="4">
+              <DetailGroup title="商机信息" :icon="Target" tone="success">
+                <DetailFieldTable :items="opportunitySpecItems">
                   <template #value-trade_party>
                     <RouterLink
                       v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
@@ -880,10 +885,10 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
                     </Badge>
                     <span v-else class="font-normal text-muted-foreground">-</span>
                   </template>
-                </SpecTable>
+                </DetailFieldTable>
               </DetailGroup>
 
-              <DetailGroup v-if="isApprovalApproved" title="阶段进度">
+              <DetailGroup v-if="isApprovalApproved" title="阶段进度" :icon="Route" tone="neutral">
                 <template #headerExtra>
                   <span class="text-caption leading-4 text-muted-foreground tabular-nums">{{ stageProgressText }}</span>
                 </template>
@@ -897,13 +902,12 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
                 />
               </DetailGroup>
 
-              <DetailGroup v-if="!readonly" title="审批进度">
+              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
                   :key="`${opportunity.id}-${approvalProcessReloadKey}`"
                   entity-type="OPPORTUNITY"
                   :entity-id="opportunity.id"
                   :is-submitter="canSubmitApproval"
-                  compact
                   @submitted="fetchOpportunityDetail"
                   @approved="fetchOpportunityDetail"
                   @rejected="fetchOpportunityDetail"
@@ -912,17 +916,19 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
                 />
               </DetailGroup>
 
-              <DetailGroup title="档案">
-                <SpecTable :items="opportunityArchiveItems" :columns="4">
-                  <template #value-creator>
-                    <PersonAvatar
-                      :name="opportunity.creator_info?.name"
-                      :avatar-url="opportunity.creator_info?.avatar_url"
-                      :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
-                    />
-                  </template>
-                </SpecTable>
-              </DetailGroup>
+              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
+              <DetailRecordMeta v-if="opportunity">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="opportunity.creator_info?.name"
+                    :avatar-url="opportunity.creator_info?.avatar_url"
+                    :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
+                  />
+                </span>
+                <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDateTime(opportunity.updated_time) }}</span>
+              </DetailRecordMeta>
             </div>
           </template>
 
@@ -976,7 +982,7 @@ const opportunityArchiveItems = computed<SpecTableItem[]>(() => {
 
     <!-- 底栏配方：左 推进阶段（黑，至多一个）→ 复制 / 赢单（描边）→ 输单（描边红字）；右 编辑。纯文字，无权限即隐藏 -->
     <DetailSheetFooter
-      v-if="!readonly && hasOpportunityFooterActions"
+      v-if="!readonly && hasOpportunityFooterActions && !hideFooter"
       class="items-center gap-space-2 border-t border-hairline px-space-6 py-space-4 mobile-detail-sheet-footer"
       :class="{ 'mobile-detail-sheet-footer--empty': !hasMobileFooterActions }"
     >

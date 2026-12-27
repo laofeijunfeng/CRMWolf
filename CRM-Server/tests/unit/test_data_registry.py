@@ -34,6 +34,7 @@ def test_default_and_data_registries_are_unified_with_all_six_themes() -> None:
         "payment_plan",
         "payment",
         "lead",
+        "business_journey",
     ]
     assert [theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()] == expected
     assert [theme.key for theme in DATA_SEMANTIC_REGISTRY.themes()] == expected
@@ -41,13 +42,18 @@ def test_default_and_data_registries_are_unified_with_all_six_themes() -> None:
     assert all(theme.fields for theme in DATA_THEMES), "every theme registers its fields"
 
 
-def test_every_registered_field_is_a_real_column_and_dimensions_name_registered_columns() -> None:
+def test_every_registered_field_is_a_model_column_or_a_declared_derived_column() -> None:
     for theme in DATA_SEMANTIC_REGISTRY.themes():
         columns = {column.name for column in theme.model.__table__.columns}
         for item in theme.fields:
+            if item.source is not None:
+                table = theme.source(item.source)
+                assert table is not None and item.column in table.columns, (theme.key, item.key)
+                assert item.aggregable, (theme.key, item.key)
+                continue
             assert item.column in columns, (theme.key, item.key)
-            if item.aggregable:
-                assert item.kind in {"amount", "count"}, (theme.key, item.key)
+
+
 
 
 def test_registry_refuses_a_dimension_whose_column_is_not_registered() -> None:

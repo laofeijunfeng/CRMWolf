@@ -36,6 +36,7 @@ from app.services.assistant.crm_effects import (
     record_effect,
 )
 from app.services.business_number_generator import BusinessNumberGenerator
+from app.services.customer_analysis_rules import non_revoked_contract_clause
 from app.utils.approval_delete_guard import assert_deletable_approval_resource
 from app.utils.time import business_now
 
@@ -1021,6 +1022,22 @@ class OpportunityCRUD:
         opportunity.current_win_probability = new_snapshot.win_probability
         opportunity.current_stage_entered_at = new_snapshot.entered_at
         _bump_opportunity_version(opportunity)
+        from app.models.deal_journey import DealJourneyEventType, DealJourneySourceType
+        from app.services.automation.events import enqueue_deal_journey_event
+
+        enqueue_deal_journey_event(
+            db,
+            team_id=int(opportunity.team_id),
+            customer_id=int(opportunity.customer_id),
+            deal_journey_id=opportunity.deal_journey_id,
+            event_type=DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED,
+            source_type=DealJourneySourceType.OPPORTUNITY_STAGE_SNAPSHOT,
+            source_id=int(new_snapshot.id),
+            event_time=new_snapshot.entered_at,
+            actor_id=str(operator_id),
+            summary=f"商机进入初始阶段: {new_snapshot.stage_name}",
+            metadata={"opportunity_id": int(opportunity.id), "stage_name": new_snapshot.stage_name},
+        )
 
         db.commit()
         db.refresh(opportunity)
@@ -1387,11 +1404,9 @@ class OpportunityCRUD:
         if team_id is not None:
             query = query.filter(Opportunity.team_id == team_id)
 
-        from app.models.contract import ContractStatus
         contract_query = db.query(Contract.opportunity_id).filter(
             Contract.opportunity_id.isnot(None),
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
+            non_revoked_contract_clause(Contract),
         )
         if team_id is not None:
             contract_query = contract_query.filter(Contract.team_id == team_id)

@@ -56,7 +56,18 @@ export const BusinessJourneyPaymentSummarySchema = z.object({
   remaining_amount: z.number()
 })
 
-export const BusinessJourneyDetailResponseSchema = z.object({
+/**
+ * 服务端按登记口径给出的三个派生指标；没有依据或没有查看权限时为空（界面显示「-」）。
+ * 缺这几个键的旧后端响应按空解析（前后端同批发布前的过渡），不报加载失败。
+ */
+export const BusinessJourneyMetricFieldsSchema = z.object({
+  contract_amount: z.number().nullable().default(null),
+  payment_remaining_amount: z.number().nullable().default(null),
+  payment_progress: z.number().int().min(0).max(100).nullable().default(null),
+  hidden_metrics: z.array(z.enum(['contract', 'payment'])).default([])
+})
+
+export const BusinessJourneyDetailResponseSchema = BusinessJourneyMetricFieldsSchema.extend({
   journey: DealJourneySchema,
   primary_opportunity: OpportunityApiResponseSchema.nullable(),
   contract_summary: BusinessJourneyContractSummarySchema,
@@ -69,7 +80,7 @@ export const BusinessJourneyOwnerSchema = z.object({
   avatar_url: z.string().nullable().optional()
 })
 
-export const BusinessJourneyListItemSchema = DealJourneySchema.extend({
+export const BusinessJourneyListItemSchema = DealJourneySchema.merge(BusinessJourneyMetricFieldsSchema).extend({
   customer_id: z.string().min(1),
   customer_name: z.string(),
   owner: BusinessJourneyOwnerSchema.nullable(),
@@ -109,7 +120,7 @@ export const BusinessJourneyInvoiceSummarySchema = z.object({
   issued_amount: z.number()
 })
 
-export const BusinessJourneyBoardCardSchema = z.object({
+export const BusinessJourneyBoardCardSchema = BusinessJourneyMetricFieldsSchema.extend({
   public_id: z.string().min(1),
   journey_name: z.string(),
   customer_id: z.string().min(1),
@@ -166,6 +177,7 @@ export type DealJourneyOpportunitySummary = z.infer<typeof DealJourneyOpportunit
 export type DealJourney = z.infer<typeof DealJourneySchema>
 export type BusinessJourneyDetailResponse = z.infer<typeof BusinessJourneyDetailResponseSchema>
 export type BusinessJourneyOwner = z.infer<typeof BusinessJourneyOwnerSchema>
+export type BusinessJourneyMetricFields = z.infer<typeof BusinessJourneyMetricFieldsSchema>
 export type BusinessJourneyListItem = z.infer<typeof BusinessJourneyListItemSchema>
 export type BusinessJourneyListResponse = z.infer<typeof BusinessJourneyListResponseSchema>
 export type BusinessJourneyBoardOpportunitySummary = z.infer<typeof BusinessJourneyBoardOpportunitySummarySchema>

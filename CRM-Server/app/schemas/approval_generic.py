@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.approval import ApprovalRecordResponse
 from app.schemas.contract import ContractChangeItem, ContractFinancialSnapshotResponse
+from app.schemas.customer import CustomerIndustryInfo
 
 
 class ApprovalSubmitRequest(BaseModel):
@@ -39,6 +40,7 @@ class ApprovalCustomerInfoResponse(BaseModel):
     public_id: str | None = Field(None, description="客户对外ID")
     account_name: str = Field(..., description="客户公司名称")
     industry: str | None = Field(None, description="所属行业")
+    industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息\uff08名称与层级\uff09")
     city: str | None = Field(None, description="所在城市")
     company_scale: str | None = Field(None, description="公司规模")
     source: str | None = Field(None, description="客户来源")
@@ -80,6 +82,12 @@ class ApprovalListItemResponse(BaseModel):
     entity_amount: float | None = Field(
         None,
         description="单据金额\uff08合同 total_amount / 发票 invoice_amount / 回款 actual_amount\uff09",
+    )
+    product_name: str | None = Field(
+        None,
+        description=(
+            "单据所属产品名称: 商机 / 合同 / 回款 / 发票沿关联商机取, License 取申请时保存的产品名称快照; 没有为 None"
+        ),
     )
     actual_payer_name: str | None = Field(None, description="实际付款方名称\uff0c仅回款审批返回")
     license_status: str | None = Field(None, description="License 申请状态\uff0c仅 License 审批返回")

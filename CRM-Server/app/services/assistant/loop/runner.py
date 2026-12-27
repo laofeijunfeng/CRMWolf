@@ -103,12 +103,15 @@ from app.services.assistant.model_transport import (
     team_model_credentials,
     team_output_mode,
 )
+from app.services.write_policy import PAGE_BY_KEY, PageKey, PageTarget
 from app.utils.time import business_today
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from sqlalchemy.orm import Session
+
+    from app.schemas.assistant_conversation import ConversationLink
 
 
 logger = logging.getLogger(__name__)
@@ -130,7 +133,7 @@ _UNDERSTAND_TITLE = "理解问题"
 _CANNOT_ANSWER_TITLE = "判断能否回答"
 _ANSWER_TITLE = "整理回答"
 _TODAY_FOCUS_TITLE = "生成今日关注"
-_THRESHOLD_TITLE = "确认金额门槛"
+THRESHOLD_TITLE = "确认金额门槛"  # public: the conversation layer marks this step skipped when a caliber answers it
 _CALIBER_TITLE = "确认统计口径"
 _CRASHED_STEP_TITLE = "这一步出错"
 _CRASHED_STEP_DESCRIPTION = "处理时遇到异常，这一步未完成。"
@@ -678,7 +681,7 @@ class QueryLoopRunner:
                 if action == "ask":
                     ask = cast("AskNomination", nomination).ask
                     if ask.kind == "threshold":
-                        step_record.title = _THRESHOLD_TITLE
+                        step_record.title = THRESHOLD_TITLE
                         result = await self._threshold_ask(
                             db,
                             team_id=team_id,
@@ -1257,6 +1260,7 @@ class QueryLoopRunner:
         blocks: list[AgentUIBlock]
         page = _page_target(nomination.page)
         if page is not None:
+            # Only the page and what cannot be done here (ADR 0011 §1): never a list of what else the assistant can do.
             target, link = page
             body = _clean_detail(target.message) or "请前往对应页面操作。"
             blocks = [compose_notice(body, title="请到对应页面操作", tone="warning", actions=alternatives)]
@@ -1548,19 +1552,14 @@ def _last_refusal(observations: list[dict[str, object]], code: str) -> str | Non
     return None
 
 
-def _page_target(page: str | None) -> tuple[Any, Any] | None:
+def _page_target(page: str | None) -> tuple[PageTarget, ConversationLink] | None:
     if not page:
         return None
-    from app.services.assistant.write_catalogue import PAGE_BY_KEY
+    from app.schemas.assistant_conversation import ConversationLink
 
     target = PAGE_BY_KEY.get(page)
     if target is None:
         return None
-    from typing import cast
-
-    from app.schemas.assistant_conversation import ConversationLink
-    from app.services.assistant.write_catalogue import PageKey
-
     return target, ConversationLink(page=cast("PageKey", target.page), label=target.label)
 
 
@@ -1869,7 +1868,6 @@ def _verify_route_pages() -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
 
     from app.schemas.assistant_conversation import ConversationLink
     from app.services.agent.data.objects import RECORD_OBJECTS
-    from app.services.assistant.write_catalogue import PAGE_BY_KEY
 
     valid_pages = set(get_args(ConversationLink.model_fields["page"].annotation))
     route_to_page_key: dict[str, str] = {
@@ -1927,4 +1925,4 @@ def _links_from_results(results: list[Any]) -> list[dict[str, object]]:
     return links[:4]
 
 
-__all__ = ["QueryLoopRunner", "reanswer_actions"]
+__all__ = ["THRESHOLD_TITLE", "QueryLoopRunner", "reanswer_actions"]

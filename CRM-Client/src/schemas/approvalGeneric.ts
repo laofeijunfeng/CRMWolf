@@ -1,4 +1,5 @@
 import { AcquisitionSourceInfoSchema } from './acquisition-source'
+import { CustomerIndustryInfoSchema } from './customer'
 /**
  * Zod Schema - 通用审批（Generic Approval）类型
  *
@@ -64,6 +65,7 @@ export const ApprovalCustomerInfoSchema = z.object({
   public_id: z.string().min(1).optional(),
   account_name: z.string().min(1),
   industry: z.string().nullable().optional(),
+  industry_info: CustomerIndustryInfoSchema.nullable().optional(),
   city: z.string().nullable().optional(),
   company_scale: z.string().nullable().optional(),
   source: z.string().nullable().optional(),
@@ -142,6 +144,7 @@ export const ApprovalDetailSchema = z.object({
   application_number: z.string().min(1).optional(),
   entity_name: z.string().nullable().optional(),
   entity_amount: z.number().nullable().optional(),
+  product_name: z.string().nullable().optional(),
   actual_payer_name: z.string().nullable().optional(),
   customer_info: ApprovalCustomerInfoSchema.nullable().optional(),
   records: z.array(ApprovalRecordSchema),
@@ -216,6 +219,7 @@ export const ApprovalListItemSchema = z.object({
   application_number: z.string().min(1),
   entity_name: z.string().nullable(),
   entity_amount: z.number().nullable(),
+  product_name: z.string().nullable().optional(),
   actual_payer_name: z.string().nullable().optional(),
   license_status: LicenseApplicationStatusSchema.nullable().optional(),
   customer_info: ApprovalCustomerInfoSchema.nullable().optional(),

@@ -1,8 +1,9 @@
 /**
  * 单据抬头「所属业务旅程」链接（v2）
  *
- * 合同、回款计划、回款记录、发票的详情响应带四个只读字段；这里收成宿主直接能用的载荷：
- * 独立抽屉按客户路由打开旅程，旅程内的右栏直接退回旅程栈。
+ * 合同、回款计划、回款记录、发票的详情响应带四个只读字段；这里收成宿主直接能用的完整链接：
+ * 两把钥匙（客户 + 旅程）决定去哪条旅程，两个名字给并排路径抬头用。
+ * 独立抽屉在电脑端把它开在右栏，手机按客户路由跳转。
  */
 import type { DealJourneyLink, DealJourneyLinkPayload } from '@/types/dealJourneyLink'
 
@@ -28,9 +29,3 @@ export const toDealJourneyLink = (record: DealJourneyRefFields): DealJourneyLink
     customerName: record.deal_journey_customer_name ?? '',
   }
 }
-
-/** 发给宿主的载荷只要两把钥匙 */
-export const toDealJourneyLinkPayload = (link: DealJourneyLink): DealJourneyLinkPayload => ({
-  customerId: link.customerId,
-  journeyPublicId: link.journeyPublicId,
-})

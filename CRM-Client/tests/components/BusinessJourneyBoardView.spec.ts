@@ -34,6 +34,10 @@ const board = {
         win_probability: 70,
         expected_closing_date: '2026-10-31',
       },
+      contract_amount: 168000,
+      payment_remaining_amount: 168000,
+      payment_progress: 0,
+      hidden_metrics: [],
       contract_summary: { count: 1, signed_count: 0, amount: 168000 },
       payment_summary: {
         plan_count: 1,

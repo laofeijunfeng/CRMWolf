@@ -16,7 +16,6 @@
  * - ✅ Flexbox 高度管理
  */
 import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
-import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
@@ -50,8 +49,6 @@ import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCu
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
-import type { DealJourneyLinkPayload } from '@/types/dealJourneyLink'
-import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -438,14 +435,6 @@ const handleInvoiceDetailSheetVisibleChange = (visible: boolean): void => {
   if (!visible) {
     selectedInvoiceId.value = null
   }
-}
-
-const router = useRouter()
-
-/** 发票抬头「所属旅程」：关掉发票，去客户页的旅程页签 */
-const handleInvoiceViewJourney = (payload: DealJourneyLinkPayload): void => {
-  void router.push(dealJourneyRoute(payload))
-  handleInvoiceDetailSheetVisibleChange(false)
 }
 
 const handleInvoiceDetailRefresh = async (): Promise<void> => {
@@ -919,7 +908,6 @@ watchEffect(() => {
       :visible="invoiceDetailSheetVisible"
       @update:visible="handleInvoiceDetailSheetVisibleChange"
       @refresh="handleInvoiceDetailRefresh"
-      @view-journey="handleInvoiceViewJourney"
     />
   </div>
 </template>

@@ -1484,6 +1484,16 @@ class ConversationService:
             )
             if settled is not None:
                 return settled
+            settled = await self._settle_by_team_caliber(
+                db,
+                conversation,
+                entry,
+                result=result,
+                lease_version=lease_version,
+                authorization=authorization,
+            )
+            if settled is not None:
+                return settled
         if result.draft_task_public_id is not None:
             if result.draft_discarded:
                 if conversation.focused_task_public_id == result.draft_task_public_id:
@@ -1735,6 +1745,119 @@ class ConversationService:
             ),
         )
 
+    async def _settle_by_team_caliber(
+        self,
+        db: Session,
+        conversation: AssistantConversation,
+        entry: AssistantConversationEntry,
+        *,
+        result: LoopResult,
+        lease_version: int,
+        authorization: str | None,
+    ) -> ConversationReply | None:
+        """One caliber the team registered on the object and field a threshold card asks about answers it (CRM-306).
+
+        The admin's approval is what makes a caliber the team's (ADR 0011 §3). This runs the same deterministic
+        execution a click runs, with the caller's own permissions and this question's own query template; only
+        the threshold comes from the registration. When nothing, or two calibers, are registered, or the
+        execution fails, the ordinary card stays answerable, so the question is never lost.
+        """
+
+        from app.services.agent.data.contracts import MeasureResult
+        from app.services.agent.data.measures import mark_registered_threshold
+        from app.services.agent.data.tools import DataReadTools
+        from app.services.agent.tools.base import AgentToolContext
+        from app.services.assistant.loop.composer import compose_measure_blocks, compose_text_block
+        from app.services.assistant.loop.contracts import AggregateCall, IssuedLoopClarification
+        from app.services.assistant.loop.runner import THRESHOLD_TITLE, reanswer_actions
+        from app.services.assistant.loop.tools import LoopToolExecutor, trace_call
+        from app.services.assistant.metric_requests import registered_calibers
+
+        if result.clarification is None:
+            return None
+        try:
+            record = IssuedLoopClarification.model_validate(result.clarification, strict=False)
+        except ValidationError:
+            return None
+        template = record.query_template
+        calibers = registered_calibers(
+            db, team_id=conversation.team_id, resource=template.resource, field=record.threshold_field
+        )
+        if len(calibers) != 1:
+            return None
+        caliber = calibers[0]
+        started = monotonic()
+        deadline_at = started + 5
+        tool_context = AgentToolContext(
+            db=db,
+            team_id=conversation.team_id,
+            user_id=conversation.user_id,
+            session_id=conversation.id,
+            authorization=authorization or "",
+            permission_codes=frozenset(
+                self._user_permission_codes(db, team_id=conversation.team_id, user_id=conversation.user_id)
+            ),
+            deadline_at=deadline_at,
+        )
+        try:
+            executed = await LoopToolExecutor(DataReadTools()).execute(
+                AggregateCall(
+                    tool="aggregate", query=template.model_copy(update={"threshold": caliber.query.threshold})
+                ),
+                tool_context,
+                deadline_at=deadline_at,
+            )
+        except Exception:
+            db.rollback()
+            logger.warning("assistant team caliber execution failed: entry=%s", entry.public_id, exc_info=True)
+            return None
+        if not executed.ok or not isinstance(executed.result, MeasureResult):
+            db.rollback()
+            logger.warning("assistant team caliber calculation failed: code=%s", executed.error_code)
+            return None
+        # The card the owner never saw is recorded as skipped, and the caliber's own calculation is a step.
+        # The runner closes that step as COMPLETED once the candidates exist, so it is found by its title.
+        trace = list(result.trace)
+        if trace and trace[-1].title == THRESHOLD_TITLE and trace[-1].status != "SKIPPED":
+            trace[-1] = trace[-1].model_copy(
+                update={"status": "SKIPPED", "description": f"门槛按团队登记口径「{caliber.title}」"}
+            )
+        trace.append(
+            LoopTraceStep(
+                step=len(trace) + 1,
+                title=_TEAM_CALIBER_TITLE,
+                status="COMPLETED",
+                description=caliber.definition,
+                elapsed_ms=int((monotonic() - started) * 1000),
+                tool_ms=executed.elapsed_ms,
+                calls=[trace_call(executed, call_index=0)],
+            )
+        )
+        text = _TEAM_CALIBER_NOTE.format(title=caliber.title, definition=caliber.definition)
+        settled = result.model_copy(
+            update={
+                "kind": "answer",
+                "text": text,
+                "blocks": [
+                    compose_text_block(text, block_id="b_threshold_text"),
+                    *compose_measure_blocks(
+                        mark_registered_threshold(executed.result), block_id="b_threshold_measure"
+                    ),
+                ],
+                "trace": trace,
+                "process_steps": [process_item_from_trace_step(step).model_dump(mode="json") for step in trace],
+                "suggested_actions": reanswer_actions(entry.public_id),
+                "clarification": None,
+                "loop_actions": {"read_only": True, "team_caliber": caliber.public_id},
+            }
+        )
+        # The card step and the caliber step are one attempt: the ask's own trace is replaced in place, not
+        # archived as an earlier attempt.
+        entry.command_json = {
+            **entry.command_json,
+            "loop_trace": [step.model_dump(mode="json") for step in trace],
+        }
+        return self._finish_loop_result(db, conversation, entry, settled, lease_version=lease_version)
     def _loop_stop_check(
         self, db: Session, conversation: AssistantConversation, entry: AssistantConversationEntry
     ) -> Callable[[], bool] | None:
@@ -1804,7 +1927,8 @@ class ConversationService:
             result.kind == "cannot_answer"
             or (result.kind == "answer" and bool(result.loop_actions.get("uncovered_question")))
         ) and result.outcome_reason in UNCOVERED_REASONS:
-            # The copy already tells the owner this was noted; the row is what makes that true.
+            # Derived directly from result.trace so both normal and page-linked cannot_answer branches carry tags.
+            from app.services.assistant.tagging import tags_for_trace
             from app.services.assistant.uncovered_questions import record_uncovered_question
 
             record_uncovered_question(
@@ -1816,6 +1940,7 @@ class ConversationService:
                 reason=str(result.outcome_reason),
                 detail=result.outcome_detail,
                 question=entry.user_text or "",
+                tags=tags_for_trace(result.trace),
             )
         return command, (result.text or "已处理。")
 
@@ -1839,6 +1964,7 @@ class ConversationService:
             lease_version=lease_version,
             reply_category=None,
         )
+
 
     def _finish_root_failure(
         self,
@@ -3317,6 +3443,8 @@ def _process_summary(steps: list[dict[str, object]]) -> tuple[str, int]:
 
 _PROCESS_TITLE = "查了什么"
 _PREFERENCE_CALIBER_TITLE = "按你的偏好取口径"
+_TEAM_CALIBER_TITLE = "按团队登记口径计算"
+_TEAM_CALIBER_NOTE = "按团队登记口径「{title}」（{definition}）计算。"
 _PREFERENCE_DEFAULT = "preference_default"
 
 

@@ -19,6 +19,7 @@ import {
   RootDecisionSchema
 } from '../agent-contracts'
 import { ConversationMessageSchema } from '../assistant-contracts'
+import { isAgentEntityOpenable } from '@/components/agent/agentEntityNavigation'
 
 const fixturePath = resolve(
   process.cwd(),
@@ -240,6 +241,43 @@ describe('CRM Agent frozen contracts', () => {
       total: 1,
       items: [{ entity_ref: { ...entityRef, result_set_id: null } }]
     }).success).toBe(true)
+  })
+
+  it('renders a result table whose rows point at a read-only object such as a business journey', () => {
+    // CRM-305: record tables carry an entity ref on the first cell; an unknown resource used to degrade the
+    // whole composite block to 「这部分内容暂时无法显示」 instead of showing the numbers.
+    const journeyTable = {
+      id: 'b_table',
+      type: 'table',
+      columns: [
+        { key: 'name', label: '旅程名称', align: 'left' },
+        { key: 'contract_amount', label: '合同金额', align: 'left' }
+      ],
+      rows: [
+        {
+          id: 'row_0',
+          cells: [
+            {
+              column_key: 'name',
+              value: { kind: 'text', value: '宁德时代', display: '宁德时代', currency: null },
+              entity_ref: { ref_id: 'eref_1', resource: 'business_journey', public_id: 'djy_1', display_name: '宁德时代', result_set_id: null }
+            },
+            { column_key: 'contract_amount', value: { kind: 'money', value: 548000, display: '¥548,000.00', currency: 'CNY' } }
+          ]
+        }
+      ],
+      caption: '来源：业务旅程；共 1 条。',
+      provenance: {
+        metric_definition: '业务旅程明细：按登记字段返回记录，不做汇总',
+        time_window: { start: '2026-12-24', end: '2026-12-24', grain: 'day', label: '截至 2026-12-24' },
+        scope_label: '团队全部数据',
+        scope_clipped: false,
+        verify_route: { name: 'BusinessJourneys', query: { scope: 'team' } }
+      }
+    }
+
+    expect(AgentUIBlockSchema.safeParse(journeyTable).success).toBe(true)
+    expect(isAgentEntityOpenable({ resource: 'business_journey' })).toBe(false)
   })
 
   it('parses server-issued opportunity navigation attributes in a receipt', () => {

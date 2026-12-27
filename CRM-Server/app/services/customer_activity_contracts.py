@@ -17,6 +17,7 @@ class CustomerActivitySubmissionSource(StrEnum):
     ASSISTANT_2 = "ASSISTANT_2"
     FORM = "FORM"
     CUTOVER_MIGRATION = "CUTOVER_MIGRATION"
+    AUTOMATION = "AUTOMATION"
 
 
 class CustomerActivityProcessingStatus(StrEnum):

@@ -10,6 +10,8 @@ import type {
   ConventionView,
   FeedbackSharing
 } from '@/schemas/assistantSettings'
+import { listMyMetricRequests } from '@/api/assistantMetricRequests'
+import type { MetricRequestStatus, MetricRequestView } from '@/schemas/assistantMetricRequest'
 import { assistantApiErrorDetail, assistantApiErrorStatus } from '@/components/sales-assistant/assistantApiError'
 import { InputField, SelectField, StatusBadge, TextareaField } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
@@ -117,10 +119,23 @@ const editorBusy = ref<'save' | 'publish' | null>(null)
 const busyConventionId = ref<string | null>(null)
 const conventionError = ref<{ publicId: string; message: string } | null>(null)
 
+// ===== 我的口径申请 =====
+const metricRequestsState = ref<LoadState>('idle')
+const metricRequests = ref<MetricRequestView[]>([])
+const METRIC_REQUEST_LOAD_FAILED = '口径申请加载失败'
+/** 申请状态映射到通用状态域：待处理 = pending、已生效 = success、未通过 = danger、已停用 = inactive。 */
+const METRIC_REQUEST_STATUS: Readonly<Record<MetricRequestStatus, { tone: string; label: string }>> = {
+  PENDING: { tone: 'pending', label: '待处理' },
+  APPROVED: { tone: 'success', label: '已生效' },
+  REJECTED: { tone: 'danger', label: '未通过' },
+  RETIRED: { tone: 'inactive', label: '已停用' }
+}
+
 const closeGuardPending = ref(false)
 let meaningRowSeq = 0
 let preferenceRequestSeq = 0
 let conventionRequestSeq = 0
+let metricRequestSeq = 0
 
 const preferencesLoading = computed(() => (
   preferencesState.value === 'loading' || termsState.value === 'loading'
@@ -503,6 +518,27 @@ const setTab = async (value: unknown): Promise<void> => {
   activeTab.value = value
 }
 
+// ===== 我的口径申请：读取 =====
+const loadMetricRequests = async (): Promise<void> => {
+  const seq = ++metricRequestSeq
+  metricRequestsState.value = 'loading'
+  try {
+    const list = await listMyMetricRequests()
+    if (seq !== metricRequestSeq) return
+    metricRequests.value = list
+    metricRequestsState.value = 'ready'
+  } catch {
+    if (seq !== metricRequestSeq) return
+    metricRequestsState.value = 'error'
+  }
+}
+
+/** 管理员写的那句话按处理结果称呼：未通过、停用，或通过时的备注。 */
+const noteLabel = (item: MetricRequestView): string => {
+  if (item.status === 'REJECTED') return '未通过原因'
+  return item.status === 'RETIRED' ? '停用原因' : '处理备注'
+}
+
 // ===== 打开与关闭 =====
 const reset = (): void => {
   preferencesState.value = 'idle'
@@ -518,6 +554,8 @@ const reset = (): void => {
   meaningsError.value = ''
   preferenceError.value = ''
   conventionError.value = null
+  metricRequestsState.value = 'idle'
+  metricRequests.value = []
   savedSnapshot.value = snapshot()
 }
 
@@ -540,6 +578,7 @@ watch(() => props.open, (open) => {
   reset()
   void loadPreferences()
   void loadConventions()
+  void loadMetricRequests()
 }, { immediate: true })
 </script>
 
@@ -549,7 +588,7 @@ watch(() => props.open, (open) => {
       <DialogHeader>
         <DialogTitle>我的偏好与团队约定</DialogTitle>
         <DialogDescription class="sr-only">
-          偏好只对你自己生效；团队约定由管理员维护，发布后对全团队生效。
+          偏好只对你自己生效；团队约定由管理员维护，发布后对全团队生效；口径申请是你提交给管理员的登记请求，通过后对全团队生效。
         </DialogDescription>
       </DialogHeader>
 
@@ -845,6 +884,58 @@ watch(() => props.open, (open) => {
               </li>
             </ul>
           </template>
+        </section>
+
+        <!-- 我的口径申请 -->
+        <section
+          class="grid min-w-0 content-start gap-space-4 rounded-lg border border-hairline p-space-4 sm:col-span-2"
+          :aria-labelledby="`${labelIdPrefix}-metric-requests-title`"
+        >
+          <div class="grid gap-space-1">
+            <h3 :id="`${labelIdPrefix}-metric-requests-title`" class="m-0 text-body-strong text-foreground">我的口径申请</h3>
+            <p class="m-0 text-caption text-muted-foreground">在助手里点「把这个口径登记成常用指标」提交的申请。管理员通过后全团队按它计算；这里只有你自己的。</p>
+          </div>
+
+          <div v-if="metricRequestsState === 'loading'" class="grid gap-space-3" aria-busy="true" aria-label="正在加载我的口径申请">
+            <Skeleton class="h-space-8" />
+            <Skeleton class="h-space-8" />
+          </div>
+
+          <div v-else-if="metricRequestsState === 'error'" class="grid justify-items-start gap-space-2" role="alert">
+            <p class="m-0 text-caption text-tone-danger">{{ METRIC_REQUEST_LOAD_FAILED }}</p>
+            <Button type="button" variant="outline" size="sm" @click="loadMetricRequests">重试</Button>
+          </div>
+
+          <p
+            v-else-if="metricRequests.length === 0"
+            class="m-0 text-caption text-muted-foreground"
+            data-testid="metric-requests-empty"
+          >还没有提交过口径申请</p>
+
+          <ul v-else class="m-0 grid list-none gap-space-2 p-0" data-testid="metric-request-list">
+            <li
+              v-for="item in metricRequests"
+              :key="item.public_id"
+              class="grid gap-space-2 rounded-lg border border-hairline p-space-3 sm:flex sm:items-start sm:justify-between sm:gap-space-3"
+              :data-request-status="item.status"
+            >
+              <div class="grid min-w-0 gap-space-1">
+                <span class="min-w-0 break-words text-body font-medium text-foreground">{{ item.title }}</span>
+                <span class="min-w-0 text-caption text-muted-foreground [overflow-wrap:anywhere]">{{ item.definition_text }}</span>
+                <span
+                  v-if="item.admin_note"
+                  class="min-w-0 text-caption text-muted-foreground [overflow-wrap:anywhere]"
+                  data-testid="metric-request-note"
+                >{{ noteLabel(item) }}：{{ item.admin_note }}</span>
+              </div>
+              <StatusBadge
+                type="generic"
+                :status="METRIC_REQUEST_STATUS[item.status].tone"
+                :label="METRIC_REQUEST_STATUS[item.status].label"
+                size="small"
+              />
+            </li>
+          </ul>
         </section>
       </div>
     </DialogContent>

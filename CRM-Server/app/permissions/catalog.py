@@ -297,6 +297,19 @@ OPT_IN_CODES: frozenset[str] = frozenset({"assistant:commands:reconcile:team"})
 
 CATALOG_CODES: frozenset[str] = frozenset(entry.code for entry in PERMISSIONS)
 
+# 开票抬头读取：任一权限码即可读取抬头（发票查看 / 抬头管理 / 改自己客户的开票部署信息）；助手登记与接口共用。
+INVOICE_TITLE_READ_CODES: frozenset[str] = frozenset(
+    {
+        "invoice:view:all",
+        "invoice:view:own",
+        "customer:billing_edit:all",
+        "invoice:title:create",
+        "invoice:title:edit",
+        "invoice:title:set_default",
+        "invoice:title:delete",
+    }
+)
+
 
 def catalog_groups() -> list[tuple[PermissionGroup, list[PermissionEntry]]]:
     """按角色页顺序分组: 分组按 GROUPS, 组内数据范围在前、功能开关在后。"""

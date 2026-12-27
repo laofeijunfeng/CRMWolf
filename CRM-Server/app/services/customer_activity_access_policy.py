@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from app.crud.customer import customer_crud
 from app.crud.customer_member import ACCESS_LEVEL_RANK, customer_member_crud
 from app.models.customer import CustomerMember
+from app.services.write_policy import WRITE_PERMISSIONS
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -29,7 +30,7 @@ class CustomerActivityAccessDeniedError(CustomerActivityAccessError):
 
 
 class CustomerActivityAccessPolicy:
-    """Resolve one team-owned customer and enforce the canonical activity-write rule."""
+    """Resolve one team-owned customer and enforce the canonical activity-write rule (write policy)."""
 
     def resolve_customer(
         self,
@@ -48,7 +49,9 @@ class CustomerActivityAccessPolicy:
         if customer is None:
             raise CustomerActivityCustomerNotFoundError("customer not found")
 
-        if "customer:follow_up:all" in permission_codes:
+        # (own, all) as the write policy declares them; a collaborator's membership sits between the two.
+        own_code, all_code = WRITE_PERMISSIONS["customer_activity"]
+        if all_code in permission_codes:
             return customer
         if customer_member_crud.has_access(
             db=db,
@@ -58,7 +61,7 @@ class CustomerActivityAccessPolicy:
             required_level="FOLLOW_UP",
         ):
             return customer
-        if customer.owner_id == str(user_id) and "customer:follow_up:own" in permission_codes:
+        if customer.owner_id == str(user_id) and own_code in permission_codes:
             return customer
 
         raise CustomerActivityAccessDeniedError("customer activity access denied")

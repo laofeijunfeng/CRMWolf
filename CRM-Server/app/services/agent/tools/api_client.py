@@ -18,11 +18,16 @@ class CRMAPIClientError(Exception):
 
 
 class InternalCRMAPIClient:
-    def __init__(self, base_url: str | None = None, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        timeout: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         settings = get_settings()
         self.base_url = (base_url or settings.AGENT_INTERNAL_API_BASE_URL).rstrip("/")
         self.timeout = timeout
-
+        self.transport = transport
     async def request(
         self,
         method: str,
@@ -38,7 +43,10 @@ class InternalCRMAPIClient:
             headers["Idempotency-Key"] = idempotency_key
         url = f"{self.base_url}/{path.lstrip('/')}"
 
-        async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
+        client_kwargs: dict[str, object] = {"timeout": self.timeout, "trust_env": False}
+        if self.transport is not None:
+            client_kwargs["transport"] = self.transport
+        async with httpx.AsyncClient(**client_kwargs) as client:  # type: ignore[arg-type]
             response = await client.request(method, url, headers=headers, params=params, json=json)
 
         if response.status_code >= 400:

@@ -37,6 +37,10 @@ const journeyFixture: BusinessJourneyListItem = {
   product_name: 'CRM 企业版',
   created_time: '2026-09-01T00:00:00',
   expected_closing_date: '2026-10-01',
+  contract_amount: null,
+  payment_remaining_amount: null,
+  payment_progress: null,
+  hidden_metrics: ['contract', 'payment'],
   contract_summary: { count: 0, signed_count: 0, amount: 0 },
   payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
 }
@@ -173,6 +177,10 @@ describe('BusinessJourneyTableView layout', () => {
   it('renders contract amount, remaining amount and payment progress right after the opportunity amount', () => {
     const wrapper = mountJourneyTable([{
       ...journeyFixture,
+      contract_amount: 548000,
+      payment_remaining_amount: 192000,
+      payment_progress: 65,
+      hidden_metrics: [],
       contract_summary: { count: 1, signed_count: 1, amount: 548000 },
       payment_summary: { plan_count: 2, record_count: 1, planned_amount: 548000, paid_amount: 356000, remaining_amount: 192000 },
     }])
@@ -200,6 +208,10 @@ describe('BusinessJourneyTableView layout', () => {
   it('shows a dash and no progress bar when the journey has a contract but no payment plan', () => {
     const wrapper = mountJourneyTable([{
       ...journeyFixture,
+      contract_amount: 100000,
+      payment_remaining_amount: null,
+      payment_progress: null,
+      hidden_metrics: [],
       contract_summary: { count: 1, signed_count: 0, amount: 100000 },
       payment_summary: { plan_count: 0, record_count: 0, planned_amount: 0, paid_amount: 0, remaining_amount: 0 },
     }])

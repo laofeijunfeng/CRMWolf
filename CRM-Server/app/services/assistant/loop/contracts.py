@@ -25,6 +25,7 @@ from app.services.agent.query.schemas import QueryContractModel
 from app.services.agent.ui.schemas import AgentUIAction, AgentUIBlock
 from app.services.assistant.contracts import EntityKind
 from app.services.assistant.reply_cards import ReplyCategory
+from app.services.write_policy import NominationRejection, PageKey
 
 LoopAction: TypeAlias = Literal[
     "call_tools",
@@ -33,8 +34,8 @@ LoopAction: TypeAlias = Literal[
     "ask",
     "cannot_answer",
 ]
-# Unopened writes: the model may only name a page target; copy and link come from the server table.
-PageKey: TypeAlias = Literal["leads", "payments", "contracts", "invoices", "customers", "follow_up_tasks"]
+
+# Unopened writes: the model may only name a page the write policy lists; copy and link come from the same table.
 
 
 class QueryRecordsCall(QueryContractModel):
@@ -404,6 +405,8 @@ class LoopTraceToolCall(BaseModel):
     error_code: str | None = Field(default=None, max_length=64)
     # User-facing sentence; raw exception text never reaches this field.
     error_message: str | None = Field(default=None, max_length=300)
+    # Optional CRM-305 tag snapshot (CRM-307); older stored records omit it and stay readable.
+    tags: dict[str, list[str]] | None = None
 
 
 class LoopTraceStep(BaseModel):
@@ -418,6 +421,8 @@ class LoopTraceStep(BaseModel):
     model_ms: int = 0
     tool_ms: int = 0
     rejected: bool = False
+    # Why the server rejected the nomination on this step (CRM-306); None for every other step.
+    rejection_code: NominationRejection | None = None
     calls: list[LoopTraceToolCall] = Field(default_factory=list)
     model_calls: list[LoopTraceModelCall] = Field(default_factory=list)
 
@@ -460,8 +465,14 @@ class LoopResult(BaseModel):
     draft_task_public_id: str | None = None
     draft_discarded: bool = False
 
-# The two「没覆盖的问题」reasons: what the data layer cannot express today, counted separately from the rest.
-UNCOVERED_REASONS: tuple[str, ...] = ("not_in_crm", "unsupported_combination")
+# All five cannot_answer reasons are recorded into the uncovered-questions workflow (CRM-307).
+UNCOVERED_REASONS: tuple[str, ...] = (
+    "not_in_crm",
+    "unsupported_combination",
+    "permission_denied",
+    "not_found",
+    "out_of_scope",
+)
 
 
 

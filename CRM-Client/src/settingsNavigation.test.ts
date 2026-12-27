@@ -14,17 +14,18 @@ describe('settings navigation registry', () => {
     expect(account?.requiredAnyPermissions).toEqual([])
   })
 
-  it('places reminder rules after approval flows and keeps them out of the canvas page', () => {
-    const item = getSettingsNavigationItem('reminder-rules')
+  it('places automation after approval flows and enforces explicit automation:read without owner bypass', () => {
+    const item = getSettingsNavigationItem('automation')
     const ids = SETTINGS_NAVIGATION.map(entry => entry.id)
     expect(item).toMatchObject({
-      label: '提醒规则',
-      path: '/settings/reminder-rules',
+      label: '自动化',
+      path: '/settings/automation',
       group: 'business',
       requiredAnyPermissions: ['automation:read'],
       allowOwnerBypass: false,
     })
-    expect(ids.indexOf('reminder-rules')).toBe(ids.indexOf('approval-flows') + 1)
+    expect(getSettingsNavigationItem('reminder-rules')).toBeUndefined()
+    expect(ids.indexOf('automation')).toBe(ids.indexOf('approval-flows') + 1)
   })
 
   it('removes the new approval workflow entry and preserves the original approval route', () => {
@@ -41,10 +42,17 @@ describe('settings navigation registry', () => {
       allowOwnerBypass: false,
     })
   })
-  it('removes the retired run log without changing the active integration navigation order', () => {
+  it('removes the retired run log and keeps the active integration navigation order with uncovered-questions', () => {
     expect(getSettingsNavigationItem('agent-run-log')).toBeUndefined()
     const ids = SETTINGS_NAVIGATION.filter(item => item.group === 'integration').map(item => item.id)
-    expect(ids).toEqual(['ai', 'notifications', 'integrations', 'metric-requests'])
+    expect(ids).toEqual(['ai', 'notifications', 'integrations', 'metric-requests', 'uncovered-questions'])
+    expect(getSettingsNavigationItem('uncovered-questions')).toMatchObject({
+      path: '/settings/uncovered-questions',
+      requiredAnyPermissions: ['ai:manage', 'system:config'],
+      scope: 'team',
+      requiresTeam: true,
+      allowOwnerBypass: false,
+    })
   })
 
 

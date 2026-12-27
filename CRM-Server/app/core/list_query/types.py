@@ -47,6 +47,17 @@ DEFAULT_OPS: dict[str, frozenset[str]] = {
     "date": frozenset({"eq", "before", "after", "between", "is_empty", "is_not_empty"}) | DATE_PRESET_OPS,
     "number": frozenset({"eq", "neq", "gt", "gte", "lt", "lte", "is_empty", "is_not_empty"}),
 }
+NUMBER_OPS_WITH_BETWEEN: tuple[str, ...] = (
+    "eq",
+    "neq",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "between",
+    "is_empty",
+    "is_not_empty",
+)
 
 
 class FilterCondition(BaseModel):

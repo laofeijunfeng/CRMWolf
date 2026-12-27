@@ -42,6 +42,7 @@ import {
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
+  DetailSheetBar,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetSkeleton,
@@ -551,9 +552,11 @@ function clearSelectedTask(): void {
   detailError.value = null
 }
 
+// 抽屉关掉后焦点回到「行」本身（tr 带 tabindex=-1，焦点环画在整行），不回到行里那个隐藏的
+// 「查看…详情」按钮——否则它按 focus-visible 露出来，单号格里会多出一枚文字按钮。
 function getVisibleDetailTriggers(): HTMLElement[] {
   const desktopTriggers = Array.from(document.querySelectorAll<HTMLElement>(
-    'table.data-table .data-table-row-detail-trigger'
+    'table.data-table tbody tr.data-table-row'
   ))
   const desktopTable = document.querySelector<HTMLTableElement>('table.data-table')
   const desktopVisible = desktopTable === null
@@ -1376,6 +1379,9 @@ watchEffect(() => {
           </Button>
         </template>
       </MobileDetailBar>
+
+      <!-- 桌面关闭行：行首「×」+ 发丝线，所有一级抽屉同一格 -->
+      <DetailSheetBar close-label="关闭客户追踪详情" @close="handleTrackingSheetOpenChange(false)" />
 
       <!-- 桌面纸面顶栏：< 768px 整块隐藏，由移动顶栏与属性卡承担 -->
       <DetailSheetHead>

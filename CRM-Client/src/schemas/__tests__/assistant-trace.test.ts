@@ -55,6 +55,7 @@ const entryTrace = {
     model_ms: 1000,
     tool_ms: 3200,
     rejected: false,
+    rejection_code: null,
     calls: [{ ...toolCall, attempt: 1, status: 'FAILED', error_code: 'UPSTREAM_TIMEOUT', error_message: '这一步查询超时' }, { ...toolCall, attempt: 2 }],
     model_calls: [{ stage: 'nominate', model: 'glm-4.6', duration_ms: 1000, result: 'success', code: null }],
   }],
@@ -92,6 +93,16 @@ describe('entry trace', () => {
     const unrecorded = EntryTraceSchema.parse({ ...entryTrace, outcome: null, outcome_reason: null, elapsed_ms: 0, steps: [], previous: [] })
     expect(unrecorded.steps).toEqual([])
     expect(EntryTraceSchema.parse({ ...entryTrace, outcome: 'cannot_answer', outcome_reason: 'not_in_crm' }).outcome_reason).toBe('not_in_crm')
+
+    // A step the server rejected keeps one fixed cause next to the sentence (CRM-306).
+    const rejected = EntryTraceSchema.parse({
+      ...entryTrace,
+      steps: [{ ...entryTrace.steps[0], status: 'FAILED', rejected: true, rejection_code: 'ROLE_DENIED' }],
+    })
+    expect(rejected.steps[0]?.rejection_code).toBe('ROLE_DENIED')
+    expect(EntryTraceSchema.safeParse({
+      ...entryTrace, steps: [{ ...entryTrace.steps[0], rejection_code: 'NOT_A_CAUSE' }],
+    }).success).toBe(false)
   })
 
   it('rejects fields and outcomes outside the contract', () => {

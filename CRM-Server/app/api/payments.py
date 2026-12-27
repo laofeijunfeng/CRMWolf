@@ -49,7 +49,7 @@ from app.models.command_execution import CommandExecutionStatus
 from app.models.invoice import InvoiceApplicationStatus
 from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 from app.models.user import User
-from app.schemas.command import CommandEffect, CommandResource
+from app.schemas.command import CommandEffect, CommandExecutionResponse, CommandResource
 from app.schemas.list_export import PaymentPlanListExportRequest, PaymentRecordListExportRequest
 from app.schemas.payment import (
     ContractPaymentSummary,
@@ -868,7 +868,7 @@ def _validate_payment_commission_member(
 
 @router.post(
     "/contracts/{contract_id}/payment-plans",
-    response_model=list[PaymentPlanResponse],
+    response_model=list[PaymentPlanResponse] | CommandExecutionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="创建回款计划",
     description="为指定合同创建回款计划\uff0c支持批量创建多个阶段。只有已签署的合同可以创建回款计划\uff0c所有阶段的计划金额之和不能超过合同总金额。返回创建成功的回款计划列表。",
@@ -878,34 +878,120 @@ async def create_payment_plans(
     plans_data: PaymentPlanBatchCreate,
     team_id: int = _team_dependency,
     current_user: User = _create_plan_permission,
-    db: Session = _db_dependency
-) -> list[PaymentPlanResponse]:
+    db: Session = _db_dependency,
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> list[PaymentPlanResponse] | CommandExecutionResponse:
+    """Create a contract's payment plans; a named operation records its outcome for a later query (CRM-306).
+
+    With command headers the plans and the command record commit together, so a retry that lost its
+    response reads the first batch instead of creating a second one. Without them the response keeps its
+    historical shape for existing scripts.
+    """
+    if not isinstance(operation_id, str):
+        operation_id = None
+    elif not operation_id.strip() or len(operation_id.strip()) > 64:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="X-Operation-Id 必须为 1-64 个字符")
+    else:
+        operation_id = operation_id.strip()
+    if not isinstance(idempotency_key, str):
+        idempotency_key = None
+    elif not idempotency_key.strip() or len(idempotency_key.strip()) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key 必须为 1-128 个字符",
+        )
+    else:
+        idempotency_key = idempotency_key.strip()
+    if not isinstance(correlation_id, str):
+        correlation_id = None
     contract = check_contract_edit_permission(contract_id, team_id, current_user, db)
 
-    from app.models.contract import ContractStatus
-    if contract.status != ContractStatus.SIGNED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"只有已签署的合同可以创建回款计划\uff0c当前状态: {contract.status}"
-        )
-    from app.crud.contract_revoke import contract_revoke_crud
-    if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该合同存在审批中的撤销申请，审批结束前不能创建回款计划",
-        )
-
+    execution = None
+    if operation_id is not None or idempotency_key is not None:
+        try:
+            execution, replay = command_execution_service.begin(
+                db,
+                team_id=team_id,
+                actor_id=str(current_user.id),
+                command_type="PAYMENT_PLAN_CREATE",
+                resource_type="CONTRACT",
+                resource_public_id=str(contract_id),
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                fingerprint=request_fingerprint({
+                    "contract_id": contract_id,
+                    "plans": [plan.model_dump(mode="json") for plan in plans_data.plans],
+                }),
+                correlation_id=correlation_id,
+            )
+        except CommandIdempotencyConflict as exc:
+            db.rollback()
+            # The key already landed another request: name that operation so the caller reads its result back.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"operation_id": exc.operation_id, "message": str(exc)},
+            ) from exc
+        except CommandAlreadyInProgress as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_202_ACCEPTED,
+                detail={"operation_id": str(exc), "message": "回款计划创建正在处理中\uff0c请查询操作结果"},
+            ) from exc
+        except CommandOperationConflict as exc:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        if replay:
+            # The first attempt's outcome, whatever it was; never a second batch.
+            db.rollback()
+            return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
     try:
-        plans = payment_plan_crud.batch_create(db, contract_id, plans_data.plans, str(current_user.id), team_id)
+        # A replay answers from the record; only a request that will write meets the contract's current preconditions.
+        from app.models.contract import ContractStatus
+        if contract.status != ContractStatus.SIGNED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"只有已签署的合同可以创建回款计划，当前状态: {contract.status}"
+            )
+        from app.crud.contract_revoke import contract_revoke_crud
+        if contract_revoke_crud.get_pending(db, team_id, contract.id) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="该合同存在审批中的撤销申请，审批结束前不能创建回款计划",
+            )
+        plans = payment_plan_crud.batch_create(
+            db, contract_id, plans_data.plans, str(current_user.id), team_id, commit=execution is None
+        )
         invoice_view = _invoice_view(db, current_user, team_id)
         _attach_payment_plan_trade_party_names(db, plans, team_id=team_id, viewer_id=current_user.id)
-        return [_payment_plan_response(plan, invoice_view) for plan in plans]
+        responses = [_payment_plan_response(plan, invoice_view) for plan in plans]
+        if execution is not None:
+            # The result a retry reads back is written in the same transaction as the plans.
+            command_execution_service.succeed(
+                db,
+                execution,
+                data=[response.model_dump(mode="json") for response in responses],
+                resource=CommandResource(type="CONTRACT", public_id=str(contract_id)),
+                effects=[
+                    CommandEffect(type="PAYMENT_PLAN", public_id=str(plan.id), status="CREATED") for plan in plans
+                ],
+                correlation_id=correlation_id,
+            )
+            db.commit()
+            return CommandExecutionResponse.model_validate(command_execution_service.to_response_payload(execution))
+        return responses
+    except HTTPException:
+        db.rollback()  # the pending command row begin() flushed leaves with the refusal
+        raise
     except ValueError as e:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         ) from e
     except Exception as e:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"创建回款计划失败: {e!s}"
@@ -1124,6 +1210,7 @@ def get_payment_plan_badge_counts(
     - pending_approval_me: 待我审批的数量\uff08与审批中心一致\uff09
     """
     from sqlalchemy import or_
+
     from app.models.contract import Contract
 
     own_user_id = require_view_scope_user_id(db, current_user, team_id, "payment", missing_detail="没有查看回款计划的权限")

@@ -2,6 +2,14 @@ import { z } from 'zod'
 
 /** `GET /v1/assistant/conversation/entries/{entry_id}/trace`: the read-only trace of one assistant entry. */
 
+export const AssistantTagSetSchema = z.object({
+  objects: z.array(z.string()).default([]),
+  fields: z.array(z.string()).default([]),
+  calibers: z.array(z.string()).default([]),
+  permissions: z.array(z.string()).default([])
+}).strict()
+export type AssistantTagSet = z.infer<typeof AssistantTagSetSchema>
+
 const LoopTraceCallStatusSchema = z.enum(['RUNNING', 'COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED'])
 
 /** One executed tool call. A retry is a second record with the same `call_index` and `attempt = 2`. */
@@ -48,6 +56,8 @@ export const LoopTraceStepSchema = z.object({
   model_ms: z.number().int(),
   tool_ms: z.number().int(),
   rejected: z.boolean(),
+  /** Why the server rejected a nomination on this step (CRM-306); null for every other step. */
+  rejection_code: z.enum(['UNKNOWN_CAPABILITY', 'ROLE_DENIED', 'READ_ONLY_TURN', 'READ_BEFORE_WRITE']).nullable(),
   calls: z.array(LoopTraceToolCallSchema),
   model_calls: z.array(LoopTraceModelCallSchema)
 }).strict()
@@ -80,7 +90,8 @@ export const EntryTraceSchema = z.object({
   invalid_steps: z.number().int(),
   /** Model calls stay on the step that made them; the view does not repeat them at the top level. */
   steps: z.array(LoopTraceStepSchema),
-  previous: z.array(LoopTraceAttemptSchema)
+  previous: z.array(LoopTraceAttemptSchema),
+  tags: AssistantTagSetSchema.default({ objects: [], fields: [], calibers: [], permissions: [] })
 }).strict()
 export type EntryTrace = z.infer<typeof EntryTraceSchema>
 export type LoopTraceOutcome = z.infer<typeof LoopTraceOutcomeSchema>

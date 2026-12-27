@@ -26,6 +26,7 @@ from app.models.user import User, UserStatus
 from app.schemas.opportunity import LicenseTypeEnum, OpportunityCreate, PurchaseTypeEnum
 from app.services.assistant.crm_proposal_commands import _customer, _user, source_activity
 from app.services.pricing import pricing_service
+from app.services.write_policy import WRITE_PERMISSIONS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Query, Session
@@ -107,8 +108,8 @@ def _authority(db: Session, task: AssistantTask, candidate: dict[str, Any]) -> t
         actor = _user(db, task)
     except PermissionError as exc:
         raise _error(str(exc)) from exc
-    permissions = permission_crud.get_user_permissions(db, task.user_id, task.team_id)
-    if not any(p.code == "opportunity:create" for p in permissions):
+    codes = {p.code for p in permission_crud.get_user_permissions(db, task.user_id, task.team_id)}
+    if codes.isdisjoint(WRITE_PERMISSIONS["proposal:opportunity_create"]):
         raise _error("缺少创建商机权限")
     try:
         checked = check_customer_view_permission(str(customer.public_id), task.team_id, actor, db)

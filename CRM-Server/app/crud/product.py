@@ -12,6 +12,8 @@ from app.utils.public_id import generate_public_id
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from app.schemas.product import ProductCreate, ProductModuleCreate, ProductModuleUpdate, ProductUpdate
 
 
@@ -109,6 +111,28 @@ class ProductCRUD:
         if is_active is not None:
             query = query.filter(Product.is_active == is_active)
         return query.order_by(Product.id).all()
+
+    def filter_option_rows(self, db: Session, team_id: int) -> Sequence[tuple[str, str]]:
+        """Active products of one team as (public_id, name) in list() order, for list filter options."""
+        rows = (
+            db.query(Product.public_id, Product.name)
+            .filter(Product.team_id == team_id, Product.is_active.is_(True))
+            .order_by(Product.id)
+            .all()
+        )
+        return [(str(public_id), str(name)) for public_id, name in rows]
+
+    def names_by_public_ids(self, db: Session, team_id: int, public_ids: Sequence[str]) -> dict[str, str]:
+        """Team-scoped product names keyed by public id; unknown or foreign ids are simply absent."""
+        cleaned = sorted({item.strip() for item in public_ids if item and item.strip()})
+        if not cleaned:
+            return {}
+        rows = (
+            db.query(Product.public_id, Product.name)
+            .filter(Product.team_id == team_id, Product.public_id.in_(cleaned))
+            .all()
+        )
+        return {str(public_id): str(name) for public_id, name in rows}
 
     def get_by_public_id(self, db: Session, public_id: str, team_id: int) -> Product | None:
         return (

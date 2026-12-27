@@ -25,7 +25,29 @@ export const businessJourneyPurchaseTypeOptions: ListFieldOption[] = [
   { value: 'EXPANSION', label: '增购' }
 ]
 
-export function createBusinessJourneyListFields(ownerOptions: ListFieldOption[]): ListFieldDefinition[] {
+export interface BusinessJourneyMetricPermissions {
+  /** 查看合同（自己的或所有）：没有时「合同金额」不能筛选、排序——接口同样会拒绝并说明所需权限。 */
+  contractView: boolean
+  /** 查看回款（自己的或所有）：没有时「待回款金额」「回款进度」不能筛选、排序。 */
+  paymentView: boolean
+}
+
+type MetricAccess = Pick<
+  ListFieldDefinition,
+  'filter' | 'sort' | 'filterDisabledReason' | 'sortDisabledReason'
+>
+
+const metricAccess = (allowed: boolean, reason: string): MetricAccess =>
+  allowed
+    ? { filter: true, sort: true }
+    : { filter: false, sort: false, filterDisabledReason: reason, sortDisabledReason: reason }
+
+export function createBusinessJourneyListFields(
+  ownerOptions: ListFieldOption[],
+  metricPermissions: BusinessJourneyMetricPermissions = { contractView: true, paymentView: true }
+): ListFieldDefinition[] {
+  const contract = metricAccess(metricPermissions.contractView, '需要合同查看权限')
+  const payment = metricAccess(metricPermissions.paymentView, '需要回款查看权限')
   return defineListFields([
     { key: 'name', label: '旅程名称', type: 'text', column: { width: '220px' }, filter: { apiKey: 'journey_name' }, sort: { apiKey: 'journey_name' } },
     { key: 'customer_name', label: '客户', type: 'text', column: { width: '160px' }, filter: true, sort: true },
@@ -58,10 +80,7 @@ export function createBusinessJourneyListFields(ownerOptions: ListFieldOption[])
       label: '合同金额',
       type: 'number',
       column: { width: '132px', align: 'right' },
-      filter: false,
-      filterDisabledReason: '合同金额按关联合同汇总，暂不支持筛选',
-      sort: false,
-      sortDisabledReason: '合同金额按关联合同汇总，暂不支持排序',
+      ...contract,
       export: false
     },
     {
@@ -69,10 +88,7 @@ export function createBusinessJourneyListFields(ownerOptions: ListFieldOption[])
       label: '待回款金额',
       type: 'number',
       column: { width: '132px', align: 'right' },
-      filter: false,
-      filterDisabledReason: '待回款金额按回款计划汇总，暂不支持筛选',
-      sort: false,
-      sortDisabledReason: '待回款金额按回款计划汇总，暂不支持排序',
+      ...payment,
       export: false
     },
     {
@@ -80,10 +96,7 @@ export function createBusinessJourneyListFields(ownerOptions: ListFieldOption[])
       label: '回款进度',
       type: 'number',
       column: { width: '96px' },
-      filter: false,
-      filterDisabledReason: '回款进度按回款计划汇总，暂不支持筛选',
-      sort: false,
-      sortDisabledReason: '回款进度按回款计划汇总，暂不支持排序',
+      ...payment,
       export: false
     },
     { key: 'purchase_type', label: '采购类型', type: 'enum', options: businessJourneyPurchaseTypeOptions, column: false, filter: true, sort: true, export: true },

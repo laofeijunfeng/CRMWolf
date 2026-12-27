@@ -7,10 +7,8 @@ from pydantic import BaseModel
 from sqlalchemy import case, func
 
 from app.constants.approval_phase import ApprovalPhase
-from app.models.contract import Contract, ContractStatus
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
-from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPlanStatus, PaymentRecord
 
 if TYPE_CHECKING:
     from typing import SupportsFloat
@@ -126,110 +124,6 @@ def infer_active_opportunity_stage(opportunity: Opportunity | None) -> BoardStag
     if win_probability < 80:
         return "active_progress"
     return "closing_soon"
-
-
-def load_contract_summaries(
-    db: Session,
-    team_id: int,
-    journey_ids: list[int],
-) -> dict[int, BusinessJourneyContractSummary]:
-    if not journey_ids:
-        return {}
-
-    rows = (
-        db.query(
-            Contract.deal_journey_id,
-            func.count(Contract.id),
-            func.coalesce(func.sum(Contract.total_amount), 0),
-            func.sum(case((Contract.signing_date.isnot(None), 1), else_=0)),
-        )
-        .filter(
-            Contract.team_id == team_id,
-            Contract.deleted_at.is_(None),
-            Contract.status != ContractStatus.REVOKED,
-            Contract.deal_journey_id.in_(journey_ids),
-        )
-        .group_by(Contract.deal_journey_id)
-        .all()
-    )
-    return {
-        int(deal_journey_id): BusinessJourneyContractSummary(
-            count=int(count or 0),
-            signed_count=int(signed_count or 0),
-            amount=_scalar_number(amount),
-        )
-        for deal_journey_id, count, amount, signed_count in rows
-        if deal_journey_id is not None
-    }
-
-
-def load_payment_summaries(
-    db: Session,
-    team_id: int,
-    journey_ids: list[int],
-) -> dict[int, BusinessJourneyPaymentSummary]:
-    if not journey_ids:
-        return {}
-
-    plan_rows = (
-        db.query(
-            PaymentPlan.deal_journey_id,
-            func.count(PaymentPlan.id),
-            func.coalesce(func.sum(PaymentPlan.planned_amount), 0),
-        )
-        .filter(
-            PaymentPlan.team_id == team_id,
-            PaymentPlan.deal_journey_id.in_(journey_ids),
-            PaymentPlan.status != PaymentPlanStatus.INVALIDATED,
-        )
-        .group_by(PaymentPlan.deal_journey_id)
-        .all()
-    )
-    record_rows = (
-        db.query(
-            PaymentRecord.deal_journey_id,
-            func.count(PaymentRecord.id),
-            func.coalesce(func.sum(PaymentRecord.actual_amount), 0),
-        )
-        .filter(
-            PaymentRecord.team_id == team_id,
-            PaymentRecord.deal_journey_id.in_(journey_ids),
-            PaymentRecord.confirmation_status == PaymentConfirmationStatus.CONFIRMED,
-        )
-        .group_by(PaymentRecord.deal_journey_id)
-        .all()
-    )
-
-    summaries: dict[int, BusinessJourneyPaymentSummary] = {}
-    for deal_journey_id, count, amount in plan_rows:
-        if deal_journey_id is None:
-            continue
-        summaries[int(deal_journey_id)] = BusinessJourneyPaymentSummary(
-            plan_count=int(count or 0),
-            record_count=0,
-            planned_amount=_scalar_number(amount),
-            paid_amount=0,
-            remaining_amount=_scalar_number(amount),
-        )
-
-    for deal_journey_id, count, amount in record_rows:
-        if deal_journey_id is None:
-            continue
-        key = int(deal_journey_id)
-        summary = summaries.get(key, BusinessJourneyPaymentSummary(
-            plan_count=0,
-            record_count=0,
-            planned_amount=0,
-            paid_amount=0,
-            remaining_amount=0,
-        ))
-        paid_amount = _scalar_number(amount)
-        summary.record_count = int(count or 0)
-        summary.paid_amount = paid_amount
-        summary.remaining_amount = max(summary.planned_amount - paid_amount, 0)
-        summaries[key] = summary
-
-    return summaries
 
 
 def load_invoice_summaries(
