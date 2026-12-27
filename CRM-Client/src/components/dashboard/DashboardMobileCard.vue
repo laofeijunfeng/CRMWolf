@@ -1,0 +1,851 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { ChevronRight, Lock, RefreshCw } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import type {
+  ChartDrilldownPayload,
+  DashboardQueryResponse,
+  DashboardWidgetResponse,
+} from '@/schemas/dashboard'
+
+interface Props {
+  widget: DashboardWidgetResponse
+  loading: boolean
+  error: string | null
+  data: DashboardQueryResponse | null
+  hasGlobalFilters?: boolean | undefined
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  hasGlobalFilters: false,
+})
+
+const emit = defineEmits<{
+  retry: [widget: DashboardWidgetResponse]
+  drilldown: [widget: DashboardWidgetResponse, payload: ChartDrilldownPayload]
+  'clear-filters': []
+}>()
+
+const SERIES_PALETTE = [
+  'hsl(var(--brand-indicator))',
+  'hsl(var(--status-info-indicator))',
+  'hsl(var(--muted-foreground))',
+  'hsl(var(--status-success-indicator))',
+  'hsl(var(--status-warning-indicator))',
+  'hsl(var(--status-danger-indicator))',
+] as const
+
+function seriesColor(idx: number): string {
+  return SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))'
+}
+
+const isKpi = computed<boolean>(
+  () => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi',
+)
+
+const effectiveChartType = computed(() => props.data?.chart_type ?? props.widget.chart_type)
+
+// ------------------------------------------------------------------ KPI
+
+const kpi = computed(() => props.data?.kpi ?? null)
+
+const kpiPill = computed<{
+  text: string
+  tone: 'success' | 'danger' | 'brand' | 'neutral'
+} | null>(() => {
+  const k = kpi.value
+  if (k === null) return null
+  if (k.delta_display !== null && k.delta_display !== undefined && k.delta_display !== '') {
+    return {
+      text: k.delta_display,
+      tone: k.delta_positive === false ? 'danger' : 'success',
+    }
+  }
+  if (k.target_rate !== null && k.target_rate !== undefined) {
+    return {
+      text: `${k.target_rate.toFixed(1)}%`,
+      tone: k.target_rate >= 100 ? 'success' : 'brand',
+    }
+  }
+  if (k.secondary_left !== null && k.secondary_left !== undefined && k.secondary_left !== '') {
+    return {
+      text: k.secondary_left,
+      tone: 'neutral',
+    }
+  }
+  return null
+})
+
+// ------------------------------------------------------------------ Shared Bucket Formatting
+
+const allSameYearMonths = computed<boolean>(() => {
+  const labels = props.data?.bucket_labels ?? []
+  if (labels.length < 2) return false
+  const firstYear = /^(\d{4})-(\d{2})$/.exec(labels[0] ?? '')?.[1]
+  if (firstYear === undefined) return false
+  return labels.every((l) => {
+    const m = /^(\d{4})-(\d{2})$/.exec(l)
+    return m !== null && m[1] === firstYear
+  })
+})
+
+function formatShortBucket(label: string): string {
+  if (allSameYearMonths.value) {
+    const m = /^\d{4}-(\d{2})$/.exec(label)
+    if (m !== null && m[1] !== undefined) {
+      return `${Number(m[1])}月`
+    }
+  }
+  return label.length > 6 ? `${label.slice(0, 5)}…` : label
+}
+
+function formatCompactMoneyOrNumber(val: number, fmt: string | undefined): string {
+  if (!Number.isFinite(val)) return '0'
+  if (fmt === 'ratio') return `${(val * 100).toFixed(1)}%`
+  const prefix = fmt === 'money' ? '¥' : ''
+  const abs = Math.abs(val)
+  if (abs >= 100000000) {
+    const num = Number((val / 100000000).toFixed(2))
+    return `${prefix}${num.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}亿`
+  }
+  if (abs >= 10000) {
+    const num = Number((val / 10000).toFixed(1))
+    return `${prefix}${num.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万`
+  }
+  return `${prefix}${Math.round(val).toLocaleString('zh-CN')}`
+}
+
+const normalizedTarget = computed<number | null>(() => {
+  const d = props.data
+  if (d === null || d.target_value === null || d.target_value === undefined || d.target_value <= 0) {
+    return null
+  }
+  if (d.value_format === 'ratio' && d.target_value > 1) {
+    return d.target_value / 100
+  }
+  return d.target_value
+})
+
+const headerMetaText = computed<string | null>(() => {
+  const d = props.data
+  if (d === null || d.status !== 'ok') return null
+  if (d.target_display !== null && d.target_display !== undefined) {
+    const custom = props.widget.config.target_label
+    if (custom !== null && custom !== undefined && custom !== '') return custom
+    return `目标 ${d.target_display}`
+  }
+  // For line charts without target, show latest bucket value
+  if (effectiveChartType.value === 'line' && d.series.length > 0) {
+    const pts = d.series[0]?.points ?? []
+    const last = pts[pts.length - 1]
+    if (last !== undefined && last.display !== '') {
+      return `最新 ${last.display}`
+    }
+  }
+  return null
+})
+
+// ------------------------------------------------------------------ Bar Chart Model
+
+interface MobileBarSegment {
+  seriesKey: string
+  heightPctOfBar: number
+  color: string
+}
+
+interface MobileGroupedBar {
+  seriesKey: string
+  heightPct: number
+  color: string
+}
+
+interface MobileBarColumn {
+  bucketKey: string
+  bucketLabel: string
+  shortLabel: string
+  showLabel: boolean
+  total: number
+  heightPct: number
+  isLatest: boolean
+  segments: MobileBarSegment[]
+  groupedBars: MobileGroupedBar[]
+}
+
+const isGroupedBar = computed<boolean>(() => {
+  const d = props.data
+  return d !== null && d.series.length > 1 && !props.widget.config.stacked
+})
+
+const barMaxValue = computed<number>(() => {
+  const d = props.data
+  if (d === null || d.bucket_keys.length === 0) return 1
+  const stacked = props.widget.config.stacked && d.series.length > 1
+  let maxVal = 0
+  for (let i = 0; i < d.bucket_keys.length; i += 1) {
+    if (stacked) {
+      let sum = 0
+      for (const s of d.series) {
+        const v = s.points[i]?.value
+        if (v !== null && v !== undefined && Number.isFinite(v)) sum += Math.max(0, v)
+      }
+      if (sum > maxVal) maxVal = sum
+    } else {
+      for (const s of d.series) {
+        const v = s.points[i]?.value
+        if (v !== null && v !== undefined && Number.isFinite(v) && v > maxVal) maxVal = v
+      }
+    }
+  }
+  if (normalizedTarget.value !== null && normalizedTarget.value > maxVal) {
+    maxVal = normalizedTarget.value
+  }
+  return maxVal > 0 ? maxVal * 1.12 : 1
+})
+
+const barTargetTopPercent = computed<number | null>(() => {
+  if (normalizedTarget.value === null) return null
+  const ratio = Math.max(0, Math.min(1, normalizedTarget.value / barMaxValue.value))
+  return (1 - ratio) * 100
+})
+
+function shouldShowTick(idx: number, count: number): boolean {
+  if (count <= 7) return true
+  if (idx === count - 1) return true
+  const step = Math.ceil(count / 6)
+  return idx % step === 0 && count - 1 - idx >= Math.max(1, Math.floor(step / 2))
+}
+
+const barColumns = computed<MobileBarColumn[]>(() => {
+  const d = props.data
+  if (d === null) return []
+  const count = d.bucket_keys.length
+  const maxVal = barMaxValue.value
+  const stacked = props.widget.config.stacked && d.series.length > 1
+  const grouped = !stacked && d.series.length > 1
+  return d.bucket_keys.map((bk, idx) => {
+    const label = d.bucket_labels[idx] ?? bk
+    const vals = d.series.map((s) => {
+      const v = s.points[idx]?.value
+      return v !== null && v !== undefined && Number.isFinite(v) ? Math.max(0, v) : 0
+    })
+    const total = stacked ? vals.reduce((a, b) => a + b, 0) : (vals[0] ?? 0)
+    const heightPct = total > 0 ? Math.max(6, (total / maxVal) * 100) : 0
+    const isLatest = idx === count - 1 && count > 1
+    const segments: MobileBarSegment[] = stacked
+      ? d.series
+          .map((s, sIdx) => ({
+            seriesKey: s.key,
+            heightPctOfBar: total > 0 ? ((vals[sIdx] ?? 0) / total) * 100 : 0,
+            color: seriesColor(sIdx),
+          }))
+          .filter((seg) => seg.heightPctOfBar > 0)
+          .reverse()
+      : [
+          {
+            seriesKey: d.series[0]?.key ?? 's0',
+            heightPctOfBar: 100,
+            color: isLatest ? seriesColor(1) : seriesColor(0),
+          },
+        ]
+    const groupedBars: MobileGroupedBar[] = grouped
+      ? d.series.map((s, sIdx) => {
+          const val = vals[sIdx] ?? 0
+          return {
+            seriesKey: s.key,
+            heightPct: val > 0 ? Math.max(6, (val / maxVal) * 100) : 0,
+            color: seriesColor(sIdx),
+          }
+        })
+      : []
+    return {
+      bucketKey: bk,
+      bucketLabel: label,
+      shortLabel: formatShortBucket(label),
+      showLabel: shouldShowTick(idx, count),
+      total,
+      heightPct,
+      isLatest,
+      segments,
+      groupedBars,
+    }
+  })
+})
+const multiSeriesLegend = computed(() => {
+  const d = props.data
+  if (d === null || d.series.length <= 1) return []
+  return d.series.map((s, idx) => ({
+    key: s.key,
+    label: s.label,
+    color: seriesColor(idx),
+  }))
+})
+
+// ------------------------------------------------------------------ Line Chart SVG Model
+
+interface MobileLinePoint {
+  x: number
+  y: number
+  bucketKey: string
+  bucketLabel: string
+  shortLabel: string
+  showLabel: boolean
+  display: string
+}
+
+interface MobileLineSeries {
+  key: string
+  color: string
+  points: MobileLinePoint[]
+  linePath: string
+  areaPath: string
+}
+
+function buildSmoothPath(points: MobileLinePoint[]): string {
+  if (points.length === 1 && points[0] !== undefined) {
+    return `M ${points[0].x} ${points[0].y}`
+  }
+  if (points.length <= 1 || points[0] === undefined) return ''
+  const segs = [`M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`]
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]
+    const curr = points[i]
+    if (prev === undefined || curr === undefined) continue
+    const cx = ((prev.x + curr.x) / 2).toFixed(1)
+    segs.push(
+      `C ${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`,
+    )
+  }
+  return segs.join(' ')
+}
+
+const lineChartModel = computed<{
+  seriesLines: MobileLineSeries[]
+  xLabels: MobileLinePoint[]
+  targetY: number | null
+}>(() => {
+  const d = props.data
+  if (d === null || d.series.length === 0 || d.bucket_keys.length === 0) {
+    return { seriesLines: [], xLabels: [], targetY: null }
+  }
+  const W = 320
+  const H = 120
+  const padX = 14
+  const padTop = 14
+  const padBottom = 10
+  const plotW = W - padX * 2
+  const plotH = H - padTop - padBottom
+  const baseline = H - padBottom
+
+  let maxVal = 0
+  for (const s of d.series) {
+    for (let idx = 0; idx < d.bucket_keys.length; idx += 1) {
+      const v = s.points[idx]?.value
+      if (v !== null && v !== undefined && Number.isFinite(v) && v > maxVal) {
+        maxVal = v
+      }
+    }
+  }
+  if (normalizedTarget.value !== null && normalizedTarget.value > maxVal) {
+    maxVal = normalizedTarget.value
+  }
+  const yCeiling = maxVal > 0 ? maxVal * 1.15 : 1
+  const count = d.bucket_keys.length
+  const isSingleSeries = d.series.length === 1
+
+  const seriesLines: MobileLineSeries[] = d.series.map((s, sIdx) => {
+    const points: MobileLinePoint[] = d.bucket_keys.map((bk, idx) => {
+      const v = s.points[idx]?.value
+      const val = v !== null && v !== undefined && Number.isFinite(v) ? Math.max(0, v) : 0
+      const x = count === 1 ? W / 2 : padX + (idx / (count - 1)) * plotW
+      const y = padTop + (1 - val / yCeiling) * plotH
+      const bl = d.bucket_labels[idx] ?? bk
+      return {
+        x,
+        y,
+        bucketKey: bk,
+        bucketLabel: bl,
+        shortLabel: formatShortBucket(bl),
+        showLabel: shouldShowTick(idx, count),
+        display: s.points[idx]?.display ?? '0',
+      }
+    })
+    const linePath = buildSmoothPath(points)
+    const first = points[0]
+    const last = points[points.length - 1]
+    const areaPath =
+      isSingleSeries && linePath !== '' && first !== undefined && last !== undefined && points.length > 1
+        ? `${linePath} L ${last.x.toFixed(1)} ${baseline} L ${first.x.toFixed(1)} ${baseline} Z`
+        : ''
+    return {
+      key: s.key,
+      color: seriesColor(sIdx),
+      points,
+      linePath,
+      areaPath,
+    }
+  })
+
+  const targetY =
+    normalizedTarget.value !== null
+      ? padTop + (1 - Math.max(0, Math.min(1, normalizedTarget.value / yCeiling))) * plotH
+      : null
+
+  return {
+    seriesLines,
+    xLabels: seriesLines[0]?.points ?? [],
+    targetY,
+  }
+})
+// ------------------------------------------------------------------ Ranked List Model (Horizontal Bar & Donut)
+
+interface MobileRankRow {
+  bucketKey: string
+  bucketLabel: string
+  value: number
+  display: string
+  sharePercent: number
+  dotColor: string
+  isHighlight: boolean
+}
+
+const rankedRows = computed<MobileRankRow[]>(() => {
+  const d = props.data
+  if (d === null || d.bucket_keys.length === 0) return []
+  const raw = d.bucket_keys.map((bk, idx) => {
+    let total = 0
+    for (const s of d.series) {
+      const v = s.points[idx]?.value
+      if (v !== null && v !== undefined && Number.isFinite(v)) total += Math.max(0, v)
+    }
+    const display =
+      d.series.length === 1
+        ? (d.series[0]?.points[idx]?.display ?? '0')
+        : formatCompactMoneyOrNumber(total, d.value_format)
+    return {
+      bucketKey: bk,
+      bucketLabel: d.bucket_labels[idx] ?? bk,
+      value: total,
+      display,
+    }
+  })
+  const grandTotal = Math.max(1, raw.reduce((acc, r) => acc + r.value, 0))
+  const maxVal = Math.max(0, ...raw.map((r) => r.value))
+  return raw.map((r, idx) => ({
+    ...r,
+    sharePercent: (r.value / grandTotal) * 100,
+    dotColor:
+      effectiveChartType.value === 'donut'
+        ? seriesColor(idx)
+        : r.bucketLabel === '已赢单' || r.bucketLabel === '已完成' || r.bucketLabel === '签约中'
+          ? seriesColor(3)
+          : seriesColor(0),
+    isHighlight: idx === 0 && r.value === maxVal && raw.length > 1,
+  }))
+})
+
+const isAdditiveMetric = computed<boolean>(() => {
+  const d = props.data
+  if (d === null || d.value_format === 'ratio') return false
+  const op = props.widget.config.metric_op
+  return op !== 'avg' && op !== 'min' && op !== 'max'
+})
+
+const rankedSummaryBadge = computed<string | null>(() => {
+  const d = props.data
+  const first = rankedRows.value[0]
+  if (d === null || first === undefined) return null
+  if (!isAdditiveMetric.value) {
+    const peak = rankedRows.value.reduce((best, r) => (r.value > best.value ? r : best), first)
+    return peak.display
+  }
+  const sum = rankedRows.value.reduce((acc, r) => acc + r.value, 0)
+  return formatCompactMoneyOrNumber(sum, d.value_format)
+})
+
+function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): void {
+  emit('drilldown', props.widget, {
+    bucketKey,
+    bucketLabel,
+    seriesKey: null,
+    seriesLabel: null,
+  })
+}
+</script>
+
+<template>
+  <!-- ================================================================ -->
+  <!-- 1. MOBILE KPI TILE (3-line Apple-clean tile matching Design PNG 6) -->
+  <!-- ================================================================ -->
+  <div
+    v-if="isKpi"
+    class="flex flex-col rounded-[var(--mobile-panel-radius)] border border-hairline bg-card p-space-4 shadow-1"
+    data-dashboard-chart-body
+  >
+    <template v-if="loading && data === null">
+      <Skeleton class="h-3.5 w-16 rounded" />
+      <Skeleton class="mt-space-2 h-7 w-24 rounded" />
+      <Skeleton class="mt-space-2 h-5 w-14 rounded-pill" />
+    </template>
+
+    <div
+      v-else-if="data !== null && data.status === 'permission_denied'"
+      class="flex flex-col gap-space-2"
+      data-testid="widget-permission-denied"
+    >
+      <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
+      <div class="flex items-center gap-space-1.5 py-space-2 text-caption text-muted-foreground">
+        <Lock class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>暂无查看权限</span>
+      </div>
+    </div>
+
+    <div v-else-if="error !== null" class="flex flex-col gap-space-2">
+      <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1 text-caption font-medium text-brand"
+        @click="emit('retry', widget)"
+      >
+        <RefreshCw class="h-3 w-3" aria-hidden="true" />
+        重试加载
+      </button>
+    </div>
+
+    <button
+      v-else-if="kpi !== null"
+      type="button"
+      class="flex w-full flex-col items-start gap-space-1.5 text-left transition-transform active:scale-[0.98]"
+      @click="handleDrilldown(null, null)"
+    >
+      <div class="flex w-full items-center justify-between gap-1">
+        <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
+        <span
+          v-if="data?.scope_clipped"
+          class="shrink-0 rounded-pill bg-muted px-1.5 py-0.5 text-caption text-muted-foreground"
+        >
+          本人
+        </span>
+      </div>
+
+      <div class="w-full truncate text-title font-display font-bold tabular-nums tracking-tight text-foreground">
+        {{ kpi.display }}
+      </div>
+
+      <span
+        v-if="kpiPill !== null && kpiPill.tone !== 'neutral'"
+        class="tone-surface mt-0.5 inline-flex items-center whitespace-nowrap rounded-pill px-space-2 py-0.5 text-caption font-medium tabular-nums"
+        :data-tone="kpiPill.tone"
+      >
+        {{ kpiPill.text }}
+      </span>
+      <span
+        v-else-if="kpiPill !== null"
+        class="mt-0.5 inline-flex items-center whitespace-nowrap rounded-pill bg-surface-inset px-space-2 py-0.5 text-caption tabular-nums text-muted-foreground"
+      >
+        {{ kpiPill.text }}
+      </span>
+    </button>
+
+    <div v-else class="flex flex-col gap-space-1.5">
+      <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
+      <span class="text-title font-display font-bold tabular-nums text-muted-foreground">—</span>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <!-- 2. MOBILE CHART / LIST CARD (Purpose-built for 375px viewports)   -->
+  <!-- ================================================================ -->
+  <article
+    v-else
+    class="flex flex-col rounded-[var(--mobile-panel-radius)] border border-hairline bg-card p-space-4 shadow-1"
+    data-dashboard-chart-body
+  >
+    <!-- Header: single clean row (Title left, Target / Summary right) -->
+    <header class="flex items-center justify-between gap-space-2">
+      <div class="flex min-w-0 items-center gap-space-2">
+        <h3 class="m-0 truncate text-body-strong font-semibold text-foreground">
+          {{ widget.title }}
+        </h3>
+        <span
+          v-if="data !== null && data.scope_clipped"
+          class="shrink-0 rounded-pill bg-muted px-space-2 py-0.5 text-caption text-muted-foreground"
+        >
+          仅本人
+        </span>
+      </div>
+
+      <span
+        v-if="
+          (effectiveChartType === 'horizontal_bar' || effectiveChartType === 'donut') &&
+          rankedSummaryBadge !== null &&
+          data?.status === 'ok'
+        "
+        class="tone-surface shrink-0 rounded-pill px-space-2.5 py-0.5 text-caption font-semibold tabular-nums"
+        data-tone="brand"
+      >
+        {{ rankedSummaryBadge }}
+      </span>
+      <span
+        v-else-if="headerMetaText !== null"
+        class="shrink-0 text-caption tabular-nums text-muted-foreground"
+      >
+        {{ headerMetaText }}
+      </span>
+    </header>
+
+    <!-- Loading skeleton -->
+    <div v-if="loading && data === null" class="mt-space-4 flex flex-col gap-space-2.5">
+      <Skeleton class="h-36 w-full rounded-lg" />
+    </div>
+
+    <!-- Permission denied -->
+    <div
+      v-else-if="data !== null && data.status === 'permission_denied'"
+      class="mt-space-3 flex items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-caption text-muted-foreground"
+      data-testid="widget-permission-denied"
+    >
+      <Lock class="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>{{ data.permission_message ?? '暂无查看权限，数据已受保护' }}</span>
+    </div>
+
+    <!-- Error -->
+    <div
+      v-else-if="error !== null || data?.status === 'error'"
+      class="mt-space-3 flex flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-center"
+    >
+      <p class="m-0 text-caption text-muted-foreground">{{ error ?? '图表加载失败，请重试' }}</p>
+      <Button type="button" variant="outline" size="sm" class="rounded-pill" @click="emit('retry', widget)">
+        <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+        重试
+      </Button>
+    </div>
+
+    <!-- Empty / Filtered empty -->
+    <div
+      v-else-if="data === null || data.status === 'empty' || data.status === 'filtered_empty'"
+      class="mt-space-3 flex flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-center"
+    >
+      <p class="m-0 text-caption text-muted-foreground">
+        {{ data?.status === 'filtered_empty' ? '当前筛选条件下暂无数据' : '暂无数据' }}
+      </p>
+      <Button
+        v-if="data?.status === 'filtered_empty' && hasGlobalFilters"
+        type="button"
+        variant="outline"
+        size="sm"
+        class="rounded-pill"
+        @click="emit('clear-filters')"
+      >
+        清除筛选
+      </Button>
+    </div>
+
+    <!-- 2A. Purpose-Built Mobile Bar Chart (full-width, no Y-axis clutter, matches Design PNG 6) -->
+    <div v-else-if="effectiveChartType === 'bar'" class="mt-space-3 flex flex-col">
+      <div
+        v-if="multiSeriesLegend.length > 0"
+        class="mb-space-3 flex flex-wrap items-center gap-x-space-3 gap-y-1 text-caption text-muted-foreground"
+      >
+        <span
+          v-for="item in multiSeriesLegend"
+          :key="item.key"
+          class="inline-flex items-center gap-1"
+        >
+          <span
+            class="inline-block h-2 w-2 rounded-pill"
+            :style="{ backgroundColor: item.color }"
+            aria-hidden="true"
+          />
+          <span>{{ item.label }}</span>
+        </span>
+      </div>
+
+      <!-- Column plot area -->
+      <div class="relative h-36 w-full border-b border-hairline">
+        <!-- Dashed target line -->
+        <div
+          v-if="barTargetTopPercent !== null"
+          class="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-brand"
+          :style="{ top: `${barTargetTopPercent}%` }"
+          aria-hidden="true"
+        />
+
+        <div
+          class="flex h-full items-end px-space-1"
+          :class="barColumns.length > 7 ? 'gap-1' : 'gap-space-2.5'"
+        >
+          <button
+            v-for="col in barColumns"
+            :key="col.bucketKey"
+            type="button"
+            class="group flex h-full min-w-0 flex-1 flex-col items-center justify-end focus-visible:outline-none"
+            :aria-label="`${col.bucketLabel}，点击查看明细`"
+            @click="handleDrilldown(col.bucketKey, col.bucketLabel)"
+          >
+            <div
+              v-if="isGroupedBar"
+              class="flex h-full w-full items-end justify-center gap-0.5 transition-opacity group-active:opacity-75"
+            >
+              <div
+                v-for="gb in col.groupedBars"
+                :key="gb.seriesKey"
+                class="min-w-1 flex-1 max-w-4 rounded-t-sm"
+                :style="{ height: `${gb.heightPct}%`, backgroundColor: gb.color }"
+              />
+            </div>
+            <div
+              v-else
+              class="flex w-full max-w-9 flex-col overflow-hidden rounded-t-md transition-opacity group-active:opacity-75"
+              :style="{ height: `${col.heightPct}%` }"
+            >
+              <div
+                v-for="seg in col.segments"
+                :key="seg.seriesKey"
+                class="w-full"
+                :style="{ height: `${seg.heightPctOfBar}%`, backgroundColor: seg.color }"
+              />
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact X-axis labels -->
+      <div
+        class="mt-space-2 flex items-center px-space-1"
+        :class="barColumns.length > 7 ? 'gap-1' : 'gap-space-2.5'"
+      >
+        <span
+          v-for="col in barColumns"
+          :key="col.bucketKey"
+          class="min-w-0 flex-1 truncate text-center text-caption tabular-nums"
+          :class="col.isLatest ? 'font-semibold text-foreground' : 'text-muted-foreground'"
+        >
+          {{ col.showLabel ? col.shortLabel : '' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- 2B. Purpose-Built Mobile Line / Area Trend Card (clean full-bleed SVG) -->
+    <div v-else-if="effectiveChartType === 'line'" class="mt-space-3 flex flex-col">
+      <div
+        v-if="multiSeriesLegend.length > 0"
+        class="mb-space-2 flex flex-wrap items-center gap-x-space-3 gap-y-1 text-caption text-muted-foreground"
+      >
+        <span
+          v-for="item in multiSeriesLegend"
+          :key="item.key"
+          class="inline-flex items-center gap-1"
+        >
+          <span
+            class="inline-block h-2 w-2 rounded-pill"
+            :style="{ backgroundColor: item.color }"
+            aria-hidden="true"
+          />
+          <span>{{ item.label }}</span>
+        </span>
+      </div>
+
+      <button
+        type="button"
+        class="w-full text-left focus-visible:outline-none"
+        :aria-label="`查看 ${widget.title} 明细`"
+        @click="handleDrilldown(null, null)"
+      >
+        <svg viewBox="0 0 320 120" class="h-32 w-full overflow-visible" aria-hidden="true">
+          <defs>
+            <linearGradient :id="`mob-area-${widget.public_id}`" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="hsl(var(--brand-indicator))" stop-opacity="0.18" />
+              <stop offset="100%" stop-color="hsl(var(--brand-indicator))" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <line
+            v-if="lineChartModel.targetY !== null"
+            x1="0"
+            :y1="lineChartModel.targetY"
+            x2="320"
+            :y2="lineChartModel.targetY"
+            stroke="hsl(var(--brand-indicator))"
+            stroke-width="1"
+            stroke-dasharray="4 3"
+          />
+          <template v-for="seriesLine in lineChartModel.seriesLines" :key="seriesLine.key">
+            <path
+              v-if="seriesLine.areaPath !== ''"
+              :d="seriesLine.areaPath"
+              :fill="`url(#mob-area-${widget.public_id})`"
+            />
+            <path
+              v-if="seriesLine.linePath !== ''"
+              :d="seriesLine.linePath"
+              fill="none"
+              :stroke="seriesLine.color"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle
+              v-for="(pt, idx) in seriesLine.points"
+              :key="`${seriesLine.key}-${pt.bucketKey}`"
+              :cx="pt.x"
+              :cy="pt.y"
+              :r="idx === seriesLine.points.length - 1 ? 4.5 : 3"
+              :fill="idx === seriesLine.points.length - 1 ? seriesLine.color : 'hsl(var(--card))'"
+              :stroke="seriesLine.color"
+              stroke-width="2"
+            />
+          </template>
+        </svg>
+      </button>
+
+      <div class="mt-space-1.5 flex items-center justify-between px-space-1">
+        <span
+          v-for="(pt, idx) in lineChartModel.xLabels"
+          :key="pt.bucketKey"
+          class="text-caption tabular-nums"
+          :class="idx === lineChartModel.xLabels.length - 1 ? 'font-semibold text-foreground' : 'text-muted-foreground'"
+        >
+          {{ pt.showLabel ? pt.shortLabel : '' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- 2C. Purpose-Built Mobile Ranked Breakdown List (Horizontal Bar & Donut, matches Design PNG 6 bottom card) -->
+    <div v-else class="mt-space-2 flex flex-col divide-y divide-hairline">
+      <button
+        v-for="row in rankedRows"
+        :key="row.bucketKey"
+        type="button"
+        class="flex min-h-11 w-full items-center justify-between gap-space-3 py-space-2 text-left transition-colors active:bg-wash-hover"
+        @click="handleDrilldown(row.bucketKey, row.bucketLabel)"
+      >
+        <span class="flex min-w-0 items-center gap-space-2">
+          <span
+            class="h-2 w-2 shrink-0 rounded-pill"
+            :style="{ backgroundColor: row.dotColor }"
+            aria-hidden="true"
+          />
+          <span
+            class="truncate text-body"
+            :class="row.isHighlight ? 'font-medium text-brand' : 'text-foreground'"
+          >
+            {{ row.bucketLabel }}
+          </span>
+        </span>
+
+        <span class="flex shrink-0 items-center gap-space-2 tabular-nums">
+          <span
+            class="text-body font-semibold"
+            :class="row.isHighlight ? 'text-brand' : 'text-foreground'"
+          >
+            {{ row.display }}
+          </span>
+          <span v-if="isAdditiveMetric" class="w-10 text-right text-caption text-muted-foreground">
+            {{ row.sharePercent.toFixed(1) }}%
+          </span>
+          <ChevronRight class="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+        </span>
+      </button>
+    </div>
+  </article>
+</template>

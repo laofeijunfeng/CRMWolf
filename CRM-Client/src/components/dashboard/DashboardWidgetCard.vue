@@ -46,14 +46,12 @@ interface Props {
   data: DashboardQueryResponse | null
   canEdit: boolean
   fullscreen?: boolean | undefined
-  compact?: boolean | undefined
   otherEditableBoards?: DashboardSummaryResponse[] | undefined
   hasGlobalFilters?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   fullscreen: false,
-  compact: false,
   otherEditableBoards: () => [],
   hasGlobalFilters: false,
 })
@@ -173,7 +171,7 @@ function handleDragStart(event: DragEvent): void {
     :data-widget-id="widget.public_id"
     :data-widget-kind="widget.widget_kind"
     class="dashboard-widget-card group/card relative flex h-full min-w-0 flex-col rounded-xl border border-hairline bg-card shadow-1 transition-shadow hover:shadow-2"
-    :class="isKpi ? (compact ? 'p-space-3' : 'p-space-4') : (compact ? 'p-space-4' : 'p-space-6')"
+    :class="isKpi ? 'p-space-4' : 'p-space-6'"
   >
     <!-- Card Header -->
     <header
@@ -277,7 +275,7 @@ function handleDragStart(event: DragEvent): void {
           <Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />
         </Button>
 
-        <DropdownMenu v-if="!fullscreen && !compact">
+        <DropdownMenu v-if="!fullscreen">
           <DropdownMenuTrigger as-child>
             <Button
               type="button"
@@ -411,7 +409,7 @@ function handleDragStart(event: DragEvent): void {
         v-else
         :data="data"
         :config="widget.config"
-        :height="compact && !isKpi ? 220 : (widget.height_px ?? (isKpi ? 88 : 244))"
+        :height="widget.height_px ?? (isKpi ? 88 : 244)"
         :interactive="!fullscreen"
         @drilldown="emit('drilldown', widget, $event)"
       />

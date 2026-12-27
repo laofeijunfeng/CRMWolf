@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronDown, ChevronLeft, RefreshCw } from 'lucide-vue-next'
+import { Check, ChevronDown, ChevronLeft, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import DashboardWidgetCard from './DashboardWidgetCard.vue'
+import DashboardMobileCard from './DashboardMobileCard.vue'
 import type {
   ChartDrilldownPayload,
   DashboardDetailResponse,
@@ -106,13 +106,13 @@ function selectMember(userId: string | null): void {
 
 <template>
   <div class="flex min-h-full flex-col bg-background" data-testid="dashboard-mobile-view">
-    <!-- 移动端只读顶栏（对齐图 6 手机预览） -->
-    <header class="sticky top-0 z-20 flex h-12 items-center justify-between border-b border-hairline bg-card px-space-2">
+    <!-- 移动端专属只读顶栏（无生硬白条底边，自然融入页面底色，对齐图 6） -->
+    <header class="sticky top-0 z-20 flex h-12 items-center justify-between bg-background/95 px-space-2 backdrop-blur-sm">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        class="h-11 min-w-[44px] rounded-pill px-space-2 text-caption font-medium text-muted-foreground"
+        class="h-11 min-w-11 rounded-pill px-space-2 text-body font-normal text-muted-foreground"
         data-testid="mobile-dashboard-back-btn"
         @click="router.push('/more')"
       >
@@ -124,7 +124,7 @@ function selectMember(userId: string | null): void {
         <DropdownMenuTrigger as-child>
           <button
             type="button"
-            class="inline-flex h-11 max-w-[56vw] items-center gap-1 rounded-pill px-space-2 text-body font-semibold text-foreground"
+            class="inline-flex h-11 max-w-[56vw] items-center gap-1 rounded-pill px-space-2 text-body-strong font-semibold text-foreground"
             data-testid="mobile-board-switcher"
           >
             <span class="truncate">{{ activeDashboard?.name || '数据看板' }}</span>
@@ -135,10 +135,16 @@ function selectMember(userId: string | null): void {
           <DropdownMenuItem
             v-for="board in orderedDashboards"
             :key="board.public_id"
+            class="flex items-center justify-between gap-space-2"
             :class="board.public_id === activeDashboard?.public_id ? 'font-semibold text-brand' : ''"
             @select="emit('select-board', board.public_id)"
           >
             <span class="truncate">{{ board.name }}</span>
+            <Check
+              v-if="board.public_id === activeDashboard?.public_id"
+              class="h-3.5 w-3.5 shrink-0 text-brand"
+              aria-hidden="true"
+            />
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -157,24 +163,28 @@ function selectMember(userId: string | null): void {
       </Button>
     </header>
 
-    <!-- 快捷时间与成员筛选条 -->
-    <div class="flex items-center justify-between gap-space-2 px-space-3 py-space-2.5">
-      <div class="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="快捷时间范围">
+    <!-- 轻量单行筛选胶囊条（44px 隐形触控热区包裹 28px 纤细视觉胶囊，对齐图 6 手机端） -->
+    <div class="flex items-center justify-between gap-space-2 px-space-4 pb-space-2">
+      <div class="flex items-center gap-space-1.5 overflow-x-auto" role="group" aria-label="快捷时间范围">
         <button
           v-for="opt in QUICK_DATE_PRESETS"
           :key="opt.value"
           type="button"
-          class="h-8 shrink-0 rounded-pill px-space-3 text-caption font-medium transition-colors"
-          :class="
-            globalFilters.date_preset === opt.value
-              ? 'bg-brand text-white shadow-1'
-              : 'border border-hairline bg-card text-foreground'
-          "
+          class="inline-flex shrink-0 items-center justify-center bg-transparent p-0 focus-visible:outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring"
           :aria-pressed="globalFilters.date_preset === opt.value"
           :data-testid="`mobile-time-pill-${opt.value}`"
           @click="toggleDatePreset(opt.value)"
         >
-          {{ opt.label }}
+          <span
+            class="inline-flex h-7 items-center whitespace-nowrap rounded-pill px-space-3 text-caption font-medium transition-colors"
+            :class="
+              globalFilters.date_preset === opt.value
+                ? 'bg-brand text-brand-foreground shadow-1'
+                : 'border border-hairline bg-card text-muted-foreground'
+            "
+          >
+            {{ opt.label }}
+          </span>
         </button>
       </div>
 
@@ -182,11 +192,20 @@ function selectMember(userId: string | null): void {
         <DropdownMenuTrigger as-child>
           <button
             type="button"
-            class="inline-flex h-8 shrink-0 items-center gap-1 rounded-pill border border-hairline bg-card px-space-3 text-caption font-medium text-foreground"
+            class="inline-flex shrink-0 items-center justify-center bg-transparent p-0 focus-visible:outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring"
             data-testid="mobile-member-filter"
           >
-            <span class="max-w-[72px] truncate">{{ activeMemberLabel }}</span>
-            <ChevronDown class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+            <span
+              class="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-pill border px-space-2.5 text-caption font-medium transition-colors"
+              :class="
+                globalFilters.owner_ids.length > 0
+                  ? 'border-brand/30 bg-brand/10 text-brand'
+                  : 'border-hairline bg-card text-foreground'
+              "
+            >
+              <span class="max-w-16 truncate">{{ activeMemberLabel }}</span>
+              <ChevronDown class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+            </span>
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" class="max-h-64 w-44 overflow-y-auto">
@@ -208,28 +227,27 @@ function selectMember(userId: string | null): void {
       </DropdownMenu>
     </div>
 
-    <!-- 移动端只读画布 -->
-    <main class="flex flex-1 flex-col gap-space-3 px-space-3 pb-24">
+    <!-- 移动端专属画布（使用原生手机卡片 DashboardMobileCard，非桌面端压缩适配） -->
+    <main class="flex flex-1 flex-col gap-space-3 px-space-4 pb-28">
       <template v-if="activeLoading && activeDashboard === null">
         <div class="grid grid-cols-2 gap-space-3">
-          <Skeleton class="h-28 rounded-xl" />
-          <Skeleton class="h-28 rounded-xl" />
+          <Skeleton class="h-24 rounded-[var(--mobile-panel-radius)]" />
+          <Skeleton class="h-24 rounded-[var(--mobile-panel-radius)]" />
         </div>
-        <Skeleton class="h-64 rounded-xl" />
+        <Skeleton class="h-56 rounded-[var(--mobile-panel-radius)]" />
+        <Skeleton class="h-44 rounded-[var(--mobile-panel-radius)]" />
       </template>
 
       <template v-else-if="activeDashboard !== null">
-        <!-- KPI 2列网格 -->
+        <!-- 2列原生手机极简指标卡 -->
         <div v-if="kpiWidgets.length > 0" class="grid grid-cols-2 gap-space-3">
-          <DashboardWidgetCard
+          <DashboardMobileCard
             v-for="widget in kpiWidgets"
             :key="widget.public_id"
             :widget="widget"
             :loading="stateOf(widget.public_id).loading"
             :error="stateOf(widget.public_id).error"
             :data="stateOf(widget.public_id).data"
-            :can-edit="false"
-            compact
             :has-global-filters="hasActiveFilters"
             @retry="emit('retry', $event)"
             @drilldown="(w, p) => emit('drilldown', w, p)"
@@ -237,16 +255,14 @@ function selectMember(userId: string | null): void {
           />
         </div>
 
-        <!-- 图表卡片单列全宽 -->
-        <DashboardWidgetCard
+        <!-- 专属手机柱图 / 折线图 / 排行列表卡 -->
+        <DashboardMobileCard
           v-for="widget in chartWidgets"
           :key="widget.public_id"
           :widget="widget"
           :loading="stateOf(widget.public_id).loading"
           :error="stateOf(widget.public_id).error"
           :data="stateOf(widget.public_id).data"
-          :can-edit="false"
-          compact
           :has-global-filters="hasActiveFilters"
           @retry="emit('retry', $event)"
           @drilldown="(w, p) => emit('drilldown', w, p)"
@@ -255,7 +271,7 @@ function selectMember(userId: string | null): void {
 
         <div
           v-if="orderedWidgets.length === 0"
-          class="rounded-xl border border-dashed border-hairline bg-card px-space-4 py-12 text-center text-caption text-muted-foreground"
+          class="rounded-[var(--mobile-panel-radius)] border border-dashed border-hairline bg-card px-space-4 py-12 text-center text-caption text-muted-foreground"
         >
           该看板暂无图表，请在桌面端添加图表
         </div>
