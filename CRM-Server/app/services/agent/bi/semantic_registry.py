@@ -36,6 +36,8 @@ MetricBaseRule: TypeAlias = Literal[
     "valid_contract",
     "won_opportunity",
     "non_revoked_contract",
+    "revoked_contract",
+    "unpaid_plan",
     "confirmed_payment",
     "overdue_plan",
     "stalled_opportunity",

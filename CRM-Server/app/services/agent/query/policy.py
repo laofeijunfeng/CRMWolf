@@ -85,7 +85,8 @@ class QueryPolicyValidator:
             if not operators:
                 self._reject(
                     "QUERY_INVALID",
-                    f"filter field is not allowed: {condition.field}",
+                    f"filter field is not allowed: {condition.field}; filterable fields: "
+                    f"{', '.join(sorted(definition.filterable_fields))}",
                     field=condition.field,
                 )
             if condition.operator not in operators:
@@ -324,6 +325,15 @@ class QueryPolicyValidator:
                         ),
                         field=window_field,
                     )
+            # Bucket distinct counts do not add up to a distinct total, so a deduplicated denominator
+            # may only be computed over one window, never rolled up over a time axis.
+            denom_metric = owner[1]
+            if spec.time_grain is not None and denom_metric.operator == "count" and denom_metric.field is not None:
+                self._reject(
+                    "QUERY_INVALID",
+                    f"derived metric {derived.key} cannot be bucketed over time: its denominator is a distinct count",
+                    field=derived.key,
+                )
 
     @staticmethod
     def _validate_closed_ranges(

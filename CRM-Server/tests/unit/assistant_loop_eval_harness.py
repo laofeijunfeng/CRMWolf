@@ -15,6 +15,7 @@ the case's nomination script; the live mode uses the real provider transport.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import importlib
 import json
@@ -79,7 +80,7 @@ from app.utils.time import business_today
 from tests.unit.test_assistant_conversation import _NoopVisionExtractor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
 
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
@@ -127,6 +128,8 @@ LIVE_ENV_MODEL = "CRMWOLF_LOOP_EVAL_MODEL"
 LIVE_ENV_CONCURRENCY = "CRMWOLF_LOOP_EVAL_CONCURRENCY"
 # The structured-output protocol a live run asks the provider for; a team on another protocol sets it.
 LIVE_ENV_OUTPUT_MODE = "CRMWOLF_LOOP_EVAL_OUTPUT_MODE"
+# When set, every prompt the model was given is written there, one file per case (see ``_keep_prompt``).
+LIVE_ENV_PROMPT_DIR = "CRMWOLF_LOOP_EVAL_PROMPT_DIR"
 _LIVE_ENV = (LIVE_ENV_HOST, LIVE_ENV_KEY, LIVE_ENV_MODEL)
 Credentials = tuple[str, str, str]
 
@@ -624,8 +627,10 @@ class RecordedTransport:
             raise AssistantLLMError(
                 f"{kwargs['error_prefix']}：脚本提名已用完", code=AssistantFailureCode.MODEL_OUTPUT_INVALID
             )
+        nomination = self._nominations.pop(0)
+        _keep_prompt(kwargs, {"nomination": nomination})
         # The production parse path: the recorded nomination is model output and is read from its JSON text.
-        return LoopNominationRoot.model_validate_json(json.dumps(self._nominations.pop(0), ensure_ascii=False))
+        return LoopNominationRoot.model_validate_json(json.dumps(nomination, ensure_ascii=False))
 
 
 class LiveTransport(AssistantModelTransport):
@@ -637,7 +642,14 @@ class LiveTransport(AssistantModelTransport):
 
     async def ainvoke_structured(self, **kwargs: Any) -> Any:
         self._log.record(kwargs["temperature"])
-        return await super().ainvoke_structured(**kwargs)
+        try:
+            root = await super().ainvoke_structured(**kwargs)
+        except AssistantLLMError as exc:
+            _keep_prompt(kwargs, {"error": exc.code.value})
+            raise
+        dump = getattr(root, "model_dump", None)
+        _keep_prompt(kwargs, {"nomination": dump(mode="json") if callable(dump) else root})
+        return root
 
 
 def live_credentials() -> Credentials:
@@ -668,6 +680,54 @@ _GRANTS: dict[int, tuple[str, ...]] = {}
 # The case an execution belongs to: its database (for the in-process CRM requests) and its diagnostic notes.
 _CURRENT_ENGINE: ContextVar[Engine | None] = ContextVar("loop_eval_engine", default=None)
 _CASE_NOTES: ContextVar[list[str] | None] = ContextVar("loop_eval_notes", default=None)
+_PROMPTS: ContextVar[list[dict[str, object]] | None] = ContextVar("loop_eval_prompts", default=None)
+
+
+def _keep_prompt(kwargs: dict[str, Any], outcome: dict[str, object]) -> None:
+    """Keep what the model was given and what came back, so a failure can be traced to what it was told.
+
+    Nothing is kept unless ``CRMWOLF_LOOP_EVAL_PROMPT_DIR`` names a directory: a prompt carries the case's
+    workspace data, so the kept files stay on the machine that ran the evaluation.
+    """
+
+    calls = _PROMPTS.get()
+    if calls is not None and os.environ.get(LIVE_ENV_PROMPT_DIR):
+        calls.append(
+            {
+                "stage": kwargs.get("stage"),
+                "system_prompt": kwargs.get("system_prompt"),
+                "user_prompt": kwargs.get("user_prompt"),
+                **outcome,
+            }
+        )
+
+
+def _with_prompts(
+    case: loop_eval.EvalCase, calls: list[dict[str, object]], result: loop_eval.CaseResult
+) -> loop_eval.CaseResult:
+    """Write the kept prompts of one case next to its verdict; the result itself is returned unchanged."""
+
+    directory = os.environ.get(LIVE_ENV_PROMPT_DIR)
+    if directory:
+        root = Path(directory)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{case.name}.json").write_text(
+            json.dumps(
+                {
+                    "name": case.name,
+                    "category": case.category,
+                    "question": case.question,
+                    "passed": result.passed,
+                    "failure_class": result.failure_class,
+                    "failures": list(result.failures),
+                    "calls": calls,
+                },
+                ensure_ascii=False,
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
+    return result
 _CRMAPI_CLIENT_MODULES = (
     "app.services.agent.data.tools",
     "app.services.agent.data.records",
@@ -1184,6 +1244,8 @@ async def run_case(
     notes: list[str] = []
     notes_token = _CASE_NOTES.set(notes)
     engine_token = _CURRENT_ENGINE.set(engine)
+    calls: list[dict[str, object]] = []
+    prompts_token = _PROMPTS.set(calls)
     try:
         with sessionmaker(bind=engine, expire_on_commit=False)() as db:
             seed_dataset(db)
@@ -1255,27 +1317,38 @@ async def run_case(
                 choice_error=choice_error,
             )
             passed = all(verdict.passed for verdict in verdicts.values())
-            return loop_eval.CaseResult(
-                name=case.name,
-                category=case.category,
-                passed=passed,
-                judges=verdicts,
-                duration_ms=round((monotonic() - started) * 1000),
-                notes=tuple(notes[-12:]),
-                failure_class=(None if passed else classify_failure(primary, choice_error, notes, turn_missing)),
+            return _with_prompts(
+                case,
+                calls,
+                loop_eval.CaseResult(
+                    name=case.name,
+                    category=case.category,
+                    passed=passed,
+                    judges=verdicts,
+                    duration_ms=round((monotonic() - started) * 1000),
+                    notes=tuple(notes[-12:]),
+                    failure_class=(
+                        None if passed else classify_failure(primary, choice_error, notes, turn_missing)
+                    ),
+                ),
             )
     except Exception as exc:  # A crashing case is a failing case, never a broken run.
         notes.append(f"harness_error:{type(exc).__name__}: {exc}")
-        return loop_eval.CaseResult(
-            name=case.name,
-            category=case.category,
-            passed=False,
-            duration_ms=round((monotonic() - started) * 1000),
-            error=f"{type(exc).__name__}: {exc}"[:500],
-            notes=tuple(notes[-12:]),
-            failure_class="harness_error",
+        return _with_prompts(
+            case,
+            calls,
+            loop_eval.CaseResult(
+                name=case.name,
+                category=case.category,
+                passed=False,
+                duration_ms=round((monotonic() - started) * 1000),
+                error=f"{type(exc).__name__}: {exc}"[:500],
+                notes=tuple(notes[-12:]),
+                failure_class="harness_error",
+            ),
         )
     finally:
+        _PROMPTS.reset(prompts_token)
         _CURRENT_ENGINE.reset(engine_token)
         _CASE_NOTES.reset(notes_token)
         _GRANTS.pop(id(engine), None)
@@ -1310,10 +1383,18 @@ async def run_cases(
             results = [await run_case(case, mode=mode, transport_factory=transport_factory) for case in cases]
         else:
             gate = asyncio.Semaphore(concurrency)
+            # A case the provider or the harness failed to measure runs once more: the gate is about whether
+            # the model meets the contract, and a gateway timeout says nothing about that. The first failure
+            # class stays on record in the report so the noise is still visible.
+            reruns: dict[str, str] = {}
 
             async def guarded(case: loop_eval.EvalCase) -> loop_eval.CaseResult:
                 async with gate:
-                    return await run_case(case, mode=mode, transport_factory=transport_factory)
+                    return await measured_once_more(
+                        case,
+                        lambda: run_case(case, mode=mode, transport_factory=transport_factory),
+                        reruns,
+                    )
 
             results = list(await asyncio.gather(*(guarded(case) for case in cases)))
     finished_at = datetime.now(UTC)
@@ -1330,10 +1411,32 @@ async def run_cases(
                 "model_calls": log.model_calls,
                 "concurrency": concurrency,
                 "output_mode": output_mode,
+                **({"reruns": dict(reruns)} if mode == "live" else {}),
                 **(extra_meta or {}),
             },
         ),
     )
+
+
+# Failure classes that say nothing about the model: the provider did not answer in time or could not be
+# reached, a CRM endpoint failed inside the process, or the harness itself broke. A live case that fails for
+# one of these is measured again once; ``model_behaviour`` and ``model_output_invalid`` are the model's own.
+UNMEASURED_CLASSES = frozenset({"model_latency_or_budget", "model_configuration", "transport", "harness_error"})
+
+
+async def measured_once_more(
+    case: loop_eval.EvalCase,
+    run: Callable[[], Awaitable[loop_eval.CaseResult]],
+    reruns: dict[str, str],
+) -> loop_eval.CaseResult:
+    """Run ``case``; when the first run was never measured, run it once more and keep the first cause on record."""
+
+    result = await run()
+    if result.passed or result.failure_class not in UNMEASURED_CLASSES or case.name in reruns:
+        return result
+    reruns[case.name] = str(result.failure_class)
+    second = await run()
+    return dataclasses.replace(second, notes=(*second.notes, f"rerun_after:{result.failure_class}"))
 
 
 def classify_failure(

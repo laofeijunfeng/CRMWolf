@@ -66,6 +66,16 @@ PAYMENT_PLAN_THEME = ThemeDefinition(
             measure="approved_unpaid",
         ),
         MetricDefinition(
+            "outstanding_amount",
+            "待回款金额",
+            "sum",
+            "money",
+            "有效合同下未完成回款计划的未核销金额合计（扣除已审批回款；与客户列表「待回款金额」同一口径）",
+            field="planned_amount",
+            base_rule="unpaid_plan",
+            measure="approved_unpaid",
+        ),
+        MetricDefinition(
             "overdue_contract_count",
             "逾期合同数",
             "count",

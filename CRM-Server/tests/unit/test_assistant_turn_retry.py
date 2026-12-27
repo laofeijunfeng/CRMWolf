@@ -20,11 +20,6 @@ from tests.unit.test_assistant_api import _parse_sse
 from tests.unit.test_assistant_api import client as client
 from tests.unit.test_assistant_api import db_session as db_session
 from tests.unit.test_assistant_api import override_auth as override_auth
-from tests.unit.test_assistant_confirmation_contract import (
-    RecordingGate,
-    persisted_temporal_confirmation,
-)
-from tests.unit.test_assistant_confirmation_contract import db as confirmation_db  # noqa: F401 -- shared fixture
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -36,7 +31,9 @@ def retryable_turn(client: TestClient, db_session: Session) -> tuple[AssistantTa
 
     created = client.post(
         "/api/v1/assistant/tasks",
-        json={"goal": "重试同一条跟进", "client_request_id": "create-retry-same-turn"},
+        json={
+            "task_kind": "customer_activity", "goal": "重试同一条跟进", "client_request_id": "create-retry-same-turn"
+        },
     )
     task = db_session.query(AssistantTask).filter_by(public_id=created.json()["public_id"]).one()
     turn, _ = turns.accept_submit(
@@ -624,7 +621,8 @@ def test_unknown_activity_allows_result_replay_but_blocks_new_task_mutations(
                       db_session.query(AssistantAction).count())
 
     distinct = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "记录另一次沟通", "client_request_id": "distinct-new-activity"},
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "记录另一次沟通", "client_request_id": "distinct-new-activity"},
     )
     assert distinct.status_code == 201
     assert distinct.json()["public_id"] != task.public_id
@@ -650,7 +648,7 @@ def test_prepared_turn_cannot_cancel_a_task_with_an_unknown_activity(
     task.last_error_code = "UNKNOWN_COMMIT_RESULT"
     db_session.commit()
     version = task.version
-    monkeypatch.setattr(api, "_coordinator", AssistantCoordinator(next_action_chooser=None))
+    monkeypatch.setattr(api, "_coordinator", AssistantCoordinator())
 
     asyncio.run(turns.execute_turn(turn.id, factory=sessionmaker(bind=db_session.get_bind(), autoflush=False)))
 
@@ -747,6 +745,31 @@ def test_overdue_attempt_fails_closed_without_a_live_worker(
     assert "尚未写入客户活动" in error.data_json["message"]
 
 
+def test_overdue_attempt_on_terminal_task_closes_turn_without_transition_error(db_session, retryable_turn):
+    """An overdue RUNNING turn left on a terminal task closes cleanly without crashing recovery."""
+    task, turn = retryable_turn
+    task.status = "CANCELLED"
+    turn.status = "RUNNING"
+    turn.lease_owner = "dead-worker"
+    turn.lease_expires_at = business_now() - timedelta(seconds=1)
+    turns.add_event(
+        db_session,
+        turn,
+        "attempt",
+        {"started_at": (business_now() - timedelta(seconds=181)).isoformat(), "attempt": 1},
+    )
+    db_session.commit()
+
+    assert turns.close_overdue_turn(db_session, task, turn) is True
+    db_session.refresh(turn)
+    db_session.refresh(task)
+    assert turn.status == "FAILED"
+    assert turn.last_error_code == "UPSTREAM_TIMEOUT"
+    assert task.status == "CANCELLED"
+    assert task.active_turn_id is None
+    assert db_session.query(AssistantTurnEvent).filter_by(turn_id=turn.id, event="error").count() == 1
+
+
 def test_each_finished_segment_opens_a_fresh_attempt_window(db_session, retryable_turn):
     """A long transcript is overdue only when its latest segment stalls, not the whole run (CRM-167)."""
     task, turn = retryable_turn
@@ -836,106 +859,6 @@ def test_disposition_database_failure_does_not_release_batch_to_another_command(
     assert task.active_turn_id == turn.id
     assert not turns.reprocess_allowed(db_session, task, turn)
     assert db_session.query(AssistantTurnEvent).filter_by(turn_id=turn.id, event="error").count() == 0
-
-
-@pytest.mark.asyncio
-async def test_failed_date_correction_retry_cannot_replace_newer_frozen_confirmation(confirmation_db, monkeypatch):  # noqa: F811
-    from datetime import datetime
-
-    from app.models.customer_activity import CustomerActivity
-    from app.services.assistant.coordinator import AssistantInput
-    from app.services.assistant.task_state import load_draft, load_waiting
-
-    class FailFirstCorrectionGate(RecordingGate):
-        attempts = 0
-
-        async def evaluate(self, db, **kwargs):
-            self.attempts += 1
-            if self.attempts == 2:
-                raise TimeoutError("quality provider unavailable for the first correction")
-            return await super().evaluate(db, **kwargs)
-
-    session, factory, _ = confirmation_db
-    gate = FailFirstCorrectionGate()
-    task, coordinator, _, original = await persisted_temporal_confirmation(
-        confirmation_db, monkeypatch, quality_gate=gate
-    )
-    original_waiting = load_waiting(task)
-    old, accepted = turns.accept_submit(
-        session,
-        task=task,
-        key="failed-signed-correction",
-        input_data={"kind": "text", "text": "改为2026年12月6日", "choice": None},
-        action_id=original_waiting.action_id,
-        expected_version=original_waiting.expected_version,
-    )
-    assert accepted
-    await turns.execute_turn(old.id, factory=factory)
-    session.expire_all()
-    session.refresh(task)
-    session.refresh(old)
-    assert old.status == "FAILED" and old.attempts == 1
-    assert task.active_turn_id is None and load_waiting(task) is None
-    assert task.authority_json.get("frozen_activity_command") is None
-    assert turns.latest_error_retryable(session, old)
-    assert turns.reprocess_allowed(session, task, old)
-    saved_sources = [record.model_dump(mode="json") for record in load_draft(task).source_records]
-    assert [record["text"] for record in saved_sources] == [original, "改为2026年12月6日"]
-    assert session.query(CustomerActivity).count() == 0
-
-    newer, accepted = turns.accept_submit(
-        session,
-        task=task,
-        key="newer-date-after-gate-failure",
-        input_data={"kind": "text", "text": "改为2026年12月7日", "choice": None},
-        action_id=None,
-        expected_version=None,
-    )
-    assert accepted
-    await turns.execute_turn(newer.id, factory=factory)
-    session.expire_all()
-    session.refresh(task)
-    session.refresh(newer)
-    assert newer.status == "SUCCEEDED"
-    waiting = load_waiting(task)
-    command = task.authority_json["frozen_activity_command"]
-    assert waiting.type == "CONFIRMATION"
-    assert waiting.action_id != original_waiting.action_id
-    assert command["next_follow_time"] == "2026-12-07T09:00:00"
-    assert waiting.confirmation_payload.preview.next_follow_time == "2026-12-07T09:00:00"
-    assert command["source_segments"] == [original, "改为2026年12月6日", "改为2026年12月7日"]
-    assert [record.model_dump(mode="json") for record in load_draft(task).source_records][:2] == saved_sources
-    assert gate.attempts == 3 and session.query(CustomerActivity).count() == 0
-    frozen_version, failed_lease = task.version, old.lease_version
-
-    result = turns.retry_owned_turn(
-        session,
-        team_id=task.team_id,
-        user_id=task.user_id,
-        task_public_id=task.public_id,
-        turn_public_id=old.public_id,
-        expected_lease_version=failed_lease,
-    )
-    assert result is not None and result[2] is False
-    session.expire_all()
-    session.refresh(task)
-    session.refresh(old)
-    assert old.status == "FAILED" and old.lease_version == failed_lease and old.attempts == 1
-    assert task.active_turn_id is None and task.version == frozen_version
-    assert load_waiting(task) == waiting
-    assert task.authority_json["frozen_activity_command"] == command
-    assert session.query(AssistantTurn).count() == 3
-    assert session.query(AssistantRequest).count() == 3
-    assert gate.attempts == 3
-
-    # A valid confirmation after the denied retry still writes the latest date only.
-    await coordinator.handle_task(session, task, AssistantInput(kind="confirm", choice="confirm"))
-    session.commit()
-    with factory() as independent:
-        activity = independent.query(CustomerActivity).one()
-        assert activity.next_follow_time == datetime(2026, 12, 7, 9)
-        assert activity.source_content == "\n".join(command["source_segments"])
-        assert activity.submission_fingerprint == command["fingerprint"]
 
 
 def test_blocked_turn_runs_off_the_request_loop_and_finishes_its_kicks(monkeypatch: pytest.MonkeyPatch) -> None:

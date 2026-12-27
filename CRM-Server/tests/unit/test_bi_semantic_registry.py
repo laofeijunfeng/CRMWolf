@@ -61,10 +61,10 @@ def _up(target: str) -> JoinDefinition:
     return JoinDefinition(target, "many_to_one", "parent_id", "id")  # type: ignore[arg-type]
 
 
-def test_default_registry_declares_the_four_core_themes() -> None:
+def test_default_registry_declares_all_core_themes() -> None:
     keys = {theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()}
 
-    assert keys == {"customer", "opportunity", "contract", "payment_plan", "payment"}
+    assert keys == {"customer", "opportunity", "contract", "payment_plan", "payment", "lead"}
 
 
 @pytest.mark.parametrize(

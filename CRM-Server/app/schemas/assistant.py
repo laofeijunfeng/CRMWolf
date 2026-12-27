@@ -160,9 +160,8 @@ class CreateTaskRequest(BaseModel):
 
     goal: str = Field(min_length=1, max_length=2000, description="任务目标，来自用户首句")
     client_request_id: str = Field(min_length=8, max_length=128)
-    task_kind: TaskKind = Field(
-        default="customer_activity", description="明确任务类型；纯文本分类改走 /conversation/messages"
-    )
+    # Explicit by design (ADR 0011 §1): plain text is classified by the conversation loop, never here.
+    task_kind: TaskKind = Field(description="明确任务类型；纯文本分类改走 /conversation/messages")
     # The conversation the task belongs to; omitted, the owner's latest conversation takes it.
     conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 

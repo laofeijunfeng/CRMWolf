@@ -10,11 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 from time import monotonic
 from typing import TYPE_CHECKING, NoReturn, cast
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from sqlalchemy import update as sql_update
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -39,7 +37,6 @@ from app.services.assistant.contracts import (
     EntityCreateReceipt,
     EntityDraft,
     EntityFieldValue,
-    EntityQuote,
     TaskWaiting,
 )
 from app.services.assistant.crm_effects import AssistantCRMCommand, checked_effect, record_effect
@@ -57,7 +54,6 @@ from app.services.assistant.task_state import (
     TaskStateConflictError,
     TaskUpdate,
     apply_task_update,
-    load_authority,
     load_draft,
     load_waiting,
 )
@@ -65,6 +61,7 @@ from app.services.assistant.task_state import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from pydantic import JsonValue
     from sqlalchemy.orm import Session
 
     from app.core.exceptions import DuplicateRecordError
@@ -98,16 +95,8 @@ CREATE_NEW_CONTACT = "create_new_contact"
 KEEP_EXISTING_CONTACT = "keep_existing_contact"
 _CLAIM = "proposal_command_claim"
 _NOT_SAVED_HINT = "没有保存，表单内容都还在"
-# Parking an open form (D20): the draft waits in 「待补充」 with no expiry and nothing written.
-_DEFER_PHRASES = ("稍后再补", "先放着", "晚点再补", "回头再补")
 RESUME = "resume"
-# Prepared values the user did not say: a supplement never applies them (D18).
 _UNSAID_SOURCES = frozenset({"DEFAULT", "CUSTOMER_DEFAULT", "AUTO_NAME"})
-
-
-def is_defer_text(text: str | None) -> bool:
-    return bool(text) and any(phrase in text for phrase in _DEFER_PHRASES)
-
 
 def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEntityDraftView]:
     """The owner's ACTIVE direct-create tasks, most recently touched first (D20)."""
@@ -164,74 +153,6 @@ def pending_drafts(db: Session, *, team_id: int, user_id: int) -> list[PendingEn
         )
     return views
 
-
-class _Quoted(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    value: str = Field(min_length=1, max_length=2000)
-    quote: str = Field(min_length=1, max_length=2000)
-
-
-class _ExtractedField(_Quoted):
-    key: str = Field(min_length=1, max_length=64)
-
-
-class EntityExtraction(BaseModel):
-    """Model output: candidates only; the server keeps what it can locate in the user's text."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    customer_name: _Quoted | None = None
-    fields: list[_ExtractedField] = Field(default_factory=list, max_length=60)
-    credentials_mentioned: bool = False
-
-
-_SYSTEM_PROMPT = (
-    "你是 CRM 资料整理助手，只整理用户原话里明确说出的信息。"
-    "每个值都必须附 quote：原文中连续出现的原样片段。没说的字段不要输出，禁止推断、补全或编造。"
-    "customer_name 是这条资料所属的客户名称（新建客户本身时填 null）。"
-    "credentials_mentioned：原文出现账号、密码或口令时为 true。只输出 JSON。"
-)
-
-
-async def extract_entity(db: Session, task: AssistantTask, module: EntityFormModule, text: str) -> EntityExtraction:
-    """One structured model call; tests replace this seam."""
-
-    from app.services.assistant.failure_contract import ATTEMPT_DEADLINE_SECONDS, attempt_budget_remaining
-    from app.services.assistant.model_transport import (
-        AssistantModelTransport,
-        team_model_credentials,
-        team_output_mode,
-    )
-
-    host, key, model = team_model_credentials(db, task.team_id)
-    remaining = attempt_budget_remaining()
-    return await AssistantModelTransport().ainvoke_structured(
-        api_host=host, api_key=key, model=model, output_mode=team_output_mode(db, task.team_id),
-        temperature=0.0, system_prompt=_SYSTEM_PROMPT,
-        user_prompt=json.dumps({
-            "record": module.LABEL,
-            "keys": dict(module.EXTRACT_KEYS),
-            "output": {"customer_name": {"value": "", "quote": ""},
-                       "fields": [{"key": "", "value": "", "quote": ""}], "credentials_mentioned": False},
-            "text": text,
-        }, ensure_ascii=False),
-        response_model=EntityExtraction, error_prefix="整理资料",
-        timeout_seconds=ATTEMPT_DEADLINE_SECONDS if remaining is None else remaining, stage="structure",
-    )
-
-
-def _verified(
-    module: EntityFormModule, text: str, extraction: EntityExtraction,
-) -> tuple[list[EntityQuote], str | None]:
-    quotes = [
-        EntityQuote(key=item.key, value=item.value.strip(), quote=item.quote)
-        for item in extraction.fields
-        if item.key in module.EXTRACT_KEYS and item.value.strip() and item.quote in text
-    ][:40]
-    named = extraction.customer_name
-    name = named.value.strip()[:200] if named is not None and named.quote in text and named.value.strip() else None
-    return quotes, (None if module.KIND == CUSTOMER_CREATE else name)
 
 
 def _outcome(
@@ -332,6 +253,7 @@ def _user(db: Session, task: AssistantTask) -> User | None:
 async def handle_entity_task(
     db: Session, task: AssistantTask, user_input: AssistantInput, *, reporter: ProgressReporter
 ) -> CoordinatorOutcome:
+    """Button-only CommitEngine dispatcher for entity form, duplicate, customer, and contact cards."""
     if task.task_kind not in ENTITIES:
         raise InvalidTaskTransitionError(f"task kind {task.task_kind} is not a direct-create entity")
     module = entity_capability(task.task_kind).form
@@ -340,97 +262,33 @@ async def handle_entity_task(
         return _refuse(db, task, "你的账号已不在当前团队或已停用")
     waiting = load_waiting(task)
     if waiting is None:
-        if user_input.kind != "text":
-            raise InvalidTaskTransitionError("an entity task starts from text")
-        return await _intake(db, task, module, user, user_input.text or task.goal, reporter)
+        raise InvalidTaskTransitionError(
+            "entity task has no active card; create or update drafts via upsert_entity_draft"
+        )
+    if user_input.kind == "cancel" or (
+        waiting.type in {AssistantWaitingType.ENTITY_FORM, AssistantWaitingType.ENTITY_DEFERRED}
+        and user_input.kind == "confirm"
+        and (user_input.choice or "").strip().lower() in {"reject", "cancel"}
+    ):
+        return cancel_entity_task(db, task)
     if waiting.type == AssistantWaitingType.ENTITY_FORM and user_input.kind == "submit_form":
         return await _submit_form(db, task, waiting, module, user, user_input, reporter)
-    if waiting.type == AssistantWaitingType.ENTITY_FORM and user_input.kind == "text" and user_input.text:
-        if is_defer_text(user_input.text):
-            return _defer(db, task, waiting, module)
-        return await _supplement(db, task, waiting, module, user, user_input.text, reporter)
     if waiting.type == AssistantWaitingType.ENTITY_DEFERRED and user_input.kind == "submit_field":
         if user_input.choice == "cancel":
             return cancel_entity_task(db, task)
         if user_input.choice == RESUME:
             return _resume(db, task, waiting, module, user)
-    if waiting.type == AssistantWaitingType.ENTITY_DEFERRED and user_input.kind == "text" and user_input.text:
-        if is_defer_text(user_input.text):
-            return _outcome(task, not_written(waiting.prompt), reply_category="needs_info")
-        resumed = _resume(db, task, waiting, module, user)
-        reopened = load_waiting(resumed.task)
-        if reopened is None or reopened.type != AssistantWaitingType.ENTITY_FORM:
-            return resumed
-        return await _supplement(db, resumed.task, reopened, module, user, user_input.text, reporter)
-    if waiting.field == CUSTOMER_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION and (
-        user_input.choice is not None or not (user_input.text or "").strip()
-    ):
+    if waiting.field == CUSTOMER_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
         return _select_customer(db, task, module, user, user_input.choice)
-    if waiting.field == CUSTOMER_FIELD and (user_input.text or "").strip():
-        # Typed beside the candidates (or answering 「存到哪个客户」): the name to look up next.
-        entity = _entity(task).model_copy(update={"customer_name": (user_input.text or "").strip()[:200]})
-        return _resolve_customer(db, task, module, user, entity)
     if waiting.field == DUPLICATE_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
+        if user_input.kind == "confirm" and (user_input.choice or "").strip().lower() in {"reject", "cancel"}:
+            return cancel_entity_task(db, task)
         return _use_existing(db, task, module, user, user_input.choice)
     if waiting.field == CONTACT_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
         return _select_contact(db, task, module, user, user_input.choice)
     if waiting.field == CONTACT_CONFLICT_FIELD and waiting.type == AssistantWaitingType.OBJECT_SELECTION:
         return _resolve_contact_conflict(db, task, module, user, user_input.choice)
     raise InvalidTaskTransitionError("当前输入不符合等待动作")
-
-
-async def _intake(
-    db: Session, task: AssistantTask, module: EntityFormModule, user: User, text: str, reporter: ProgressReporter,
-) -> CoordinatorOutcome:
-    from app.services.assistant.llm import AssistantLLMError
-
-    source = text[:20000]
-    hint: str | None = None
-    if source.strip():
-        started = monotonic()
-        step = stage("structure", module.LABEL)
-        reporter.stage_start(step)
-        try:
-            extraction = await extract_entity(db, task, module, source)
-            reporter.stage_done(step, ms=int((monotonic() - started) * 1000))
-        except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError):
-            logger.warning("assistant entity extraction failed task=%s", task.public_id, exc_info=True)
-            reporter.stage_failed(step)
-            extraction = EntityExtraction()
-            hint = "没能自动整理，请直接填写"
-        quotes, customer_name = _verified(module, source, extraction)
-    else:
-        extraction = EntityExtraction()
-        quotes, customer_name = {}, None
-    bound_customer_id = load_authority(task).customer_public_id
-    bound_customer = _customer(db, task, bound_customer_id) if bound_customer_id is not None else None
-    if customer_name is None and bound_customer is not None:
-        customer_name = str(bound_customer.account_name)
-    entity = EntityDraft(
-        kind=module.KIND, customer_name=customer_name, extracted=quotes, source_text=source,
-        credentials_mentioned=extraction.credentials_mentioned,
-    )
-    if module.KIND == INVOICE_TITLE_CREATE and not customer_name:
-        from app.services.assistant.entity_forms.invoice_title import customer_lookup
-
-        # A company title is usually the customer's own name: try it before asking (CRM-195).
-        entity = entity.model_copy(update={"customer_name": customer_lookup(quotes)})
-    if module.KIND == CUSTOMER_CREATE:
-        refusal = _permission_refusal(db, task, module.KIND, None)
-        if refusal is not None:
-            return _refuse(db, task, refusal)
-        ctx = FormContext(db, task, user, None, entity)
-        entity = entity.model_copy(update={"fields": module.prepare(ctx, quotes)})
-        return _issue_form(db, task, module, user, entity, hint=hint, action_name="issue_entity_form")
-    if bound_customer is not None and not extraction.customer_name:
-        return _bind_and_issue(db, task, module, user, entity, bound_customer)
-    return _resolve_customer(db, task, module, user, entity)
-
-
-# ---------------------------------------------------------------------------
-# Customer binding (D8/D9)
-# ---------------------------------------------------------------------------
-
 
 def _ask_customer(db: Session, task: AssistantTask, entity: EntityDraft, prompt: str) -> CoordinatorOutcome:
     waiting = TaskWaiting(
@@ -785,6 +643,96 @@ def _issue_form(
     return _outcome(result.task, prompt)
 
 
+def _prepared_opportunity_duplicate(
+    ctx: FormContext, values: Mapping[str, EntityFieldValue], submitted: dict[str, JsonValue] | None,
+    raw: Mapping[str, object],
+) -> DuplicateRecordError | None:
+    """Early pre-form duplicate check for opportunities when commercial fields are not filled yet."""
+
+    from app.core.exceptions import DuplicateRecordError
+    from app.models.opportunity import Opportunity
+    from app.models.product import Product
+
+    if ctx.customer is None:
+        return None
+    with ctx.db.no_autoflush:
+        targets = (
+            ctx.db.query(
+                Opportunity.id,
+                Opportunity.opportunity_name,
+                Opportunity.product_id,
+                Opportunity.purchase_type,
+            )
+            .filter(
+                Opportunity.team_id == ctx.team_id,
+                Opportunity.customer_id == ctx.customer.id,
+            )
+            .order_by(Opportunity.id)
+            .all()
+        )
+        if not targets:
+            return None
+        product_id: int | None = None
+        raw_product = raw.get("product_public_id")
+        if isinstance(raw_product, str) and raw_product.strip():
+            product = (
+                ctx.db.query(Product.id)
+                .filter(
+                    Product.public_id == raw_product.strip(),
+                    Product.team_id == ctx.team_id,
+                    Product.is_active.is_(True),
+                )
+                .one_or_none()
+            )
+            if product is not None:
+                product_id = product.id
+    raw_name = raw.get("opportunity_name")
+    explicit_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+    source_text = (ctx.draft.source_text or "").strip()
+    matched = []
+    if explicit_name is not None:
+        matched = [row for row in targets if row.opportunity_name.strip() == explicit_name]
+    if not matched and source_text and (submitted is None or not submitted.get("opportunity_name")):
+        matched = [
+            row
+            for row in targets
+            if len(row.opportunity_name.strip()) >= 2 and row.opportunity_name.strip() in source_text
+        ]
+    if not matched:
+        return None
+    if product_id is not None:
+        matched = [row for row in matched if row.product_id == product_id]
+    explicit_purchase = (
+        (submitted is not None and "purchase_type" in submitted)
+        or (
+            "purchase_type" in values
+            and values["purchase_type"].source not in _UNSAID_SOURCES
+        )
+    )
+    if explicit_purchase and isinstance(raw.get("purchase_type"), str):
+        from app.services.assistant.entity_forms.opportunity import _PURCHASE_WORDS
+
+        raw_purchase = str(raw["purchase_type"]).strip()
+        upper_purchase = raw_purchase.upper()
+        if upper_purchase in {"NEW", "RENEWAL", "EXPANSION"}:
+            wanted_purchase: str | None = upper_purchase
+        else:
+            wanted_purchase = next((kind for word, kind in _PURCHASE_WORDS if word in raw_purchase), None)
+        if wanted_purchase is not None:
+            matched = [
+                row for row in matched if not row.purchase_type or str(row.purchase_type) == wanted_purchase
+            ]
+    if not matched:
+        return None
+    hit = matched[0]
+    return DuplicateRecordError(
+        entity="opportunity",
+        existing_id=int(hit.id),
+        existing_name=hit.opportunity_name.strip(),
+        detail="已存在相同或无法区分的商机",
+    )
+
+
 def _prepared_duplicate(
     form: EntityFormModule, ctx: FormContext, values: Mapping[str, EntityFieldValue],
     submitted: dict[str, JsonValue] | None,
@@ -797,7 +745,12 @@ def _prepared_duplicate(
     if submitted:
         raw.update(cast("dict[str, object]", {key: item for key, item in submitted.items() if key in form.FIELD_KEYS}))
     try:
-        return form.find_existing(ctx, raw)
+        found = form.find_existing(ctx, raw)
+        if found is not None:
+            return found
+        if form.KIND == OPPORTUNITY_CREATE:
+            return _prepared_opportunity_duplicate(ctx, values, submitted, raw)
+        return None
     except SQLAlchemyError:
         logger.warning(
             "assistant entity pre-save duplicate check failed task=%s kind=%s", ctx.task.public_id, form.KIND,
@@ -882,7 +835,16 @@ def _use_existing(
             })
             return _bind_and_issue(db, task, module, user, bound, row)
     if form.KIND == OPPORTUNITY_CREATE:
-        return _use_existing_opportunity(db, task, module, user, ctx, values)
+        return _use_existing_opportunity(
+            db,
+            task,
+            module,
+            user,
+            ctx,
+            values,
+            submitted=entity.submitted.get(form.KIND),
+            existing=existing,
+        )
     canonical, _ = module.validate(
         ctx, cast("Submitted", {key: item.value for key, item in values.items()})
     )
@@ -891,12 +853,15 @@ def _use_existing(
 
 def _use_existing_opportunity(
     db: Session, task: AssistantTask, module: EntityFormModule, user: User, ctx: FormContext,
-    values: Mapping[str, EntityFieldValue],
+    values: Mapping[str, EntityFieldValue], *,
+    submitted: dict[str, JsonValue] | None = None,
+    existing: DuplicateRecordError | None = None,
 ) -> CoordinatorOutcome:
     """The same purchase already exists: the task ends with that opportunity's receipt, never a new one."""
 
     from pydantic import ValidationError
 
+    from app.models.opportunity import Opportunity
     from app.schemas.opportunity import OpportunityCreate
     from app.services.assistant.opportunity_target_matching import match_opportunity_target
 
@@ -907,18 +872,37 @@ def _use_existing_opportunity(
         return _issue_form(db, task, module, user, _entity(task), hint="现在可以新建这个商机了",
                            action_name="issue_entity_form")
 
-    canonical, errors = module.validate(ctx, cast("Submitted", {key: item.value for key, item in values.items()}))
-    if errors:
+    merged: dict[str, object] = {key: item.value for key, item in values.items()}
+    if submitted:
+        merged.update(cast("dict[str, object]", {key: item for key, item in submitted.items() if key in module.FIELD_KEYS}))
+    target: str | None = None
+    name: str | None = None
+    canonical, errors = module.validate(ctx, cast("Submitted", merged))
+    if not errors:
+        try:
+            data = OpportunityCreate.model_validate(canonical)
+        except ValidationError:
+            data = None
+        if data is not None:
+            match = match_opportunity_target(db=ctx.db, team_id=task.team_id, customer_id=ctx.customer.id, data=data)
+            if match.status == "DUPLICATE" and match.target_public_ids:
+                target = match.target_public_ids[0]
+                name = str(data.opportunity_name or module.LABEL)[:200]
+    if target is None and existing is not None and existing.existing_id > 0:
+        row = (
+            ctx.db.query(Opportunity.public_id, Opportunity.opportunity_name)
+            .filter(
+                Opportunity.id == existing.existing_id,
+                Opportunity.team_id == task.team_id,
+                Opportunity.customer_id == ctx.customer.id,
+            )
+            .one_or_none()
+        )
+        if row is not None:
+            target = str(row.public_id)
+            name = str(row.opportunity_name or module.LABEL).strip()[:200]
+    if target is None or name is None:
         return reissue()
-    try:
-        data = OpportunityCreate.model_validate(canonical)
-    except ValidationError:
-        return reissue()
-    match = match_opportunity_target(db=ctx.db, team_id=task.team_id, customer_id=ctx.customer.id, data=data)
-    if match.status != "DUPLICATE" or not match.target_public_ids:
-        return reissue()
-    target = match.target_public_ids[0]
-    name = str(data.opportunity_name or module.LABEL)[:200]
     receipt = _receipt(module.KIND, target, name, ctx.draft.customer_public_id, "existing")
     updated = apply_task_update(db, task, TaskUpdate(
         append_committed=[receipt], status=AssistantTaskStatus.COMPLETED,  # type: ignore[arg-type]
@@ -985,72 +969,6 @@ def _resume(
                        action_name="resume_entity_form")
 
 
-def _named_keys(form: EntityFormModule, waiting: TaskWaiting, text: str) -> set[str]:
-    """Keys the user named outright (「税号是…」): those override a filled value."""
-
-    aliases: dict[str, set[str]] = {}
-    for key, guide in form.EXTRACT_KEYS.items():
-        head = re.split("[，；（]", guide, maxsplit=1)[0]
-        aliases[key] = {alias.strip() for alias in head.split("/") if 1 < len(alias.strip()) <= 8}
-    for field in waiting.form_fields or []:
-        if isinstance(field.get("key"), str) and isinstance(field.get("label"), str):
-            aliases.setdefault(field["key"], set()).add(field["label"])
-    return {key for key, names in aliases.items() if any(name in text for name in names)}
-
-
-async def _supplement(
-    db: Session, task: AssistantTask, waiting: TaskWaiting, module: EntityFormModule, user: User, text: str,
-    reporter: ProgressReporter,
-) -> CoordinatorOutcome:
-    """Typed text fills empty fields and named ones; it re-issues the form and never writes (D18)."""
-
-    from app.services.assistant.llm import AssistantLLMError
-
-    inline = waiting.field == f"entity:{CUSTOMER_CREATE}" and module.KIND != CUSTOMER_CREATE
-    form = entity_capability(CUSTOMER_CREATE).form if inline else module
-    entity = _entity(task)
-    source = text[:20000]
-    started = monotonic()
-    step = stage("structure", form.LABEL)
-    reporter.stage_start(step)
-    try:
-        extraction = await extract_entity(db, task, form, source)
-        reporter.stage_done(step, ms=int((monotonic() - started) * 1000))
-    except (AssistantLLMError, TimeoutError, ValueError, TypeError, ValidationError):
-        logger.warning("assistant entity supplement failed task=%s", task.public_id, exc_info=True)
-        reporter.stage_failed(step)
-        return _issue_form(db, task, module, user, entity, inline=inline, hint="没能整理这段补充，请直接填写",
-                           action_name="supplement_entity_form")
-    quotes, _ = _verified(form, source, extraction)
-    customer = None if form.KIND == CUSTOMER_CREATE else _customer(db, task, entity.customer_public_id)
-    if form.KIND != CUSTOMER_CREATE and customer is None:
-        return _ask_customer(db, task, entity.model_copy(update={"customer_public_id": None}), "存到哪个客户？")
-    values = entity.customer_fields if inline else entity.fields
-    submitted = entity.submitted.get(form.KIND)
-    named = _named_keys(form, waiting, source)
-    applied: dict[str, EntityFieldValue] = {}
-    if quotes:
-        for key, item in form.prepare(FormContext(db, task, user, customer, entity), quotes).items():
-            if item.source in _UNSAID_SOURCES or (item.value is None and not item.choices):
-                continue
-            if key in named or _empty(_current(values, submitted, key)):
-                applied[key] = item.model_copy(update={"source": "SUPPLEMENT"})
-    if not applied:
-        return _issue_form(db, task, module, user, entity, inline=inline,
-                           hint="这段话里没有能补到表单的内容", action_name="supplement_entity_form")
-    merged = {**values, **applied}
-    update: dict[str, object] = {"customer_fields": merged} if inline else {
-        "fields": merged, "extracted": [*entity.extracted, *quotes][-40:],
-    }
-    if submitted is not None:
-        # Applied keys leave the submitted snapshot so the form shows them as 「刚补充」.
-        kept = {key: item for key, item in submitted.items() if key not in applied}
-        update["submitted"] = {**entity.submitted, form.KIND: kept}
-    labels = {field.get("key"): field.get("label") for field in waiting.form_fields or []}
-    names = "、".join(str(labels.get(key) or key) for key in applied)
-    return _issue_form(db, task, module, user, entity.model_copy(update=update), inline=inline,
-                       hint=f"刚补充：{names}", action_name="supplement_entity_form")
-
 
 async def _submit_form(
     db: Session, task: AssistantTask, waiting: TaskWaiting, module: EntityFormModule, user: User,
@@ -1079,6 +997,9 @@ async def _submit_form(
         return _issue_form(db, task, module, user, entity, inline=inline, errors=errors,
                            action_name="entity_form_rejected")
     if form.KIND == OPPORTUNITY_CREATE:
+        existing = _prepared_duplicate(form, ctx, entity.fields, submitted)
+        if existing is not None:
+            return _offer_existing(db, task, module, form, user, entity, existing, inline=inline, fence=False)
         return await _write_opportunity(db, task, module, user, ctx, canonical, reporter)
     return _write(db, task, module, form, user, ctx, canonical, reporter, inline=inline)
 

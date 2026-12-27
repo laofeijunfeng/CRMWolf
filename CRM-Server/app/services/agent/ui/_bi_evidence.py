@@ -76,7 +76,7 @@ def warning_notices(messages: tuple[str, ...]) -> list[NoticeBlock]:
     def flush() -> None:
         notices.append(NoticeBlock(
             id=f"{_LIMITATION_ID_PREFIX}{len(notices) + 1}",
-            type="notice", tone="warning", title="分析限制", text="\n".join(batch),
+            type="notice", tone="warning", title="统计说明", text="\n".join(batch),
         ))
         batch.clear()
 
@@ -238,7 +238,7 @@ def _scalar_table_lines(block: _Block) -> list[str]:
             continue
         if isinstance(value := cells.get(key), dict):
             raw = value.get("value")
-            display = value.get("display") or ("暂无可计算值" if raw is None else str(raw))
+            display = value.get("display") or ("暂无数据" if raw is None else str(raw))
             lines.append(f"{label}：{display}")
     return lines
 
@@ -263,7 +263,7 @@ def bi_plain_content(blocks: list[_Block]) -> str:
                 value, change = metric.get("value"), metric.get("change")
                 if not isinstance(label, str) or not isinstance(value, dict):
                     continue
-                display = value.get("display") or "暂无可计算值"
+                display = value.get("display") or "暂无数据"
                 delta = change.get("display") if isinstance(change, dict) else None
                 lines.append(f"{label}：{display}（对比变化：{delta}）" if delta else f"{label}：{display}")
         elif kind in ("chart", "table"):
@@ -353,7 +353,9 @@ def ui_provenance(result: CRMAnalyticsResult, *, as_of: bool = False) -> UIProve
     )
 
 
-def bucket_to_ui_value(bucket: AggregateBucket, value_format: Literal["money", "number", "ratio"]) -> AgentUIValue:
+def bucket_to_ui_value(
+    bucket: AggregateBucket, value_format: Literal["money", "number", "decimal", "ratio"]
+) -> AgentUIValue:
     numeric = float(bucket.value) if bucket.value is not None else None
     if value_format == "money":
         return AgentUIValue(kind="money", value=numeric, display=bucket.display, currency="CNY")

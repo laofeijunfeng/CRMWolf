@@ -4,20 +4,21 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.assistant import AssistantTask
+from app.services.assistant.activity_draft import run_activity_intake_pipeline
 from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
 from app.services.assistant.events import SSEProgressReporter
 from app.services.assistant.failure_contract import AssistantFailureCode, AssistantStageFailure
 from app.services.assistant.follow_up_context import RealFollowUpContext
 from app.services.assistant.llm import AssistantLLMError
-from app.services.assistant.llm_contracts import KindDecision, ModelDraftAction, StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, KindDecision, StructureDraftResult
 from app.services.assistant.segmented_structure import (
     SEGMENT_SIZE,
     SINGLE_CALL_LIMIT,
     merge_structured,
     split_transcript,
 )
+from tests.unit.assistant_fakes import as_reading
 from tests.unit.test_assistant_stage_events import (  # noqa: F401
-    Chooser,
     PassGate,
     Structurer,
     _task,
@@ -44,6 +45,9 @@ class SegmentStructurer(Structurer):
         self.chunks: list[str] = []
         self.fail_on = fail_on
         self.timeouts = timeouts
+
+    async def read(self, db, *, team_id, user_text, question=None):
+        return getattr(self, "reading", None) or ActivityReading(kind="FOLLOW_UP")
 
     async def structure(self, db, *, team_id, kind, user_text):
         self.chunks.append(user_text)
@@ -80,29 +84,27 @@ def test_split_cuts_hard_when_a_window_has_no_boundary():
     assert [len(chunk) for _, chunk in chunks] == [6000, 6000, 6000, 2001]
 
 
-def test_merge_moves_quotes_to_full_text_and_keeps_action_refs_unique():
+def test_merge_joins_the_segments_and_an_empty_later_next_step_keeps_the_earlier_one():
     text = _transcript(30_000)
     chunks = split_transcript(text)
-    parts = []
-    for offset, chunk in chunks:
-        quote = chunk[:6]
-        parts.append((offset, StructureDraftResult(
-            kind_confirmed="FOLLOW_UP",
-            content=quote,
-            next_action="确认批复" if offset == 0 else "",
-            actions=[ModelDraftAction(
-                action_ref="a1", owner_role="SALES", action_text="确认批复", action_status="PLANNED",
-                evidence_quote=quote, quote_start=0, quote_end=len(quote),
-            )],
-        )))
+    parts = [
+        (
+            offset,
+            StructureDraftResult(
+                kind_confirmed="FOLLOW_UP",
+                content=chunk[:6],
+                next_action="确认批复" if offset == 0 else "",
+                content_json={"content": chunk[:6], "next_action": "确认批复" if offset == 0 else ""},
+            ),
+        )
+        for offset, chunk in chunks
+    ]
 
     merged = merge_structured("FOLLOW_UP", parts)
 
-    assert [text[a.quote_start : a.quote_end] for a in merged.actions] == [a.evidence_quote for a in merged.actions]
-    assert len({a.action_ref for a in merged.actions}) == len(chunks)
     assert merged.content == "\n".join(chunk[:6] for _, chunk in chunks)
     # An empty later next step does not erase the one stated earlier.
-    assert merged.next_action == "确认批复"
+    assert merged.next_action == "确认批复" and merged.content_json["next_action"] == "确认批复"
 
 
 async def test_long_transcript_is_organized_in_segments_with_real_progress(db_session):  # noqa: F811
@@ -110,13 +112,13 @@ async def test_long_transcript_is_organized_in_segments_with_real_progress(db_se
     total = len(split_transcript(text))
     structurer = SegmentStructurer()
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
     task = _task(db_session)
 
-    task = (await coordinator.handle_task(
-        db_session, task, AssistantInput(kind="text", text=text), reporter=reporter
-    )).task
-
+    task = (
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate(), reporter=reporter
+        )
+    ).task
     assert "".join(structurer.chunks) == text
     content = task.draft_json["content"]["value"]
     assert all(f"第{chunk.split('：', 1)[0][1:]}" in content for chunk in structurer.chunks)
@@ -133,20 +135,24 @@ async def test_failed_segment_resumes_without_reorganizing_saved_ones(db_session
     text = _transcript(60_000)
     total = len(split_transcript(text))
     structurer = SegmentStructurer(fail_on=3)
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
     task = _task(db_session)
 
     reporter = SSEProgressReporter()
     with pytest.raises(AssistantStageFailure):
-        await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text=text), reporter=reporter)
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate(), reporter=reporter
+        )
     assert ("failed", 3) in [
         (data["phase"], data["segment"]["index"]) for _, data in reporter.drain() if data.get("stage") == "structure"
     ]
     db_session.rollback()
     task = db_session.get(AssistantTask, task.id)
 
-    task = (await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text=text))).task
-
+    task = (
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate()
+        )
+    ).task
     # Two saved segments, one failed call, then the remaining total - 2 segments.
     assert len(structurer.chunks) == 3 + total - 2
     assert "".join(structurer.chunks[3:]) == text[len("".join(structurer.chunks[:2])) :]
@@ -158,11 +164,16 @@ async def test_a_timed_out_segment_is_read_once_more_before_the_turn_fails(db_se
     total = len(split_transcript(text))
     structurer = SegmentStructurer(timeouts=frozenset({3}))
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
-
-    task = (await coordinator.handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text=text), reporter=reporter
-    )).task
+    task = (
+        await run_activity_intake_pipeline(
+            db_session,
+            _task(db_session),
+            user_text=text,
+            structurer=structurer,
+            quality_gate=PassGate(),
+            reporter=reporter,
+        )
+    ).task
 
     assert len(structurer.chunks) == total + 1
     assert structurer.chunks[2] == structurer.chunks[3]
@@ -176,16 +187,20 @@ async def test_a_timed_out_segment_is_read_once_more_before_the_turn_fails(db_se
 
     # A second timeout on the same segment ends the turn; reprocessing resumes at that segment.
     structurer = SegmentStructurer(timeouts=frozenset({3, 4}))
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
     task = _task(db_session)
     with pytest.raises(AssistantStageFailure):
-        await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text=text))
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate()
+        )
     assert len(structurer.chunks) == 4
     db_session.rollback()
     task = db_session.get(AssistantTask, task.id)
 
-    task = (await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text=text))).task
-
+    task = (
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate()
+        )
+    ).task
     assert structurer.chunks[4] == structurer.chunks[2]
     assert len(structurer.chunks) == 4 + total - 2
     assert task.draft_json["content"]["status"] != "MISSING"
@@ -194,13 +209,16 @@ async def test_a_timed_out_segment_is_read_once_more_before_the_turn_fails(db_se
 async def test_input_within_one_call_is_organized_once(db_session):  # noqa: F811
     structurer = SegmentStructurer()
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
     text = _transcript(19_000)
 
-    await coordinator.handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text=text), reporter=reporter
+    await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text=text,
+        structurer=structurer,
+        quality_gate=PassGate(),
+        reporter=reporter,
     )
-
     assert structurer.chunks == [text]
     assert all("segment" not in data for _, data in reporter.drain())
 
@@ -215,34 +233,47 @@ async def test_follow_up_channel_is_classified_from_the_opening_of_a_long_transc
     seen: list[str] = []
 
     class Recording(Structurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             seen.append(user_text)
             return KindDecision(kind="UNCLEAR")
 
     text = _transcript(30_000)
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=Recording(), quality_gate=PassGate(), follow_up=RealFollowUpContext(None)
-    )
-
-    outcome = await coordinator.handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text=text), reporter=SSEProgressReporter()
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text=text,
+        structurer=Recording(),
+        quality_gate=PassGate(),
+        follow_up=RealFollowUpContext(None),
+        reporter=SSEProgressReporter(),
     )
 
     assert seen == [text[:SINGLE_CALL_LIMIT]]
-    assert outcome.reply.waiting is not None
-
+    assert outcome.waiting is not None
 
 async def test_reprocessing_a_kind_answer_resumes_the_segments_it_left_unread(db_session):  # noqa: F811
     class Unclear(SegmentStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             return KindDecision(kind="UNCLEAR")
 
     text = _transcript(30_000)
     total = len(split_transcript(text))
     structurer = Unclear(timeouts=frozenset({2, 3}))
-    coordinator = AssistantCoordinator(Chooser(), structurer=structurer, quality_gate=PassGate())
+    coordinator = AssistantCoordinator(structurer=structurer, quality_gate=PassGate())
     task = _task(db_session, goal=text)
-    task = (await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text=text))).task
+    task = (
+        await run_activity_intake_pipeline(
+            db_session, task, user_text=text, structurer=structurer, quality_gate=PassGate()
+        )
+    ).task
     answer = AssistantInput(kind="submit_field", choice="OFFLINE_MEETING")
     with pytest.raises(AssistantStageFailure):
         await coordinator.handle_task(db_session, task, answer)
@@ -251,64 +282,6 @@ async def test_reprocessing_a_kind_answer_resumes_the_segments_it_left_unread(db
 
     # Reprocess replays the same answer; the kind card is gone, the transcript is still unread.
     task = (await coordinator.handle_task(db_session, task, answer)).task
-
     assert "".join(structurer.chunks[3:]) == text[len(structurer.chunks[0]) :]
     assert len(structurer.chunks) == 3 + total - 1
     assert task.draft_json["content"]["status"] != "MISSING"
-
-
-def test_merge_structured_preserves_none_offsets_and_shifts_bound_offsets() -> None:
-    from app.services.assistant.llm_contracts import ModelDraftAction, ModelTemporalMention
-    from app.services.assistant.segmented_structure import merge_structured
-
-    part0 = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content="第一段",
-        content_json={"content": "第一段", "next_action": ""},
-        temporal_mentions=[
-            ModelTemporalMention(raw_text="下周三", kind="RELATIVE_WEEKDAY", role="SALES_FOLLOW_UP", action_ref="a1")
-        ],
-        actions=[
-            ModelDraftAction(
-                action_ref="a1",
-                owner_role="SALES",
-                action_text="跟进",
-                action_status="PLANNED",
-                evidence_quote="下周三跟进",
-            )
-        ],
-    )
-    part1 = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content="第二段",
-        content_json={"content": "第二段", "next_action": "发报价"},
-        temporal_mentions=[
-            ModelTemporalMention(
-                raw_text="周五",
-                quote_start=2,
-                quote_end=4,
-                kind="RELATIVE_WEEKDAY",
-                role="SALES_FOLLOW_UP",
-                action_ref="a1",
-            )
-        ],
-        actions=[
-            ModelDraftAction(
-                action_ref="a1",
-                owner_role="SALES",
-                action_text="发报价",
-                action_status="PLANNED",
-                evidence_quote="周五发报价",
-                quote_start=2,
-                quote_end=7,
-            )
-        ],
-    )
-
-    merged = merge_structured("FOLLOW_UP", [(0, part0), (100, part1)])
-
-    assert merged.temporal_mentions[0].quote_start is None
-    assert merged.temporal_mentions[0].quote_end is None
-    assert merged.actions[0].quote_start is None
-    assert (merged.temporal_mentions[1].quote_start, merged.temporal_mentions[1].quote_end) == (102, 104)
-    assert (merged.actions[1].quote_start, merged.actions[1].quote_end) == (102, 107)

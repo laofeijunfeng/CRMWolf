@@ -21,10 +21,16 @@ from app.models.assistant import (
     AssistantTaskStatus,
 )
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_crm_effect import AssistantCRMEffect
+from app.models.customer import CustomerMember
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.services.assistant.contracts import TaskDraft
-from app.services.assistant.loop.contracts import LoopTeamConventions, LoopUserPreferences
-from tests.unit.test_assistant_conversation import nominating
+from app.services.assistant.loop.contracts import LoopResult, LoopTeamConventions, LoopUserPreferences
+
+
+class _AnsweringLoop:
+    async def run(self, db, **kwargs):
+        return LoopResult(kind="answer", text="已处理", read_only=True)
 
 
 def _make_user(team_id: int, user_id: int):
@@ -70,9 +76,8 @@ def client(db_session, override_auth, monkeypatch):
 
     for module in (turns, api, conversation_module):
         monkeypatch.setattr(module, "schedule_turn", run_inline)
-    # Direct task intake goes through the loop; default it to one write nomination.
-    monkeypatch.setattr(api._conversation_service, "_loop_runner", nominating())
-    # The loop entry reads the caller's permissions, preferences and team conventions before it runs.
+    # Single-loop default stub for conversation endpoints.
+    monkeypatch.setattr(api._conversation_service, "_loop_runner", _AnsweringLoop())
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions",
         lambda *_args, **_kwargs: [
@@ -106,11 +111,13 @@ def db_session():
         tables=[
             AssistantTask.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             AssistantRequest.__table__,
             AssistantTurn.__table__,
             AssistantTurnEvent.__table__,
             AssistantConversation.__table__,
             AssistantConversationEntry.__table__,
+            CustomerMember.__table__,
         ],
     )
     session = sessionmaker(bind=engine)()
@@ -122,7 +129,12 @@ def db_session():
 
 def test_create_task_returns_active_view(client):
     response = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "记录睿狐科技的会议", "client_request_id": "create-meeting-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "记录睿狐科技的会议",
+            "client_request_id": "create-meeting-001",
+        }
     )
 
     assert response.status_code == 201
@@ -132,10 +144,22 @@ def test_create_task_returns_active_view(client):
     assert body["waiting"] is None
 
 
+def test_create_task_requires_an_explicit_kind(client):
+    # ADR 0011 §1: plain text is classified by the conversation loop, never defaulted into a follow-up task.
+    response = client.post(
+        "/api/v1/assistant/tasks", json={"goal": "随便记一条", "client_request_id": "create-no-kind-001"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "VALIDATION_ERROR"
+
 def test_submit_stream_survives_expired_request_user(client):
     from sqlalchemy.orm.exc import DetachedInstanceError
 
-    created = client.post("/api/v1/assistant/tasks", json={"goal": "流测试", "client_request_id": "create-stream-user"})
+    created = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "流测试", "client_request_id": "create-stream-user"},
+    )
 
     class ExpiredUser:
         def __init__(self):
@@ -164,12 +188,13 @@ def test_submit_stream_survives_expired_request_user(client):
 
 
 def test_create_request_replay_returns_same_task_and_conflict_on_different_goal(client, db_session):
-    request = {"goal": "记录今天与甲客户的会议", "client_request_id": "create-0123456789"}
+    request = {"goal": "记录今天与甲客户的会议", "client_request_id": "create-0123456789",
+               "task_kind": "customer_activity"}
     first = client.post("/api/v1/assistant/tasks", json=request)
     replay = client.post("/api/v1/assistant/tasks", json=request)
     conflict = client.post(
         "/api/v1/assistant/tasks",
-        json={**request, "goal": "记录完全不同的跟进"},
+        json={"task_kind": "customer_activity", **request, "goal": "记录完全不同的跟进"},
     )
 
     assert first.status_code == 201
@@ -180,7 +205,10 @@ def test_create_request_replay_returns_same_task_and_conflict_on_different_goal(
 
 
 def test_get_task_rejects_other_owner(client, db_session):
-    created = client.post("/api/v1/assistant/tasks", json={"goal": "记录跟进", "client_request_id": "create-get-001"})
+    created = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "记录跟进", "client_request_id": "create-get-001"},
+    )
     public_id = created.json()["public_id"]
 
     other = AssistantTask(
@@ -224,7 +252,12 @@ def _parse_sse(text: str) -> list[tuple[str, dict]]:
 
 def test_submit_cancel_closes_task_via_sse(client):
     created = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "记录跟进", "client_request_id": "create-cancel-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "记录跟进",
+            "client_request_id": "create-cancel-001",
+        }
     )
     public_id = created.json()["public_id"]
 
@@ -245,7 +278,7 @@ def test_submit_cancel_closes_task_via_sse(client):
 def test_submit_replay_returns_original_turn_after_task_changes(client, db_session):
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "取消旧任务",
             "client_request_id": "create-replay-001",
         },
@@ -554,7 +587,12 @@ def test_orphaned_task_turn_fails_with_replayable_error(db_session):
 
 def test_submit_after_terminal_is_rejected(client):
     created = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "记录跟进", "client_request_id": "create-terminal-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "记录跟进",
+            "client_request_id": "create-terminal-001",
+        }
     )
     public_id = created.json()["public_id"]
     client.post(
@@ -573,7 +611,10 @@ def test_submit_after_terminal_is_rejected(client):
 def test_sse_text_turn_emits_accepted_stages_waiting(client):
     """LLM seam is unavailable in tests; expect error event AI_UNAVAILABLE."""
 
-    created = client.post("/api/v1/assistant/tasks", json={"goal": "记录跟进", "client_request_id": "create-text-001"})
+    created = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "记录跟进", "client_request_id": "create-text-001"},
+    )
     public_id = created.json()["public_id"]
 
     response = client.post(
@@ -591,7 +632,10 @@ def test_sse_text_turn_emits_accepted_stages_waiting(client):
 def test_sse_stage_events_carry_payload(client):
     """Cancel turn emits no stages; accepted carries turn_id."""
 
-    created = client.post("/api/v1/assistant/tasks", json={"goal": "取消场景", "client_request_id": "create-stage-001"})
+    created = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "取消场景", "client_request_id": "create-stage-001"},
+    )
     public_id = created.json()["public_id"]
 
     response = client.post(
@@ -608,7 +652,12 @@ def test_sse_stage_events_carry_payload(client):
 
 def test_change_kind_resets_slots_and_clears_waiting(client, db_session):
     created = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "改类型测试", "client_request_id": "create-kind-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "改类型测试",
+            "client_request_id": "create-kind-001",
+        }
     )
     public_id = created.json()["public_id"]
 
@@ -627,7 +676,12 @@ def test_change_kind_resets_slots_and_clears_waiting(client, db_session):
 
 def test_change_kind_rejects_unknown_kind(client):
     created = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "非法类型", "client_request_id": "create-unknown-kind-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "非法类型",
+            "client_request_id": "create-unknown-kind-001",
+        }
     )
     public_id = created.json()["public_id"]
 
@@ -640,7 +694,12 @@ def test_change_kind_rejects_unknown_kind(client):
 
 def test_list_tasks_carries_last_modified_time(client):
     created = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "时间戳测试", "client_request_id": "create-list-001"}
+        "/api/v1/assistant/tasks",
+        json={
+            "task_kind": "customer_activity",
+            "goal": "时间戳测试",
+            "client_request_id": "create-list-001",
+        }
     )
     public_id = created.json()["public_id"]
 
@@ -692,7 +751,7 @@ def _issue_waiting(db_session, task, *, type, field=None, candidates=None):
 def test_submit_rejects_internal_followup_kind(client, db_session):
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "记录活动",
             "client_request_id": "create-internal-denial",
         },
@@ -711,7 +770,7 @@ def test_submit_rejects_internal_followup_kind(client, db_session):
 def test_waiting_rejects_stale_identity_wrong_kind_and_unsigned_choices(client, db_session):
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "选择客户",
             "client_request_id": "create-strict-wait",
         },
@@ -753,7 +812,7 @@ def test_waiting_rejects_stale_identity_wrong_kind_and_unsigned_choices(client, 
 def test_waiting_kind_field_and_confirmation_are_closed_choices(client, db_session):
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "验证动作",
             "client_request_id": "create-closed-choice",
         },
@@ -789,7 +848,7 @@ def test_waiting_kind_field_and_confirmation_are_closed_choices(client, db_sessi
 def test_unknown_temporal_choice_is_rejected_before_a_turn(client, db_session):
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={"goal": "时间消歧", "client_request_id": "create-temporal-choice"},
+        json={"task_kind": "customer_activity", "goal": "时间消歧", "client_request_id": "create-temporal-choice"},
     ).json()["public_id"]
     task = db_session.query(AssistantTask).filter_by(public_id=task_id).one()
     waiting = _issue_waiting(
@@ -823,7 +882,7 @@ def test_old_confirmation_card_cannot_authorize_next_card_but_same_key_replays(c
 
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "逐张确认",
             "client_request_id": "create-sequential-cards",
         },
@@ -886,7 +945,7 @@ def test_change_kind_resets_typed_content_preserves_sources_and_denies_committed
 
     task_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "变更会议类型",
             "client_request_id": "create-kind-reset",
         },
@@ -1221,7 +1280,7 @@ def test_refresh_projects_and_reads_same_internal_turn_without_another_submissio
 
     public_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "虚构星河科技后续提议",
             "client_request_id": "create-internal-recovery",
         },
@@ -1256,7 +1315,7 @@ def test_refresh_projects_and_reads_same_internal_turn_without_another_submissio
 def test_task_list_isolates_unreadable_row_without_exposing_stored_authority(client, db_session):
     valid_id = client.post(
         "/api/v1/assistant/tasks",
-        json={
+        json={"task_kind": "customer_activity", 
             "goal": "虚构星河跟进",
             "client_request_id": "create-list-readable",
         },
@@ -1340,24 +1399,32 @@ def test_conversation_http_contract_persists_and_isolates_owner(client, db_sessi
     from app.services.assistant.loop.contracts import LoopResult
 
     class Root:
-        async def run(self, db, **kwargs):
-            return LoopResult(
-                kind='nominate_write', write_nomination={'capability': 'activity'}, read_only=False,
-            )
+        def __init__(self) -> None:
+            self.calls = 0
 
-    monkeypatch.setattr(api,'_conversation_service',ConversationService(loop_runner=Root()))
-    monkeypatch.setattr(conversation_module,'schedule_turn',lambda turn_id: None)
-    opened = client.post('/api/v1/assistant/conversation/open')
+        async def run(self, db, **kwargs):
+            self.calls += 1
+            return LoopResult(kind="answer", text="已记录客户沟通", read_only=True)
+
+    root = Root()
+    monkeypatch.setattr(api, "_conversation_service", ConversationService(loop_runner=root))
+    monkeypatch.setattr(conversation_module, "schedule_turn", lambda turn_id: None)
+    opened = client.post("/api/v1/assistant/conversation/open")
     assert opened.status_code == 200
     opened_view = opened.json()
-    request = {'text':'HTTP入口记录客户沟通','client_request_id':'http-conversation-01',
-               'expected_version':opened_view['version'],'conversation_id':opened_view['public_id']}
-    first = client.post('/api/v1/assistant/conversation/messages',json=request)
-    retry = client.post('/api/v1/assistant/conversation/messages',json=request)
+    request = {
+        "text": "HTTP入口记录客户沟通",
+        "client_request_id": "http-conversation-01",
+        "expected_version": opened_view["version"],
+        "conversation_id": opened_view["public_id"],
+    }
+    first = client.post("/api/v1/assistant/conversation/messages", json=request)
+    retry = client.post("/api/v1/assistant/conversation/messages", json=request)
     assert first.status_code == retry.status_code == 200
-    assert first.json()['submission']['turn_id'] == retry.json()['submission']['turn_id']
-    assert db_session.query(AssistantTurn).count() == 1
-    history = client.get('/api/v1/assistant/conversation',params={'conversation_id':opened_view['public_id']})
+    assert root.calls == 1
+    assert first.json()["conversation"]["messages"] == retry.json()["conversation"]["messages"]
+    assert db_session.query(AssistantConversationEntry).count() == 1
+    history = client.get("/api/v1/assistant/conversation", params={"conversation_id": opened_view["public_id"]})
     assert history.json()['messages'][0]['text'] == request['text']
     app.dependency_overrides[deps.get_current_active_user] = lambda: _make_user(team_id=1,user_id=3)
     other = client.post('/api/v1/assistant/conversation/open')
@@ -1451,6 +1518,31 @@ def test_capabilities_list_only_the_actions_the_callers_role_may_start_in_the_cu
     assert "create_opportunity" not in visible and "create_invoice_title" not in visible
     assert "create_opportunity" in [action["business_action"] for action in manager["actions"]]
     assert manager["fingerprint"] != body["fingerprint"]
+
+
+def test_create_task_refuses_a_kind_the_role_may_not_start(client, monkeypatch):
+    """The typed entry is gated like a nominated write: no create right, no task (CRM-290 TC0620)."""
+
+    from app.crud.permission import permission_crud
+
+    monkeypatch.setattr(
+        permission_crud,
+        "get_user_permissions",
+        lambda *_args, **_kwargs: [SimpleNamespace(code="customer:view:own")],
+    )
+
+    refused = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_create", "goal": "新建客户：极光数据", "client_request_id": "create-no-right"},
+    )
+    activity = client.post(
+        "/api/v1/assistant/tasks",
+        json={"task_kind": "customer_activity", "goal": "记录睿狐科技的会议", "client_request_id": "create-no-right-2"},
+    )
+
+    assert refused.status_code == 403 and "没有新建这项记录的权限" in refused.json()["detail"]
+    assert activity.status_code == 403
+    assert client.get("/api/v1/assistant/tasks/latest/active").json() is None
 
 
 def test_capabilities_require_a_signed_in_user():

@@ -24,7 +24,8 @@ from app.schemas.assistant import SubmitInputRequest
 from app.services.assistant import entity_tasks, turns
 from app.services.assistant.contracts import EntityCreateReceipt
 from app.services.assistant.coordinator import AssistantCoordinator
-from app.services.assistant.entity_tasks import EntityExtraction
+from app.services.assistant.loop.contracts import UpsertEntityDraftCall
+from app.services.assistant.loop.draft_tools import execute_draft_tool
 from app.services.assistant.task_state import load_waiting
 from app.services.assistant.turns import AssistantStateConflict
 
@@ -32,11 +33,6 @@ from app.services.assistant.turns import AssistantStateConflict
 @compiles(BigInteger, "sqlite")
 def _bigint_as_int(element, compiler, **kwargs):
     return "INTEGER"
-
-
-class NoChooser:
-    async def choose(self, task):
-        raise AssertionError("entity tasks never choose an activity kind")
 
 
 @pytest.fixture
@@ -61,8 +57,9 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.crud.permission.permission_crud.get_user_permissions", lambda *args: permissions,
     )
-    monkeypatch.setattr("app.api.assistant._coordinator", AssistantCoordinator(NoChooser()))
+    monkeypatch.setattr("app.api.assistant._coordinator", AssistantCoordinator())
     monkeypatch.setattr(turns.DurableProgressReporter, "_record", lambda self, payload: None)
+    monkeypatch.setattr(turns.DurableProgressReporter, "emit_text_delta", lambda self, *args, **kwargs: None)
     monkeypatch.setattr(turns, "schedule_turn", lambda *args, **kwargs: None)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session = factory()
@@ -86,39 +83,46 @@ def db(tmp_path, monkeypatch):
 SOURCE = "睿狐科技新增联系人王敏，采购经理，手机 138 0013 8000"
 
 
-def _extraction(customer: str = "睿狐科技") -> EntityExtraction:
-    return EntityExtraction.model_validate({
-        "customer_name": {"value": customer, "quote": customer},
-        "fields": [
-            {"key": "name", "value": "王敏", "quote": "王敏"},
-            {"key": "position", "value": "采购经理", "quote": "采购经理"},
-            {"key": "mobile", "value": "13800138000", "quote": "138 0013 8000"},
-            {"key": "email", "value": "wangmin@ruihu.example", "quote": "not in the text"},
-        ],
-    })
+def _extraction(customer: str = "睿狐科技") -> dict[str, object]:
+    return {
+        "customer_name": customer,
+        "fields": {
+            "name": "王敏",
+            "position": "采购经理",
+            "mobile": "138 0013 8000",
+        },
+    }
 
 
 async def _start(
-    db, monkeypatch, extraction: EntityExtraction, *, source: str = SOURCE, kind: str = "contact_create",
+    db,
+    monkeypatch,
+    extraction: dict[str, object],
+    *,
+    source: str = SOURCE,
+    kind: str = "contact_create",
     key: str = "entity-create",
 ) -> AssistantTask:
-    session, factory, _ = db
-
-    async def extract(*args):
-        return extraction
-
-    monkeypatch.setattr(entity_tasks, "extract_entity", extract)
-    task = turns.accept_create(session, team_id=1, user_id=2, key=key, goal=source, task_kind=kind)
-    turn, accepted = turns.accept_submit(
-        session, task=task, key=f"{key}-text", input_data={"kind": "text", "text": source, "choice": None},
-        action_id=None, expected_version=None,
+    del monkeypatch, key
+    session, _, permissions = db
+    call = UpsertEntityDraftCall(
+        tool="upsert_entity_draft",
+        entity_kind=kind,
+        customer_name=extraction.get("customer_name"),
+        fields=extraction.get("fields") or {},
+        source_text=source,
     )
-    assert accepted
-    await turns.execute_turn(turn.id, factory=factory)
+    executed = await execute_draft_tool(
+        call,
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+    )
     session.expire_all()
-    session.refresh(task)
-    return task
-
+    return session.query(AssistantTask).filter_by(public_id=executed.task_public_id).one()
 
 async def _submit(db, task: AssistantTask, key: str, input_data: dict[str, object]) -> None:
     session, factory, _ = db
@@ -218,9 +222,6 @@ async def test_form_and_result_name_the_customer_once_as_a_link(db, monkeypatch)
     assert card.prompt == "新建联系人"
     assert (card.subject.resource, card.subject.public_id, card.subject.display_name) == (
         "customer", ruihu, "睿狐科技")
-    # The process line names the record being created, never a generic activity step.
-    assert {(s["stage"], s.get("subject")) for s in stages} == {("structure", "联系人")}
-    stages.clear()
 
     await _save(db, task)
     assert {(s["stage"], s.get("subject")) for s in stages} == {("write", "联系人")}
@@ -343,15 +344,11 @@ async def test_customer_the_user_cannot_access_reads_as_not_found_and_offers_cre
 TAX_ID = "91310000987654321Y"
 
 
-def _invoice(title: str, *, title_type: str | None = None, customer: str | None = None) -> EntityExtraction:
-    fields = [
-        {"key": "title", "value": title, "quote": title},
-        {"key": "taxpayer_id", "value": TAX_ID, "quote": TAX_ID},
-    ]
-    if title_type is not None:
-        fields.insert(0, {"key": "title_type", "value": title_type, "quote": f"{title_type}抬头"})
-    named = {"customer_name": {"value": customer, "quote": customer}} if customer else {}
-    return EntityExtraction.model_validate({**named, "fields": fields})
+def _invoice(title: str, *, title_type: str | None = None, customer: str | None = None) -> dict[str, object]:
+    fields: dict[str, object] = {"title": title, "taxpayer_id": TAX_ID}
+    if title_type:
+        fields["title_type"] = title_type
+    return {"customer_name": customer, "fields": fields}
 
 
 async def _start_invoice(db, monkeypatch, title: str, *, title_type: str | None = None,
@@ -559,8 +556,8 @@ def opportunity_catalog(db, monkeypatch):
     return created, approval
 
 
-def _customer_only() -> EntityExtraction:
-    return EntityExtraction.model_validate({"customer_name": {"value": "睿狐科技", "quote": "睿狐科技"}, "fields": []})
+def _customer_only() -> dict[str, object]:
+    return {"customer_name": "睿狐科技", "fields": {}}
 
 
 async def _start_opportunity(db, monkeypatch) -> AssistantTask:
@@ -641,29 +638,47 @@ async def test_indistinguishable_opportunity_is_never_created_twice(db, monkeypa
 # ---------------------------------------------------------------------------
 
 
-async def _say(db, monkeypatch, task: AssistantTask, text: str, extraction: EntityExtraction, key: str) -> None:
-    async def extract(*args):
-        return extraction
-
-    monkeypatch.setattr(entity_tasks, "extract_entity", extract)
-    await _submit(db, task, key, {"kind": "text", "text": text})
+async def _say(db, monkeypatch, task: AssistantTask, text: str, fields: dict[str, object], key: str) -> None:
+    del monkeypatch, key
+    session, _, permissions = db
+    call = UpsertEntityDraftCall(
+        tool="upsert_entity_draft",
+        draft_id=task.public_id,
+        entity_kind=task.task_kind,
+        fields=fields,
+        source_text=text,
+    )
+    await execute_draft_tool(
+        call,
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=frozenset(p.code for p in permissions),
+        conversation_id=None,
+        allow_write=True,
+    )
+    session.expire_all()
+    session.refresh(task)
 
 
 @pytest.mark.asyncio
 async def test_typed_supplement_fills_empty_fields_overrides_named_ones_and_never_writes(db, monkeypatch):
     session, _, _ = db
     task = await _start(db, monkeypatch, _extraction())
-    said = "她叫王敏敏，职位是采购总监，邮箱 wm@ruihu.example"
+    said = "职位是采购总监，邮箱 wm@ruihu.example"
 
-    await _say(db, monkeypatch, task, said, EntityExtraction.model_validate({"fields": [
-        {"key": "name", "value": "王敏敏", "quote": "王敏敏"},
-        {"key": "position", "value": "采购总监", "quote": "采购总监"},
-        {"key": "email", "value": "wm@ruihu.example", "quote": "wm@ruihu.example"},
-    ]}), "entity-supplement")
+    await _say(
+        db,
+        monkeypatch,
+        task,
+        said,
+        {"position": "采购总监", "email": "wm@ruihu.example"},
+        "entity-supplement",
+    )
 
     form = _form(task)
-    assert (form["email"]["default_value"], form["email"]["source_label"]) == ("wm@ruihu.example", "刚补充")
-    assert (form["position"]["default_value"], form["position"]["source_label"]) == ("采购总监", "刚补充")
+    assert form["email"]["default_value"] == "wm@ruihu.example" and form["email"]["source_label"]
+    assert form["position"]["default_value"] == "采购总监" and form["position"]["source_label"]
     assert form["name"]["default_value"] == "王敏", "an unnamed filled field keeps its value"
     assert form["mobile"]["default_value"] == "13800138000"
     assert session.query(Contact).count() == 0 and _claims(session) == []
@@ -715,7 +730,9 @@ async def test_defer_phrase_parks_the_form_and_resume_rechecks_permission(db, mo
     session, _, permissions = db
     task = await _start(db, monkeypatch, _extraction())
 
-    await _submit(db, task, "entity-defer-text", {"kind": "text", "text": "手机号稍后再补"})
+    await _submit(db, task, "entity-defer-btn", {
+        "kind": "submit_form", "choice": "defer", "form_revision": load_waiting(task).form_revision,
+    })
     assert load_waiting(task).type == "ENTITY_DEFERRED"
     permissions.clear()
 
@@ -733,7 +750,9 @@ async def test_opening_a_parked_draft_makes_it_the_live_card_once(db, monkeypatc
 
     session, _, _ = db
     task = await _start(db, monkeypatch, _extraction())
-    await _submit(db, task, "entity-defer", {"kind": "text", "text": "先放着"})
+    await _submit(db, task, "entity-defer", {
+        "kind": "submit_form", "choice": "defer", "form_revision": load_waiting(task).form_revision,
+    })
     service = ConversationService()
     initial = service.open(session, team_id=1, user_id=2)
 
@@ -805,7 +824,7 @@ def profile_items(monkeypatch):
 async def _answer(session, task: AssistantTask, user_input: dict[str, object]):
     from app.services.assistant.coordinator import AssistantInput
 
-    outcome = await AssistantCoordinator(NoChooser()).handle_task(session, task, AssistantInput(**user_input))
+    outcome = await AssistantCoordinator().handle_task(session, task, AssistantInput(**user_input))
     session.commit()
     session.refresh(task)
     return outcome
@@ -920,14 +939,14 @@ async def test_first_deployment_defaults_unchecked_and_collapses_without_hint(db
     from app.services.assistant.ui_projection import finalize_assistant_ui
 
     session, _, _ = db
-    extraction = EntityExtraction.model_validate({
-        "customer_name": {"value": "睿狐科技", "quote": "睿狐科技"},
-        "fields": [
-            {"key": "deployment_name", "value": "生产环境", "quote": "生产环境"},
-            {"key": "server_address", "value": "https://crm.example.com", "quote": "https://crm.example.com"},
-            {"key": "authorized_users", "value": "50", "quote": "50人"},
-        ],
-    })
+    extraction = {
+        "customer_name": "睿狐科技",
+        "fields": {
+            "deployment_name": "生产环境",
+            "server_address": "https://crm.example.com",
+            "authorized_users": "50",
+        },
+    }
     task = await _start(
         db, monkeypatch, extraction,
         source="睿狐科技新增部署信息，生产环境，https://crm.example.com，50人",

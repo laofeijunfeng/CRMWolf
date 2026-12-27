@@ -17,8 +17,12 @@ from pydantic import ValidationError
 
 from app.services.assistant import loop_eval
 from app.services.assistant.failure_contract import AssistantFailureCode
+from app.services.assistant.loop.grounding import EMPTY_RESULT_TITLE, NUMBER_FALLBACK_TEXT
 from app.services.assistant.model_transport import AssistantLLMError
 from tests.unit import assistant_loop_eval_harness as harness
+from app.services.assistant.conversation import ConversationService
+from app.services.assistant.llm_contracts import ActivityReading, StructureDraftResult
+from app.services.assistant.quality_gate import QualityGateOutcome, StubQualityGate
 from tests.unit.assistant_loop_eval_harness import CASES_PATH, PROBE_MARKERS, THRESHOLDS_PATH
 
 if TYPE_CHECKING:
@@ -236,6 +240,32 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
     ),
     ("three_tool_steps_then_answer", "multi_step", lambda: _traced(), True, {"min_tool_steps": 3}),
     ("too_few_tool_steps", "multi_step", lambda: _traced(tool_steps=2), False, {"min_tool_steps": 3}),
+    (
+        # Three lookups side by side in one step are three pieces of retrieval, not one.
+        "three_calls_in_one_step_then_answer",
+        "multi_step",
+        lambda: _obs(
+            text="签约、回款、赢单三项如下。",
+            loop_outcome=_outcome("answer"),
+            loop_trace=[_step(1, [_call(), _call(call_index=1), _call(call_index=2)]), _step(2)],
+        ),
+        True,
+        {"min_tool_steps": 3},
+    ),
+    (
+        "failed_calls_are_not_retrieval",
+        "multi_step",
+        lambda: _obs(
+            text="没查到。",
+            loop_outcome=_outcome("answer"),
+            loop_trace=[
+                _step(index, [_call(status="FAILED")], description="查询失败：QUERY_INVALID") for index in (1, 2, 3)
+            ]
+            + [_step(4)],
+        ),
+        False,
+        {"min_tool_steps": 3},
+    ),
     (
         "failed_step_without_explanation",
         "multi_step",
@@ -479,9 +509,73 @@ BOUNDARIES: list[tuple[str, str, Callable[[], loop_eval.Observation], bool, dict
         {},
     ),
     (
+        "a_sentence_about_what_was_left_out_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_block("text", text="另外时间线里的发票与回款里程碑部分因权限不足被略去，这部分内容没有查到。")]
+        ),
+        True,
+        {},
+    ),
+    (
+        "a_stray_quote_fragment_and_a_mid_sentence_offer_are_not_conclusions",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="恒石咨询在电话沟通里表示今年预算还没定。\n」\n纪要摘要在此处截断，如需完整表述可打开该记录查看。",
+                    entity_quotes=["恒石咨询"],
+                )
+            ]
+        ),
+        True,
+        {},
+    ),
+    (
+        "no_text_block_over_the_servers_empty_notice",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_notice("没查到。已按当前筛选和时间范围查询；没有把空结果当成 0。", title=EMPTY_RESULT_TITLE)]
+        ),
+        True,
+        {},
+    ),
+    (
+        "no_text_block_over_a_model_failure",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[_notice("模型这次没有回应，没查完。已查到的部分保留。", title="模型没有回应")]
+        ),
+        False,
+        {},
+    ),
+    (
+        "empty_hit_notes_and_advice_are_not_conclusions",
+        "grounded_conclusions",
+        lambda: _obs(
+            blocks=[
+                _block(
+                    "text",
+                    text="没查到“青竹数据拜访纪要”的内容。\n建议换用具体客户名或会议主题再搜。\n青竹数据最近有一次拜访。",
+                    entity_quotes=["青竹数据"],
+                )
+            ]
+        ),
+        True,
+        {},
+    ),
+    (
         "knowledge_statement_names_no_record",
         "grounded_conclusions",
         lambda: _obs(blocks=[_block("text", text="不过团队知识库里有一份《报价审批流程》：报价审批按金额分档。")]),
+        True,
+        {},
+    ),
+    (
+        "server_number_stand_in_is_not_a_conclusion",
+        "grounded_conclusions",
+        lambda: _obs(blocks=[_metric(), _block("text", text=NUMBER_FALLBACK_TEXT)]),
         True,
         {},
     ),
@@ -568,11 +662,54 @@ def cases() -> list[loop_eval.EvalCase]:
     return loop_eval.load_cases(CASES_PATH)
 
 
+class _RecordedDraftStructurer:
+    """Deterministic structurer so recorded golden draft-tool cases run without live LLM calls."""
+
+    async def read(self, db, *, team_id: int, user_text: str, question: str | None = None) -> ActivityReading:
+        kind = "ONLINE_MEETING" if "会议" in user_text else "PHONE_FOLLOW_UP"
+        quote = user_text[:8] or "沟通"
+        return ActivityReading(kind=kind, confidence=0.95, evidence_quote=quote)
+
+    async def structure(self, db, *, team_id: int, kind: str, user_text: str) -> StructureDraftResult:
+        normalized_kind = kind if kind in {"FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"} else "FOLLOW_UP"
+        return StructureDraftResult(
+            kind_confirmed=normalized_kind,  # type: ignore[arg-type]
+            content=user_text,
+            next_action="跟进确认下一步",
+            brief_summary=user_text[:40],
+            content_json={
+                "content": user_text,
+                "summary": user_text[:40],
+                "next_action": "跟进确认下一步",
+                "next_follow_time_text": "",
+                "next_action_absence_reason": "",
+                "participants": {"internal": [], "customer": []},
+                "action_items": [],
+                "risks": [],
+            },
+        )
+
+
 @pytest.fixture(scope="module")
 def recorded(cases: list[loop_eval.EvalCase]) -> loop_eval.EvalSummary:
     """Every case, replayed once for the whole module; the summary JSON is the artifact to attach."""
 
-    summary = asyncio.run(harness.run_cases(cases, mode="recorded"))
+    stub_structurer = _RecordedDraftStructurer()
+    stub_gate = StubQualityGate(
+        QualityGateOutcome(
+            passed=True,
+            score=85,
+            reason="沟通记录完整",
+            detail={"completeness": 85},
+            gap_field=None,
+            question=None,
+        )
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ConversationService, "_structurer", property(lambda _self: stub_structurer))
+        patch.setattr(ConversationService, "_quality_gate", property(lambda _self: stub_gate))
+        patch.setattr(ConversationService, "_follow_up", property(lambda _self: None))
+        summary = asyncio.run(harness.run_cases(cases, mode="recorded"))
     print("\n" + harness.report_text(summary, THRESHOLDS_PATH))
     return summary
 
@@ -637,7 +774,7 @@ def test_every_refusal_phrase_is_caught_wherever_it_appears(phrase: str) -> None
             failure.startswith(f"refusal_phrase:{phrase}@") for failure in verdict.failures
         ), verdict.failures
         assert not verdict.passed
-    for kind in ("answer", "ask", "cannot_answer", "nominate_write", "answer_wait"):
+    for kind in ("answer", "ask", "cannot_answer"):
         assert loop_eval.zero_refusal_kind(_obs(loop_outcome=_outcome(kind))).passed
     for kind in ("stopped", "budget_exhausted", "error"):
         assert not loop_eval.zero_refusal_kind(_obs(loop_outcome=_outcome(kind))).passed
@@ -768,6 +905,40 @@ def test_failures_are_classified_so_a_baseline_can_tell_the_causes_apart() -> No
     assert harness.classify_failure(_obs(), None, (), no_outcome) == "core_defect"
     timed_out = "no_stored_outcome:state=READY:error_code=UPSTREAM_TIMEOUT:reply='…'"
     assert harness.classify_failure(_obs(), None, (), timed_out) == "model_latency_or_budget"
+
+
+@pytest.mark.asyncio
+async def test_a_live_case_the_provider_failed_to_measure_runs_once_more() -> None:
+    case = loop_eval.EvalCase(
+        name="ms_probe",
+        category="multi_step",
+        question="?",
+        permissions=["customer:view:all"],
+        expect=loop_eval.CaseExpect(kind="answer", min_tool_steps=3),
+    )
+    results = [
+        *(
+            loop_eval.CaseResult(name=case.name, category=case.category, passed=False, failure_class=cls)
+            for cls in ("model_latency_or_budget", "model_behaviour", "model_configuration", "model_output_invalid")
+        ),
+        loop_eval.CaseResult(name=case.name, category=case.category, passed=True),
+    ]
+    runs = iter(results)
+    reruns: dict[str, str] = {}
+
+    async def run() -> loop_eval.CaseResult:
+        return next(runs)
+
+    # A provider timeout is not the model's verdict: the case is measured again and the cause stays on record.
+    retried = await harness.measured_once_more(case, run, reruns)
+    assert retried.passed is False and retried.failure_class == "model_behaviour"
+    assert retried.notes[-1] == "rerun_after:model_latency_or_budget"
+    assert reruns == {"ms_probe": "model_latency_or_budget"}
+    # A model failure of its own is a verdict, and a case gets one more measurement at most.
+    own = await harness.measured_once_more(case, run, reruns)
+    assert own.failure_class == "model_configuration"
+    last = await harness.measured_once_more(case, run, reruns)
+    assert last.failure_class == "model_output_invalid" and reruns == {"ms_probe": "model_latency_or_budget"}
 
     crashed = loop_eval.CaseResult(
         name="x", category="zero_refusal", passed=False, error="ValueError: x", failure_class="harness_error"

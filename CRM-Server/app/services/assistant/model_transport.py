@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import asynccontextmanager
 from time import monotonic
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from weakref import WeakKeyDictionary
 
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Sequence
 import httpx
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, ValidationError
@@ -25,11 +29,16 @@ OutputMode = Literal["json_object", "json_schema"]
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
 _DEFAULT_CALL_TIMEOUT_SECONDS = 120
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=60.0)
+_SHARED_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
 # Model call labels share the SSE StageName vocabulary so log and stream series line up;
-# capability probes run outside a turn and keep their own label.
+# capability probes and draft edits run outside standard intake stages and keep their own labels.
 _STAGE_BY_ERROR_PREFIX = {
     "理解这次沟通": "route",
     "活动类型判断": "classify",
+    "活动读取": "classify",
+    "草稿纠错": "edit",
     "客户名称定位": "locate",
     "会议纪要整理": "structure",
     "跟进整理": "structure",
@@ -44,9 +53,40 @@ _STAGE_BY_ERROR_PREFIX = {
 }
 
 
+def _get_shared_http_client() -> httpx.AsyncClient:
+    """Return a per-event-loop pooled httpx.AsyncClient so worker threads never reuse a closed loop."""
+    loop = asyncio.get_running_loop()
+    client = _SHARED_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(limits=_HTTP_LIMITS, trust_env=False)
+        _SHARED_HTTP_CLIENTS[loop] = client
+    return client
+
+
+async def aclose_shared_http_client() -> None:
+    """Close the pooled httpx.AsyncClient bound to the current running event loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _SHARED_HTTP_CLIENTS.clear()
+        return
+    client = _SHARED_HTTP_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+@asynccontextmanager
+async def _http_client(timeout: float | httpx.Timeout) -> AsyncIterator[httpx.AsyncClient]:
+    """Use the pooled client in production; honor monkeypatched httpx.AsyncClient in tests."""
+    if httpx.AsyncClient is _REAL_ASYNC_CLIENT:
+        yield _get_shared_http_client()
+        return
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        yield client
+
 def _model_stage(stage: str | None, error_prefix: str) -> str:
     label = stage or _STAGE_BY_ERROR_PREFIX.get(error_prefix, "other")
-    return label if label == "capability" or is_stage_name(label) else "other"
+    return label if label in {"capability", "edit"} or is_stage_name(label) else "other"
 
 
 def _record_model_call(*, stage: str, duration_ms: int, attempt: int, result: str) -> None:
@@ -86,7 +126,8 @@ class AssistantModelTransport:
                                  response_model: type[ResultT], error_prefix: str,
                                  timeout_seconds: float | None = None, stream: bool = False,
                                  retry_timeouts: bool = False,
-                                 output_mode: OutputMode = "json_object", stage: str | None = None) -> ResultT:
+                                 output_mode: OutputMode = "json_object", stage: str | None = None,
+                                 extra_messages: Sequence[dict[str, str]] | None = None) -> ResultT:
         """Use the turn's remainder, capped by an explicit call limit when supplied."""
         started = monotonic()
         turn_remaining = attempt_budget_remaining()
@@ -103,7 +144,7 @@ class AssistantModelTransport:
             raise AssistantLLMError(f"{error_prefix}：结构化协议无效", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR)
         payload = _request_payload(model=model, temperature=temperature, system_prompt=system_prompt,
                                    user_prompt=user_prompt, response_model=response_model,
-                                   stream=stream, output_mode=output_mode)
+                                   stream=stream, output_mode=output_mode, extra_messages=extra_messages)
         for attempt in range(1, 3):
             attempt_started = monotonic()
             remaining = deadline - attempt_started
@@ -143,14 +184,32 @@ class AssistantModelTransport:
                     raise
                 if exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID and _is_bounded_correction(exc):
                     validation_errors = exc.cause.errors(
-                        include_input=False, include_context=False, include_url=False
+                        include_input=False, include_context=True, include_url=False
                     )[:12]
-                    errors = [{"path": [part if isinstance(part, int) else (_safe_token(part) or "<field>")
-                                        for part in e["loc"][:12]], "type": e["type"]}
-                              for e in validation_errors]
-                    payload["messages"].append({"role": "user", "content":
-                        "上一份 JSON 未通过契约校验：" + json.dumps(errors, ensure_ascii=False)
-                        + "。请按系统 schema 从原始业务输入重新生成；遵守字段类型与枚举，不补造事实。"})
+                    errors = []
+                    for e in validation_errors:
+                        item: dict[str, Any] = {
+                            "path": [
+                                part if isinstance(part, int) else (_safe_token(part) or "<field>")
+                                for part in e["loc"][:12]
+                            ],
+                            "type": e["type"],
+                        }
+                        ctx = e.get("ctx")
+                        if isinstance(ctx, dict) and isinstance(ctx.get("expected"), str):
+                            item["expected"] = ctx["expected"][:240]
+                        errors.append(item)
+                    payload["messages"].append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "上一份 JSON 未通过契约校验："
+                                + json.dumps(errors, ensure_ascii=False)
+                                + "。请严格按 expected 枚举与系统 schema 从原始业务输入重新生成；"
+                                "不要添加未定义字段，不补造事实。"
+                            ),
+                        }
+                    )
                 elif retry_timeouts and exc.code is AssistantFailureCode.UPSTREAM_TIMEOUT:
                     continue
                 else:
@@ -166,11 +225,12 @@ class AssistantModelTransport:
                     return await _invoke_stream(api_host=api_host, api_key=api_key, payload=payload,
                                                 response_model=response_model, error_prefix=error_prefix,
                                                 timeout_seconds=timeout_seconds)
-                async with httpx.AsyncClient(timeout=timeout_seconds, trust_env=False) as client:
+                async with _http_client(timeout_seconds) as client:
                     response = await client.post(
                         f"{api_host.rstrip('/')}/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                         json=payload,
+                        timeout=httpx.Timeout(timeout_seconds),
                     )
                 failure = _status_failure(response, error_prefix, api_key)
                 if failure is not None:
@@ -257,19 +317,28 @@ def _is_bounded_correction(error: AssistantLLMError) -> bool:
 
 
 def _validate_content(content: object, response_model: type[ResultT], error_prefix: str) -> ResultT:
+    # ``provider_error_type`` names the kind of invalid output (never its content), so a failure can be
+    # attributed to an empty reply, a cut-off reply or a specific schema violation instead of "the model".
     if not isinstance(content, str) or not content.strip():
-        raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
+        raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
+                                provider_error_type="empty_content")
     try:
         return response_model.model_validate_json(_unwrap_json_fence(content))
     except ValidationError as exc:
+        # Only the error kinds travel (``_safe_token`` admits letters, digits and ``_- .[]``), never the values.
+        kinds = "-".join(sorted({str(item.get("type")) for item in exc.errors()}))
         raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
-                                cause=exc) from exc
+                                cause=exc, provider_error_type=_safe_metadata(f"schema.{kinds}", "")) from exc
 
 def _parse_structured(response: httpx.Response, response_model: type[ResultT], error_prefix: str) -> ResultT:
     try:
         choice = response.json()["choices"][0]
-        if choice.get("finish_reason") not in {None, "stop"} or choice["message"].get("refusal"):
-            raise ValueError("incomplete or refused response")
+        finish_reason = choice.get("finish_reason")
+        if finish_reason not in {None, "stop"} or choice["message"].get("refusal"):
+            kind = "refusal" if choice["message"].get("refusal") else f"finish_reason.{finish_reason}"
+            raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
+                                    cause=ValueError("incomplete or refused response"),
+                                    provider_error_type=_safe_metadata(kind, ""))
         content = choice["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise AssistantLLMError(f"{error_prefix}：结构化输出无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID,
@@ -328,22 +397,37 @@ def _strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 def _request_payload(*, model: str, temperature: float, system_prompt: str, user_prompt: str,
                      response_model: type[BaseModel], stream: bool,
-                     output_mode: OutputMode = "json_object") -> dict[str, Any]:
+                     output_mode: OutputMode = "json_object",
+                     extra_messages: Sequence[dict[str, str]] | None = None) -> dict[str, Any]:
     schema = response_model.model_json_schema()
-    return {
+    system_content = (
+        system_prompt
+        if output_mode == "json_schema"
+        else system_prompt + "\n仅输出符合 JSON schema 的 JSON 对象：" + json.dumps(schema, ensure_ascii=False)
+    )
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": user_prompt},
+    ]
+    if extra_messages:
+        messages.extend({"role": str(item["role"]), "content": str(item["content"])} for item in extra_messages)
+    if output_mode != "json_schema":
+        messages.append({"role": "user", "content": "请只返回符合系统 schema 的 JSON 对象。"})
+    payload = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt + "\n仅输出符合 JSON schema 的 JSON 对象："
-                + json.dumps(schema, ensure_ascii=False)},
-            {"role": "user", "content": user_prompt},
-            {"role": "user", "content": "请只返回符合系统 schema 的 JSON 对象。"},
-        ],
+        "messages": messages,
         "temperature": temperature,
         "stream": stream,
         "response_format": {"type": "json_schema", "json_schema": {
             "name": response_model.__name__, "strict": True, "schema": _strict_json_schema(schema),
         }} if output_mode == "json_schema" else {"type": "json_object"},
     }
+    # nomination); the switch is configurable so providers that reject the field can leave it empty.
+    from app.core.config import get_settings
+    reasoning_effort = (get_settings().ASSISTANT_MODEL_REASONING_EFFORT or "").strip()
+    if reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
+    return payload
 
 
 async def _invoke_stream(*, api_host: str, api_key: str, payload: dict[str, Any],
@@ -361,10 +445,11 @@ async def _invoke_stream(*, api_host: str, api_key: str, payload: dict[str, Any]
     )
     chunks: list[str] = []
     finished = False
-    async with httpx.AsyncClient(timeout=streaming_timeout, trust_env=False) as client, client.stream(
+    async with _http_client(streaming_timeout) as client, client.stream(
         "POST", f"{api_host.rstrip('/')}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json=payload,
+        timeout=streaming_timeout,
     ) as response:
         if response.status_code >= 400:
             await response.aread()

@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 -- Chinese user-facing copy and fixtures use native punctuation.
 """Opportunity theme."""
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from app.services.agent.bi.semantic_registry import (
     STATUS_OPERATORS,
     TEMPORAL_OPERATORS,
     TEXT_OPERATORS,
+    DerivedMetric,
     DimensionDefinition,
     FieldDefinition,
     JoinDefinition,
@@ -91,6 +93,14 @@ OPPORTUNITY_THEME = ThemeDefinition(
             "opportunity_avg_amount", "平均商机金额", "avg", "money", "商机预计金额平均值", field="total_amount"
         ),
         MetricDefinition(
+            "opportunity_customer_count",
+            "商机客户数",
+            "count",
+            "number",
+            "有商机的客户数，按客户去重",
+            field="customer_id",
+        ),
+        MetricDefinition(
             "won_opportunity_count", "赢单数", "count", "number", "赢单商机数量", base_rule="won_opportunity"
         ),
         MetricDefinition(
@@ -106,6 +116,16 @@ OPPORTUNITY_THEME = ThemeDefinition(
     joins=(
         JoinDefinition("customer", "many_to_one", "customer_id", "id"),
         JoinDefinition("contract", "one_to_many", "id", "opportunity_id"),
+    ),
+    derived_metrics=(
+        DerivedMetric(
+            key="opportunities_per_customer",
+            label="每客户平均商机数",
+            definition="商机数 / 有商机的客户数，客户按去重计数；分母为 0 时返回空",
+            numerator="opportunity_count",
+            denominator="opportunity_customer_count",
+            value_format="decimal",
+        ),
     ),
     public_id_column="public_id",
     display_column="opportunity_name",

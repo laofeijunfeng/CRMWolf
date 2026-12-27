@@ -238,6 +238,43 @@ def test_no_fanout_on_contract_and_approved_unpaid_overdue_amount() -> None:
     assert overdue_res.series[0].buckets[0].value == Decimal("130000")
 
 
+def test_unpaid_plan_rule_joins_contract_from_the_registry_without_fanout() -> None:
+    db = _make_session()
+    _seed_fanout_data(db)
+    # Unrelated contracts: without the join the rule's Contract columns would cross-join every row.
+    db.add_all(
+        Contract(
+            id=10 + offset,
+            team_id=team,
+            customer_id=1,
+            opportunity_id=1,
+            contract_number=f"CON-{10 + offset}",
+            contract_name="Unrelated",
+            status=ContractStatus.SIGNED,
+            total_amount=Decimal("1"),
+            total_paid_amount=Decimal("0"),
+            user_count=1,
+            license_type="enterprise",
+            standard_unit_price=Decimal("1"),
+            owner_id="42",
+            creator_id="42",
+        )
+        for offset, team in ((1, 7), (2, 7), (3, 8))
+    )
+    db.commit()
+
+    res = _run_spec(
+        db,
+        CRMQuerySpec(
+            resource="payment_plan",
+            projection=["outstanding_amount"],
+            metrics=[CRMMetric(key="outstanding_amount", operator="sum", field="planned_amount")],
+        ),
+    )
+    # Every incomplete plan under a valid contract, approved payments deducted; the completed plan is excluded.
+    assert res.series[0].buckets[0].value == Decimal("230000")
+
+
 def test_time_axis_boundaries_and_zero_fill() -> None:
     db = _make_session()
     _seed_fanout_data(db)

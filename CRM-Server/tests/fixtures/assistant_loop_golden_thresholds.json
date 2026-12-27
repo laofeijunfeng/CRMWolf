@@ -1,5 +1,5 @@
 {
-  "_note": "Proposed release gates for the real-model run (test_assistant_loop_live_eval.py). They are proposals pending the first measured baseline: a person confirms them before they gate a release. The recorded suite must pass every case and does not use these numbers.",
+  "_note": "Proposed release gates for the real-model run (test_assistant_loop_live_eval.py). They are proposals pending the first measured baseline: a person confirms them before they gate a release. The recorded suite must pass every case and does not use these numbers. A live case the provider failed to measure (timeout, no answer, transport) runs once more before it counts; every rerun is listed in the report's meta.reruns.",
   "zero_refusal": 1.0,
   "ask_before_compute": 0.9,
   "multi_step": 0.8,

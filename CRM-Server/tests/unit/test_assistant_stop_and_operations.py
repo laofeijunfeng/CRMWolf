@@ -39,7 +39,7 @@ def _accept(db: Session, task: AssistantTask, key: str) -> AssistantTurn:
 def running_turn(client: TestClient, db_session: Session) -> tuple[AssistantTask, AssistantTurn]:
     created = client.post(
         "/api/v1/assistant/tasks",
-        json={"goal": "停止本次生成", "client_request_id": "create-stop-turn"},
+        json={"task_kind": "customer_activity", "goal": "停止本次生成", "client_request_id": "create-stop-turn"},
     )
     task = db_session.query(AssistantTask).filter_by(public_id=created.json()["public_id"]).one()
     turn = _accept(db_session, task, "stop-turn-input")
@@ -197,7 +197,7 @@ def test_stop_cannot_reach_a_turn_through_another_task(
     task, turn = running_turn
     other = client.post(
         "/api/v1/assistant/tasks",
-        json={"goal": "另一条任务", "client_request_id": "create-stop-other-task"},
+        json={"task_kind": "customer_activity", "goal": "另一条任务", "client_request_id": "create-stop-other-task"},
     ).json()
 
     crossed = client.post(f"/api/v1/assistant/tasks/{other['public_id']}/turns/{turn.public_id}/stop")

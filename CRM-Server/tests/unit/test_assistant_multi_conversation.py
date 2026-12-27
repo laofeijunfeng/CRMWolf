@@ -51,7 +51,7 @@ from tests.unit.test_assistant_conversation import (
 pytest_plugins = ("tests.unit.test_assistant_conversation",)
 
 PROMPT = "确认写入这条跟进吗？"
-HINT = "有 1 条跟进等你确认。期间可以继续问只读的问题；要记另一件事会另开一条，这条草稿保留。"
+HINT = "有 1 条跟进待确认，可继续提问或记录其他事"
 PREFERENCE_NOTE = "按你的偏好，「业绩」按「有效合同签约额」计算；可以在下方核对。"
 UNVIEWABLE = "指定的记录不存在或你没有查看权限，请重新选择。"
 ASK_ONCE = "你是在回答上面的问题，还是另说一件事？"
@@ -93,25 +93,6 @@ def loop_service(loop, **kwargs):
         **kwargs,
     )
 
-
-def nominated(capability="activity"):
-    """The loop nominates one write capability; the server, not the model, decides what opens."""
-    return LoopResult(kind="nominate_write", write_nomination={"capability": capability}, read_only=False)
-
-
-def stray_wait_answer():
-    """A wait answer whose target is not the waiting task: the one case that still asks once."""
-    return LoopResult(
-        kind="answer_wait",
-        wait_answer={
-            "target_wait_id": "acm_other_task",
-            "answer_kind": "correction",
-            "field": "next_follow_time",
-            "value": "下午三点",
-            "quote": "把时间改成下午三点",
-        },
-        read_only=False,
-    )
 
 
 def all_blocks(block):
@@ -455,7 +436,8 @@ def test_conversation_endpoints_over_http(db, http):
 
     # A directly created task lands in the latest conversation when the request names none.
     created_task = client.post(
-        "/api/v1/assistant/tasks", json={"goal": "整理今天的沟通", "client_request_id": "direct-task-0001"}
+        "/api/v1/assistant/tasks",
+        json={"goal": "整理今天的沟通", "client_request_id": "direct-task-0001", "task_kind": "customer_activity"},
     )
     assert created_task.status_code == 201
     assert db.query(AssistantTask).one().conversation_id == crud.latest_conversation(db, team_id=1, user_id=2).id
@@ -470,125 +452,9 @@ def test_conversation_endpoints_over_http(db, http):
     assert client.delete(path).status_code == 204
 
 
-# ----------------------------------------------------------- boundary cards
-
-
-async def test_new_text_supersedes_a_boundary_card_and_never_reapplies_the_old_sentence(db):
-    waiting = confirmation_task(db)
-    # A wait answer the server cannot bind to the waiting task asks once; a write nomination never does.
-    loop = Loop(stray_wait_answer(), answered("新问题的回答"))
-    service = loop_service(loop)
-    state = service.open(db, team_id=1, user_id=2)
-    before = snapshot(waiting)
-
-    asked = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "把时间改成下午三点", "card-wait_assignment")
-    )
-    assert asked.conversation.pending_choice is not None
-    assert asked.conversation.pending_choice.kind == "wait_assignment"
-    card_entry = asked.conversation.pending_choice.entry_id
-    tasks_before = db.query(AssistantTask).count()
-
-    # The card is a one-time question: the next sentence is judged afresh instead of being refused.
-    moved_on = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(asked.conversation, "这个月回款多少", "after-wait_assignment")
-    )
-    assert moved_on.conversation.pending_choice is None
-    assert db.query(AssistantTask).count() == tasks_before
-    assert db.query(AssistantTurn).count() == 0
-    assert snapshot(waiting) == before
-    old_card = next(m for m in moved_on.conversation.messages if m.boundary and m.boundary.entry_id == card_entry)
-    interactions = [b for b in old_card.ui.blocks if isinstance(b, InteractionBlock)]
-    assert interactions and all(b.state == "READ_ONLY" for b in interactions)
-
-
-# --------------------------------------------------------- the waiting period
-
-
-async def test_a_write_nomination_under_a_wait_opens_a_separate_task_and_leaves_the_waiting_one_alone(db):
-    waiting = confirmation_task(db)
-    service = loop_service(Loop(nominated()))
-    state = service.open(db, team_id=1, user_id=2)
-    before = snapshot(waiting)
-
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "另外和客户约了下周演示", "wait-separate")
-    )
-
-    assert reply.submission is not None and reply.submission.task_public_id != waiting.public_id
-    assert snapshot(waiting) == before
-    assert reply.conversation.waiting_hint is None
-
-
-async def test_a_write_nomination_under_a_wait_never_asks_which_task_it_is_about(db):
-    """CRM-296 Q1=A: the nomination itself opens the new task; nothing re-judges the sentence first."""
-    waiting = confirmation_task(db)
-    service = loop_service(Loop(nominated()))
-    state = service.open(db, team_id=1, user_id=2)
-    before = snapshot(waiting)
-
-    reply = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "另外和客户约了下周演示", "direct-open-under-wait")
-    )
-
-    assert reply.submission is not None and reply.submission.task_public_id != waiting.public_id
-    assert reply.conversation.pending_choice is None
-    assert all(ASK_ONCE not in message.text for message in reply.conversation.messages)
-    assert db.query(AssistantTask).count() == 2 and db.query(AssistantTurn).count() == 1
-    assert snapshot(waiting) == before
-
-
-@pytest.mark.parametrize("kind", ["answer", "cannot_answer"])
-async def test_a_wait_answer_aimed_at_another_task_asks_once_without_touching_the_waiting_one(db, kind):
-    waiting = confirmation_task(db)
-    # 「回答上面的问题」 re-runs the sentence and lets the read-only loop answer it.
-    later = answered("新问题的回答") if kind == "answer" else LoopResult(
-        kind="cannot_answer", text="这个问题不在 CRM 范围内。", read_only=True,
-        outcome_reason="out_of_scope",
-    )
-    service = loop_service(Loop(stray_wait_answer(), later))
-    state = service.open(db, team_id=1, user_id=2)
-    before = snapshot(waiting)
-
-    asked = await service.submit_text(
-        db, team_id=1, user_id=2, request=text(state, "把时间改成下午三点", f"stray-wait-answer-{kind}")
-    )
-
-    assert asked.submission is None
-    assert asked.conversation.messages[-1].text == ASK_ONCE
-    assert asked.conversation.pending_choice is not None
-    assert asked.conversation.pending_choice.kind == "wait_assignment"
-    card = next(b for b in asked.conversation.messages[-1].ui.blocks if isinstance(b, InteractionBlock))
-    labels = card.model_dump_json()
-    assert "回答上面的问题" in labels and "另说一件事" in labels
-    assert db.query(AssistantTask).count() == 1 and db.query(AssistantTurn).count() == 0
-    assert snapshot(waiting) == before
-    assert asked.conversation.waiting_hint.task_public_id == waiting.public_id
-
-    chosen = await service.choose(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationChoiceRequest(
-            entry_id=asked.conversation.pending_choice.entry_id,
-            choice="CONTINUE",
-            conversation_id=state.public_id,
-            expected_version=asked.conversation.version,
-            client_request_id=f"stray-wait-answer-{kind}-choice",
-        ),
-    )
-
-    assert chosen.conversation.pending_choice is None
-    assert chosen.submission is None
-    assert db.query(AssistantTask).count() == 1
-    assert snapshot(waiting) == before
-
-
 async def test_saying_confirm_only_shows_the_waiting_prompt_again(db):
     waiting = confirmation_task(db)
-    loop = Loop(
-        LoopResult(kind="answer_wait", wait_answer={"target_wait_id": waiting.public_id, "answer_kind": "confirm"})
-    )
+    loop = Loop()
     service = loop_service(loop)
     state = service.open(db, team_id=1, user_id=2)
     before = snapshot(waiting)
@@ -596,9 +462,9 @@ async def test_saying_confirm_only_shows_the_waiting_prompt_again(db):
     reply = await service.submit_text(db, team_id=1, user_id=2, request=text(state, "确认", "wait-confirm"))
 
     assert reply.submission is None
-    assert reply.conversation.messages[-1].text == PROMPT
+    assert reply.conversation.messages[-1].text == "请点击卡片上的「确认写入」按钮完成保存。"
     assert snapshot(waiting) == before
-
+    assert loop.calls == []
 
 async def test_a_read_only_question_keeps_the_wait_and_sets_the_waiting_hint(db):
     waiting = confirmation_task(db)
@@ -613,7 +479,7 @@ async def test_a_read_only_question_keeps_the_wait_and_sets_the_waiting_hint(db)
     hint = reply.conversation.waiting_hint
     assert hint is not None and (hint.text, hint.task_public_id) == (HINT, waiting.public_id)
     assert snapshot(waiting) == before
-    assert loop.calls[0]["wait"] is not None and loop.calls[0]["wait"].task_public_id == waiting.public_id
+    assert any(d["draft_id"] == waiting.public_id for d in loop.calls[0]["active_drafts"])
 
 
 # ------------------------------------------------------------------- records
@@ -695,12 +561,13 @@ async def test_a_viewable_record_is_named_stored_and_echoed_as_a_chip(db):
     assert len(loop.calls) == 1
 
 
-async def test_a_page_carried_customer_is_the_write_intake_customer(db):
+async def test_a_page_carried_customer_is_forwarded_to_the_loop(db):
     customer(db, "cus_page", "睿狐科技有限公司")
-    service = loop_service(Loop(nominated()))
+    loop = Loop(answered("已收到客户沟通"))
+    service = loop_service(loop)
     state = service.open(db, team_id=1, user_id=2)
 
-    reply = await service.submit_text(
+    await service.submit_text(
         db,
         team_id=1,
         user_id=2,
@@ -713,11 +580,9 @@ async def test_a_page_carried_customer_is_the_write_intake_customer(db):
         ),
     )
 
-    assert reply.submission is not None
-    created = db.query(AssistantTask).filter_by(public_id=reply.submission.task_public_id).one()
-    assert created.authority_json["customer_public_id"] == "cus_page"
-    bound = db.query(AssistantAction).filter_by(task_id=created.id, action="bind_mentioned_customer").one()
-    assert bound.actor == "SYSTEM"
+    assert len(loop.calls) == 1
+    assert loop.calls[0]["mentioned_customer_public_id"] == "cus_page"
+    assert [(r.kind, r.id, r.name) for r in loop.calls[0]["records"]] == [("customer", "cus_page", "睿狐科技有限公司")]
 
 
 def test_a_manual_mention_outranks_the_page_carried_customer_for_the_write_intake():
@@ -866,7 +731,7 @@ async def test_a_preference_never_changes_permissions_or_the_catalog(db):
         prompt = build_user_prompt(
             question="我的客户",
             permission_codes=call["permission_codes"],
-            wait=call["wait"],
+            active_drafts=call["active_drafts"],
             observations=[],
             mode=call["mode"],
         )
@@ -973,8 +838,12 @@ async def test_feedback_follows_the_sharing_preference_and_only_rates_read_only_
     assert feedback.record(db, **scope, rating="useful", share_consent=True).shared is False
     assert db.query(AssistantEntryFeedback).count() == 1
 
-    write = ConversationService(loop_runner=nominated())
-    write_view = write.create_conversation_summary(db, team_id=1, user_id=2)
+    write_view = service.create_conversation_summary(db, team_id=1, user_id=2)
+    write_conv = crud.owned_conversation(db, team_id=1, user_id=2, public_id=write_view.public_id)
+    draft = task(db, conversation_id=write_conv.id)
+    write = loop_service(
+        Loop(LoopResult(kind="answer", text="请核对草稿", draft_task_public_id=draft.public_id, read_only=False))
+    )
     written = await write.submit_text(
         db,
         team_id=1,
@@ -1022,51 +891,6 @@ def test_capabilities_carry_their_abbreviation():
 
 # ------------------------------------------------- clean-room review (round 1)
 
-
-async def test_saying_something_else_after_the_ask_once_card_opens_a_new_task_without_asking_again(db):
-    customer(db, "cus_at", "睿狐科技有限公司")
-    waiting = confirmation_task(db)
-    # The first run cannot bind the wait answer and asks once; the re-run after 「另说一件事」 nominates a write.
-    loop = Loop(stray_wait_answer(), nominated())
-    # The owner just answered the one question; the re-run must not ask again.
-    service = loop_service(loop)
-    state = service.open(db, team_id=1, user_id=2)
-    before = snapshot(waiting)
-    asked = await service.submit_text(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationTextRequest(
-            conversation_id=state.public_id,
-            text="刚打了电话，客户同意下周演示",
-            client_request_id="ask-then-new-001",
-            expected_version=state.version,
-            records=mention("cus_at"),
-        ),
-    )
-    assert asked.conversation.pending_choice is not None
-
-    chosen = await service.choose(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationChoiceRequest(
-            entry_id=asked.conversation.pending_choice.entry_id,
-            choice="NEW",
-            conversation_id=state.public_id,
-            expected_version=asked.conversation.version,
-            client_request_id="ask-then-new-choice",
-        ),
-    )
-
-    assert chosen.conversation.pending_choice is None
-    assert chosen.conversation.messages[-1].text != ASK_ONCE
-    assert chosen.submission is not None and chosen.submission.task_public_id != waiting.public_id
-    created = db.query(AssistantTask).filter_by(public_id=chosen.submission.task_public_id).one()
-    # The @ record of the original sentence is still the write-intake customer.
-    assert created.authority_json["customer_public_id"] == "cus_at"
-    assert db.query(AssistantTask).count() == 2
-    assert snapshot(waiting) == before
 
 
 async def test_history_finds_a_renamed_conversation_by_what_was_said_in_it(db):

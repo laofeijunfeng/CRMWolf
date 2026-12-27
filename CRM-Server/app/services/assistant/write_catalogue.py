@@ -36,8 +36,8 @@ class WriteCapability:
     task_kind: str
     # Role permission needed to start it; None when only object-level rights apply.
     create_permission: str | None
+    create_denied: str = ""
     needs_choice: bool = False
-
 
 @dataclass(frozen=True)
 class PageTarget:
@@ -53,9 +53,10 @@ def _capabilities() -> tuple[WriteCapability, ...]:
         WriteCapability(
             key=ACTIVITY_KEY,
             label="记跟进或会议纪要",
-            description="把刚发生的一次客户沟通（跟进、电话、微信、拜访、线上或线下会议）整理成记录，先出确认卡",
+            description="记录客户沟通、拜访、会议纪要或计划中的跟进拜访（如“下周三拜访某客户”），包括电话、微信、拜访、线上或线下会议，先出确认卡；带了截图但这句话已说清是记跟进或纪要的，也用这个",
             task_kind="customer_activity",
             create_permission=activity.create_permission,
+            create_denied=activity.create_denied,
         ),
         WriteCapability(
             key=IMAGE_KEY,
@@ -63,6 +64,7 @@ def _capabilities() -> tuple[WriteCapability, ...]:
             description="带了聊天截图，但这句话没说清是记跟进还是存资料：先开任务，再让用户选",
             task_kind="customer_activity",
             create_permission=activity.create_permission,
+            create_denied=activity.create_denied,
             needs_choice=True,
         ),
     ]
@@ -77,6 +79,7 @@ def _capabilities() -> tuple[WriteCapability, ...]:
                 description=entry.description,
                 task_kind=entry.kind,
                 create_permission=entry.create_permission,
+                create_denied=entry.create_denied,
             )
         )
     return tuple(items)
@@ -94,6 +97,21 @@ def write_capabilities(permission_codes: Iterable[str]) -> list[dict[str, object
         {"key": item.key, "label": item.label, "description": item.description}
         for item in CAPABILITIES
         if item.create_permission is None or item.create_permission in codes
+    ]
+
+
+def denied_write_capabilities(permission_codes: Iterable[str]) -> list[dict[str, str]]:
+    """Writable capabilities this caller's role lacks create permission for, with server-owned reasons."""
+
+    codes = frozenset(permission_codes)
+    return [
+        {
+            "key": item.key,
+            "label": item.label,
+            "reason": item.create_denied or f"你没有{item.label}的权限",
+        }
+        for item in CAPABILITIES
+        if item.create_permission is not None and item.create_permission not in codes
     ]
 
 
@@ -140,6 +158,7 @@ __all__ = [
     "WriteCapabilityKey",
     "allowed_keys",
     "capability_for",
+    "denied_write_capabilities",
     "page_targets",
     "write_capabilities",
 ]

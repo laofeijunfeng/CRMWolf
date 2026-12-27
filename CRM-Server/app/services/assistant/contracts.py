@@ -22,7 +22,7 @@ WaitingType = Literal[
     "ENTITY_DEFERRED",
     "PROFILE_PROPOSALS",
 ]
-TemporalWaitingReason = Literal["DATE", "MONTH", "ROLE", "STATUS", "PRIMARY"]
+TemporalWaitingReason = Literal["DATE", "PRIMARY"]
 TemporalWaitingRole = Literal["SALES_FOLLOW_UP", "CUSTOMER_COMMITMENT"]
 Actor = Literal["MODEL", "USER", "SYSTEM"]
 TaskStatus = Literal["ACTIVE", "COMPLETED", "CANCELLED", "FAILED"]

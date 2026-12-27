@@ -35,6 +35,7 @@ from app.api import (
     industry,
     invoices,
     leads,
+    legacy_agent,
     oauth,
     operation_logs,
     operations,
@@ -163,6 +164,7 @@ api_router.include_router(license_application_router)  # 新增:License申请管
 # === AI 相关路由 ===
 api_router.include_router(ai_config_router)
 api_router.include_router(assistant_router)
+api_router.include_router(legacy_agent.router)  # ADR 0003: 410 stub, no new turns
 api_router.include_router(assistant_settings.router)
 api_router.include_router(im_bots_router)
 api_router.include_router(frontend_logs_router)
@@ -290,6 +292,8 @@ async def shutdown_event():
     from app.services.assistant.turns import stop_turn_runner
     stop_turn_runner()
     stop_customer_evidence_sync_scheduler()
+    from app.services.assistant.model_transport import aclose_shared_http_client
+    await aclose_shared_http_client()
 
 
 @app.get("/")

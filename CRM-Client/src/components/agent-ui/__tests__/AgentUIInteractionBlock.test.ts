@@ -676,7 +676,8 @@ it('keeps business fields primary and nests legacy background and organizing sou
   await organizing.get('button').trigger('click')
   expect(organizing.get('button').attributes('aria-expanded')).toBe('true')
 
-  expect(organizing.text()).toContain('从今天微信联系中识别')
+  expect(wrapper.get('[data-activity-evidence]').text()).toContain('类型依据：从今天微信联系中识别')
+  expect(organizing.text()).not.toContain('从今天微信联系中识别')
   expect(organizing.text()).toContain('76 / 100')
   expect(organizing.text()).toContain('主体和下一步都已整理')
   expect(wrapper.get('[data-activity-prop="activity_kind"]').text()).not.toContain('从今天微信联系中识别')
@@ -1109,9 +1110,10 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
   const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
 
   expect(wrapper.get('[data-activity-prop="activity_kind"]').text()).not.toContain('你选择：微信跟进')
+  expect(wrapper.get('[data-activity-evidence]').text()).toContain('类型依据：你选择：微信跟进')
   await wrapper.get('[data-activity-basis] button').trigger('click')
   await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-score]').text()).toContain('你选择：微信跟进')
+  expect(wrapper.get('[data-activity-score]').text()).not.toContain('你选择：微信跟进')
 
   await wrapper.findAll('button').find(button => button.text() === '修改活动类型')?.trigger('click')
   expect(wrapper.findAll('button').some(button => button.text() === '收起类型选项')).toBe(true)
@@ -1119,7 +1121,7 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
   expect(revisions.map(button => button.text())).toEqual(['电话跟进', '微信跟进'])
   expect(revisions.map(button => button.attributes('aria-checked'))).toEqual(['false', 'true'])
   // Crossing to a meeting kind is not a tile: the hint says to type the change; there is no form button.
-  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('取消后重新说一次')
+  expect(wrapper.get('[data-agent-ui-kind-family-hint]').text()).toContain('取消后重新发送')
   expect(wrapper.findAll('button').filter(button => button.text() === '修改内容')).toHaveLength(0)
 
   await revisions[0]?.trigger('click')
@@ -1671,10 +1673,10 @@ it('titles the card by what gets written and states that the content is frozen',
   const meetingCard = mount(AgentUIInteractionBlock, { props: { block: meeting } })
 
   expect(followUpCard.get('h2').text()).toBe('确认后写入客户跟进')
-  expect(followUpCard.get('[data-agent-ui-activity-frozen]').text()).toBe('以下内容已冻结，不会再变。 · 质量 86 · 通过')
+  expect(followUpCard.get('[data-agent-ui-activity-frozen]').text()).toBe('内容已锁定，确认后写入')
   expect(followUpCard.findAll('[role="status"]').map(tag => tag.text())).toContain('等你确认')
   expect(meetingCard.get('h2').text()).toBe('确认后写入会议纪要')
-  expect(meetingCard.get('[data-agent-ui-activity-frozen]').text()).toBe('以下内容已冻结，不会再变。')
+  expect(meetingCard.get('[data-agent-ui-activity-frozen]').text()).toBe('内容已锁定，确认后写入')
   followUpCard.unmount()
   meetingCard.unmount()
 })

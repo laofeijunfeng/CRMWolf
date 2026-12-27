@@ -18,6 +18,7 @@ from pydantic import BaseModel, TypeAdapter
 from app.core.list_query.catalogs.approvals import APPROVALS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.business_journeys import BUSINESS_JOURNEYS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.contracts import CONTRACTS_LIST_QUERY_CATALOG
+from app.core.list_query.catalogs.customers import CUSTOMERS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.invoices import INVOICES_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.leads import LEADS_LIST_QUERY_CATALOG
 from app.core.list_query.catalogs.opportunities import OPPORTUNITIES_LIST_QUERY_CATALOG
@@ -26,6 +27,7 @@ from app.core.list_query.catalogs.payment_records import PAYMENT_RECORDS_LIST_QU
 from app.schemas.approval_generic import ApprovalGenericListResponse
 from app.schemas.common import PaginatedResponse
 from app.schemas.contract import ContractListResponse
+from app.schemas.customer import CustomerListResponse
 from app.schemas.deal_journey import BusinessJourneyListItem
 from app.schemas.invoice import InvoiceApplicationResponse, InvoiceTitleListResponse
 from app.schemas.lead import LeadListResponse
@@ -33,7 +35,15 @@ from app.schemas.license_application import LicenseApplicationResponse
 from app.schemas.opportunity import OpportunityListResponse
 from app.schemas.payment import PaymentPlanResponse, PaymentRecordListResponse
 from app.schemas.product import ProductResponse
+from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
 from app.services.agent.query.catalog import CRMQueryCatalog
+from app.utils.time import (
+    FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK,
+    FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE,
+    FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK,
+    FOLLOW_UP_TASK_DUE_WINDOW_TODAY,
+    FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -99,6 +109,10 @@ class RecordObject:
     default_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     # Served by the existing 2.0 adapter for that endpoint (customer-scoped lists), reused unchanged.
     legacy_adapter: bool = False
+    field_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    filter_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    mine_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    accessible_params: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def _no(*fields: str) -> frozenset[str]:
@@ -107,6 +121,50 @@ def _no(*fields: str) -> frozenset[str]:
 
 RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
     {
+        "customer": RecordObject(
+            resource="customer",
+            label="客户",
+            path="/v1/customers/",
+            pagination="skip_limit",
+            response=TypeAdapter(PaginatedResponse[CustomerListResponse]),
+            items_key="items",
+            id_field="public_id",
+            display_field="account_name",
+            projection=_no(
+                "id",
+                "public_id",
+                "account_name",
+                "industry",
+                "city",
+                "company_scale",
+                "source",
+                "acquisition_source",
+                "owner_id",
+                "status",
+                "created_time",
+                "last_modified_time",
+            ),
+            default_sort="created_time",
+            permissions=frozenset({"customer:view:own", "customer:view:all"}),
+            catalog=CUSTOMERS_LIST_QUERY_CATALOG,
+            params=MappingProxyType(
+                {
+                    "status": _P("status", _EQ),
+                    "industry": _P("industry", _EQ),
+                    "city": _P("city", _EQ),
+                    "company_scale": _P("company_scale", _EQ),
+                    "source": _P("source_public_id", _EQ),
+                    "owner_id": _P("owner_id", _IN, legacy_only=False),
+                }
+            ),
+            legacy_sorts=_no(
+                "account_name", "city", "status", "industry", "created_time", "last_modified_time", "owner_id"
+            ),
+            business_date="created_time",
+            verify_route="Customers",
+            field_aliases=MappingProxyType({"acquisition_source": "source"}),
+            accessible_params=MappingProxyType({"scope": "accessible"}),
+        ),
         "opportunity": RecordObject(
             resource="opportunity",
             label="商机",
@@ -131,6 +189,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
                 "purchase_type",
                 "status",
                 "stage_name",
+                "current_stage_name",
                 "expected_closing_date",
                 "actual_closing_date",
                 "actual_amount",
@@ -168,8 +227,10 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
                 "owner_id",
             ),
             customer_param="customer_id",
-            business_date="created_time",
+            business_date="actual_closing_date",
             verify_route="Opportunities",
+            field_aliases=MappingProxyType({"current_stage_name": "stage_name"}),
+            filter_aliases=MappingProxyType({"actual_closing_date": "expected_closing_date"}),
         ),
         "contract": RecordObject(
             resource="contract",
@@ -231,7 +292,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
                 "owner_id",
             ),
             customer_param="customer_id",
-            business_date="created_time",
+            business_date="signing_date",
             verify_route="Contracts",
         ),
         "payment_plan": RecordObject(
@@ -285,6 +346,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             ),
             business_date="due_date",
             verify_route="PaymentPlans",
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "payment": RecordObject(
             resource="payment",
@@ -338,6 +400,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             ),
             business_date="payment_date",
             verify_route="PaymentRecords",
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "invoice": RecordObject(
             resource="invoice",
@@ -395,6 +458,7 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
             customer_param="customer_id",
             business_date="created_time",
             verify_route="Invoices",
+            mine_params=MappingProxyType({"me": "true"}),
         ),
         "license": RecordObject(
             resource="license",
@@ -582,8 +646,29 @@ RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
 )
 
 
+# The closed vocabularies of enum-like filter parameters the list endpoints accept, with the label a
+# salesperson reads; the catalog hands them to the model so an enum filter is chosen, not guessed.
+FILTER_VOCABULARY: Mapping[tuple[str, str], tuple[tuple[str, str], ...]] = MappingProxyType(
+    {
+        ("follow_up_task", "due_window"): (
+            (FOLLOW_UP_TASK_DUE_WINDOW_TODAY, "今天到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW, "明天到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK, "本周到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK, "下周到期"),
+            (FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE, "已逾期"),
+        ),
+        ("approval", "tab"): (
+            ("pending", "待我审批"),
+            ("processed", "我已处理"),
+            ("submitted", "我提交的"),
+            ("cc", "抄送我的"),
+        ),
+    }
+)
+
+
 def _legacy_object(resource: str, label: str, customer_required: bool) -> RecordObject:
-    """The four customer-scoped lists the 2.0 adapters already serve; fields come from the query catalog."""
+    """Lists the 2.0 adapters already serve; fields come from the query catalog."""
 
     definition = CRMQueryCatalog().resolve(resource)  # type: ignore[arg-type]
     return RecordObject(
@@ -593,12 +678,13 @@ def _legacy_object(resource: str, label: str, customer_required: bool) -> Record
         pagination="skip_limit",
         response=TypeAdapter(list[dict[str, object]]),
         items_key=None,
-        id_field="public_id" if resource == "follow_up_task" else "id",
+        id_field={"follow_up_task": "public_id", "completed_work": "fact_id"}.get(resource, "id"),
         display_field={
             "contact": "name",
             "deployment_info": "deployment_name",
             "customer_activity": "title",
             "follow_up_task": "title",
+            "completed_work": "title",
         }[resource],
         projection=frozenset(definition.projection_fields),
         default_sort=next(iter(definition.sortable_fields), "created_time"),
@@ -614,6 +700,7 @@ def _legacy_object(resource: str, label: str, customer_required: bool) -> Record
             "deployment_info": "created_time",
             "customer_activity": "occurred_at",
             "follow_up_task": "tracking_time",
+            "completed_work": "occurred_at",
         }.get(resource),
         legacy_adapter=True,
     )
@@ -625,9 +712,33 @@ LEGACY_RECORD_OBJECTS: Mapping[str, RecordObject] = MappingProxyType(
         "deployment_info": _legacy_object("deployment_info", "部署信息", True),
         "customer_activity": _legacy_object("customer_activity", "客户活动", True),
         "follow_up_task": _legacy_object("follow_up_task", "跟进任务", False),
+        "completed_work": _legacy_object("completed_work", "已完成工作", False),
     }
 )
 
 
 def record_object(resource: str) -> RecordObject | None:
     return RECORD_OBJECTS.get(resource)
+
+
+def validate_theme_record_consistency() -> None:
+    """Assert every theme-backed RecordObject agrees with its ThemeDefinition permissions & business_date."""
+
+    for theme in DATA_SEMANTIC_REGISTRY.themes():
+        record = RECORD_OBJECTS.get(theme.key)
+        if record is None:
+            continue
+        expected_perms = frozenset({theme.own_permission, theme.all_permission})
+        if record.permissions != expected_perms:
+            raise ValueError(
+                f"RECORD_OBJECTS[{theme.key!r}].permissions={record.permissions!r} "
+                f"does not match ThemeDefinition permissions {expected_perms!r}"
+            )
+        if record.business_date != theme.business_date:
+            raise ValueError(
+                f"RECORD_OBJECTS[{theme.key!r}].business_date={record.business_date!r} "
+                f"does not match ThemeDefinition.business_date={theme.business_date!r}"
+            )
+
+
+validate_theme_record_consistency()

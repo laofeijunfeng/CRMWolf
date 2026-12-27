@@ -15,15 +15,23 @@ from app.crud.ai_config import ai_config_crud
 from app.models.ai_config import AIConfig
 from app.schemas.ai_config import AssistantCapabilityResponse, AssistantVerificationStage, StructuredOutputMode
 from app.services.assistant.failure_contract import AssistantFailureCode, root_failure_presentation
-from app.services.assistant.llm import STRUCTURE_ACTIVITY_PROMPT, _require_complete_content
-from app.services.assistant.llm_contracts import StructuredActivity
-from app.services.assistant.loop.contracts import LoopNominationRoot, NominateWriteCall, nomination_from_flat
+from app.services.assistant.llm import (
+    READ_ACTIVITY_SYSTEM_PROMPT,
+    STRUCTURE_ACTIVITY_PROMPT,
+    _require_complete_content,
+    reading_user_prompt,
+)
+from app.services.assistant.llm_contracts import ActivityReading, StructuredActivity
+from app.services.assistant.loop.contracts import (
+    CallToolsNomination,
+    LoopNominationRoot,
+    UpsertActivityDraftCall,
+    nomination_from_flat,
+)
 from app.services.assistant.loop.prompt import SYSTEM_PROMPT as LOOP_SYSTEM_PROMPT
 from app.services.assistant.loop.prompt import build_user_prompt
 from app.services.assistant.model_transport import AssistantLLMError, AssistantModelTransport
 from app.services.assistant.quality_gate import AssistantQualityResponse, quality_system_prompt
-from app.services.assistant.temporal_evidence import validate_temporal_quotes
-from app.services.assistant.write_catalogue import allowed_keys
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -94,6 +102,7 @@ class AssistantModelCapabilities:
                         stage = "LOOP_NOMINATION"
                         await self._verify_nomination(snapshot, output_mode, deadline)
                         stage = "MEETING_STREAM"
+                        await self._verify_reading(snapshot, output_mode, deadline)
                         meeting = await self._verify_meeting(snapshot, output_mode, deadline)
                         stage = "QUALITY_STREAM"
                         await self._verify_quality(snapshot, output_mode, deadline, meeting)
@@ -139,7 +148,7 @@ class AssistantModelCapabilities:
         return AssistantCapabilityResponse(
             success=True,
             stage="COMPLETE",
-            message="销售助手能力验证通过：问答提名、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。",
+            message="销售助手能力验证通过：问答提名、时间读取、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。",
             output_mode=probe.output_mode,
             verified_at=verified_at,
         )
@@ -147,26 +156,47 @@ class AssistantModelCapabilities:
     async def _verify_nomination(
         self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float
     ) -> None:
-        """The sample only records one communication, so the loop's contract for it is exactly one write
-        nomination naming a capability the server exposes; anything else is not the loop's protocol."""
+        """The sample records one communication, so the 3.5 single loop must invoke upsert_activity_draft."""
 
         root = await self.transport.ainvoke_structured(
             api_host=snapshot.api_host, api_key=snapshot.api_key, model=snapshot.model,
             temperature=0.0, system_prompt=LOOP_SYSTEM_PROMPT,
             user_prompt=build_user_prompt(
-                question=CAPABILITY_SAMPLE, permission_codes=_PROBE_PERMISSIONS, wait=None, observations=[],
+                question=CAPABILITY_SAMPLE,
+                permission_codes=_PROBE_PERMISSIONS,
+                observations=[],
                 mode="answer",
+                include_draft_tools=True,
             ),
             response_model=LoopNominationRoot, error_prefix="销售助手问答提名验证",
             timeout_seconds=min(150, max(0.001, deadline - monotonic())),
             stream=False, retry_timeouts=False, output_mode=mode,
         )
         nomination = nomination_from_flat(LoopNominationRoot.model_validate(root).root)
-        if (
-            not isinstance(nomination, NominateWriteCall)
-            or nomination.capability not in allowed_keys(_PROBE_PERMISSIONS)
+        if not (
+            isinstance(nomination, CallToolsNomination)
+            and any(isinstance(call, UpsertActivityDraftCall) for call in nomination.calls)
         ):
             raise AssistantLLMError("问答提名未通过样例校验", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
+    async def _verify_reading(self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float) -> None:
+        """The model must read the sample's three times with their calendar fields; the server only computes."""
+
+        result = await self.transport.ainvoke_structured(
+            api_host=snapshot.api_host, api_key=snapshot.api_key, model=snapshot.model,
+            temperature=0.0, system_prompt=READ_ACTIVITY_SYSTEM_PROMPT,
+            user_prompt=reading_user_prompt(CAPABILITY_SAMPLE), response_model=ActivityReading,
+            error_prefix="销售助手时间读取验证", timeout_seconds=min(60, max(0.001, deadline - monotonic())),
+            stream=False, retry_timeouts=False, output_mode=mode,
+        )
+        reading = ActivityReading.model_validate(result)
+        follow, promises = reading.next_follow_time, reading.customer_commitment_time
+        if not (
+            follow.raw_text.strip() == "下下周三"
+            and follow.week_offset == 2
+            and follow.weekday == 3
+            and any(item.raw_text.strip() == "11月" and item.month == 11 and item.day is None for item in promises)
+        ):
+            raise AssistantLLMError("时间读取未通过样例校验", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
 
     async def _verify_meeting(
         self, snapshot: _ConfigSnapshot, mode: StructuredOutputMode, deadline: float,
@@ -181,17 +211,11 @@ class AssistantModelCapabilities:
         result = StructuredActivity.model_validate(result)
         try:
             _require_complete_content(result.content_json)
-            validate_temporal_quotes(CAPABILITY_SAMPLE, result.temporal_mentions)
         except (AssistantLLMError, ValueError, TypeError) as exc:
-            raise AssistantLLMError("会议结构或时间证据无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID) from exc
-        mentions = {item.raw_text for item in result.temporal_mentions}
-        has_structured_weekday = any(
-            item.raw_text == "下下周三" and item.week_offset == 2 and item.weekday == 3
-            for item in result.temporal_mentions
-        )
+            raise AssistantLLMError("会议结构无效", code=AssistantFailureCode.MODEL_OUTPUT_INVALID) from exc
         body = (result.content_json.content if result.content_json else result.content).strip()
-        if not {"11月", "下下周三"}.issubset(mentions) or not has_structured_weekday or not body:
-            raise AssistantLLMError("会议缺少样例时间证据或正文", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
+        if not body:
+            raise AssistantLLMError("会议缺少正文", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
         return result
 
     async def _verify_quality(

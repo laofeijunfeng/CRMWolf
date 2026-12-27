@@ -16,13 +16,16 @@ from app.models.assistant import (
     AssistantTaskStatus,
     AssistantWaitingType,
 )
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.services.assistant.confirmation import WriteActivityResult
 from app.services.assistant.contracts import DraftField, TaskDraft
-from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput, NextActionDecision
+from app.services.assistant.activity_draft import prepare_activity_confirmation, run_activity_intake_pipeline
+from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
 from app.services.assistant.events import SSEProgressReporter
 from app.services.assistant.llm_contracts import KindDecision, StructureDraftResult
 from app.services.assistant.quality_gate import QualityGateOutcome
+from tests.unit.assistant_fakes import as_reading
 
 # ruff: noqa: RUF001
 
@@ -33,6 +36,10 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
 
 
 class Structurer:
+    async def read(self, db, *, team_id, user_text, question=None):
+        reading = getattr(self, "reading", None)
+        return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
     async def classify(self, db, *, team_id, user_text):
         return KindDecision(kind="FOLLOW_UP")
 
@@ -68,11 +75,6 @@ class Writer:
         return WriteActivityResult(success=True, activity_public_id="9", error_code=None)
 
 
-class Chooser:
-    async def choose(self, task):
-        return NextActionDecision(action="end", parameters={})
-
-
 @pytest.fixture
 def db_session(monkeypatch):
     engine = create_engine(
@@ -83,6 +85,7 @@ def db_session(monkeypatch):
         tables=[
             AssistantTask.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             Customer.__table__,
             CustomerProduct.__table__,
             CustomerMember.__table__,
@@ -130,9 +133,14 @@ def stages_of(reporter):
 async def test_text_turn_emits_classify_structure_gate(db_session):
     task = _task(db_session)
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=Structurer(), quality_gate=PassGate())
-
-    await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="聊了 POC"), reporter=reporter)
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="聊了 POC",
+        structurer=Structurer(),
+        quality_gate=PassGate(),
+        reporter=reporter,
+    )
 
     stages = stages_of(reporter)
     assert ("classify", "start") in stages
@@ -158,10 +166,15 @@ async def test_context_stage_closes_before_follow_up_continues(db_session, commi
 
     task = _task(db_session, activity_kind="FOLLOW_UP")
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=Structurer(), quality_gate=PassGate(), follow_up=Context(None)
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="聊了 POC",
+        structurer=Structurer(),
+        quality_gate=PassGate(),
+        follow_up=Context(None),
+        reporter=reporter,
     )
-    await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="聊了 POC"), reporter=reporter)
     stages = stages_of(reporter)
     assert [(name, phase) for name, phase in stages if name in {"locate", "context", "judge"}] == [
         ("locate", "start"), ("locate", "done"), ("context", "start"), ("context", context_phase),
@@ -179,20 +192,30 @@ async def test_locator_failure_closes_stage_without_preparing_a_write(db_session
 
     task = _task(db_session, activity_kind="FOLLOW_UP")
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=Structurer(), quality_gate=PassGate(), follow_up=Context(None)
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="聊了 POC",
+        structurer=Structurer(),
+        quality_gate=PassGate(),
+        follow_up=Context(None),
+        reporter=reporter,
     )
-    outcome = await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="聊了 POC"), reporter)
     assert stages_of(reporter)[-2:] == [("locate", "start"), ("locate", "failed")]
-    assert outcome.reply.waiting is None and outcome.task.last_error_code == "CUSTOMER_LOCATOR_UNAVAILABLE"
+    assert outcome.waiting is None and outcome.task.last_error_code == "CUSTOMER_LOCATOR_UNAVAILABLE"
 
 
 async def test_gate_done_carries_score(db_session):
     task = _task(db_session)
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=Structurer(), quality_gate=PassGate())
-
-    await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="聊了"), reporter=reporter)
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="聊了",
+        structurer=Structurer(),
+        quality_gate=PassGate(),
+        reporter=reporter,
+    )
 
     done = [
         item[1] for item in reporter.drain()
@@ -208,16 +231,19 @@ async def test_field_answer_structures_and_scores_without_classifying(db_session
         draft_json=TaskDraft(
             customer=DraftField(status="ACCEPTED", value="广州睿狐科技有限公司"),
             content=DraftField(status="CANDIDATE", value="客户确认 POC 可行。"),
+            channel_kind="PHONE_FOLLOW_UP",
+            channel_status="recognized",
         ).model_dump(mode="json"),
-        waiting_type=AssistantWaitingType.FIELD,
-        waiting_field="next_action",
-        waiting_json={"payload": {"question_id": "q1", "prompt": "下一步？"}},
     )
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=Structurer(), quality_gate=PassGate())
 
-    await coordinator.handle_task(
-        db_session, task, AssistantInput(kind="submit_field", text="下周三确认批复"), reporter=reporter
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="下周三确认批复",
+        structurer=Structurer(),
+        quality_gate=PassGate(),
+        reporter=reporter,
     )
 
     stages = stages_of(reporter)
@@ -245,13 +271,12 @@ async def test_confirm_turn_writes_frozen_activity_without_model_or_gate(db_sess
         ).model_dump(mode="json"),
     )
     writer = Writer()
-    coordinator = AssistantCoordinator(Chooser(), writer=writer)
-    prepared = await coordinator.handle_task(db_session, task, AssistantInput(kind="text"))
-    assert prepared.reply.waiting is not None
-    assert prepared.reply.waiting.type == AssistantWaitingType.CONFIRMATION
-    assert prepared.reply.waiting.fingerprint == prepared.task.authority_json["frozen_activity_command"]["fingerprint"]
+    prepared = await prepare_activity_confirmation(db_session, task)
+    assert prepared.waiting is not None
+    assert prepared.waiting.type == AssistantWaitingType.CONFIRMATION
+    assert prepared.waiting.fingerprint == prepared.task.authority_json["frozen_activity_command"]["fingerprint"]
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=NoModel(), writer=writer, quality_gate=NoGate())
+    coordinator = AssistantCoordinator(structurer=NoModel(), writer=writer, quality_gate=NoGate())
 
     confirmed = await coordinator.handle_task(
         db_session, prepared.task, AssistantInput(kind="confirm", choice="confirm"), reporter=reporter
@@ -266,7 +291,7 @@ async def test_confirm_turn_writes_frozen_activity_without_model_or_gate(db_sess
 async def test_cancel_emits_no_stages(db_session):
     task = _task(db_session)
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(Chooser(), structurer=Structurer(), quality_gate=PassGate())
+    coordinator = AssistantCoordinator(structurer=Structurer(), quality_gate=PassGate())
 
     await coordinator.handle_task(db_session, task, AssistantInput(kind="cancel"), reporter=reporter)
 
@@ -282,6 +307,10 @@ async def test_follow_up_runs_classify_and_locate_concurrently(db_session):
     locate_entered = asyncio.Event()
 
     class ParallelStructurer(Structurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             classify_entered.set()
             await asyncio.wait_for(locate_entered.wait(), timeout=2.0)
@@ -298,10 +327,15 @@ async def test_follow_up_runs_classify_and_locate_concurrently(db_session):
 
     task = _task(db_session)
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=ParallelStructurer(), quality_gate=PassGate(), follow_up=ParallelContext(None)
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="微信聊了 POC",
+        structurer=ParallelStructurer(),
+        quality_gate=PassGate(),
+        follow_up=ParallelContext(None),
+        reporter=reporter,
     )
-    await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="微信聊了 POC"), reporter=reporter)
     stages = stages_of(reporter)
     assert stages.index(("classify", "start")) < stages.index(("classify", "done"))
     assert stages.index(("classify", "done")) < stages.index(("locate", "start"))
@@ -313,6 +347,10 @@ async def test_meeting_discards_speculative_locate_without_emitting_locate_stage
     from app.services.assistant.model_transport import AssistantLLMError
 
     class MeetingStructurer(Structurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             return KindDecision(kind="ONLINE_MEETING", confidence=0.95)
 
@@ -322,10 +360,15 @@ async def test_meeting_discards_speculative_locate_without_emitting_locate_stage
 
     task = _task(db_session)
     reporter = SSEProgressReporter()
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=MeetingStructurer(), quality_gate=PassGate(), follow_up=FailingContext(None)
+    await run_activity_intake_pipeline(
+        db_session,
+        task,
+        user_text="开了线上会议",
+        structurer=MeetingStructurer(),
+        quality_gate=PassGate(),
+        follow_up=FailingContext(None),
+        reporter=reporter,
     )
-    await coordinator.handle_task(db_session, task, AssistantInput(kind="text", text="开了线上会议"), reporter=reporter)
     stages = stages_of(reporter)
     assert all(name != "locate" for name, _ in stages)
     assert ("classify", "done") in stages

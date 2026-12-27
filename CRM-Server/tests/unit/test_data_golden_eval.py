@@ -661,3 +661,63 @@ def test_a_filter_on_a_numeric_registered_field_narrows_the_measure(db: Session)
         _ctx(db),
     )
     assert _bucket(result) == Decimal(1)  # only contract 13 is signed and ≥ ¥1M
+
+
+@pytest.mark.asyncio
+async def test_g21_registered_derived_payment_rate_is_computed_by_the_compiler(db: Session) -> None:
+    """回款率 is a registered derived metric: the loop asks for it by key and the compiler resolves it."""
+    from app.services.agent.bi.executor import BIAnalyticsExecutor
+    from app.services.agent.query.executor import CRMQueryExecutionError
+    from app.services.agent.query.schemas import CRMMetric, CRMQuerySpec
+
+    spec = MeasureSpec(key="payment_rate", operator="sum", field="actual_amount")
+    result = MeasureEngine().run(AggregateQuery(resource="payment", measures=[spec]), _ctx(db))
+
+    assert result.status == "SUCCESS"
+    assert result.series[0].metric_key == "payment_rate"
+    assert "已确认回款金额 / 看板合同金额" in result.definitions[0].definition
+    # The same number the semantic layer's own executor produces for the same scope.
+    reference = await BIAnalyticsExecutor().execute(
+        CRMQuerySpec(
+            resource="payment",
+            projection=["payment_rate"],
+            metrics=[CRMMetric(key="payment_rate", operator="sum", field="actual_amount")],
+        ),
+        _ctx(db),
+    )
+    assert _bucket(result) == reference.series[0].buckets[0].value
+
+    # 「本月回款率」: the payment theme's own business date (payment_date) is not the contract theme's, so the
+    # period binds on created_time, which both themes own (the dashboard parity case). It computes instead of
+    # raising "unknown dimension 'payment_date' on theme 'contract'".
+    monthly = MeasureEngine().run(
+        AggregateQuery(resource="payment", measures=[spec], period=BIPeriod(unit="month", offset=0)),
+        _ctx(db),
+    )
+    assert monthly.status in {"SUCCESS", "EMPTY"} and monthly.provenance.time_window is not None
+    assert any(flt.field == "created_time" for q in monthly.executed_queries for flt in q.filters)
+    assert not any(flt.field == "payment_date" for q in monthly.executed_queries for flt in q.filters)
+
+    # The model naming the theme's own default date is the same as naming none: it binds on created_time too.
+    named_default = MeasureEngine().run(
+        AggregateQuery(
+            resource="payment", measures=[spec], time_field="payment_date", period=BIPeriod(unit="month", offset=0)
+        ),
+        _ctx(db),
+    )
+    assert named_default.provenance.time_window == monthly.provenance.time_window
+    assert all(flt.field == "created_time" for q in named_default.executed_queries for flt in q.filters)
+
+    # Any other date the denominator lacks is refused with the dates that work, never reinterpreted.
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        MeasureEngine().run(
+            AggregateQuery(
+                resource="payment",
+                measures=[spec],
+                time_field="confirmed_time",
+                period=BIPeriod(unit="month", offset=0),
+            ),
+            _ctx(db),
+        )
+    assert excinfo.value.error.code == "QUERY_INVALID"
+    assert "created_time" in excinfo.value.error.message

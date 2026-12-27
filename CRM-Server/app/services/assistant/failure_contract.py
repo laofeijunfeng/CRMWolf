@@ -55,40 +55,40 @@ class RootFailurePresentation(NamedTuple):
 
 _PRESENTATIONS: dict[AssistantFailureCode, RootFailurePresentation] = {
     AssistantFailureCode.CONFIGURATION_ERROR: RootFailurePresentation(
-        "模型配置不可用",
-        "模型配置暂不可用，本次没有写入客户活动，请联系管理员。",
+        "助手暂不可用",
+        "助手服务未配置完成，本次未写入 CRM，请联系管理员。",
     ),
     AssistantFailureCode.REQUEST_PROTOCOL_ERROR: RootFailurePresentation(
-        "模型请求协议不兼容",
-        "模型服务提供方不兼容当前请求或结构化输出协议，本次没有写入客户活动，请联系管理员。",
+        "助手暂不可用",
+        "助手服务配置异常，本次未写入 CRM，请联系管理员。",
     ),
     AssistantFailureCode.AUTHENTICATION_ERROR: RootFailurePresentation(
-        "模型服务认证或权限异常",
-        "模型服务认证失败或访问权限不足，本次没有写入客户活动，请联系管理员。",
+        "助手暂不可用",
+        "助手服务认证异常，本次未写入 CRM，请联系管理员。",
     ),
     AssistantFailureCode.UPSTREAM_UNAVAILABLE: RootFailurePresentation(
-        "模型服务不可达",
-        "模型服务暂时不可达，本次没有写入客户活动。",
+        "助手暂时无响应",
+        "助手服务暂时不可达，本次未写入 CRM，请稍后重试。",
     ),
     AssistantFailureCode.UPSTREAM_TIMEOUT: RootFailurePresentation(
-        "模型服务响应超时",
-        "模型服务响应超时，本次没有写入客户活动。",
+        "处理超时",
+        "助手响应超时，本次未写入 CRM，请稍后重试。",
     ),
     AssistantFailureCode.MODEL_OUTPUT_INVALID: RootFailurePresentation(
-        "模型返回格式异常",
-        "模型返回结果格式异常，本次没有写入客户活动。",
+        "整理失败",
+        "整理结果异常，本次未写入 CRM，请重试。",
     ),
     AssistantFailureCode.STRUCTURING_UNAVAILABLE: RootFailurePresentation(
         "整理未完成",
-        "跟进整理依赖暂不可用，尚未写入客户活动。原始内容已保存，本次没有产生 CRM 活动。",
+        "跟进整理服务暂不可用，未写入 CRM，原始内容已保留。",
     ),
     AssistantFailureCode.QUALITY_GATE_UNAVAILABLE: RootFailurePresentation(
-        "评估未完成",
-        "质量评估依赖暂不可用，尚未写入客户活动。原始内容已保存，本次没有产生 CRM 活动。",
+        "整理未完成",
+        "内容校验服务暂不可用，未写入 CRM，原始内容已保留。",
     ),
     AssistantFailureCode.INTERNAL_ERROR: RootFailurePresentation(
         "处理失败",
-        "处理失败，本次没有写入客户活动，请联系管理员。",
+        "处理时遇到异常，本次未写入 CRM，请联系管理员。",
     ),
 }
 
@@ -144,15 +144,15 @@ def attempt_budget_remaining() -> float | None:
     return (deadline - business_now()).total_seconds()
 
 
-_SAVED_SOURCE = "原始内容已保存，本次没有产生 CRM 活动。"
-ORGANIZE_FAILURE_MESSAGE = f"跟进整理超时，尚未写入客户活动。{_SAVED_SOURCE}"
-QUALITY_GATE_FAILURE_MESSAGE = f"质量评估超时，尚未写入客户活动。{_SAVED_SOURCE}"
-QUALITY_GATE_FAILURE_TITLE = "评估未完成"
-CLASSIFY_TIMEOUT_MESSAGE = f"活动类型判断超时，尚未写入客户活动。{_SAVED_SOURCE}"
-MEETING_TIMEOUT_MESSAGE = f"会议整理超时，尚未写入客户活动。{_SAVED_SOURCE}"
-VALIDATION_FAILURE_MESSAGE = "整理结果未通过校验，尚未写入客户活动。"
-ACTIVITY_COMMIT_UNKNOWN_MESSAGE = "客户活动写入结果待核对。请先刷新或查询结果，不要重复提交。"
-REPROCESS_HINT = "使用同一条任务重新处理，不会重复写入。"
+_SAVED_SOURCE = "未写入 CRM，原始内容已保留。"
+ORGANIZE_FAILURE_MESSAGE = f"跟进整理超时，{_SAVED_SOURCE}"
+QUALITY_GATE_FAILURE_MESSAGE = f"内容校验超时，{_SAVED_SOURCE}"
+QUALITY_GATE_FAILURE_TITLE = "整理未完成"
+CLASSIFY_TIMEOUT_MESSAGE = f"活动类型判断超时，{_SAVED_SOURCE}"
+MEETING_TIMEOUT_MESSAGE = f"会议纪要整理超时，{_SAVED_SOURCE}"
+VALIDATION_FAILURE_MESSAGE = "整理结果未通过校验，未写入 CRM。"
+ACTIVITY_COMMIT_UNKNOWN_MESSAGE = "保存结果待核对，请先确认是否已写入，不要重复提交。"
+REPROCESS_HINT = "重新处理不会重复写入。"
 _EXPLICIT_ORGANIZE_CODES = frozenset(
     {
         AssistantFailureCode.CONFIGURATION_ERROR,

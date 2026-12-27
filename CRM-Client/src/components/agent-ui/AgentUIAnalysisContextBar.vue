@@ -12,7 +12,7 @@ const hasInherited = computed(() => props.items.some((item) => item.origin === '
 const prefixLabel = computed(() => (hasInherited.value ? '已沿用上轮筛选：' : '当前分析条件：'))
 
 const chipText = (item: AnalysisContextChip): string => (
-  item.display.startsWith(item.label) ? item.display : `${item.label} = ${item.display}`
+  item.display.startsWith(item.label) ? item.display : `${item.label}：${item.display}`
 )
 </script>
 

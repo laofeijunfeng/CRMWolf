@@ -109,7 +109,7 @@ afterEach(() => {
 describe('SalesAssistantChat mobile composer states', () => {
   it('shows one short line on the idle pill instead of the contextual placeholder', async () => {
     const mounted = await mountChat()
-    expect(mounted.get('[data-assistant-mobile-expand]').text()).toBe('说一句话或打字…')
+    expect(mounted.get('[data-assistant-mobile-expand]').text()).toBe('输入问题或跟进内容…')
   })
 
   it('toggles collapsed pill and expanded sheet, syncs mobileBottomNavHidden, and preserves draft', async () => {
@@ -195,7 +195,7 @@ describe('SalesAssistantChat mobile composer states', () => {
     const mounted = await mountChat(baseView({ version: 2, focused_task: unconfirmed }))
 
     const pill = mounted.get('[data-assistant-mobile-composer="locked"][data-assistant-mobile-lock="reconcile"]')
-    expect(pill.get('[data-assistant-reconcile-lock]').text()).toBe('正在核对上一条保存结果，暂不可输入')
+    expect(pill.get('[data-assistant-reconcile-lock]').text()).toBe('正在核对保存结果，暂不可输入')
     expect(mounted.find('[data-assistant-mobile-expand]').exists()).toBe(false)
     expect(useHeaderStore().mobileBottomNavHidden).toBe(false)
   })

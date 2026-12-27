@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from sqlalchemy import and_, exists, literal, or_, select
 
+from app.crud.customer_member import customer_member_crud
 from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember
 from app.services.agent.query.executor import CRMQueryExecutionError
@@ -16,6 +17,9 @@ from app.services.agent.query.schemas import QueryError
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from sqlalchemy.orm import Session
+
+    from app.models.opportunity import Opportunity
     from sqlalchemy.sql import ColumnElement
 
     from app.services.agent.bi.semantic_registry import OwnPredicate, ThemeDefinition
@@ -130,15 +134,7 @@ def apply_theme_scope(theme: ThemeDefinition, scope: ScopeResolution) -> ColumnE
 
     uid = str(scope.user_id)
     if theme.own_predicate == "owner_or_member":
-        member_exists = exists(
-            select(literal(1)).where(
-                CustomerMember.team_id == scope.team_id,
-                CustomerMember.customer_id == Customer.id,
-                CustomerMember.user_id == uid,
-                CustomerMember.is_active.is_(True),
-            )
-        )
-        own_clause: ColumnElement[bool] = or_(Customer.owner_id == uid, member_exists)
+        own_clause: ColumnElement[bool] = customer_own_predicate(scope.team_id, uid)
     elif theme.own_predicate == "owner":
         own_clause = model.owner_id == uid
     elif theme.own_predicate == "contract_owner":
@@ -149,3 +145,95 @@ def apply_theme_scope(theme: ThemeDefinition, scope: ScopeResolution) -> ColumnE
         raise ValueError(f"unsupported own_predicate: {theme.own_predicate}")
 
     return and_(team_clause, own_clause)
+
+
+def customer_own_predicate(team_id: int, uid: str) -> ColumnElement[bool]:
+    """Canonical ADR 0010 §4 `:own` SQL predicate for customers (owner or active member)."""
+
+    member_exists = exists(
+        select(literal(1)).where(
+            CustomerMember.team_id == team_id,
+            CustomerMember.customer_id == Customer.id,
+            CustomerMember.user_id == uid,
+            CustomerMember.is_active.is_(True),
+        )
+    )
+    return or_(Customer.owner_id == uid, member_exists)
+
+
+def require_customer_visibility_clauses(
+    codes: frozenset[str],
+    team_id: int,
+    uid: str,
+) -> list[ColumnElement[bool]]:
+    """Return customer visibility SQL clauses, or raise PERMISSION_DENIED if lacking view grant."""
+
+    if "customer:view:all" in codes:
+        return []
+    if "customer:view:own" in codes:
+        return [customer_own_predicate(team_id, uid)]
+    raise CRMQueryExecutionError(
+        QueryError(
+            code="PERMISSION_DENIED",
+            message="需要 customer:view:own 或 customer:view:all 权限",
+            retryable=False,
+        )
+    )
+
+
+def payment_plan_own_predicate(uid: str) -> ColumnElement[bool]:
+    """Canonical `:own` SQL predicate for payment plans (joined via Contract)."""
+
+    return Contract.owner_id == uid
+
+
+def payment_record_own_predicate(uid: str) -> ColumnElement[bool]:
+    """Canonical `:own` SQL predicate for payment records (joined via Contract)."""
+
+    return Contract.creator_id == uid
+
+
+def can_view_customer_row(
+    db: Session,
+    team_id: int,
+    uid: str,
+    codes: frozenset[str],
+    customer: Customer,
+) -> bool:
+    """ADR 0010 §4 customer row visibility: `:all` or (`:own` AND (owner or active member))."""
+
+    if "customer:view:all" in codes:
+        return True
+    if "customer:view:own" not in codes:
+        return False
+    if customer.owner_id == uid:
+        return True
+    return bool(customer_member_crud.has_access(db, team_id, int(customer.id), uid, "VIEW"))
+
+
+def can_view_opportunity_row(uid: str, codes: frozenset[str], opportunity: Opportunity) -> bool:
+    """ADR 0010 §4 opportunity row visibility: `:all` or (`:own` AND owner); never customer_members."""
+
+    return "opportunity:view:all" in codes or ("opportunity:view:own" in codes and opportunity.owner_id == uid)
+
+
+def can_view_contract_row(uid: str, codes: frozenset[str], contract: Contract) -> bool:
+    """ADR 0010 §4 contract row visibility: `:all` or (`:own` AND owner)."""
+
+    return "contract:view:all" in codes or ("contract:view:own" in codes and contract.owner_id == uid)
+
+
+def can_view_payment_plan_row(uid: str, codes: frozenset[str], contract: Contract | None) -> bool:
+    """ADR 0010 §4 payment plan row visibility: `:all` or (`:own` AND contract owner)."""
+
+    if "payment:view:all" in codes:
+        return True
+    return "payment:view:own" in codes and contract is not None and contract.owner_id == uid
+
+
+def can_view_payment_record_row(uid: str, codes: frozenset[str], contract: Contract | None) -> bool:
+    """ADR 0010 §4 payment record row visibility: `:all` or (`:own` AND contract creator)."""
+
+    if "payment:view:all" in codes:
+        return True
+    return "payment:view:own" in codes and contract is not None and contract.creator_id == uid

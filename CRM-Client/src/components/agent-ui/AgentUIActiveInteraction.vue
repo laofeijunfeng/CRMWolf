@@ -15,7 +15,6 @@ import { useInjectedAgentInteraction } from './useAgentInteractionState'
 
 const {
   activityHistory,
-  activityQuality,
   activityTitle,
   activityWaitingLabel,
   block,
@@ -73,7 +72,7 @@ const {
           v-if="!activityHistory"
           class="m-0 text-caption text-muted-foreground"
           data-agent-ui-activity-frozen
-        >以下内容已冻结，不会再变。<template v-if="activityQuality"> · {{ activityQuality }}</template></p>
+        >内容已锁定，确认后写入</p>
       </div>
       <div v-else class="grid min-w-0 gap-space-1">
         <p
@@ -186,7 +185,7 @@ const {
         tone="neutral"
         :icon="Info"
         role="status"
-        :title="block.business_action === 'bi_clarify' ? '这个口径选择已过期，请重新说明口径' : '已在别处处理，已刷新'"
+        :title="block.business_action === 'bi_clarify' ? '这个口径选择已过期，请重新说明' : '已在别处处理，已刷新'"
         data-agent-ui-card-notice="expired"
       />
 

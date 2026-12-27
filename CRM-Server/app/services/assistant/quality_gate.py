@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 # Below the bar the gate only asks about facts; next action is the separate gate after it (s05).
 CONTENT_GAP_QUESTION = "这次沟通里客户明确反馈了什么？请用一两句话补充事实。"
+_QUALITY_GATE_CALL_TIMEOUT_SECONDS = 35.0
+_QUALITY_GATE_RETRY_MIN_REMAINING_SECONDS = 15.0
 
 
 class AssistantActivityScore(ActivityEvaluationResult):
@@ -105,6 +107,7 @@ class QualityGate:
         next_action: str,
         kind: str = "FOLLOW_UP",
         content_json: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
     ) -> QualityGateOutcome:
         if kind not in {"FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"}:
             raise AssistantLLMError("未知活动类型")
@@ -121,12 +124,17 @@ class QualityGate:
             except ValueError as exc:
                 raise AssistantLLMError("活动正文结构无效") from exc
         host, key, name = team_model_credentials(db, team_id)
+        output_mode = team_output_mode(db, team_id)
+        remaining = attempt_budget_remaining()
+        base_timeout = _QUALITY_GATE_CALL_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+        call_timeout = base_timeout if remaining is None else min(base_timeout, remaining)
+        retry_timeouts = remaining is None or remaining >= _QUALITY_GATE_RETRY_MIN_REMAINING_SECONDS
         try:
             result = await self.evaluator.ainvoke_structured(
                 api_host=host,
                 api_key=key,
                 model=name,
-                output_mode=team_output_mode(db, team_id),
+                output_mode=output_mode,
                 temperature=0.0,
                 system_prompt=quality_system_prompt(kind),
                 user_prompt=json.dumps(
@@ -140,31 +148,36 @@ class QualityGate:
                 ),
                 response_model=AssistantQualityResponse,
                 error_prefix="客户活动评分",
-                timeout_seconds=attempt_budget_remaining(),
+                timeout_seconds=call_timeout,
                 stage="quality_gate",
                 stream=True,
-                retry_timeouts=True,
+                retry_timeouts=retry_timeouts,
             )
             if result is None:
                 raise AssistantLLMError("客户活动评分：结构化输出不可用")
-            result = AssistantQualityResponse.model_validate(result).to_activity_score()
+            validated = (
+                result
+                if isinstance(result, AssistantQualityResponse)
+                else AssistantQualityResponse.model_validate(result)
+            )
+            score_result = validated.to_activity_score()
         except AssistantLLMError:
             raise
         except (RuntimeError, TimeoutError, ValueError, TypeError) as exc:
             raise AssistantLLMError("客户活动评分：结构化输出无效") from exc
         detail = {
-            **result.model_dump(mode="json"),
+            **score_result.model_dump(mode="json"),
             "model_name": name,
-            "structured_output": team_output_mode(db, team_id),
+            "structured_output": output_mode,
         }
-        if result.is_valid:
-            return QualityGateOutcome(True, result.score, result.reason, None, None, detail)
+        if score_result.is_valid:
+            return QualityGateOutcome(True, score_result.score, score_result.reason, None, None, detail)
         return QualityGateOutcome(
             False,
-            result.score,
-            result.reason,
+            score_result.score,
+            score_result.reason,
             "content",
-            result.supplement_question or CONTENT_GAP_QUESTION,
+            score_result.supplement_question or CONTENT_GAP_QUESTION,
             detail,
         )
 
@@ -185,5 +198,7 @@ class StubQualityGate:
         next_action: str,
         kind: str = "FOLLOW_UP",
         content_json: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
     ) -> QualityGateOutcome:
+        del db, team_id, user_text, content, next_action, kind, content_json, timeout_seconds
         return self.outcome

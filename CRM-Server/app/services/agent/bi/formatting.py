@@ -22,6 +22,9 @@ def format_display(value: Decimal, value_format: AnalyticsValueFormat) -> str:
     if value_format == "number":
         rounded = value.quantize(_UNIT, rounding=ROUND_HALF_UP)
         return f"{_sign(rounded)}{abs(rounded):,.0f}"
+    if value_format == "decimal":
+        rounded = value.quantize(_TENTH, rounding=ROUND_HALF_UP)
+        return f"{_sign(rounded)}{abs(rounded):,.1f}"
     rounded = (value * 100).quantize(_TENTH, rounding=ROUND_HALF_UP)
     return f"{_sign(rounded)}{abs(rounded):.1f}%"
 

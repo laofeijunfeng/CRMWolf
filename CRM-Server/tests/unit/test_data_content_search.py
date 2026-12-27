@@ -17,6 +17,7 @@ from app.models.customer import Customer, CustomerMember
 from app.models.customer_activity import CustomerActivity
 from app.services.agent.data.content_search import ContentSearchEngine, mask_phones, snippet
 from app.services.agent.data.contracts import ContentSearchQuery
+from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
 from app.services.customer_qdrant_index_service import CustomerEvidenceSearchResult
 
@@ -201,8 +202,9 @@ async def test_visibility_owns_scope_hides_other_owners_and_other_teams() -> Non
     assert sorted(hit.activity.public_id for hit in result.hits) == ["10", "12"]
     assert result.scope_label == "只含你有权查看的客户"
 
-    none = await engine.run(ContentSearchQuery(query="数据安全", mode="keyword"), _ctx(db, frozenset()))
-    assert none.status == "EMPTY" and none.hits == []
+    with pytest.raises(CRMQueryExecutionError) as excinfo:
+        await engine.run(ContentSearchQuery(query="数据安全", mode="keyword"), _ctx(db, frozenset()))
+    assert excinfo.value.error.code == "PERMISSION_DENIED"
 
 
 async def test_semantic_hits_merge_with_keyword_and_are_post_filtered_by_visibility() -> None:

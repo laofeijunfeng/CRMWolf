@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -28,7 +29,7 @@ from app.services.agent.query.schemas import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from sqlalchemy.orm import Session
     from sqlalchemy.sql import Select
@@ -63,38 +64,67 @@ def _map_db_error(exc: SQLAlchemyError) -> CRMQueryExecutionError:
     )
 
 
-def run_readonly_statement(
-    bind: Engine | Connection | Session,
-    statement: Select[Any],
-    *,
-    budget_ms: int,
-) -> Sequence[Any]:
-    """Execute ``statement`` on a dedicated read-only connection and always roll back."""
-
+def _resolve_engine(bind: Engine | Connection | Session) -> Engine:
     if isinstance(bind, Engine):
-        engine = bind
-    elif isinstance(bind, Connection):
-        engine = bind.engine
-    else:
-        bound = bind.get_bind()
-        engine = bound.engine if isinstance(bound, Connection) else bound
+        return bind
+    if isinstance(bind, Connection):
+        return bind.engine
+    bound = bind.get_bind()
+    return bound.engine if isinstance(bound, Connection) else bound
 
+
+@contextmanager
+def readonly_connection(bind: Engine | Connection | Session) -> Iterator[Connection]:
+    """Open one dedicated read-only connection/transaction and always roll back on exit."""
+
+    engine = _resolve_engine(bind)
     try:
         with engine.connect() as conn:
             try:
-                stmt = statement
                 if conn.dialect.name == "mysql":
                     conn.exec_driver_sql("SET TRANSACTION READ ONLY")
-                    stmt = statement.prefix_with(
-                        f"/*+ MAX_EXECUTION_TIME({int(budget_ms)}) */",
-                        dialect="mysql",
-                    )
-                return conn.execute(stmt).all()
+                yield conn
             finally:
                 conn.rollback()
     except SQLAlchemyError as exc:
         raise _map_db_error(exc) from exc
 
+
+def _execute_on_readonly_conn(
+    conn: Connection,
+    statement: Select[Any],
+    *,
+    budget_ms: int,
+) -> Sequence[Any]:
+    stmt = statement
+    if conn.dialect.name == "mysql":
+        stmt = statement.prefix_with(
+            f"/*+ MAX_EXECUTION_TIME({int(budget_ms)}) */",
+            dialect="mysql",
+        )
+    return conn.execute(stmt).all()
+
+
+def run_readonly_statement(
+    bind: Engine | Connection | Session,
+    statement: Select[Any],
+    *,
+    budget_ms: int,
+    conn: Connection | None = None,
+) -> Sequence[Any]:
+    """Execute ``statement`` on a read-only connection, reusing ``conn`` when provided."""
+
+    if conn is not None:
+        try:
+            return _execute_on_readonly_conn(conn, statement, budget_ms=budget_ms)
+        except SQLAlchemyError as exc:
+            raise _map_db_error(exc) from exc
+
+    with readonly_connection(bind) as dedicated:
+        try:
+            return _execute_on_readonly_conn(dedicated, statement, budget_ms=budget_ms)
+        except SQLAlchemyError as exc:
+            raise _map_db_error(exc) from exc
 
 def _series_shape(series: Sequence[AggregateSeries]) -> tuple[tuple[str | None, ...], ...]:
     return tuple(
@@ -276,17 +306,22 @@ class BIAnalyticsExecutor:
 
             injected_runner = self._runner
 
-            def _exec(stmt: Select[Any]) -> Sequence[Any]:
-                try:
-                    if injected_runner is not None:
+            if injected_runner is not None:
+                def _exec(stmt: Select[Any]) -> Sequence[Any]:
+                    try:
                         return injected_runner(stmt, budget_ms)
-                    return run_readonly_statement(context.db, stmt, budget_ms=budget_ms)
-                except CRMQueryExecutionError:
-                    raise
-                except SQLAlchemyError as exc:
-                    raise _map_db_error(exc) from exc
+                    except CRMQueryExecutionError:
+                        raise
+                    except SQLAlchemyError as exc:
+                        raise _map_db_error(exc) from exc
 
-            compiled = self._compiler.run(validated, scope, _exec)
+                compiled = self._compiler.run(validated, scope, _exec)
+            else:
+                with readonly_connection(context.db) as conn:
+                    def _exec(stmt: Select[Any]) -> Sequence[Any]:
+                        return run_readonly_statement(context.db, stmt, budget_ms=budget_ms, conn=conn)
+
+                    compiled = self._compiler.run(validated, scope, _exec)
             row_count = compiled.row_count
             if compiled.window is not None and compiled.window.is_closed:
                 assert compiled.window.start is not None and compiled.window.end_inclusive_date is not None

@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any, Literal, Protocol, cast
+from weakref import WeakKeyDictionary
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -21,15 +22,25 @@ from app.services.agent.data.tools import DataReadTools
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
 from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall, LoopTraceToolCall
+from app.services.assistant.loop.draft_tools import (
+    DRAFT_TOOL_NAMES,
+    DraftToolError,
+    execute_draft_tool,
+)
 from app.services.assistant.loop.trace import describe_call, is_empty_result, scope_of
 from app.services.assistant.loop_context import published_knowledge_body
 
 logger = logging.getLogger(__name__)
-
 _INTERNAL_ERROR_MESSAGE = "查询执行出错，请稍后重试"
 _MESSAGE_LIMIT = 300
 _CONDITION_LIMIT = 8
 _CONDITION_LENGTH = 120
+_OBSERVATION_MAX_CHARS = 12_000
+_KNOWLEDGE_OBSERVATION_MAX_CHARS = 16_000
+_STRIP_RESULT_KEYS = frozenset(
+    {"executed_queries", "executed_query", "result_set_id", "applied_filters", "applied_sorts"}
+)
+_SESSION_FACTORIES: WeakKeyDictionary[Any, sessionmaker[Session]] = WeakKeyDictionary()
 
 
 @dataclass(frozen=True)
@@ -50,7 +61,9 @@ class LoopToolResult:
     empty: bool = False
     scope_clipped: bool = False
     scope_clip_reason: str | None = None
-
+    draft_task_public_id: str | None = None
+    draft_card_issued: bool = False
+    draft_discarded: bool = False
     def observation(self) -> dict[str, object]:
         payload: dict[str, object] = {
             "tool": self.tool,
@@ -63,8 +76,10 @@ class LoopToolResult:
             payload["error_code"] = self.error_code
             payload["error_message"] = self.error_message
         if self.result is not None:
-            raw = _dump(self.result)
-            payload["result"] = raw
+            projected, truncated = _project_observation(self.tool, self.result)
+            payload["result"] = projected
+            if truncated:
+                payload["_truncated"] = True
         return payload
 
 
@@ -93,12 +108,59 @@ class LoopToolExecutor:
         context: AgentToolContext,
         *,
         deadline_at: float,
+        allow_write: bool = False,
+        conversation_id: int | None = None,
+        structurer: Any = None,
+        quality_gate: Any = None,
+        follow_up: Any = None,
+        mentioned_customer_public_id: str | None = None,
+        raw_question: str | None = None,
     ) -> LoopToolResult:
         tool = call.tool
         arguments_summary = _summary(call)
+        started = monotonic()
+        if tool in DRAFT_TOOL_NAMES:
+            try:
+                remaining = max(0.05, deadline_at - monotonic())
+                draft_exec = await asyncio.wait_for(
+                    execute_draft_tool(
+                        cast("Any", call),
+                        db=context.db,
+                        team_id=context.team_id,
+                        user_id=int(context.user_id),
+                        permission_codes=context.permission_codes,
+                        conversation_id=conversation_id,
+                        allow_write=allow_write,
+                        structurer=structurer,
+                        quality_gate=quality_gate,
+                        follow_up=follow_up,
+                        mentioned_customer_public_id=mentioned_customer_public_id,
+                        raw_question=raw_question,
+                    ),
+                    timeout=remaining,
+                )
+                return LoopToolResult(
+                    tool=tool,
+                    ok=True,
+                    result=draft_exec.payload,
+                    elapsed_ms=_elapsed_ms(started),
+                    hits=1,
+                    arguments_summary=arguments_summary,
+                    source=draft_exec.source,
+                    conditions=draft_exec.conditions,
+                    draft_task_public_id=draft_exec.task_public_id,
+                    draft_card_issued=draft_exec.card_issued,
+                    draft_discarded=draft_exec.discarded,
+                )
+            except TimeoutError:
+                return _failure(call, "UPSTREAM_TIMEOUT", "草稿处理超时", started, arguments_summary)
+            except DraftToolError as exc:
+                return _failure(call, exc.code, exc.message, started, arguments_summary)
+            except Exception:  # pragma: no cover - defensive boundary
+                logger.exception("draft loop tool failed: tool=%s", tool)
+                return _failure(call, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, started, arguments_summary)
         session = _session(context.db)
         call_context = _context_for(context, session, deadline_at)
-        started = monotonic()
         try:
             remaining = max(0.05, deadline_at - monotonic())
             if tool in {"query_records", "search_content"}:
@@ -109,7 +171,6 @@ class LoopToolExecutor:
                     asyncio.to_thread(self._sync_call, tool, call, call_context),
                     timeout=remaining,
                 )
-            # The record's name comes from the server's own resolver, never from the nomination's text. The
             # lookup is decoration: it shares what is left of the call's deadline and cannot fail the call.
             try:
                 subject_name = await asyncio.wait_for(
@@ -231,6 +292,108 @@ def _dump(value: Any) -> object:
     return value
 
 
+def _compact_json_len(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def _shrink_strings(value: object, max_len: int) -> tuple[object, bool]:
+    if isinstance(value, str):
+        if len(value) > max_len:
+            return f"{value[:max_len]}…", True
+        return value, False
+    if isinstance(value, list):
+        changed = False
+        out: list[object] = []
+        for item in value:
+            shrunk, did = _shrink_strings(item, max_len)
+            out.append(shrunk)
+            changed = changed or did
+        return out, changed
+    if isinstance(value, dict):
+        changed = False
+        out_dict: dict[str, object] = {}
+        for key, item in value.items():
+            shrunk, did = _shrink_strings(item, max_len)
+            out_dict[key] = shrunk
+            changed = changed or did
+        return out_dict, changed
+    return value, False
+
+
+def _project_observation(tool: str, value: Any) -> tuple[object, bool]:
+    """Strip heavy internal fields and cap serialized observation size so multi-step prompts stay compact."""
+
+    raw = _dump(value)
+    truncated = False
+    if isinstance(raw, dict):
+        cleaned: dict[str, object] = {
+            key: item for key, item in raw.items() if key not in _STRIP_RESULT_KEYS
+        }
+        # Grounded facts duplicate detail rows; drop them when rows are present.
+        if cleaned.get("rows") and "facts" in cleaned:
+            cleaned.pop("facts", None)
+        prov = cleaned.get("provenance")
+        if isinstance(prov, dict) and "verify_route" in prov:
+            cleaned["provenance"] = {k: v for k, v in prov.items() if k != "verify_route"}
+        if tool == "lookup_knowledge" and isinstance(cleaned.get("text"), str):
+            text = cast("str", cleaned["text"])
+            if len(text) > _KNOWLEDGE_OBSERVATION_MAX_CHARS:
+                cleaned["text"] = f"{text[:_KNOWLEDGE_OBSERVATION_MAX_CHARS]}\n...[正文已截断]"
+                truncated = True
+        projected: object = cleaned
+    else:
+        projected = raw
+
+    max_chars = (
+        _KNOWLEDGE_OBSERVATION_MAX_CHARS + 512
+        if tool == "lookup_knowledge"
+        else _OBSERVATION_MAX_CHARS
+    )
+    if _compact_json_len(projected) <= max_chars:
+        return projected, truncated
+
+    # Trim list payloads gracefully while preserving valid JSON structure.
+    truncated = True
+    if isinstance(projected, dict):
+        projected = dict(projected)
+        list_keys = ("rows", "entity_refs", "entries", "hits", "by_customer", "facts")
+        for _ in range(6):
+            if _compact_json_len(projected) <= max_chars:
+                break
+            shrank_any = False
+            for key in list_keys:
+                items = projected.get(key)
+                if isinstance(items, list) and len(items) > 1:
+                    projected[key] = items[: max(1, len(items) // 2)]
+                    shrank_any = True
+            series = projected.get("series")
+            if isinstance(series, list):
+                new_series = []
+                for s in series:
+                    if isinstance(s, dict) and isinstance(s.get("buckets"), list) and len(s["buckets"]) > 5:
+                        new_s = dict(s)
+                        new_s["buckets"] = s["buckets"][: max(5, len(s["buckets"]) // 2)]
+                        new_series.append(new_s)
+                        shrank_any = True
+                    else:
+                        new_series.append(s)
+                projected["series"] = new_series
+            if not shrank_any:
+                break
+    elif isinstance(projected, list):
+        while len(projected) > 1 and _compact_json_len(projected) > max_chars:
+            projected = projected[: max(1, len(projected) // 2)]
+
+    if _compact_json_len(projected) > max_chars:
+        projected, _ = _shrink_strings(projected, 400)
+
+    if _compact_json_len(projected) > max_chars:
+        serialized = json.dumps(projected, ensure_ascii=False, separators=(",", ":"))
+        return {"_truncated": True, "preview": serialized[: max(256, max_chars - 64)]}, True
+
+    return projected, truncated
+
+
 def _hits(value: Any) -> int | None:
     for name in ("rows", "entries", "hits", "candidates", "series"):
         item = getattr(value, name, None)
@@ -276,8 +439,14 @@ def _elapsed_ms(started: float) -> int:
 def _session(db: Session) -> Session:
     bind = db.get_bind()
     engine = bind.engine if hasattr(bind, "engine") else bind
-    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    return factory()
+    try:
+        factory = _SESSION_FACTORIES.get(engine)
+        if factory is None:
+            factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+            _SESSION_FACTORIES[engine] = factory
+        return factory()
+    except TypeError:
+        return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
 
 
 def _context_for(context: AgentToolContext, session: Session, deadline_at: float) -> AgentToolContext:

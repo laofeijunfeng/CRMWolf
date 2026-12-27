@@ -26,22 +26,25 @@ from app.services.assistant.crm_proposal_commands import (
 from app.services.assistant.events import stage
 from app.services.assistant.failure_contract import AssistantFailureCode
 from app.services.assistant.model_transport import AssistantLLMError
+from app.services.assistant.next_step import ProposalBrief
 from app.services.assistant.task_state import (
     TaskStateConflictError,
     TaskUpdate,
     apply_task_update,
     load_authority,
+    load_draft,
     load_waiting,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from pydantic import JsonValue
     from sqlalchemy.orm import Session
 
     from app.services.assistant.crm_proposal_commands import ProposalData, ProposalOutcome, ProposalRejection
     from app.services.assistant.events import ProgressReporter
+    from app.services.assistant.next_step import NextStepPlanner
 
     ProposalExecutor = Callable[[Session, AssistantTask, ProposalData], Awaitable[Mapping[str, object]]]
 
@@ -135,6 +138,48 @@ def _bind_candidate(
         })
         return None
     return {**bound, "key": _candidate_key(bound)}
+
+def ordered_queue(
+    queue: Sequence[ProposalCandidate], order: Sequence[str] | None,
+) -> tuple[list[ProposalCandidate], str]:
+    """The queue as its proposals are offered: in the model's order when it named every candidate exactly once,
+    otherwise in the priority order. The second item says which one was used."""
+
+    if order is not None:
+        by_index = {str(index): candidate for index, candidate in enumerate(queue, 1)}
+        if sorted(order) == sorted(by_index):
+            return [by_index[index] for index in order], "model"
+    return list(queue), "priority"
+
+
+async def _proposal_order(
+    db: Session, task: AssistantTask, planner: NextStepPlanner, queue: Sequence[ProposalCandidate],
+) -> list[str] | None:
+    """The model's order for a queue of several candidates; None when there is nothing to decide or it failed."""
+
+    if len(queue) < 2:
+        return None
+    briefs = [
+        ProposalBrief(
+            str(index),
+            candidate.kind,
+            _PROMPTS[candidate.kind],
+            str(
+                (candidate.payload or {}).get("opportunity_name")
+                or (candidate.payload or {}).get("action")
+                or candidate.target_public_id
+                or ""
+            ),
+        )
+        for index, candidate in enumerate(queue, 1)
+    ]
+    try:
+        return await planner.order_proposals(
+            db, team_id=task.team_id, candidates=briefs, source="\n".join(load_draft(task).source_segments)
+        )
+    except (AssistantLLMError, TimeoutError, ValueError, TypeError):
+        return None
+
 
 def _rejection_trail(candidate: Mapping[str, object]) -> dict[str, str]:
     """Which target and quote a dropped candidate referred to, for the action audit."""
@@ -258,7 +303,14 @@ async def readback_outcome(db: Session, task: AssistantTask, proposal: ProposalD
 
 
 async def offer_next_proposal(
-    db: Session, task: AssistantTask, *, reporter: ProgressReporter | None = None
+    db: Session,
+    task: AssistantTask,
+    *,
+    reporter: ProgressReporter | None = None,
+    planner: NextStepPlanner | None = None,
+    precomputed_nominations: list[ProposalData] | None = None,
+    precomputed_nomination_error: BaseException | None = None,
+    propose_started: float | None = None,
 ) -> tuple[AssistantTask, str, bool]:
     from app.services.assistant.opportunity_nominator import OpportunityNominator
 
@@ -267,9 +319,11 @@ async def offer_next_proposal(
     proposal_outcome: Literal["proposal_failed", "proposal_rejected"] | None = None
     rejected: list[dict[str, str]] = []
     blocked_loss_reasons: list[str] = []
+    # How the model ordered the queue, when it was asked.
+    ordering: dict[str, object] = {}
     saved = load_authority(task).proposal_queue
     queue = list(saved) if saved is not None else []
-    started: float | None = None
+    started: float | None = propose_started
     try:
         # A failed PostgreSQL read aborts its transaction. Keep the already
         # committed activity and turn claim outside the proposal savepoint.
@@ -278,10 +332,18 @@ async def offer_next_proposal(
             if activity is None:
                 raise _CommittedActivityMissing("committed customer activity is missing")
             if saved is None:
-                if reporter is not None:
-                    reporter.stage_start(stage("propose"))
-                started = monotonic()
-                hints = [*await OpportunityNominator().nominate(db, task, activity), *_candidate_hints(db, task)]
+                if started is None:
+                    if reporter is not None:
+                        reporter.stage_start(stage("propose"))
+                    started = monotonic()
+                if precomputed_nomination_error is not None:
+                    raise precomputed_nomination_error
+                nominated = (
+                    precomputed_nominations
+                    if precomputed_nominations is not None
+                    else await OpportunityNominator().nominate(db, task, activity)
+                )
+                hints = [*nominated, *_candidate_hints(db, task)]
                 bound_by_key: dict[str, ProposalCandidate] = {}
                 for hint in hints:
                     bound = _bind_candidate(db, task, {**hint, "payload": hint.get("payload", {})}, rejected)
@@ -289,6 +351,10 @@ async def offer_next_proposal(
                         candidate = ProposalCandidate.model_validate(bound)
                         bound_by_key[candidate.key] = candidate
                 queue = sorted(bound_by_key.values(), key=lambda candidate: _PRIORITY[candidate.kind])
+                if planner is not None and len(queue) > 1:
+                    # Several things could follow: which comes first is the model's call; priority is the fallback.
+                    queue, ordered_by = ordered_queue(queue, await _proposal_order(db, task, planner, queue))
+                    ordering = {"queue_order": [candidate.kind for candidate in queue], "ordered_by": ordered_by}
             proposal = _take_queued_candidate(db, task, queue, rejected, blocked_loss_reasons)
             if rejected:
                 action_result = {"rejected": rejected}
@@ -340,7 +406,7 @@ async def offer_next_proposal(
                 status="COMPLETED",
                 action_actor="SYSTEM",
                 action_name=action_name,
-                action_result=action_result,
+                action_result={**action_result, **ordering},
                 authority=TaskAuthority(proposal_outcome=proposal_outcome, proposal_queue=[]),
             ),
         )
@@ -357,10 +423,13 @@ async def offer_next_proposal(
             authority=TaskAuthority(proposal_queue=queue),
             action_actor="SYSTEM",
             action_name="offer_proposal",
-            action_result={"field": waiting.field, "proposal_key": proposal.key, "rejected": rejected},
+            action_result={"field": waiting.field, "proposal_key": proposal.key, "rejected": rejected, **ordering},
         ),
     )
     return result.task, waiting.prompt, True
+
+
+_REAL_OFFER_NEXT_PROPOSAL = offer_next_proposal
 
 
 def _proposal_form_waiting(

@@ -34,6 +34,92 @@ class CustomerResolution:
     candidates: list[dict[str, object]]
 
 
+def _authorize_customer_identities(
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    access: CustomerResolutionAccess,
+    permission_codes: set[str],
+    identities: list[object],
+) -> tuple[list[Customer], list[dict[str, object]], bool]:
+    from app.core.deps import user_can_view_customer
+    from app.models.customer import Customer
+
+    candidates: list[dict[str, object]] = []
+    authorized: list[Customer] = []
+    denied = False
+    seen_public_ids: set[str] = set()
+    seen_customer_ids: set[int] = set()
+    for public_id in identities:
+        if not isinstance(public_id, str) or not public_id:
+            raise ValueError("identity resolver returned an invalid customer identifier")
+        if public_id in seen_public_ids:
+            continue
+        seen_public_ids.add(public_id)
+        if access == "view":
+            found = db.query(Customer).filter(
+                Customer.team_id == team_id, Customer.public_id == public_id
+            ).one_or_none()
+            if found is None:
+                continue
+            if not user_can_view_customer(db, team_id, found.id, user_id):
+                denied = True
+                continue
+            customer = found
+        else:
+            try:
+                customer = customer_activity_access_policy.resolve_customer(
+                    db,
+                    customer_identifier=public_id,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                )
+            except CustomerActivityCustomerNotFoundError:
+                continue
+            except CustomerActivityAccessDeniedError:
+                denied = True
+                continue
+        if customer.id in seen_customer_ids:
+            continue
+        seen_customer_ids.add(customer.id)
+        authorized.append(customer)
+        candidates.append({"id": customer.public_id, "account_name": customer.account_name})
+    return authorized, candidates, denied
+
+
+def _lookup_customer_identities_by_contact(db: Session, *, team_id: int, contact_name: str) -> list[str]:
+    from app.models.customer import Contact, Customer
+
+    exact_rows = (
+        db.query(Customer.public_id)
+        .join(Contact, Contact.customer_id == Customer.id)
+        .filter(
+            Contact.team_id == team_id,
+            Customer.team_id == team_id,
+            Contact.name == contact_name,
+        )
+        .order_by(Customer.id.asc())
+        .all()
+    )
+    if exact_rows:
+        return [public_id for (public_id,) in exact_rows]
+    escaped = contact_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    fuzzy_rows = (
+        db.query(Customer.public_id)
+        .join(Contact, Contact.customer_id == Customer.id)
+        .filter(
+            Contact.team_id == team_id,
+            Customer.team_id == team_id,
+            Contact.name.ilike(f"%{escaped}%", escape="\\"),
+        )
+        .order_by(Customer.id.asc())
+        .all()
+    )
+    return [public_id for (public_id,) in fuzzy_rows]
+
+
 def resolve_customer_candidates_for_assistant(
     db: Session,
     *,
@@ -41,6 +127,7 @@ def resolve_customer_candidates_for_assistant(
     user_id: int,
     customer_name: str,
     access: CustomerResolutionAccess = "follow_up",
+    contact_name: str | None = None,
 ) -> CustomerResolution:
     """Find a customer without exposing or binding identities outside the user's access.
 
@@ -50,73 +137,67 @@ def resolve_customer_candidates_for_assistant(
     A confident identity match is not authoritative when other matches exist.
     Disambiguation still requires the user to select an authorized customer.
     """
-    from app.core.deps import user_can_view_customer
     from app.models.customer import Customer
     from app.services.customer_identity_resolution_service import customer_identity_resolution_service
 
     name = customer_name.strip()
-    if not name:
+    contact = (contact_name or "").strip()
+    if not name and not contact:
         return CustomerResolution("NOT_FOUND", None, [])
 
     try:
-        permission_codes = {permission.code for permission in permission_crud.get_user_permissions(
-            db, user_id, team_id)} if access == "follow_up" else set()
-        exact = db.query(Customer).filter(Customer.team_id == team_id, Customer.account_name == name).limit(2).all()
-        if exact:
-            identities = [customer.public_id for customer in exact]
-            uniquely_identified = len(exact) == 1
-        else:
-            resolution = customer_identity_resolution_service.resolve(
-                db, team_id=team_id, query_text=name, lexical_items=[], semantic_items=[]
-            )
-            identities = [item.get("id") for item in resolution.items]
-            uniquely_identified = resolution.metadata.get("identity_decision") == "auto_select" and len(identities) == 1
-
-        candidates: list[dict[str, object]] = []
-        authorized: list[Customer] = []
-        denied = False
-        seen: set[str] = set()
-        for public_id in identities:
-            if not isinstance(public_id, str) or not public_id:
-                raise ValueError("identity resolver returned an invalid customer identifier")
-            if public_id in seen:
-                continue
-            seen.add(public_id)
-            if access == "view":
-                found = db.query(Customer).filter(
-                    Customer.team_id == team_id, Customer.public_id == public_id).one_or_none()
-                if found is None:
-                    continue
-                if not user_can_view_customer(db, team_id, found.id, user_id):
-                    denied = True
-                    continue
-                customer = found
+        permission_codes = (
+            {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
+            if access == "follow_up"
+            else set()
+        )
+        if name:
+            exact = db.query(Customer).filter(Customer.team_id == team_id, Customer.account_name == name).limit(2).all()
+            if exact:
+                identities: list[object] = [customer.public_id for customer in exact]
+                uniquely_identified = len(exact) == 1
             else:
-                try:
-                    customer = customer_activity_access_policy.resolve_customer(
-                        db,
-                        customer_identifier=public_id,
-                        team_id=team_id,
-                        user_id=user_id,
-                        permission_codes=permission_codes,
-                    )
-                except CustomerActivityCustomerNotFoundError:
-                    continue
-                except CustomerActivityAccessDeniedError:
-                    denied = True
-                    continue
-            authorized.append(customer)
-            candidates.append({"id": customer.public_id, "account_name": customer.account_name})
+                resolution = customer_identity_resolution_service.resolve(
+                    db, team_id=team_id, query_text=name, lexical_items=[], semantic_items=[]
+                )
+                identities = [item.get("id") for item in resolution.items]
+                uniquely_identified = (
+                    resolution.metadata.get("identity_decision") == "auto_select" and len(identities) == 1
+                )
+            authorized, candidates, denied = _authorize_customer_identities(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                access=access,
+                permission_codes=permission_codes,
+                identities=identities,
+            )
+            if candidates:
+                if uniquely_identified and len(authorized) == 1:
+                    return CustomerResolution("RESOLVED", authorized[0], candidates)
+                return CustomerResolution("AMBIGUOUS", None, candidates)
+            if denied or not contact:
+                return CustomerResolution("PERMISSION_DENIED" if denied else "NOT_FOUND", None, [])
 
+        contact_identities = _lookup_customer_identities_by_contact(db, team_id=team_id, contact_name=contact)
+        if not contact_identities:
+            return CustomerResolution("NOT_FOUND", None, [])
+        authorized, candidates, denied = _authorize_customer_identities(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            access=access,
+            permission_codes=permission_codes,
+            identities=list(contact_identities),
+        )
         if not candidates:
             return CustomerResolution("PERMISSION_DENIED" if denied else "NOT_FOUND", None, [])
-        if uniquely_identified and len(authorized) == 1:
+        if len(authorized) == 1:
             return CustomerResolution("RESOLVED", authorized[0], candidates)
         return CustomerResolution("AMBIGUOUS", None, candidates)
     except Exception:
         logger.exception("assistant customer resolution failed")
         return CustomerResolution("DEPENDENCY_FAILURE", None, [])
-
 
 def resolve_customer_for_assistant(db: Session, *, team_id: int, customer_name: str) -> Customer | None:
     """Exact match first; on miss, fall back to unambiguous identity terms."""

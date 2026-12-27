@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from app.crud.customer import customer_crud
-from app.crud.customer_member import customer_member_crud
+from app.crud.customer_member import ACCESS_LEVEL_RANK, customer_member_crud
+from app.models.customer import CustomerMember
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -61,6 +62,28 @@ class CustomerActivityAccessPolicy:
             return customer
 
         raise CustomerActivityAccessDeniedError("customer activity access denied")
+
+    def can_record_any(self, db: Session, *, team_id: int, user_id: int, permission_codes: Collection[str]) -> bool:
+        """Whether this account can record an activity for any customer at all.
+
+        The same three ways ``resolve_customer`` grants access, asked before a task is opened: a role right
+        for every customer, a role right for the ones it owns, or an active follow-up membership somewhere.
+        An account with none of them can never finish a record, so the nomination is refused up front.
+        """
+
+        if "customer:follow_up:all" in permission_codes or "customer:follow_up:own" in permission_codes:
+            return True
+        follow_up_rank = ACCESS_LEVEL_RANK.get("FOLLOW_UP", 0)
+        member = (
+            db.query(CustomerMember)
+            .filter(
+                CustomerMember.team_id == team_id,
+                CustomerMember.user_id == str(user_id),
+                CustomerMember.is_active == True,  # noqa: E712
+            )
+            .first()
+        )
+        return member is not None and ACCESS_LEVEL_RANK.get(member.access_level, 0) >= follow_up_rank
 
 
 customer_activity_access_policy = CustomerActivityAccessPolicy()

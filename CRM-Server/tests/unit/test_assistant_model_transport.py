@@ -4,20 +4,15 @@ import json
 import logging
 from contextvars import Context
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from app.services.assistant import failure_contract, model_transport
-from app.services.assistant.action_evidence import SourceSegment
-from app.services.assistant.contracts import TaskDraft
-from app.services.assistant.intake_flow import apply_structured_draft
 from app.services.assistant.llm import AssistantLLM
-from app.services.assistant.llm_contracts import KindDecision, ModelDraftAction, ModelTemporalMention
+from app.services.assistant.llm_contracts import ActivityReading, KindDecision
 from app.services.assistant.model_transport import AssistantLLMError, AssistantModelTransport
 from app.services.assistant.quality_gate import QualityGate
-from app.services.assistant.temporal_evidence import ActionContractError, TemporalContractError, find_time_spans
 
 
 class Config:
@@ -31,7 +26,7 @@ def _team_config(monkeypatch):
 
 
 @pytest.mark.parametrize("content", ["", "not json", "{}", '{"kind":"INVALID"}', '{"kind":"FOLLOW_UP","unknown":1}'])
-async def test_classification_rejects_empty_or_invalid_model_output(monkeypatch, content):
+async def test_reading_rejects_empty_or_invalid_model_output(monkeypatch, content):
     _team_config(monkeypatch)
     original_client = httpx.AsyncClient
 
@@ -46,7 +41,7 @@ async def test_classification_rejects_empty_or_invalid_model_output(monkeypatch,
         lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs),
     )
     with pytest.raises(AssistantLLMError):
-        await AssistantLLM().classify_kind(object(), team_id=3, user_text="客户电话沟通")
+        await AssistantLLM().read_activity(object(), team_id=3, user_text="客户电话沟通")
 
 
 async def test_quality_technical_failure_is_not_a_content_gap(monkeypatch):
@@ -70,7 +65,7 @@ async def test_meeting_quality_uses_meeting_rubric_and_preserves_score_detail(mo
             assert "会议主题与背景原则" in kwargs["system_prompt"]
             assert "客户反馈原则" not in kwargs["system_prompt"]
             assert '"activity_kind": "ONLINE_MEETING"' in kwargs["user_prompt"]
-            assert '"meeting_subject": "Q4评审"' in kwargs["user_prompt"]
+            assert '"content": "讨论预算"' in kwargs["user_prompt"]
             return {
                 "score": 52,
                 "reason": "参会角色不清楚",
@@ -175,17 +170,15 @@ async def test_follow_up_structuring_uses_extended_budget(monkeypatch):
                 "next_action": "下周五回访",
                 "content_json": {
                     "content": "已交付三份 Apifox CLI 材料",
-                    "customer_feedback": "已确认接收",
-                    "current_progress": "完成两轮材料交付",
+                    "participants": {"internal": [], "customer": []},
+                    "action_items": [],
                     "risks": [],
                     "next_action": "下周五回访",
-                    "next_action_absence_reason": "",
                     "next_follow_time_text": "下周五",
+                    "next_action_absence_reason": "",
                 },
-                "temporal_mentions": [],
                 "actions": [],
             }
-
     result = await AssistantLLM(runtime=Runtime()).structure_draft(
         object(), team_id=1, kind="FOLLOW_UP", user_text="客户已确认接收三份材料并约下周五回访"
     )
@@ -200,20 +193,23 @@ async def test_meeting_structuring_preserves_all_canonical_action_items(monkeypa
         async def ainvoke_structured(self, **kwargs):
             assert "action_items" in kwargs["system_prompt"]
             return {
-                "meeting_subject": "Q4评审", "content": "讨论预算与POC", "participants": "客户王总、我方李经理",
-                "next_action": "周三发方案", "content_json": {
-                    "meeting_subject": "Q4评审", "meeting_background": "年度预算", "communication_context": "现场会议",
+                "meeting_subject": "Q4评审",
+                "content": "",
+                "participants": "客户王总、我方李经理",
+                "next_action": "",
+                "content_json": {
+                    "content": "讨论预算与POC",
                     "participants": {"internal": ["李经理"], "customer": ["王总"]},
-                    "key_minutes": ["讨论预算与POC"], "qa_items": [{"question": "POC何时", "answer": "下周"}],
-                    "requirements": ["POC"], "concerns_or_objections": ["预算"], "risks": ["延期"],
-                    "decisions_or_commitments": ["准备方案"],
                     "action_items": [
                         {"owner": "李经理", "action": "发方案", "due_date": "周三"},
                         {"owner": "王总", "action": "审预算", "due_date": "周五"},
-                    ], "next_step_summary": "双方继续推进", "next_action_absence_reason": "",
+                    ],
+                    "risks": ["延期"],
+                    "next_action": "周三发方案",
+                    "next_follow_time_text": "周三",
+                    "next_action_absence_reason": "",
                 },
             }
-
     result = await AssistantLLM(runtime=Meeting()).structure_draft(
         object(), team_id=1, kind="OFFLINE_MEETING", user_text="评审预算、POC及后续两件事"
     )
@@ -259,39 +255,63 @@ async def test_meeting_rejects_absent_canonical_content(monkeypatch):
         )
 
 
-async def test_http_transport_validates_structured_classification(monkeypatch):
+async def test_http_transport_validates_the_reading_and_tells_the_model_todays_date(monkeypatch):
     _team_config(monkeypatch)
     original_client = httpx.AsyncClient
 
     def respond(request):
         data = request.read().decode()
         assert '"response_format": {"type": "json_object"}' in data
-        content = '{"kind":"FOLLOW_UP","reason":"电话沟通"}'
+        content = json.dumps(
+            {
+                "kind": "WECHAT_FOLLOW_UP",
+                "reason": "微信沟通",
+                "confidence": 0.9,
+                "evidence_quote": "微信沟通",
+                "channels": ["WECHAT_FOLLOW_UP"],
+                "noise_spans": [],
+                "communication_time": {"raw_text": "昨天", "day_offset": -1},
+                "next_follow_time": {"raw_text": "下周三", "week_offset": 1, "weekday": 3, "action_text": "再发报价"},
+                "customer_commitment_time": [],
+            },
+            ensure_ascii=False,
+        )
+        seen.append(json.loads(request.read()))
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
+    seen: list[dict] = []
     monkeypatch.setattr(
         model_transport.httpx,
         "AsyncClient",
         lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs),
     )
-    decision = await AssistantLLM().classify_kind(object(), team_id=3, user_text="客户电话沟通")
-    assert decision.kind == "FOLLOW_UP"
-    assert decision.reason == "电话沟通"
+    reading = await AssistantLLM().read_activity(object(), team_id=3, user_text="昨天微信沟通，下周三再发报价")
+    assert reading.kind == "WECHAT_FOLLOW_UP"
+    assert reading.reason == "微信沟通"
+    assert reading.communication_time.day_offset == -1
+    assert reading.next_follow_time.raw_text == "下周三"
+    assert reading.customer_commitment_time == []
+    # Today's date is the one fact the model cannot know; every read carries it.
+    assert "今天是" in json.dumps(seen[0], ensure_ascii=False)
 
 
-async def test_follow_up_structuring_preserves_feedback_progress_and_risks(monkeypatch):
+async def test_follow_up_structuring_preserves_unified_content_and_derives_participants(monkeypatch):
     _team_config(monkeypatch)
 
     class FollowUp:
         async def ainvoke_structured(self, **kwargs):
-            assert "customer_feedback" in kwargs["system_prompt"]
             return {
-                "customer_name": "睿狐科技", "content": "客户预算待批，POC顺利，实施有延期风险。",
-                "next_action": "周三联系王总", "next_follow_time_text": "周三",
+                "customer_name": "睿狐科技",
+                "content": "",
+                "next_action": "",
+                "next_follow_time_text": "",
                 "content_json": {
                     "content": "客户预算待批，POC顺利，实施有延期风险。",
-                    "customer_feedback": "预算待批", "current_progress": "POC顺利", "risks": ["实施延期"],
-                    "next_action": "周三联系王总", "next_follow_time_text": "周三",
+                    "participants": {"internal": ["李经理"], "customer": ["王总"]},
+                    "action_items": [],
+                    "risks": ["实施延期"],
+                    "next_action": "周三联系王总",
+                    "next_follow_time_text": "周三",
                     "next_action_absence_reason": "",
                 },
             }
@@ -299,8 +319,9 @@ async def test_follow_up_structuring_preserves_feedback_progress_and_risks(monke
     result = await AssistantLLM(runtime=FollowUp()).structure_draft(
         object(), team_id=1, kind="FOLLOW_UP", user_text="睿狐预算未批，POC顺利但延期"
     )
-    assert result.content_json["customer_feedback"] == "预算待批"
     assert result.content_json["risks"] == ["实施延期"]
+    assert result.participants == "李经理、王总"
+    assert result.next_action == "周三联系王总"
 
 
 async def test_follow_up_uses_canonical_facts_when_flat_fields_diverge(monkeypatch):
@@ -309,10 +330,15 @@ async def test_follow_up_uses_canonical_facts_when_flat_fields_diverge(monkeypat
     class Conflicting:
         async def ainvoke_structured(self, **kwargs):
             return {
-                "content": "客户已批准预算", "next_action": "周三签约",
+                "content": "客户已批准预算",
+                "next_action": "周三签约",
                 "content_json": {
-                    "content": "客户尚未批准预算", "customer_feedback": "预算待批", "current_progress": "立项",
-                    "risks": ["预算"], "next_action": "周三复核预算", "next_follow_time_text": "周三",
+                    "content": "客户尚未批准预算",
+                    "participants": {"internal": [], "customer": []},
+                    "action_items": [],
+                    "risks": ["预算"],
+                    "next_action": "周三复核预算",
+                    "next_follow_time_text": "周三",
                     "next_action_absence_reason": "",
                 },
             }
@@ -323,77 +349,6 @@ async def test_follow_up_uses_canonical_facts_when_flat_fields_diverge(monkeypat
     assert result.content == "客户尚未批准预算"
     assert result.next_action == "周三复核预算"
 
-
-
-def _follow_content(text: str, next_action: str = "", when: str = "") -> dict:
-    return {
-        "content": text,
-        "customer_feedback": "",
-        "current_progress": "",
-        "risks": [],
-        "next_action": next_action,
-        "next_follow_time_text": when,
-        "next_action_absence_reason": "",
-    }
-
-
-def _meeting_content(text: str, next_action: str = "") -> dict:
-    return {
-        "meeting_subject": "准备会",
-        "meeting_background": "",
-        "communication_context": "",
-        "participants": {"internal": [], "customer": []},
-        "key_minutes": [text],
-        "qa_items": [],
-        "requirements": [],
-        "concerns_or_objections": [],
-        "risks": [],
-        "decisions_or_commitments": [],
-        "action_items": [],
-        "next_step_summary": next_action,
-        "next_action_absence_reason": "",
-    }
-
-
-def _evidence(text: str, *, with_time: bool, with_action: bool) -> tuple[list[dict], list[dict]]:
-    mentions = []
-    actions = []
-    if with_time:
-        for index, span in enumerate(find_time_spans(text)):
-            mentions.append({
-                "raw_text": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-                "kind": span.kind,
-                "role": "SALES_FOLLOW_UP",
-                "owner": "我",
-                "action_ref": f"a{index}",
-                "confidence": 0.8,
-            })
-            actions.append({
-                "action_ref": f"a{index}",
-                "owner_role": "SALES",
-                "owner_text": "我",
-                "action_text": "联系叶老师",
-                "action_status": "PLANNED",
-                "evidence_quote": span.raw_text,
-                "quote_start": span.start,
-                "quote_end": span.end,
-            })
-    elif with_action:
-        quote = "会完成准备"
-        start = text.find(quote)
-        actions.append({
-            "action_ref": "a1",
-            "owner_role": "CUSTOMER",
-            "owner_text": "叶老师",
-            "action_text": "完成准备",
-            "action_status": "COMMITTED",
-            "evidence_quote": quote,
-            "quote_start": start,
-            "quote_end": start + len(quote),
-        })
-    return mentions, actions
 
 
 def _mock_completion(monkeypatch, payload: dict) -> None:
@@ -410,106 +365,6 @@ def _mock_completion(monkeypatch, payload: dict) -> None:
         "AsyncClient",
         lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs),
     )
-
-
-@pytest.mark.parametrize("kind", ["FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"])
-@pytest.mark.parametrize("shape", ["time", "action", "none"])
-async def test_http_200_structured_output_reaches_draft(monkeypatch, kind, shape):
-    if shape == "time":
-        text = "我下周三联系叶老师"
-    elif shape == "action":
-        text = "叶老师会完成准备"
-    else:
-        text = "客户预算待批"
-    mentions, actions = _evidence(text, with_time=shape == "time", with_action=shape == "action")
-    meeting = kind != "FOLLOW_UP"
-    payload = {
-        "content": text,
-        "customer_name": "通力",
-        "next_action": "联系叶老师" if shape == "time" else "",
-        "next_follow_time_text": "下周三" if shape == "time" else "",
-        "temporal_mentions": mentions,
-        "actions": actions,
-        "content_json": _meeting_content(text, "联系叶老师" if shape == "time" else "") if meeting else _follow_content(
-            text, "联系叶老师" if shape == "time" else "", "下周三" if shape == "time" else ""
-        ),
-    }
-    if meeting:
-        payload["meeting_subject"] = "准备会"
-        payload["participants"] = "双方参会"
-    _mock_completion(monkeypatch, payload)
-    result = await AssistantLLM().structure_draft(object(), team_id=1, kind=kind, user_text=text)
-    if shape == "time":
-        assert isinstance(result.temporal_mentions[0], ModelTemporalMention)
-        assert isinstance(result.actions[0], ModelDraftAction)
-    draft = TaskDraft(
-        source_segments=[text],
-        source_records=[SourceSegment(segment_id="seg_test", recorded_at=datetime(2026, 10, 27, 15), text=text)],
-    )
-    task = SimpleNamespace(draft_json=draft.model_dump(mode="json"), activity_kind=kind)
-    merged = apply_structured_draft(task, result, correction_text=text)
-    if shape == "none":
-        assert "temporal_evidence" not in merged.content_json
-    else:
-        bundle = merged.content_json["temporal_evidence"]
-        assert bundle["version"] == "temporal-evidence-v1"
-        if shape == "time":
-            assert bundle["mentions"][0]["raw_text"] == "下周三"
-        else:
-            assert bundle["actions"][0]["action_text"] == "完成准备"
-
-
-async def test_http_200_missing_time_is_normalized_from_source_without_model_contract_error(monkeypatch):
-    text = "我下周三联系叶老师"
-    payload = {
-        "content": text,
-        "customer_name": "通力",
-        "next_action": "联系叶老师",
-        "next_follow_time_text": "下周三",
-        "temporal_mentions": [],
-        "actions": [],
-        "content_json": _follow_content(text, "联系叶老师", "下周三"),
-    }
-    _mock_completion(monkeypatch, payload)
-    result = await AssistantLLM().structure_draft(object(), team_id=1, kind="FOLLOW_UP", user_text=text)
-    draft = TaskDraft(
-        source_segments=[text],
-        source_records=[SourceSegment(segment_id="seg_omitted", recorded_at=datetime(2026, 10, 27, 15), text=text)],
-    )
-    task = SimpleNamespace(draft_json=draft.model_dump(mode="json"), activity_kind="FOLLOW_UP")
-    merged = apply_structured_draft(task, result, correction_text=text)
-    from app.services.assistant.temporal_evidence import resolved_sales_follow_up
-
-    assert resolved_sales_follow_up(merged) == (datetime(2026, 11, 4), "DATE")
-
-
-async def test_illegal_action_model_is_not_a_temporal_mention_error():
-    text = "叶老师会完成准备"
-    draft = TaskDraft(
-        source_segments=[text],
-        source_records=[SourceSegment(segment_id="seg_test", recorded_at=datetime(2026, 10, 27, 15), text=text)],
-        content_json=_follow_content(text),
-    )
-    task = SimpleNamespace(draft_json=draft.model_dump(mode="json"), activity_kind="FOLLOW_UP")
-    from app.services.assistant.llm_contracts import StructureDraftResult
-
-    structured = StructureDraftResult(
-        kind_confirmed="FOLLOW_UP",
-        content=text,
-        content_json=_follow_content(text),
-        actions=[ModelDraftAction(
-            action_ref="a1",
-            owner_role="CUSTOMER",
-            owner_text="叶老师",
-            action_text="完成准备",
-            action_status="COMMITTED",
-            evidence_quote="不在原文",
-            quote_start=0,
-            quote_end=4,
-        )],
-    )
-    with pytest.raises(ActionContractError, match="action quote is not in the source"):
-        apply_structured_draft(task, structured, correction_text=text)
 
 
 @pytest.mark.parametrize(
@@ -619,31 +474,6 @@ def test_legacy_assistant_error_constructor_stays_internal():
     assert error.code is AssistantFailureCode.INTERNAL_ERROR
     assert error.retryable is False
     assert str(error) == "下游原句"
-
-
-async def test_http_200_fabricated_time_is_still_rejected(monkeypatch):
-    text = "contact Yang"
-    payload = {
-        "content": text,
-        "customer_name": "Shanghai Shipyard",
-        "next_action": text,
-        "next_follow_time_text": "2027-01-15",
-        "temporal_mentions": [
-            {
-                "raw_text": "2027-01-15",
-                "quote_start": 0,
-                "quote_end": 10,
-                "kind": "EXPLICIT_DATE",
-                "role": "SALES_FOLLOW_UP",
-                "action_ref": "",
-            }
-        ],
-        "actions": [],
-        "content_json": _follow_content(text, text, "2027-01-15"),
-    }
-    _mock_completion(monkeypatch, payload)
-    with pytest.raises(TemporalContractError, match="not in the source"):
-        await AssistantLLM().structure_draft(object(), team_id=1, kind="FOLLOW_UP", user_text=text)
 
 
 def _sse(payload: dict) -> bytes:
@@ -852,9 +682,8 @@ async def test_transport_rejects_non_exact_fences_without_retry(monkeypatch, str
     ("failure", "error_type", "location"),
     [
         ("invalid-json", "json_invalid", ()),
-        ("required", "missing", ("action_ref",)),
         ("extra", "extra_forbidden", ("unexpected",)),
-        ("length", "string_too_long", ("action_text",)),
+        ("length", "string_too_long", ("next_follow_time", "raw_text")),
     ],
 )
 async def test_transport_fences_keep_json_and_schema_validation(monkeypatch, stream, failure, error_type, location):
@@ -863,27 +692,50 @@ async def test_transport_fences_keep_json_and_schema_validation(monkeypatch, str
     from app.services.assistant.failure_contract import AssistantFailureCode
 
     payload = {
-        "action_ref": "action-1",
-        "owner_role": "SALES",
-        "action_text": "发送方案",
-        "action_status": "PLANNED",
-        "evidence_quote": "我会发送方案",
-        "quote_start": 0,
-        "quote_end": 6,
+        "kind": "PHONE_FOLLOW_UP",
+        "confidence": 0.9,
+        "evidence_quote": "电话联系",
+        "next_follow_time": {"raw_text": "周五", "week_offset": 0, "weekday": 5, "action_text": "发方案"},
     }
-    if failure == "required":
-        payload.pop("action_ref")
-    elif failure == "extra":
+    if failure == "extra":
         payload["unexpected"] = "value"
     elif failure == "length":
-        payload["action_text"] = "长" * 501
-    body = '{"action_ref":' if failure == "invalid-json" else json.dumps(payload, ensure_ascii=False)
+        payload["next_follow_time"]["raw_text"] = "长" * 81
+    body = '{"kind":' if failure == "invalid-json" else json.dumps(payload, ensure_ascii=False)
     with pytest.raises(AssistantLLMError) as caught:
         await _invoke_transport_content(
-            monkeypatch, f"```json\n{body}\n```", stream=stream, response_model=ModelDraftAction,
+            monkeypatch, f"```json\n{body}\n```", stream=stream, response_model=ActivityReading,
             expected_calls=1 if failure == "invalid-json" else 2,
         )
     assert caught.value.code is AssistantFailureCode.MODEL_OUTPUT_INVALID
     assert isinstance(caught.value.cause, ValidationError)
     assert caught.value.retryable is True
     assert [(error["type"], error["loc"]) for error in caught.value.cause.errors()] == [(error_type, location)]
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("none", "none"),
+        ("  ", None),
+        (None, None),
+        ("low", "low"),
+    ],
+)
+def test_request_payload_carries_the_configured_reasoning_effort(monkeypatch, configured, expected) -> None:
+    from app.core.config import get_settings
+    from app.services.assistant.model_transport import _request_payload
+
+    monkeypatch.setattr(get_settings(), "ASSISTANT_MODEL_REASONING_EFFORT", configured)
+    payload = _request_payload(
+        model="deepseek-v4.1-flash",
+        temperature=0,
+        system_prompt="s",
+        user_prompt="u",
+        response_model=ActivityReading,
+        stream=False,
+    )
+    # The gateway runs hidden reasoning unless told otherwise; an empty setting leaves the field out
+    # so providers that reject it keep working.
+    assert payload.get("reasoning_effort") == expected
+    assert ("reasoning_effort" in payload) is (expected is not None)

@@ -12,25 +12,27 @@ from sqlalchemy.types import BigInteger
 
 from app.core.database import Base
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.opportunity import Opportunity
 from app.services.assistant.contracts import ActivityPreview, DraftField, TaskDraft, TaskWaiting
-from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
+from app.services.assistant.activity_draft import run_activity_intake_pipeline
 from app.services.assistant.follow_up_context import (
-    RealFollowUpContext,
     ChangeCard,
     EvidenceItem,
     EvidencePack,
     OpportunityChoice,
     OpportunityOption,
+    RealFollowUpContext,
     read_follow_up_evidence,
     select_opportunity,
 )
 from app.services.assistant.llm import AssistantLLMError
-from app.services.assistant.llm_contracts import ChangeJudgment, KindDecision, StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, ChangeJudgment, KindDecision, StructureDraftResult
 from app.services.assistant.quality_gate import QualityGateOutcome
 from app.utils.time import business_now
+from tests.unit.assistant_fakes import as_reading
 
 # ruff: noqa: RUF001
 
@@ -65,7 +67,17 @@ def _comparison_input(*, role="CUSTOMER", reschedule=False):
         "current_date": "2026年11月20日" if reschedule else None,
     }
     return {
-        "pack": EvidencePack(activities_status="ready", activities=[EvidenceItem("A1", "电话跟进", "2026-11-10 09:00", previous)]),
+        "pack": EvidencePack(
+            activities_status="ready",
+            activities=[
+                # What the reading resolved in that record: the arrangement's earlier date, when it had one,
+                # with the act it dated.
+                EvidenceItem(
+                    "A1", "电话跟进", "2026-11-10 09:00", previous,
+                    times=(("2026年11月19日", "2026-11-19T00:00:00", "DATE", "评审安排"),) if reschedule else (),
+                )
+            ],
+        ),
         "source_records": [{"segment_id": "seg_current", "recorded_at": "2026-11-11T10:00:00", "text": current}],
         "content_json": {"temporal_evidence": {"version": "temporal-evidence-v1", "actions": [action], "mentions": [mention]}},
         "judgment": {"classification": "RESCHEDULE" if reschedule else "CUSTOMER_COMMITMENT", "candidate": candidate},
@@ -141,41 +153,61 @@ async def test_explicit_same_customer_matter_reschedule_requires_verified_dates(
     assert (await _judge_comparison(inputs)).comparison is None
 
 
-@pytest.mark.parametrize("reschedule,previous", [
-    (False, "客户评审安排已确认2026年11月20日；采购预算尚未明确"),
-    (True, "客户评审安排为2026年11月25日；培训安排为2026年11月19日"),
-    (False, "客户评审安排已确认采购预算尚未明确"),
-])
-async def test_other_matter_history_cannot_supply_absence_or_previous_date(reschedule, previous):
-    inputs = _comparison_input(reschedule=reschedule)
-    inputs["pack"].activities = [EvidenceItem("A1", "电话跟进", "2026-11-10 09:00", previous)]
+async def test_another_matters_date_in_history_cannot_supply_the_previous_date():
+    inputs = _comparison_input(reschedule=True)
+    previous = "客户评审安排为2026年11月25日；培训安排为2026年11月19日"
+    inputs["pack"].activities = [
+        EvidenceItem(
+            "A1", "电话跟进", "2026-11-10 09:00", previous,
+            times=(
+                ("2026年11月19日", "2026-11-19T00:00:00", "DATE", "培训安排"),
+                ("2026年11月25日", "2026-11-25T00:00:00", "DATE", "评审安排"),
+            ),
+        )
+    ]
     inputs["judgment"]["candidate"]["previous"] = {
         "ref": "A1", "quote_start": 0, "quote_end": len(previous), "quote": previous,
     }
     assert (await _judge_comparison(inputs)).comparison is None
 
 
-async def test_another_action_reschedule_marker_cannot_authorize_customer_date_change():
+async def test_the_server_checks_quotes_and_dates_and_leaves_the_wording_to_the_model():
+    # The record says the review is on the 20th without a rescheduling word for it, and the earlier record
+    # already confirmed a date. The model judged both a change; the owner sees both quotations and decides.
     inputs = _comparison_input(reschedule=True)
-    current = "客户确认评审安排为2026年11月20日"
-    inputs["source_records"][0]["text"] = current + "；培训安排延期"
+    current = "客户确认评审安排为2026年11月20日；培训安排延期"
+    inputs["source_records"][0]["text"] = current
     candidate = inputs["judgment"]["candidate"]
     candidate["current"] = {
         "segment_id": "seg_current", "quote_start": 0,
-        "quote_end": len(inputs["source_records"][0]["text"]), "quote": inputs["source_records"][0]["text"],
+        "quote_end": len(current), "quote": current,
     }
     action = inputs["content_json"]["temporal_evidence"]["actions"][0]
     action.update(evidence_quote=current, quote_end=len(current))
     mention = inputs["content_json"]["temporal_evidence"]["mentions"][0]
-    mention.update(quote_start=current.index("2026"), quote_end=len(current))
-    assert (await _judge_comparison(inputs)).comparison is None
+    date_start = current.index("2026年11月20日")
+    mention.update(quote_start=date_start, quote_end=date_start + len("2026年11月20日"))
+    comparison = (await _judge_comparison(inputs)).comparison
+    assert comparison is not None and comparison.kind == "RESCHEDULE"
+    assert comparison.summary == "评审安排由 2026-11-19 改至 2026-11-20。"
+
+    confirmed = _comparison_input()
+    card = await _judge_comparison(confirmed)
+    assert card.comparison is not None
+    # The earlier record is shown as it was recorded; the server does not read its wording for an absence.
+    assert card.comparison.summary == "此前记录：客户评审安排尚未明确；本次已明确，具体承诺见上方。"
 
 
 async def test_same_day_explicit_time_reschedule_preserves_the_two_distinct_instants():
     inputs = _comparison_input(reschedule=True)
     previous = "客户评审安排为2026年11月20日09:00"
     current = "客户将评审安排改至2026年11月20日10:00"
-    inputs["pack"].activities = [EvidenceItem("A1", "电话跟进", "2026-11-10 09:00", previous)]
+    inputs["pack"].activities = [
+        EvidenceItem(
+            "A1", "电话跟进", "2026-11-10 09:00", previous,
+            times=(("2026年11月20日09:00", "2026-11-20T09:00:00", "DATETIME", "评审安排"),),
+        )
+    ]
     inputs["source_records"][0]["text"] = current
     candidate = inputs["judgment"]["candidate"]
     candidate.update(previous_date="2026年11月20日09:00", current_date="2026年11月20日10:00")
@@ -288,6 +320,7 @@ def db_session(monkeypatch):
         tables=[
             AssistantTask.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             Customer.__table__,
             CustomerProduct.__table__,
             CustomerMember.__table__,
@@ -393,6 +426,10 @@ class Structurer:
         self.kind = kind
         self.structured = False
 
+    async def read(self, db, *, team_id, user_text, question=None):
+        reading = getattr(self, "reading", None)
+        return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
     async def classify(self, db, *, team_id, user_text):
         return KindDecision(kind=self.kind)
 
@@ -452,11 +489,6 @@ class Context:
         )
 
 
-class Chooser:
-    async def choose(self, task):
-        raise AssertionError("follow-up intake must not ask the chooser")
-
-
 def _task(session):
     task = AssistantTask(
         team_id=1, user_id=2, status=AssistantTaskStatus.ACTIVE, goal="他说再考虑",
@@ -471,26 +503,32 @@ def _task(session):
 async def test_customer_is_required_before_any_evidence_read(db_session):
     context = Context("")
     structurer = Structurer()
-    coordinator = AssistantCoordinator(
-        Chooser(), structurer=structurer, quality_gate=Gate(), follow_up=context
-    )
-    outcome = await coordinator.handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text="他说再考虑"),
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text="他说再考虑",
+        structurer=structurer,
+        quality_gate=Gate(),
+        follow_up=context,
     )
     assert context.reads == 0
     assert structurer.structured is False
-    assert outcome.reply.waiting is not None
-    assert outcome.reply.waiting.field == "customer"
-    assert outcome.reply.waiting.type == "FIELD"
+    assert outcome.waiting is not None
+    assert outcome.waiting.field == "customer"
+    assert outcome.waiting.type == "FIELD"
 
 
 async def test_bound_customer_freezes_context_without_adding_a_signal_or_mutating_content(db_session):
     context = Context("广州睿狐科技有限公司")
-    coordinator = AssistantCoordinator(Chooser(), structurer=Structurer(), quality_gate=Gate(), follow_up=context)
-    outcome = await coordinator.handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text="广州睿狐科技有限公司他说再考虑"),
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text="广州睿狐科技有限公司他说再考虑",
+        structurer=Structurer(),
+        quality_gate=Gate(),
+        follow_up=context,
     )
-    waiting = outcome.reply.waiting
+    waiting = outcome.waiting
     assert waiting is not None and waiting.type == "CONFIRMATION"
     preview = waiting.confirmation_payload.preview
     assert preview.comparison is None
@@ -505,7 +543,11 @@ async def test_bound_customer_freezes_context_without_adding_a_signal_or_mutatin
 
 async def test_verified_comparison_survives_freeze_reload_revision_and_confirmation_without_models(db_session):
     from app.services.assistant.confirmation import (
-        WriteActivityResult, command_fingerprint, execute_confirmation, freeze_confirmation, revise_frozen_activity_kind,
+        WriteActivityResult,
+        command_fingerprint,
+        execute_confirmation,
+        freeze_confirmation,
+        revise_frozen_activity_kind,
     )
 
     inputs = _comparison_input(reschedule=True)
@@ -562,6 +604,9 @@ async def test_meeting_does_not_read_customer_history(db_session):
     context = Context("广州睿狐科技有限公司")
 
     class MeetingStructurer(Structurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return ActivityReading(kind="ONLINE_MEETING", confidence=0.95, evidence_quote="线上会议")
+
         async def structure(self, db, *, team_id, kind, user_text):
             self.structured = True
             return StructureDraftResult(
@@ -577,14 +622,19 @@ async def test_meeting_does_not_read_customer_history(db_session):
             )
 
     structurer = MeetingStructurer("ONLINE_MEETING")
-    outcome = await AssistantCoordinator(
-        Chooser(), structurer=structurer, quality_gate=Gate(), follow_up=context
-    ).handle_task(db_session, _task(db_session), AssistantInput(kind="text", text="今天开了线上会议"))
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text="今天开了线上会议",
+        structurer=structurer,
+        quality_gate=Gate(),
+        follow_up=context,
+    )
     assert context.reads == 0
     assert structurer.structured is True
-    assert outcome.reply.waiting is not None
-    assert outcome.reply.waiting.type == "CONFIRMATION"
-    assert outcome.reply.waiting.confirmation_payload.preview.comparison is None
+    assert outcome.waiting is not None
+    assert outcome.waiting.type == "CONFIRMATION"
+    assert outcome.waiting.confirmation_payload.preview.comparison is None
 
 
 class AskingContext(Context):
@@ -605,12 +655,15 @@ class AskingContext(Context):
 
 async def test_ambiguous_opportunity_is_the_only_action(db_session):
     context = AskingContext()
-    outcome = await AssistantCoordinator(
-        Chooser(), structurer=Structurer(), quality_gate=Gate(), follow_up=context
-    ).handle_task(
-        db_session, _task(db_session), AssistantInput(kind="text", text="广州睿狐科技有限公司他说再考虑")
+    outcome = await run_activity_intake_pipeline(
+        db_session,
+        _task(db_session),
+        user_text="广州睿狐科技有限公司他说再考虑",
+        structurer=Structurer(),
+        quality_gate=Gate(),
+        follow_up=context,
     )
-    waiting = outcome.reply.waiting
+    waiting = outcome.waiting
     assert waiting is not None
     assert waiting.type == "OBJECT_SELECTION"
     assert waiting.field == "opportunity"
@@ -622,6 +675,10 @@ async def test_ambiguous_opportunity_is_the_only_action(db_session):
 
 async def test_high_confidence_phone_is_frozen_without_rewriting_follow_up_content(db_session):
     class PhoneStructurer(Structurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            reading = getattr(self, "reading", None)
+            return reading or as_reading(await self.classify(db, team_id=team_id, user_text=user_text))
+
         async def classify(self, db, *, team_id, user_text):
             return KindDecision(
                 kind="PHONE_FOLLOW_UP",
@@ -630,14 +687,15 @@ async def test_high_confidence_phone_is_frozen_without_rewriting_follow_up_conte
             )
 
     context = Context("广州睿狐科技有限公司")
-    outcome = await AssistantCoordinator(
-        Chooser(), structurer=PhoneStructurer(), quality_gate=Gate(), follow_up=context
-    ).handle_task(
+    outcome = await run_activity_intake_pipeline(
         db_session,
         _task(db_session),
-        AssistantInput(kind="text", text="今天电话联系了广州睿狐科技有限公司，他说再考虑"),
+        user_text="今天电话联系了广州睿狐科技有限公司，他说再考虑",
+        structurer=PhoneStructurer(),
+        quality_gate=Gate(),
+        follow_up=context,
     )
-    waiting = outcome.reply.waiting
+    waiting = outcome.waiting
     assert waiting is not None and waiting.type == "CONFIRMATION"
     preview = waiting.confirmation_payload.preview
     assert preview.activity_kind == "PHONE_FOLLOW_UP"

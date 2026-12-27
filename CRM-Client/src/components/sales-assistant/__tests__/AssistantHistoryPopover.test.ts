@@ -135,6 +135,8 @@ describe('AssistantHistoryPopover', () => {
   })
 
   it('appends the next page and drops the pager once the cursor is exhausted', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 18, 10, 0, 0))
     apiMocks.listConversations
       .mockResolvedValueOnce(page([item({ public_id: 'asc_1', title: '第一条' })], 'cursor-2'))
       .mockResolvedValueOnce(page([item({ public_id: 'asc_2', title: '第二条', last_active_time: '2026-12-17T08:00:00' })]))
@@ -150,6 +152,8 @@ describe('AssistantHistoryPopover', () => {
   })
 
   it('offers a retry when the list cannot be loaded', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 18, 10, 0, 0))
     apiMocks.listConversations
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(page([item({ title: '重试后的会话' })]))

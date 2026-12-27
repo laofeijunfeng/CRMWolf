@@ -11,7 +11,7 @@ from app.core.database import Base
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus
 from app.services.assistant.contracts import TaskDraft
 from app.services.assistant.intake_flow import intake_step
-from app.services.assistant.llm_contracts import KindDecision, StructureDraftResult
+from app.services.assistant.llm_contracts import ActivityReading, StructureDraftResult
 
 # ruff: noqa: RUF001
 
@@ -22,15 +22,17 @@ def _bigint_to_sqlite_int(element, compiler, **kw):
 
 
 class RecordingStructurer:
-    """Classify would mislead if called; structure records the kind it got."""
+    """The reading would mislead on the kind; structure records the kind it got."""
 
     def __init__(self) -> None:
-        self.classify_calls = 0
+        self.read_calls = 0
+        self.read_texts: list[str] = []
         self.structured_kinds: list[str] = []
 
-    async def classify(self, db, *, team_id, user_text):
-        self.classify_calls += 1
-        return KindDecision(kind="FOLLOW_UP", reason="classifier would mislead")
+    async def read(self, db, *, team_id, user_text, question=None):
+        self.read_calls += 1
+        self.read_texts.append(user_text)
+        return ActivityReading(kind="FOLLOW_UP", reason="the reading would mislead")
 
     async def structure(self, db, *, team_id, kind, user_text):
         self.structured_kinds.append(kind)
@@ -72,8 +74,8 @@ def _task(session, **overrides):
     return task
 
 
-async def test_change_kind_hint_short_circuits_classifier(db_session):
-    """A kind set by change-kind wins over the model on the next text turn."""
+async def test_a_stored_kind_wins_over_the_reading(db_session):
+    """A kind set by change-kind wins over what the reading says on the next text turn."""
 
     task = _task(db_session, activity_kind="OFFLINE_MEETING")
     structurer = RecordingStructurer()
@@ -82,25 +84,27 @@ async def test_change_kind_hint_short_circuits_classifier(db_session):
         db_session, task, "今天下午和客户开了个会", structurer
     )
 
-    assert structurer.classify_calls == 0
+    # The text is still read once, for its times; the stored kind is the one structured.
+    assert structurer.read_calls == 1
     assert structurer.structured_kinds == ["OFFLINE_MEETING"]
     assert updated.activity_kind == "OFFLINE_MEETING"
     assert waiting is None
 
 
-async def test_no_hint_still_classifies(db_session):
-    """Without a stored kind the classifier runs as before."""
+async def test_without_a_stored_kind_the_reading_decides(db_session):
+    """Without a stored kind the reading's kind is the one structured."""
 
     task = _task(db_session)
     structurer = RecordingStructurer()
 
-    await intake_step(db_session, task, "今天聊了两句", structurer)
+    updated, _, _, _ = await intake_step(db_session, task, "今天聊了两句", structurer)
 
-    assert structurer.classify_calls == 1
+    assert structurer.read_calls == 1
+    assert updated.activity_kind == "FOLLOW_UP"
 
 
-async def test_pending_kind_wait_does_not_suppress_classification(db_session):
-    """A stored kind is the only thing that skips classify; a stale wait is not."""
+async def test_pending_kind_wait_does_not_suppress_the_reading(db_session):
+    """A stored kind is the only thing that outranks the reading; a stale wait is not."""
 
     task = _task(
         db_session,
@@ -115,7 +119,7 @@ async def test_pending_kind_wait_does_not_suppress_classification(db_session):
         db_session, task, "今天聊了两句", structurer
     )
 
-    # With no stored kind, classification runs even if a stray kind wait
-    # remains; the structuring proceeds on the classified kind.
-    assert structurer.classify_calls == 1
+    # With no stored kind, the text is read even if a stray kind wait remains;
+    # the structuring proceeds on the read kind.
+    assert structurer.read_calls == 1
     assert structurer.structured_kinds == ["FOLLOW_UP"]

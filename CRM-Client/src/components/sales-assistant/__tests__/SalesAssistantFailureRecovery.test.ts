@@ -165,7 +165,7 @@ describe('SalesAssistant failure recovery', () => {
   it('replays new failure events automatically via weak-network backoff when a turn is temporarily unreadable', async () => {
     api.getTurn.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(failedTurn())
     const mounted = await open()
-    expect(mounted.text()).toContain('网络波动，正在自动恢复进度…')
+    expect(mounted.text()).toContain('网络波动，正在恢复进度…')
     expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)
     await vi.advanceTimersByTimeAsync(2_000)
     await flushPromises()
@@ -193,7 +193,7 @@ describe('SalesAssistant failure recovery', () => {
     const mounted = await open()
     await vi.advanceTimersByTimeAsync(181_000)
     await flushPromises()
-    expect(mounted.text()).toContain('网络波动，正在自动恢复进度…')
+    expect(mounted.text()).toContain('网络波动，正在恢复进度…')
     expect(mounted.text()).not.toContain('请点刷新状态')
     expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)
 
@@ -292,7 +292,7 @@ describe('SalesAssistant failure recovery', () => {
 
     const mounted = await open(lockedTask)
     expect(mounted.find('[data-assistant-reconcile="checking"]').exists()).toBe(true)
-    expect(mounted.find('[data-assistant-reconcile-lock]').text()).toContain('正在核对上一条保存结果，暂不可输入')
+    expect(mounted.find('[data-assistant-reconcile-lock]').text()).toContain('正在核对保存结果，暂不可输入')
     expect(mounted.get('button[aria-label="发送"]').attributes('disabled')).toBeDefined()
     expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)
 
@@ -302,7 +302,7 @@ describe('SalesAssistant failure recovery', () => {
     expect(api.reconcileTask).toHaveBeenCalledWith('task-1')
     expect(api.getTurn).not.toHaveBeenCalled()
     expect(mounted.get('textarea').attributes('disabled')).toBeUndefined()
-    expect(mounted.find('[data-assistant-reconcile="not_written"]').text()).toContain('刚才未能完成保存，内容都在，可以重新确认。')
+    expect(mounted.find('[data-assistant-reconcile="not_written"]').text()).toContain('上次未写入，内容都在，可重新确认。')
     expect(mounted.findAll('button').some((button) => button.text() === '重新处理')).toBe(false)
   })
 
@@ -348,7 +348,7 @@ describe('SalesAssistant failure recovery', () => {
     expect(mounted.get('textarea').attributes('disabled')).toBeUndefined()
   })
 
-  it('falls back to unified unconfirmed copy with 查看结果 after 2/4/8/16s auto-reconcile exhaustion', async () => {
+  it('falls back to unified unconfirmed copy with 核对写入结果 after 2/4/8/16s auto-reconcile exhaustion', async () => {
     const lockedTask = task({ version: 2, reconciliation_required: true, waiting: null })
     const restoredTask = task({ version: 3, reconciliation_required: false, waiting: null })
     api.reconcileTask
@@ -384,15 +384,15 @@ describe('SalesAssistant failure recovery', () => {
     await flushPromises()
 
     expect(api.reconcileTask).toHaveBeenCalledTimes(4)
-    expect(mounted.find('[data-assistant-reconcile="unconfirmed"]').text()).toContain('结果暂时未确认，为避免重复，先不要再次提交。')
+    expect(mounted.find('[data-assistant-reconcile="unconfirmed"]').text()).toContain('暂未确认是否写入，为避免重复，请先核对结果。')
     expect(mounted.get('button[aria-label="发送"]').attributes('disabled')).toBeDefined()
     expect(mounted.findAll('button').some((button) => button.text() === '刷新状态')).toBe(false)
     expect(mounted.findAll('button').some((button) => button.text() === '重新处理')).toBe(false)
 
-    await click(mounted, '查看结果')
+    await click(mounted, '核对写入结果')
     expect(api.reconcileTask).toHaveBeenCalledTimes(5)
     expect(mounted.get('textarea').attributes('disabled')).toBeUndefined()
-    expect(mounted.findAll('button').some((button) => button.text() === '查看结果')).toBe(false)
+    expect(mounted.findAll('button').some((button) => button.text() === '核对写入结果')).toBe(false)
   })
 
   it('auto-resumes interrupted route once on load and falls back to 继续处理 on failure', async () => {
@@ -425,10 +425,10 @@ describe('SalesAssistant failure recovery', () => {
   })
 })
 
-const OFFLINE_COPY = '网络已断开，已有内容都还在。网络恢复后会自动同步。'
-const CONTRACT_COPY = '会话数据格式异常，请刷新页面；若持续出现请联系管理员'
-const SERVER_COPY = '销售助手服务暂时不可用，请稍后重试'
-const UNKNOWN_COPY = '会话加载失败，请稍后重试；若持续出现请联系管理员'
+const OFFLINE_COPY = '网络已断开，已有内容不会丢失，恢复后会自动同步。'
+const CONTRACT_COPY = '页面版本已更新，请刷新页面后重试。'
+const SERVER_COPY = '销售助手暂时不可用，请稍后重试。'
+const UNKNOWN_COPY = '会话加载失败，请稍后重试。'
 const httpError = (status: number, data: unknown = {}): AxiosError => new AxiosError(
   `HTTP ${status}`, status >= 500 ? 'ERR_BAD_RESPONSE' : 'ERR_BAD_REQUEST', undefined, undefined,
   { status, statusText: '', data, headers: {}, config: { headers: new AxiosHeaders() } },
@@ -576,11 +576,11 @@ describe('SalesAssistant conversation load failures', () => {
   })
 
   it.each([
-    ['login expired', httpError(401), '登录状态已失效，请重新登录后重试；不会自动开始新的记录。', ''],
+    ['login expired', httpError(401), '登录已过期，请重新登录后重试。', ''],
     ['schema mismatch', httpError(500, { error_code: 'DATABASE_SCHEMA_MISMATCH', detail: 'column missing' }),
-      '数据库结构与当前版本不一致，请联系管理员执行数据库迁移后重试；不会自动开始新的记录。', ''],
+      '系统维护升级中，请稍后重试或联系管理员。', ''],
     ['business rejection', httpError(404, { error_code: 'NOT_FOUND', detail: '当前会话已归档' }),
-      '无法加载当前对话；不会自动开始新的记录。', '当前会话已归档'],
+      '无法加载当前对话。', '当前会话已归档'],
   ])('does not auto-retry a %s', async (_name, error, title, detail) => {
     api.openConversation.mockRejectedValue(error)
     const mounted = await mountChat()

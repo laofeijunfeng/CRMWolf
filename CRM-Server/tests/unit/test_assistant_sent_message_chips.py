@@ -9,7 +9,12 @@ from app.models.assistant_conversation import AssistantConversation, AssistantCo
 from app.models.customer import Customer
 from app.schemas.assistant_conversation import ConversationTextRequest
 from app.services.assistant.conversation import ConversationService
-from tests.unit.test_assistant_conversation import db, nominating  # noqa: F401 -- db fixture
+from app.services.assistant.loop.contracts import LoopResult
+from tests.unit.test_assistant_conversation import Loop, db  # noqa: F401 -- db fixture
+
+
+def _answering_loop(reply: str = "已处理") -> Loop:
+    return Loop(LoopResult(kind="answer", text=reply, read_only=True))
 
 
 def _make_customer(db, *, team_id: int = 1, public_id: str, name: str, owner_id: str = "2") -> Customer:  # noqa: F811
@@ -29,7 +34,7 @@ def _make_customer(db, *, team_id: int = 1, public_id: str, name: str, owner_id:
 
 @pytest.mark.asyncio
 async def test_entity_only_explicit_action_projects_user_message_on_reply_and_read(db):  # noqa: F811
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=_answering_loop())
     initial = service.open(db, team_id=1, user_id=2)
 
     reply = await service.submit_text(
@@ -66,7 +71,7 @@ async def test_mentioned_customer_snapshot_survives_rename_delete_and_idempotent
         classmethod(lambda cls, _db, *, team_id, user_id: {"customer:view:own"}),
     )
     customer = _make_customer(db, public_id="cus_snap_1", name="睿狐科技有限公司", owner_id="2")
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=_answering_loop())
     initial = service.open(db, team_id=1, user_id=2)
 
     req = ConversationTextRequest(
@@ -115,7 +120,7 @@ def test_legacy_mention_backfill_checks_permission_and_degrades_without_leaking_
     _make_customer(db, public_id="cus_own_1", name="可见客户有限公司", owner_id="2")
     _make_customer(db, public_id="cus_other_1", name="机密无权客户有限公司", owner_id="99")
 
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=_answering_loop())
     opened = service.open(db, team_id=1, user_id=2)
     conv = db.query(AssistantConversation).one()
 
@@ -161,7 +166,7 @@ def test_legacy_mention_backfill_checks_permission_and_degrades_without_leaking_
 
 
 def test_unavailable_messages_fallback_preserves_entity_only_user_chips(db):  # noqa: F811
-    service = ConversationService(loop_runner=nominating())
+    service = ConversationService(loop_runner=_answering_loop())
     service.open(db, team_id=1, user_id=2)
     conv = db.query(AssistantConversation).one()
     row = AssistantConversationEntry(

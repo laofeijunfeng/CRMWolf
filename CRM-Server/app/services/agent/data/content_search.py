@@ -16,11 +16,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from sqlalchemy import exists, literal, or_, select
+from sqlalchemy import or_
 
 from app.core.list_query.catalogs.common import escape_like_wildcards
-from app.models.customer import Customer, CustomerMember
+from app.models.customer import Customer
 from app.models.customer_activity import CustomerActivity
+from app.services.agent.bi.scope_guard import require_customer_visibility_clauses
 from app.services.agent.data.contracts import (
     ContentCustomerSummary,
     ContentHit,
@@ -230,19 +231,7 @@ class ContentSearchEngine:
 
     @staticmethod
     def _visibility(codes: frozenset[str], team_id: int, uid: str) -> list[ColumnElement[bool]]:
-        if "customer:view:all" in codes:
-            return []
-        if "customer:view:own" not in codes:
-            return [literal(False)]
-        member = exists(
-            select(literal(1)).where(
-                CustomerMember.team_id == team_id,
-                CustomerMember.customer_id == Customer.id,
-                CustomerMember.user_id == uid,
-                CustomerMember.is_active.is_(True),
-            )
-        )
-        return [or_(Customer.owner_id == uid, member)]
+        return require_customer_visibility_clauses(codes, team_id, uid)
 
     @staticmethod
     def _hit(row: CustomerActivity, customer: Customer | None, needle: str, score: Decimal | None) -> ContentHit:

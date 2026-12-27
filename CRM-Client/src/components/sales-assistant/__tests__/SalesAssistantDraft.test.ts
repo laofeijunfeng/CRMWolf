@@ -83,7 +83,7 @@ describe('SalesAssistant local composer draft', () => {
     expect(composer(second).value).toBe(DRAFT_TEXT)
     const banner = second.get('[data-assistant-draft-banner]')
     expect(banner.attributes('role')).toBe('status')
-    expect(banner.text()).toContain('已恢复上次未发送的本地草稿')
+    expect(banner.text()).toContain('已恢复未发送内容')
 
     await second.get('[data-assistant-clear-draft]').trigger('click')
     await vi.advanceTimersByTimeAsync(300)

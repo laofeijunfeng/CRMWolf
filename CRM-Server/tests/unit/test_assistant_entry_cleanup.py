@@ -66,7 +66,7 @@ async def test_a_sentence_the_2_0_classifier_decided_is_not_executed_on_resume(d
     assert "按旧版本处理时中断" not in message.text, "the internal reason stays in the server log"
 
 
-async def test_a_boundary_card_the_2_0_classifier_issued_only_still_cancels(db):  # noqa: F811
+async def test_a_boundary_card_the_2_0_classifier_issued_returns_conflict(db):  # noqa: F811
     service = ConversationService()
     state = service.open(db, team_id=1, user_id=2)
     conversation = owner_conversation(db)
@@ -84,7 +84,7 @@ async def test_a_boundary_card_the_2_0_classifier_issued_only_still_cancels(db):
     crud.save(db, conversation, entry, finish=True, pending_choice=entry.public_id, lease_version=lease_version)
     assert conversation.pending_choice_id == entry.public_id
 
-    for choice in ("CONTINUE", "NEW"):
+    for choice in ("CONTINUE", "NEW", "CANCEL"):
         with pytest.raises(crud.ConversationConflict) as refused:
             await service.choose(
                 db,
@@ -100,18 +100,3 @@ async def test_a_boundary_card_the_2_0_classifier_issued_only_still_cancels(db):
             )
         assert str(refused.value) == "这个选择已过期，请同步最新会话。"
     assert db.query(AssistantTask).count() == 0
-
-    cancelled = await service.choose(
-        db,
-        team_id=1,
-        user_id=2,
-        request=ConversationChoiceRequest(
-            conversation_id=cid(db),
-            entry_id=entry.public_id,
-            choice="CANCEL",
-            expected_version=owner_conversation(db).version,
-            client_request_id="legacy-boundary-CANCEL",
-        ),
-    )
-    assert cancelled.conversation.pending_choice is None
-    assert cancelled.conversation.messages[-1].text == "当前这件已停下，之前的对话仍保留。"

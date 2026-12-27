@@ -49,7 +49,7 @@ CRMMetricOperator: TypeAlias = Literal["count", "sum", "avg", "min", "max"]
 AnalyticsTimeGrain: TypeAlias = Literal["day", "week", "month", "quarter", "year"]
 AnalyticsComparePeriod: TypeAlias = Literal["mom", "yoy", "qoq", "previous_period"]
 AnalyticsChartHint: TypeAlias = Literal["bar", "line", "donut", "funnel", "auto"]
-AnalyticsValueFormat: TypeAlias = Literal["money", "number", "ratio"]
+AnalyticsValueFormat: TypeAlias = Literal["money", "number", "decimal", "ratio"]
 AnalyticsComparisonKind: TypeAlias = Literal["previous_period", "year_over_year", "segment"]
 
 # ADR 0010: one aggregate covers at most a year, or two years for a monthly trend.
@@ -57,6 +57,7 @@ MAX_ANALYTICS_SPAN_DAYS = 366
 MAX_MONTHLY_TREND_SPAN_DAYS = 730
 QueryWarningCode: TypeAlias = Literal[
     "RESULT_TRUNCATED",
+    "PROJECTION_PRUNED",
     "PARTIAL_RESULT",
     "STALE_DATA",
     "CUSTOMER_INTELLIGENCE_DEGRADED",

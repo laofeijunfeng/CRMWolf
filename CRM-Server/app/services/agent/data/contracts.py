@@ -92,8 +92,6 @@ class AggregateQuery(QueryContractModel):
             raise ValueError("aggregate needs at least one measure or ratio")
         if len(set(keys)) != len(keys):
             raise ValueError("measure and ratio keys must be unique")
-        if self.threshold is not None and not self.ratios:
-            raise ValueError("threshold only applies to ratios")
         return self
 
 
@@ -140,6 +138,10 @@ class RecordQuery(QueryContractModel):
     scope: Literal["accessible", "mine", "team"] = "accessible"
     page_size: int = Field(default=20, ge=1, le=50)
     cursor: str | None = Field(default=None, min_length=1, max_length=2048)
+    time_field: str | None = Field(default=None, min_length=1, max_length=64)
+    # Relative time nominated by the model; the server owns the calendar arithmetic (CRM-286), here
+    # too: 「这周完成了哪些工作」 must not depend on the model knowing today's date.
+    period: BIPeriod | None = None
     # Only records related to this server-issued reference (a registered join path), e.g. a customer's contracts.
     related_to: EntityRef | None = None
 
@@ -254,6 +256,13 @@ class ThresholdCandidatesResult(QueryContractModel):
     candidates: list[ThresholdCandidate] = Field(min_length=2, max_length=5)
 
 
+class CatalogValue(QueryContractModel):
+    """One allowed value of a closed-vocabulary filter field and the label the user sees."""
+
+    value: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=60)
+
+
 class CatalogField(QueryContractModel):
     key: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=60)
@@ -262,12 +271,18 @@ class CatalogField(QueryContractModel):
     filter_ops: list[str] = Field(default_factory=list, max_length=20)
     sortable: bool = False
     entity: CRMResource | None = None
+    # Closed vocabulary of an enum-like filter field; empty when any registered value may be used.
+    values: list[CatalogValue] = Field(default_factory=list, max_length=20)
 
 
 class CatalogMeasure(QueryContractModel):
+    """One registered metric; ``operator`` and ``field`` are what a call naming it must echo."""
+
     key: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=60)
     definition: str = Field(min_length=1, max_length=300)
+    operator: MeasureOperator
+    field: str | None = None
 
 
 class CatalogDimension(QueryContractModel):
@@ -292,10 +307,18 @@ class CatalogObject(QueryContractModel):
     relations: list[str] = Field(default_factory=list, max_length=20)
 
 
+class CatalogDenied(QueryContractModel):
+    """An object that exists but the user cannot read; named so the loop can say so instead of guessing."""
+
+    resource: CRMResource
+    label: str = Field(min_length=1, max_length=60)
+
+
 class DataCatalog(QueryContractModel):
     """The permission-filtered metadata catalog handed to the model each turn."""
 
     objects: list[CatalogObject] = Field(default_factory=list, max_length=40)
+    denied: list[CatalogDenied] = Field(default_factory=list, max_length=40)
     rules: list[RuleInfo] = Field(default_factory=list, max_length=20)
     measure_operators: list[MeasureOperator] = Field(min_length=1, max_length=10)
     time_grains: list[AnalyticsTimeGrain] = Field(min_length=1, max_length=10)

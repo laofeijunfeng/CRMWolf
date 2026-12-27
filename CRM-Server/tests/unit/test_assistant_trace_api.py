@@ -192,15 +192,22 @@ async def test_the_trace_reads_back_only_for_its_owner(db, http):
 
 
 @pytest.mark.asyncio
-async def test_write_nominations_and_wait_answers_keep_their_loop_trace(db):
-    handoff = LoopResult(
-        kind="nominate_write",
-        write_nomination={"capability": "activity"},
+async def test_draft_turn_keeps_its_loop_trace(db):
+    from tests.unit.test_assistant_conversation import task
+
+    service = loop_service(Loop())
+    state = service.open(db, team_id=1, user_id=2)
+    conversation = crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id)
+    draft = task(db, conversation_id=conversation.id, goal="帮我记一条今天的沟通")
+    result = LoopResult(
+        kind="answer",
+        text="已整理好跟进草稿，请核对。",
+        draft_task_public_id=draft.public_id,
         read_only=False,
         trace=[
             LoopTraceStep(
                 step=1,
-                title="提名写入",
+                title="创建跟进草稿",
                 status="COMPLETED",
                 elapsed_ms=3,
                 model_ms=3,
@@ -208,16 +215,13 @@ async def test_write_nominations_and_wait_answers_keep_their_loop_trace(db):
             )
         ],
     )
-    service = loop_service(Loop(handoff))
-    state = service.open(db, team_id=1, user_id=2)
+    service = loop_service(Loop(result))
     await service.submit_text(db, team_id=1, user_id=2, request=text(state, "帮我记一条今天的沟通", "trace-write"))
 
-    stored = entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
+    stored = entry_of(db, conversation.id)
     view = build_entry_trace(stored)
-    assert view.outcome == "nominate_write" and view.attempts == 1
-    assert [(step.title, step.model_calls[0].model) for step in view.steps] == [("提名写入", "team-model")]
-    # A nominated write keeps the write flow's own stage card; the loop steps are not added as a second block.
-    assert stored.command_json.get("process_steps") is None
+    assert view.outcome == "answer" and view.attempts == 1
+    assert [(step.title, step.model_calls[0].model) for step in view.steps] == [("创建跟进草稿", "team-model")]
 
 
 @pytest.mark.asyncio
@@ -521,7 +525,7 @@ async def test_a_threshold_selection_is_traced_and_re_answerable_like_any_other_
     )
 
     message = reply.conversation.messages[-1]
-    assert "口径由你确认。" in message.text
+    assert message.text == "按「≥ ¥100 万」计算（门槛由你确认）。"
     # The pick's bubble shows the threshold chosen;「编辑重问」gets the question behind the card.
     picked = reply.conversation.messages[-2]
     assert (picked.role, picked.reask_text) == ("user", "大合同金额占比是多少")
@@ -546,20 +550,25 @@ async def test_a_threshold_selection_is_traced_and_re_answerable_like_any_other_
 
 
 @pytest.mark.asyncio
-async def test_a_card_issued_for_a_plain_measure_fails_closed_instead_of_crashing(db, monkeypatch):
-    # A card stored before candidates were checked against the query contract (a threshold applies to ratios only).
+async def test_a_card_whose_threshold_query_is_rejected_fails_closed_instead_of_crashing(db, monkeypatch):
+    # Plain-measure thresholds are now supported; a template rejected by query validation must still fail closed.
+    from app.services.agent.query.executor import CRMQueryExecutionError
+    from app.services.agent.query.schemas import QueryError
+
     conversation = crud.open_conversation(db, team_id=1, user_id=2)[0]
-    measures_only = AggregateQuery(
+    bad_template = AggregateQuery(
         resource="contract",
         measures=[MeasureSpec(key="big_count", operator="count", field="id")],
+        top_n=5,
     )
 
-    class _NeverTools:
+    class _RejectingTools:
         def execute_sync(self, tool_name, query, context):
-            raise AssertionError("a call the contract rejects must never reach the data layer")
-
-    monkeypatch.setattr("app.services.agent.data.tools.DataReadTools", _NeverTools)
-    service = loop_service(Loop(_threshold_ask(conversation.id, template=measures_only)))
+            raise CRMQueryExecutionError(
+                QueryError(code="QUERY_INVALID", message="top_n 需要同时指定 group_by", retryable=False)
+            )
+    monkeypatch.setattr("app.services.agent.data.tools.DataReadTools", _RejectingTools)
+    service = loop_service(Loop(_threshold_ask(conversation.id, template=bad_template)))
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
     await service.submit_text(db, team_id=1, user_id=2, request=text(view, "大合同数量占比是多少", "legacy-card"))
     view = service.read(db, team_id=1, user_id=2, conversation_id=conversation.public_id)
@@ -580,7 +589,7 @@ async def test_a_card_issued_for_a_plain_measure_fails_closed_instead_of_crashin
     message = reply.conversation.messages[-1]
     assert message.ui is not None
     assert [block.type for block in message.ui.blocks] == ["process", "error"]
-    assert message.ui.blocks[1].message.startswith("没有执行成功（门槛只能用于占比，这个指标不能按门槛计算）")
+    assert "top_n 需要同时指定 group_by" in message.ui.blocks[1].message
     trace = build_entry_trace(entry_of(db, conversation.id))
     assert (trace.outcome, trace.steps[0].status) == ("cannot_answer", "FAILED")
     assert trace.steps[0].calls[0].error_code == "QUERY_INVALID"
@@ -672,7 +681,6 @@ async def test_the_reloaded_process_block_is_the_last_live_frame(db, monkeypatch
         question="这家上周聊到哪",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_same",
         on_step=on_step,
     )
@@ -707,7 +715,6 @@ async def test_a_failure_code_keeps_its_underscores_after_reload(db, monkeypatch
         question="本月回款多少",
         permission_codes=frozenset({"payment:view:own"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_underscore",
         on_step=on_step,
     )
@@ -720,7 +727,8 @@ async def test_a_failure_code_keeps_its_underscores_after_reload(db, monkeypatch
         process_title="查了什么",
     )
     item = _process_block(message).items[0]
-    assert item.description == "模型提名失败：模型服务响应超时（UPSTREAM_TIMEOUT）"
+    assert item.description == "分析失败：处理超时"
+    assert result.trace[0].model_calls[0].code == "UPSTREAM_TIMEOUT"
     assert item.model_dump(mode="json") == frames[-1][0]
 
 
@@ -821,29 +829,22 @@ async def test_answering_a_caliber_card_settles_the_step_that_asked(db):
 
 
 @pytest.mark.asyncio
-async def test_an_answer_to_a_waiting_task_keeps_its_loop_trace(db):
+async def test_bare_confirmation_reshow_keeps_its_loop_trace(db):
     from tests.unit.test_assistant_multi_conversation import confirmation_task
 
     waiting = confirmation_task(db)
-    trace = [LoopTraceStep(step=1, title="回答当前等待", status="COMPLETED", elapsed_ms=5, model_ms=5)]
-    service = loop_service(
-        Loop(
-            LoopResult(
-                kind="answer_wait",
-                trace=trace,
-                wait_answer={"target_wait_id": waiting.public_id, "answer_kind": "confirm"},
-                read_only=False,
-            )
-        )
-    )
+    service = loop_service(Loop())
     state = service.open(db, team_id=1, user_id=2)
+    conversation = crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id)
+    conversation.focused_task_public_id = waiting.public_id
+    waiting.conversation_id = conversation.id
+    db.commit()
+
     await service.submit_text(db, team_id=1, user_id=2, request=text(state, "确认", "answer-wait"))
 
-    view = build_entry_trace(
-        entry_of(db, crud.owned_conversation(db, team_id=1, user_id=2, public_id=state.public_id).id)
-    )
-    assert view.outcome == "answer_wait"
-    assert [(step.title, step.status) for step in view.steps] == [("回答当前等待", "COMPLETED")]
+    view = build_entry_trace(entry_of(db, conversation.id))
+    assert view.outcome == "answer"
+    assert [(step.title, step.status) for step in view.steps] == [("提醒点击卡片确认", "COMPLETED")]
 
 
 @pytest.mark.asyncio
@@ -872,7 +873,6 @@ async def test_a_record_condition_carries_the_name_the_server_resolved(db, monke
         question="这家上周聊到哪",
         permission_codes=frozenset({"customer:view:all"}),
         authorization=None,
-        wait=None,
         entry_public_id="acm_named",
     )
     call = result.trace[0].calls[0]

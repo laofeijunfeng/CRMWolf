@@ -7,10 +7,8 @@ The model never authors UI blocks. Given server-computed tool results, this modu
 
 from __future__ import annotations
 
-from functools import lru_cache
-from typing import Any, Literal
+from typing import Literal
 
-from app.services.agent.data.catalog import build_data_catalog
 from app.services.agent.data.contracts import (
     ContentSearchResult,
     MeasureResult,
@@ -39,24 +37,27 @@ from app.services.agent.ui.schemas import (
     UIProvenanceMetadata,
     UIVerifyRoute,
 )
+from app.services.assistant.loop.trace import field_label, object_label
 from app.utils.time import business_today
 
-
-@lru_cache(maxsize=1)
-def _field_labels() -> dict[tuple[str, str], str]:
-    catalog = build_data_catalog(frozenset())
-    labels: dict[tuple[str, str], str] = {}
-    for obj in catalog.objects:
-        for field in obj.fields:
-            labels[(obj.resource, field.key)] = field.label
-        for dim in obj.dimensions:
-            labels[(obj.resource, dim.key)] = dim.label
-    return labels
+_COMPARISON_KIND_LABELS: dict[str, str] = {
+    "previous_period": "环比",
+    "year_over_year": "同比",
+    "segment": "分段对比",
+}
 
 
-def _label(resource: str, key: str) -> str:
-    return _field_labels().get((resource, key), key)
+def _delta_text(delta: object) -> str:
+    ratio_display = getattr(delta, "ratio_display", None)
+    absolute_display = getattr(delta, "absolute_display", None)
+    if ratio_display and absolute_display:
+        return f"{ratio_display}（{absolute_display}）"
+    return str(ratio_display or absolute_display or "")
 
+
+def _delta_ui_value(delta: object) -> AgentUIValue:
+    text = _delta_text(delta)
+    return AgentUIValue(kind="text", value=text, display=text)
 
 def _text_value(value: object) -> AgentUIValue:
     if value is None:
@@ -92,50 +93,115 @@ def _provenance(result: MeasureResult) -> UIProvenanceMetadata:
 
 
 def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_1") -> list[AgentUIBlock]:
+    prov = result.provenance
     if result.status == "EMPTY":
-        return [
+        parts = [f"口径：{prov.metric_definition}"]
+        if prov.time_window is not None:
+            parts.append(f"时间：{prov.time_window.label}")
+        if prov.scope_label:
+            parts.append(f"范围：{prov.scope_label}")
+        blocks: list[AgentUIBlock] = [
             NoticeBlock(
                 id=f"{block_id}_empty",
                 type="notice",
                 tone="info",
-                title="没查到符合条件的数据",
-                text="查了当前口径和时间范围；没有把空结果当成 0。",
+                title="没查到数据",
+                text=f"当前条件下没有记录（{'；'.join(parts)}）。",
             )
         ]
-    blocks: list[AgentUIBlock] = []
-    primary = [series for series in result.series if series.role == "primary"]
-    metrics: list[AgentUIMetric] = []
-    for series in primary[:12]:
-        bucket = series.buckets[0] if series.buckets else None
-        if bucket is None:
-            continue
-        metrics.append(
-            AgentUIMetric(
-                key=series.key[:128],
-                label=series.label[:200],
-                value=bucket_to_ui_value(bucket, series.value_format),
+        if prov.scope_clipped and prov.scope_clip_reason:
+            blocks.append(
+                NoticeBlock(
+                    id=f"{block_id}_scope",
+                    type="notice",
+                    tone="warning",
+                    title="权限范围说明",
+                    text=prov.scope_clip_reason,
+                )
             )
-        )
-    if metrics:
-        blocks.append(
-            MetricGroupBlock(
-                id=f"{block_id}_metrics", type="metric_group", metrics=metrics, provenance=_provenance(result)
+        if result.warnings:
+            text = "；".join(item.message for item in result.warnings if item.message)
+            if text:
+                blocks.append(
+                    NoticeBlock(
+                        id=f"{block_id}_warning", type="notice", tone="warning", title="数据范围说明", text=text
+                    )
+                )
+        return blocks
+
+    blocks = []
+    is_grouped = any(len(series.buckets) > 1 for series in result.series) or any(
+        bool(spec.group_by) or spec.time_grain is not None for spec in result.executed_queries
+    )
+    deltas_by_metric: dict[str, Any] = {}
+    for delta in result.comparisons:
+        deltas_by_metric.setdefault(delta.metric_key, delta)
+
+    if not is_grouped:
+        primary = [series for series in result.series if series.role == "primary"]
+        comparison_series = [series for series in result.series if series.role == "comparison"]
+        metrics: list[AgentUIMetric] = []
+        for series in primary[:12]:
+            bucket = series.buckets[0] if series.buckets else None
+            if bucket is None:
+                continue
+            delta = deltas_by_metric.get(series.key) or deltas_by_metric.get(series.metric_key)
+            metrics.append(
+                AgentUIMetric(
+                    key=series.key[:128],
+                    label=series.label[:200],
+                    value=bucket_to_ui_value(bucket, series.value_format),
+                    change=_delta_ui_value(delta) if delta is not None else None,
+                )
             )
-        )
-    # Grouped/trend series render as a table so every cell keeps its server display.
-    if result.series and any(len(series.buckets) > 1 for series in result.series):
+        for series in comparison_series:
+            if len(metrics) >= 12:
+                break
+            bucket = series.buckets[0] if series.buckets else None
+            if bucket is None:
+                continue
+            metrics.append(
+                AgentUIMetric(
+                    key=series.key[:128],
+                    label=series.label[:200],
+                    value=bucket_to_ui_value(bucket, series.value_format),
+                )
+            )
+        if metrics:
+            blocks.append(
+                MetricGroupBlock(
+                    id=f"{block_id}_metrics",
+                    type="metric_group",
+                    metrics=metrics,
+                    provenance=_provenance(result),
+                )
+            )
+
+    # Grouped/trend series render as a table so every cell keeps its server display (never a misleading buckets[0] card).
+    if is_grouped and result.series:
         columns = [TableColumn(key="bucket", label="分组")]
-        for series in result.series[:8]:
+        visible_series = result.series[:8]
+        for series in visible_series:
             columns.append(TableColumn(key=series.key, label=series.label[:200]))
-        rows: list[TableRow] = []
         bucket_count = max(len(series.buckets) for series in result.series)
+        single_bucket_deltas: list[tuple[str, Any]] = []
+        if bucket_count == 1 and result.comparisons:
+            for series in visible_series:
+                if series.role != "primary":
+                    continue
+                delta = deltas_by_metric.get(series.key) or deltas_by_metric.get(series.metric_key)
+                if delta is not None and len(columns) < 20:
+                    col_key = f"delta__{series.key}"[:128]
+                    columns.append(TableColumn(key=col_key, label=f"{series.label[:180]}变化"))
+                    single_bucket_deltas.append((col_key, delta))
+        rows: list[TableRow] = []
         for idx in range(min(bucket_count, 50)):
             first = result.series[0]
             if idx >= len(first.buckets):
                 break
             bucket = first.buckets[idx]
             cells = [TableCell(column_key="bucket", value=_text_value(bucket.label))]
-            for series in result.series[:8]:
+            for series in visible_series:
                 if idx < len(series.buckets):
                     cells.append(
                         TableCell(
@@ -144,6 +210,9 @@ def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_
                             entity_ref=series.buckets[idx].entity_ref,
                         )
                     )
+            if idx == 0:
+                for col_key, delta in single_bucket_deltas:
+                    cells.append(TableCell(column_key=col_key, value=_delta_ui_value(delta)))
             rows.append(TableRow(id=f"row_{idx}", cells=cells))
         if rows:
             blocks.append(
@@ -153,9 +222,28 @@ def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_
                     columns=columns,
                     rows=rows,
                     provenance=_provenance(result),
-                    caption="数字由服务端按登记口径计算；可在出处栏核对。",
                 )
             )
+        if bucket_count > 1 and result.comparisons:
+            label_by_key = {series.key: series.label for series in result.series}
+            label_by_key.update({series.metric_key: series.label for series in result.series})
+            summary_parts = [
+                f"{label_by_key.get(delta.metric_key, delta.metric_key)}"
+                f"（{_COMPARISON_KIND_LABELS.get(delta.comparison_kind, delta.comparison_kind)}）：{_delta_text(delta)}"
+                for delta in result.comparisons
+                if _delta_text(delta)
+            ]
+            if summary_parts:
+                blocks.append(
+                    NoticeBlock(
+                        id=f"{block_id}_comparison",
+                        type="notice",
+                        tone="info",
+                        title="周期对比变化",
+                        text="；".join(summary_parts),
+                    )
+                )
+
     if result.warnings:
         text = "；".join(item.message for item in result.warnings if item.message)
         if text:
@@ -173,7 +261,7 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
                 type="notice",
                 tone="info",
                 title="没查到记录",
-                text="查了当前筛选和时间范围；没有把空结果当成 0。",
+                text="当前筛选和时间范围内没有匹配记录。",
             )
         ]
     keys: list[str] = []
@@ -181,7 +269,7 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
         for key in row:
             if key not in keys:
                 keys.append(key)
-    columns = [TableColumn(key=key, label=_label(result.resource, key)) for key in keys[:20]]
+    columns = [TableColumn(key=key, label=field_label(result.resource, key)) for key in keys[:20]]
     rows: list[TableRow] = []
     for idx, row in enumerate(result.rows[:50]):
         entity_ref = result.entity_refs[idx] if idx < len(result.entity_refs) else None
@@ -202,7 +290,7 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
             columns=columns,
             rows=rows,
             caption=(
-                f"来源：{_label(result.resource, result.resource)}；"
+                f"来源：{object_label(result.resource)}；"
                 f"共 {result.total if result.total is not None else len(result.rows)} 条。"
             ),
         )
@@ -213,8 +301,8 @@ def compose_records_blocks(result: CRMQueryResult, *, block_id: str = "b_records
                 id=f"{block_id}_more",
                 type="notice",
                 tone="info",
-                title="还有更多记录",
-                text="这里只展示第一页；没有自动翻页。可以去对应列表页查看全部。",
+                title="仅展示前 50 条",
+                text="完整记录请前往对应列表页查看。",
             )
         )
     if result.warnings:
@@ -265,8 +353,8 @@ def compose_timeline_blocks(result: TimelineResult, *, block_id: str = "b_timeli
                 id=f"{block_id}_truncated",
                 type="notice",
                 tone="warning",
-                title="时间线已裁剪",
-                text="只展示最近的一部分记录；没有把裁剪说成完整。",
+                title="仅展示近期记录",
+                text="完整记录请前往详情页查看。",
             )
         )
     return blocks
@@ -312,7 +400,11 @@ def compose_content_blocks(result: ContentSearchResult, *, block_id: str = "b_co
     if result.degraded_reason:
         blocks.append(
             NoticeBlock(
-                id=f"{block_id}_degraded", type="notice", tone="warning", title="检索降级", text=result.degraded_reason
+                id=f"{block_id}_degraded",
+                type="notice",
+                tone="warning",
+                title="部分内容暂不可用",
+                text=result.degraded_reason,
             )
         )
     return blocks
@@ -441,7 +533,7 @@ def compose_today_focus_table(
         type="table",
         columns=columns,
         rows=table_rows,
-        caption="只列异常；数字按登记口径计算，可在对应列表页核对。",
+        caption="仅列出待关注事项，点击客户名可查看详情。",
     )
 
 

@@ -1,4 +1,5 @@
 """Uncovered questions: one record per entry, and the weekly report bucketed by ISO week (CRM-295)."""
+# ruff: noqa: RUF001 -- the strings under test are Chinese copy with native punctuation.
 
 from __future__ import annotations
 
@@ -91,7 +92,13 @@ def _freeze(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
 
 
 def _record(
-    db: Session, entry: str, *, reason: str | None = NOT_IN_CRM, detail: str = "缺回款记录", team_id: int = TEAM
+    db: Session,
+    entry: str,
+    *,
+    reason: str | None = NOT_IN_CRM,
+    detail: str = "缺回款记录",
+    team_id: int = TEAM,
+    question: str = "",
 ) -> bool:
     return record_uncovered_question(
         db,
@@ -101,6 +108,7 @@ def _record(
         entry_public_id=entry,
         reason=reason,
         detail=detail,
+        question=question,
     )
 
 
@@ -178,6 +186,19 @@ def test_detail_is_cut_to_one_thousand_characters(db: Session) -> None:
         "缺" * 1000,
         "缺" * 1000,
     ]
+
+
+def test_the_owners_own_sentence_is_never_stored_in_the_detail(db: Session) -> None:
+    question = "今天天气怎么样，另外云杉科技有几个商机"
+
+    assert _record(db, "acm_reply_1", detail=f"用户问「{question}」，天气不在 CRM 范围", question=question) is True
+    assert _record(db, "acm_reply_2", detail="缺回款记录", question=question) is True
+
+    assert [row.detail for row in db.query(AssistantUncoveredQuestion).order_by(AssistantUncoveredQuestion.id)] == [
+        "用户问「…」，天气不在 CRM 范围",
+        "缺回款记录",
+    ]
+    assert all(question not in (row.detail or "") for row in db.query(AssistantUncoveredQuestion))
 
 
 def test_recording_leaves_the_commit_and_the_rollback_to_the_caller(tmp_path: Path) -> None:

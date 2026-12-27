@@ -41,7 +41,7 @@ vi.mock('../AssistantPreferencesDialog.vue', () => ({
 import AssistantTopBar from '../AssistantTopBar.vue'
 
 const CONVERSATION_ID = 'asc_1'
-const DELETE_CONFIRMATION = '删除后不可恢复，里面还没处理的草稿会一并作废；已经写进 CRM 的记录不受影响。'
+const DELETE_CONFIRMATION = '删除后不可恢复，未提交的草稿会一并作废，已写入 CRM 的记录不受影响。'
 
 const httpError = (status: number, detail?: string): Error => Object.assign(new Error(`Request failed with status code ${status}`), {
   isAxiosError: true,

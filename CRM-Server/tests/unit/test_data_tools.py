@@ -114,10 +114,13 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "deployment_info",
         "customer_activity",
         "follow_up_task",
+        "completed_work",
         "sales_commitment",
     ]
     gated = {"customer", "opportunity", "contract", "payment_plan", "payment", "lead", "invoice"}
     assert all(o.scope == "own" for o in own.objects if o.resource in gated)
+    customer = next(o for o in own.objects if o.resource == "customer")
+    assert customer.record_query, "customers are a queryable list again (2.0 parity)"
     # Endpoint-decided objects (membership, tab scope) have no team-wide variant to narrow to.
     assert all(o.scope == "all" for o in own.objects if o.resource in {"business_journey", "approval"})
     contract = next(o for o in own.objects if o.resource == "contract")
@@ -143,12 +146,15 @@ def test_catalog_shows_only_what_the_caller_may_see_with_the_right_scope() -> No
         "deployment_info",
         "customer_activity",
         "follow_up_task",
+        "completed_work",
         "sales_commitment",
     ]
     assert [r.key for r in all_view.rules] == [
         "valid_contract",
         "won_opportunity",
         "non_revoked_contract",
+        "revoked_contract",
+        "unpaid_plan",
         "confirmed_payment",
         "overdue_plan",
         "stalled_opportunity",
@@ -205,7 +211,7 @@ def test_rules_can_be_narrowed_to_one_object() -> None:
         "won_opportunity",
         "stalled_opportunity",
     ]
-    assert len(tools.get_rules(RuleQuery(), _ctx(db))) == 6
+    assert len(tools.get_rules(RuleQuery(), _ctx(db))) == 8
 
 
 def test_threshold_candidates_come_from_the_registered_field() -> None:

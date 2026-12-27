@@ -31,7 +31,7 @@ const {
     </header>
     <!-- 待核对 (CRM-296)：不说已保存也不说没保存；唯一动作是核对，核对完成前不能再提交。 -->
     <p class="m-0 text-body text-foreground" data-agent-ui-unknown-commit-copy>
-      已提交保存这条跟进，但没拿到确认回执，现在不能说已保存，也不能说没保存。不会重复提交，核对完成前不能再次提交这条。
+      已提交保存，暂未收到结果确认。为避免重复写入，核对完成前请勿再次提交。
     </p>
     <div class="flex flex-wrap items-center gap-space-2">
       <Button

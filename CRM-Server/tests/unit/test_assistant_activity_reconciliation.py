@@ -20,6 +20,7 @@ from app.core.security import create_access_token
 from app.main import app
 from app.models.assistant import AssistantAction, AssistantTask, AssistantTaskStatus
 from app.models.assistant_conversation import AssistantConversation, AssistantConversationEntry
+from app.models.assistant_crm_effect import AssistantCRMEffect
 from app.models.assistant_follow_up_projection_job import AssistantFollowUpProjectionJob
 from app.models.assistant_turn import AssistantRequest, AssistantTurn, AssistantTurnEvent
 from app.models.customer import Customer, CustomerMember, CustomerProduct
@@ -40,21 +41,18 @@ from app.services.assistant.confirmation import (
 )
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.conversation import ConversationService
-from app.services.assistant.coordinator import AssistantCoordinator, AssistantInput
+from app.services.assistant.activity_draft import prepare_activity_confirmation
+from app.services.assistant.coordinator import AssistantCoordinator
 from app.services.assistant.failure_contract import AssistantStageFailure
 from app.services.assistant.real_writer import RealActivityWriter
 from app.services.assistant.task_state import TaskStateConflictError
 from app.services.assistant.turns import AssistantActivityCommitUnknownError, accept_submit, execute_turn
+from tests.unit.assistant_fakes import dated_follow_up
 
 
 @compiles(BigInteger, "sqlite")
 def _bigint_as_int(element, compiler, **kwargs):
     return "INTEGER"
-
-
-class NoChooser:
-    async def choose(self, task):
-        raise AssertionError("chooser must not run during activity reconciliation tests")
 
 
 @pytest.fixture()
@@ -89,6 +87,7 @@ def env(monkeypatch):
             AssistantConversation.__table__,
             AssistantConversationEntry.__table__,
             AssistantAction.__table__,
+            AssistantCRMEffect.__table__,
             AssistantRequest.__table__,
             AssistantTurn.__table__,
             AssistantTurnEvent.__table__,
@@ -194,6 +193,8 @@ async def _freeze_task(db, customer: Customer) -> tuple[AssistantTask, dict[str,
         score_detail={"rubric": "follow_up", "score": 85},
         quality_score=DraftField(status="CANDIDATE", value="85"),
     )
+    # Recorded on Monday 2026-09-28: the reading's 「周五」 is that week's Friday.
+    dated_follow_up(draft, source, phrase="周五", action_text="王总周五发送验收报告", anchor=datetime(2026, 9, 28, 14), week_offset=0, weekday=5)
     task = AssistantTask(
         team_id=1,
         user_id=2,
@@ -207,13 +208,11 @@ async def _freeze_task(db, customer: Customer) -> tuple[AssistantTask, dict[str,
     )
     db.add(task)
     db.commit()
-    outcome = await AssistantCoordinator(NoChooser(), writer=RealActivityWriter()).handle_task(
-        db, task, AssistantInput(kind="text")
-    )
+    step = await prepare_activity_confirmation(db, task)
     db.commit()
-    frozen = outcome.task.authority_json["frozen_activity_command"]
+    frozen = step.task.authority_json["frozen_activity_command"]
     assert isinstance(frozen, dict)
-    return outcome.task, frozen
+    return step.task, frozen
 
 
 def _mark_task_unknown(db, task: AssistantTask, frozen: dict[str, object]) -> AssistantAction:
@@ -370,7 +369,7 @@ async def test_turn_commit_failure_after_confirm_closes_as_unknown_commit_result
 
     monkeypatch.setattr(
         "app.api.assistant._coordinator",
-        AssistantCoordinator(NoChooser(), writer=StagedWriter()),
+        AssistantCoordinator(writer=StagedWriter()),
     )
 
     original_commit = env.db.__class__.commit
@@ -754,6 +753,28 @@ async def test_unknown_commands_lists_and_adjudicates_activity_commit_unknown(en
     final_list = env.client.get("/api/v1/assistant/unknown-commands", headers=_auth_headers(operator.id))
     assert final_list.status_code == 200
     assert final_list.json() == []
+
+
+def test_the_confirmation_card_names_minutes_for_a_meeting_and_the_activity_otherwise():
+    task = AssistantTask(
+        id=1, public_id="t_prompt", team_id=1, user_id=2, status=AssistantTaskStatus.ACTIVE, version=3, goal="g"
+    )
+    base = {
+        "customer_name": "睿狐科技",
+        "customer_public_id": "cus_1",
+        "channel_kind": "PHONE_FOLLOW_UP",
+        "content_json": {"content": "沟通完成"},
+        "source_content": "原文",
+        "score": 88,
+        "score_reason": "信息完整",
+        "fingerprint": "a" * 64,
+    }
+
+    follow_up = build_confirmation_waiting_from_command(task, {**base, "activity_kind": "PHONE_FOLLOW_UP"})
+    minutes = build_confirmation_waiting_from_command(task, {**base, "activity_kind": "ONLINE_MEETING"})
+
+    assert follow_up.prompt == "确认后写入这条客户活动？"
+    assert minutes.prompt == "确认后写入会议纪要？"
 
 
 def test_build_confirmation_waiting_from_command_restores_expected_preview():

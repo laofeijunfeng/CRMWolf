@@ -18,7 +18,7 @@ from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.team import UserTeam
 from app.models.user import User
 from app.services.agent.bi.formatting import format_display
-from app.services.agent.bi.rule_registry import rule_clause
+from app.services.agent.bi.rule_registry import rule_clause, rule_definition
 from app.services.agent.bi.scope_guard import ScopeResolution, apply_theme_scope
 from app.services.agent.bi.semantic_registry import DimensionDefinition
 from app.services.agent.query.executor import CRMQueryExecutionError
@@ -497,12 +497,14 @@ class AggregateCompiler:
         spec: CRMQuerySpec,
         scope: ScopeResolution,
         runner: Callable[[Any], Sequence[Any]],
+        *,
+        extra_metrics: Mapping[str, MetricDefinition] | None = None,
     ) -> CompiledAggregate:
         """Compile and execute ``spec`` via ``runner``, returning normalized series and deltas."""
 
         base_theme = self._registry.get(spec.resource)
         assert base_theme is not None
-        resolved_metrics = self._resolve_metrics(base_theme, spec)
+        resolved_metrics = self._resolve_metrics(base_theme, spec, extra_metrics=extra_metrics)
         window = self._extract_window(base_theme, spec)
         warnings: list[QueryWarning] = []
         names = _PersonNameIndex(runner, scope.team_id)
@@ -529,7 +531,13 @@ class AggregateCompiler:
             runner=runner,
         )
 
-    def _resolve_metrics(self, base_theme: ThemeDefinition, spec: CRMQuerySpec) -> list[_ResolvedMetric]:
+    def _resolve_metrics(
+        self,
+        base_theme: ThemeDefinition,
+        spec: CRMQuerySpec,
+        *,
+        extra_metrics: Mapping[str, MetricDefinition] | None = None,
+    ) -> list[_ResolvedMetric]:
         items: list[_ResolvedMetric] = []
         for metric_spec in spec.metrics:
             derived = base_theme.derived_metric(metric_spec.key)
@@ -551,7 +559,9 @@ class AggregateCompiler:
                     )
                 )
             else:
-                metric = base_theme.metric(metric_spec.key)
+                metric = (
+                    extra_metrics.get(metric_spec.key) if extra_metrics is not None else None
+                ) or base_theme.metric(metric_spec.key)
                 assert metric is not None
                 items.append(
                     _ResolvedMetric(
@@ -630,13 +640,15 @@ class AggregateCompiler:
                     where_clauses.append(apply_theme_scope(target_theme, scope))
                 src_theme = target_theme
 
-        # 2. Optional LEFT OUTER JOIN to Contract for own-scope or overdue_plan base rule.
+        # 2. Optional LEFT OUTER JOIN to Contract for own-scope or a base rule that reads Contract.
         needs_contract = base_theme.key != "contract" and "contract" not in joined and (
             (
                 scope.mode_for(base_theme.key) == "own"
                 and base_theme.own_predicate in ("contract_owner", "contract_creator")
             )
-            or any(m.base_rule == "overdue_plan" for m in metrics)
+            or any(
+                m.base_rule is not None and "contract" in rule_definition(m.base_rule).requires for m in metrics
+            )
         )
         if needs_contract:
             contract_rp = self._registry.resolve_path(base_theme.key, "contract.id")

@@ -26,15 +26,8 @@ from app.services.agent.query.executor import CRMQueryExecutionError
 from tests.unit.test_data_measures import ALL, _ctx, _seed, _session
 
 
-def test_default_registry_is_untouched_and_the_data_registry_only_adds_objects() -> None:
-    assert [theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()] == [
-        "customer",
-        "opportunity",
-        "contract",
-        "payment_plan",
-        "payment",
-    ]
-    assert [theme.key for theme in DATA_SEMANTIC_REGISTRY.themes()] == [
+def test_default_and_data_registries_are_unified_with_all_six_themes() -> None:
+    expected = [
         "customer",
         "opportunity",
         "contract",
@@ -42,6 +35,9 @@ def test_default_registry_is_untouched_and_the_data_registry_only_adds_objects()
         "payment",
         "lead",
     ]
+    assert [theme.key for theme in DEFAULT_SEMANTIC_REGISTRY.themes()] == expected
+    assert [theme.key for theme in DATA_SEMANTIC_REGISTRY.themes()] == expected
+    assert DEFAULT_SEMANTIC_REGISTRY is DATA_SEMANTIC_REGISTRY
     assert all(theme.fields for theme in DATA_THEMES), "every theme registers its fields"
 
 
@@ -106,16 +102,51 @@ def test_rules_are_declared_once_and_the_compiler_reads_the_registry() -> None:
         "valid_contract",
         "won_opportunity",
         "non_revoked_contract",
+        "revoked_contract",
+        "unpaid_plan",
         "confirmed_payment",
         "overdue_plan",
         "stalled_opportunity",
     }
-    assert [rule.key for rule in rules_for("contract")] == ["valid_contract", "non_revoked_contract"]
+    assert [rule.key for rule in rules_for("contract")] == [
+        "valid_contract",
+        "non_revoked_contract",
+        "revoked_contract",
+    ]
     assert "crm_customer_activities" in str(rule_clause("stalled_opportunity"))
     assert str(_base_rule_clause("valid_contract")).startswith("(")
     assert _base_rule_clause(None) is None
     with pytest.raises(ValueError, match="unsupported metric base_rule"):
         rule_definition("nope")
+
+
+def test_catalog_names_the_objects_a_user_cannot_read_instead_of_hiding_them() -> None:
+    customer_only = build_data_catalog(frozenset({"customer:view:own"}))
+    denied = {item.resource: item.label for item in customer_only.denied}
+    assert "contract" not in {item.resource for item in customer_only.objects}
+    assert set(denied) >= {"contract", "opportunity", "payment_plan", "payment"}
+    assert denied["contract"] == "合同"
+    assert "contract" not in {item.resource for item in build_data_catalog(ALL).denied}
+
+
+def test_catalog_hands_over_the_closed_vocabulary_of_enum_filters() -> None:
+    catalog = build_data_catalog(ALL)
+
+    def values(resource: str, key: str) -> dict[str, str] | None:
+        obj = next(item for item in catalog.objects if item.resource == resource)
+        field = next(item for item in obj.fields if item.key == key)
+        return {item.value: item.label for item in obj.fields and field.values} or None
+
+    # The model picks 逾期 from the list instead of guessing an overdue filter that does not exist.
+    assert values("follow_up_task", "due_window") == {
+        "today": "今天到期",
+        "tomorrow": "明天到期",
+        "this_week": "本周到期",
+        "next_week": "下周到期",
+        "overdue": "已逾期",
+    }
+    assert set(values("approval", "tab") or {}) == {"pending", "processed", "submitted", "cc"}
+    assert values("follow_up_task", "customer_name") is None  # a free-text filter has no closed list
 
 
 def test_adding_an_object_is_one_declaration_no_engine_change() -> None:

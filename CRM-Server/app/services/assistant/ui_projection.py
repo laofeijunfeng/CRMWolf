@@ -160,9 +160,6 @@ _FIELD_LABELS: dict[str, str] = {
 }
 _TEMPORAL_LABELS: dict[str, str] = {
     "DATE": "下次跟进日期",
-    "MONTH": "日期月份",
-    "ROLE": "时间归属",
-    "STATUS": "完成状态",
     "PRIMARY": "主跟进行动",
 }
 _PROPOSAL_LABELS = {
@@ -680,8 +677,10 @@ def _project_message_blocks(
             projected_blocks.append(query_projection.interaction)
         query_route: Literal["QUERY", "WORKFLOW", "CLARIFY"] = query_projection.route
         waiting = message.task.waiting if message.task is not None else None
-        if query_projection.interaction is None and waiting is not None and message.query_ui is not None \
-                and message.query_ui.get("write_merge") is True:
+        is_write_merge = message.merged_write_card or (
+            message.query_ui is not None and message.query_ui.get("write_merge") is True
+        )
+        if query_projection.interaction is None and waiting is not None and is_write_merge:
             # 先查再写: the answer nominated this wait, so its card closes the same message. The answer
             # is already the prose, so the card contributes its interaction alone (one display, one card).
             try:
@@ -694,11 +693,15 @@ def _project_message_blocks(
                 query_route = "WORKFLOW"
             except (ValidationError, ValueError):
                 return _envelope(message, _degraded_blocks(message, lead, result), route="WORKFLOW")
+        actions: tuple[AgentUIAction, ...] = (*query_projection.actions, *_loop_actions(message))
+        if is_write_merge:
+            # Merged read-then-write messages carry a write card, never read-only reanswer or follow-up questions.
+            actions = tuple(action for action in actions if action.type not in {"reanswer", "ask_question"})
         return _envelope(
             message,
             tuple(projected_blocks),
             route=query_route,
-            actions=(*query_projection.actions, *_loop_actions(message)),
+            actions=actions,
             result_set_id=query_projection.result_set_id,
             analysis_context_chips=query_projection.analysis_context_chips,
         )
@@ -1509,9 +1512,7 @@ def _kind_source(preview: ActivityPreview, legacy_label: str) -> str | None:
     """Required kinds quote the original text; recognised kinds keep their origin."""
 
     if preview.channel_status == "required":
-        from app.services.assistant.activity_channel import kind_hint
-
-        return kind_hint(preview.source_content) or preview.channel_source_text
+        return preview.channel_source_text
     text = preview.channel_source_text
     origin = _LEGACY_ORIGINS.get(legacy_label)
     if text and origin and not text.startswith(origin):
@@ -1828,7 +1829,7 @@ def _text_input(
     target = waiting.temporal_target
     if target is None:
         label = _FIELD_LABELS.get(field_name, "补充内容")
-    elif target.time_role == "CUSTOMER_COMMITMENT" and target.reason in {"DATE", "MONTH"}:
+    elif target.time_role == "CUSTOMER_COMMITMENT":
         label = "客户承诺日期"
     else:
         label = _TEMPORAL_LABELS.get(target.reason, "补充内容")
@@ -1836,9 +1837,6 @@ def _text_input(
     if target is not None:
         placeholder = {
             "DATE": "例如 2026-10-30",
-            "MONTH": "例如 2026 年 12 月",
-            "ROLE": "例如 客户完成时间，或我下次联系时间",
-            "STATUS": "例如 已经完成，或计划联系",
             "PRIMARY": "请从当前行动中选择主跟进行动",
         }.get(target.reason)
     elif field_name == "temporal_choice":
@@ -1863,7 +1861,7 @@ def _text_input(
             )
         ],
         allow_blank=False,
-        submit_label="把勾选的标为已完成",
+        submit_label="提交",
         submit_action_id=action_id if active else None,
         gate_stage=waiting.gate_stage,
     )

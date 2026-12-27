@@ -16,10 +16,21 @@ const emit = defineEmits<{
 
 <template>
   <div class="grid min-w-0 gap-space-2">
-    <AgentUIBanner role="alert" tone="danger" :icon="AlertCircle" :title="block.title">
-      <p class="m-0 text-caption text-muted-foreground">{{ block.message }}</p>
-      <p class="m-0 text-caption text-muted-foreground">{{ block.retryable ? '可以重试' : '暂时不能重试' }}</p>
-      <p v-if="block.trace_id" class="m-0 text-caption text-muted-foreground">追踪编号：{{ block.trace_id }}</p>
+    <AgentUIBanner
+      role="alert"
+      tone="danger"
+      :icon="AlertCircle"
+      :title="block.title"
+      :data-trace-id="block.trace_id || undefined"
+    >
+      <p
+        v-if="block.message.trim() !== '' && block.message.trim() !== block.title.trim()"
+        class="m-0 text-caption text-muted-foreground"
+      >{{ block.message }}</p>
+      <p
+        v-if="block.retryable && (block.actions?.length ?? 0) === 0"
+        class="m-0 text-caption text-muted-foreground"
+      >可以稍后重试</p>
     </AgentUIBanner>
     <AgentUIActionBar
       v-if="(block.actions?.length ?? 0) > 0"
