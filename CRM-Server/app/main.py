@@ -247,6 +247,9 @@ async def startup_event():
     from app.tasks.assistant_attachment_cleanup import start_assistant_attachment_cleanup_scheduler
     start_assistant_attachment_cleanup_scheduler()
 
+    from app.tasks.dashboard_snapshot_scheduler import start_dashboard_snapshot_scheduler
+    start_dashboard_snapshot_scheduler()
+
     logger.info("审批超时自动催办任务已停用，催办改为审批中心手动触发")
 
 
@@ -295,6 +298,8 @@ async def shutdown_event():
     stop_assistant_turn_recovery()
     from app.tasks.assistant_attachment_cleanup import stop_assistant_attachment_cleanup_scheduler
     stop_assistant_attachment_cleanup_scheduler()
+    from app.tasks.dashboard_snapshot_scheduler import stop_dashboard_snapshot_scheduler
+    stop_dashboard_snapshot_scheduler()
     from app.services.assistant.turns import stop_turn_runner
     stop_turn_runner()
     stop_customer_evidence_sync_scheduler()

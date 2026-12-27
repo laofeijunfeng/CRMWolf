@@ -53,14 +53,31 @@ const SERIES_PALETTE = [
 
 const zoomedLegendItems = computed(() => {
   const d = zoomedState.value?.data
-  if (d === null || d === undefined || d.status !== 'ok' || d.series.length <= 1) return []
-  return d.series.map((s, idx) => ({
+  const w = zoomedWidget.value
+  if (d === null || d === undefined || w === null || d.status !== 'ok') return []
+  if (d.chart_type === 'kpi' || d.chart_type === 'donut' || d.chart_type === 'funnel') return []
+  const hasPrev =
+    w.config.compare_previous &&
+    (d.chart_type === 'line' || d.chart_type === 'bar') &&
+    d.series.length === 1 &&
+    d.series[0]?.points.some((pt) => pt.previous_value !== null && pt.previous_value !== undefined) === true
+  if (d.series.length <= 1 && !hasPrev) return []
+  const list = d.series.map((s, idx) => ({
     key: s.key,
-    label: s.label,
+    label: hasPrev && s.key === '__single__' ? '本期' : s.label,
     color: SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))',
+    dashed: false,
   }))
+  if (hasPrev) {
+    list.push({
+      key: '__previous__',
+      label: '上期',
+      color: 'hsl(var(--muted-foreground))',
+      dashed: d.chart_type === 'line',
+    })
+  }
+  return list
 })
-
 const zoomedTargetLabel = computed<string | null>(() => {
   const d = zoomedState.value?.data
   const w = zoomedWidget.value
@@ -160,7 +177,7 @@ onBeforeUnmount(() => {
           <div class="flex flex-wrap items-center gap-x-space-4 gap-y-1">
             <h3 class="m-0 truncate text-display text-foreground">{{ zoomedWidget.title }}</h3>
             <div
-              v-if="zoomedLegendItems.length > 0 || zoomedTargetLabel !== null"
+              v-if="zoomedLegendItems.length > 0 || zoomedTargetLabel !== null || zoomedState?.data?.header_badge"
               class="flex flex-wrap items-center gap-x-space-3 gap-y-1 text-caption text-muted-foreground"
             >
               <span
@@ -169,6 +186,13 @@ onBeforeUnmount(() => {
                 class="inline-flex items-center gap-1"
               >
                 <span
+                  v-if="item.dashed"
+                  class="inline-block w-3 border-t border-dashed"
+                  :style="{ borderColor: item.color }"
+                  aria-hidden="true"
+                />
+                <span
+                  v-else
                   class="inline-block h-2 w-2 rounded-pill"
                   :style="{ backgroundColor: item.color }"
                   aria-hidden="true"
@@ -178,6 +202,23 @@ onBeforeUnmount(() => {
               <span v-if="zoomedTargetLabel !== null" class="inline-flex items-center gap-1 text-brand">
                 <span class="inline-block w-3 border-t border-dashed border-brand" aria-hidden="true" />
                 <span>{{ zoomedTargetLabel }}</span>
+              </span>
+              <span
+                v-if="zoomedState?.data?.header_badge"
+                class="inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium tabular-nums"
+                :class="
+                  zoomedState.data.header_badge.tone === 'neutral'
+                    ? 'bg-muted text-muted-foreground'
+                    : 'tone-surface'
+                "
+                :data-tone="zoomedState.data.header_badge.tone !== 'neutral' ? zoomedState.data.header_badge.tone : undefined"
+              >
+                <span
+                  v-if="zoomedState.data.header_badge.dot"
+                  class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+                  aria-hidden="true"
+                />
+                <span>{{ zoomedState.data.header_badge.label }}</span>
               </span>
             </div>
           </div>

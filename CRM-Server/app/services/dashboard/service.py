@@ -150,7 +150,14 @@ class DashboardService:
         existing = dashboard_crud.list_system_presets(db, team_id)
         existing_by_key = {d.preset_key: d for d in existing if d.preset_key}
         missing = [spec for spec in SYSTEM_PRESET_DASHBOARDS if spec.preset_key not in existing_by_key]
-        if not missing:
+        outdated = [
+            (existing_by_key[spec.preset_key], spec)
+            for spec in SYSTEM_PRESET_DASHBOARDS
+            if spec.preset_key in existing_by_key
+            and existing_by_key[spec.preset_key].is_system_preset
+            and (existing_by_key[spec.preset_key].preset_revision or 1) < spec.revision
+        ]
+        if not missing and not outdated:
             return existing
 
         team = db.query(Team).filter(Team.id == team_id).first()
@@ -163,6 +170,7 @@ class DashboardService:
                 description=spec.description,
                 is_system_preset=True,
                 preset_key=spec.preset_key,
+                preset_revision=spec.revision,
                 team_access=DashboardTeamAccess.VIEW,
                 owner_id=preset_owner_id,
                 default_filters_json={},
@@ -170,6 +178,33 @@ class DashboardService:
             )
             db.add(board)
             db.flush()
+            for w in spec.widgets:
+                db.add(
+                    DashboardWidget(
+                        team_id=team_id,
+                        dashboard_id=board.id,
+                        title=w.title,
+                        widget_kind=w.widget_kind,
+                        chart_type=w.chart_type,
+                        config_json=w.config.model_dump(mode="json"),
+                        row_index=w.row_index,
+                        col_order=w.col_order,
+                        col_span=w.col_span,
+                        source_template_key=w.source_template_key,
+                        created_by=preset_owner_id,
+                    )
+                )
+
+        for board, spec in outdated:
+            board.name = spec.name
+            board.description = spec.description
+            board.preset_revision = spec.revision
+            board.version = (board.version or 1) + 1
+            board.updated_time = business_now()
+            db.query(DashboardWidget).filter(
+                DashboardWidget.team_id == team_id,
+                DashboardWidget.dashboard_id == board.id,
+            ).delete(synchronize_session=False)
             for w in spec.widgets:
                 db.add(
                     DashboardWidget(
@@ -322,9 +357,12 @@ class DashboardService:
         sorted_widgets = sorted(dashboard.widgets, key=lambda w: (w.row_index, w.col_order, w.id))
         preview_types: list[DashboardChartType] = []
         for w in sorted_widgets[:6]:
-            ct = w.chart_type if w.chart_type in ("kpi", "bar", "line", "donut", "horizontal_bar") else "bar"
+            ct = (
+                w.chart_type
+                if w.chart_type in ("kpi", "bar", "line", "donut", "horizontal_bar", "funnel")
+                else "bar"
+            )
             preview_types.append(ct)  # type: ignore[arg-type]
-
         team_access: DashboardTeamAccessLevel = (
             dashboard.team_access  # type: ignore[assignment]
             if dashboard.team_access in ("none", "view", "edit")

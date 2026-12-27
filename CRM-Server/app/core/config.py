@@ -198,6 +198,10 @@ class Settings(BaseSettings):
     # 估算单价（元 / 百万 token，供模型用量估算成本，页面注明「估算」）
     AUTOMATION_INPUT_COST_PER_MTOK: float = 4.0
     AUTOMATION_OUTPUT_COST_PER_MTOK: float = 12.0
+    # 数据看板每日历史快照定时留底 (CRM-314, Asia/Shanghai 23:55)
+    DASHBOARD_SNAPSHOT_SCHEDULER_ENABLED: bool = True
+    DASHBOARD_SNAPSHOT_HOUR: int = 23
+    DASHBOARD_SNAPSHOT_MINUTE: int = 55
 
     def get_database_url(self) -> str:
         """获取数据库连接 URL, 支持密码特殊字符和 Docker secrets"""

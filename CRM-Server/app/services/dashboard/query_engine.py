@@ -467,7 +467,6 @@ class _QueryEnv:
 
 class DashboardQueryEngine:
     """Deterministic read-only dashboard query, metadata, drilldown, and CSV export engine."""
-
     def build_object_metadata(
         self,
         db: Session,
@@ -475,6 +474,16 @@ class DashboardQueryEngine:
         user_id: int,
         permission_codes: frozenset[str],
     ) -> list[DashboardObjectMeta]:
+        from app.services.dashboard.snapshot_service import (
+            SNAPSHOT_SUPPORTED_OBJECTS,
+            get_snapshot_start_date,
+        )
+        from app.services.dashboard.stage_analytics import (
+            STAGE_CAPABLE_OBJECTS,
+            build_stage_tracks_for_object,
+            supported_analysis_modes_for_object,
+        )
+
         ctx = AgentToolContext(
             user_id=user_id,
             team_id=team_id,
@@ -484,6 +493,11 @@ class DashboardQueryEngine:
             db=db,
         )
         stages = self._load_stage_options(db, team_id)
+        snap_start_by_obj: dict[str, str | None] = {}
+        with readonly_connection(db) as conn:
+            for snap_obj in SNAPSHOT_SUPPORTED_OBJECTS:
+                sd = get_snapshot_start_date(conn, team_id, snap_obj)
+                snap_start_by_obj[snap_obj] = sd.isoformat() if sd is not None else None
         results: list[DashboardObjectMeta] = []
         for obj_key in ALL_OBJECT_KEYS:
             theme = DATA_SEMANTIC_REGISTRY.get(obj_key)
@@ -506,7 +520,12 @@ class DashboardQueryEngine:
                 opts = self._field_options(obj_key, item.key, stages)
                 is_owner = item.kind == "owner"
                 is_temporal = item.temporal
-                ops = self._filter_ops_for_kind(item.kind)
+                ops = list(self._filter_ops_for_kind(item.kind))
+                if (
+                    (obj_key == "opportunity" and item.key == "current_stage_name")
+                    or (obj_key in ("lead", "contract", "payment_plan", "invoice") and item.key == "status")
+                ) and "ever_entered" not in ops:
+                    ops.append("ever_entered")
                 fields_meta.append(
                     DashboardFieldMeta(
                         key=item.key,
@@ -580,11 +599,35 @@ class DashboardQueryEngine:
                     )
                 )
 
+            stage_tracks = (
+                build_stage_tracks_for_object(db, team_id, obj_key) if obj_key in STAGE_CAPABLE_OBJECTS else []
+            )
+            if obj_key in ("opportunity", "business_journey") and stage_tracks:
+                primary_track = stage_tracks[0]
+                board_opts = [
+                    DashboardOptionItem(value=s.key, label=s.label)
+                    for s in [*primary_track.stages, *primary_track.terminals]
+                ]
+                if not any(f.key == "board_stage" for f in fields_meta):
+                    fields_meta.append(
+                        DashboardFieldMeta(
+                            key="board_stage",
+                            label="统一阶段",
+                            kind="category",
+                            aggregable=False,
+                            groupable=False,
+                            temporal=False,
+                            filterable=True,
+                            supports_current_user=False,
+                            filter_ops=["ever_entered", "eq", "in", "not_in"],
+                            options=board_opts,
+                        )
+                    )
+
             # Mark matching fields as groupable
             for f in fields_meta:
                 if f.key in seen_dims:
                     f.groupable = True
-
             # Standard metrics (theme.metrics + extra ratio metrics, filtered by field permissions)
             std_metrics: list[DashboardStandardMetricMeta] = []
             for m in theme.metrics:
@@ -616,6 +659,10 @@ class DashboardQueryEngine:
                     fields=fields_meta,
                     dimensions=dims_meta,
                     standard_metrics=std_metrics,
+                    supported_analysis_modes=supported_analysis_modes_for_object(obj_key),
+                    stage_tracks=stage_tracks,
+                    supports_historical_snapshot=obj_key in SNAPSHOT_SUPPORTED_OBJECTS,
+                    snapshot_start_date=snap_start_by_obj.get(obj_key),
                 )
             )
         return results
@@ -684,6 +731,7 @@ class DashboardQueryEngine:
                 object_key=config.object_key,
                 object_label=theme.label,
                 chart_type=config.chart_type,
+                analysis_mode=config.analysis_mode,
                 value_format=self._resolve_value_format(theme, config),
                 metric_label=self._resolve_metric_label(theme, config),
                 permission_message=permission_err,
@@ -702,6 +750,68 @@ class DashboardQueryEngine:
             product_map = self._resolve_team_products(conn, team_id)
             member_map = self._resolve_team_members(conn, team_id)
 
+            if config.analysis_mode == "conversion_funnel":
+                from app.services.dashboard.stage_analytics import execute_conversion_funnel_query
+
+                return execute_conversion_funnel_query(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    config=config,
+                    global_filters=global_filters,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "stage_duration":
+                from app.services.dashboard.stage_analytics import execute_stage_duration_query
+
+                return execute_stage_duration_query(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    config=config,
+                    global_filters=global_filters,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "stage_advancement":
+                from app.services.dashboard.stage_analytics import execute_stage_advancement_query
+
+                return execute_stage_advancement_query(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    config=config,
+                    global_filters=global_filters,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "historical_snapshot":
+                from app.services.dashboard.snapshot_service import execute_historical_snapshot_query
+
+                return execute_historical_snapshot_query(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    config=config,
+                    global_filters=global_filters,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
             active_time_field: str = (
                 primary_dim
                 if (is_primary_temporal and primary_dim is not None)
@@ -870,6 +980,67 @@ class DashboardQueryEngine:
         with readonly_connection(db) as conn:
             product_map = self._resolve_team_products(conn, team_id)
             member_map = self._resolve_team_members(conn, team_id)
+
+            if config.analysis_mode == "conversion_funnel":
+                from app.services.dashboard.stage_analytics import execute_conversion_funnel_drilldown
+
+                return execute_conversion_funnel_drilldown(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    req=req,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "stage_duration":
+                from app.services.dashboard.stage_analytics import execute_stage_duration_drilldown
+
+                return execute_stage_duration_drilldown(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    req=req,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "stage_advancement":
+                from app.services.dashboard.stage_analytics import execute_stage_advancement_drilldown
+
+                return execute_stage_advancement_drilldown(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    req=req,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
+            if config.analysis_mode == "historical_snapshot":
+                from app.services.dashboard.snapshot_service import execute_historical_snapshot_drilldown
+
+                return execute_historical_snapshot_drilldown(
+                    self,
+                    db,
+                    conn,
+                    team_id=team_id,
+                    user_id=user_id,
+                    permission_codes=permission_codes,
+                    req=req,
+                    member_map=member_map,
+                    product_map=product_map,
+                    anchor_today=anchor_today,
+                )
 
             env = self._build_env(
                 db=db,
@@ -1244,6 +1415,7 @@ class DashboardQueryEngine:
             if replace_time_field and cond.field == replace_time_field:
                 continue
             clause = self._compile_filter(
+                db=db,
                 theme=theme,
                 cond=cond,
                 team_id=team_id,
@@ -1307,6 +1479,7 @@ class DashboardQueryEngine:
     def _compile_filter(
         self,
         *,
+        db: Session,
         theme: ThemeDefinition,
         cond: DashboardFilterCondition,
         team_id: int,
@@ -1315,6 +1488,24 @@ class DashboardQueryEngine:
         product_map: dict[int, tuple[str, str]],
         anchor_today: date,
     ) -> ColumnElement[bool] | None:
+        if cond.operator == "ever_entered":
+            from app.services.dashboard.stage_analytics import resolve_ever_entered_record_ids
+
+            with readonly_connection(db) as filter_conn:
+                matched_ids = resolve_ever_entered_record_ids(
+                    filter_conn,
+                    team_id=team_id,
+                    object_key=cast("DashboardObjectKey", theme.key),
+                    field=cond.field,
+                    raw_value=cond.value,
+                )
+            if not matched_ids:
+                return literal(False)
+            return cast("ColumnElement[bool]", theme.model.id.in_(sorted(matched_ids)))
+
+        if cond.field == "board_stage" and theme.key == "opportunity":
+            return self._compile_opportunity_board_stage_filter(cond)
+
         if cond.field == "product_id":
             raw_vals = cond.value if isinstance(cond.value, list) else ([] if cond.value is None else [cond.value])
             if cond.operator == "is_null":
@@ -1404,6 +1595,41 @@ class DashboardQueryEngine:
             items = val if isinstance(val, list) else [val]
             coerced = [_coerce_value(theme.key, cond.field, item) for item in items if item is not None]
             return col.notin_(coerced) if coerced else literal(True)
+        return None
+
+    @staticmethod
+    def _compile_opportunity_board_stage_filter(
+        cond: DashboardFilterCondition,
+    ) -> ColumnElement[bool] | None:
+        eff_wp = func.coalesce(Opportunity.current_win_probability, Opportunity.win_probability, 0)
+        label_to_key = {
+            "初期交流": "early_communication",
+            "持续推进": "active_progress",
+            "即将签约": "closing_soon",
+            "已赢单": "won",
+            "已输单": "lost",
+        }
+
+        def clause_for_key(raw: object) -> ColumnElement[bool] | None:
+            k = label_to_key.get(str(raw).strip(), str(raw).strip())
+            if k == "early_communication":
+                return and_(Opportunity.status == OpportunityStatus.FOLLOWING.value, eff_wp < 50)
+            if k == "active_progress":
+                return and_(Opportunity.status == OpportunityStatus.FOLLOWING.value, eff_wp >= 50, eff_wp < 80)
+            if k == "closing_soon":
+                return and_(Opportunity.status == OpportunityStatus.FOLLOWING.value, eff_wp >= 80)
+            if k == "won":
+                return Opportunity.status == OpportunityStatus.WON.value
+            if k == "lost":
+                return Opportunity.status == OpportunityStatus.LOST.value
+            return None
+
+        items = cond.value if isinstance(cond.value, list) else ([] if cond.value is None else [cond.value])
+        clauses = [c for item in items if (c := clause_for_key(item)) is not None]
+        if cond.operator in ("eq", "in"):
+            return or_(*clauses) if clauses else literal(False)
+        if cond.operator in ("neq", "not_in"):
+            return ~or_(*clauses) if clauses else literal(True)
         return None
 
     def _product_filter_clause(

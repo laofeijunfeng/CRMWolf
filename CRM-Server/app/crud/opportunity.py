@@ -141,6 +141,26 @@ def _enter_stage(
     return snapshot
 
 
+def _close_open_stage_snapshot(db: Session, opportunity: Opportunity) -> None:
+    """Close any open stage snapshot when an opportunity enters a terminal status (won/lost)."""
+    if getattr(opportunity, "current_stage_snapshot_id", None) is None:
+        return
+    from app.models.procurement import OpportunityStageSnapshot
+
+    now = business_now()
+    open_snapshots = (
+        db.query(OpportunityStageSnapshot)
+        .filter(
+            OpportunityStageSnapshot.team_id == opportunity.team_id,
+            OpportunityStageSnapshot.opportunity_id == opportunity.id,
+            OpportunityStageSnapshot.exited_at.is_(None),
+        )
+        .all()
+    )
+    for snap in open_snapshots:
+        snap.exited_at = now
+
+
 
 class OpportunityStageCRUD:
     def get_by_id(self, db: Session, stage_id: int) -> OpportunityStage | None:
@@ -905,6 +925,7 @@ class OpportunityCRUD:
             opportunity.actual_amount = win_data.actual_amount
             opportunity.actual_closing_date = win_data.actual_closing_date
             opportunity.win_probability = 100
+            _close_open_stage_snapshot(db, opportunity)
             _bump_opportunity_version(opportunity)
             
             if assistant_command is not None:
@@ -1095,6 +1116,7 @@ class OpportunityCRUD:
         db_obj.actual_amount = win_data.actual_amount
         db_obj.actual_closing_date = win_data.actual_closing_date
         db_obj.win_probability = 100
+        _close_open_stage_snapshot(db, db_obj)
         _bump_opportunity_version(db_obj)
         from app.services.deal_journey_service import deal_journey_service
         deal_journey_service.mark_won(db, db_obj, operator_id)
@@ -1189,6 +1211,7 @@ class OpportunityCRUD:
         db_obj.win_probability = 0
         db_obj.actual_amount = None
         db_obj.actual_closing_date = None
+        _close_open_stage_snapshot(db, db_obj)
         _bump_opportunity_version(db_obj)
         from app.services.deal_journey_service import deal_journey_service
         deal_journey_service.mark_lost(db, db_obj, operator_id)

@@ -1,4 +1,5 @@
-"""Strict Pydantic v2 schemas for the unified Data Dashboards center (CRM-313)."""
+# ruff: noqa: RUF001 -- Chinese validation messages use native punctuation.
+"""Strict Pydantic v2 schemas for the unified Data Dashboards center (CRM-313 / CRM-314)."""
 
 from __future__ import annotations
 
@@ -19,9 +20,15 @@ DashboardObjectKey = Literal[
     "customer_activity",
 ]
 
-DashboardChartType = Literal["kpi", "bar", "line", "donut", "horizontal_bar"]
+DashboardChartType = Literal["kpi", "bar", "line", "donut", "horizontal_bar", "funnel"]
 DashboardWidgetKind = Literal["kpi", "chart"]
-DashboardAnalysisMode = Literal["current_distribution"]
+DashboardAnalysisMode = Literal[
+    "current_distribution",
+    "conversion_funnel",
+    "stage_duration",
+    "stage_advancement",
+    "historical_snapshot",
+]
 DashboardTimeGrain = Literal["week", "month", "quarter", "year"]
 DashboardMetricOp = Literal["count", "sum", "avg", "min", "max", "standard"]
 DashboardFilterLogic = Literal["and", "or"]
@@ -39,6 +46,7 @@ DashboardFilterOp = Literal[
     "is_null",
     "is_not_null",
     "relative_period",
+    "ever_entered",
 ]
 DashboardTeamAccessLevel = Literal["none", "view", "edit"]
 DashboardShareAccessLevel = Literal["none", "view", "edit", "manage"]
@@ -46,6 +54,9 @@ DashboardEffectiveAccess = Literal["view", "edit", "manage"]
 ChartTemplateScope = Literal["personal", "team"]
 DashboardValueFormat = Literal["money", "number", "decimal", "ratio"]
 DashboardKpiVizStyle = Literal["none", "sparkline", "progress", "ring"]
+DashboardDwellAgg = Literal["avg", "max", "min"]
+DashboardSnapshotSplitMode = Literal["none", "historical_status", "current_status"]
+DashboardTone = Literal["neutral", "brand", "success", "warning", "danger"]
 
 CURRENT_USER_SENTINEL = "__CURRENT_USER__"
 
@@ -100,19 +111,61 @@ class DashboardWidgetConfig(DashboardSchemaModel):
     target_label: str | None = Field(default=None, max_length=40)
     kpi_viz: DashboardKpiVizStyle = "none"
     subtitle: str | None = Field(default=None, max_length=120)
+    # CRM-314 advanced analysis mode configuration (all optional for backward compatibility)
+    stage_field: str | None = Field(default=None, max_length=64)
+    stage_keys: list[str] = Field(default_factory=list, max_length=20)
+    funnel_terminal_stage: str | None = Field(default=None, max_length=64)
+    dwell_agg: DashboardDwellAgg = "avg"
+    dwell_only_active: bool = False
+    snapshot_split_mode: DashboardSnapshotSplitMode = "none"
 
     @model_validator(mode="after")
     def _validate_metric_and_dims(self) -> DashboardWidgetConfig:
+        mode = self.analysis_mode
+        if mode == "current_distribution":
+            if self.chart_type == "funnel":
+                raise ValueError("现状分布不支持漏斗图形态，请切换为转化漏斗分析方式")
+            if self.metric_op in ("sum", "avg", "min", "max") and not self.metric_field:
+                raise ValueError(f"{self.metric_op} 聚合必须选择数值字段")
+            if self.metric_op == "standard" and not self.standard_metric:
+                raise ValueError("标准指标模式必须选择已登记标准指标")
+            if self.secondary_dimension and not self.primary_dimension:
+                raise ValueError("设置二级拆分前请先选择主分组维度")
+            if self.secondary_dimension and self.secondary_dimension == self.primary_dimension:
+                raise ValueError("二级拆分维度不能与主分组维度相同")
+            return self
+
+        if mode == "conversion_funnel":
+            if self.chart_type not in ("funnel", "bar", "kpi"):
+                raise ValueError("转化漏斗仅支持漏斗图、柱图或指标卡形态")
+            if self.funnel_terminal_stage and self.funnel_terminal_stage in self.stage_keys:
+                raise ValueError("目标终态不能重复出现在漏斗前序阶段列表中")
+            if "won" in self.stage_keys and "lost" in self.stage_keys:
+                raise ValueError("转化漏斗不能同时混选赢单与输单终态")
+            return self
+
+        if mode == "stage_duration":
+            if self.chart_type not in ("horizontal_bar", "bar"):
+                raise ValueError("阶段停留天数仅支持横向条或柱图形态")
+            return self
+
+        if mode == "stage_advancement":
+            if self.chart_type not in ("bar", "line"):
+                raise ValueError("阶段推进量仅支持柱图或折线形态")
+            if self.metric_op in ("sum", "avg", "min", "max") and not self.metric_field:
+                raise ValueError(f"{self.metric_op} 聚合必须选择数值字段")
+            if self.metric_op == "standard" and not self.standard_metric:
+                raise ValueError("标准指标模式必须选择已登记标准指标")
+            return self
+
+        # historical_snapshot
+        if self.chart_type not in ("line", "bar"):
+            raise ValueError("历史快照趋势仅支持折线或柱图形态")
         if self.metric_op in ("sum", "avg", "min", "max") and not self.metric_field:
             raise ValueError(f"{self.metric_op} 聚合必须选择数值字段")
         if self.metric_op == "standard" and not self.standard_metric:
             raise ValueError("标准指标模式必须选择已登记标准指标")
-        if self.secondary_dimension and not self.primary_dimension:
-            raise ValueError("设置二级拆分前请先选择主分组维度")
-        if self.secondary_dimension and self.secondary_dimension == self.primary_dimension:
-            raise ValueError("二级拆分维度不能与主分组维度相同")
         return self
-
 
 # ------------------------------------------------------------------ Metadata schemas
 
@@ -143,6 +196,22 @@ class DashboardStandardMetricMeta(DashboardSchemaModel):
     default_rule: str | None = None
 
 
+
+class DashboardStageMeta(DashboardSchemaModel):
+    key: str
+    label: str
+    is_terminal: bool = False
+    terminal_polarity: Literal["positive", "negative"] | None = None
+
+
+class DashboardStageTrackMeta(DashboardSchemaModel):
+    key: str
+    label: str
+    stages: list[DashboardStageMeta] = Field(default_factory=list)
+    terminals: list[DashboardStageMeta] = Field(default_factory=list)
+    default_stage_keys: list[str] = Field(default_factory=list)
+    default_terminal_key: str | None = None
+
 class DashboardObjectMeta(DashboardSchemaModel):
     key: DashboardObjectKey
     label: str
@@ -154,6 +223,12 @@ class DashboardObjectMeta(DashboardSchemaModel):
     fields: list[DashboardFieldMeta]
     dimensions: list[DashboardFieldMeta]
     standard_metrics: list[DashboardStandardMetricMeta]
+    supported_analysis_modes: list[DashboardAnalysisMode] = Field(
+        default_factory=lambda: ["current_distribution"]
+    )
+    stage_tracks: list[DashboardStageTrackMeta] = Field(default_factory=list)
+    supports_historical_snapshot: bool = False
+    snapshot_start_date: str | None = None
 
 
 class DashboardMemberOption(DashboardSchemaModel):
@@ -368,6 +443,8 @@ class DashboardSeriesPoint(DashboardSchemaModel):
     previous_value: float | None = None
     previous_display: str | None = None
     target_rate: float | None = None
+    is_pre_snapshot: bool = False
+    is_current_period: bool = False
 
 
 class DashboardSeries(DashboardSchemaModel):
@@ -408,11 +485,30 @@ class DashboardKpiSummary(DashboardSchemaModel):
     sparkline: list[float] = Field(default_factory=list)
 
 
+
+class DashboardFunnelStep(DashboardSchemaModel):
+    key: str
+    label: str
+    count: int
+    display: str
+    step_rate: float
+    overall_rate: float
+    dropoff_count: int
+    is_terminal: bool = False
+    terminal_polarity: Literal["positive", "negative"] | None = None
+
+
+class DashboardHeaderBadge(DashboardSchemaModel):
+    label: str
+    tone: DashboardTone = "neutral"
+    dot: bool = False
+
 class DashboardQueryResponse(DashboardSchemaModel):
     status: Literal["ok", "empty", "filtered_empty", "permission_denied", "error"]
     object_key: DashboardObjectKey
     object_label: str
     chart_type: DashboardChartType
+    analysis_mode: DashboardAnalysisMode = "current_distribution"
     value_format: DashboardValueFormat
     metric_label: str
     primary_dimension_label: str | None = None
@@ -433,6 +529,12 @@ class DashboardQueryResponse(DashboardSchemaModel):
     product_filter_note: str | None = None
     total_records: int = 0
     fingerprint: str | None = None
+    funnel_steps: list[DashboardFunnelStep] = Field(default_factory=list)
+    header_badge: DashboardHeaderBadge | None = None
+    bucket_tones: list[DashboardTone] = Field(default_factory=list)
+    snapshot_start_date: str | None = None
+    pre_snapshot_count: int = 0
+    current_bucket_index: int | None = None
 
 
 class DashboardRefreshCheckRequest(DashboardSchemaModel):
@@ -481,11 +583,13 @@ class DashboardDrilldownRow(DashboardSchemaModel):
     cells: dict[str, str] = Field(default_factory=dict)
     status_domain: str | None = None
     status_value: str | None = None
+    cell_tones: dict[str, DashboardTone] = Field(default_factory=dict)
 
 
 class DashboardDrilldownResponse(DashboardSchemaModel):
     title: str
     badge: str | None = None
+    header_badge: DashboardHeaderBadge | None = None
     object_key: DashboardObjectKey
     object_label: str
     total: int

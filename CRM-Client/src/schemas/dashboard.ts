@@ -21,13 +21,20 @@ export const DashboardChartTypeSchema = z.enum([
   'line',
   'donut',
   'horizontal_bar',
+  'funnel',
 ])
 export type DashboardChartType = z.infer<typeof DashboardChartTypeSchema>
 
 export const DashboardWidgetKindSchema = z.enum(['kpi', 'chart'])
 export type DashboardWidgetKind = z.infer<typeof DashboardWidgetKindSchema>
 
-export const DashboardAnalysisModeSchema = z.enum(['current_distribution'])
+export const DashboardAnalysisModeSchema = z.enum([
+  'current_distribution',
+  'conversion_funnel',
+  'stage_duration',
+  'stage_advancement',
+  'historical_snapshot',
+])
 export type DashboardAnalysisMode = z.infer<typeof DashboardAnalysisModeSchema>
 
 export const DashboardTimeGrainSchema = z.enum(['week', 'month', 'quarter', 'year'])
@@ -53,6 +60,7 @@ export const DashboardFilterOpSchema = z.enum([
   'is_null',
   'is_not_null',
   'relative_period',
+  'ever_entered',
 ])
 export type DashboardFilterOp = z.infer<typeof DashboardFilterOpSchema>
 
@@ -73,6 +81,15 @@ export type DashboardValueFormat = z.infer<typeof DashboardValueFormatSchema>
 
 export const DashboardKpiVizStyleSchema = z.enum(['none', 'sparkline', 'progress', 'ring'])
 export type DashboardKpiVizStyle = z.infer<typeof DashboardKpiVizStyleSchema>
+
+export const DashboardDwellAggSchema = z.enum(['avg', 'max', 'min'])
+export type DashboardDwellAgg = z.infer<typeof DashboardDwellAggSchema>
+
+export const DashboardSnapshotSplitModeSchema = z.enum(['none', 'historical_status', 'current_status'])
+export type DashboardSnapshotSplitMode = z.infer<typeof DashboardSnapshotSplitModeSchema>
+
+export const DashboardToneSchema = z.enum(['neutral', 'brand', 'success', 'warning', 'danger'])
+export type DashboardTone = z.infer<typeof DashboardToneSchema>
 
 const FilterScalarSchema = z.union([z.string(), z.number(), z.boolean()])
 
@@ -116,6 +133,12 @@ export const DashboardWidgetConfigSchema = z.object({
   target_label: z.string().nullable().optional().default(null),
   kpi_viz: DashboardKpiVizStyleSchema.default('none'),
   subtitle: z.string().nullable().optional().default(null),
+  stage_field: z.string().nullable().optional().default(null),
+  stage_keys: z.array(z.string()).optional().default([]),
+  funnel_terminal_stage: z.string().nullable().optional().default(null),
+  dwell_agg: DashboardDwellAggSchema.optional().default('avg'),
+  dwell_only_active: z.boolean().optional().default(false),
+  snapshot_split_mode: DashboardSnapshotSplitModeSchema.optional().default('none'),
 })
 export type DashboardWidgetConfig = z.infer<typeof DashboardWidgetConfigSchema>
 
@@ -148,6 +171,24 @@ export const DashboardStandardMetricMetaSchema = z.object({
 })
 export type DashboardStandardMetricMeta = z.infer<typeof DashboardStandardMetricMetaSchema>
 
+export const DashboardStageMetaSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  is_terminal: z.boolean().default(false),
+  terminal_polarity: z.enum(['positive', 'negative']).nullable().optional().default(null),
+})
+export type DashboardStageMeta = z.infer<typeof DashboardStageMetaSchema>
+
+export const DashboardStageTrackMetaSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  stages: z.array(DashboardStageMetaSchema).default([]),
+  terminals: z.array(DashboardStageMetaSchema).default([]),
+  default_stage_keys: z.array(z.string()).default([]),
+  default_terminal_key: z.string().nullable().optional().default(null),
+})
+export type DashboardStageTrackMeta = z.infer<typeof DashboardStageTrackMetaSchema>
+
 export const DashboardObjectMetaSchema = z.object({
   key: DashboardObjectKeySchema,
   label: z.string(),
@@ -159,6 +200,10 @@ export const DashboardObjectMetaSchema = z.object({
   fields: z.array(DashboardFieldMetaSchema),
   dimensions: z.array(DashboardFieldMetaSchema),
   standard_metrics: z.array(DashboardStandardMetricMetaSchema),
+  supported_analysis_modes: z.array(DashboardAnalysisModeSchema).default(['current_distribution']),
+  stage_tracks: z.array(DashboardStageTrackMetaSchema).default([]),
+  supports_historical_snapshot: z.boolean().default(false),
+  snapshot_start_date: z.string().nullable().optional().default(null),
 })
 export type DashboardObjectMeta = z.infer<typeof DashboardObjectMetaSchema>
 
@@ -302,6 +347,8 @@ export const DashboardSeriesPointSchema = z.object({
   previous_value: z.number().nullable().optional().default(null),
   previous_display: z.string().nullable().optional().default(null),
   target_rate: z.number().nullable().optional().default(null),
+  is_pre_snapshot: z.boolean().optional().default(false),
+  is_current_period: z.boolean().optional().default(false),
 })
 export type DashboardSeriesPoint = z.infer<typeof DashboardSeriesPointSchema>
 
@@ -347,11 +394,32 @@ export const DashboardKpiSummarySchema = z.object({
 })
 export type DashboardKpiSummary = z.infer<typeof DashboardKpiSummarySchema>
 
+export const DashboardFunnelStepSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  count: z.number(),
+  display: z.string(),
+  step_rate: z.number(),
+  overall_rate: z.number(),
+  dropoff_count: z.number(),
+  is_terminal: z.boolean().default(false),
+  terminal_polarity: z.enum(['positive', 'negative']).nullable().optional().default(null),
+})
+export type DashboardFunnelStep = z.infer<typeof DashboardFunnelStepSchema>
+
+export const DashboardHeaderBadgeSchema = z.object({
+  label: z.string(),
+  tone: DashboardToneSchema.default('neutral'),
+  dot: z.boolean().default(false),
+})
+export type DashboardHeaderBadge = z.infer<typeof DashboardHeaderBadgeSchema>
+
 export const DashboardQueryResponseSchema = z.object({
   status: z.enum(['ok', 'empty', 'filtered_empty', 'permission_denied', 'error']),
   object_key: DashboardObjectKeySchema,
   object_label: z.string(),
   chart_type: DashboardChartTypeSchema,
+  analysis_mode: DashboardAnalysisModeSchema.optional().default('current_distribution'),
   value_format: DashboardValueFormatSchema,
   metric_label: z.string(),
   primary_dimension_label: z.string().nullable().optional().default(null),
@@ -372,6 +440,12 @@ export const DashboardQueryResponseSchema = z.object({
   product_filter_note: z.string().nullable().optional().default(null),
   total_records: z.number().default(0),
   fingerprint: z.string().nullable().optional().default(null),
+  funnel_steps: z.array(DashboardFunnelStepSchema).optional().default([]),
+  header_badge: DashboardHeaderBadgeSchema.nullable().optional().default(null),
+  bucket_tones: z.array(DashboardToneSchema).optional().default([]),
+  snapshot_start_date: z.string().nullable().optional().default(null),
+  pre_snapshot_count: z.number().optional().default(0),
+  current_bucket_index: z.number().nullable().optional().default(null),
 })
 export type DashboardQueryResponse = z.infer<typeof DashboardQueryResponseSchema>
 
@@ -408,12 +482,14 @@ export const DashboardDrilldownRowSchema = z.object({
   cells: z.record(z.string(), z.string()).default({}),
   status_domain: z.string().nullable().optional().default(null),
   status_value: z.string().nullable().optional().default(null),
+  cell_tones: z.record(z.string(), DashboardToneSchema).optional().default({}),
 })
 export type DashboardDrilldownRow = z.infer<typeof DashboardDrilldownRowSchema>
 
 export const DashboardDrilldownResponseSchema = z.object({
   title: z.string(),
   badge: z.string().nullable().optional().default(null),
+  header_badge: DashboardHeaderBadgeSchema.nullable().optional().default(null),
   object_key: DashboardObjectKeySchema,
   object_label: z.string(),
   total: z.number(),

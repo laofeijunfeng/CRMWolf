@@ -6,9 +6,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type {
   ChartDrilldownPayload,
   DashboardQueryResponse,
+  DashboardTone,
   DashboardWidgetResponse,
 } from '@/schemas/dashboard'
-
 interface Props {
   widget: DashboardWidgetResponse
   loading: boolean
@@ -40,12 +40,22 @@ function seriesColor(idx: number): string {
   return SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))'
 }
 
+function toneIndicatorColor(tone: DashboardTone | null | undefined): string {
+  if (tone === 'danger') return 'hsl(var(--status-danger-indicator))'
+  if (tone === 'warning') return 'hsl(var(--status-warning-indicator))'
+  if (tone === 'success') return 'hsl(var(--status-success-indicator))'
+  if (tone === 'brand') return 'hsl(var(--brand-indicator))'
+  return 'hsl(var(--muted-foreground) / 0.55)'
+}
+
 const isKpi = computed<boolean>(
   () => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi',
 )
 
 const effectiveChartType = computed(() => props.data?.chart_type ?? props.widget.chart_type)
-
+const analysisMode = computed(() => props.data?.analysis_mode ?? props.widget.config.analysis_mode ?? 'current_distribution')
+const isStageDuration = computed<boolean>(() => analysisMode.value === 'stage_duration')
+const isHistoricalSnapshot = computed<boolean>(() => analysisMode.value === 'historical_snapshot')
 // ------------------------------------------------------------------ KPI
 
 const kpi = computed(() => props.data?.kpi ?? null)
@@ -321,12 +331,14 @@ function buildSmoothPath(points: MobileLinePoint[]): string {
 
 const lineChartModel = computed<{
   seriesLines: MobileLineSeries[]
-  xLabels: MobileLinePoint[]
+  xLabels: { bucketKey: string; shortLabel: string; showLabel: boolean; isCurrent: boolean; isPreSnapshot: boolean }[]
   targetY: number | null
+  preZoneWidth: number
+  cutoffX: number | null
 }>(() => {
   const d = props.data
   if (d === null || d.series.length === 0 || d.bucket_keys.length === 0) {
-    return { seriesLines: [], xLabels: [], targetY: null }
+    return { seriesLines: [], xLabels: [], targetY: null, preZoneWidth: 0, cutoffX: null }
   }
   const W = 320
   const H = 120
@@ -336,11 +348,14 @@ const lineChartModel = computed<{
   const plotW = W - padX * 2
   const plotH = H - padTop - padBottom
   const baseline = H - padBottom
+  const preCount = isHistoricalSnapshot.value ? Math.max(0, d.pre_snapshot_count ?? 0) : 0
 
   let maxVal = 0
   for (const s of d.series) {
     for (let idx = 0; idx < d.bucket_keys.length; idx += 1) {
-      const v = s.points[idx]?.value
+      const pt = s.points[idx]
+      if (idx < preCount || pt?.is_pre_snapshot === true) continue
+      const v = pt?.value
       if (v !== null && v !== undefined && Number.isFinite(v) && v > maxVal) {
         maxVal = v
       }
@@ -352,24 +367,28 @@ const lineChartModel = computed<{
   const yCeiling = maxVal > 0 ? maxVal * 1.15 : 1
   const count = d.bucket_keys.length
   const isSingleSeries = d.series.length === 1
+  const xAt = (idx: number): number => (count === 1 ? W / 2 : padX + (idx / (count - 1)) * plotW)
 
   const seriesLines: MobileLineSeries[] = d.series.map((s, sIdx) => {
-    const points: MobileLinePoint[] = d.bucket_keys.map((bk, idx) => {
-      const v = s.points[idx]?.value
-      const val = v !== null && v !== undefined && Number.isFinite(v) ? Math.max(0, v) : 0
-      const x = count === 1 ? W / 2 : padX + (idx / (count - 1)) * plotW
-      const y = padTop + (1 - val / yCeiling) * plotH
+    const points: MobileLinePoint[] = []
+    for (let idx = 0; idx < count; idx += 1) {
+      const bk = d.bucket_keys[idx] ?? ''
+      const pt = s.points[idx]
+      if (idx < preCount || pt?.is_pre_snapshot === true) continue
+      const v = pt?.value
+      if (v === null || v === undefined || !Number.isFinite(v)) continue
+      const val = Math.max(0, v)
       const bl = d.bucket_labels[idx] ?? bk
-      return {
-        x,
-        y,
+      points.push({
+        x: xAt(idx),
+        y: padTop + (1 - val / yCeiling) * plotH,
         bucketKey: bk,
         bucketLabel: bl,
         shortLabel: formatShortBucket(bl),
         showLabel: shouldShowTick(idx, count),
-        display: s.points[idx]?.display ?? '0',
-      }
-    })
+        display: pt?.display ?? '0',
+      })
+    }
     const linePath = buildSmoothPath(points)
     const first = points[0]
     const last = points[points.length - 1]
@@ -386,6 +405,22 @@ const lineChartModel = computed<{
     }
   })
 
+  const cutoffX = preCount > 0 && preCount < count ? xAt(preCount) : preCount >= count && count > 0 ? W - padX : null
+  const preZoneWidth = cutoffX !== null ? Math.max(0, cutoffX - padX) : 0
+
+  const xLabels = d.bucket_keys.map((bk, idx) => {
+    const bl = d.bucket_labels[idx] ?? bk
+    const isPre = idx < preCount
+    const isCurr = (d.current_bucket_index !== null && d.current_bucket_index === idx) || idx === count - 1
+    return {
+      bucketKey: bk,
+      shortLabel: isPre ? '' : formatShortBucket(bl),
+      showLabel: !isPre && shouldShowTick(idx, count),
+      isCurrent: isCurr,
+      isPreSnapshot: isPre,
+    }
+  })
+
   const targetY =
     normalizedTarget.value !== null
       ? padTop + (1 - Math.max(0, Math.min(1, normalizedTarget.value / yCeiling))) * plotH
@@ -393,11 +428,51 @@ const lineChartModel = computed<{
 
   return {
     seriesLines,
-    xLabels: seriesLines[0]?.points ?? [],
+    xLabels,
     targetY,
+    preZoneWidth,
+    cutoffX,
   }
 })
 // ------------------------------------------------------------------ Ranked List Model (Horizontal Bar & Donut)
+
+interface MobileFunnelRow {
+  key: string
+  label: string
+  count: number
+  display: string
+  stepRateText: string
+  widthPct: number
+  color: string
+}
+
+const FUNNEL_BLUE_ALPHAS = [1, 0.84, 0.68, 0.56, 0.46, 0.38] as const
+
+const mobileFunnelRows = computed<MobileFunnelRow[]>(() => {
+  const steps = props.data?.funnel_steps ?? []
+  if (steps.length === 0) return []
+  const maxCount = Math.max(1, ...steps.map((s) => s.count))
+  return steps.map((step, idx) => {
+    let color: string
+    if (step.is_terminal && step.terminal_polarity === 'positive') {
+      color = 'hsl(var(--status-success-indicator))'
+    } else if (step.is_terminal && step.terminal_polarity === 'negative') {
+      color = 'hsl(var(--status-danger-indicator))'
+    } else {
+      const a = FUNNEL_BLUE_ALPHAS[idx] ?? 0.38
+      color = a >= 1 ? 'hsl(var(--brand-indicator))' : `hsl(var(--brand-indicator) / ${a})`
+    }
+    return {
+      key: step.key,
+      label: step.label,
+      count: step.count,
+      display: step.display,
+      stepRateText: idx === 0 ? '100%' : `${step.step_rate.toFixed(1)}%`,
+      widthPct: step.count > 0 ? Math.max(14, (step.count / maxCount) * 100) : 0,
+      color,
+    }
+  })
+})
 
 interface MobileRankRow {
   bucketKey: string
@@ -406,12 +481,14 @@ interface MobileRankRow {
   display: string
   sharePercent: number
   dotColor: string
+  tone: DashboardTone | null
   isHighlight: boolean
 }
 
 const rankedRows = computed<MobileRankRow[]>(() => {
   const d = props.data
   if (d === null || d.bucket_keys.length === 0) return []
+  const tones = d.bucket_tones ?? []
   const raw = d.bucket_keys.map((bk, idx) => {
     let total = 0
     for (const s of d.series) {
@@ -427,6 +504,7 @@ const rankedRows = computed<MobileRankRow[]>(() => {
       bucketLabel: d.bucket_labels[idx] ?? bk,
       value: total,
       display,
+      tone: tones[idx] ?? null,
     }
   })
   const grandTotal = Math.max(1, raw.reduce((acc, r) => acc + r.value, 0))
@@ -434,19 +512,20 @@ const rankedRows = computed<MobileRankRow[]>(() => {
   return raw.map((r, idx) => ({
     ...r,
     sharePercent: (r.value / grandTotal) * 100,
-    dotColor:
-      effectiveChartType.value === 'donut'
+    dotColor: isStageDuration.value
+      ? toneIndicatorColor(r.tone)
+      : effectiveChartType.value === 'donut'
         ? seriesColor(idx)
         : r.bucketLabel === '已赢单' || r.bucketLabel === '已完成' || r.bucketLabel === '签约中'
           ? seriesColor(3)
           : seriesColor(0),
-    isHighlight: idx === 0 && r.value === maxVal && raw.length > 1,
+    isHighlight: !isStageDuration.value && idx === 0 && r.value === maxVal && raw.length > 1,
   }))
 })
 
 const isAdditiveMetric = computed<boolean>(() => {
   const d = props.data
-  if (d === null || d.value_format === 'ratio') return false
+  if (d === null || d.value_format === 'ratio' || isStageDuration.value) return false
   const op = props.widget.config.metric_op
   return op !== 'avg' && op !== 'min' && op !== 'max'
 })
@@ -576,7 +655,24 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       </div>
 
       <span
-        v-if="
+        v-if="data?.status === 'ok' && data.header_badge !== null && data.header_badge !== undefined"
+        class="inline-flex shrink-0 items-center gap-1 rounded-pill px-2 py-0.5 text-caption font-medium tabular-nums"
+        :class="
+          data.header_badge.tone === 'neutral'
+            ? 'bg-muted text-muted-foreground'
+            : 'tone-surface'
+        "
+        :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
+      >
+        <span
+          v-if="data.header_badge.dot"
+          class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+          aria-hidden="true"
+        />
+        {{ data.header_badge.label }}
+      </span>
+      <span
+        v-else-if="
           (effectiveChartType === 'horizontal_bar' || effectiveChartType === 'donut') &&
           rankedSummaryBadge !== null &&
           data?.status === 'ok'
@@ -759,6 +855,25 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
               <stop offset="100%" stop-color="hsl(var(--brand-indicator))" stop-opacity="0" />
             </linearGradient>
           </defs>
+          <g v-if="lineChartModel.preZoneWidth > 0">
+            <rect
+              x="14"
+              y="14"
+              :width="lineChartModel.preZoneWidth"
+              height="96"
+              fill="hsl(var(--muted) / 0.72)"
+            />
+            <line
+              v-if="lineChartModel.cutoffX !== null"
+              :x1="lineChartModel.cutoffX"
+              y1="14"
+              :x2="lineChartModel.cutoffX"
+              y2="110"
+              stroke="hsl(var(--brand-indicator))"
+              stroke-width="1.2"
+              stroke-dasharray="3 2"
+            />
+          </g>
           <line
             v-if="lineChartModel.targetY !== null"
             x1="0"
@@ -800,17 +915,49 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
 
       <div class="mt-space-1.5 flex items-center justify-between px-space-1">
         <span
-          v-for="(pt, idx) in lineChartModel.xLabels"
+          v-for="pt in lineChartModel.xLabels"
           :key="pt.bucketKey"
           class="text-caption tabular-nums"
-          :class="idx === lineChartModel.xLabels.length - 1 ? 'font-semibold text-foreground' : 'text-muted-foreground'"
+          :class="pt.isCurrent ? 'font-semibold text-foreground' : 'text-muted-foreground'"
         >
           {{ pt.showLabel ? pt.shortLabel : '' }}
         </span>
       </div>
     </div>
 
-    <!-- 2C. Purpose-Built Mobile Ranked Breakdown List (Horizontal Bar & Donut, matches Design PNG 6 bottom card) -->
+    <!-- 2C. Mobile Conversion Funnel Card -->
+    <div
+      v-else-if="effectiveChartType === 'funnel' && mobileFunnelRows.length > 0"
+      class="mt-space-3 flex flex-col gap-space-2"
+    >
+      <button
+        v-for="step in mobileFunnelRows"
+        :key="step.key"
+        type="button"
+        class="flex min-h-11 w-full items-center gap-space-2.5 text-left transition-opacity active:opacity-80"
+        @click="handleDrilldown(step.key, step.label)"
+      >
+        <span class="w-16 shrink-0 truncate text-caption font-medium text-foreground">
+          {{ step.label }}
+        </span>
+        <div class="h-6 flex-1 overflow-hidden rounded-md bg-muted/70">
+          <div
+            v-if="step.widthPct > 0"
+            class="flex h-full items-center rounded-md px-2"
+            :style="{ width: `${step.widthPct}%`, backgroundColor: step.color }"
+          >
+            <span class="truncate text-caption font-semibold tabular-nums text-brand-foreground">
+              {{ step.count }}
+            </span>
+          </div>
+        </div>
+        <span class="w-12 shrink-0 text-right text-caption font-semibold tabular-nums text-foreground">
+          {{ step.stepRateText }}
+        </span>
+      </button>
+    </div>
+
+    <!-- 2D. Purpose-Built Mobile Ranked Breakdown List (Horizontal Bar / Dwell / Donut) -->
     <div v-else class="mt-space-2 flex flex-col divide-y divide-hairline">
       <button
         v-for="row in rankedRows"
@@ -827,7 +974,14 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
           />
           <span
             class="truncate text-body"
-            :class="row.isHighlight ? 'font-medium text-brand' : 'text-foreground'"
+            :class="
+              isStageDuration && (row.tone === 'danger' || row.tone === 'warning')
+                ? 'font-semibold'
+                : row.isHighlight
+                  ? 'font-medium text-brand'
+                  : 'text-foreground'
+            "
+            :data-tone="isStageDuration && (row.tone === 'danger' || row.tone === 'warning') ? row.tone : undefined"
           >
             {{ row.bucketLabel }}
           </span>
@@ -836,7 +990,14 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         <span class="flex shrink-0 items-center gap-space-2 tabular-nums">
           <span
             class="text-body font-semibold"
-            :class="row.isHighlight ? 'text-brand' : 'text-foreground'"
+            :class="
+              isStageDuration && (row.tone === 'danger' || row.tone === 'warning')
+                ? ''
+                : row.isHighlight
+                  ? 'text-brand'
+                  : 'text-foreground'
+            "
+            :data-tone="isStageDuration && (row.tone === 'danger' || row.tone === 'warning') ? row.tone : undefined"
           >
             {{ row.display }}
           </span>

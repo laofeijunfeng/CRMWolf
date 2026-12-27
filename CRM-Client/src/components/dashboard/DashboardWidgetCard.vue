@@ -84,16 +84,19 @@ const SERIES_PALETTE = [
 const legendItems = computed(() => {
   const d = props.data
   if (d === null || d.status !== 'ok') return []
-  if (d.chart_type === 'kpi' || d.chart_type === 'donut') return []
+  if (d.chart_type === 'kpi' || d.chart_type === 'donut' || d.chart_type === 'funnel') return []
   const hasPreviousPoints = d.series.some((s) =>
     s.points.some((pt) => pt.previous_value !== null && pt.previous_value !== undefined),
   )
   const showPreviousLegend =
-    props.widget.config.compare_previous && d.chart_type === 'line' && hasPreviousPoints
+    props.widget.config.compare_previous &&
+    (d.chart_type === 'line' || d.chart_type === 'bar') &&
+    d.series.length === 1 &&
+    hasPreviousPoints
   if (d.series.length <= 1 && !showPreviousLegend) return []
   const items = d.series.map((s, idx) => ({
     key: s.key,
-    label: s.label,
+    label: showPreviousLegend && s.key === '__single__' ? '本期' : s.label,
     color: SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))',
     dashed: false,
   }))
@@ -102,12 +105,11 @@ const legendItems = computed(() => {
       key: '__previous__',
       label: '上期',
       color: 'hsl(var(--muted-foreground))',
-      dashed: true,
+      dashed: d.chart_type === 'line',
     })
   }
   return items
 })
-
 const targetLegendText = computed<string | null>(() => {
   const d = props.data
   if (d === null || d.target_display === null || d.target_display === undefined || isKpi.value) {
@@ -243,6 +245,26 @@ function handleDragStart(event: DragEvent): void {
 
       <!-- Right actions: scope disclosure + fullscreen zoom + '...' menu -->
       <div class="flex shrink-0 items-center gap-1">
+        <!-- Header highlight badge (dwell bottleneck e.g. 即将签约 18.4 天 or snapshot cutoff 10-01 起留底) -->
+        <span
+          v-if="data !== null && data.status === 'ok' && data.header_badge !== null && data.header_badge !== undefined"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium tabular-nums"
+          :class="
+            data.header_badge.tone === 'neutral'
+              ? 'bg-muted text-muted-foreground'
+              : 'tone-surface'
+          "
+          :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
+          data-testid="widget-header-badge"
+        >
+          <span
+            v-if="data.header_badge.dot"
+            class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+            aria-hidden="true"
+          />
+          <span>{{ data.header_badge.label }}</span>
+        </span>
+
         <Tooltip v-if="data !== null && data.scope_clipped">
           <TooltipTrigger as-child>
             <span class="rounded-pill bg-muted px-space-2 py-0.5 text-caption text-muted-foreground">

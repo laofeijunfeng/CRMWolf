@@ -49,6 +49,7 @@ const OP_LABELS: Record<DashboardFilterOp, string> = {
   is_null: '为空',
   is_not_null: '不为空',
   relative_period: '在',
+  ever_entered: '曾经进入过',
 }
 
 const filterableFields = computed<DashboardFieldMeta[]>(() =>
@@ -250,7 +251,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             :model-value="cond.operator"
             @update:model-value="updateConditionOp(idx, String($event))"
           >
-            <SelectTrigger class="h-control-sm w-24 shrink-0 bg-card text-caption">
+            <SelectTrigger class="h-control-sm w-28 shrink-0 bg-card text-caption">
               <SelectValue placeholder="条件" />
             </SelectTrigger>
             <SelectContent>

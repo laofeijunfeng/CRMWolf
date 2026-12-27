@@ -56,8 +56,13 @@ const config = ref<DashboardWidgetConfig>({
   target_label: null,
   kpi_viz: 'none',
   subtitle: null,
+  stage_field: null,
+  stage_keys: [],
+  funnel_terminal_stage: null,
+  dwell_agg: 'avg',
+  dwell_only_active: false,
+  snapshot_split_mode: 'none',
 })
-
 const sourceTemplateKey = ref<string | null>(null)
 const initialSnapshot = ref<string>('')
 const initializing = ref<boolean>(true)
@@ -94,13 +99,14 @@ const boardName = computed<string>(() => {
 })
 
 const isPrimaryTemporal = computed<boolean>(() => {
+  const mode = config.value.analysis_mode ?? 'current_distribution'
+  if (mode === 'stage_advancement' || mode === 'historical_snapshot') return true
   const meta = dashboardStore.metadata
   if (meta === null || config.value.primary_dimension === null) return false
   const obj = meta.objects.find((o) => o.key === config.value.object_key)
   const dim = obj?.dimensions.find((d) => d.key === config.value.primary_dimension)
   return dim?.temporal === true
 })
-
 const TIME_GRAIN_OPTIONS: { value: DashboardTimeGrain; label: string }[] = [
   { value: 'week', label: '按周' },
   { value: 'month', label: '按月' },
@@ -119,25 +125,29 @@ const SERIES_PALETTE = [
 const previewLegend = computed(() => {
   const d = previewData.value
   if (d === null || d.status !== 'ok') return []
-  if (d.chart_type === 'kpi' || d.chart_type === 'donut') return []
-  if (d.series.length <= 1 && !config.value.compare_previous) return []
+  if (d.chart_type === 'kpi' || d.chart_type === 'donut' || d.chart_type === 'funnel') return []
+  const hasCompare =
+    config.value.compare_previous &&
+    (d.chart_type === 'line' || d.chart_type === 'bar') &&
+    d.series.length === 1 &&
+    d.series[0]?.points.some((p) => p.previous_value !== null && p.previous_value !== undefined) === true
+  if (d.series.length <= 1 && !hasCompare) return []
   const list = d.series.map((s, idx) => ({
     key: s.key,
-    label: s.label,
+    label: hasCompare && s.key === '__single__' ? '本期' : s.label,
     color: SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))',
     dashed: false,
   }))
-  if (config.value.compare_previous && d.chart_type === 'line') {
+  if (hasCompare) {
     list.push({
       key: '__previous__',
       label: '上期',
       color: 'hsl(var(--muted-foreground))',
-      dashed: true,
+      dashed: d.chart_type === 'line',
     })
   }
   return list
 })
-
 async function runPreviewQuery(): Promise<void> {
   if (previewAbort !== null) {
     previewAbort.abort()
@@ -462,27 +472,43 @@ function handleExportSummaryCsv(): void {
               </div>
             </div>
 
-            <!-- 按周 / 按月 / 按季 quick switcher (matches Design PNG 3) -->
-            <div
-              v-if="isPrimaryTemporal && config.chart_type !== 'kpi'"
-              class="inline-flex rounded-pill bg-[var(--surface-segmented)] p-0.5"
-              role="group"
-              aria-label="时间粒度切换"
-            >
-              <button
-                v-for="opt in TIME_GRAIN_OPTIONS"
-                :key="opt.value"
-                type="button"
-                class="h-control-sm rounded-pill px-space-3 text-caption font-medium transition-all"
-                :class="
-                  (config.time_grain ?? 'month') === opt.value
-                    ? 'bg-card text-foreground shadow-1'
-                    : 'text-muted-foreground hover:text-foreground'
-                "
-                @click="handleTimeGrainChange(opt.value)"
+            <div class="flex shrink-0 items-center gap-space-2">
+              <span
+                v-if="previewData?.header_badge"
+                class="tone-surface inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium"
+                :data-tone="previewData.header_badge.tone"
+                data-testid="chart-editor-header-badge"
               >
-                {{ opt.label }}
-              </button>
+                <span
+                  v-if="previewData.header_badge.dot"
+                  class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+                  aria-hidden="true"
+                />
+                {{ previewData.header_badge.label }}
+              </span>
+
+              <!-- 按周 / 按月 / 按季 quick switcher (matches Design PNG 3) -->
+              <div
+                v-if="isPrimaryTemporal && config.chart_type !== 'kpi'"
+                class="inline-flex rounded-pill bg-[var(--surface-segmented)] p-0.5"
+                role="group"
+                aria-label="时间粒度切换"
+              >
+                <button
+                  v-for="opt in TIME_GRAIN_OPTIONS"
+                  :key="opt.value"
+                  type="button"
+                  class="h-control-sm rounded-pill px-space-3 text-caption font-medium transition-all"
+                  :class="
+                    (config.time_grain ?? 'month') === opt.value
+                      ? 'bg-card text-foreground shadow-1'
+                      : 'text-muted-foreground hover:text-foreground'
+                  "
+                  @click="handleTimeGrainChange(opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
             </div>
           </div>
 

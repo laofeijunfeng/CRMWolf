@@ -14,7 +14,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type {
   ChartTemplateCategoryCount,
   ChartTemplateItemResponse,
-  DashboardChartType,
 } from '@/schemas/dashboard'
 import { useDashboardStore } from '@/stores/dashboard'
 import { confirmDelete } from '@/utils/confirmDialog'
@@ -129,7 +128,22 @@ function handleCustomizeSelected(): void {
   emit('customize-template', tpl)
 }
 
-function miniChartKind(item: ChartTemplateItemResponse): DashboardChartType {
+type TemplateThumbKind =
+  | 'funnel'
+  | 'stage_duration'
+  | 'historical_snapshot'
+  | 'bar'
+  | 'horizontal_bar'
+  | 'line'
+  | 'donut'
+  | 'kpi'
+
+function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
+  if (item.chart_type === 'funnel') return 'funnel'
+  if (item.config.analysis_mode === 'stage_duration') return 'stage_duration'
+  if (item.config.analysis_mode === 'historical_snapshot' && item.chart_type === 'line') {
+    return 'historical_snapshot'
+  }
   return item.chart_type
 }
 </script>
@@ -256,10 +270,66 @@ function miniChartKind(item: ChartTemplateItemResponse): DashboardChartType {
             >
               <!-- Visual mini chart thumbnail -->
               <div class="flex h-24 w-full items-center justify-center rounded-md bg-surface-inset px-space-4">
+                <!-- Conversion Funnel thumbnail (matches Design PNG 2 card 2) -->
+                <svg
+                  v-if="miniChartKind(item) === 'funnel'"
+                  viewBox="0 0 140 64"
+                  class="h-16 w-32"
+                  aria-hidden="true"
+                >
+                  <rect x="8" y="8" width="124" height="8" rx="4" fill="hsl(var(--brand-indicator))" />
+                  <rect x="8" y="21" width="90" height="8" rx="4" fill="hsl(var(--brand-indicator) / 0.8)" />
+                  <rect x="8" y="34" width="56" height="8" rx="4" fill="hsl(var(--brand-indicator) / 0.56)" />
+                  <rect x="8" y="47" width="38" height="8" rx="4" fill="hsl(var(--status-success-indicator))" />
+                </svg>
+
+                <!-- Stage Dwell Bottleneck thumbnail (matches Design PNG 2 card 3) -->
+                <svg
+                  v-else-if="miniChartKind(item) === 'stage_duration'"
+                  viewBox="0 0 140 64"
+                  class="h-16 w-32"
+                  aria-hidden="true"
+                >
+                  <rect x="8" y="8" width="42" height="8" rx="4" fill="hsl(var(--muted-foreground) / 0.55)" />
+                  <rect x="8" y="21" width="76" height="8" rx="4" fill="hsl(var(--status-warning-indicator))" />
+                  <rect x="8" y="34" width="120" height="8" rx="4" fill="hsl(var(--status-danger-indicator))" />
+                  <rect x="8" y="47" width="34" height="8" rx="4" fill="hsl(var(--muted-foreground) / 0.55)" />
+                </svg>
+
+                <!-- Historical Snapshot Trend thumbnail (matches Design PNG 2 card 4) -->
+                <svg
+                  v-else-if="miniChartKind(item) === 'historical_snapshot'"
+                  viewBox="0 0 140 64"
+                  class="h-16 w-32"
+                  aria-hidden="true"
+                >
+                  <rect x="8" y="8" width="34" height="46" rx="2" fill="hsl(var(--muted))" />
+                  <line
+                    x1="42"
+                    y1="8"
+                    x2="42"
+                    y2="54"
+                    stroke="hsl(var(--brand-indicator))"
+                    stroke-width="1.2"
+                    stroke-dasharray="3 2"
+                  />
+                  <path
+                    d="M42,46 L68,38 L94,30 L114,22 L130,14 L130,54 L42,54 Z"
+                    fill="hsl(var(--brand-indicator) / 0.14)"
+                  />
+                  <path
+                    d="M42,46 L68,38 L94,30 L114,22 L130,14"
+                    fill="none"
+                    stroke="hsl(var(--brand-indicator))"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+
                 <!-- Bar thumbnail -->
                 <svg
-                  v-if="miniChartKind(item) === 'bar'"
-                  viewBox="0 0 140 64"
+                  v-else-if="miniChartKind(item) === 'bar'"
                   class="h-16 w-32"
                   aria-hidden="true"
                 >

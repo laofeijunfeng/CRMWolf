@@ -91,8 +91,12 @@ from app.models.dashboard import (
     ChartTemplateScope,
     Dashboard,
     DashboardChartType,
+    DashboardDailySnapshot,
     DashboardShare,
     DashboardShareAccess,
+    DashboardSnapshotRun,
+    DashboardSnapshotRunStatus,
+    DashboardStatusTransition,
     DashboardTeamAccess,
     DashboardUserPin,
     DashboardWidget,
@@ -273,8 +277,12 @@ __all__ = [
     "CustomerVectorDocumentSyncStatus",
     "Dashboard",
     "DashboardChartType",
+    "DashboardDailySnapshot",
     "DashboardShare",
     "DashboardShareAccess",
+    "DashboardSnapshotRun",
+    "DashboardSnapshotRunStatus",
+    "DashboardStatusTransition",
     "DashboardTeamAccess",
     "DashboardUserPin",
     "DashboardWidget",
@@ -370,7 +378,9 @@ __all__ = [
     "WorkflowStatus",
 ]
 
-# Register transaction-scoped global search index listeners once all models are loaded.
+# Register transaction-scoped global search index & dashboard transition listeners once all models are loaded.
+from app.models.dashboard_hooks import register_dashboard_status_transition_hooks
 from app.services.global_search_index import register_global_search_listeners
 
 register_global_search_listeners()
+register_dashboard_status_transition_hooks()

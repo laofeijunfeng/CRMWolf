@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   FileSpreadsheet,
   Info,
@@ -107,6 +108,8 @@ interface PaperRowItem {
 
 const mobilePrimaryColKey = computed<string | null>(() => {
   const cols = data.value?.columns ?? []
+  const dwellCol = cols.find((c) => c.key === 'dwell_days')
+  if (dwellCol !== undefined) return dwellCol.key
   const amountCol = cols.find((c) => c.align === 'right')
   if (amountCol !== undefined) return amountCol.key
   const statusCol = cols.find((c) => c.key === 'status')
@@ -115,6 +118,9 @@ const mobilePrimaryColKey = computed<string | null>(() => {
   return second?.key ?? null
 })
 
+const isDwellDrilldown = computed<boolean>(
+  () => props.context?.config.analysis_mode === 'stage_duration',
+)
 const paperColumns = computed<PaperColumn[]>(() => {
   const cols = data.value?.columns ?? []
   if (isMobile.value) {
@@ -287,23 +293,45 @@ function handleEscape(event: KeyboardEvent): void {
         <div class="flex flex-wrap items-center justify-between gap-space-3">
           <div class="flex min-w-0 items-center gap-space-2.5">
             <span
-              class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]"
+              class="tone-surface inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+              :data-tone="isDwellDrilldown ? 'warning' : 'brand'"
               aria-hidden="true"
             >
-              <FileSpreadsheet class="h-4 w-4" />
+              <Clock v-if="isDwellDrilldown" class="h-4 w-4" />
+              <FileSpreadsheet v-else class="h-4 w-4" />
             </span>
             <h2 class="truncate text-title font-semibold text-foreground">
               {{ data?.title || context?.widgetTitle || '下钻明细' }}
             </h2>
             <span
-              v-if="data?.badge"
-              class="inline-flex shrink-0 items-center rounded-pill bg-[var(--status-danger-bg)] px-2.5 py-0.5 text-caption font-medium text-[var(--status-danger-fg)]"
+              v-if="data?.header_badge"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium tabular-nums"
+              :class="
+                data.header_badge.tone === 'neutral'
+                  ? 'bg-muted text-muted-foreground'
+                  : 'tone-surface'
+              "
+              :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
+              data-testid="drilldown-header-badge"
+            >
+              <span
+                v-if="data.header_badge.dot"
+                class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+                aria-hidden="true"
+              />
+              {{ data.header_badge.label }}
+            </span>
+            <span
+              v-else-if="data?.badge"
+              class="tone-surface inline-flex shrink-0 items-center rounded-pill px-2.5 py-0.5 text-caption font-medium tabular-nums"
+              data-tone="danger"
             >
               {{ data.badge }}
             </span>
             <span
               v-else-if="context?.bucketLabel"
-              class="inline-flex shrink-0 items-center rounded-pill bg-[var(--surface-tint-brand)] px-2.5 py-0.5 text-caption font-medium text-brand"
+              class="tone-surface inline-flex shrink-0 items-center rounded-pill px-2.5 py-0.5 text-caption font-medium"
+              data-tone="brand"
             >
               {{ context.bucketLabel }}
               <template v-if="context.seriesLabel"> · {{ context.seriesLabel }}</template>
@@ -395,7 +423,34 @@ function handleEscape(event: KeyboardEvent): void {
                       <div class="flex shrink-0 items-center justify-end gap-space-1.5">
                         <div class="flex flex-col items-end gap-0.5">
                           <span
-                            v-if="mobilePrimaryColKey !== null && mobilePrimaryColKey !== 'status'"
+                            v-if="
+                              mobilePrimaryColKey !== null &&
+                              item.raw.cell_tones?.[mobilePrimaryColKey] !== undefined
+                            "
+                            class="inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-caption font-semibold tabular-nums"
+                            :class="
+                              item.raw.cell_tones[mobilePrimaryColKey] === 'neutral'
+                                ? 'bg-muted text-foreground'
+                                : 'tone-surface'
+                            "
+                            :data-tone="
+                              item.raw.cell_tones[mobilePrimaryColKey] !== 'neutral'
+                                ? item.raw.cell_tones[mobilePrimaryColKey]
+                                : undefined
+                            "
+                          >
+                            <span
+                              v-if="
+                                item.raw.cell_tones[mobilePrimaryColKey] === 'danger' ||
+                                item.raw.cell_tones[mobilePrimaryColKey] === 'warning'
+                              "
+                              class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+                              aria-hidden="true"
+                            />
+                            {{ item.raw.cells[mobilePrimaryColKey] ?? '—' }}
+                          </span>
+                          <span
+                            v-else-if="mobilePrimaryColKey !== null && mobilePrimaryColKey !== 'status'"
                             class="text-caption font-semibold tabular-nums text-foreground"
                           >
                             {{ item.raw.cells[mobilePrimaryColKey] ?? '—' }}
@@ -433,6 +488,36 @@ function handleEscape(event: KeyboardEvent): void {
                             size="small"
                           />
                           <span v-else class="plist__clip text-caption text-foreground">
+                            {{ item.raw.cells[col.key] ?? '—' }}
+                          </span>
+                        </div>
+                        <!-- 语气胶囊列（如阶段停留天数色阶胶囊，匹配图 4） -->
+                        <div
+                          v-else-if="item.raw.cell_tones?.[col.key] !== undefined"
+                          class="flex items-center"
+                        >
+                          <span
+                            class="inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption tabular-nums"
+                            :class="
+                              item.raw.cell_tones[col.key] === 'neutral'
+                                ? 'bg-muted font-medium text-foreground'
+                                : 'tone-surface font-semibold'
+                            "
+                            :data-tone="
+                              item.raw.cell_tones[col.key] !== 'neutral'
+                                ? item.raw.cell_tones[col.key]
+                                : undefined
+                            "
+                            :data-cell-tone="item.raw.cell_tones[col.key]"
+                          >
+                            <span
+                              v-if="
+                                item.raw.cell_tones[col.key] === 'danger' ||
+                                item.raw.cell_tones[col.key] === 'warning'
+                              "
+                              class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
+                              aria-hidden="true"
+                            />
                             {{ item.raw.cells[col.key] ?? '—' }}
                           </span>
                         </div>
