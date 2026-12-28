@@ -72,7 +72,7 @@ function filterItems(): void {
   filterState.filtered.count = itemCount
 }
 
-watch([() => filterState.search, shouldFilter], () => {
+watch([(): string => filterState.search, shouldFilter], () => {
   filterItems()
 })
 
