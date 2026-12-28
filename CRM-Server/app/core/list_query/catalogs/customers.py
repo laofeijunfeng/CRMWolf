@@ -47,6 +47,24 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
 
+# 客户跨模块分析列权限门禁（Q3=A，与 business_journeys.JOURNEY_METRIC_FIELD_PERMISSIONS 对称）：
+# 无对应模块查看权限时，隐藏列、格值置空、拦截筛选/排序/导出，且不在列底汇总返回数值。
+CUSTOMER_METRIC_FIELD_PERMISSIONS: dict[str, tuple[str, tuple[str, str]]] = {
+    "open_opportunity_count": ("商机", ("opportunity:view:own", "opportunity:view:all")),
+    "open_opportunity_amount": ("商机", ("opportunity:view:own", "opportunity:view:all")),
+    "highest_opportunity_stage": ("商机", ("opportunity:view:own", "opportunity:view:all")),
+    "won_opportunity_count": ("商机", ("opportunity:view:own", "opportunity:view:all")),
+    "lost_opportunity_count": ("商机", ("opportunity:view:own", "opportunity:view:all")),
+    "total_contract_amount": ("合同", ("contract:view:own", "contract:view:all")),
+    "contract_count": ("合同", ("contract:view:own", "contract:view:all")),
+    "last_contract_signed_date": ("合同", ("contract:view:own", "contract:view:all")),
+    "total_paid_amount": ("回款", ("payment:view:own", "payment:view:all")),
+    "pending_payment_amount": ("回款", ("payment:view:own", "payment:view:all")),
+    "overdue_payment_amount": ("回款", ("payment:view:own", "payment:view:all")),
+    "payment_health_status": ("回款", ("payment:view:own", "payment:view:all")),
+}
+
+
 def _customer_product_name_expression() -> ColumnElement[Any]:
     return (
         select(Product.name)

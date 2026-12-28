@@ -22,12 +22,12 @@ def _ensure_can_manage_team_view(db: Session, team_id: int, user_id: int) -> Non
     from app.crud.permission import permission_crud
 
     permission_codes = {permission.code for permission in permission_crud.get_user_permissions(db, user_id, team_id)}
-    if "system:config" in permission_codes:
+    if permission_codes & {"view:team:manage", "system:config"}:
         return
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="您没有权限同步团队视图配置",
+        detail="您没有权限管理团队共享视图",
     )
 
 
@@ -118,6 +118,9 @@ def create_custom_view(
     if normalized_name == "":
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="视图名称不能为空")
 
+    if payload.scope == ViewPreferenceScope.TEAM.value:
+        _ensure_can_manage_team_view(db, team_id, current_user.id)
+
     preference = view_preference_crud.create_custom_view(
         db,
         team_id=team_id,
@@ -126,6 +129,7 @@ def create_custom_view(
         config=payload.config,
         actor_id=current_user.id,
         name=normalized_name,
+        scope=payload.scope,
     )
     item = _to_item(preference)
     if item is None:
@@ -148,19 +152,27 @@ def update_custom_view(
         if normalized_name == "":
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="视图名称不能为空")
 
-    preference = view_preference_crud.update_custom_view(
+    existing = view_preference_crud.get_custom_view_by_id(
         db,
         team_id=team_id,
         view_key=view_key,
-        user_id=current_user.id,
         preference_id=preference_id,
+    )
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义视图不存在")
+    if existing.scope == ViewPreferenceScope.TEAM.value:
+        _ensure_can_manage_team_view(db, team_id, current_user.id)
+    elif existing.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义视图不存在")
+
+    preference = view_preference_crud.update_custom_view_record(
+        db,
+        preference=existing,
         actor_id=current_user.id,
         name=normalized_name,
         config=payload.config,
         sort_order=payload.sort_order,
     )
-    if preference is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义视图不存在")
     item = _to_item(preference)
     if item is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="自定义视图更新失败")
@@ -175,16 +187,20 @@ def delete_custom_view(
     current_user=Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    deleted = view_preference_crud.delete_custom_view(
+    existing = view_preference_crud.get_custom_view_by_id(
         db,
         team_id=team_id,
         view_key=view_key,
-        user_id=current_user.id,
         preference_id=preference_id,
     )
-    if not deleted:
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义视图不存在")
+    if existing.scope == ViewPreferenceScope.TEAM.value:
+        _ensure_can_manage_team_view(db, team_id, current_user.id)
+    elif existing.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义视图不存在")
 
+    view_preference_crud.delete_custom_view_record(db, preference=existing)
 
 @router.put("/{view_key}", response_model=ViewPreferenceResponse)
 def save_view_preference(

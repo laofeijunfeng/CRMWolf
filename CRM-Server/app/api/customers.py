@@ -42,6 +42,10 @@ from app.core.list_query import (
 )
 from app.core.list_query.http import run_or_400 as _untyped_run_or_400
 from app.core.list_query.license_status import classify_license_status, license_expiry_text
+from app.core.list_query.catalogs.customers import CUSTOMER_METRIC_FIELD_PERMISSIONS
+from app.core.list_query.types import ListQueryContext
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import CUSTOMERS_SUMMARY_SPECS
 from app.crud.contract import contract_crud
 from app.crud.customer import contact_crud, customer_crud
 from app.crud.customer_member import customer_member_crud
@@ -104,6 +108,7 @@ from app.schemas.customer import (
 )
 from app.schemas.invoice import InvoiceApplicationResponse, InvoiceTitleResponse
 from app.schemas.list_export import CustomerListExportRequest
+from app.schemas.list_summary import CustomerListSummaryRequest, ListSummaryResponse
 from app.schemas.payment import PaymentPlanResponse
 from app.services.acquisition_source_service import (
     AcquisitionSourceError,
@@ -1579,6 +1584,52 @@ def _resolve_listed_customer_owner_id(
     return actual_owner_id, crud_scope, include_collaborated
 
 
+def _user_permission_codes(db: Session, user_id: int, team_id: int) -> set[str]:
+    from app.crud.permission import permission_crud
+
+    return {
+        p.code
+        for p in permission_crud.get_user_permissions(db, user_id, team_id)
+    }
+
+
+def _customer_metric_visibility(permission_codes: set[str] | None) -> tuple[bool, bool, bool]:
+    include_opportunity = permission_codes is None or bool(
+        permission_codes & {"opportunity:view:own", "opportunity:view:all"}
+    )
+    include_contract = permission_codes is None or bool(
+        permission_codes & {"contract:view:own", "contract:view:all"}
+    )
+    include_payment = permission_codes is None or bool(
+        permission_codes & {"payment:view:own", "payment:view:all"}
+    )
+    return include_opportunity, include_contract, include_payment
+
+
+def _require_customer_metric_field_access(
+    permission_codes: set[str],
+    filters: Sequence[Any],
+    sorts: Sequence[Any],
+    fields: Sequence[str] = (),
+) -> None:
+    """按客户跨模块分析指标筛选、排序或导出前，校验对应模块的查看权限。"""
+    referenced = [
+        *(flt.field for flt in filters),
+        *(sort.field for sort in sorts),
+        *fields,
+    ]
+    for field_name in referenced:
+        rule = CUSTOMER_METRIC_FIELD_PERMISSIONS.get(field_name)
+        if rule is None:
+            continue
+        module_label, required_codes = rule
+        if not (permission_codes & set(required_codes)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"无{module_label}查看权限，无法按该指标筛选、排序或导出",
+            )
+
+
 @router.get(
     "/", response_model=PaginatedResponse[CustomerListResponse],
     summary="查询客户列表",
@@ -1613,11 +1664,8 @@ def get_customers(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> PaginatedResponse[CustomerListResponse]:
-    from app.crud.permission import permission_crud
-
     # 获取用户权限码
-    user_permissions = permission_crud.get_user_permissions(db, current_user.id, team_id)
-    permission_codes = {p.code for p in user_permissions}
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
 
     # 检查是否有 view:all 权限
     has_view_all = "customer:view:all" in permission_codes
@@ -1625,6 +1673,11 @@ def get_customers(
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
         sorts_raw=sorts,
+    )
+    _require_customer_metric_field_access(
+        permission_codes,
+        parsed_filters or (),
+        parsed_sorts or (),
     )
     _reject_unknown_customer_scope(scope)
 
@@ -1674,7 +1727,9 @@ def get_customers(
         sorts=parsed_sorts,
     ))
 
-    result = _build_customer_list_responses(db, customers, team_id)
+    result = _build_customer_list_responses(
+        db, customers, team_id, permission_codes=permission_codes
+    )
 
     page = skip // limit + 1
     total_pages = (total + limit - 1) // limit if total > 0 else 0
@@ -1687,7 +1742,13 @@ def get_customers(
     )
 
 
-def _build_customer_list_responses(db: Session, customers: list[Customer], team_id: int) -> list[CustomerListResponse]:
+def _build_customer_list_responses(
+    db: Session,
+    customers: list[Customer],
+    team_id: int,
+    *,
+    permission_codes: set[str] | None = None,
+) -> list[CustomerListResponse]:
     """Batch-project customer ORM rows into list responses with display info."""
     result = []
     owner_ids = {c.owner_id for c in customers if c.owner_id}
@@ -1839,6 +1900,9 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
     )
     license_cards = load_customer_license_cards(db, team_id, customer_ids, today=business_now().date())
     empty_cards = CustomerLicenseCards(items=[], product_names=[])
+    include_opportunity, include_contract, include_payment = _customer_metric_visibility(
+        permission_codes
+    )
 
     for customer in customers:
         derived = derived_statuses.get(int(customer.id))
@@ -1882,7 +1946,11 @@ def _build_customer_list_responses(db: Session, customers: list[Customer], team_
             'derived_status': derived.status.value if derived else None,
             'derived_status_label': CUSTOMER_DERIVED_STATUS_LABELS[derived.status] if derived else None,
             'derived_stage_hint': derived.stage_hint if derived else None,
-            **(analysis_rollups.get(int(customer.id)) or CustomerAnalysisRollup()).to_response_dict(),
+            **(analysis_rollups.get(int(customer.id)) or CustomerAnalysisRollup()).to_response_dict(
+                include_opportunity=include_opportunity,
+                include_contract=include_contract,
+                include_payment=include_payment,
+            ),
         }
         result.append(CustomerListResponse(**customer_dict))
 
@@ -1989,23 +2057,22 @@ def _customer_export_file_stem(tab: str) -> str:
     return "客户列表-公海客户" if tab == "public" else "客户列表-全部客户"
 
 
-def _resolve_customer_export_query(
-    request: CustomerListExportRequest,
+def _resolve_customer_tab_query(
+    *,
+    tab: str,
+    search: str | None,
+    filters: list[FilterCondition],
+    sorts: list[SortCondition],
     team_id: int,
     current_user: User,
     db: Session,
+    permission_codes: set[str],
 ) -> OrmQuery[Customer]:
-    from app.crud.permission import permission_crud
-
-    permission_codes = {
-        p.code
-        for p in permission_crud.get_user_permissions(db, current_user.id, team_id)
-    }
     has_view_all = "customer:view:all" in permission_codes
 
-    if request.tab == "public":
+    if tab == "public":
         enforce_owner_view_scope(
-            request.filters,
+            filters,
             current_user_id=str(current_user.id),
             has_view_all=has_view_all,
             permission_detail=_CUSTOMER_OWNER_PERMISSION_DETAIL,
@@ -2014,17 +2081,17 @@ def _resolve_customer_export_query(
         return customer_crud.build_public_list_query(
             db,
             team_id=team_id,
-            search=request.search,
-            filters=request.filters,
-            sorts=request.sorts,
+            search=search,
+            filters=filters,
+            sorts=sorts,
         )
 
-    export_scope = _CUSTOMER_PAGE_SCOPE if request.tab == "all" else request.tab
+    query_scope = _CUSTOMER_PAGE_SCOPE if tab == "all" else tab
     crud_scope, include_collaborated, default_to_self = _customer_population_flags(
-        export_scope, has_view_all=has_view_all,
+        query_scope, has_view_all=has_view_all,
     )
     owner_id = enforce_owner_view_scope(
-        request.filters,
+        filters,
         current_user_id=str(current_user.id),
         has_view_all=has_view_all,
         permission_detail=_CUSTOMER_OWNER_PERMISSION_DETAIL,
@@ -2037,9 +2104,40 @@ def _resolve_customer_export_query(
         scope=crud_scope,
         current_user_id=str(current_user.id),
         include_collaborated=include_collaborated,
+        search=search,
+        filters=filters,
+        sorts=sorts,
+    )
+
+
+def _resolve_customer_export_query(
+    request: CustomerListExportRequest,
+    team_id: int,
+    current_user: User,
+    db: Session,
+    *,
+    permission_codes: set[str] | None = None,
+) -> OrmQuery[Customer]:
+    effective_permissions = (
+        _user_permission_codes(db, current_user.id, team_id)
+        if permission_codes is None
+        else permission_codes
+    )
+    _require_customer_metric_field_access(
+        effective_permissions,
+        request.filters,
+        request.sorts,
+        request.fields,
+    )
+    return _resolve_customer_tab_query(
+        tab=request.tab,
         search=request.search,
         filters=request.filters,
         sorts=request.sorts,
+        team_id=team_id,
+        current_user=current_user,
+        db=db,
+        permission_codes=effective_permissions,
     )
 
 
@@ -2047,11 +2145,15 @@ def _iter_customer_export_rows(
     stream: Iterable[Customer],
     team_id: int,
     projection_session_factory: Callable[[], Session] = SessionLocal,
+    *,
+    permission_codes: set[str] | None = None,
 ) -> Iterator[dict[str, object]]:
     for batch in iter_batches(stream, 500):
         projection_db = projection_session_factory()
         try:
-            for item in _build_customer_list_responses(projection_db, batch, team_id):
+            for item in _build_customer_list_responses(
+                projection_db, batch, team_id, permission_codes=permission_codes
+            ):
                 yield _customer_export_row(item)
         finally:
             projection_db.close()
@@ -2069,9 +2171,19 @@ def export_customers(
     current_user: User = _user_dependency,
     db: Session = _db_dependency,
 ) -> FileResponse:
-    query = run_or_400(lambda: _resolve_customer_export_query(request, team_id, current_user, db))
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
+    query = run_or_400(
+        lambda: _resolve_customer_export_query(
+            request, team_id, current_user, db, permission_codes=permission_codes
+        )
+    )
     stream = query.enable_eagerloads(False).execution_options(stream_results=True).yield_per(500)
-    rows = _iter_customer_export_rows(stream, team_id, projection_session_factory=SessionLocal)
+    rows = _iter_customer_export_rows(
+        stream,
+        team_id,
+        projection_session_factory=SessionLocal,
+        permission_codes=permission_codes,
+    )
     generated = run_list_export_or_400(lambda: create_list_export_file(
         catalog=CUSTOMERS_LIST_EXPORT_CATALOG,
         selected_keys=request.fields,
@@ -2079,6 +2191,67 @@ def export_customers(
         file_stem=_customer_export_file_stem(request.tab),
     ))
     return list_export_file_response(generated)
+
+
+@router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总客户列表",
+    description="按当前筛选条件汇总全部匹配客户的列底统计",
+)
+def summarize_customers(
+    payload: CustomerListSummaryRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ListSummaryResponse:
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
+    if payload.tab == "public":
+        if not (permission_codes & {"customer:view:own", "customer:view:all", "customer:claim"}):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="没有权限查看公海客户汇总",
+            )
+    elif not (permission_codes & {"customer:view:own", "customer:view:all"}):
+        has_membership = (
+            db.query(CustomerMember.id)
+            .filter(
+                CustomerMember.team_id == team_id,
+                CustomerMember.user_id == str(current_user.id),
+                CustomerMember.is_active.is_(True),
+            )
+            .first()
+            is not None
+        )
+        if not has_membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="没有权限查看客户列表汇总",
+            )
+    _require_customer_metric_field_access(permission_codes, payload.filters, ())
+    query = run_or_400(
+        lambda: _resolve_customer_tab_query(
+            tab=payload.tab,
+            search=payload.search,
+            filters=payload.filters,
+            sorts=[],
+            team_id=team_id,
+            current_user=current_user,
+            db=db,
+            permission_codes=permission_codes,
+        )
+    )
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(
+            db=db,
+            team_id=team_id,
+            current_user_id=str(current_user.id),
+        ),
+        specs=CUSTOMERS_SUMMARY_SPECS,
+        permission_codes=permission_codes,
+    )
 
 
 @router.get(
@@ -2428,6 +2601,10 @@ def get_customer(
                 'secondary_name': industry.name if industry.level == 2 else None
             }
     
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
+    include_opportunity, include_contract, include_payment = _customer_metric_visibility(
+        permission_codes
+    )
     detail_rollup = load_customer_analysis_rollups(
         db,
         team_id,
@@ -2451,7 +2628,11 @@ def get_customer(
         "licenses": license_cards.items if license_cards is not None else [],
         "product_names": license_cards.product_names if license_cards is not None else [],
         **_derived_status_payload(db, customer),
-        **detail_rollup.to_response_dict(),
+        **detail_rollup.to_response_dict(
+            include_opportunity=include_opportunity,
+            include_contract=include_contract,
+            include_payment=include_payment,
+        ),
     }
 
     return CustomerDetailResponse.model_validate(dict(
@@ -3061,10 +3242,15 @@ def get_public_customers(
     current_user: User = _user_dependency,
     db: Session = _db_dependency
 ) -> PaginatedResponse[CustomerResponse]:
-    del current_user
+    permission_codes = _user_permission_codes(db, current_user.id, team_id)
     parsed_filters, parsed_sorts = optional_request_list_query(
         filters_raw=filters,
         sorts_raw=sorts,
+    )
+    _require_customer_metric_field_access(
+        permission_codes,
+        parsed_filters or (),
+        parsed_sorts or (),
     )
     customers, total = run_or_400(lambda: customer_crud.get_public_customers(
         db, team_id=team_id, skip=skip, limit=limit,
@@ -3075,7 +3261,12 @@ def get_public_customers(
     page = skip // limit + 1
     total_pages = (total + limit - 1) // limit if total > 0 else 0
     return PaginatedResponse[CustomerResponse](
-        items=cast("list[CustomerResponse]", _build_customer_list_responses(db, customers, team_id)),
+        items=cast(
+            "list[CustomerResponse]",
+            _build_customer_list_responses(
+                db, customers, team_id, permission_codes=permission_codes
+            ),
+        ),
         total=total,
         page=page,
         page_size=limit,

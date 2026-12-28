@@ -6,6 +6,15 @@ export type ViewPreferenceScope = 'personal' | 'team'
 
 export type ViewDisplayMode = 'table' | 'board'
 
+export type SummaryMetric =
+  | 'sum'
+  | 'avg'
+  | 'max'
+  | 'min'
+  | 'empty_count'
+  | 'filled_count'
+  | 'none'
+
 export interface ViewPreferenceColumn {
   key: string
   order?: number | null | undefined
@@ -21,6 +30,7 @@ export interface ViewPreferenceConfig {
   filters?: Record<string, unknown>[] | undefined
   density?: string | null | undefined
   display_mode?: ViewDisplayMode | null | undefined
+  summaries?: Record<string, SummaryMetric> | undefined
 }
 
 export interface ViewPreferenceItem {
@@ -63,6 +73,7 @@ export interface ViewPreferenceCustomViewListResponse {
 export interface ViewPreferenceCustomViewCreateRequest {
   config: ViewPreferenceConfig
   name: string
+  scope?: ViewPreferenceScope | undefined
 }
 
 export interface ViewPreferenceCustomViewUpdateRequest {
@@ -72,6 +83,15 @@ export interface ViewPreferenceCustomViewUpdateRequest {
 }
 
 const ViewPreferenceScopeSchema = z.enum(['personal', 'team'])
+export const SummaryMetricSchema = z.enum([
+  'sum',
+  'avg',
+  'max',
+  'min',
+  'empty_count',
+  'filled_count',
+  'none',
+])
 const ViewPreferenceConfigSchema: z.ZodType<ViewPreferenceConfig, z.ZodTypeDef, unknown> = z.object({
   version: z.number(),
   columns: z.array(z.object({
@@ -88,6 +108,7 @@ const ViewPreferenceConfigSchema: z.ZodType<ViewPreferenceConfig, z.ZodTypeDef, 
     (val) => (val === 'chart' ? 'table' : val),
     z.enum(['table', 'board']).nullable().optional(),
   ),
+  summaries: z.record(z.string(), SummaryMetricSchema).optional().default({}),
 })
 const ViewPreferenceItemSchema: z.ZodType<ViewPreferenceItem, z.ZodTypeDef, unknown> = z.object({
   id: z.number(),

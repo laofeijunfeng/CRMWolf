@@ -30,7 +30,12 @@ from app.core.list_export import (
     list_export_file_response,
     run_list_export_or_400,
 )
-from app.core.list_query import optional_request_list_query, run_or_400
+from app.core.list_query import ListQueryContext, optional_request_list_query, run_or_400
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import (
+    PAYMENT_PLANS_SUMMARY_SPECS,
+    PAYMENT_RECORDS_SUMMARY_SPECS,
+)
 from app.crud.approval import approval_crud
 from app.crud.customer_member import customer_member_crud
 from app.crud.payment import (
@@ -51,6 +56,11 @@ from app.models.payment import PaymentConfirmationStatus, PaymentPlan, PaymentPl
 from app.models.user import User
 from app.schemas.command import CommandEffect, CommandExecutionResponse, CommandResource
 from app.schemas.list_export import PaymentPlanListExportRequest, PaymentRecordListExportRequest
+from app.schemas.list_summary import (
+    ListSummaryResponse,
+    PaymentPlanListSummaryRequest,
+    PaymentRecordListSummaryRequest,
+)
 from app.schemas.payment import (
     ContractPaymentSummary,
     PaginatedResponse,
@@ -1171,6 +1181,36 @@ def export_payment_plans(
     return list_export_file_response(generated)
 
 
+@router.post(
+    "/payment-plans/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总回款计划列表统计指标",
+    description="按当前筛选条件统计全部匹配回款计划的列汇总指标",
+)
+def summarize_payment_plans(
+    payload: PaymentPlanListSummaryRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ListSummaryResponse:
+    current_user_id = _payment_view_own_user_id(db, current_user, team_id)
+    query = run_or_400(lambda: payment_plan_crud.build_list_query(
+        db,
+        team_id=team_id,
+        status=PAYMENT_PLAN_TAB_STATUS.get(payload.tab),
+        current_user_id=current_user_id,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=[],
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=current_user_id),
+        specs=PAYMENT_PLANS_SUMMARY_SPECS,
+    )
+
+
 
 @router.get(
     "/payment-plans/badge-counts",
@@ -2068,6 +2108,36 @@ def resolve_payment_record(
             detail="回款登记结果尚未确认",
         )
     return _payment_record_detail_response(record, team_id, current_user, db, authorized=True)
+
+
+@router.post(
+    "/payment-records/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总回款记录列表统计指标",
+    description="按当前筛选条件统计全部匹配回款记录的列汇总指标",
+)
+def summarize_payment_records(
+    payload: PaymentRecordListSummaryRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ListSummaryResponse:
+    current_user_id = _payment_view_own_user_id(db, current_user, team_id)
+    query = run_or_400(lambda: payment_record_crud.build_list_query(
+        db,
+        team_id=team_id,
+        approval_status=PAYMENT_RECORD_TAB_APPROVAL_STATUS.get(payload.tab),
+        current_user_id=current_user_id,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=[],
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=current_user_id),
+        specs=PAYMENT_RECORDS_SUMMARY_SPECS,
+    )
 
 
 

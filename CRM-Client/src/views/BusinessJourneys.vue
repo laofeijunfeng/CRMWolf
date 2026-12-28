@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
-import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import BusinessJourneyBoardView from '@/components/business-journey/BusinessJourneyBoardView.vue'
@@ -12,9 +12,13 @@ import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import { createBusinessJourneyListFields } from '@/components/business-journey/businessJourneyListFields'
 import { ensureBusinessJourneyMetricColumns } from '@/components/business-journey/businessJourneyMetrics'
+import { projectListFieldCatalog } from '@/components/crmwolf/listFieldCatalog'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -24,6 +28,7 @@ import type {
 } from '@/schemas/dealJourney'
 import { useHeaderStore } from '@/stores/header'
 import { usePermissionStore } from '@/stores/permissions'
+import { useUserStore } from '@/stores/user'
 import type { FeedbackError } from '@/types/feedback'
 import { serializeListQuery } from '@/utils/listQuery'
 import { handleApiError } from '@/utils/errorHandler'
@@ -33,7 +38,11 @@ usePageTitle()
 
 const headerStore = useHeaderStore()
 const permissionStore = usePermissionStore()
+const userStore = useUserStore()
 const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
+const canViewAllBusinessJourneys = computed(() =>
+  permissionStore.hasAnyPermission(['opportunity:view:all', 'customer:view:all']),
+)
 const copyDialogOpen = ref(false)
 const copySourceOpportunity = ref<Opportunity | null>(null)
 const activeTab = ref<string>('all')
@@ -43,6 +52,7 @@ const effectiveDisplayMode = computed<ViewDisplayMode>(() => (isMobile.value ? '
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 const search = ref('')
 const ownerOptions = ref<{ value: string; label: string }[]>([])
 
@@ -91,6 +101,12 @@ const fields = computed(() =>
     paymentView: permissionStore.hasAnyPermission(['payment:view:own', 'payment:view:all'])
   })
 )
+const projectedFields = computed(() => projectListFieldCatalog(fields.value))
+const filterFields = computed(() => projectedFields.value.filterFields)
+const sortFields = computed(() => projectedFields.value.sortFields)
+const columnPreferenceMode = computed<'default' | 'custom'>(() =>
+  isCustomFilterViewTab(activeTab.value) ? 'custom' : 'default'
+)
 // 已保存的视图里没有新增的三个金额列时，展示时补在「商机金额」之后；不回写视图。
 const tableColumns = computed<ViewPreferenceConfig['columns']>(() =>
   ensureBusinessJourneyMetricColumns(activeColumns.value)
@@ -99,8 +115,11 @@ const tableColumns = computed<ViewPreferenceConfig['columns']>(() =>
 // DataTable 在列配置对象变化时会把同一份列回显回来；回显不是用户修改，不写回 activeColumns，
 // 否则视图应用期间的快照比较会把它当成一次字段配置修改。
 function handleColumnConfigCurrentChange(config: ViewPreferenceConfig): void {
-  if (config.columns === tableColumns.value) return
-  activeColumns.value = config.columns
+  if (isCustomFilterViewTab(activeTab.value)) return
+  if (config.columns !== tableColumns.value) {
+    activeColumns.value = config.columns
+  }
+  activeSummaries.value = { ...(config.summaries ?? {}) }
 }
 const requestTab = computed<BusinessJourneyTab>(() =>
   isCustomFilterViewTab(activeTab.value)
@@ -216,8 +235,26 @@ function invalidateInactiveProjection(nextMode: ViewDisplayMode): void {
   }
 }
 
-function refreshActiveProjection(): Promise<boolean> {
+const listSummaryEnabled = computed(() => effectiveDisplayMode.value === 'table')
+const listSummary = useListSummary({
+  resource: 'business_journeys',
+  enabled: listSummaryEnabled,
+  getRequest: () => ({
+    tab: requestTab.value,
+    search: search.value.trim() || null,
+    filters: activeFilters.value,
+  }),
+})
+
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'amount', label: '商机金额合计', metric: 'sum', compact: true },
+  { apiKey: 'contract_amount', label: '合同金额合计', metric: 'sum', compact: true },
+  { apiKey: 'cumulative_progress_percent', label: '平均累计进度', metric: 'avg' },
+]
+
+function refreshActiveProjection(options?: { forceSummary?: boolean }): Promise<boolean> {
   if (effectiveDisplayMode.value === 'board') return loadBoard()
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
   return loadTable()
 }
 
@@ -227,18 +264,32 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
+  activeSummaries,
   activeDisplayMode: displayMode,
   persistDisplayMode: false,
   builtInDisplayMode: 'table',
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields: fields.value,
+    hasViewAll: canViewAllBusinessJourneys.value,
+    currentUserId: userStore.userInfo?.id,
+    ownerFieldKey: 'owner_id',
+  }),
   getBuiltInPreset: tabKey => ({ filters: builtInFilters[tabKey] ?? [] }),
   refresh: refreshActiveProjection,
   onViewApplySuccess: tabKey => headerStore.setActiveTab(tabKey)
 })
 
 watch(effectiveDisplayMode, (nextMode, previousMode) => {
-  if (nextMode !== previousMode) invalidateInactiveProjection(nextMode)
+  if (nextMode !== previousMode) {
+    invalidateInactiveProjection(nextMode)
+    if (nextMode === 'table') {
+      void listSummary.refresh()
+    }
+  }
 }, { flush: 'sync' })
-
 watch(isMobile, (mobile) => {
   if (mobile && displayMode.value !== 'table' && tableItems.value.length === 0) {
     void loadTable()
@@ -326,6 +377,17 @@ function handleColumnConfigReset(): void {
   void customFilterViews.saveActiveCustomViewColumns([])
 }
 
+function handleSummaryChange(summaries: Record<string, SummaryMetric>): void {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
+  }
+}
+
+function handleTableRetry(): void {
+  void refreshActiveProjection({ forceSummary: true })
+}
 function handlePageChange(page: number): void {
   pagination.current = page
   void loadTable()
@@ -411,7 +473,7 @@ async function handleCustomerDetailVisibleChange(visible: boolean): Promise<void
 }
 
 function refreshJourneyProjection(): void {
-  void refreshActiveProjection()
+  void refreshActiveProjection({ forceSummary: true })
 }
 
 async function handleCopyJourney(row: BusinessJourneyListItem): Promise<void> {
@@ -453,7 +515,7 @@ watchEffect(() => {
 onMounted(() => {
   void fetchOwnerOptions()
   void customFilterViews.loadCustomViews()
-  void loadTable()
+  void refreshActiveProjection()
 })
 </script>
 
@@ -470,6 +532,7 @@ onMounted(() => {
       :filters="activeFilters"
       :sorts="activeSorts"
       :columns="tableColumns"
+      :column-preference-mode="columnPreferenceMode"
       :search="search"
       :display-mode="effectiveDisplayMode"
       :content-hidden="effectiveDisplayMode !== 'table'"
@@ -479,9 +542,22 @@ onMounted(() => {
       :filter-view-save-loading="customFilterViews.saving.value"
       :view-save-loading="customFilterViews.saving.value"
       :can-copy-opportunity="canCreateOpportunity"
+      :active-view-scope="customFilterViews.activeViewScope.value"
+      :active-view-name="customFilterViews.activeViewName.value"
+      :can-manage-team-view="customFilterViews.canManageTeamView.value"
+      :team-view-dirty="customFilterViews.isTeamViewDirty.value"
+      :team-view-dirty-summary="customFilterViews.teamViewDirtySummary.value"
+      :update-team-view-loading="customFilterViews.updatingTeamView.value"
+      :summary-enabled="effectiveDisplayMode === 'table'"
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="条"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
-      @retry="loadTable"
+      @retry="handleTableRetry"
       @row-click="handleRowClick"
       @copy-row="handleCopyJourney"
       @load-more="handleLoadMore"
@@ -500,6 +576,11 @@ onMounted(() => {
       @update:search="search = $event"
       @search-apply="handleSearchApply"
       @search-clear="handleSearchClear"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs
@@ -517,7 +598,7 @@ onMounted(() => {
           tooltip="刷新"
           aria-label="刷新"
           :disabled="activeProjectionLoading"
-          @click="refreshActiveProjection"
+          @click="refreshActiveProjection({ forceSummary: true })"
         >
           <RefreshCw
             class="size-4"

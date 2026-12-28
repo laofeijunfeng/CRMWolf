@@ -49,7 +49,9 @@ import {
   Pencil,
   Pin,
   Plus,
+  RefreshCw,
   Trash2,
+  Users,
 } from 'lucide-vue-next'
 import type { CustomViewTemplate } from '@/composables/useCustomFilterViews'
 import type { ListFilterField } from './listFilterTypes'
@@ -112,7 +114,7 @@ const TAB_LIST_GAP = 6
 const SHELL_GAP = 4
 const ADD_VIEW_BTN_WIDTH = 32
 const OVERFLOW_BTN_RESERVE = 68
-
+const DIVIDER_FALLBACK_WIDTH = 9
 // ==================== Computed ====================
 const activeTabKey = computed(() => props.activeTab)
 const resolvedFilterFields = computed<ListFilterField[]>(() =>
@@ -136,8 +138,32 @@ const hasActiveOverflowTab = computed(() =>
   overflowTabs.value.some((tab) => tab.key === activeTabKey.value)
 )
 // ==================== Methods ====================
+type NormalizedTabScope = 'built-in' | 'team' | 'personal'
+
 function isCustomView(tab: TabItem): boolean {
-  return tab.viewKind === 'custom' || tab.isCustomView === true
+  return (
+    tab.viewKind === 'custom'
+    || tab.isCustomView === true
+    || tab.viewScope === 'team'
+    || tab.viewScope === 'personal'
+  )
+}
+
+function getTabScope(tab: TabItem): NormalizedTabScope {
+  if (tab.viewScope !== undefined) return tab.viewScope
+  return isCustomView(tab) ? 'personal' : 'built-in'
+}
+
+function isTeamView(tab: TabItem): boolean {
+  return getTabScope(tab) === 'team'
+}
+
+function shouldShowDividerBefore(tabs: readonly TabItem[], index: number): boolean {
+  if (index <= 0) return false
+  const prev = tabs[index - 1]
+  const curr = tabs[index]
+  if (prev === undefined || curr === undefined) return false
+  return getTabScope(prev) !== getTabScope(curr)
 }
 
 function handleTabChange(key: string): void {
@@ -153,7 +179,6 @@ function hasBadge(badge: number | string | undefined): boolean {
 function hasCustomMenu(tab: TabItem): boolean {
   return props.showCustomMenu && isCustomView(tab)
 }
-
 function getTabFilterSummary(tab: TabItem): FilterSummaryItem[] {
   if (tab.filterSummary !== undefined) return tab.filterSummary
   if (tab.filterConditions !== undefined && tab.filterConditions.length > 0 && resolvedFilterFields.value.length > 0) {
@@ -253,6 +278,11 @@ function closeTabOverlays(): void {
   overflowOpen.value = false
 }
 
+function handleUpdateFromCurrent(tab: TabItem): void {
+  closeTabOverlays()
+  tab.onUpdateFromCurrent?.()
+}
+
 function handleRename(tab: TabItem): void {
   closeTabOverlays()
   tab.onRename?.()
@@ -272,7 +302,6 @@ function handleDelete(tab: TabItem): void {
   closeTabOverlays()
   tab.onDelete?.()
 }
-
 function handleOverflowSelect(tab: TabItem): void {
   if (tab.disabled === true) return
   overflowMenuTabKey.value = null
@@ -298,6 +327,23 @@ function handleOverflowMenuOpenChange(tabKey: string, open: boolean): void {
   }
 }
 
+function getMeasuredWidth(el: HTMLElement): number {
+  return Math.ceil(el.getBoundingClientRect().width || el.offsetWidth)
+}
+
+function getMeasuredDividerOuterWidth(el: HTMLElement | undefined): number {
+  if (!el) return DIVIDER_FALLBACK_WIDTH
+  const rectWidth = getMeasuredWidth(el)
+  if (rectWidth <= 0) return DIVIDER_FALLBACK_WIDTH
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(el)
+    const marginLeft = Number.parseFloat(style.marginLeft) || 0
+    const marginRight = Number.parseFloat(style.marginRight) || 0
+    return Math.ceil(rectWidth + marginLeft + marginRight)
+  }
+  return rectWidth
+}
+
 function recalculateVisibleTabs(): void {
   if (!props.showCustomMenu) {
     visibleTabCount.value = null
@@ -316,23 +362,34 @@ function recalculateVisibleTabs(): void {
     return
   }
 
-  const itemEls = Array.from(measureEl.children) as HTMLElement[]
-  if (itemEls.length !== props.tabs.length) {
+  const tabEls = Array.from(measureEl.querySelectorAll<HTMLElement>('.tabs-measure-item'))
+  if (tabEls.length !== props.tabs.length) {
     visibleTabCount.value = null
     return
   }
 
-  const itemWidths = itemEls.map((el) => Math.ceil(el.getBoundingClientRect().width || el.offsetWidth))
+  const itemWidths = tabEls.map((el) => getMeasuredWidth(el))
   if (itemWidths.every((w) => w <= 0)) {
     visibleTabCount.value = null
     return
   }
 
+  const dividerEls = Array.from(measureEl.querySelectorAll<HTMLElement>('.top-bar-tabs-divider'))
+  let dividerCursor = 0
+  const dividerWidths = props.tabs.map((_, idx) => {
+    if (!shouldShowDividerBefore(props.tabs, idx)) return 0
+    const dividerEl = dividerEls[dividerCursor]
+    dividerCursor += 1
+    return getMeasuredDividerOuterWidth(dividerEl)
+  })
+
   const addReserve = showAddViewButton.value ? ADD_VIEW_BTN_WIDTH + SHELL_GAP : 0
-  const totalTabsWidth = itemWidths.reduce(
-    (sum, width, idx) => sum + width + (idx > 0 ? TAB_LIST_GAP : 0),
-    0
-  )
+  const totalTabsWidth = itemWidths.reduce((sum, width, idx) => {
+    if (idx === 0) return width
+    const dividerWidth = dividerWidths[idx] ?? 0
+    const separatorWidth = dividerWidth > 0 ? TAB_LIST_GAP + dividerWidth + TAB_LIST_GAP : TAB_LIST_GAP
+    return sum + separatorWidth + width
+  }, 0)
 
   if (totalTabsWidth <= containerWidth - addReserve) {
     visibleTabCount.value = null
@@ -345,8 +402,15 @@ function recalculateVisibleTabs(): void {
   const budget = Math.max(0, containerWidth - addReserve - overflowReserve)
   let used = 0
   let count = 0
-  for (const width of itemWidths) {
-    const nextUsed = used + (count > 0 ? TAB_LIST_GAP : 0) + width
+  for (let idx = 0; idx < itemWidths.length; idx += 1) {
+    const width = itemWidths[idx] ?? 0
+    const dividerWidth = dividerWidths[idx] ?? 0
+    const separatorWidth = count === 0
+      ? 0
+      : dividerWidth > 0
+        ? TAB_LIST_GAP + dividerWidth + TAB_LIST_GAP
+        : TAB_LIST_GAP
+    const nextUsed = used + separatorWidth + width
     if (count > 0 && nextUsed > budget) break
     used = nextUsed
     count += 1
@@ -355,7 +419,6 @@ function recalculateVisibleTabs(): void {
 
   visibleTabCount.value = Math.max(1, count)
 }
-
 onMounted(() => {
   void nextTick(() => {
     recalculateVisibleTabs()
@@ -392,21 +455,29 @@ onBeforeUnmount(() => {
       class="tabs-measure-strip"
       aria-hidden="true"
     >
-      <span
-        v-for="tab in tabs"
-        :key="`measure:${tab.key}`"
-        class="tabs-measure-item"
-      >
-        <span class="tab-trigger-content">
-          <Bookmark
-            v-if="isCustomView(tab)"
-            class="tab-custom-icon"
-            aria-hidden="true"
-          />
-          {{ tab.label }}
-          <span v-if="hasBadge(tab.badge)" class="tab-badge ml-1">{{ tab.badge }}</span>
+      <template v-for="(tab, index) in tabs" :key="`measure:${tab.key}`">
+        <span
+          v-if="shouldShowDividerBefore(tabs, index)"
+          class="top-bar-tabs-divider"
+          aria-hidden="true"
+        />
+        <span class="tabs-measure-item">
+          <span class="tab-trigger-content">
+            <Users
+              v-if="isTeamView(tab)"
+              class="top-bar-tab-team-icon"
+              aria-hidden="true"
+            />
+            <Bookmark
+              v-else-if="isCustomView(tab)"
+              class="tab-custom-icon"
+              aria-hidden="true"
+            />
+            {{ tab.label }}
+            <span v-if="hasBadge(tab.badge)" class="tab-badge ml-1">{{ tab.badge }}</span>
+          </span>
         </span>
-      </span>
+      </template>
     </div>
 
     <div class="tabs-scroll-viewport">
@@ -416,161 +487,246 @@ onBeforeUnmount(() => {
         @update:model-value="handleTabChange"
       >
         <TabsList class="tabs-list-underline">
-          <div
-            v-for="tab in visibleTabs"
-            :key="tab.key"
-            class="tabs-item"
-            @mouseenter="shouldShowPopover(tab) && scheduleOpen(tab.key)"
-            @mouseleave="shouldShowPopover(tab) && scheduleClose(tab.key)"
-          >
-            <Popover
-              v-if="shouldShowPopover(tab)"
-              :open="isPopoverOpen(tab.key)"
-              @update:open="(open) => handlePopoverOpenChange(tab.key, open)"
+          <template v-for="(tab, index) in visibleTabs" :key="tab.key">
+            <span
+              v-if="shouldShowDividerBefore(visibleTabs, index)"
+              class="top-bar-tabs-divider"
+              aria-hidden="true"
+            />
+            <div
+              class="tabs-item"
+              @mouseenter="shouldShowPopover(tab) && scheduleOpen(tab.key)"
+              @mouseleave="shouldShowPopover(tab) && scheduleClose(tab.key)"
             >
-              <PopoverAnchor as-child>
-                <TabsTrigger
-                  :value="tab.key"
-                  :disabled="tab.disabled ?? false"
-                  class="tabs-trigger-underline"
-                >
-                  <span class="tab-trigger-content">
-                    <Bookmark
-                      v-if="isCustomView(tab)"
-                      class="tab-custom-icon"
-                      aria-hidden="true"
-                    />
-                    {{ tab.label }}
-                    <Badge
-                      v-if="hasBadge(tab.badge)"
-                      variant="destructive"
-                      class="ml-1 tab-badge"
-                    >
-                      {{ tab.badge }}
-                    </Badge>
-                  </span>
-                </TabsTrigger>
-              </PopoverAnchor>
-
-              <PopoverContent
-                side="bottom"
-                align="start"
-                :side-offset="8"
-                class="tab-view-popover"
-                @open-auto-focus.prevent
-                @mouseenter="keepOpen(tab.key)"
-                @mouseleave="scheduleClose(tab.key)"
+              <Popover
+                v-if="shouldShowPopover(tab)"
+                :open="isPopoverOpen(tab.key)"
+                @update:open="(open) => handlePopoverOpenChange(tab.key, open)"
               >
-                <div class="tab-popover-header">
-                  <div class="tab-popover-title">
-                    <span class="tab-popover-title-text">{{ tab.label }}</span>
-                    <span v-if="isCustomView(tab)" class="tab-popover-badge">自定义</span>
-                  </div>
-
-                  <DropdownMenu
-                    v-if="hasCustomMenu(tab)"
-                    :open="menuOpenTabKey === tab.key"
-                    @update:open="(open) => handleMenuOpenChange(tab.key, open)"
+                <PopoverAnchor as-child>
+                  <TabsTrigger
+                    :value="tab.key"
+                    :disabled="tab.disabled ?? false"
+                    class="tabs-trigger-underline"
                   >
-                    <DropdownMenuTrigger as-child>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        class="tab-popover-more"
-                        aria-label="视图操作"
-                        title="视图操作"
-                        @click.stop
-                      >
-                        <MoreHorizontal class="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="start"
-                      side="right"
-                      :side-offset="6"
-                      class="tab-menu-content"
-                    >
-                      <DropdownMenuItem
-                        v-if="tab.onRename"
-                        class="tab-menu-item"
-                        @select="handleRename(tab)"
-                      >
-                        <Pencil class="size-3.5" aria-hidden="true" />
-                        <span>重命名</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        v-if="tab.onMoveToFirst"
-                        class="tab-menu-item"
-                        @select="handleMoveToFirst(tab)"
-                      >
-                        <Pin class="size-3.5" aria-hidden="true" />
-                        <span>置顶</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        v-if="tab.onDuplicate"
-                        class="tab-menu-item"
-                        @select="handleDuplicate(tab)"
-                      >
-                        <Copy class="size-3.5" aria-hidden="true" />
-                        <span>复制</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator
-                        v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                    <span class="tab-trigger-content">
+                      <Users
+                        v-if="isTeamView(tab)"
+                        class="top-bar-tab-team-icon"
+                        aria-hidden="true"
                       />
-                      <DropdownMenuItem
-                        v-if="tab.onDelete"
-                        class="tab-menu-item tab-menu-item--danger"
-                        @select="handleDelete(tab)"
+                      <Bookmark
+                        v-else-if="isCustomView(tab)"
+                        class="tab-custom-icon"
+                        aria-hidden="true"
+                      />
+                      {{ tab.label }}
+                      <Badge
+                        v-if="hasBadge(tab.badge)"
+                        variant="destructive"
+                        class="ml-1 tab-badge"
                       >
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                        <span>删除</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
+                        {{ tab.badge }}
+                      </Badge>
+                    </span>
+                  </TabsTrigger>
+                </PopoverAnchor>
 
-                <template v-if="getTabFilterSummary(tab).length > 0">
-                  <div class="tab-popover-label">
-                    当前筛选条件（{{ getTabFilterSummary(tab).length }} 项）
-                  </div>
-                  <div class="tab-popover-conditions">
-                    <div
-                      v-for="item in getTabFilterSummary(tab)"
-                      :key="item.id"
-                      class="tab-popover-condition"
+                <PopoverContent
+                  side="bottom"
+                  align="start"
+                  :side-offset="8"
+                  class="tab-view-popover"
+                  @open-auto-focus.prevent
+                  @mouseenter="keepOpen(tab.key)"
+                  @mouseleave="scheduleClose(tab.key)"
+                >
+                  <div class="tab-popover-header">
+                    <div class="tab-popover-title">
+                      <span class="tab-popover-title-text">{{ tab.label }}</span>
+                      <span
+                        v-if="isTeamView(tab)"
+                        class="tab-popover-badge tab-popover-badge--team"
+                      >
+                        团队共享
+                      </span>
+                      <span
+                        v-else-if="isCustomView(tab)"
+                        class="tab-popover-badge"
+                      >
+                        自定义
+                      </span>
+                    </div>
+
+                    <DropdownMenu
+                      v-if="hasCustomMenu(tab)"
+                      :open="menuOpenTabKey === tab.key"
+                      @update:open="(open) => handleMenuOpenChange(tab.key, open)"
                     >
-                      <span class="tab-popover-condition-field">{{ item.fieldLabel }}</span>
-                      <span v-if="item.operatorLabel" class="tab-popover-condition-op">{{ item.operatorLabel }}</span>
-                      <span v-if="item.valueLabel" class="tab-popover-condition-value">{{ item.valueLabel }}</span>
+                      <DropdownMenuTrigger as-child>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          class="tab-popover-more"
+                          aria-label="视图操作"
+                          title="视图操作"
+                          @click.stop
+                        >
+                          <MoreHorizontal class="size-4" aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="start"
+                        side="right"
+                        :side-offset="6"
+                        class="tab-menu-content"
+                      >
+                        <template v-if="isTeamView(tab)">
+                          <template v-if="tab.canManageTeamView === true">
+                            <DropdownMenuItem
+                              v-if="tab.onUpdateFromCurrent"
+                              class="tab-menu-item"
+                              @select="handleUpdateFromCurrent(tab)"
+                            >
+                              <RefreshCw class="size-3.5" aria-hidden="true" />
+                              <span>用当前条件更新团队视图</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              v-if="tab.onRename"
+                              class="tab-menu-item"
+                              @select="handleRename(tab)"
+                            >
+                              <Pencil class="size-3.5" aria-hidden="true" />
+                              <span>重命名团队视图</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              v-if="tab.onMoveToFirst"
+                              class="tab-menu-item"
+                              @select="handleMoveToFirst(tab)"
+                            >
+                              <Pin class="size-3.5" aria-hidden="true" />
+                              <span>置顶到团队视图首位</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              v-if="tab.onDuplicate"
+                              class="tab-menu-item"
+                              @select="handleDuplicate(tab)"
+                            >
+                              <Copy class="size-3.5" aria-hidden="true" />
+                              <span>复制为我的视图</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator
+                              v-if="tab.onDelete && (tab.onUpdateFromCurrent || tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                            />
+                            <DropdownMenuItem
+                              v-if="tab.onDelete"
+                              class="tab-menu-item tab-menu-item--danger"
+                              @select="handleDelete(tab)"
+                            >
+                              <Trash2 class="size-3.5" aria-hidden="true" />
+                              <span>删除团队视图</span>
+                            </DropdownMenuItem>
+                          </template>
+                          <DropdownMenuItem
+                            v-else-if="tab.onDuplicate"
+                            class="tab-menu-item"
+                            @select="handleDuplicate(tab)"
+                          >
+                            <Copy class="size-3.5" aria-hidden="true" />
+                            <span>复制为我的视图</span>
+                          </DropdownMenuItem>
+                        </template>
+                        <template v-else>
+                          <DropdownMenuItem
+                            v-if="tab.onRename"
+                            class="tab-menu-item"
+                            @select="handleRename(tab)"
+                          >
+                            <Pencil class="size-3.5" aria-hidden="true" />
+                            <span>重命名</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            v-if="tab.onMoveToFirst"
+                            class="tab-menu-item"
+                            @select="handleMoveToFirst(tab)"
+                          >
+                            <Pin class="size-3.5" aria-hidden="true" />
+                            <span>置顶</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            v-if="tab.onDuplicate"
+                            class="tab-menu-item"
+                            @select="handleDuplicate(tab)"
+                          >
+                            <Copy class="size-3.5" aria-hidden="true" />
+                            <span>复制</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator
+                            v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                          />
+                          <DropdownMenuItem
+                            v-if="tab.onDelete"
+                            class="tab-menu-item tab-menu-item--danger"
+                            @select="handleDelete(tab)"
+                          >
+                            <Trash2 class="size-3.5" aria-hidden="true" />
+                            <span>删除</span>
+                          </DropdownMenuItem>
+                        </template>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+
+                  <template v-if="getTabFilterSummary(tab).length > 0">
+                    <div class="tab-popover-label">
+                      当前筛选条件（{{ getTabFilterSummary(tab).length }} 项）
+                    </div>
+                    <div class="tab-popover-conditions">
+                      <div
+                        v-for="item in getTabFilterSummary(tab)"
+                        :key="item.id"
+                        class="tab-popover-condition"
+                      >
+                        <span class="tab-popover-condition-field">{{ item.fieldLabel }}</span>
+                        <span v-if="item.operatorLabel" class="tab-popover-condition-op">{{ item.operatorLabel }}</span>
+                        <span v-if="item.valueLabel" class="tab-popover-condition-value">{{ item.valueLabel }}</span>
+                      </div>
+                    </div>
+                  </template>
+                  <div v-else class="tab-popover-empty">
+                    <div class="tab-popover-empty-title">无筛选</div>
+                    <div class="tab-popover-empty-desc">
+                      {{ isTeamView(tab) ? '该团队视图暂未设置默认筛选条件' : '点击右侧筛选图标配置条件并自动保存' }}
                     </div>
                   </div>
-                </template>
-                <div v-else class="tab-popover-empty">
-                  <div class="tab-popover-empty-title">无筛选</div>
-                  <div class="tab-popover-empty-desc">点击右侧筛选图标配置条件并自动保存</div>
-                </div>
-              </PopoverContent>
-            </Popover>
+                </PopoverContent>
+              </Popover>
 
-            <TabsTrigger
-              v-else
-              :value="tab.key"
-              :disabled="tab.disabled ?? false"
-              class="tabs-trigger-underline"
-            >
-              <span class="tab-trigger-content">
-                {{ tab.label }}
-                <Badge
-                  v-if="hasBadge(tab.badge)"
-                  variant="destructive"
-                  class="ml-1 tab-badge"
-                >
-                  {{ tab.badge }}
-                </Badge>
-              </span>
-            </TabsTrigger>
-          </div>
+              <TabsTrigger
+                v-else
+                :value="tab.key"
+                :disabled="tab.disabled ?? false"
+                class="tabs-trigger-underline"
+              >
+                <span class="tab-trigger-content">
+                  <Users
+                    v-if="isTeamView(tab)"
+                    class="top-bar-tab-team-icon"
+                    aria-hidden="true"
+                  />
+                  {{ tab.label }}
+                  <Badge
+                    v-if="hasBadge(tab.badge)"
+                    variant="destructive"
+                    class="ml-1 tab-badge"
+                  >
+                    {{ tab.badge }}
+                  </Badge>
+                </span>
+              </TabsTrigger>
+            </div>
+          </template>
         </TabsList>
       </Tabs>
     </div>
@@ -617,8 +773,13 @@ onBeforeUnmount(() => {
               :title="tab.label"
               @click="handleOverflowSelect(tab)"
             >
+              <Users
+                v-if="isTeamView(tab)"
+                class="tabs-overflow-item-icon tabs-overflow-item-icon--team"
+                aria-hidden="true"
+              />
               <Bookmark
-                v-if="isCustomView(tab)"
+                v-else-if="isCustomView(tab)"
                 class="tabs-overflow-item-icon tabs-overflow-item-icon--custom"
                 aria-hidden="true"
               />
@@ -628,6 +789,7 @@ onBeforeUnmount(() => {
                 aria-hidden="true"
               />
               <span class="tabs-overflow-item-label">{{ tab.label }}</span>
+              <span v-if="isTeamView(tab)" class="tabs-overflow-item-badge">团队共享</span>
               <Badge
                 v-if="hasBadge(tab.badge)"
                 variant="destructive"
@@ -666,41 +828,98 @@ onBeforeUnmount(() => {
                 :side-offset="6"
                 class="tab-menu-content"
               >
-                <DropdownMenuItem
-                  v-if="tab.onRename"
-                  class="tab-menu-item"
-                  @select="handleRename(tab)"
-                >
-                  <Pencil class="size-3.5" aria-hidden="true" />
-                  <span>重命名</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="tab.onMoveToFirst"
-                  class="tab-menu-item"
-                  @select="handleMoveToFirst(tab)"
-                >
-                  <Pin class="size-3.5" aria-hidden="true" />
-                  <span>置顶</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="tab.onDuplicate"
-                  class="tab-menu-item"
-                  @select="handleDuplicate(tab)"
-                >
-                  <Copy class="size-3.5" aria-hidden="true" />
-                  <span>复制</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator
-                  v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
-                />
-                <DropdownMenuItem
-                  v-if="tab.onDelete"
-                  class="tab-menu-item tab-menu-item--danger"
-                  @select="handleDelete(tab)"
-                >
-                  <Trash2 class="size-3.5" aria-hidden="true" />
-                  <span>删除</span>
-                </DropdownMenuItem>
+                <template v-if="isTeamView(tab)">
+                  <template v-if="tab.canManageTeamView === true">
+                    <DropdownMenuItem
+                      v-if="tab.onUpdateFromCurrent"
+                      class="tab-menu-item"
+                      @select="handleUpdateFromCurrent(tab)"
+                    >
+                      <RefreshCw class="size-3.5" aria-hidden="true" />
+                      <span>用当前条件更新团队视图</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      v-if="tab.onRename"
+                      class="tab-menu-item"
+                      @select="handleRename(tab)"
+                    >
+                      <Pencil class="size-3.5" aria-hidden="true" />
+                      <span>重命名团队视图</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      v-if="tab.onMoveToFirst"
+                      class="tab-menu-item"
+                      @select="handleMoveToFirst(tab)"
+                    >
+                      <Pin class="size-3.5" aria-hidden="true" />
+                      <span>置顶到团队视图首位</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      v-if="tab.onDuplicate"
+                      class="tab-menu-item"
+                      @select="handleDuplicate(tab)"
+                    >
+                      <Copy class="size-3.5" aria-hidden="true" />
+                      <span>复制为我的视图</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator
+                      v-if="tab.onDelete && (tab.onUpdateFromCurrent || tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                    />
+                    <DropdownMenuItem
+                      v-if="tab.onDelete"
+                      class="tab-menu-item tab-menu-item--danger"
+                      @select="handleDelete(tab)"
+                    >
+                      <Trash2 class="size-3.5" aria-hidden="true" />
+                      <span>删除团队视图</span>
+                    </DropdownMenuItem>
+                  </template>
+                  <DropdownMenuItem
+                    v-else-if="tab.onDuplicate"
+                    class="tab-menu-item"
+                    @select="handleDuplicate(tab)"
+                  >
+                    <Copy class="size-3.5" aria-hidden="true" />
+                    <span>复制为我的视图</span>
+                  </DropdownMenuItem>
+                </template>
+                <template v-else>
+                  <DropdownMenuItem
+                    v-if="tab.onRename"
+                    class="tab-menu-item"
+                    @select="handleRename(tab)"
+                  >
+                    <Pencil class="size-3.5" aria-hidden="true" />
+                    <span>重命名</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    v-if="tab.onMoveToFirst"
+                    class="tab-menu-item"
+                    @select="handleMoveToFirst(tab)"
+                  >
+                    <Pin class="size-3.5" aria-hidden="true" />
+                    <span>置顶</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    v-if="tab.onDuplicate"
+                    class="tab-menu-item"
+                    @select="handleDuplicate(tab)"
+                  >
+                    <Copy class="size-3.5" aria-hidden="true" />
+                    <span>复制</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator
+                    v-if="tab.onDelete && (tab.onRename || tab.onMoveToFirst || tab.onDuplicate)"
+                  />
+                  <DropdownMenuItem
+                    v-if="tab.onDelete"
+                    class="tab-menu-item tab-menu-item--danger"
+                    @select="handleDelete(tab)"
+                  >
+                    <Trash2 class="size-3.5" aria-hidden="true" />
+                    <span>删除</span>
+                  </DropdownMenuItem>
+                </template>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -956,6 +1175,25 @@ onBeforeUnmount(() => {
   stroke-width: 1.75;
 }
 
+:global(.tabs-overflow-item-icon--team) {
+  width: 13px;
+  height: 13px;
+  margin-inline: 0.5px;
+  stroke-width: 1.75;
+  color: hsl(var(--brand));
+}
+
+:global(.tabs-overflow-item-badge) {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, hsl(var(--brand)) 10%, transparent);
+  color: hsl(var(--brand));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
 :global(.tabs-overflow-item--active .tabs-overflow-item-icon) {
   color: hsl(var(--foreground));
 }
@@ -1054,6 +1292,16 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
 }
 
+.top-bar-tabs-divider {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  flex-shrink: 0;
+  background: hsl(var(--border));
+  align-self: center;
+}
+
 @media (max-width: $bp-sm - 1) {
   .top-bar-tabs-shell {
     height: 40px;
@@ -1108,6 +1356,11 @@ onBeforeUnmount(() => {
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);
   font-weight: 500;
+}
+
+:global(.tab-popover-badge--team) {
+  background: color-mix(in srgb, hsl(var(--brand)) 10%, transparent);
+  color: hsl(var(--brand));
 }
 
 :global(.tab-popover-more) {
@@ -1186,7 +1439,7 @@ onBeforeUnmount(() => {
 }
 
 :global(.tab-menu-content) {
-  min-width: 152px;
+  min-width: 176px;
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-2);
 }
@@ -1260,6 +1513,15 @@ onBeforeUnmount(() => {
   height: 13px;
   flex-shrink: 0;
   color: currentColor;
+  stroke-width: 1.75;
+  transition: color var(--duration-base) var(--ease-standard);
+}
+
+.top-bar-tab-team-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: hsl(var(--brand));
   stroke-width: 1.75;
   transition: color var(--duration-base) var(--ease-standard);
 }
@@ -1356,6 +1618,10 @@ onBeforeUnmount(() => {
       color: hsl(var(--primary-foreground));
       font-weight: 600;
       box-shadow: var(--shadow-2);
+
+      .top-bar-tab-team-icon {
+        color: currentColor;
+      }
 
       &:hover {
         background: hsl(var(--primary));

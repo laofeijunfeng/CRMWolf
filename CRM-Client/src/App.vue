@@ -4,6 +4,7 @@
   <!-- UI/UX Pro Max §8: Confirm dialog container (global) -->
   <ConfirmDialog />
   <RenameDialog />
+  <SaveViewDialog />
   <TooltipProvider :delay-duration="250">
     <router-view />
   </TooltipProvider>
@@ -19,6 +20,7 @@
  * - z-index: 1000 (highest) - §5 z-index-management
  */
 import { ConfirmDialog, RenameDialog } from '@/components/crmwolf'
+import SaveViewDialog from '@/components/crmwolf/SaveViewDialog.vue'
 import { Toast } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
 </script>

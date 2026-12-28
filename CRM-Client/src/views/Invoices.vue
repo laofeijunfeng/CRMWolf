@@ -19,12 +19,12 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type MobileSummaryMetricConfig, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { getStatusOptions, getStatusPresentation } from '@/utils/statusPresentation'
@@ -43,13 +43,16 @@ import type { CustomerResponse } from '@/api/customer'
 import { normalizePaginatedResponse } from '@/types/pagination'
 import approvalGenericApi from '@/api/approvalGeneric'
 import { usePermissionStore } from '@/stores/permissions'
+import { useUserStore } from '@/stores/user'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 
@@ -57,6 +60,7 @@ import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 usePageTitle()
 
 const permissionStore = usePermissionStore()
+const userStore = useUserStore()
 const headerStore = useHeaderStore()
 const isMobile = useMobileViewport()
 
@@ -108,10 +112,10 @@ const invoiceStatusOptions = getStatusOptions('invoiceApplication')
 const invoiceEffectiveStatusOptions = getStatusOptions('invoiceEffectiveStatus')
 
 const fields: ListFieldDefinition[] = [
-  { key: 'keyword', label: '关键字', type: 'text', role: 'keyword', filter: true },
-  { key: 'application_number', label: '申请单号', type: 'text', column: { width: '188px' } },
-  { key: 'customer_name', label: '客户 / 抬头', type: 'text', column: { width: '200px' } },
-  { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '168px' } },
+  { key: 'keyword', label: '关键字', type: 'text', role: 'keyword', filter: true, summary: false },
+  { key: 'application_number', label: '申请单号', type: 'text', column: { width: '188px' }, summary: { kind: 'text', defaultMetric: 'none' } },
+  { key: 'customer_name', label: '客户 / 抬头', type: 'text', column: { width: '200px' }, summary: { kind: 'text', defaultMetric: 'none' } },
+  { key: 'contract_name', label: '合同名称', type: 'text', column: { width: '168px' }, summary: { kind: 'text', defaultMetric: 'none' } },
   {
     key: 'invoice_type',
     label: '发票类型',
@@ -120,17 +124,28 @@ const fields: ListFieldDefinition[] = [
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'invoice_amount',
     label: '开票金额',
     type: 'number',
-    column: { align: 'right', width: '124px' },
+    column: { align: 'right', width: '168px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'currency', defaultMetric: 'sum' },
   },
-  { key: 'invoice_title_text', label: '开票抬头', type: 'text', column: false, filter: true, sort: true, export: true },
+  {
+    key: 'invoice_title_text',
+    label: '开票抬头',
+    type: 'text',
+    column: false,
+    filter: true,
+    sort: true,
+    export: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
+  },
   {
     key: 'status',
     label: '状态',
@@ -138,7 +153,8 @@ const fields: ListFieldDefinition[] = [
     options: invoiceStatusOptions,
     column: { align: 'center', width: '116px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'invoice_effective_status',
@@ -148,16 +164,28 @@ const fields: ListFieldDefinition[] = [
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
-  { key: 'applicant_name', label: '申请人', type: 'text', column: { width: '144px' } },
-  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
-  { key: 'issued_time', label: '开票时间', type: 'date', filter: true, sort: true },
+  { key: 'applicant_name', label: '申请人', type: 'text', column: { width: '144px' }, summary: { kind: 'text', defaultMetric: 'none' } },
+  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true, summary: { kind: 'date', defaultMetric: 'none' } },
+  { key: 'issued_time', label: '开票时间', type: 'date', filter: true, sort: true, summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true } },
+]
+
+const projectedFields = projectListFieldCatalog(fields)
+const filterFieldsRef = computed(() => projectedFields.filterFields)
+const sortFieldsRef = computed(() => projectedFields.sortFields)
+
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'invoice_amount', label: '开票金额合计', metric: 'sum', compact: true },
+  { apiKey: 'invoice_amount', label: '单张均值', metric: 'avg', compact: true },
+  { apiKey: 'issued_time', label: '未开票', metric: 'empty_count', unit: '张', warnWhenPositive: true },
 ]
 
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 
 // ==================== 权限 ====================
 const canCreateInvoice = computed(() => permissionStore.hasPermission('invoice:create'))
@@ -171,6 +199,34 @@ interface InvoiceListExportContext {
   filters: ListFilterCondition[]
   sorts: ListSortCondition[]
 }
+
+const resolveSummaryTab = (): InvoiceExportTab => (
+  activeTab.value === 'pending' || activeTab.value === 'approved' || activeTab.value === 'invoiced'
+    ? activeTab.value
+    : 'all'
+)
+
+const effectiveFilters = computed(() => {
+  const tabStatus = activeTab.value === 'pending'
+    ? 'PENDING_REVIEW'
+    : activeTab.value === 'approved'
+      ? 'APPROVED'
+      : activeTab.value === 'invoiced'
+        ? 'ISSUED'
+        : null
+  return tabStatus === null
+    ? activeFilters.value
+    : withoutFilterFields(activeFilters.value, ['status'])
+})
+
+const listSummary = useListSummary({
+  resource: 'invoices',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: effectiveFilters.value,
+  }),
+})
 
 const currentInvoiceListContext = (): InvoiceListExportContext => ({
   tab: activeTab.value === 'pending' || activeTab.value === 'approved' || activeTab.value === 'invoiced'
@@ -278,6 +334,7 @@ const fetchInvoiceApplications = async (options?: { append?: boolean }): Promise
   }
 }
 const refreshInvoiceListAfterMutation = async (operationLabel: string): Promise<boolean> => {
+  void listSummary.refresh({ force: true })
   const refreshed = await fetchInvoiceApplications()
   if (!refreshed) {
     toast.warning(`${operationLabel}已成功，但发票申请列表刷新失败，请稍后重试。`)
@@ -295,22 +352,23 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  refresh: fetchInvoiceApplications,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields: filterFieldsRef,
+  sortFields: sortFieldsRef,
+  sanitizeTeamViewFilters: (filters) =>
+    sanitizeTeamViewFiltersByPermission(filters, {
+      fields,
+      hasViewAll: permissionStore.hasPermission('invoice:view:all'),
+      currentUserId: userStore.userInfo?.id,
+    }),
+  refresh: () => {
+    void listSummary.refresh()
+    return fetchInvoiceApplications()
+  },
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
-const effectiveFilters = computed(() => {
-  const tabStatus = activeTab.value === 'pending'
-    ? 'PENDING_REVIEW'
-    : activeTab.value === 'approved'
-      ? 'APPROVED'
-      : activeTab.value === 'invoiced'
-        ? 'ISSUED'
-        : null
-  return tabStatus === null
-    ? activeFilters.value
-    : withoutFilterFields(activeFilters.value, ['status'])
-})
 const customFilterViewSaving = computed(() => customFilterViews.saving.value)
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
@@ -327,24 +385,28 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
   }
   pagination.current = 1
   await customFilterViews.updateActiveCustomViewConfig()
+  void listSummary.refresh()
   fetchInvoiceApplications()
 }
 
 const handleReset = (): void => {
   activeFilters.value = []
   pagination.current = 1
+  void listSummary.refresh()
   fetchInvoiceApplications()
 }
 
 const handleSearchApply = (value: string): void => {
   search.value = value.trim()
   pagination.current = 1
+  void listSummary.refresh()
   void fetchInvoiceApplications()
 }
 
 const handleSearchClear = (): void => {
   search.value = ''
   pagination.current = 1
+  void listSummary.refresh()
   void fetchInvoiceApplications()
 }
 
@@ -379,6 +441,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -663,6 +734,7 @@ const formatDateTime = (dateStr: string): string => {
 onMounted(() => {
   void customFilterViews.loadCustomViews()
   fetchCustomers()
+  void listSummary.refresh()
   fetchInvoiceApplications()
 })
 
@@ -698,6 +770,7 @@ watchEffect(() => {
     if (!restoredBuiltInState) {
       activeSorts.value = []
     }
+    void listSummary.refresh()
     fetchInvoiceApplications()
   }
 })
@@ -766,6 +839,24 @@ watchEffect(() => {
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
+      :active-view-scope="customFilterViews.activeViewScope.value"
+      :active-view-name="customFilterViews.activeViewName.value"
+      :can-manage-team-view="customFilterViews.canManageTeamView.value"
+      :team-view-dirty="customFilterViews.isTeamViewDirty.value"
+      :team-view-dirty-summary="customFilterViews.teamViewDirtySummary.value"
+      :update-team-view-loading="customFilterViews.updatingTeamView.value"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="张"
+      :mobile-summary-metrics="mobileSummaryMetrics"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -8,9 +9,14 @@ from app.core.database import get_db
 from app.core.deps import get_current_active_user, get_current_user_team
 from app.core.list_query import optional_request_list_query, run_or_400
 from app.core.list_query.catalogs.business_journeys import JOURNEY_METRIC_FIELD_PERMISSIONS
+from app.core.list_query.types import ListQueryContext
+from app.core.list_summary import compute_python_numeric_stats, execute_list_summary
+from app.core.list_summary.catalogs import BUSINESS_JOURNEYS_SUMMARY_SPECS
 from app.crud.customer_member import ACCESS_LEVEL_RANK, customer_member_crud
 from app.crud.permission import permission_crud
 from app.models.customer import CustomerMember
+from app.models.deal_journey import CustomerDealJourney
+from app.models.opportunity import Opportunity
 from app.schemas.common import PaginatedResponse
 from app.schemas.customer import OwnerListResponse
 from app.schemas.deal_journey import (
@@ -18,6 +24,7 @@ from app.schemas.deal_journey import (
     BusinessJourneyDetailResponse,
     BusinessJourneyListItem,
 )
+from app.schemas.list_summary import BusinessJourneyListSummaryRequest, ListSummaryResponse
 from app.services.business_journey_presenter import board_response, detail_response, list_items
 from app.services.business_journey_query_service import (
     JOURNEY_VIEW_PERMISSIONS,
@@ -26,6 +33,7 @@ from app.services.business_journey_query_service import (
     JourneyScopeTab,
     business_journey_query_service,
 )
+from app.services.deal_journey_progress import load_cumulative_progress_percentages
 from app.utils.public_id import is_deal_journey_public_id
 
 if TYPE_CHECKING:
@@ -37,6 +45,7 @@ router = APIRouter(prefix="/v1/business-journeys", tags=["业务旅程"])
 _VIEW_ACCESS_LEVELS = tuple(
     level for level, rank in ACCESS_LEVEL_RANK.items() if rank >= ACCESS_LEVEL_RANK["VIEW"]
 )
+_PROGRESS_BATCH_SIZE = 500
 
 
 def _permission_codes(db: Session, *, user_id: int, team_id: int) -> frozenset[str]:
@@ -270,6 +279,107 @@ def get_business_journey_owner_options(
     )
     return OwnerListResponse(data=options)
 
+
+def _collect_journey_progress_values(
+    db: Session,
+    *,
+    team_id: int,
+    query: Any,
+) -> list[int]:
+    """Stream matched journey/opportunity scalar projections in bounded batches."""
+    base_pair_query = (
+        query.order_by(None)
+        .enable_eagerloads(False)
+        .with_entities(
+            CustomerDealJourney.id,
+            Opportunity.id,
+            Opportunity.status,
+            Opportunity.approval_phase,
+            Opportunity.current_win_probability,
+            Opportunity.win_probability,
+        )
+        .order_by(CustomerDealJourney.id.asc())
+    )
+    progress_values: list[int] = []
+    last_journey_id: int | None = None
+    while True:
+        batch_query = base_pair_query
+        if last_journey_id is not None:
+            batch_query = batch_query.filter(CustomerDealJourney.id > last_journey_id)
+        batch = batch_query.limit(_PROGRESS_BATCH_SIZE).all()
+        if not batch:
+            break
+        journey_stubs = [SimpleNamespace(id=int(row[0])) for row in batch]
+        opportunity_by_journey = {
+            int(row[0]): (
+                SimpleNamespace(
+                    status=row[2],
+                    approval_phase=row[3],
+                    current_win_probability=row[4],
+                    win_probability=row[5],
+                )
+                if row[1] is not None
+                else None
+            )
+            for row in batch
+        }
+        progress_map = load_cumulative_progress_percentages(
+            db,
+            team_id,
+            cast("Any", journey_stubs),
+            primary_opportunity_by_journey=cast("Any", opportunity_by_journey),
+        )
+        for row in batch:
+            progress_values.append(progress_map.get(int(row[0]), 0))
+        last_journey_id = int(batch[-1][0])
+        if len(batch) < _PROGRESS_BATCH_SIZE:
+            break
+    return progress_values
+
+
+@router.post("/summary", response_model=ListSummaryResponse)
+def summarize_business_journeys(
+    payload: BusinessJourneyListSummaryRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ListSummaryResponse:
+    permission_codes = _permission_codes(db, user_id=current_user.id, team_id=team_id)
+    _require_view_access(
+        db,
+        user_id=current_user.id,
+        team_id=team_id,
+        permission_codes=permission_codes,
+    )
+    _require_metric_field_access(permission_codes, payload.filters, [])
+    query_req = BusinessJourneyQueryRequest(
+        team_id=team_id,
+        user_id=current_user.id,
+        permission_codes=permission_codes,
+        tab=payload.tab,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=None,
+    )
+    query = run_or_400(lambda: business_journey_query_service.query_base(db, request=query_req))
+    progress_values = _collect_journey_progress_values(db, team_id=team_id, query=query)
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(
+            db=db,
+            team_id=team_id,
+            current_user_id=str(current_user.id),
+        ),
+        specs=BUSINESS_JOURNEYS_SUMMARY_SPECS,
+        permission_codes=set(permission_codes),
+        extra_columns={
+            "cumulative_progress_percent": compute_python_numeric_stats(
+                progress_values,
+                kind="percent",
+            ),
+        },
+    )
 
 
 @router.get("/{journey_public_id}", response_model=BusinessJourneyDetailResponse)

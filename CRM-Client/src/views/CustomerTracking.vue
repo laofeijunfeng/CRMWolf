@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, ref, unref, watch, watchEffect } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   ArrowRightCircle,
@@ -21,12 +21,12 @@ import {
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
 import { DataTable, HoverInfo, MobileMonogram, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
-import type { ActionConfig, MobileStatusTone, TableRowActionSet } from '@/components/crmwolf'
+import type { ActionConfig, MobileStatusTone, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DateField, TextareaField } from '@/components/crmwolf'
@@ -85,13 +85,16 @@ import { confirmDialog } from '@/utils/confirmDialog'
 import { useHeaderStore, type TabItem } from '@/stores/header'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
+import { useUserStore } from '@/stores/user'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { formatLocalDate } from '@/utils/format'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import { isCustomerPublicId } from '@/utils/customerRoutes'
@@ -118,6 +121,7 @@ type TrackingRow = FollowUpTaskItem & {
 
 const headerStore = useHeaderStore()
 const permissionStore = usePermissionStore()
+const userStore = useUserStore()
 const confirmationStore = useFollowUpConfirmationStore()
 const { resolvingCaseId, postResolveRefreshError } = storeToRefs(confirmationStore)
 const { resolveCase } = confirmationStore
@@ -152,6 +156,7 @@ watch(activeTab, () => {
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -195,6 +200,7 @@ const fields: ListFieldDefinition[] = [
     label: '业务 ID',
     type: 'text',
     export: true,
+    summary: false,
   },
   {
     key: 'customer_name',
@@ -202,7 +208,8 @@ const fields: ListFieldDefinition[] = [
     type: 'text',
     column: { width: '190px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'product_name',
@@ -210,14 +217,16 @@ const fields: ListFieldDefinition[] = [
     type: 'text',
     column: { width: '110px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'tracking_content',
     label: '追踪内容',
     type: 'text',
     column: { width: '360px', multiline: true },
-    filter: true
+    filter: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'status_label',
@@ -230,16 +239,50 @@ const fields: ListFieldDefinition[] = [
       { value: '已关闭', label: '已关闭' }
     ],
     column: { width: '96px', align: 'center' },
-    filter: true
+    filter: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'tracking_time',
     label: '跟进时效',
     type: 'date',
     column: { width: '130px' },
-    sort: true
+    sort: true,
+    summary: { apiKey: 'tracking_time', kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true },
   },
 ]
+
+const projectedFields = projectListFieldCatalog(fields)
+const filterFieldsRef = computed(() => projectedFields.filterFields)
+const sortFieldsRef = computed(() => projectedFields.sortFields)
+
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: '__total__', label: '命中任务数', metric: 'sum', unit: '条' },
+  { apiKey: 'tracking_time', label: '未填跟进时效', metric: 'empty_count', unit: '条', warnWhenPositive: true },
+]
+
+function taskStatusForTab(tab: string): FollowUpTaskStatusFilter {
+  if (isCustomFilterViewTab(tab)) return 'all'
+  if (tab === 'all' || tab === 'open' || tab === 'completed' || tab === 'cancelled') return tab
+  return 'open'
+}
+
+const effectiveFilters = computed(() => {
+  const status = taskStatusForTab(activeTab.value)
+  return status === 'all'
+    ? activeFilters.value
+    : withoutFilterFields(activeFilters.value, ['status_label'])
+})
+
+const listSummary = useListSummary({
+  resource: 'follow_up_tasks',
+  getRequest: () => ({
+    tab: taskStatusForTab(activeTab.value),
+    search: search.value.trim() || null,
+    customer_id: routeCustomerId.value ?? undefined,
+    filters: effectiveFilters.value,
+  }),
+})
 
 const canExportFollowUpTasks = computed(() => permissionStore.hasPermission('follow_up_task:export'))
 
@@ -279,7 +322,20 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  refresh: fetchTasks,
+  activeSummaries,
+  defaultBuiltInTabKey: 'open',
+  filterFields: filterFieldsRef,
+  sortFields: sortFieldsRef,
+  sanitizeTeamViewFilters: (filters) =>
+    sanitizeTeamViewFiltersByPermission(filters, {
+      fields,
+      hasViewAll: false,
+      currentUserId: userStore.userInfo?.id,
+    }),
+  refresh: () => {
+    void listSummary.refresh()
+    return fetchTasks()
+  },
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(tabs.value))
@@ -440,19 +496,6 @@ const selectedSourceMobileItems = computed<MobileAttributeItem[]>(() => {
   ]
 })
 
-function taskStatusForTab(tab: string): FollowUpTaskStatusFilter {
-  if (isCustomFilterViewTab(tab)) return 'all'
-  if (tab === 'all' || tab === 'open' || tab === 'completed' || tab === 'cancelled') return tab
-  return 'open'
-}
-
-const effectiveFilters = computed(() => {
-  const status = taskStatusForTab(activeTab.value)
-  return status === 'all'
-    ? activeFilters.value
-    : withoutFilterFields(activeFilters.value, ['status_label'])
-})
-
 async function fetchTasks(options?: { append?: boolean }): Promise<boolean> {
   const append = options?.append === true
   const requestId = ++latestTaskListRequest
@@ -509,6 +552,7 @@ function handleLoadMore(): void {
 }
 
 async function refreshActiveView(): Promise<void> {
+  void listSummary.refresh({ force: true })
   await fetchTasks()
 }
 
@@ -701,6 +745,7 @@ async function transitionTask(task: FollowUpTaskItem, action: 'complete' | 'canc
     if (selectedTaskId.value === task.public_id) {
       clearSelectedTask()
     }
+    void listSummary.refresh({ force: true })
     const refreshed = await fetchTasks()
     const finalState = statusLabel(response.task.status)
     toast.success(`已${actionText}`, {
@@ -765,6 +810,7 @@ async function submitDelay(): Promise<void> {
     if (response === null) return
     selectedTask.value = response.task
     postponeDialogOpen.value = false
+    void listSummary.refresh({ force: true })
     const refreshed = await fetchTasks()
     toast.success('已延期', {
       description: refreshed
@@ -786,6 +832,7 @@ function hasPendingConfirmation(task: FollowUpTaskItem | null | undefined): bool
 }
 
 async function refreshTaskReadModels(taskPublicId: string): Promise<{ listRefreshed: boolean; detailRefreshed: boolean }> {
+  void listSummary.refresh({ force: true })
   const listRefreshed = await fetchTasks()
   if (selectedTaskId.value !== taskPublicId) {
     return { listRefreshed, detailRefreshed: true }
@@ -923,6 +970,7 @@ function openFollowUpDialog(task: FollowUpTaskItem): void {
 }
 
 async function handleFollowUpSuccess(completedTaskPublicId: string | null): Promise<void> {
+  void listSummary.refresh({ force: true })
   const listRefreshed = await fetchTasks()
   if (completedTaskPublicId === null || selectedTaskId.value !== completedTaskPublicId) {
     if (!listRefreshed) toast.warning('跟进记录已保存，但客户追踪列表刷新失败，请稍后重试。')
@@ -1038,6 +1086,7 @@ function handleFilterApply(filters: ListFilterCondition[]): void {
   activeFilters.value = filters
   page.value = 1
   void customFilterViews.updateActiveCustomViewConfig()
+  void listSummary.refresh()
   void fetchTasks()
 }
 
@@ -1051,18 +1100,21 @@ function handleSortApply(sorts: ListSortCondition[]): void {
 function handleFilterReset(): void {
   activeFilters.value = []
   page.value = 1
+  void listSummary.refresh()
   void fetchTasks()
 }
 
 const handleSearchApply = (value: string): void => {
   search.value = value.trim()
   page.value = 1
+  void listSummary.refresh()
   void fetchTasks()
 }
 
 const handleSearchClear = (): void => {
   search.value = ''
   page.value = 1
+  void listSummary.refresh()
   void fetchTasks()
 }
 
@@ -1083,13 +1135,30 @@ function handleColumnConfigReset(): void {
   void customFilterViews.saveActiveCustomViewColumns([])
 }
 
+function handleColumnConfigCurrentChange(config: ViewPreferenceConfig): void {
+  if (!isCustomFilterViewTab(activeTab.value)) {
+    activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+function handleSummaryChange(summaries: Record<string, SummaryMetric>): void {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
+  }
+}
+
 onMounted(() => {
   void customFilterViews.loadCustomViews()
+  void listSummary.refresh()
   void fetchTasks()
 })
 
 watch(routeCustomerId, () => {
   page.value = 1
+  void listSummary.refresh()
   void fetchTasks()
 })
 
@@ -1139,6 +1208,7 @@ watchEffect(() => {
     if (!restoredBuiltInState) {
       activeSorts.value = []
     }
+    void listSummary.refresh()
     void fetchTasks()
   }
 })
@@ -1204,11 +1274,29 @@ watchEffect(() => {
       @save-current-view="customFilterViews.saveCurrentAsCustomView"
       @sort-apply="handleSortApply"
       @sort-reset="handleSortReset"
-      @column-config-current-change="activeColumns = $event.columns"
+      @column-config-current-change="handleColumnConfigCurrentChange"
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
       @row-click="openDetail"
       @retry="fetchTasks"
+      :active-view-scope="unref(customFilterViews.activeViewScope)"
+      :active-view-name="unref(customFilterViews.activeViewName)"
+      :can-manage-team-view="unref(customFilterViews.canManageTeamView)"
+      :team-view-dirty="unref(customFilterViews.isTeamViewDirty)"
+      :team-view-dirty-summary="unref(customFilterViews.teamViewDirtySummary)"
+      :update-team-view-loading="unref(customFilterViews.updatingTeamView)"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="条"
+      :mobile-summary-metrics="mobileSummaryMetrics"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

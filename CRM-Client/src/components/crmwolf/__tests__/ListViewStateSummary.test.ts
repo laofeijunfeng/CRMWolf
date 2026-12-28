@@ -201,4 +201,107 @@ describe('ListViewStateSummary', () => {
     const overflowTrigger = wrapper.get('[data-testid="list-view-state-summary-overflow-trigger"]')
     expect(overflowTrigger.text()).toContain('+3')
   })
+
+  it('renders the team shared view badge even when there are zero active filters', () => {
+    const wrapper = mount(ListViewStateSummary, {
+      props: {
+        filters: [],
+        sorts: [],
+        hiddenColumnCount: 0,
+        activeViewScope: 'team',
+        activeViewName: '全队重点客户',
+      },
+    })
+
+    expect(wrapper.find('.list-view-state-summary').exists()).toBe(true)
+    const badge = wrapper.get('[data-testid="list-summary-team-badge"]')
+    expect(badge.text()).toContain('团队共享视图')
+  })
+
+  it('shows update-team-view and save-view actions for managers and hides update-team-view for non-managers', async () => {
+    const manager = mount(ListViewStateSummary, {
+      props: {
+        filters: [],
+        sorts: [],
+        hiddenColumnCount: 0,
+        activeViewScope: 'team',
+        activeViewName: '全队商机池',
+        canManageTeamView: true,
+        teamViewDirty: false,
+      },
+    })
+
+    const updateBtn = manager.get('[data-testid="list-summary-update-team-view"]')
+    const saveBtn = manager.get('[data-testid="list-summary-save-view"]')
+    expect(updateBtn.text()).toContain('更新团队视图')
+    expect(saveBtn.text()).toContain('另存为视图')
+
+    await updateBtn.trigger('click')
+    await saveBtn.trigger('click')
+    expect(manager.emitted('update-team-view')).toEqual([[]])
+    expect(manager.emitted('save-view')).toEqual([[]])
+
+    const member = mount(ListViewStateSummary, {
+      props: {
+        ...baseProps,
+        activeViewScope: 'team',
+        activeViewName: '全队商机池',
+        canManageTeamView: false,
+        teamViewDirty: false,
+        saveViewEnabled: true,
+      },
+    })
+
+    expect(member.find('[data-testid="list-summary-update-team-view"]').exists()).toBe(false)
+    expect(member.get('[data-testid="list-summary-save-view"]').text()).toContain('另存为视图')
+  })
+
+  it('renders role-appropriate anti-overwrite dirty banner actions and emits the corresponding events', async () => {
+    const memberWrapper = mount(ListViewStateSummary, {
+      props: {
+        ...baseProps,
+        activeViewScope: 'team',
+        activeViewName: '华东商机',
+        canManageTeamView: false,
+        teamViewDirty: true,
+        teamViewDirtySummary: '筛选条件、列底汇总',
+      },
+    })
+
+    const memberBanner = memberWrapper.get('[data-testid="team-view-dirty-banner"]')
+    expect(memberBanner.text()).toContain('华东商机')
+    expect(memberBanner.text()).toContain('筛选条件、列底汇总')
+    expect(memberBanner.find('[data-testid="team-view-update"]').exists()).toBe(false)
+    expect(memberBanner.get('[data-testid="team-view-save-personal"]').text()).toContain('另存为我的视图')
+    expect(memberBanner.get('[data-testid="team-view-restore"]').text()).toContain('恢复团队原版')
+
+    await memberBanner.get('[data-testid="team-view-save-personal"]').trigger('click')
+    await memberBanner.get('[data-testid="team-view-restore"]').trigger('click')
+    expect(memberWrapper.emitted('save-personal-view')).toEqual([[]])
+    expect(memberWrapper.emitted('restore-team-view')).toEqual([[]])
+
+    const managerWrapper = mount(ListViewStateSummary, {
+      props: {
+        ...baseProps,
+        activeViewScope: 'team',
+        activeViewName: '华东商机',
+        canManageTeamView: true,
+        teamViewDirty: true,
+        teamViewDirtySummary: '筛选条件',
+      },
+    })
+
+    const managerBanner = managerWrapper.get('[data-testid="team-view-dirty-banner"]')
+    expect(managerBanner.find('[data-testid="team-view-save-personal"]').exists()).toBe(false)
+    expect(managerBanner.get('[data-testid="team-view-update"]').text()).toContain('更新团队视图')
+    expect(managerBanner.get('[data-testid="team-view-save-as"]').text()).toContain('另存为视图')
+    expect(managerBanner.get('[data-testid="team-view-restore"]').text()).toContain('恢复团队原版')
+
+    await managerBanner.get('[data-testid="team-view-update"]').trigger('click')
+    await managerBanner.get('[data-testid="team-view-save-as"]').trigger('click')
+    await managerBanner.get('[data-testid="team-view-restore"]').trigger('click')
+    expect(managerWrapper.emitted('update-team-view')).toEqual([[]])
+    expect(managerWrapper.emitted('save-view')).toEqual([[]])
+    expect(managerWrapper.emitted('restore-team-view')).toEqual([[]])
+  })
 })

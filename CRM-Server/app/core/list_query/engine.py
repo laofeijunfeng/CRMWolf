@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from sqlalchemy import and_, case, or_
 
+from app.core.list_query.catalogs.common import escape_like_wildcards
 from app.core.list_query.errors import ListQueryError
 from app.core.list_query.parse import parse_filters, parse_sorts, uses_unified_list_query
 from app.core.list_query.types import (
@@ -418,13 +419,13 @@ def _build_clause(
 
     if op in {"eq", "contains"} and (isinstance(parsed_value, list) or (field.type == "enum" and op == "contains")):
         if field.type == "text" and op == "contains" and not isinstance(parsed_value, list):
-            return expression.like(f"%{parsed_value}%")
+            return expression.like(f"%{escape_like_wildcards(str(parsed_value))}%", escape="\\")
         return expression.in_(comparable)
     if op in {"neq", "not_contains"} and (
         isinstance(parsed_value, list) or (field.type == "enum" and op == "not_contains")
     ):
         if field.type == "text" and op == "not_contains" and not isinstance(parsed_value, list):
-            clause = expression.notlike(f"%{parsed_value}%")
+            clause = expression.notlike(f"%{escape_like_wildcards(str(parsed_value))}%", escape="\\")
             return or_(expression.is_(None), clause) if field.neq_includes_null else clause
         clause = expression.notin_(comparable)
         return or_(expression.is_(None), clause) if field.neq_includes_null else clause
@@ -448,9 +449,9 @@ def _build_clause(
         start, end = pair
         return and_(expression >= start, expression <= end)
     if op == "contains" and field.type == "text":
-        return expression.like(f"%{parsed_value}%")
+        return expression.like(f"%{escape_like_wildcards(str(parsed_value))}%", escape="\\")
     if op == "not_contains" and field.type == "text":
-        clause = expression.notlike(f"%{parsed_value}%")
+        clause = expression.notlike(f"%{escape_like_wildcards(str(parsed_value))}%", escape="\\")
         return or_(expression.is_(None), clause) if field.neq_includes_null else clause
     raise ListQueryError(f"字段 {field.key} 不支持操作符 {op}")
 

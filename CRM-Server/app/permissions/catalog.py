@@ -263,6 +263,14 @@ PERMISSIONS: tuple[PermissionEntry, ...] = (
     _p("role:manage", "管理角色", "settings", "feature", description="新建、编辑、复制和删除角色"),
     _p("permission:manage", "管理权限", "settings", "feature", description="调整角色的权限开关并同步模板"),
     _p("system:config", "系统配置", "settings", "feature", description="修改团队系统配置"),
+    _p(
+        "view:team:manage",
+        "团队视图管理",
+        "settings",
+        "feature",
+        _SD,
+        description="创建、修改、置顶和删除当前团队的共享列表视图",
+    ),
     _p("ai:manage", "AI 配置管理", "settings", "feature", description="配置 AI 模型与助手"),
     _p(
         "assistant:commands:reconcile:team",

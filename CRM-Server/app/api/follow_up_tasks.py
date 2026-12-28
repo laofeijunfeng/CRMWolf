@@ -16,7 +16,9 @@ from app.core.list_export import (
     list_export_file_response,
     run_list_export_or_400,
 )
-from app.core.list_query import optional_request_list_query, run_or_400
+from app.core.list_query import ListQueryContext, optional_request_list_query, run_or_400
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import FOLLOW_UP_TASKS_SUMMARY_SPECS
 from app.crud.permission import permission_crud
 from app.crud.sales_commitment import (
     follow_up_task_confirmation_case_crud,
@@ -32,6 +34,7 @@ from app.models.sales_commitment import (
 )
 from app.schemas.command import CommandEffect, CommandNextAction, CommandResource
 from app.schemas.list_export import FollowUpTaskListExportRequest
+from app.schemas.list_summary import FollowUpTaskListSummaryRequest, ListSummaryResponse
 from app.schemas.sales_commitment import (
     FollowUpTaskConfirmationCaseItemResponse,
     FollowUpTaskConfirmationCaseListResponse,
@@ -54,7 +57,10 @@ from app.services.follow_up_task_confirmation_channel_service import (
     follow_up_task_confirmation_channel_service,
 )
 from app.services.follow_up_task_projection_service import follow_up_task_projection_service
-from app.services.follow_up_task_query_service import follow_up_task_query_service
+from app.services.follow_up_task_query_service import (
+    FOLLOW_UP_TASK_QUERY_STATUSES,
+    follow_up_task_query_service,
+)
 from app.services.follow_up_task_reconciliation_evaluation_service import (
     FollowUpTaskReconciliationDecision,
     FollowUpTaskReconciliationTaskDecision,
@@ -238,6 +244,49 @@ def export_follow_up_tasks(
         file_stem=f"客户追踪列表-{FOLLOW_UP_TASK_EXPORT_TAB_STEMS.get(request.tab, '待处理')}",
     ))
     return list_export_file_response(generated)
+
+
+@router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总客户追踪列表统计指标",
+    description="按当前筛选条件统计全部匹配客户跟进任务的列汇总指标，始终限定当前 owner",
+)
+def summarize_follow_up_tasks(
+    payload: FollowUpTaskListSummaryRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ListSummaryResponse:
+    statuses = FOLLOW_UP_TASK_QUERY_STATUSES.get(payload.tab)
+    owner_id = str(current_user.id)
+    try:
+        customer = follow_up_task_query_service._resolve_visible_customer(
+            db,
+            team_id=team_id,
+            user_id=current_user.id,
+            public_id=payload.customer_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    query = run_or_400(lambda: follow_up_task_crud.build_for_owner_query(
+        db,
+        team_id=team_id,
+        owner_id=owner_id,
+        statuses=statuses,
+        customer_id=customer.id if customer is not None else None,
+        filters=payload.filters,
+        sorts=[],
+        search=payload.search,
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=owner_id),
+        specs=FOLLOW_UP_TASKS_SUMMARY_SPECS,
+    )
 
 
 @router.get(

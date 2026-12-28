@@ -22,10 +22,11 @@ import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { opportunityApi, type Opportunity, type OpportunityListParams, type OpportunityListResponse, type OwnerFilterOption, type OpportunityExportTab } from '@/api/opportunity'
@@ -38,6 +39,8 @@ import { useUserStore } from '@/stores/user'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { formatOpportunityModuleNames, formatOpportunityProductName, formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { serializeListQuery, withoutFilterFields } from '@/utils/listQuery'
 import { normalizePaginatedResponse } from '@/types/pagination'
@@ -143,19 +146,29 @@ const purchaseTypeOptions = [
 
 const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
-    { key: 'public_id', label: '业务 ID', type: 'text', export: true },
-    { key: 'opportunity_name', label: '商机名称', type: 'text', column: { width: '176px' }, filter: true, sort: true },
-    { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '138px' }, filter: true, sort: true },
-    { key: 'product_name', label: '产品', type: 'text', column: false, filter: true, sort: true, export: true },
+    { key: 'public_id', label: '业务 ID', type: 'text', export: true, summary: false },
+    { key: 'opportunity_name', label: '商机名称', type: 'text', column: { width: '176px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'customer_name', label: '客户名称', type: 'text', column: { width: '138px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'product_name', label: '产品', type: 'text', column: false, filter: true, sort: true, export: true, summary: { kind: 'text', defaultMetric: 'none' } },
     {
       key: 'total_amount',
       label: '预计金额',
       type: 'number',
-      column: { align: 'right', width: '136px' },
+      column: { align: 'right', width: '176px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'currency', defaultMetric: 'sum' }
     },
-    { key: 'user_count', label: '用户数', type: 'number', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'user_count',
+      label: '用户数',
+      type: 'number',
+      column: false,
+      filter: true,
+      sort: true,
+      export: true,
+      summary: { kind: 'number', defaultMetric: 'avg' }
+    },
     {
       key: 'license_type',
       label: '授权模式',
@@ -164,7 +177,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'enum', defaultMetric: 'none' }
     },
     {
       key: 'purchase_type',
@@ -174,7 +188,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'enum', defaultMetric: 'none' }
     },
     {
       key: 'stage',
@@ -182,16 +197,27 @@ const fields = computed<ListFieldDefinition[]>(() => {
       type: 'text',
       column: { width: '100px' },
       filter: { apiKey: 'stage_name' },
-      sort: { apiKey: 'stage_name' }
+      sort: { apiKey: 'stage_name' },
+      summary: { apiKey: 'stage_name', kind: 'text', defaultMetric: 'none' }
     },
-    { key: 'win_probability', label: '赢率', type: 'number', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'win_probability',
+      label: '赢率',
+      type: 'number',
+      column: false,
+      filter: true,
+      sort: true,
+      export: true,
+      summary: { kind: 'percent', defaultMetric: 'avg' }
+    },
     {
       key: 'expected_closing_date',
       label: '预计成交日期',
       type: 'date',
       column: { width: '116px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true }
     },
     {
       key: 'status',
@@ -200,7 +226,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       options: opportunityStatusOptions,
       column: { align: 'center', width: '108px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'enum', defaultMetric: 'none' }
     },
     {
       key: 'approval_phase',
@@ -215,7 +242,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'enum', defaultMetric: 'none' }
     },
     {
       key: 'owner',
@@ -227,16 +255,31 @@ const fields = computed<ListFieldDefinition[]>(() => {
       })),
       column: { width: '116px' },
       filter: { apiKey: 'owner_id' },
-      sort: { apiKey: 'owner_id' }
+      sort: { apiKey: 'owner_id' },
+      summary: { apiKey: 'owner_id', kind: 'enum', defaultMetric: 'none' }
     },
-    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
+    {
+      key: 'created_time',
+      label: '创建时间',
+      type: 'date',
+      column: false,
+      filter: true,
+      sort: true,
+      export: true,
+      summary: { kind: 'date', defaultMetric: 'none' }
+    },
   ]
   return catalog
 })
 
+const projectedFields = computed(() => projectListFieldCatalog(fields.value))
+const filterFields = computed(() => projectedFields.value.filterFields)
+const sortFields = computed(() => projectedFields.value.sortFields)
+
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 const tabStatus = computed<number | null>(() => {
   if (activeTab.value === 'active') return 0
   if (activeTab.value === 'won') return 1
@@ -252,6 +295,9 @@ const effectiveFilters = computed<ListFilterCondition[]>(() => (
 
 
 // ==================== 权限 ====================
+const canViewAllOpportunity = computed(() =>
+  permissionStore.hasPermission('opportunity:view:all')
+)
 const canCreateOpportunity = computed(() =>
   permissionStore.hasPermission('opportunity:create')
 )
@@ -413,7 +459,31 @@ const fetchOpportunities = async (options?: { append?: boolean }): Promise<boole
   }
 }
 
-const refreshActiveOpportunityView = (): Promise<boolean> => fetchOpportunities()
+const resolveSummaryTab = (): OpportunityExportTab => (
+  activeTab.value === 'active' || activeTab.value === 'won' || activeTab.value === 'lost'
+    ? activeTab.value
+    : 'all'
+)
+
+const listSummary = useListSummary({
+  resource: 'opportunities',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: effectiveFilters.value,
+  }),
+})
+
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'total_amount', label: '预计金额合计', metric: 'sum', compact: true },
+  { apiKey: 'win_probability', label: '平均赢率', metric: 'avg' },
+  { apiKey: 'expected_closing_date', label: '未填日期', metric: 'empty_count', unit: '单', warnWhenPositive: true },
+]
+
+const refreshActiveOpportunityView = (options?: { forceSummary?: boolean }): Promise<boolean> => {
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
+  return fetchOpportunities()
+}
 
 const customFilterViews = useCustomFilterViews({
   viewKey: 'opportunities.list',
@@ -421,6 +491,16 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields: fields.value,
+    hasViewAll: canViewAllOpportunity.value,
+    currentUserId: userStore.userInfo?.id,
+    ownerFieldKey: 'owner_id',
+  }),
   refresh: refreshActiveOpportunityView,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -429,6 +509,7 @@ const customFilterViewSaving = computed(() => customFilterViews.saving.value)
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
   columns: activeColumns.value,
+  summaries: activeSummaries.value,
 }))
 const columnPreferenceMode = computed<'default' | 'custom'>(() =>
   isCustomFilterViewTab(activeTab.value) ? 'custom' : 'default'
@@ -448,6 +529,7 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
 const handleReset = (): void => {
   activeFilters.value = []
   pagination.current = 1
+  void customFilterViews.updateActiveCustomViewConfig()
   refreshTableQuery()
 }
 
@@ -494,6 +576,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -561,7 +652,7 @@ function warnIfRefreshFailed(actionMessage: string, listRefreshed: boolean, deta
 
 // 抽屉刷新后刷新列表
 const handleSheetRefresh = async (): Promise<void> => {
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   if (!refreshed) {
     toast.warning(`商机详情已更新，但${opportunityViewLabel()}刷新失败，请稍后重试。`)
   }
@@ -571,7 +662,7 @@ const handleSheetRefresh = async (): Promise<void> => {
 const handleOpportunitySuccess = async (payload?: FormSuccessPayload): Promise<void> => {
   opportunityDialogOpen.value = false
   toast.success(payload?.operation === 'update' ? '商机更新成功' : '商机已创建并提交审批')
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   if (!refreshed) {
     toast.warning(`商机已保存，但${opportunityViewLabel()}刷新失败，请稍后重试。`)
   }
@@ -582,7 +673,7 @@ const handleEditSuccess = async (_payload?: FormSuccessPayload): Promise<void> =
   const editedOpportunityId = editingOpportunity.value?.id ?? null
   editDialogOpen.value = false
   editingOpportunity.value = null
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   const detailRefreshed = await refreshOpportunityDetailIfOpen(editedOpportunityId)
   warnIfRefreshFailed('商机已保存', refreshed, detailRefreshed)
 }
@@ -618,7 +709,7 @@ const handleCopyDialogOpenChange = (open: boolean): void => {
 const handleCopySuccess = async (_payload?: FormSuccessPayload): Promise<void> => {
   copyDialogOpen.value = false
   copySourceOpportunity.value = null
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   warnIfRefreshFailed('商机已创建', refreshed, true)
 }
 
@@ -641,7 +732,7 @@ const handleDelete = async (record: OpportunityListResponse): Promise<void> => {
       sheetVisible.value = false
       selectedOpportunityId.value = null
     }
-    const refreshed = await refreshActiveOpportunityView()
+    const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
     toast.success(`商机“${record.opportunity_name}”已删除`, refreshed ? undefined : {
       description: `商机已删除，但${opportunityViewLabel()}刷新失败，请稍后重试。`,
     })
@@ -689,7 +780,7 @@ const handleAdvanceStage = async (record: OpportunityListResponse): Promise<void
         stage_template_id: defaultStage.id
       })
 
-      const refreshed = await refreshActiveOpportunityView()
+      const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
       const detailRefreshed = await refreshOpportunityDetailIfOpen(record.id)
       const refreshFailure = getRefreshFailureDescription(refreshed, detailRefreshed)
       toast.success('起始阶段已设置', {
@@ -723,7 +814,7 @@ const handleAdvanceStage = async (record: OpportunityListResponse): Promise<void
       stage_template_id: nextStage.id
     })
 
-    const refreshed = await refreshActiveOpportunityView()
+    const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
     const detailRefreshed = await refreshOpportunityDetailIfOpen(record.id)
     const refreshFailure = getRefreshFailureDescription(refreshed, detailRefreshed)
     toast.success('阶段已推进', {
@@ -754,7 +845,7 @@ const handleWinSuccess = async (): Promise<void> => {
   const opportunityId = selectedOpportunityIdForWin.value
   winDialogOpen.value = false
   selectedOpportunityIdForWin.value = null
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   const detailRefreshed = await refreshOpportunityDetailIfOpen(opportunityId)
   warnIfRefreshFailed('商机已标记为赢单', refreshed, detailRefreshed)
 }
@@ -763,7 +854,7 @@ const handleLoseSuccess = async (): Promise<void> => {
   const opportunityId = selectedOpportunityIdForLose.value
   loseDialogOpen.value = false
   selectedOpportunityIdForLose.value = null
-  const refreshed = await refreshActiveOpportunityView()
+  const refreshed = await refreshActiveOpportunityView({ forceSummary: true })
   const detailRefreshed = await refreshOpportunityDetailIfOpen(opportunityId)
   warnIfRefreshFailed('商机已标记为输单', refreshed, detailRefreshed)
 }
@@ -1009,6 +1100,19 @@ defineExpose({
       :column-preference-mode="columnPreferenceMode"
       filter-view-save-enabled
       :filter-view-save-loading="customFilterViewSaving"
+      :active-view-scope="customFilterViews.activeViewScope.value"
+      :active-view-name="customFilterViews.activeViewName.value"
+      :can-manage-team-view="customFilterViews.canManageTeamView.value"
+      :team-view-dirty="customFilterViews.isTeamViewDirty.value"
+      :team-view-dirty-summary="customFilterViews.teamViewDirtySummary.value"
+      :update-team-view-loading="customFilterViews.updatingTeamView.value"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="单"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       v-model:search="search"
@@ -1025,8 +1129,13 @@ defineExpose({
       @column-config-current-change="handleColumnConfigCurrentChange"
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
       @row-click="handleViewDetail"
-      @retry="refreshActiveOpportunityView"
+      @retry="refreshActiveOpportunityView({ forceSummary: true })"
     >
       <template #toolbarLeft>
         <TopBarTabs

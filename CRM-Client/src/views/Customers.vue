@@ -24,14 +24,14 @@ import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/
 import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
 import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs } from '@/components/crmwolf'
-import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
-import { defineListFields, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
+import type { ActionConfig, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
+import { defineListFields, projectListFieldCatalog, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
 import type { ListFilterCondition, ListFilterOperator } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -72,6 +72,8 @@ import { hasCustomerRight } from '@/utils/customerRights'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews, type CustomViewTemplate } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { companyScaleOptions } from '@/schemas/customer-form'
@@ -335,6 +337,7 @@ watch(activeTab, (tab) => {
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 
 // ==================== DataTable 配置 ====================
 const customerStatusFilterOptions = [
@@ -397,7 +400,18 @@ const paymentHealthOptions = [
 // 仍可在列设置里打开；用户自己设过的列偏好优先于这里的默认值。
 const showsEveryColumn = useMediaQuery('(min-width: 1512px)')
 
-const fields = computed<ListFieldDefinition[]>(() => defineListFields([
+const canViewOpportunityMetrics = computed(() =>
+  permissionStore.hasAnyPermission(['opportunity:view:own', 'opportunity:view:all']),
+)
+const canViewContractMetrics = computed(() =>
+  permissionStore.hasAnyPermission(['contract:view:own', 'contract:view:all']),
+)
+const canViewPaymentMetrics = computed(() =>
+  permissionStore.hasAnyPermission(['payment:view:own', 'payment:view:all']),
+)
+
+const fields = computed<ListFieldDefinition[]>(() => {
+  const catalog: ListFieldDefinition[] = [
   // 基础信息
   {
     key: 'public_id',
@@ -405,6 +419,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'text',
     group: 'basic',
     export: true,
+    summary: false,
   },
   {
     key: 'account_name',
@@ -414,7 +429,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     // 五列最小合计 996px：1280 的窗口也放得下（更宽时各列按比例拉伸）
     column: { width: '224px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'status',
@@ -424,7 +440,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     options: customerStatusFilterOptions,
     column: { width: '152px' },
     filter: { operators: ['eq', 'neq', 'in', 'not_in'] },
-    sort: true
+    sort: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'primary_contact',
@@ -434,7 +451,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: { width: '136px', visible: showsEveryColumn.value },
     filter: false,
     sort: false,
-    export: false
+    export: false,
+    summary: false,
   },
   {
     key: 'primary_contact_name',
@@ -444,7 +462,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'primary_contact_mobile',
@@ -454,7 +473,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'owner',
@@ -464,7 +484,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     options: ownerFieldOptions.value,
     column: { width: '148px' },
     filter: { apiKey: 'owner_id' },
-    sort: { apiKey: 'owner_id' }
+    sort: { apiKey: 'owner_id' },
+    summary: { apiKey: 'owner_id', kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'collaborators',
@@ -474,7 +495,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'city',
@@ -483,7 +505,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     group: 'basic',
     column: { width: '80px', visible: showsEveryColumn.value },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'company_scale',
@@ -494,7 +517,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'default_procurement_method',
@@ -502,6 +526,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'text',
     group: 'basic',
     column: { width: '140px', visible: false },
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'industry',
@@ -512,7 +537,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: false,
   },
   {
     key: 'source',
@@ -523,7 +549,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'product_name',
@@ -533,6 +560,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: { width: '120px', visible: false },
     filter: true,
     sort: true,
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'creator',
@@ -540,6 +568,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     type: 'text',
     group: 'basic',
     column: { width: '100px', visible: false },
+    summary: { kind: 'text', defaultMetric: 'none' },
   },
   {
     key: 'created_time',
@@ -549,6 +578,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: { width: '160px', align: 'right', visible: false },
     filter: true,
     sort: true,
+    summary: { kind: 'date', defaultMetric: 'none' },
   },
   // 触达热度 (7)
   {
@@ -560,6 +590,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     filter: { hint: '从未触达的客户该值为空，可用「为空」单独筛出' },
     sort: { hint: '从未触达排在最后' },
     export: true,
+    summary: { kind: 'date', defaultMetric: 'none' },
   },
   {
     key: 'days_since_last_touchpoint',
@@ -579,6 +610,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     },
     sort: { hint: '从未触达排在最后' },
     export: true,
+    summary: { kind: 'number', defaultMetric: 'avg' },
   },
   {
     key: 'last_touchpoint_kind',
@@ -590,6 +622,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     filter: true,
     sort: true,
     export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'touchpoint_count_30d',
@@ -607,6 +640,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     },
     sort: true,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'sum' },
   },
   {
     key: 'last_touchpoint_summary',
@@ -619,6 +653,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     sort: false,
     sortDisabledReason: '长文本摘要不支持排序',
     export: true,
+    summary: false,
   },
   {
     key: 'avg_activity_score_30d',
@@ -629,6 +664,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     filter: { operators: NUMBER_FILTER_OPS },
     sort: true,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'avg' },
   },
   {
     key: 'has_overdue_followup',
@@ -640,6 +676,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     filter: true,
     sort: true,
     export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   // 授权与续费 (5)
   {
@@ -651,7 +688,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'enum', defaultMetric: 'none' },
   },
   {
     key: 'license_authorized_users',
@@ -661,7 +699,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: false,
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'number', defaultMetric: 'sum' },
   },
   {
     key: 'license_expiry_date',
@@ -671,7 +710,8 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     column: { width: '224px' },
     filter: true,
     sort: true,
-    export: true
+    export: true,
+    summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true },
   },
   {
     key: 'days_until_license_expiry',
@@ -689,6 +729,7 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     },
     sort: true,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'avg' },
   },
   {
     key: 'deployment_count',
@@ -699,180 +740,225 @@ const fields = computed<ListFieldDefinition[]>(() => defineListFields([
     filter: { operators: NUMBER_FILTER_OPS },
     sort: true,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'sum' },
   },
-  // 商机转化 (5)
-  {
-    key: 'open_opportunity_count',
-    label: '在途商机数',
-    type: 'number',
-    group: 'opportunity',
-    column: { width: '112px', align: 'right', visible: false },
-    filter: {
-      operators: NUMBER_FILTER_OPS,
-      presets: [
-        { label: '有在途', op: 'gte', value: 1 },
-        { label: '无在途', op: 'eq', value: 0 },
-      ],
-    },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'open_opportunity_amount',
-    label: '在途商机总额',
-    type: 'number',
-    group: 'opportunity',
-    column: { width: '148px', align: 'right', visible: false },
-    filter: {
-      operators: NUMBER_FILTER_OPS,
-      presets: [
-        { label: '≥10万', op: 'gte', value: 100000 },
-        { label: '≥50万', op: 'gte', value: 500000 },
-      ],
-    },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'highest_opportunity_stage',
-    label: '最高在途阶段',
-    type: 'text',
-    group: 'opportunity',
-    column: { width: '132px', visible: false },
-    filter: true,
-    sort: false,
-    sortDisabledReason: '团队自定义阶段名称无统一大小序，不支持排序',
-    export: true,
-  },
-  {
-    key: 'won_opportunity_count',
-    label: '历史赢单数',
-    type: 'number',
-    group: 'opportunity',
-    column: { width: '112px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'lost_opportunity_count',
-    label: '历史输单数',
-    type: 'number',
-    group: 'opportunity',
-    column: { width: '112px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  // 合同与回款 (7)
-  {
-    key: 'total_contract_amount',
-    label: '累计签约额 (LTV)',
-    type: 'number',
-    group: 'contract_payment',
-    column: { width: '156px', align: 'right', visible: false },
-    filter: {
-      operators: NUMBER_FILTER_OPS,
-      presets: [
-        { label: '≥10万', op: 'gte', value: 100000 },
-        { label: '≥50万', op: 'gte', value: 500000 },
-        { label: '≥100万', op: 'gte', value: 1000000 },
-      ],
-    },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'contract_count',
-    label: '累计有效合同数',
-    type: 'number',
-    group: 'contract_payment',
-    column: { width: '128px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'last_contract_signed_date',
-    label: '最近签约日期',
-    type: 'date',
-    group: 'contract_payment',
-    column: { width: '132px', align: 'right', visible: false },
-    filter: true,
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'total_paid_amount',
-    label: '累计已回款',
-    type: 'number',
-    group: 'contract_payment',
-    column: { width: '148px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'pending_payment_amount',
-    label: '待回款金额',
-    type: 'number',
-    group: 'contract_payment',
-    column: { width: '148px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'overdue_payment_amount',
-    label: '逾期回款金额',
-    type: 'number',
-    group: 'contract_payment',
-    column: { width: '148px', align: 'right', visible: false },
-    filter: {
-      operators: NUMBER_FILTER_OPS,
-      presets: [
-        { label: '有逾期 (>0)', op: 'gt', value: 0 },
-      ],
-    },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'payment_health_status',
-    label: '回款健康状态',
-    type: 'enum',
-    group: 'contract_payment',
-    options: paymentHealthOptions,
-    column: { width: '128px', visible: false },
-    filter: true,
-    sort: false,
-    sortDisabledReason: '回款健康状态为派生分类，请按逾期或待回款金额排序',
-    export: true,
-  },
+  ]
+  // 商机转化 (5) — Q3=A: 需 opportunity:view:own 或 opportunity:view:all
+  if (canViewOpportunityMetrics.value) {
+    catalog.push(
+      {
+        key: 'open_opportunity_count',
+        label: '在途商机数',
+        type: 'number',
+        group: 'opportunity',
+        column: { width: '112px', align: 'right', visible: false },
+        filter: {
+          operators: NUMBER_FILTER_OPS,
+          presets: [
+            { label: '有在途', op: 'gte', value: 1 },
+            { label: '无在途', op: 'eq', value: 0 },
+          ],
+        },
+        sort: true,
+        export: true,
+        summary: { kind: 'number', defaultMetric: 'sum' },
+      },
+      {
+        key: 'open_opportunity_amount',
+        label: '在途商机总额',
+        type: 'number',
+        group: 'opportunity',
+        column: { width: '168px', align: 'right', visible: false },
+        filter: {
+          operators: NUMBER_FILTER_OPS,
+          presets: [
+            { label: '≥10万', op: 'gte', value: 100000 },
+            { label: '≥50万', op: 'gte', value: 500000 },
+          ],
+        },
+        sort: true,
+        export: true,
+        summary: { kind: 'currency', defaultMetric: 'sum' },
+      },
+      {
+        key: 'highest_opportunity_stage',
+        label: '最高在途阶段',
+        type: 'text',
+        group: 'opportunity',
+        column: { width: '132px', visible: false },
+        filter: true,
+        sort: false,
+        sortDisabledReason: '团队自定义阶段名称无统一大小序，不支持排序',
+        export: true,
+        summary: { kind: 'text', defaultMetric: 'none' },
+      },
+      {
+        key: 'won_opportunity_count',
+        label: '历史赢单数',
+        type: 'number',
+        group: 'opportunity',
+        column: { width: '112px', align: 'right', visible: false },
+        filter: { operators: NUMBER_FILTER_OPS },
+        sort: true,
+        export: true,
+        summary: { kind: 'number', defaultMetric: 'sum' },
+      },
+      {
+        key: 'lost_opportunity_count',
+        label: '历史输单数',
+        type: 'number',
+        group: 'opportunity',
+        column: { width: '112px', align: 'right', visible: false },
+        filter: { operators: NUMBER_FILTER_OPS },
+        sort: true,
+        export: true,
+        summary: { kind: 'number', defaultMetric: 'sum' },
+      },
+    )
+  }
+  // 合同与回款 (3 合同 + 4 回款) — Q3=A: 按合同/回款查看权限分别裁剪
+  if (canViewContractMetrics.value) {
+    catalog.push(
+      {
+        key: 'total_contract_amount',
+        label: '累计签约额 (LTV)',
+        type: 'number',
+        group: 'contract_payment',
+        column: { width: '168px', align: 'right', visible: false },
+        filter: {
+          operators: NUMBER_FILTER_OPS,
+          presets: [
+            { label: '≥10万', op: 'gte', value: 100000 },
+            { label: '≥50万', op: 'gte', value: 500000 },
+            { label: '≥100万', op: 'gte', value: 1000000 },
+          ],
+        },
+        sort: true,
+        export: true,
+        summary: { kind: 'currency', defaultMetric: 'sum' },
+      },
+      {
+        key: 'contract_count',
+        label: '累计有效合同数',
+        type: 'number',
+        group: 'contract_payment',
+        column: { width: '128px', align: 'right', visible: false },
+        filter: { operators: NUMBER_FILTER_OPS },
+        sort: true,
+        export: true,
+        summary: { kind: 'number', defaultMetric: 'sum' },
+      },
+      {
+        key: 'last_contract_signed_date',
+        label: '最近签约日期',
+        type: 'date',
+        group: 'contract_payment',
+        column: { width: '132px', align: 'right', visible: false },
+        filter: true,
+        sort: true,
+        export: true,
+        summary: { kind: 'date', defaultMetric: 'none' },
+      },
+    )
+  }
+  if (canViewPaymentMetrics.value) {
+    catalog.push(
+      {
+        key: 'total_paid_amount',
+        label: '累计已回款',
+        type: 'number',
+        group: 'contract_payment',
+        column: { width: '168px', align: 'right', visible: false },
+        filter: { operators: NUMBER_FILTER_OPS },
+        sort: true,
+        export: true,
+        summary: { kind: 'currency', defaultMetric: 'sum' },
+      },
+      {
+        key: 'pending_payment_amount',
+        label: '待回款金额',
+        type: 'number',
+        group: 'contract_payment',
+        column: { width: '168px', align: 'right', visible: false },
+        filter: { operators: NUMBER_FILTER_OPS },
+        sort: true,
+        export: true,
+        summary: { kind: 'currency', defaultMetric: 'sum' },
+      },
+      {
+        key: 'overdue_payment_amount',
+        label: '逾期回款金额',
+        type: 'number',
+        group: 'contract_payment',
+        column: { width: '168px', align: 'right', visible: false },
+        filter: {
+          operators: NUMBER_FILTER_OPS,
+          presets: [
+            { label: '有逾期 (>0)', op: 'gt', value: 0 },
+          ],
+        },
+        sort: true,
+        export: true,
+        summary: { kind: 'currency', defaultMetric: 'sum' },
+      },
+      {
+        key: 'payment_health_status',
+        label: '回款健康状态',
+        type: 'enum',
+        group: 'contract_payment',
+        options: paymentHealthOptions,
+        column: { width: '128px', visible: false },
+        filter: true,
+        sort: false,
+        sortDisabledReason: '回款健康状态为派生分类，请按逾期或待回款金额排序',
+        export: true,
+        summary: { kind: 'enum', defaultMetric: 'none' },
+      },
+    )
+  }
   // 关系覆盖 (2)
-  {
-    key: 'contact_count',
-    label: '联系人数量',
-    type: 'number',
-    group: 'relationship',
-    column: { width: '112px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-  },
-  {
-    key: 'has_decision_maker',
-    label: '是否已录入决策人',
-    type: 'enum',
-    group: 'relationship',
-    options: yesNoOptions,
-    column: { width: '132px', visible: false },
-    filter: true,
-    sort: false,
-    sortDisabledReason: '布尔状态无需排序，可直接筛选',
-    export: true,
-  },
-], fieldGroups))
+  catalog.push(
+    {
+      key: 'contact_count',
+      label: '联系人数量',
+      type: 'number',
+      group: 'relationship',
+      column: { width: '112px', align: 'right', visible: false },
+      filter: { operators: NUMBER_FILTER_OPS },
+      sort: true,
+      export: true,
+      summary: { kind: 'number', defaultMetric: 'sum' },
+    },
+    {
+      key: 'has_decision_maker',
+      label: '是否已录入决策人',
+      type: 'enum',
+      group: 'relationship',
+      options: yesNoOptions,
+      column: { width: '132px', visible: false },
+      filter: true,
+      sort: false,
+      sortDisabledReason: '布尔状态无需排序，可直接筛选',
+      export: true,
+      summary: { kind: 'enum', defaultMetric: 'none' },
+    },
+  )
+  return defineListFields(catalog, fieldGroups)
+})
+
+const projectedFields = computed(() => projectListFieldCatalog(fields.value))
+const filterFields = computed(() => projectedFields.value.filterFields)
+const sortFields = computed(() => projectedFields.value.sortFields)
+
+const visibleCustomerViewTemplates = computed<CustomViewTemplate[]>(() => {
+  const allowedKeys = new Set(fields.value.map((field) => field.key))
+  return customerViewTemplates.filter((template) => {
+    const filterOk = template.filters.every((item) => allowedKeys.has(item.field))
+    const sortOk = template.sorts.every((item) => allowedKeys.has(item.field))
+    const columnOk = (template.columns ?? []).every((item) => allowedKeys.has(item.key))
+    return filterOk && sortOk && columnOk
+  })
+})
 
 
 
@@ -1197,8 +1283,38 @@ const fetchIndustryFilterOptions = async (): Promise<void> => {
 }
 
 
-const refreshVisibleCustomers = (): Promise<boolean> => fetchCustomerList()
+const resolveSummaryTab = (): 'all' | 'collaborated' | 'public' => {
+  if (activeTab.value === 'public') return 'public'
+  if (activeTab.value === 'collaborated') return 'collaborated'
+  return 'all'
+}
 
+const listSummary = useListSummary({
+  resource: 'customers',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: activeFilters.value,
+  }),
+})
+
+const mobileSummaryMetrics = computed<MobileSummaryMetricConfig[]>(() => {
+  const items: MobileSummaryMetricConfig[] = []
+  if (canViewContractMetrics.value) {
+    items.push({ apiKey: 'total_contract_amount', label: '累计签约额', metric: 'sum', compact: true })
+  }
+  if (canViewPaymentMetrics.value) {
+    items.push({ apiKey: 'pending_payment_amount', label: '待回款金额', metric: 'sum', compact: true })
+  }
+  items.push({ apiKey: 'license_authorized_users', label: '授权人数合计', metric: 'sum', unit: '人' })
+  items.push({ apiKey: 'license_expiry_date', label: '未填到期日', metric: 'empty_count', unit: '家', warnWhenPositive: true })
+  return items.slice(0, 3)
+})
+
+const refreshVisibleCustomers = (options?: { forceSummary?: boolean }): Promise<boolean> => {
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
+  return fetchCustomerList()
+}
 const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolean> => {
   const append = options?.append === true
   const requestId = ++listRequestId.value
@@ -1247,7 +1363,7 @@ const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolea
 
 
 const refreshCustomerListAfterMutation = async (operationLabel: string): Promise<boolean> => {
-  const refreshed = await refreshVisibleCustomers()
+  const refreshed = await refreshVisibleCustomers({ forceSummary: true })
   if (!refreshed) {
     toast.warning(`${operationLabel}已成功，但客户列表刷新失败，请稍后重试。`)
   }
@@ -1260,6 +1376,16 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields: fields.value,
+    hasViewAll: canViewAllCustomer.value,
+    currentUserId: userStore.userInfo?.id,
+    ownerFieldKey: 'owner_id',
+  }),
   refresh: refreshVisibleCustomers,
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
@@ -1268,6 +1394,7 @@ const customFilterViewSaving = computed(() => customFilterViews.saving.value)
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
   columns: activeColumns.value,
+  summaries: activeSummaries.value,
 }))
 const columnPreferenceMode = computed<'default' | 'custom'>(() =>
   isCustomFilterViewTab(activeTab.value) ? 'custom' : 'default'
@@ -1330,6 +1457,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -1355,7 +1491,7 @@ const handleViewDetail = (record: CustomerResponse): void => {
 }
 
 const handleSheetRefresh = (): void => {
-  void refreshVisibleCustomers()
+  void refreshVisibleCustomers({ forceSummary: true })
 }
 
 const handleEdit = async (record: CustomerResponse): Promise<void> => {
@@ -1404,7 +1540,7 @@ const handleCustomerFormSuccess = async (payload?: FormSuccessPayload): Promise<
     }
   }
 
-  const refreshed = await refreshVisibleCustomers()
+  const refreshed = await refreshVisibleCustomers({ forceSummary: true })
   const detailMatches = payload?.entityType === 'customer'
     && selectedCustomerId.value !== null
     && String(payload.entityId) === String(selectedCustomerId.value)
@@ -1791,7 +1927,7 @@ onMounted(() => {
   void fetchIndustryFilterOptions()
   void loadSourceFilterOptions()
   void customFilterViews.loadCustomViews()
-  fetchCustomerList()
+  void refreshVisibleCustomers()
 })
 
 const handleOpenCreateCustomer = (): void => {
@@ -1899,6 +2035,19 @@ defineExpose({
       :column-preference-config="activeColumnPreferenceConfig"
       filter-view-save-enabled
       :filter-view-save-loading="customFilterViewSaving"
+      :active-view-scope="customFilterViews.activeViewScope.value"
+      :active-view-name="customFilterViews.activeViewName.value"
+      :can-manage-team-view="customFilterViews.canManageTeamView.value"
+      :team-view-dirty="customFilterViews.isTeamViewDirty.value"
+      :team-view-dirty-summary="customFilterViews.teamViewDirtySummary.value"
+      :update-team-view-loading="customFilterViews.updatingTeamView.value"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="家"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       v-model:search="search"
@@ -1914,8 +2063,13 @@ defineExpose({
       @sort-reset="handleSortReset"
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
       @row-click="handleViewDetail"
-      @retry="refreshVisibleCustomers"
+      @retry="refreshVisibleCustomers({ forceSummary: true })"
       @column-config-current-change="handleColumnConfigCurrentChange"
     >
       <template #toolbarLeft>
@@ -1923,7 +2077,7 @@ defineExpose({
           :tabs="allTabs"
           :active-tab="activeTab"
           can-add-view
-          :view-templates="customerViewTemplates"
+          :view-templates="visibleCustomerViewTemplates"
           @add-view="customFilterViews.createBlankCustomView"
           @add-view-template="customFilterViews.createCustomViewFromTemplate"
           @change="handleTabChange"

@@ -22,11 +22,11 @@ import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
 import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TextareaField, TopBarTabs } from '@/components/crmwolf'
-import type { TableRowActionSet } from '@/components/crmwolf'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import type { MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -53,11 +53,13 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import { normalizePaginatedResponse } from '@/types/pagination'
 import { serializeListQuery } from '@/utils/listQuery'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -142,10 +144,19 @@ const companyScaleOptions = [
 
 const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
-    { key: 'public_id', label: '业务 ID', type: 'text', export: true },
-    { key: 'lead_name', label: '线索名称', type: 'text', column: { width: '220px' }, filter: true, sort: true },
-    { key: 'contact_name', label: '联系人', type: 'text', column: { width: '148px' }, filter: true, sort: true },
-    { key: 'contact_phone', label: '联系电话', type: 'text', column: false, filter: true, sort: true, export: true },
+    { key: 'public_id', label: '业务 ID', type: 'text', export: true, summary: false },
+    { key: 'lead_name', label: '线索名称', type: 'text', column: { width: '220px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'contact_name', label: '联系人', type: 'text', column: { width: '148px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    {
+      key: 'contact_phone',
+      label: '联系电话',
+      type: 'text',
+      column: false,
+      filter: true,
+      sort: true,
+      export: true,
+      summary: { kind: 'text', defaultMetric: 'empty_count', warnWhenEmpty: true },
+    },
     {
       key: 'source',
       label: '来源',
@@ -153,10 +164,11 @@ const fields = computed<ListFieldDefinition[]>(() => {
       options: sourceFilterSelectOptions.value,
       column: { width: '108px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'enum', defaultMetric: 'none' },
     },
-    { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true },
-    { key: 'city', label: '城市', type: 'text', column: false, filter: true, sort: true, export: true },
+    { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'city', label: '城市', type: 'text', column: false, filter: true, sort: true, export: true, summary: { kind: 'text', defaultMetric: 'none' } },
     {
       key: 'company_scale',
       label: '规模',
@@ -165,7 +177,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'enum', defaultMetric: 'none' },
     },
     {
       key: 'status',
@@ -174,7 +187,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       options: leadStatusOptions,
       column: { align: 'center', width: '108px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'enum', defaultMetric: 'none' },
     },
     {
       key: 'owner',
@@ -186,17 +200,28 @@ const fields = computed<ListFieldDefinition[]>(() => {
       })),
       column: { width: '144px' },
       filter: { apiKey: 'owner_id' },
-      sort: { apiKey: 'owner_id' }
+      sort: { apiKey: 'owner_id' },
+      summary: { apiKey: 'owner_id', kind: 'enum', defaultMetric: 'none' },
     },
-    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
-    { key: 'last_modified_time', label: '最后更新', type: 'date', sort: true },
+    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true, summary: { kind: 'date', defaultMetric: 'none' } },
+    { key: 'last_modified_time', label: '最后更新', type: 'date', sort: true, summary: { kind: 'date', defaultMetric: 'none' } },
   ]
   return catalog
 })
 
+const projectedFields = computed(() => projectListFieldCatalog(fields.value))
+const filterFieldsRef = computed(() => projectedFields.value.filterFields)
+const sortFieldsRef = computed(() => projectedFields.value.sortFields)
+
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: '__total__', label: '命中线索数', metric: 'sum', unit: '条' },
+  { apiKey: 'contact_phone', label: '未填手机号', metric: 'empty_count', unit: '条', warnWhenPositive: true },
+  { apiKey: 'source', label: '未填来源', metric: 'empty_count', unit: '条', warnWhenPositive: true },
+]
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 
 // ==================== 权限 ====================
 const canCreateLead = computed(() => permissionStore.hasPermission('lead:create'))
@@ -208,6 +233,17 @@ interface LeadListExportContext {
   filters: ListFilterCondition[]
   sorts: ListSortCondition[]
 }
+
+const resolveSummaryTab = (): LeadExportTab => (activeTab.value === 'public' ? 'public' : 'all')
+
+const listSummary = useListSummary({
+  resource: 'leads',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: activeFilters.value,
+  }),
+})
 
 const currentLeadListContext = (): LeadListExportContext => ({
   tab: activeTab.value === 'public' ? 'public' : 'all',
@@ -315,6 +351,7 @@ const fetchLeadList = async (options?: { append?: boolean }): Promise<boolean> =
   }
 }
 const refreshLeadListAfterMutation = async (operationLabel: string): Promise<boolean> => {
+  void listSummary.refresh({ force: true })
   const refreshed = await fetchLeadList()
   if (!refreshed) {
     toast.warning(`${operationLabel}已成功，但线索列表刷新失败，请稍后重试。`)
@@ -332,7 +369,20 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  refresh: fetchLeadList,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields: filterFieldsRef,
+  sortFields: sortFieldsRef,
+  sanitizeTeamViewFilters: (filters) =>
+    sanitizeTeamViewFiltersByPermission(filters, {
+      fields: fields.value,
+      hasViewAll: permissionStore.hasPermission('lead:view:all'),
+      currentUserId: userStore.userInfo?.id,
+    }),
+  refresh: () => {
+    void listSummary.refresh()
+    return fetchLeadList()
+  },
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
@@ -349,24 +399,28 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
   activeFilters.value = filters
   pagination.current = 1
   await customFilterViews.updateActiveCustomViewConfig()
+  void listSummary.refresh()
   fetchLeadList()
 }
 
 const handleReset = (): void => {
   activeFilters.value = []
   pagination.current = 1
+  void listSummary.refresh()
   fetchLeadList()
 }
 
 const handleSearchApply = (value: string): void => {
   search.value = value.trim()
   pagination.current = 1
+  void listSummary.refresh()
   void fetchLeadList()
 }
 
 const handleSearchClear = (): void => {
   search.value = ''
   pagination.current = 1
+  void listSummary.refresh()
   void fetchLeadList()
 }
 
@@ -401,6 +455,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -678,6 +741,7 @@ onMounted(() => {
   void customFilterViews.loadCustomViews()
   fetchOwnerFilterOptions()
   void loadSourceFilterOptions()
+  void listSummary.refresh()
   fetchLeadList()
 })
 
@@ -717,6 +781,7 @@ watchEffect(() => {
     if (!restoredBuiltInState) {
       activeSorts.value = []
     }
+    void listSummary.refresh()
     fetchLeadList()
   }
 })
@@ -785,6 +850,24 @@ watchEffect(() => {
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
+      :active-view-scope="customFilterViews.activeViewScope.value"
+      :active-view-name="customFilterViews.activeViewName.value"
+      :can-manage-team-view="customFilterViews.canManageTeamView.value"
+      :team-view-dirty="customFilterViews.isTeamViewDirty.value"
+      :team-view-dirty-summary="customFilterViews.teamViewDirtySummary.value"
+      :update-team-view-loading="customFilterViews.updatingTeamView.value"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="条"
+      :mobile-summary-metrics="mobileSummaryMetrics"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

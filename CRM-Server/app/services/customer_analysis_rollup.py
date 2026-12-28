@@ -80,7 +80,13 @@ class CustomerAnalysisRollup:
     # 图表内部辅助字段(不直接输出到列表/详情 API)
     nearest_followup_at: datetime | None = None
 
-    def to_response_dict(self) -> dict[str, Any]:
+    def to_response_dict(
+        self,
+        *,
+        include_opportunity: bool = True,
+        include_contract: bool = True,
+        include_payment: bool = True,
+    ) -> dict[str, Any]:
         return {
             "last_touchpoint_at": self.last_touchpoint_at,
             "days_since_last_touchpoint": self.days_since_last_touchpoint,
@@ -91,18 +97,18 @@ class CustomerAnalysisRollup:
             "has_overdue_followup": self.has_overdue_followup,
             "days_until_license_expiry": self.days_until_license_expiry,
             "deployment_count": self.deployment_count,
-            "open_opportunity_count": self.open_opportunity_count,
-            "open_opportunity_amount": float(round(self.open_opportunity_amount, 2)),
-            "highest_opportunity_stage": self.highest_opportunity_stage,
-            "won_opportunity_count": self.won_opportunity_count,
-            "lost_opportunity_count": self.lost_opportunity_count,
-            "total_contract_amount": float(round(self.total_contract_amount, 2)),
-            "contract_count": self.contract_count,
-            "last_contract_signed_date": self.last_contract_signed_date,
-            "total_paid_amount": float(round(self.total_paid_amount, 2)),
-            "pending_payment_amount": float(round(self.pending_payment_amount, 2)),
-            "overdue_payment_amount": float(round(self.overdue_payment_amount, 2)),
-            "payment_health_status": self.payment_health_status,
+            "open_opportunity_count": self.open_opportunity_count if include_opportunity else None,
+            "open_opportunity_amount": float(round(self.open_opportunity_amount, 2)) if include_opportunity else None,
+            "highest_opportunity_stage": self.highest_opportunity_stage if include_opportunity else None,
+            "won_opportunity_count": self.won_opportunity_count if include_opportunity else None,
+            "lost_opportunity_count": self.lost_opportunity_count if include_opportunity else None,
+            "total_contract_amount": float(round(self.total_contract_amount, 2)) if include_contract else None,
+            "contract_count": self.contract_count if include_contract else None,
+            "last_contract_signed_date": self.last_contract_signed_date if include_contract else None,
+            "total_paid_amount": float(round(self.total_paid_amount, 2)) if include_payment else None,
+            "pending_payment_amount": float(round(self.pending_payment_amount, 2)) if include_payment else None,
+            "overdue_payment_amount": float(round(self.overdue_payment_amount, 2)) if include_payment else None,
+            "payment_health_status": self.payment_health_status if include_payment else None,
             "contact_count": self.contact_count,
             "has_decision_maker": self.has_decision_maker,
         }

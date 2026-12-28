@@ -38,7 +38,16 @@ import ListFilterPopover from './ListFilterPopover.vue'
 import ListAdvancedTools from './ListAdvancedTools.vue'
 import type { DataTableExportDialogField } from './DataTableExportDialog.vue'
 import ListViewStateSummary from './ListViewStateSummary.vue'
-import { viewPreferenceApi, type ViewDisplayMode, type ViewPreferenceConfig, type ViewPreferenceScope } from '@/api/viewPreference'
+import {
+  viewPreferenceApi,
+  type SummaryMetric,
+  type ViewDisplayMode,
+  type ViewPreferenceConfig,
+  type ViewPreferenceScope,
+} from '@/api/viewPreference'
+import type { ListSummaryResponse } from '@/api/listSummary'
+import DataTableSummaryRow from './DataTableSummaryRow.vue'
+import MobileListSummaryBar, { type MobileSummaryMetricConfig } from './MobileListSummaryBar.vue'
 import DataTableSearch from './DataTableSearch.vue'
 import SelectField from './SelectField.vue'
 import type { ColumnConfigOption } from './columnConfigTypes'
@@ -218,6 +227,32 @@ interface Props {
   embedded?: boolean
   /** 桌面端条目卡密度：default（业务列表 56px）| compact（设置类配置列表 44px） */
   density?: 'default' | 'compact'
+  /** 当前激活视图作用域（用于团队共享视图脏态提示） */
+  activeViewScope?: 'built-in' | 'team' | 'personal' | undefined
+  /** 当前激活视图名称 */
+  activeViewName?: string | undefined
+  /** 当前用户是否可管理团队共享视图 */
+  canManageTeamView?: boolean | undefined
+  /** 当前团队共享视图是否有未保存修改 */
+  teamViewDirty?: boolean | undefined
+  /** 团队视图修改摘要文案 */
+  teamViewDirtySummary?: string | undefined
+  /** 更新团队共享视图加载态 */
+  updateTeamViewLoading?: boolean | undefined
+  /** 是否启用全量列底汇总行与移动端汇总条 */
+  summaryEnabled?: boolean | undefined
+  /** 全量汇总响应数据 */
+  summaryData?: ListSummaryResponse | null | undefined
+  /** 汇总加载中 */
+  summaryLoading?: boolean | undefined
+  /** 汇总错误文案 */
+  summaryError?: string | null | undefined
+  /** 外部受控列汇总指标偏好 */
+  summaryPreferences?: Record<string, SummaryMetric> | undefined
+  /** 汇总总条数单位（默认「条」） */
+  summaryUnit?: string | undefined
+  /** 移动端顶部汇总条指标配置 */
+  mobileSummaryMetrics?: readonly MobileSummaryMetricConfig[] | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -284,6 +319,19 @@ const props = withDefaults(defineProps<Props>(), {
   viewApplying: false,
   viewApplyError: null,
   effectiveFilters: undefined,
+  activeViewScope: 'built-in',
+  activeViewName: '',
+  canManageTeamView: false,
+  teamViewDirty: false,
+  teamViewDirtySummary: '',
+  updateTeamViewLoading: false,
+  summaryEnabled: false,
+  summaryData: null,
+  summaryLoading: false,
+  summaryError: null,
+  summaryPreferences: undefined,
+  summaryUnit: '条',
+  mobileSummaryMetrics: () => [],
 })
 
   // ==================== Emits ====================
@@ -311,6 +359,12 @@ const props = withDefaults(defineProps<Props>(), {
     'search-apply': [value: string]
     'search-clear': []
     'load-more': []
+    'update-team-view': []
+    'restore-team-view': []
+    'save-personal-view': []
+    'summary-retry': []
+    'summary-change': [summaries: Record<string, SummaryMetric>]
+    'update:summaryPreferences': [summaries: Record<string, SummaryMetric>]
   }>()
 
 // ==================== Computed ====================
@@ -374,6 +428,7 @@ const tableCardClass = computed(() => ({
   'data-table-card--compact-pagination': props.compactPagination,
   'data-table-card--embedded': props.embedded,
   'data-table-card--compact': props.density === 'compact',
+  'data-table-card--has-summary': props.summaryEnabled === true && !props.embedded,
   'has-desktop-row-actions': hasDesktopRowActions.value
 }))
 const resolvedMobileMode = computed<'card' | 'table'>(() => (props.embedded ? 'table' : props.mobileMode))
@@ -460,6 +515,8 @@ type ProcessedColumn = DataTableColumn & {
 }
 
 const defaultColumnPreferenceConfig = ref<ViewPreferenceConfig | null>(null)
+const localDefaultSummaries = ref<Record<string, SummaryMetric> | null>(null)
+const summaryPreferenceSaveSeq = ref(0)
 const draftColumnPreferenceConfig = ref<ViewPreferenceConfig | null>(null)
 const activeColumnConfigScope = ref<ViewPreferenceScope>('personal')
 const columnConfigLoading = ref(false)
@@ -532,10 +589,13 @@ function applyColumnPreference(
 }
 
 function buildColumnPreferenceConfig(columns: ColumnConfigOption[]): ViewPreferenceConfig {
+  const existingConfig = effectiveColumnPreferenceConfig.value
   const activeMode = props.viewDisplayMode === 'table' || props.viewDisplayMode === 'board'
     ? props.viewDisplayMode
-    : undefined
-  const existingConfig = effectiveColumnPreferenceConfig.value
+    : existingConfig?.display_mode
+  const summaries = effectiveSummaryPreferences.value
+  const shouldIncludeSummaries =
+    Object.keys(summaries).length > 0 || existingConfig?.summaries !== undefined
   return {
     ...(existingConfig ?? { version: 1, columns: [] }),
     version: 1,
@@ -547,6 +607,7 @@ function buildColumnPreferenceConfig(columns: ColumnConfigOption[]): ViewPrefere
         visible: column.visible,
       })),
     ...(activeMode === undefined ? {} : { display_mode: activeMode }),
+    ...(shouldIncludeSummaries ? { summaries: { ...summaries } } : {}),
   }
 }
 
@@ -554,6 +615,45 @@ const effectiveColumnPreferenceConfig = computed(() =>
   draftColumnPreferenceConfig.value ??
   (props.columnPreferenceMode === 'custom' ? props.columnPreferenceConfig : defaultColumnPreferenceConfig.value)
 )
+
+const effectiveSummaryPreferences = computed<Record<string, SummaryMetric>>(() => {
+  if (props.columnPreferenceMode === 'custom') {
+    return {
+      ...(props.columnPreferenceConfig?.summaries ?? {}),
+      ...(props.summaryPreferences ?? {}),
+    }
+  }
+  return {
+    ...(defaultColumnPreferenceConfig.value?.summaries ?? {}),
+    ...(localDefaultSummaries.value ?? {}),
+    ...(props.summaryPreferences ?? {}),
+  }
+})
+
+const isSummaryRowVisible = computed(() =>
+  props.summaryEnabled === true
+  && !props.embedded
+  && !listBodyHidden.value
+  && !isInitialLoading.value
+  && !hasBlockingError.value
+  && (
+    props.summaryLoading === true
+    || Boolean(props.summaryError)
+    || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
+  )
+)
+
+const paginationSummaryText = computed(() => {
+  if (!props.summaryEnabled) {
+    return `共 ${props.total} 条`
+  }
+  if (props.total <= 0) {
+    return '共 0 条匹配记录'
+  }
+  const pageStart = (props.page - 1) * props.pageSize + 1
+  const pageEnd = Math.min(props.total, props.page * props.pageSize)
+  return `共 ${props.total} 条匹配记录 · 当前第 ${pageStart}–${pageEnd} 条（列底汇总按全部 ${props.total} 条计算）`
+})
 
 const defaultResolvedColumns = computed<ProcessedColumn[]>(() => resolveColumns(tableColumns.value))
 const defaultVisibleByKey = computed(() => {
@@ -712,6 +812,12 @@ const getFixedOffset = (col: { index: number; width?: string; fixed?: 'left' | '
   }
 
   return undefined
+}
+
+function getSummaryFixedOffset(col: DataTableColumn): string {
+  const matched = processedColumns.value.find((item) => item.key === col.key)
+  if (matched === undefined) return ''
+  return getFixedOffset(matched) ?? ''
 }
 
 // 滚动位置（用于动态显示/隐藏阴影与吸顶表头磨砂层次）
@@ -961,6 +1067,7 @@ function handleColumnConfigChange(columns: ColumnConfigOption[]): void {
 
 async function loadColumnPreference(): Promise<void> {
   const loadSeq = ++columnPreferenceLoadSeq.value
+  localDefaultSummaries.value = null
   if (props.columnPreferenceMode === 'custom') {
     columnConfigLoading.value = false
     activeColumnConfigScope.value = 'personal'
@@ -994,7 +1101,14 @@ async function loadColumnPreference(): Promise<void> {
 async function handleColumnConfigSave(scope: ViewPreferenceScope): Promise<void> {
   if (!isColumnConfigAvailable.value) return
 
-  const config = draftColumnPreferenceConfig.value ?? buildColumnPreferenceConfig(columnConfigOptions.value)
+  const baseConfig = draftColumnPreferenceConfig.value ?? buildColumnPreferenceConfig(columnConfigOptions.value)
+  const summaries = effectiveSummaryPreferences.value
+  const shouldIncludeSummaries =
+    Object.keys(summaries).length > 0 || baseConfig.summaries !== undefined
+  const config: ViewPreferenceConfig = {
+    ...baseConfig,
+    ...(shouldIncludeSummaries ? { summaries: { ...summaries } } : {}),
+  }
   if (props.columnPreferenceMode === 'custom') {
     emit('column-config-save', config)
     draftColumnPreferenceConfig.value = null
@@ -1033,6 +1147,7 @@ async function handleColumnConfigReset(scope: ViewPreferenceScope): Promise<void
   try {
     const response = await viewPreferenceApi.reset(props.viewKey, scope)
     defaultColumnPreferenceConfig.value = response.effective_config
+    localDefaultSummaries.value = null
     draftColumnPreferenceConfig.value = null
     activeColumnConfigScope.value = response.effective_scope ?? 'personal'
     toast.success(scope === 'team' ? '团队字段配置已恢复默认' : '字段配置已恢复默认')
@@ -1040,6 +1155,48 @@ async function handleColumnConfigReset(scope: ViewPreferenceScope): Promise<void
     toast.error(scope === 'team' ? '团队字段配置恢复失败' : '字段配置恢复失败')
   } finally {
     columnConfigSaving.value = false
+  }
+}
+
+async function handleSelectSummaryMetric(columnKey: string, metric: SummaryMetric): Promise<void> {
+  const nextSummaries: Record<string, SummaryMetric> = {
+    ...effectiveSummaryPreferences.value,
+    [columnKey]: metric,
+  }
+  emit('update:summaryPreferences', nextSummaries)
+  emit('summary-change', nextSummaries)
+
+  if (props.columnPreferenceMode === 'default' && isColumnConfigAvailable.value) {
+    const previousLocalSummaries = localDefaultSummaries.value
+    localDefaultSummaries.value = nextSummaries
+    const saveSeq = ++summaryPreferenceSaveSeq.value
+    const baseConfig = effectiveColumnPreferenceConfig.value ?? buildColumnPreferenceConfig(columnConfigOptions.value)
+    const config: ViewPreferenceConfig = {
+      ...baseConfig,
+      summaries: nextSummaries,
+    }
+    try {
+      const response = await viewPreferenceApi.save(props.viewKey, {
+        scope: 'personal',
+        config,
+        name: '我的字段配置',
+        is_default: true,
+      })
+      if (saveSeq === summaryPreferenceSaveSeq.value) {
+        defaultColumnPreferenceConfig.value = response.effective_config
+      }
+    } catch {
+      if (saveSeq === summaryPreferenceSaveSeq.value) {
+        localDefaultSummaries.value = previousLocalSummaries
+        const revertedSummaries: Record<string, SummaryMetric> = {
+          ...(defaultColumnPreferenceConfig.value?.summaries ?? {}),
+          ...(previousLocalSummaries ?? {}),
+        }
+        emit('update:summaryPreferences', revertedSummaries)
+        emit('summary-change', revertedSummaries)
+      }
+      toast.error('汇总设置保存失败')
+    }
   }
 }
 
@@ -1244,11 +1401,20 @@ onBeforeUnmount(() => {
         :apply-error="viewApplyError ?? null"
         :save-view-enabled="filterViewSaveAvailable || props.canSaveCurrentView"
         :save-view-loading="filterViewSaving || props.viewSaveLoading"
+        :active-view-scope="props.activeViewScope"
+        :active-view-name="props.activeViewName"
+        :can-manage-team-view="props.canManageTeamView"
+        :team-view-dirty="props.teamViewDirty"
+        :team-view-dirty-summary="props.teamViewDirtySummary"
+        :update-team-view-loading="props.updateTeamViewLoading"
         @remove-filter="handleRemoveFilter"
         @edit-filter="handleOpenFilterPopover"
         @clear-filters="handleClearFilters"
         @save-view="emit('save-current-view')"
         @retry-view-apply="emit('retry-view-apply')"
+        @update-team-view="emit('update-team-view')"
+        @restore-team-view="emit('restore-team-view')"
+        @save-personal-view="emit('save-personal-view')"
       />
 
       <div v-if="listBodyHidden" class="data-table-replacement">
@@ -1328,6 +1494,16 @@ onBeforeUnmount(() => {
           </Button>
         </div>
         <div v-if="resolvedMobileMode === 'card'" class="data-table-mobile-list">
+          <MobileListSummaryBar
+            v-if="props.summaryEnabled && !props.embedded"
+            :summary-data="props.summaryData ?? null"
+            :loading="props.summaryLoading ?? false"
+            :error="props.summaryError ?? null"
+            :metrics="props.mobileSummaryMetrics ?? []"
+            :total="total"
+            :unit="props.summaryUnit ?? '条'"
+            @retry="emit('summary-retry')"
+          />
           <div
             v-for="(row, index) in data"
             :key="getRowKey(row, index)"
@@ -1543,6 +1719,23 @@ onBeforeUnmount(() => {
               </td>
             </tr>
           </tbody>
+          <DataTableSummaryRow
+            v-if="isSummaryRowVisible"
+            :columns="processedColumns"
+            :selectable="selectable ?? false"
+            :has-desktop-row-actions="hasDesktopRowActions"
+            :show-left-shadow="showLeftShadow"
+            :show-right-shadow="showRightShadow"
+            :get-fixed-offset="getSummaryFixedOffset"
+            :summary-data="props.summaryData ?? null"
+            :loading="props.summaryLoading ?? false"
+            :error="props.summaryError ?? null"
+            :summary-preferences="effectiveSummaryPreferences"
+            :total="total"
+            :unit="props.summaryUnit ?? '条'"
+            @select-metric="handleSelectSummaryMetric"
+            @retry="emit('summary-retry')"
+          />
         </table>
       </div>
 
@@ -1555,7 +1748,7 @@ onBeforeUnmount(() => {
           'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
         }"
       >
-        <span class="total-text">共 {{ total }} 条</span>
+        <span class="total-text">{{ paginationSummaryText }}</span>
         <Pagination
           :page="page"
           :items-per-page="pageSize"
@@ -2319,6 +2512,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
   .data-table-footer .total-text {
     width: 100%;
     text-align: center;
+    white-space: normal;
   }
 
   .data-table-footer .page-size-field {
@@ -2604,7 +2798,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       }
     }
 
-    &:not(.data-table-card--page):not(.data-table-card--no-scroll) > .data-table-footer {
+    &:not(.data-table-card--page):not(.data-table-card--no-scroll):not(.data-table-card--has-summary) > .data-table-footer {
       position: absolute;
       left: 50%;
       right: auto;
@@ -2629,6 +2823,44 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         0 0 0 1px hsl(var(--foreground) / 0.06),
         inset 0 1.5px 0 hsl(var(--card) / 0.95),
         inset 0 -1px 0 hsl(var(--foreground) / 0.05);
+    }
+
+    &.data-table-card--has-summary {
+      .data-table-content {
+        flex: 1;
+        min-height: 0;
+        padding-bottom: 0;
+
+        &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
+          padding-bottom: 0;
+        }
+      }
+
+      .data-table {
+        margin-bottom: -8px;
+      }
+
+      > .data-table-footer {
+        position: relative;
+        left: auto;
+        right: auto;
+        bottom: auto;
+        transform: none;
+        width: 100%;
+        max-width: 100%;
+        height: auto;
+        min-height: 44px;
+        gap: $space-3;
+        padding: $space-2 $space-4;
+        margin-top: $space-2;
+        border: 1px solid var(--hairline);
+        border-top: 1px solid var(--hairline);
+        border-radius: var(--radius-lg);
+        background: hsl(var(--card));
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        box-shadow: var(--shadow-1);
+      }
     }
     &.data-table-card--compact {
       .data-table {

@@ -14,17 +14,18 @@
  * - 页面 padding: 24px
  * - gap: 24px（组件间距）
  */
-import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
+import { ref, reactive, computed, unref, onMounted, watch, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import PaymentRecordDetailSheet from '@/components/panels/PaymentRecordDetailSheet.vue'
@@ -42,6 +43,8 @@ import { useHeaderStore } from '@/stores/header'
 import { useUserStore } from '@/stores/user'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -75,6 +78,7 @@ const isResubmitMode = ref(false)
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 const search = ref('')
 const ownRecordScope = ref(false)
 const pagination = reactive({
@@ -121,11 +125,11 @@ const purchaseTypeOptions = [
 ]
 
 const fields: ListFieldDefinition[] = [
-  { key: 'record_number', label: '回款 / 合同', type: 'text', column: { width: '122px' }, filter: true, sort: true },
-  { key: 'customer_name', label: '客户 / 付款方', type: 'text', column: { width: '122px' }, filter: true, sort: true },
-  { key: 'actual_payer_name', label: '实际付款方', type: 'text', column: false, filter: true, sort: true, export: true },
-  { key: 'invoice_title_text', label: '发票抬头', type: 'text', column: false, filter: true, sort: true, export: true },
-  { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true },
+  { key: 'record_number', label: '回款 / 合同', type: 'text', column: { width: '122px' }, filter: true, sort: true, summary: true },
+  { key: 'customer_name', label: '客户 / 付款方', type: 'text', column: { width: '122px' }, filter: true, sort: true, summary: true },
+  { key: 'actual_payer_name', label: '实际付款方', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
+  { key: 'invoice_title_text', label: '发票抬头', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
+  { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
   {
     key: 'license_type',
     label: '授权模式',
@@ -134,6 +138,7 @@ const fields: ListFieldDefinition[] = [
     column: { align: 'center', width: '106px' },
     filter: true,
     sort: true,
+    summary: true,
   },
   {
     key: 'purchase_type',
@@ -143,6 +148,7 @@ const fields: ListFieldDefinition[] = [
     column: { align: 'center', width: '94px' },
     filter: true,
     sort: true,
+    summary: true,
   },
   {
     key: 'purchase_headcount',
@@ -152,6 +158,7 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: false,
+    summary: false,
     filterDisabledReason: '采购人数由回款构成或历史合同投影派生，不提供筛选',
     sortDisabledReason: '采购人数由回款构成或历史合同投影派生，不提供排序',
   },
@@ -163,6 +170,7 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: false,
+    summary: false,
     filterDisabledReason: '采购金额由回款构成或历史回款金额派生，不提供筛选',
     sortDisabledReason: '采购金额由回款构成或历史回款金额派生，不提供排序',
   },
@@ -170,9 +178,10 @@ const fields: ListFieldDefinition[] = [
     key: 'actual_amount',
     label: '回款金额',
     type: 'number',
-    column: { align: 'right', width: '98px' },
+    column: { align: 'right', width: '168px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: { kind: 'currency', defaultMetric: 'sum' },
   },
   {
     key: 'renewal_headcount',
@@ -182,6 +191,7 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'sum' },
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
@@ -193,6 +203,7 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: true,
+    summary: { kind: 'currency', defaultMetric: 'sum' },
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
@@ -204,6 +215,7 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: true,
+    summary: { kind: 'number', defaultMetric: 'sum' },
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
@@ -215,12 +227,21 @@ const fields: ListFieldDefinition[] = [
     filter: false,
     sort: false,
     export: true,
+    summary: { kind: 'currency', defaultMetric: 'sum' },
     filterDisabledReason: '构成只在导出中保留，不提供筛选',
     sortDisabledReason: '构成只在导出中保留，不提供排序',
   },
-  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '136px' }, filter: true, sort: true },
-  { key: 'commission_member_name', label: '团队成员', type: 'text', column: false, filter: true, sort: true, export: true },
-  { key: 'payment_date', label: '回款日期', type: 'date', column: { width: '112px' }, filter: true, sort: true },
+  { key: 'owner_name', label: '负责人', type: 'text', column: { width: '136px' }, filter: true, sort: true, summary: true },
+  { key: 'commission_member_name', label: '团队成员', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
+  {
+    key: 'payment_date',
+    label: '回款日期',
+    type: 'date',
+    column: { width: '112px' },
+    filter: true,
+    sort: true,
+    summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true },
+  },
   {
     key: 'confirmation_status',
     label: '状态',
@@ -228,16 +249,27 @@ const fields: ListFieldDefinition[] = [
     options: confirmationStatusOptions,
     column: { align: 'center', width: '106px' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: true,
   },
-  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
+  { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true, summary: true },
   {
     key: 'approval_status',
     label: '审批状态',
     type: 'enum',
     options: approvalStatusOptions,
-    filter: true
+    filter: true,
+    summary: true,
   },
+]
+
+const projectedFields = projectListFieldCatalog(fields)
+const filterFields = computed(() => projectedFields.filterFields)
+const sortFields = computed(() => projectedFields.sortFields)
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'actual_amount', label: '实收金额合计', metric: 'sum', compact: true },
+  { apiKey: 'actual_amount', label: '单笔均值', metric: 'avg', compact: true },
+  { apiKey: 'payment_date', label: '未填回款日', metric: 'empty_count', unit: '笔', warnWhenPositive: true },
 ]
 type PurchaseDisplayType = NonNullable<PaymentRecordWithDetails['purchase_type']>
 
@@ -280,6 +312,7 @@ const canDeleteRecord = computed(() =>
   permissionStore.hasPermission('payment:record:delete')
 )
 const canExportRecords = computed(() => permissionStore.hasPermission('payment:record:export'))
+const canViewAllPayments = computed(() => permissionStore.hasPermission('payment:view:all'))
 
 interface PaymentRecordListExportContext {
   tab: PaymentRecordExportTab
@@ -413,7 +446,28 @@ const recordEffectiveFilters = computed(() => (
     : withoutFilterFields(activeFilters.value, ['approval_status'])
 ))
 
-const refreshActivePaymentRecordView = (): Promise<boolean> => fetchPaymentRecords()
+const resolveSummaryTab = (): PaymentRecordExportTab => (
+  activeTab.value === 'pending_submit'
+    || activeTab.value === 'pending_approval'
+    || activeTab.value === 'rejected'
+    || activeTab.value === 'confirmed'
+    ? activeTab.value
+    : 'all'
+)
+
+const listSummary = useListSummary({
+  resource: 'payment_records',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: recordEffectiveFilters.value,
+  }),
+})
+
+const refreshActivePaymentRecordView = (options?: { forceSummary?: boolean }): Promise<boolean> => {
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
+  return fetchPaymentRecords()
+}
 
 const refreshTableQuery = (): void => {
   void refreshActivePaymentRecordView()
@@ -425,7 +479,16 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  refresh: refreshActivePaymentRecordView,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields,
+    hasViewAll: canViewAllPayments.value,
+    currentUserId: userStore.userInfo?.id,
+  }),
+  refresh: () => refreshActivePaymentRecordView(),
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
@@ -499,18 +562,27 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
 const handlePageChange = (page: number): void => {
   pagination.current = page
-  refreshTableQuery()
+  void fetchPaymentRecords()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
-  refreshTableQuery()
+  void fetchPaymentRecords()
 }
 
 const handleLoadMore = (): void => {
@@ -562,9 +634,9 @@ const handleDetailSheetVisibleChange = (visible: boolean): void => {
   }
 }
 
-const refreshRecordsAndSyncSelection = async (): Promise<boolean> => {
+const refreshRecordsAndSyncSelection = async (options?: { forceSummary?: boolean }): Promise<boolean> => {
   const selectedId = selectedRecord.value?.id
-  const refreshed = await refreshActivePaymentRecordView()
+  const refreshed = await refreshActivePaymentRecordView(options)
   if (selectedId !== undefined) {
     selectedRecord.value = tableData.value.find((record) => record.id === selectedId) ?? selectedRecord.value
   }
@@ -572,7 +644,7 @@ const refreshRecordsAndSyncSelection = async (): Promise<boolean> => {
 }
 
 const handleDetailApprovalChanged = async (): Promise<void> => {
-  await refreshRecordsAndSyncSelection()
+  await refreshRecordsAndSyncSelection({ forceSummary: true })
 }
 
 const handleDetailResubmit = (): void => {
@@ -600,7 +672,7 @@ const handleEditSubmit = async (recordId: number, data: PaymentRecordUpdate): Pr
     }
     editDialogOpen.value = false
     isResubmitMode.value = false
-    const refreshed = await refreshRecordsAndSyncSelection()
+    const refreshed = await refreshRecordsAndSyncSelection({ forceSummary: true })
     toast.success(actionMessage, {
       description: refreshed
         ? '当前记录和列表已同步'
@@ -641,7 +713,7 @@ const handleDelete = async (record: PaymentRecordWithDetails): Promise<void> => 
       isResubmitMode.value = false
       selectedRecord.value = null
     }
-    const refreshed = await refreshActivePaymentRecordView()
+    const refreshed = await refreshActivePaymentRecordView({ forceSummary: true })
     toast.success(`回款记录“${recordLabel}”已删除`, refreshed ? undefined : {
       description: '回款记录已删除，但列表刷新失败，请稍后重试。',
     })
@@ -706,7 +778,7 @@ const mapPaymentRecordStatus = (status: string): string => {
 // ==================== Lifecycle ====================
 onMounted(() => {
   void customFilterViews.loadCustomViews()
-  fetchPaymentRecords()
+  void refreshActivePaymentRecordView()
 })
 
 useTopBarRegistration({
@@ -786,6 +858,19 @@ defineExpose({
       :column-preference-mode="columnPreferenceMode"
       filter-view-save-enabled
       :filter-view-save-loading="customFilterViewSaving"
+      :active-view-scope="unref(customFilterViews.activeViewScope)"
+      :active-view-name="unref(customFilterViews.activeViewName)"
+      :can-manage-team-view="unref(customFilterViews.canManageTeamView)"
+      :team-view-dirty="unref(customFilterViews.isTeamViewDirty)"
+      :team-view-dirty-summary="unref(customFilterViews.teamViewDirtySummary)"
+      :update-team-view-loading="unref(customFilterViews.updatingTeamView)"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="笔"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       search-enabled
       search-placeholder="搜索回款编号、客户、合同、阶段、付款方或发票抬头"
       :search-loading="loading"
@@ -820,6 +905,11 @@ defineExpose({
       @retry="refreshActivePaymentRecordView"
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

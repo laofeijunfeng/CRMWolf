@@ -14,7 +14,7 @@
  * - 页面 padding: 24px
  * - gap: 24px（组件间距）
  */
-import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
+import { ref, reactive, computed, unref, onMounted, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import {
@@ -30,10 +30,11 @@ import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, CheckCircle, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import PaymentPlanDetailSheet from '@/components/panels/PaymentPlanDetailSheet.vue'
@@ -49,8 +50,11 @@ import paymentApi, {
 import { type ListExportPayload } from '@/api/listExport'
 import { usePermissionStore } from '@/stores/permissions'
 import { useHeaderStore } from '@/stores/header'
+import { useUserStore } from '@/stores/user'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -65,6 +69,7 @@ usePageTitle()
 
 const permissionStore = usePermissionStore()
 const headerStore = useHeaderStore()
+const userStore = useUserStore()
 const route = useRoute()
 const isMobile = useMobileViewport()
 
@@ -88,6 +93,7 @@ const editingPlan = ref<PaymentPlanWithDetails | null>(null)
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
 const search = ref('')
 
 const pagination = reactive({
@@ -127,19 +133,28 @@ const paymentPlanStatusOptions = [
 ]
 
 const fields: ListFieldDefinition[] = [
-  { key: 'plan_number', label: '计划编号', type: 'text', column: { width: '150px' } },
-  { key: 'stage_name', label: '阶段名称', type: 'text', column: { width: '120px' } },
-  { key: 'customer_name', label: '客户名称', type: 'text', column: true },
-  { key: 'contract_name', label: '合同名称', type: 'text', column: true },
+  { key: 'plan_number', label: '计划编号', type: 'text', column: { width: '150px' }, summary: true },
+  { key: 'stage_name', label: '阶段名称', type: 'text', column: { width: '120px' }, summary: true },
+  { key: 'customer_name', label: '客户名称', type: 'text', column: true, summary: true },
+  { key: 'contract_name', label: '合同名称', type: 'text', column: true, summary: true },
   {
     key: 'plan_amount',
     label: '计划金额',
     type: 'number',
-    column: { align: 'right' },
+    column: { align: 'right', width: '168px' },
     filter: { apiKey: 'planned_amount' },
-    sort: { apiKey: 'planned_amount' }
+    sort: { apiKey: 'planned_amount' },
+    summary: { apiKey: 'planned_amount', kind: 'currency', defaultMetric: 'sum' }
   },
-  { key: 'due_date', label: '计划日期', type: 'date', column: true, filter: true, sort: true },
+  {
+    key: 'due_date',
+    label: '计划日期',
+    type: 'date',
+    column: true,
+    filter: true,
+    sort: true,
+    summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true }
+  },
   {
     key: 'status',
     label: '状态',
@@ -147,8 +162,18 @@ const fields: ListFieldDefinition[] = [
     options: paymentPlanStatusOptions,
     column: { align: 'center' },
     filter: true,
-    sort: true
+    sort: true,
+    summary: true
   },
+]
+
+const projectedFields = projectListFieldCatalog(fields)
+const filterFields = computed(() => projectedFields.filterFields)
+const sortFields = computed(() => projectedFields.sortFields)
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'planned_amount', label: '计划回款合计', metric: 'sum', compact: true },
+  { apiKey: 'planned_amount', label: '单期均值', metric: 'avg', compact: true },
+  { apiKey: 'due_date', label: '未填到期日', metric: 'empty_count', unit: '期', warnWhenPositive: true },
 ]
 
 // ==================== 权限 ====================
@@ -157,6 +182,7 @@ const canEditPlan = computed(() => permissionStore.hasPermission('payment:plan:e
 const canDeletePlan = computed(() => permissionStore.hasPermission('payment:plan:delete'))
 const canConfirmPayment = computed(() => permissionStore.hasPermission('payment:confirm'))
 const canExportPlans = computed(() => permissionStore.hasPermission('payment:plan:export'))
+const canViewAllPayments = computed(() => permissionStore.hasPermission('payment:view:all'))
 
 interface PaymentPlanListExportContext {
   tab: PaymentPlanExportTab
@@ -264,16 +290,12 @@ const fetchPaymentPlans = async (options?: { append?: boolean }): Promise<boolea
   }
 }
 
-const customFilterViews = useCustomFilterViews({
-  viewKey: 'payment-plans.list',
-  activeTab,
-  activeFilters,
-  activeSorts,
-  activeColumns,
-  refresh: fetchPaymentPlans,
-  onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
-})
-const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
+const resolveSummaryTab = (): PaymentPlanExportTab => (
+  activeTab.value === 'pending' || activeTab.value === 'partial' || activeTab.value === 'completed'
+    ? activeTab.value
+    : 'all'
+)
+
 const effectiveFilters = computed(() => {
   const tabStatus = activeTab.value === 'pending'
     ? 'PENDING'
@@ -286,6 +308,40 @@ const effectiveFilters = computed(() => {
     ? activeFilters.value
     : withoutFilterFields(activeFilters.value, ['status'])
 })
+
+const listSummary = useListSummary({
+  resource: 'payment_plans',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: effectiveFilters.value,
+  }),
+})
+
+const refreshActivePaymentPlanView = (options?: { forceSummary?: boolean }): Promise<boolean> => {
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
+  return fetchPaymentPlans()
+}
+
+const customFilterViews = useCustomFilterViews({
+  viewKey: 'payment-plans.list',
+  activeTab,
+  activeFilters,
+  activeSorts,
+  activeColumns,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields,
+    hasViewAll: canViewAllPayments.value,
+    currentUserId: userStore.userInfo?.id,
+  }),
+  refresh: () => refreshActivePaymentPlanView(),
+  onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
+})
+const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
 const customFilterViewSaving = computed(() => customFilterViews.saving.value)
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
@@ -296,7 +352,7 @@ const columnPreferenceMode = computed<'default' | 'custom'>(() =>
 )
 
 const refreshTableQuery = (): void => {
-  void fetchPaymentPlans()
+  void refreshActivePaymentPlanView()
 }
 
 const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> => {
@@ -359,6 +415,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -424,14 +489,14 @@ const handlePlanSheetVisibleChange = (visible: boolean): void => {
 }
 
 const handlePlanSheetRefresh = async (): Promise<void> => {
-  const refreshed = await fetchPaymentPlans()
+  const refreshed = await refreshActivePaymentPlanView({ forceSummary: true })
   if (!refreshed) {
     toast.warning('操作已完成，但回款计划列表刷新失败，请稍后重试。')
   }
 }
 
 const handlePlanFormSuccess = async (_payload?: FormSuccessPayload): Promise<void> => {
-  const refreshed = await fetchPaymentPlans()
+  const refreshed = await refreshActivePaymentPlanView({ forceSummary: true })
   if (!refreshed) {
     toast.warning('回款计划已保存，但回款计划列表刷新失败，请稍后重试。')
   }
@@ -536,7 +601,7 @@ const handleRegisterSubmit = async (payload: PaymentRecordCreate): Promise<void>
     selectedConfirmPlan.value = null
     paymentRecordIdempotencyKey.value = null
     paymentRecordCommandOptions.value = null
-    const refreshed = await fetchPaymentPlans()
+    const refreshed = await refreshActivePaymentPlanView({ forceSummary: true })
     toast.success(`回款登记成功，${resultMessage}`, {
       description: refreshed
         ? '回款计划列表已同步。'
@@ -568,7 +633,7 @@ const handleDelete = async (row: PaymentPlanWithDetails): Promise<void> => {
       planSheetVisible.value = false
       selectedPlanId.value = null
     }
-    const refreshed = await fetchPaymentPlans()
+    const refreshed = await refreshActivePaymentPlanView({ forceSummary: true })
     toast.success(`回款计划“${row.stage_name}”已删除`, refreshed ? undefined : {
       description: '回款计划已删除，但回款计划列表刷新失败，请稍后重试。',
     })
@@ -640,7 +705,7 @@ const mapPaymentPlanStatus = (status: string): string => {
 // ==================== Lifecycle ====================
 onMounted(() => {
   void customFilterViews.loadCustomViews()
-  fetchPaymentPlans()
+  void refreshActivePaymentPlanView()
   // paymentPlansStore.fetchCounts() // 暂时注释，store 中可能没有此方法
 })
 
@@ -673,7 +738,7 @@ watchEffect(() => {
       return
     }
     customFilterViews.applyBuiltInTab(headerStore.activeTab)
-    void fetchPaymentPlans()
+    void refreshActivePaymentPlanView()
   }
 })
 
@@ -724,6 +789,19 @@ defineExpose({
       :column-preference-mode="columnPreferenceMode"
       filter-view-save-enabled
       :filter-view-save-loading="customFilterViewSaving"
+      :active-view-scope="unref(customFilterViews.activeViewScope)"
+      :active-view-name="unref(customFilterViews.activeViewName)"
+      :can-manage-team-view="unref(customFilterViews.canManageTeamView)"
+      :team-view-dirty="unref(customFilterViews.isTeamViewDirty)"
+      :team-view-dirty-summary="unref(customFilterViews.teamViewDirtySummary)"
+      :update-team-view-loading="unref(customFilterViews.updatingTeamView)"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="期"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       search-enabled
       search-placeholder="搜索计划编号、客户、合同、商机或阶段"
       :search-loading="loading"
@@ -756,9 +834,14 @@ defineExpose({
       @column-config-current-change="handleColumnConfigCurrentChange"
       @column-config-save="handleColumnConfigSave"
       @column-config-reset="handleColumnConfigReset"
-      @retry="fetchPaymentPlans"
+      @retry="refreshActivePaymentPlanView"
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

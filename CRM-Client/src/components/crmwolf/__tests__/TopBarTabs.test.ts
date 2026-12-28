@@ -262,4 +262,141 @@ describe('TopBarTabs', () => {
 
     expect(onChange).toHaveBeenCalledWith('custom-view:1')
   })
+
+  it('renders segment dividers only at transitions between built-in, team, and personal tabs', () => {
+    const threeSegmentTabs = [
+      { key: 'all', label: '全部客户', viewKind: 'built-in' as const, viewScope: 'built-in' as const },
+      { key: 'public', label: '公海客户', viewKind: 'built-in' as const, viewScope: 'built-in' as const },
+      { key: 'custom-view:10', label: '团队视图 A', viewKind: 'custom' as const, viewScope: 'team' as const, isCustomView: true },
+      { key: 'custom-view:11', label: '团队视图 B', viewKind: 'custom' as const, viewScope: 'team' as const, isCustomView: true },
+      { key: 'custom-view:20', label: '个人视图 A', viewKind: 'custom' as const, viewScope: 'personal' as const, isCustomView: true },
+      { key: 'custom-view:21', label: '个人视图 B', viewKind: 'custom' as const, viewScope: 'personal' as const, isCustomView: true },
+    ]
+    const wrapper = mountTabs({ tabs: threeSegmentTabs })
+
+    const listEl = wrapper.get('.tabs-list-underline').element
+    const directChildren = Array.from(listEl.children)
+    const dividerIndices = directChildren
+      .map((el, idx) => (el.classList.contains('top-bar-tabs-divider') ? idx : -1))
+      .filter((idx) => idx >= 0)
+
+    // [all, public, DIVIDER, teamA, teamB, DIVIDER, personalA, personalB]
+    expect(dividerIndices).toEqual([2, 5])
+  })
+
+  it('renders team Users icon on team tabs in both desktop and mobile modes', () => {
+    const mixedTabs = [
+      { key: 'all', label: '全部客户', viewKind: 'built-in' as const, viewScope: 'built-in' as const },
+      { key: 'custom-view:10', label: '团队重点', viewKind: 'custom' as const, viewScope: 'team' as const, isCustomView: true },
+      { key: 'custom-view:20', label: '我的重点', viewKind: 'custom' as const, viewScope: 'personal' as const, isCustomView: true },
+    ]
+
+    const desktop = mountTabs({ tabs: mixedTabs, showCustomMenu: true })
+    const desktopItems = desktop.findAll('.tabs-item')
+    expect(desktopItems[0]?.find('.top-bar-tab-team-icon').exists()).toBe(false)
+    expect(desktopItems[1]?.find('.top-bar-tab-team-icon').exists()).toBe(true)
+    expect(desktopItems[1]?.find('.tab-custom-icon').exists()).toBe(false)
+    expect(desktopItems[2]?.find('.top-bar-tab-team-icon').exists()).toBe(false)
+    expect(desktopItems[2]?.find('.tab-custom-icon').exists()).toBe(true)
+
+    const mobile = mountTabs({ tabs: mixedTabs, showCustomMenu: false })
+    const mobileItems = mobile.findAll('.tabs-item')
+    expect(mobileItems[0]?.find('.top-bar-tab-team-icon').exists()).toBe(false)
+    expect(mobileItems[1]?.find('.top-bar-tab-team-icon').exists()).toBe(true)
+    expect(mobileItems[2]?.find('.top-bar-tab-team-icon').exists()).toBe(false)
+    expect(mobileItems[2]?.find('.tab-custom-icon').exists()).toBe(false)
+  })
+
+  it('renders 5 manager actions on team tab menu when canManageTeamView is true and only copy-to-personal when false', async () => {
+    vi.useFakeTimers()
+    const onUpdateFromCurrent = vi.fn()
+    const onRename = vi.fn()
+    const onMoveToFirst = vi.fn()
+    const onDuplicate = vi.fn()
+    const onDelete = vi.fn()
+
+    const managerWrapper = mountTabs({
+      tabs: [
+        { key: 'all', label: '全部客户', viewKind: 'built-in' as const, viewScope: 'built-in' as const },
+        {
+          key: 'custom-view:10',
+          label: '全队重点',
+          viewKind: 'custom' as const,
+          viewScope: 'team' as const,
+          canManageTeamView: true,
+          isCustomView: true,
+          onUpdateFromCurrent,
+          onRename,
+          onMoveToFirst,
+          onDuplicate,
+          onDelete,
+        },
+      ],
+    })
+
+    const managerTab = managerWrapper.findAll('.tabs-item')[1]
+    await managerTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(180)
+    await managerWrapper.vm.$nextTick()
+
+    const managerMoreBtn = document.body.querySelector<HTMLButtonElement>('.tab-view-popover [aria-label="视图操作"]')
+    expect(managerMoreBtn).not.toBeNull()
+    managerMoreBtn?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    managerMoreBtn?.click()
+    await managerWrapper.vm.$nextTick()
+    await Promise.resolve()
+    await managerWrapper.vm.$nextTick()
+
+    const managerMenu = document.body.querySelector('.tab-menu-content')
+    expect(managerMenu).not.toBeNull()
+    const managerItems = Array.from(managerMenu?.querySelectorAll('.tab-menu-item') ?? []).map((el) => el.textContent?.trim())
+    expect(managerItems).toEqual([
+      '用当前条件更新团队视图',
+      '重命名团队视图',
+      '置顶到团队视图首位',
+      '复制为我的视图',
+      '删除团队视图',
+    ])
+
+    managerWrapper.unmount()
+    document.body.innerHTML = ''
+
+    const memberDuplicate = vi.fn()
+    const memberWrapper = mountTabs({
+      tabs: [
+        { key: 'all', label: '全部客户', viewKind: 'built-in' as const, viewScope: 'built-in' as const },
+        {
+          key: 'custom-view:11',
+          label: '全队只读',
+          viewKind: 'custom' as const,
+          viewScope: 'team' as const,
+          canManageTeamView: false,
+          isCustomView: true,
+          onUpdateFromCurrent: vi.fn(),
+          onRename: vi.fn(),
+          onMoveToFirst: vi.fn(),
+          onDuplicate: memberDuplicate,
+          onDelete: vi.fn(),
+        },
+      ],
+    })
+
+    const memberTab = memberWrapper.findAll('.tabs-item')[1]
+    await memberTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(180)
+    await memberWrapper.vm.$nextTick()
+
+    const memberMoreBtn = document.body.querySelector<HTMLButtonElement>('.tab-view-popover [aria-label="视图操作"]')
+    expect(memberMoreBtn).not.toBeNull()
+    memberMoreBtn?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    memberMoreBtn?.click()
+    await memberWrapper.vm.$nextTick()
+    await Promise.resolve()
+    await memberWrapper.vm.$nextTick()
+
+    const memberMenu = document.body.querySelector('.tab-menu-content')
+    expect(memberMenu).not.toBeNull()
+    const memberItems = Array.from(memberMenu?.querySelectorAll('.tab-menu-item') ?? []).map((el) => el.textContent?.trim())
+    expect(memberItems).toEqual(['复制为我的视图'])
+  })
 })

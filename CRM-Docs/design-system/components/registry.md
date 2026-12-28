@@ -39,6 +39,8 @@
 | DataTable | crmwolf | candidate | 数据表格 | — | [表格](table.md#实现契约) |
 | DataTableSearch | crmwolf | candidate | 表格搜索 | — | 待补 |
 | DataTableExportDialog | crmwolf | candidate | 表格导出 | — | 待补 |
+| DataTableSummaryRow | crmwolf | candidate | 表格底部全量汇总行（吸底 + 点击列切换指标） | — | 待补 |
+| MobileListSummaryBar | crmwolf | candidate | 移动端列表顶部全量汇总条 | — | 待补 |
 | TableToolbarButton | crmwolf | candidate | 表格工具栏按钮 | — | 待补 |
 | TableToolbarBuilderPanel | crmwolf | candidate | 工具栏配置面板 | — | 待补 |
 | TableRowActions | crmwolf | candidate | 行操作 | — | 待补 |
@@ -71,6 +73,7 @@
 | LiveRegion | crmwolf | candidate | 读屏播报 | — | 待补 |
 | ConfirmDialog | crmwolf | candidate | 确认操作 | 原生 `confirm()` | [确认对话框](confirm-dialog.md) |
 | RenameDialog | crmwolf | candidate | 重命名 | — | 待补 |
+| SaveViewDialog | crmwolf | candidate | 保存自定义视图弹窗（支持个人/团队共享范围） | — | 待补 |
 | FormErrorSummary | crmwolf | candidate | 表单错误汇总 | — | 待补 |
 | FeedbackAlert | crmwolf | candidate | 语义内联反馈提示 | — | 待补 |
 ## 业务组合

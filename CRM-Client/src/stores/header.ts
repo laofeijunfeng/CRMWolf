@@ -40,6 +40,10 @@ export interface TabItem {
   isCustomView?: boolean
   /** 视图来源，用于区分系统预设与用户保存的视图 */
   viewKind?: 'built-in' | 'custom'
+  /** 视图可见范围（系统内置 / 团队共享 / 仅自己可见） */
+  viewScope?: 'built-in' | 'team' | 'personal'
+  /** 当前用户是否具备管理该团队视图的权限 */
+  canManageTeamView?: boolean
   /** 自定义视图 ID */
   customViewId?: number
   /** 视图保存的筛选条件（用于桌面端悬浮预览） */
@@ -52,6 +56,8 @@ export interface TabItem {
   onMoveToFirst?: () => void
   /** 复制处理 */
   onDuplicate?: () => void
+  /** 使用当前筛选/排序/列配置更新视图 */
+  onUpdateFromCurrent?: () => void
   /** 删除处理 */
   onDelete?: () => void
 }
@@ -82,7 +88,12 @@ const areTabsEqual = (left: TabItem[] | null, right: TabItem[] | null): boolean 
       tab.badge === nextTab.badge &&
       tab.isCustomView === nextTab.isCustomView &&
       tab.viewKind === nextTab.viewKind &&
-      tab.customViewId === nextTab.customViewId
+      tab.customViewId === nextTab.customViewId &&
+      tab.viewScope === nextTab.viewScope &&
+      tab.canManageTeamView === nextTab.canManageTeamView &&
+      (tab.filterSummary === undefined) === (nextTab.filterSummary === undefined) &&
+      (tab.filterSummary?.length ?? 0) === (nextTab.filterSummary?.length ?? 0) &&
+      Boolean(tab.onUpdateFromCurrent) === Boolean(nextTab.onUpdateFromCurrent)
   })
 }
 
@@ -196,10 +207,40 @@ export const useHeaderStore = defineStore('header', () => {
         } else {
           tab.onMoveToFirst = nextTab.onMoveToFirst
         }
+        if (nextTab.onDuplicate === undefined) {
+          delete tab.onDuplicate
+        } else {
+          tab.onDuplicate = nextTab.onDuplicate
+        }
+        if (nextTab.onUpdateFromCurrent === undefined) {
+          delete tab.onUpdateFromCurrent
+        } else {
+          tab.onUpdateFromCurrent = nextTab.onUpdateFromCurrent
+        }
         if (nextTab.onDelete === undefined) {
           delete tab.onDelete
         } else {
           tab.onDelete = nextTab.onDelete
+        }
+        if (nextTab.viewScope === undefined) {
+          delete tab.viewScope
+        } else {
+          tab.viewScope = nextTab.viewScope
+        }
+        if (nextTab.canManageTeamView === undefined) {
+          delete tab.canManageTeamView
+        } else {
+          tab.canManageTeamView = nextTab.canManageTeamView
+        }
+        if (nextTab.filterConditions === undefined) {
+          delete tab.filterConditions
+        } else {
+          tab.filterConditions = nextTab.filterConditions
+        }
+        if (nextTab.filterSummary === undefined) {
+          delete tab.filterSummary
+        } else {
+          tab.filterSummary = nextTab.filterSummary
         }
       })
     } else {

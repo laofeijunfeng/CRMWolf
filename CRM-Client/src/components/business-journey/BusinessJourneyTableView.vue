@@ -4,7 +4,9 @@ import { Copy, Eye } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, type TableRowActionSet } from '@/components/crmwolf'
 import { Progress, type ProgressTone } from '@/components/ui/progress'
 import ListDisplayModeSwitcher from '@/components/crmwolf/ListDisplayModeSwitcher.vue'
-import type { ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { ListSummaryResponse } from '@/api/listSummary'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -38,6 +40,20 @@ interface Props {
   mobileInfiniteScroll?: boolean
   mobileLoadingMore?: boolean
   canCopyOpportunity?: boolean
+  columnPreferenceMode?: 'default' | 'custom'
+  activeViewScope?: 'built-in' | 'team' | 'personal' | undefined
+  activeViewName?: string | undefined
+  canManageTeamView?: boolean | undefined
+  teamViewDirty?: boolean | undefined
+  teamViewDirtySummary?: string | undefined
+  updateTeamViewLoading?: boolean | undefined
+  summaryEnabled?: boolean | undefined
+  summaryData?: ListSummaryResponse | null | undefined
+  summaryLoading?: boolean | undefined
+  summaryError?: string | null | undefined
+  summaryPreferences?: Record<string, SummaryMetric> | undefined
+  summaryUnit?: string | undefined
+  mobileSummaryMetrics?: readonly MobileSummaryMetricConfig[] | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -50,6 +66,20 @@ const props = withDefaults(defineProps<Props>(), {
   mobileInfiniteScroll: false,
   mobileLoadingMore: false,
   canCopyOpportunity: false,
+  columnPreferenceMode: 'custom',
+  activeViewScope: 'built-in',
+  activeViewName: '',
+  canManageTeamView: false,
+  teamViewDirty: false,
+  teamViewDirtySummary: '',
+  updateTeamViewLoading: false,
+  summaryEnabled: false,
+  summaryData: null,
+  summaryLoading: false,
+  summaryError: null,
+  summaryPreferences: undefined,
+  summaryUnit: '条',
+  mobileSummaryMetrics: () => [],
 })
 
 const emit = defineEmits<{
@@ -74,11 +104,17 @@ const emit = defineEmits<{
   'search-clear': []
   'load-more': []
   'copy-row': [row: BusinessJourneyListItem]
+  'update-team-view': []
+  'restore-team-view': []
+  'save-personal-view': []
+  'summary-retry': []
+  'summary-change': [summaries: Record<string, SummaryMetric>]
 }>()
 
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
-  columns: props.columns
+  columns: props.columns,
+  ...(props.summaryPreferences !== undefined ? { summaries: props.summaryPreferences } : {}),
 }))
 
 const getStageLabel = (stage: BusinessJourneyListItem['current_board_stage'], serverLabel?: string): string => {
@@ -172,7 +208,20 @@ function setDisplayMode(value: string): void {
     :summary-shows-hidden-columns="summaryShowsHiddenColumns"
     :summary-clear-scope="summaryClearScope"
     :column-preference-config="activeColumnPreferenceConfig"
-    column-preference-mode="custom"
+    :column-preference-mode="columnPreferenceMode ?? 'custom'"
+    :active-view-scope="activeViewScope"
+    :active-view-name="activeViewName"
+    :can-manage-team-view="canManageTeamView"
+    :team-view-dirty="teamViewDirty"
+    :team-view-dirty-summary="teamViewDirtySummary"
+    :update-team-view-loading="updateTeamViewLoading"
+    :summary-enabled="summaryEnabled"
+    :summary-data="summaryData"
+    :summary-loading="summaryLoading"
+    :summary-error="summaryError"
+    :summary-preferences="summaryPreferences"
+    :summary-unit="summaryUnit"
+    :mobile-summary-metrics="mobileSummaryMetrics"
     search-enabled
     :search="search"
     search-placeholder="搜索旅程、客户或商机"
@@ -209,6 +258,11 @@ function setDisplayMode(value: string): void {
     @search-apply="emit('search-apply', $event)"
     @search-clear="emit('search-clear')"
     @load-more="emit('load-more')"
+    @update-team-view="emit('update-team-view')"
+    @restore-team-view="emit('restore-team-view')"
+    @save-personal-view="emit('save-personal-view')"
+    @summary-retry="emit('summary-retry')"
+    @summary-change="emit('summary-change', $event)"
   >
     <template v-if="slots['toolbarLeft']" #toolbarLeft>
       <slot name="toolbarLeft" />

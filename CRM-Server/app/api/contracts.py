@@ -38,12 +38,15 @@ from app.core.list_export import (
     run_list_export_or_400,
 )
 from app.core.list_query import (
+    ListQueryContext,
     enforce_owner_view_scope,
     optional_request_list_query,
     run_or_400,
     uses_unified_list_query,
 )
 from app.core.list_query.license_status import license_expiry_text
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import CONTRACTS_SUMMARY_SPECS
 from app.crud.contract import ApprovalService, contract_crud
 from app.crud.customer import contact_crud
 from app.crud.opportunity import opportunity_crud
@@ -73,6 +76,7 @@ from app.schemas.contract import (
     fulfillment_snapshot_for_view,
 )
 from app.schemas.list_export import ContractListExportRequest
+from app.schemas.list_summary import ContractListSummaryRequest, ListSummaryResponse
 from app.services.contract_change import (
     ContractChangeAttachment,
     ContractChangeError,
@@ -1160,6 +1164,43 @@ def export_contracts(
         ),
     ))
     return list_export_file_response(generated)
+
+
+@router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总合同列表统计指标",
+    description="按当前筛选条件统计全部匹配合同的列汇总指标",
+)
+def summarize_contracts(
+    payload: ContractListSummaryRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+) -> ListSummaryResponse:
+    has_view_all = require_view_scope_user_id(db, current_user, team_id, "contract") is None
+    owner_id = enforce_owner_view_scope(
+        payload.filters,
+        current_user_id=str(current_user.id),
+        has_view_all=has_view_all,
+        permission_detail="只能查看自己负责的合同，或需要 contract:view:all 权限查看他人数据",
+    )
+
+    query = run_or_400(lambda: contract_crud.build_list_query(
+        db,
+        team_id=team_id,
+        status=payload.tab if payload.tab != "all" else None,
+        owner_id=owner_id,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=[],
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=str(current_user.id)),
+        specs=CONTRACTS_SUMMARY_SPECS,
+    )
 
 
 @router.get(

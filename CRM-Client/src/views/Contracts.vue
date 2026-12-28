@@ -15,17 +15,18 @@
  * - ✅ V2 Design Tokens
  * - ✅ Flexbox 高度管理
  */
-import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
+import { ref, reactive, computed, unref, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Send, Trash2 } from 'lucide-vue-next'
 import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
+import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewPreferenceConfig } from '@/api/viewPreference'
+import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
+import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
 import { confirmDialog } from '@/utils/confirmDialog'
 import contractApi, {
   type ContractListResponse,
@@ -42,6 +43,8 @@ import { useUserStore } from '@/stores/user'
 import { useHeaderStore } from '@/stores/header'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { isCustomFilterViewTab, useCustomFilterViews } from '@/composables/useCustomFilterViews'
+import { useListSummary } from '@/composables/useListSummary'
+import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
@@ -121,17 +124,18 @@ const contractStatusOptions = [
 
 const fields = computed<ListFieldDefinition[]>(() => {
   const catalog: ListFieldDefinition[] = [
-    { key: 'contract_number', label: '合同', type: 'text', column: { width: '216px' }, filter: true, sort: true },
-    { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true },
-    { key: 'customer_name', label: '客户 / 商机', type: 'text', column: { width: '180px' }, filter: true, sort: true },
-    { key: 'opportunity_name', label: '商机名称', type: 'text', column: false, filter: true, sort: true, export: true },
+    { key: 'contract_number', label: '合同', type: 'text', column: { width: '216px' }, filter: true, sort: true, summary: true },
+    { key: 'contract_name', label: '合同名称', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
+    { key: 'customer_name', label: '客户 / 商机', type: 'text', column: { width: '180px' }, filter: true, sort: true, summary: true },
+    { key: 'opportunity_name', label: '商机名称', type: 'text', column: false, filter: true, sort: true, export: true, summary: true },
     {
       key: 'total_amount',
       label: '合同金额',
       type: 'number',
-      column: { align: 'right', width: '144px' },
+      column: { align: 'right', width: '168px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: { kind: 'currency', defaultMetric: 'sum' }
     },
     {
       key: 'license_type',
@@ -140,7 +144,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       options: licenseTypeOptions,
       column: { width: '176px' },
       filter: true,
-      sort: true
+      sort: true,
+      summary: true
     },
     {
       key: 'purchase_type',
@@ -150,7 +155,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: true
     },
     {
       key: 'subscription_years',
@@ -159,7 +165,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'number', defaultMetric: 'avg' }
     },
     {
       key: 'license_authorized_users',
@@ -168,7 +175,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'number', defaultMetric: 'sum' }
     },
     {
       key: 'standard_unit_price',
@@ -177,7 +185,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'currency', defaultMetric: 'avg' }
     },
     {
       key: 'license_expiry_date',
@@ -186,7 +195,8 @@ const fields = computed<ListFieldDefinition[]>(() => {
       column: false,
       filter: true,
       sort: true,
-      export: true
+      export: true,
+      summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true }
     },
     {
       key: 'status',
@@ -194,12 +204,13 @@ const fields = computed<ListFieldDefinition[]>(() => {
       type: 'enum',
       options: contractStatusOptions,
       filter: true,
-      sort: true
+      sort: true,
+      summary: true
     },
-    { key: 'signing_date', label: '签署日期', type: 'date', column: { width: '124px' }, filter: true, sort: true },
-    { key: 'effective_date', label: '生效日期', type: 'date', filter: true, sort: true },
-    { key: 'expiry_date', label: '到期日期', type: 'date', filter: true, sort: true },
-    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true },
+    { key: 'signing_date', label: '签署日期', type: 'date', column: { width: '124px' }, filter: true, sort: true, summary: { kind: 'date', defaultMetric: 'empty_count' } },
+    { key: 'effective_date', label: '生效日期', type: 'date', filter: true, sort: true, summary: true },
+    { key: 'expiry_date', label: '到期日期', type: 'date', filter: true, sort: true, summary: true },
+    { key: 'created_time', label: '创建时间', type: 'date', column: false, filter: true, sort: true, export: true, summary: true },
     {
       key: 'owner_id',
       label: '负责人',
@@ -212,6 +223,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       filter: true,
       sort: true,
       export: { key: 'owner', label: '负责人' },
+      summary: true,
     }
   ]
   return catalog
@@ -220,6 +232,15 @@ const fields = computed<ListFieldDefinition[]>(() => {
 const activeFilters = ref<ListFilterCondition[]>([])
 const activeSorts = ref<ListSortCondition[]>([])
 const activeColumns = ref<ViewPreferenceConfig['columns']>([])
+const activeSummaries = ref<Record<string, SummaryMetric>>({})
+const projectedFields = computed(() => projectListFieldCatalog(fields.value))
+const filterFields = computed(() => projectedFields.value.filterFields)
+const sortFields = computed(() => projectedFields.value.sortFields)
+const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
+  { apiKey: 'total_amount', label: '合同金额合计', metric: 'sum', compact: true },
+  { apiKey: 'license_authorized_users', label: '授权人数合计', metric: 'sum', unit: '人' },
+  { apiKey: 'license_expiry_date', label: '未填到期日', metric: 'empty_count', unit: '份', warnWhenPositive: true },
+]
 
 // ==================== 权限 ====================
 const canCreateContract = computed(() => permissionStore.hasPermission('contract:create'))
@@ -228,6 +249,7 @@ const canEditOwnContract = computed(() => permissionStore.hasPermission('contrac
 const canDeleteAllContract = computed(() => permissionStore.hasPermission('contract:delete:all'))
 const canDeleteOwnContract = computed(() => permissionStore.hasPermission('contract:delete:own'))
 const canExportContracts = computed(() => permissionStore.hasPermission('contract:export'))
+const canViewAllContracts = computed(() => permissionStore.hasPermission('contract:view:all'))
 
 interface ContractListExportContext {
   tab: ContractExportTab
@@ -348,10 +370,35 @@ const fetchContractList = async (options?: { append?: boolean }): Promise<boolea
   }
 }
 
-const refreshActiveContractView = (): Promise<boolean> => {
+const resolveSummaryTab = (): ContractExportTab => (
+  activeTab.value === 'DRAFT' || activeTab.value === 'PENDING_REVIEW' || activeTab.value === 'SIGNED'
+    ? activeTab.value
+    : 'all'
+)
+
+const effectiveFilters = computed(() => {
+  const tabStatus = ['DRAFT', 'PENDING_REVIEW', 'SIGNED'].includes(activeTab.value)
+    ? activeTab.value
+    : null
+  return tabStatus === null
+    ? activeFilters.value
+    : withoutFilterFields(activeFilters.value, ['status'])
+})
+
+const listSummary = useListSummary({
+  resource: 'contracts',
+  getRequest: () => ({
+    tab: resolveSummaryTab(),
+    search: search.value.trim() || null,
+    filters: effectiveFilters.value,
+  }),
+})
+
+const refreshActiveContractView = (options?: { forceSummary?: boolean }): Promise<boolean> => {
   if (isMobile.value) {
     pagination.current = 1
   }
+  void listSummary.refresh(options?.forceSummary === true ? { force: true } : undefined)
   return fetchContractList()
 }
 
@@ -361,18 +408,20 @@ const customFilterViews = useCustomFilterViews({
   activeFilters,
   activeSorts,
   activeColumns,
-  refresh: refreshActiveContractView,
+  activeSummaries,
+  defaultBuiltInTabKey: 'all',
+  filterFields,
+  sortFields,
+  sanitizeTeamViewFilters: (filters) => sanitizeTeamViewFiltersByPermission(filters, {
+    fields: fields.value,
+    hasViewAll: canViewAllContracts.value,
+    currentUserId: userStore.userInfo?.id,
+    ownerFieldKey: 'owner_id',
+  }),
+  refresh: () => refreshActiveContractView(),
   onViewApplySuccess: (tabKey) => headerStore.setActiveTab(tabKey),
 })
 const allTabs = computed(() => customFilterViews.mergeTabs(tabs))
-const effectiveFilters = computed(() => {
-  const tabStatus = ['DRAFT', 'PENDING_REVIEW', 'SIGNED'].includes(activeTab.value)
-    ? activeTab.value
-    : null
-  return tabStatus === null
-    ? activeFilters.value
-    : withoutFilterFields(activeFilters.value, ['status'])
-})
 const customFilterViewSaving = computed(() => customFilterViews.saving.value)
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
   version: 1,
@@ -446,6 +495,15 @@ const handleColumnConfigReset = (): void => {
 const handleColumnConfigCurrentChange = (config: ViewPreferenceConfig): void => {
   if (!isCustomFilterViewTab(activeTab.value)) {
     activeColumns.value = config.columns
+    activeSummaries.value = { ...(config.summaries ?? {}) }
+  }
+}
+
+const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => {
+  if (isCustomFilterViewTab(activeTab.value)) {
+    void customFilterViews.saveActiveCustomViewSummaries(summaries)
+  } else {
+    activeSummaries.value = { ...summaries }
   }
 }
 
@@ -472,7 +530,7 @@ const handleCreate = (): void => {
 }
 
 const handleCreateSuccess = async (_payload?: FormSuccessPayload): Promise<void> => {
-  const refreshed = await refreshActiveContractView()
+  const refreshed = await refreshActiveContractView({ forceSummary: true })
   if (!refreshed) {
     toast.warning(`合同已保存，但${contractViewLabel()}刷新失败，请稍后重试。`)
   }
@@ -507,7 +565,7 @@ function warnIfRefreshFailed(actionMessage: string, listRefreshed: boolean, deta
 }
 
 const handleContractSheetRefresh = async (): Promise<void> => {
-  const refreshed = await refreshActiveContractView()
+  const refreshed = await refreshActiveContractView({ forceSummary: true })
   if (!refreshed) {
     toast.warning(`合同详情已更新，但${contractViewLabel()}刷新失败，请稍后重试。`)
   }
@@ -522,7 +580,7 @@ const handleEditSuccess = async (_payload?: FormSuccessPayload): Promise<void> =
   const editedContractId = editingContract.value?.id ?? null
   showEditDialog.value = false
   editingContract.value = null
-  const refreshed = await refreshActiveContractView()
+  const refreshed = await refreshActiveContractView({ forceSummary: true })
   const detailRefreshed = await refreshContractDetailIfOpen(editedContractId)
   warnIfRefreshFailed('合同已保存', refreshed, detailRefreshed)
 }
@@ -545,7 +603,7 @@ const handleDelete = async (record: ContractListResponse): Promise<void> => {
     if (viewingContractId.value === record.id) {
       viewingContractId.value = null
     }
-    const refreshed = await refreshActiveContractView()
+    const refreshed = await refreshActiveContractView({ forceSummary: true })
     toast.success(`合同“${record.contract_name}”已删除`, refreshed ? undefined : {
       description: `合同已删除，但${contractViewLabel()}刷新失败，请稍后重试。`,
     })
@@ -564,7 +622,7 @@ const handleSubmitApproval = async (record: ContractListResponse): Promise<void>
   submittingApprovalIds.value = new Set(submittingApprovalIds.value).add(record.id)
   try {
     await approvalGenericApi.submitApproval('CONTRACT', record.id)
-    const refreshed = await refreshActiveContractView()
+    const refreshed = await refreshActiveContractView({ forceSummary: true })
     const detailRefreshed = await refreshContractDetailIfOpen(record.id)
     const refreshFailure = getRefreshFailureDescription(refreshed, detailRefreshed)
     toast.success('合同已提交审批', {
@@ -776,6 +834,19 @@ defineExpose({
       :column-preference-mode="columnPreferenceMode"
       filter-view-save-enabled
       :filter-view-save-loading="customFilterViewSaving"
+      :active-view-scope="unref(customFilterViews.activeViewScope)"
+      :active-view-name="unref(customFilterViews.activeViewName)"
+      :can-manage-team-view="unref(customFilterViews.canManageTeamView)"
+      :team-view-dirty="unref(customFilterViews.isTeamViewDirty)"
+      :team-view-dirty-summary="unref(customFilterViews.teamViewDirtySummary)"
+      :update-team-view-loading="unref(customFilterViews.updatingTeamView)"
+      summary-enabled
+      :summary-data="listSummary.data.value"
+      :summary-loading="listSummary.loading.value"
+      :summary-error="listSummary.error.value"
+      :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
+      summary-unit="份"
+      :mobile-summary-metrics="mobileSummaryMetrics"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       v-model:search="search"
@@ -796,6 +867,11 @@ defineExpose({
       @column-config-reset="handleColumnConfigReset"
       @row-click="handleViewDetail"
       @load-more="handleLoadMore"
+      @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
+      @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
+      @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
+      @summary-retry="void listSummary.retry()"
+      @summary-change="handleSummaryChange"
     >
       <template #toolbarLeft>
         <TopBarTabs

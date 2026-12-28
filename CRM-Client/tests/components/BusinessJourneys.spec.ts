@@ -47,6 +47,9 @@ vi.mock('@/composables/usePageTitle', () => ({ usePageTitle: vi.fn() }))
 vi.mock('@/utils/logger', () => ({ logger: { error: vi.fn() } }))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/utils/renameDialog', () => ({ renameDialog: vi.fn().mockResolvedValue('已驳回视图') }))
+vi.mock('@/utils/saveViewDialog', () => ({
+  saveViewDialog: vi.fn().mockResolvedValue({ name: '已驳回视图', scope: 'personal' }),
+}))
 vi.mock('@/components/panels/DealJourneyDetailSheet.vue', () => ({
   default: defineComponent({
     name: 'DealJourneyDetailSheet',

@@ -1,28 +1,37 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
+import { toast } from 'vue-sonner'
 import { useCustomFilterViews } from '../useCustomFilterViews'
 import { viewPreferenceApi } from '@/api/viewPreference'
+import { confirmDelete, confirmDialog } from '@/utils/confirmDialog'
 import { renameDialog } from '@/utils/renameDialog'
-import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
-import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
-import type { ViewDisplayMode, ViewPreferenceItem } from '@/api/viewPreference'
+import { saveViewDialog } from '@/utils/saveViewDialog'
+import type { ListFilterCondition, ListFilterField } from '@/components/crmwolf/listFilterTypes'
+import type { ListSortCondition, ListSortField } from '@/components/crmwolf/listSortTypes'
+import type { SummaryMetric, ViewDisplayMode, ViewPreferenceItem } from '@/api/viewPreference'
 
 vi.mock('vue-sonner', () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
   },
 }))
 
 vi.mock('@/utils/confirmDialog', () => ({
   confirmDelete: vi.fn(),
+  confirmDialog: vi.fn(),
 }))
 
 vi.mock('@/utils/renameDialog', () => ({
   renameDialog: vi.fn(),
 }))
 
+vi.mock('@/utils/saveViewDialog', () => ({
+  saveViewDialog: vi.fn(),
+}))
 vi.mock('@/api/viewPreference', () => ({
   viewPreferenceApi: {
     listCustomViews: vi.fn(),
@@ -57,7 +66,10 @@ const customView = {
 describe('useCustomFilterViews', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(renameDialog).mockResolvedValue('跟进中的我的客户')
+    vi.mocked(saveViewDialog).mockResolvedValue({ name: '跟进中的我的客户', scope: 'personal' })
+    vi.mocked(renameDialog).mockResolvedValue('重命名后的视图')
+    vi.mocked(confirmDelete).mockResolvedValue(true)
+    vi.mocked(confirmDialog).mockResolvedValue(true)
   })
 
   it('loads saved views without sending retired date operators or losing remaining filters', async () => {
@@ -171,7 +183,7 @@ describe('useCustomFilterViews', () => {
     expect(activeColumns.value).toEqual(builtInColumns)
   })
 
-  it('moves a custom view before built-in tabs', async () => {
+  it('pins a personal custom view first within the personal segment without overtaking built-in tabs', async () => {
     const activeTab = ref('all')
     const activeFilters = ref<ListFilterCondition[]>([])
     const activeSorts = ref<ListSortCondition[]>([])
@@ -201,9 +213,10 @@ describe('useCustomFilterViews', () => {
       { key: 'public', label: '公海客户' },
     ])
 
-    expect(mergedTabs.map((tab) => tab.label)).toEqual(['视图 2', '所有客户', '公海客户', '视图 1'])
-    expect(mergedTabs.map((tab) => tab.viewKind)).toEqual(['custom', 'built-in', 'built-in', 'custom'])
-    expect(mergedTabs.slice(1, 3).every((tab) => tab.isCustomView === false)).toBe(true)
+    expect(mergedTabs.map((tab) => tab.label)).toEqual(['所有客户', '公海客户', '视图 2', '视图 1'])
+    expect(mergedTabs.map((tab) => tab.viewKind)).toEqual(['built-in', 'built-in', 'custom', 'custom'])
+    expect(mergedTabs.map((tab) => tab.viewScope)).toEqual(['built-in', 'built-in', 'personal', 'personal'])
+    expect(mergedTabs.slice(0, 2).every((tab) => tab.isCustomView === false)).toBe(true)
   })
 
   it('saves column config into the active custom view', async () => {
@@ -553,6 +566,7 @@ describe('useCustomFilterViews', () => {
 
     expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('business-journeys.list', {
       name: '跟进中的我的客户',
+      scope: 'personal',
       config: { version: 1, columns: [], filters: [], sorts: [], display_mode: 'board' },
     })
   })
@@ -621,12 +635,12 @@ describe('useCustomFilterViews', () => {
 
     await views.saveAsCustomView([])
 
-    expect(renameDialog).not.toHaveBeenCalled()
+    expect(saveViewDialog).not.toHaveBeenCalled()
     expect(viewPreferenceApi.createCustomView).not.toHaveBeenCalled()
   })
 
   it('asks for a name and does not create a view when the dialog is cancelled', async () => {
-    vi.mocked(renameDialog).mockResolvedValueOnce(null)
+    vi.mocked(saveViewDialog).mockResolvedValueOnce(null)
     const activeTab = ref('all')
     const views = useCustomFilterViews({
       viewKey: 'customers.list',
@@ -702,6 +716,7 @@ describe('useCustomFilterViews', () => {
 
     expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('business-journeys.list', {
       name: '跟进中的我的客户',
+      scope: 'personal',
       config: {
         version: 1,
         columns: [{ key: 'product_name', order: 1, visible: false }],
@@ -973,5 +988,429 @@ describe('useCustomFilterViews', () => {
     expect(activeColumns.value).toEqual(template.columns)
     expect(onViewApplySuccess).toHaveBeenCalledWith('custom-view:21')
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('creates a team shared view with summaries and readable filter/sort dialog previews', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([
+      { field: 'status', op: 'eq', value: 'ACTIVE' },
+    ])
+    const activeSorts = ref<ListSortCondition[]>([
+      { field: 'total_amount', direction: 'desc' },
+    ])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([
+      { key: 'total_amount', order: 0, visible: true },
+    ])
+    const activeSummaries = ref<Record<string, SummaryMetric>>({
+      total_amount: 'sum',
+      win_probability: 'avg',
+    })
+    const filterFields = ref<ListFilterField[]>([
+      {
+        key: 'status',
+        label: '状态',
+        type: 'enum',
+        options: [{ value: 'ACTIVE', label: '进行中' }],
+      },
+    ])
+    const sortFields = ref<ListSortField[]>([
+      { key: 'total_amount', label: '预计金额', type: 'number' },
+    ])
+    const refresh = vi.fn().mockResolvedValue(true)
+
+    vi.mocked(saveViewDialog).mockResolvedValueOnce({ name: 'Q4 重点商机', scope: 'team' })
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValueOnce({
+      ...customView,
+      id: 31,
+      scope: 'team',
+      preference_key: 'custom:31',
+      name: 'Q4 重点商机',
+      config: {
+        version: 1,
+        columns: activeColumns.value,
+        filters: activeFilters.value as unknown as Record<string, unknown>[],
+        sorts: activeSorts.value as unknown as Record<string, unknown>[],
+        summaries: { total_amount: 'sum', win_probability: 'avg' },
+      },
+    })
+
+    const views = useCustomFilterViews({
+      viewKey: 'opportunities.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      activeSummaries,
+      canManageTeamView: ref(true),
+      filterFields,
+      sortFields,
+      refresh,
+    })
+
+    await views.saveCurrentAsCustomView()
+
+    expect(saveViewDialog).toHaveBeenCalledWith(expect.objectContaining({
+      canShareToTeam: true,
+      filterCount: 1,
+      filterPreview: '状态 属于 进行中',
+      sortCount: 1,
+      sortPreview: '预计金额 从大到小',
+    }))
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('opportunities.list', {
+      name: 'Q4 重点商机',
+      scope: 'team',
+      config: {
+        version: 1,
+        columns: activeColumns.value,
+        filters: activeFilters.value,
+        sorts: activeSorts.value,
+        summaries: { total_amount: 'sum', win_probability: 'avg' },
+      },
+    })
+    expect(activeTab.value).toBe('custom-view:31')
+    expect(views.activeViewScope.value).toBe('team')
+    expect(views.activeViewName.value).toBe('Q4 重点商机')
+    expect(views.isTeamViewDirty.value).toBe(false)
+    expect(toast.success).toHaveBeenCalledWith('已保存为团队共享视图')
+  })
+
+  it('enforces Q4=A three-segment ordering and pins within each segment independently', async () => {
+    const teamA: ViewPreferenceItem = { ...customView, id: 10, scope: 'team', preference_key: 'custom:10', name: '团队 A', sort_order: null }
+    const teamB: ViewPreferenceItem = { ...customView, id: 11, scope: 'team', preference_key: 'custom:11', name: '团队 B', sort_order: null }
+    const personalA: ViewPreferenceItem = { ...customView, id: 20, scope: 'personal', preference_key: 'custom:20', name: '个人 A', sort_order: null }
+    const personalB: ViewPreferenceItem = { ...customView, id: 21, scope: 'personal', preference_key: 'custom:21', name: '个人 B', sort_order: null }
+
+    const views = useCustomFilterViews({
+      viewKey: 'customers.list',
+      activeTab: ref('all'),
+      activeFilters: ref([]),
+      activeSorts: ref([]),
+      activeColumns: ref([]),
+      canManageTeamView: ref(true),
+      refresh: vi.fn().mockResolvedValue(true),
+    })
+    views.customViews.value = [personalA, teamA, personalB, teamB]
+
+    const builtIns = [
+      { key: 'all', label: '全部客户' },
+      { key: 'public', label: '公海客户' },
+    ]
+    expect(views.mergeTabs(builtIns).map((tab) => tab.label)).toEqual([
+      '全部客户', '公海客户', '团队 A', '团队 B', '个人 A', '个人 B',
+    ])
+
+    vi.mocked(viewPreferenceApi.updateCustomView).mockResolvedValueOnce({ ...teamB, sort_order: -1 })
+    views.customViewTabs.value.find((tab) => tab.key === 'custom-view:11')?.onMoveToFirst?.()
+    await flushPromises()
+
+    expect(viewPreferenceApi.updateCustomView).toHaveBeenCalledWith('customers.list', 11, { sort_order: -1 })
+    expect(views.mergeTabs(builtIns).map((tab) => tab.label)).toEqual([
+      '全部客户', '公海客户', '团队 B', '团队 A', '个人 A', '个人 B',
+    ])
+
+    vi.mocked(viewPreferenceApi.updateCustomView).mockResolvedValueOnce({ ...personalB, sort_order: -1 })
+    views.customViewTabs.value.find((tab) => tab.key === 'custom-view:21')?.onMoveToFirst?.()
+    await flushPromises()
+
+    expect(viewPreferenceApi.updateCustomView).toHaveBeenLastCalledWith('customers.list', 21, { sort_order: -1 })
+    expect(views.mergeTabs(builtIns).map((tab) => tab.label)).toEqual([
+      '全部客户', '公海客户', '团队 B', '团队 A', '个人 B', '个人 A',
+    ])
+  })
+
+  it('protects team views from auto-overwrite, tracks dirty state, and supports restore, explicit update, and save-as-personal', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([])
+    const activeSorts = ref<ListSortCondition[]>([])
+    const activeColumns = ref<ViewPreferenceItem['config']['columns']>([])
+    const activeSummaries = ref<Record<string, SummaryMetric>>({})
+    const refresh = vi.fn().mockResolvedValue(true)
+
+    const teamView: ViewPreferenceItem = {
+      ...customView,
+      id: 40,
+      scope: 'team',
+      preference_key: 'custom:40',
+      name: '全队商机池',
+      config: {
+        version: 1,
+        columns: [{ key: 'total_amount', order: 0, visible: true }],
+        filters: [{ field: 'status', op: 'eq', value: 'OPEN' }],
+        sorts: [{ field: 'total_amount', direction: 'desc' }],
+        summaries: { total_amount: 'sum' },
+      },
+    }
+
+    const views = useCustomFilterViews({
+      viewKey: 'opportunities.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns,
+      activeSummaries,
+      canManageTeamView: ref(true),
+      refresh,
+    })
+    views.customViews.value = [teamView]
+
+    views.applyCustomViewTab('custom-view:40')
+    await flushPromises()
+    expect(views.activeViewScope.value).toBe('team')
+    expect(views.isTeamViewDirty.value).toBe(false)
+
+    // Mutating filters/sorts/columns/summaries must NOT auto-PATCH the team view
+    activeFilters.value = [{ field: 'status', op: 'eq', value: 'WON' }]
+    activeSorts.value = [{ field: 'total_amount', direction: 'asc' }]
+    await views.saveActiveCustomViewColumns([{ key: 'total_amount', order: 0, visible: false }])
+    await views.saveActiveCustomViewSummaries({ total_amount: 'avg' })
+    await views.updateActiveCustomViewConfig()
+
+    expect(viewPreferenceApi.updateCustomView).not.toHaveBeenCalled()
+    expect(views.isTeamViewDirty.value).toBe(true)
+    expect(views.teamViewDirtySummary.value).toBe('筛选条件、排序规则、列配置、列底汇总')
+
+    // Restore cleanly reverts all mutated dimensions and refreshes
+    await views.restoreTeamViewOriginal()
+    expect(activeFilters.value).toEqual([{ field: 'status', op: 'eq', value: 'OPEN' }])
+    expect(activeSorts.value).toEqual([{ field: 'total_amount', direction: 'desc' }])
+    expect(activeColumns.value).toEqual([{ key: 'total_amount', order: 0, visible: true }])
+    expect(activeSummaries.value).toEqual({ total_amount: 'sum' })
+    expect(views.isTeamViewDirty.value).toBe(false)
+
+    // Explicit manager update PATCHes and clears dirty state
+    activeFilters.value = [{ field: 'status', op: 'eq', value: 'WON' }]
+    expect(views.isTeamViewDirty.value).toBe(true)
+    vi.mocked(viewPreferenceApi.updateCustomView).mockResolvedValueOnce({
+      ...teamView,
+      config: {
+        ...teamView.config,
+        filters: [{ field: 'status', op: 'eq', value: 'WON' }],
+      },
+    })
+    await views.updateActiveTeamViewConfig()
+
+    expect(viewPreferenceApi.updateCustomView).toHaveBeenCalledTimes(1)
+    const [updateViewKey, updateId, updateBody] = vi.mocked(viewPreferenceApi.updateCustomView).mock.calls[0] ?? []
+    expect(updateViewKey).toBe('opportunities.list')
+    expect(updateId).toBe(40)
+    expect(updateBody?.config?.filters).toEqual([{ field: 'status', op: 'eq', value: 'WON' }])
+    expect(updateBody?.config?.summaries).toEqual({ total_amount: 'sum' })
+    expect(views.isTeamViewDirty.value).toBe(false)
+    expect(toast.success).toHaveBeenCalledWith('已更新团队共享视图')
+
+    // Save team view as personal creates a personal copy with canShareToTeam: false
+    activeSummaries.value = { total_amount: 'max' }
+    vi.mocked(saveViewDialog).mockResolvedValueOnce({ name: '全队商机池（我的）', scope: 'personal' })
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValueOnce({
+      ...teamView,
+      id: 41,
+      scope: 'personal',
+      preference_key: 'custom:41',
+      name: '全队商机池（我的）',
+      config: {
+        ...teamView.config,
+        filters: [{ field: 'status', op: 'eq', value: 'WON' }],
+        summaries: { total_amount: 'max' },
+      },
+    })
+    await views.saveTeamViewAsPersonal()
+
+    expect(saveViewDialog).toHaveBeenCalledWith(expect.objectContaining({
+      title: '另存为我的视图',
+      initialName: '全队商机池（我的）',
+      initialScope: 'personal',
+      canShareToTeam: false,
+    }))
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('opportunities.list', expect.objectContaining({
+      name: '全队商机池（我的）',
+      scope: 'personal',
+    }))
+    expect(activeTab.value).toBe('custom-view:41')
+    expect(views.activeViewScope.value).toBe('personal')
+  })
+
+  it('sanitizes team view filters per Q1=A without marking the view dirty and shows info toast when trimmed', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const teamView: ViewPreferenceItem = {
+      ...customView,
+      id: 50,
+      scope: 'team',
+      preference_key: 'custom:50',
+      name: '高价值商机',
+      config: {
+        version: 1,
+        columns: [],
+        filters: [
+          { field: 'status', op: 'eq', value: 'OPEN' },
+          { field: 'total_amount', op: 'gte', value: 100000 },
+        ],
+        sorts: [],
+      },
+    }
+    const sanitizeTeamViewFilters = vi.fn((filters: ListFilterCondition[]) => ({
+      filters: filters.filter((f) => f.field !== 'total_amount'),
+      trimmedReasons: ['已跳过无权查看的字段筛选条件'],
+    }))
+
+    const views = useCustomFilterViews({
+      viewKey: 'opportunities.list',
+      activeTab,
+      activeFilters,
+      activeSorts: ref([]),
+      activeColumns: ref([]),
+      sanitizeTeamViewFilters,
+      refresh,
+    })
+    views.customViews.value = [teamView]
+
+    views.applyCustomViewTab('custom-view:50')
+    await flushPromises()
+
+    expect(sanitizeTeamViewFilters).toHaveBeenCalledWith([
+      { field: 'status', op: 'eq', value: 'OPEN' },
+      { field: 'total_amount', op: 'gte', value: 100000 },
+    ])
+    expect(activeFilters.value).toEqual([{ field: 'status', op: 'eq', value: 'OPEN' }])
+    expect(views.isTeamViewDirty.value).toBe(false)
+    expect(toast.info).toHaveBeenCalledWith('已按当前权限自动调整筛选条件：已跳过无权查看的字段筛选条件')
+  })
+
+  it('strips unauthorized sort fields on team view apply and duplicate without marking dirty', async () => {
+    const activeTab = ref('all')
+    const activeFilters = ref<ListFilterCondition[]>([])
+    const activeSorts = ref<ListSortCondition[]>([])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const sortFields = ref<ListSortField[]>([
+      { key: 'created_time', label: '创建时间', type: 'date' },
+      Object.assign(
+        { key: 'owner', label: '负责人', type: 'enum' as const },
+        { apiKey: 'owner_id' },
+      ),
+    ])
+    const teamView: ViewPreferenceItem = {
+      ...customView,
+      id: 51,
+      scope: 'team',
+      preference_key: 'custom:51',
+      name: '按敏感毛利排序的团队视图',
+      config: {
+        version: 1,
+        columns: [],
+        filters: [],
+        sorts: [
+          { field: 'created_time', direction: 'desc' },
+          { field: 'secret_margin', direction: 'desc' },
+          { field: 'owner_id', direction: 'asc' },
+        ],
+      },
+    }
+
+    const views = useCustomFilterViews({
+      viewKey: 'opportunities.list',
+      activeTab,
+      activeFilters,
+      activeSorts,
+      activeColumns: ref([]),
+      sortFields,
+      refresh,
+    })
+    views.customViews.value = [teamView]
+
+    views.applyCustomViewTab('custom-view:51')
+    await flushPromises()
+
+    expect(activeSorts.value).toEqual([
+      { field: 'created_time', direction: 'desc' },
+      { field: 'owner_id', direction: 'asc' },
+    ])
+    expect(views.isTeamViewDirty.value).toBe(false)
+    expect(toast.info).toHaveBeenCalledWith('已按当前权限自动调整筛选条件：已跳过无权查看的排序条件')
+
+    vi.mocked(toast.info).mockClear()
+    vi.mocked(viewPreferenceApi.createCustomView).mockResolvedValueOnce({
+      ...teamView,
+      id: 52,
+      scope: 'personal',
+      preference_key: 'custom:52',
+      name: '按敏感毛利排序的团队视图 副本',
+      config: {
+        version: 1,
+        columns: [],
+        filters: [],
+        sorts: [
+          { field: 'created_time', direction: 'desc' },
+          { field: 'owner_id', direction: 'asc' },
+        ],
+      },
+    })
+
+    const teamTab = views.customViewTabs.value.find((tab) => tab.key === 'custom-view:51')
+    teamTab?.onDuplicate?.()
+    await flushPromises()
+
+    expect(viewPreferenceApi.createCustomView).toHaveBeenCalledWith('opportunities.list', expect.objectContaining({
+      scope: 'personal',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      config: expect.objectContaining({
+        sorts: [
+          { field: 'created_time', direction: 'desc' },
+          { field: 'owner_id', direction: 'asc' },
+        ],
+      }),
+    }))
+    expect(toast.info).toHaveBeenCalledWith('已按当前权限自动调整筛选条件：已跳过无权查看的排序条件')
+  })
+
+  it('falls back to the built-in tab, reloads views, and warns on HTTP 404 when updating or deleting a team view', async () => {
+    const activeTab = ref('custom-view:60')
+    const activeFilters = ref<ListFilterCondition[]>([{ field: 'status', op: 'eq', value: 'OPEN' }])
+    const refresh = vi.fn().mockResolvedValue(true)
+    const teamView: ViewPreferenceItem = {
+      ...customView,
+      id: 60,
+      scope: 'team',
+      preference_key: 'custom:60',
+      name: '即将失效的团队视图',
+    }
+
+    const views = useCustomFilterViews({
+      viewKey: 'opportunities.list',
+      activeTab,
+      activeFilters,
+      activeSorts: ref([]),
+      activeColumns: ref([]),
+      canManageTeamView: ref(true),
+      defaultBuiltInTabKey: 'active',
+      refresh,
+    })
+    views.customViews.value = [teamView]
+
+    // 404 on updateActiveTeamViewConfig
+    vi.mocked(viewPreferenceApi.updateCustomView).mockRejectedValueOnce({ response: { status: 404 } })
+    vi.mocked(viewPreferenceApi.listCustomViews).mockResolvedValueOnce({ view_key: 'opportunities.list', items: [] })
+    await views.updateActiveTeamViewConfig()
+
+    expect(toast.warning).toHaveBeenCalledWith('该团队视图已被删除')
+    expect(viewPreferenceApi.listCustomViews).toHaveBeenCalledWith('opportunities.list', { skipErrorNotification: true })
+    expect(activeTab.value).toBe('active')
+    expect(views.customViews.value).toEqual([])
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    // 404 on deleteCustomView
+    views.customViews.value = [teamView]
+    activeTab.value = 'custom-view:60'
+    vi.mocked(viewPreferenceApi.deleteCustomView).mockRejectedValueOnce({ status: 404 })
+    vi.mocked(viewPreferenceApi.listCustomViews).mockResolvedValueOnce({ view_key: 'opportunities.list', items: [] })
+
+    const teamTab = views.customViewTabs.value.find((tab) => tab.key === 'custom-view:60')
+    teamTab?.onDelete?.()
+    await flushPromises()
+
+    expect(confirmDialog).toHaveBeenCalledTimes(1)
+    expect(toast.warning).toHaveBeenCalledTimes(2)
+    expect(activeTab.value).toBe('active')
+    expect(refresh).toHaveBeenCalledTimes(2)
   })
 })

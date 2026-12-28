@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, RotateCw, X } from 'lucide-vue-next'
+import { ChevronDown, Info, RotateCw, Users, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -18,6 +18,12 @@ const props = withDefaults(defineProps<{
   showSorts?: boolean
   showHiddenColumns?: boolean
   clearScope?: 'all' | 'filters' | 'filters-and-sorts'
+  activeViewScope?: 'built-in' | 'team' | 'personal' | undefined
+  activeViewName?: string | undefined
+  canManageTeamView?: boolean | undefined
+  teamViewDirty?: boolean | undefined
+  teamViewDirtySummary?: string | undefined
+  updateTeamViewLoading?: boolean | undefined
 }>(), {
   sorts: () => [],
   hiddenColumnCount: 0,
@@ -28,6 +34,12 @@ const props = withDefaults(defineProps<{
   showSorts: false,
   showHiddenColumns: false,
   clearScope: 'filters',
+  activeViewScope: 'built-in',
+  activeViewName: '',
+  canManageTeamView: false,
+  teamViewDirty: false,
+  teamViewDirtySummary: '',
+  updateTeamViewLoading: false,
 })
 
 const FILTER_GAP = 6
@@ -39,11 +51,21 @@ const visibleFilterCount = ref<number | null>(null)
 const overflowOpen = ref(false)
 let resizeObserver: ResizeObserver | null = null
 
+const isTeamView = computed(() => props.activeViewScope === 'team')
+const showTeamDirtyBanner = computed(() => isTeamView.value && props.teamViewDirty === true)
 const hasFilters = computed(() => props.filters.length > 0)
 const hasHiddenColumnsNotice = computed(() => props.showHiddenColumns && props.hiddenColumnCount > 0)
+const showSummaryStrip = computed(() => hasFilters.value || isTeamView.value)
 const showSave = computed(() => props.saveViewEnabled && hasFilters.value)
 const hasActiveContent = computed(() =>
-  hasFilters.value || hasHiddenColumnsNotice.value || props.applyError !== null
+  hasFilters.value
+  || hasHiddenColumnsNotice.value
+  || props.applyError !== null
+  || isTeamView.value
+  || props.teamViewDirty === true
+)
+const teamDirtyBannerMessage = computed(() =>
+  `当前基于团队视图「${props.activeViewName || '团队视图'}」临时调整了${props.teamViewDirtySummary || '条件'}，仅对你本次浏览生效，不会覆盖全队原版。`
 )
 
 const visibleFilters = computed(() => {
@@ -62,6 +84,9 @@ const emit = defineEmits<{
   'clear-filters': []
   'save-view': []
   'retry-view-apply': []
+  'update-team-view': []
+  'restore-team-view': []
+  'save-personal-view': []
 }>()
 
 function getFilterSummaryTitle(filter: FilterSummaryItem): string {
@@ -159,6 +184,16 @@ watch(
 )
 
 watch(
+  () => [props.activeViewScope, props.teamViewDirty, props.canManageTeamView] as const,
+  () => {
+    void nextTick(() => {
+      setupResizeObserver()
+      recalculateVisibleFilters()
+    })
+  }
+)
+
+watch(
   () => overflowFilters.value.length,
   (count) => {
     if (count === 0) {
@@ -175,8 +210,16 @@ onBeforeUnmount(() => {
 
 <template>
   <section v-if="hasActiveContent" class="list-view-state-summary" aria-label="当前筛选条件">
-    <div v-if="hasFilters" class="list-view-state-summary-card">
-      <div ref="filtersContainerRef" class="list-view-state-summary-filters" aria-live="polite">
+    <div v-if="showSummaryStrip" class="list-view-state-summary-card">
+      <span
+        v-if="isTeamView"
+        class="list-view-state-summary-team-badge"
+        data-testid="list-summary-team-badge"
+      >
+        <Users class="h-3.5 w-3.5" aria-hidden="true" />
+        <span>团队共享视图</span>
+      </span>
+      <div v-if="hasFilters" ref="filtersContainerRef" class="list-view-state-summary-filters" aria-live="polite">
         <div ref="measureRef" class="list-view-state-summary-measure" aria-hidden="true">
           <div
             v-for="filter in filters"
@@ -285,6 +328,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="list-view-state-summary-actions">
         <Button
+          v-if="hasFilters"
           type="button"
           variant="ghost"
           size="sm"
@@ -293,17 +337,126 @@ onBeforeUnmount(() => {
         >
           清除
         </Button>
+        <template v-if="isTeamView">
+          <template v-if="!teamViewDirty">
+            <template v-if="canManageTeamView">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="list-view-state-summary-update-team"
+                :disabled="updateTeamViewLoading"
+                data-testid="list-summary-update-team-view"
+                @click="emit('update-team-view')"
+              >
+                更新团队视图
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="list-view-state-summary-save"
+                :disabled="saveViewLoading"
+                data-testid="list-summary-save-view"
+                @click="emit('save-view')"
+              >
+                另存为视图
+              </Button>
+            </template>
+            <Button
+              v-else-if="showSave"
+              type="button"
+              variant="outline"
+              size="sm"
+              class="list-view-state-summary-save"
+              :disabled="saveViewLoading"
+              data-testid="list-summary-save-view"
+              @click="emit('save-view')"
+            >
+              另存为视图
+            </Button>
+          </template>
+        </template>
         <Button
-          v-if="showSave"
+          v-else-if="showSave"
           type="button"
           variant="outline"
           size="sm"
           class="list-view-state-summary-save"
           :disabled="saveViewLoading"
+          data-testid="list-summary-save-view"
           @click="emit('save-view')"
         >
           另存为视图
         </Button>
+      </div>
+    </div>
+    <div
+      v-if="showTeamDirtyBanner"
+      class="list-view-state-summary-team-dirty"
+      role="status"
+      data-testid="team-view-dirty-banner"
+    >
+      <div class="list-view-state-summary-team-dirty-text">
+        <Info class="list-view-state-summary-team-dirty-icon" aria-hidden="true" />
+        <span>{{ teamDirtyBannerMessage }}</span>
+      </div>
+      <div class="list-view-state-summary-team-dirty-actions">
+        <template v-if="canManageTeamView">
+          <Button
+            type="button"
+            size="sm"
+            class="list-view-state-summary-team-primary"
+            :disabled="updateTeamViewLoading"
+            data-testid="team-view-update"
+            @click="emit('update-team-view')"
+          >
+            更新团队视图
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="list-view-state-summary-team-secondary"
+            :disabled="saveViewLoading"
+            data-testid="team-view-save-as"
+            @click="emit('save-view')"
+          >
+            另存为视图
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="list-view-state-summary-team-secondary"
+            data-testid="team-view-restore"
+            @click="emit('restore-team-view')"
+          >
+            恢复团队原版
+          </Button>
+        </template>
+        <template v-else>
+          <Button
+            type="button"
+            size="sm"
+            class="list-view-state-summary-team-primary"
+            :disabled="saveViewLoading"
+            data-testid="team-view-save-personal"
+            @click="emit('save-personal-view')"
+          >
+            另存为我的视图
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="list-view-state-summary-team-secondary"
+            data-testid="team-view-restore"
+            @click="emit('restore-team-view')"
+          >
+            恢复团队原版
+          </Button>
+        </template>
       </div>
     </div>
     <div v-if="hasHiddenColumnsNotice" class="list-view-state-summary-hidden-caption">
@@ -575,6 +728,101 @@ onBeforeUnmount(() => {
   color: hsl(var(--foreground));
 }
 
+.list-view-state-summary-team-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, hsl(var(--brand)) 25%, transparent);
+  background: color-mix(in srgb, hsl(var(--brand)) 10%, transparent);
+  color: hsl(var(--brand));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.list-view-state-summary-update-team {
+  height: 26px;
+  padding-inline: 10px;
+  font-size: var(--font-size-caption);
+  border-radius: var(--radius-pill);
+  border-color: color-mix(in srgb, hsl(var(--brand)) 30%, transparent);
+  background: color-mix(in srgb, hsl(var(--brand)) 10%, transparent);
+  color: hsl(var(--brand));
+
+  &:hover {
+    background: color-mix(in srgb, hsl(var(--brand)) 15%, transparent);
+    color: hsl(var(--brand));
+  }
+}
+
+.list-view-state-summary-team-dirty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: $space-2;
+  padding: $space-2 $space-3;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, hsl(var(--brand)) 25%, transparent);
+  background: color-mix(in srgb, hsl(var(--brand)) 10%, hsl(var(--card)));
+  color: hsl(var(--foreground));
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
+
+.list-view-state-summary-team-dirty-text {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-2;
+  min-width: 0;
+  flex: 1 1 260px;
+  color: hsl(var(--foreground));
+}
+
+.list-view-state-summary-team-dirty-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  flex-shrink: 0;
+  color: hsl(var(--brand));
+}
+
+.list-view-state-summary-team-dirty-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.list-view-state-summary-team-primary {
+  height: 26px;
+  padding-inline: 12px;
+  border-radius: var(--radius-pill);
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+
+  &:hover {
+    background: color-mix(in srgb, hsl(var(--primary)) 90%, hsl(var(--background)));
+    color: hsl(var(--primary-foreground));
+  }
+}
+
+.list-view-state-summary-team-secondary {
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-pill);
+  background: hsl(var(--card));
+  border-color: var(--hairline);
+  color: hsl(var(--foreground));
+  font-size: var(--font-size-caption);
+}
+
 .list-view-state-summary-feedback {
   padding: 4px 2px 0;
   color: hsl(var(--muted-foreground));
@@ -592,11 +840,15 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .list-view-state-summary:has(.list-view-state-summary-feedback) {
+  .list-view-state-summary:has(.list-view-state-summary-feedback, .list-view-state-summary-team-dirty) {
     display: flex;
     padding: $space-1 0;
     border-bottom: none;
     background: transparent;
+  }
+
+  .list-view-state-summary-card {
+    display: none;
   }
 
   .list-view-state-summary-main {

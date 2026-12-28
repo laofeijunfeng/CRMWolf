@@ -26,11 +26,14 @@ from app.core.list_export import (
     run_list_export_or_400,
 )
 from app.core.list_query import (
+    ListQueryContext,
     enforce_owner_view_scope,
     optional_request_list_query,
     run_or_400,
     uses_unified_list_query,
 )
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import LEADS_SUMMARY_SPECS
 from app.crud.customer import customer_crud
 from app.crud.lead import lead_crud, lead_follow_up_crud
 from app.crud.product_intent import ProductNotFoundError, product_intent_payload, product_intent_payloads_by_owner
@@ -61,6 +64,7 @@ from app.schemas.lead import (
 )
 from app.schemas.lead_parse import LeadParseRequest
 from app.schemas.list_export import LeadListExportRequest
+from app.schemas.list_summary import LeadListSummaryRequest, ListSummaryResponse
 from app.services.acquisition_source_service import (
     AcquisitionSourceError,
     build_source_info,
@@ -331,6 +335,70 @@ def export_leads(
         file_stem=f"线索列表-{'公海线索' if request.tab == 'public' else '全部线索'}",
     ))
     return list_export_file_response(generated)
+
+
+@router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总线索列表统计指标",
+    description="按当前筛选条件统计全部匹配线索的列汇总指标",
+)
+def summarize_leads(
+    payload: LeadListSummaryRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ListSummaryResponse:
+    from app.crud.permission import permission_crud
+
+    permission_codes = {
+        p.code
+        for p in permission_crud.get_user_permissions(db, current_user.id, team_id)
+    }
+    if payload.tab == "public":
+        if not (permission_codes & {"lead:view:own", "lead:view:all", "lead:claim"}):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="没有权限查看公海线索汇总",
+            )
+    elif not (permission_codes & {"lead:view:own", "lead:view:all"}):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="没有权限查看线索列表汇总",
+        )
+    has_view_all = "lead:view:all" in permission_codes
+    owner_id = enforce_owner_view_scope(
+        payload.filters,
+        current_user_id=str(current_user.id),
+        has_view_all=has_view_all,
+        permission_detail="只能查看自己负责的线索，或需要 lead:view:all 权限查看他人数据",
+    )
+
+    def _resolve_lead_summary_query() -> OrmQuery[Lead]:
+        if payload.tab == "public":
+            return lead_crud.build_public_list_query(
+                db,
+                team_id=team_id,
+                search=payload.search,
+                filters=payload.filters,
+                sorts=[],
+            )
+        return lead_crud.build_list_query(
+            db,
+            team_id=team_id,
+            owner_id=owner_id,
+            search=payload.search,
+            filters=payload.filters,
+            sorts=[],
+        )
+
+    query = run_or_400(_resolve_lead_summary_query)
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=owner_id),
+        specs=LEADS_SUMMARY_SPECS,
+    )
 
 
 @router.post(

@@ -30,7 +30,9 @@ from app.core.list_export import (
     list_export_file_response,
     run_list_export_or_400,
 )
-from app.core.list_query import optional_request_list_query, run_or_400
+from app.core.list_query import ListQueryContext, optional_request_list_query, run_or_400
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import INVOICES_SUMMARY_SPECS
 from app.crud.approval import approval_crud
 from app.crud.invoice import (
     invoice_application_crud,
@@ -69,6 +71,7 @@ from app.schemas.invoice import (
     PaymentPlanInvoiceSummary,
 )
 from app.schemas.list_export import InvoiceListExportRequest
+from app.schemas.list_summary import InvoiceListSummaryRequest, ListSummaryResponse
 from app.services.deal_journey_ref import resolve_deal_journey_ref
 from app.services.file_storage import FileStorageError, file_storage_service
 from app.services.outbound_notification_job_service import outbound_notification_job_service
@@ -774,6 +777,38 @@ def export_invoice_applications(
         file_stem=f"发票申请列表-{INVOICE_TAB_STEMS.get(request.tab, '全部申请')}",
     ))
     return list_export_file_response(generated)
+
+
+@invoice_router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总发票申请列表统计指标",
+    description="按当前筛选条件统计全部匹配发票申请的列汇总指标",
+)
+def summarize_invoice_applications(
+    payload: InvoiceListSummaryRequest,
+    team_id: int = _TEAM,
+    current_user: User = _ACTIVE_USER,
+    db: Session = _DB,
+) -> ListSummaryResponse:
+    current_user_id = require_view_scope_user_id(
+        db, current_user, team_id, "invoice", missing_detail="没有查看发票申请的权限",
+    )
+    query = run_or_400(lambda: invoice_application_crud.build_list_query(
+        db,
+        team_id=team_id,
+        status=INVOICE_TAB_STATUS.get(payload.tab),
+        current_user_id=current_user_id,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=[],
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=current_user_id),
+        specs=INVOICES_SUMMARY_SPECS,
+    )
 
 
 

@@ -1,5 +1,7 @@
 import type { ListFilterField, ListFilterFieldType, ListFilterOperator, ListFilterPreset, ListFilterRangeConfig } from './listFilterTypes'
 import type { ListSortField } from './listSortTypes'
+import type { SummaryMetric } from '@/api/viewPreference'
+import type { SummaryColumnKind } from '@/api/listSummary'
 
 export type ListFieldType = ListFilterFieldType
 export type ListFieldRole = 'keyword' | 'action' | 'decoration'
@@ -53,6 +55,33 @@ export interface ListFieldQueryConfig {
   presets?: ListFilterPreset[]
 }
 
+export interface ListFieldSummaryConfig {
+  apiKey?: string
+  kind?: SummaryColumnKind
+  defaultMetric?: SummaryMetric
+  unit?: string
+  /** Override mobile label or highlight empty as warning */
+  warnWhenEmpty?: boolean
+  disabledReason?: string
+}
+
+export interface DataTableColumnSummary {
+  apiKey: string
+  kind: SummaryColumnKind
+  defaultMetric: SummaryMetric
+  unit?: string
+  warnWhenEmpty?: boolean
+}
+
+export interface MobileSummaryMetricConfig {
+  apiKey: string
+  label: string
+  metric: SummaryMetric
+  compact?: boolean | undefined
+  unit?: string | undefined
+  warnWhenPositive?: boolean | undefined
+}
+
 /**
  * 列表字段注册表条目。
  *
@@ -75,6 +104,7 @@ export interface ListFieldDefinition {
   filter?: true | false | ListFieldQueryConfig
   sort?: true | false | ListFieldQueryConfig
   export?: true | false | ListFieldExportConfig
+  summary?: true | false | ListFieldSummaryConfig
   filterDisabledReason?: string
   sortDisabledReason?: string
 }
@@ -103,6 +133,7 @@ export interface DataTableColumn {
   configurable?: boolean | undefined
   visible?: boolean | undefined
   multiline?: boolean | undefined
+  summary?: DataTableColumnSummary
 }
 
 export interface ProjectedListFields {
@@ -118,6 +149,65 @@ function isEnabled(value: unknown): value is true | object {
 
 function isBusinessColumn(field: ListFieldDefinition): boolean {
   return isEnabled(field.column) && field.role === undefined
+}
+
+function inferSummaryKindFromFieldType(type: ListFieldType): SummaryColumnKind {
+  switch (type) {
+    case 'date':
+      return 'date'
+    case 'number':
+      return 'number'
+    case 'enum':
+      return 'enum'
+    case 'text':
+      return 'text'
+  }
+}
+
+function resolveListFieldSummary(field: ListFieldDefinition): DataTableColumnSummary | undefined {
+  if (field.summary === false) {
+    return undefined
+  }
+
+  if (typeof field.summary === 'object' && field.summary !== null) {
+    const apiKey =
+      field.summary.apiKey !== undefined && field.summary.apiKey !== ''
+        ? field.summary.apiKey
+        : listFieldQueryKey(field)
+    const kind =
+      field.summary.kind
+      ?? (field.type !== undefined ? inferSummaryKindFromFieldType(field.type) : 'text')
+    const projected: DataTableColumnSummary = {
+      apiKey,
+      kind,
+      defaultMetric: field.summary.defaultMetric ?? 'none',
+    }
+    if (field.summary.unit !== undefined) {
+      projected.unit = field.summary.unit
+    }
+    if (field.summary.warnWhenEmpty !== undefined) {
+      projected.warnWhenEmpty = field.summary.warnWhenEmpty
+    }
+    return projected
+  }
+
+  if (field.summary === true) {
+    return {
+      apiKey: listFieldQueryKey(field),
+      kind: field.type !== undefined ? inferSummaryKindFromFieldType(field.type) : 'text',
+      defaultMetric: 'none',
+    }
+  }
+
+  if (isBusinessColumn(field) && field.type !== undefined) {
+    return {
+      apiKey: listFieldQueryKey(field),
+      kind: inferSummaryKindFromFieldType(field.type),
+      defaultMetric: 'none',
+    }
+  }
+
+  return undefined
 }
 
 export function isUnsafeExportKey(key: string): boolean {
@@ -304,6 +394,8 @@ export function projectListFieldCatalog(
       if (column.configurable !== undefined) projected.configurable = column.configurable
       if (column.visible !== undefined) projected.visible = column.visible
       if (column.multiline !== undefined) projected.multiline = column.multiline
+      const summary = resolveListFieldSummary(field)
+      if (summary !== undefined) projected.summary = summary
       columns.push(projected)
     }
 

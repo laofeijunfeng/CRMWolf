@@ -18,6 +18,7 @@ from app.core.deps import (
     get_current_active_user,
     get_current_user_team,
     require_permission,
+    require_view_scope_user_id,
     user_can_view_customer,
 )
 from app.core.list_export import (
@@ -28,11 +29,14 @@ from app.core.list_export import (
     run_list_export_or_400,
 )
 from app.core.list_query import (
+    ListQueryContext,
     enforce_owner_view_scope,
     optional_request_list_query,
     run_or_400,
     uses_unified_list_query,
 )
+from app.core.list_summary import execute_list_summary
+from app.core.list_summary.catalogs import OPPORTUNITIES_SUMMARY_SPECS
 from app.crud.customer import customer_crud
 from app.crud.deal_journey import deal_journey_crud
 from app.crud.opportunity import opportunity_crud
@@ -42,6 +46,7 @@ from app.models.outbound_notification_job import OutboundNotificationEventType
 from app.models.user import User
 from app.schemas.common import PaginatedResponse
 from app.schemas.list_export import OpportunityListExportRequest
+from app.schemas.list_summary import ListSummaryResponse, OpportunityListSummaryRequest
 from app.schemas.opportunity import (
     MessageResponse,
     OpportunityCreate,
@@ -676,6 +681,44 @@ def export_opportunities(
         ),
     ))
     return list_export_file_response(generated)
+
+
+@router.post(
+    "/summary",
+    response_model=ListSummaryResponse,
+    summary="汇总商机列表统计指标",
+    description="按当前筛选条件统计全部匹配商机的列汇总指标",
+)
+def summarize_opportunities(
+    payload: OpportunityListSummaryRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ListSummaryResponse:
+    has_view_all = require_view_scope_user_id(db, current_user, team_id, "opportunity") is None
+    owner_id = enforce_owner_view_scope(
+        payload.filters,
+        current_user_id=str(current_user.id),
+        has_view_all=has_view_all,
+        permission_detail="只能查看自己负责的商机，或需要 opportunity:view:all 权限查看他人数据",
+    )
+
+    status_value = {"active": "0", "won": "1", "lost": "2"}.get(payload.tab)
+    query = run_or_400(lambda: opportunity_crud.build_list_query(
+        db,
+        team_id=team_id,
+        status=status_value,
+        owner_id=owner_id,
+        search=payload.search,
+        filters=payload.filters,
+        sorts=[],
+    ))
+    return execute_list_summary(
+        db,
+        query,
+        context=ListQueryContext(db=db, team_id=team_id, current_user_id=str(current_user.id)),
+        specs=OPPORTUNITIES_SUMMARY_SPECS,
+    )
 
 
 @router.get(

@@ -8,6 +8,7 @@ from app.models.view_preference import ViewPreference, ViewPreferenceScope
 from app.schemas.view_preference import ViewPreferenceColumn, ViewPreferenceConfig
 
 CUSTOMERS_WARNING_SEED_KEY = "seed:customers_warning_views_v1"
+TEAM_SCOPE_USER_ID = 0
 
 _SEEDED_CUSTOM_VIEWS: dict[str, tuple[tuple[str, ViewPreferenceConfig], ...]] = {
     "customers.list": (
@@ -63,6 +64,14 @@ _SEEDED_CUSTOM_VIEWS: dict[str, tuple[tuple[str, ViewPreferenceConfig], ...]] = 
 
 
 class ViewPreferenceCRUD:
+    @staticmethod
+    def _normalize_scope(scope: str) -> str:
+        return ViewPreferenceScope.TEAM.value if scope == ViewPreferenceScope.TEAM.value else ViewPreferenceScope.PERSONAL.value
+
+    @staticmethod
+    def _target_user_id(scope: str, user_id: int) -> int:
+        return user_id if scope == ViewPreferenceScope.PERSONAL.value else TEAM_SCOPE_USER_ID
+
     def get(
         self,
         db: Session,
@@ -230,13 +239,31 @@ class ViewPreferenceCRUD:
             db.rollback()
 
     def list_custom_views(self, db: Session, *, team_id: int, view_key: str, user_id: int) -> list[ViewPreference]:
-        return db.query(ViewPreference).filter(
-            ViewPreference.team_id == team_id,
-            ViewPreference.view_key == view_key,
-            ViewPreference.scope == ViewPreferenceScope.PERSONAL.value,
-            ViewPreference.user_id == user_id,
-            ViewPreference.is_default == 0,
-        ).order_by(ViewPreference.sort_order.is_(None), ViewPreference.sort_order.asc(), ViewPreference.id.asc()).all()
+        team_views = (
+            db.query(ViewPreference)
+            .filter(
+                ViewPreference.team_id == team_id,
+                ViewPreference.view_key == view_key,
+                ViewPreference.scope == ViewPreferenceScope.TEAM.value,
+                ViewPreference.user_id == TEAM_SCOPE_USER_ID,
+                ViewPreference.is_default == 0,
+            )
+            .order_by(ViewPreference.sort_order.is_(None), ViewPreference.sort_order.asc(), ViewPreference.id.asc())
+            .all()
+        )
+        personal_views = (
+            db.query(ViewPreference)
+            .filter(
+                ViewPreference.team_id == team_id,
+                ViewPreference.view_key == view_key,
+                ViewPreference.scope == ViewPreferenceScope.PERSONAL.value,
+                ViewPreference.user_id == user_id,
+                ViewPreference.is_default == 0,
+            )
+            .order_by(ViewPreference.sort_order.is_(None), ViewPreference.sort_order.asc(), ViewPreference.id.asc())
+            .all()
+        )
+        return [*team_views, *personal_views]
 
     def create_custom_view(
         self,
@@ -248,12 +275,15 @@ class ViewPreferenceCRUD:
         config: ViewPreferenceConfig,
         actor_id: int,
         name: str,
+        scope: str = ViewPreferenceScope.PERSONAL.value,
     ) -> ViewPreference:
+        normalized_scope = self._normalize_scope(scope)
+        target_user_id = self._target_user_id(normalized_scope, user_id)
         preference = ViewPreference(
             team_id=team_id,
-            user_id=user_id,
+            user_id=target_user_id,
             view_key=view_key,
-            scope=ViewPreferenceScope.PERSONAL.value,
+            scope=normalized_scope,
             preference_key=f"custom:pending:{uuid4().hex}",
             name=name,
             is_default=0,
@@ -268,6 +298,25 @@ class ViewPreferenceCRUD:
         db.refresh(preference)
         return preference
 
+    def get_custom_view_by_id(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        view_key: str,
+        preference_id: int,
+    ) -> ViewPreference | None:
+        return (
+            db.query(ViewPreference)
+            .filter(
+                ViewPreference.id == preference_id,
+                ViewPreference.team_id == team_id,
+                ViewPreference.view_key == view_key,
+                ViewPreference.is_default == 0,
+            )
+            .first()
+        )
+
     def get_custom_view(
         self,
         db: Session,
@@ -277,14 +326,39 @@ class ViewPreferenceCRUD:
         user_id: int,
         preference_id: int,
     ) -> ViewPreference | None:
-        return db.query(ViewPreference).filter(
-            ViewPreference.id == preference_id,
-            ViewPreference.team_id == team_id,
-            ViewPreference.view_key == view_key,
-            ViewPreference.scope == ViewPreferenceScope.PERSONAL.value,
-            ViewPreference.user_id == user_id,
-            ViewPreference.is_default == 0,
-        ).first()
+        return (
+            db.query(ViewPreference)
+            .filter(
+                ViewPreference.id == preference_id,
+                ViewPreference.team_id == team_id,
+                ViewPreference.view_key == view_key,
+                ViewPreference.scope == ViewPreferenceScope.PERSONAL.value,
+                ViewPreference.user_id == user_id,
+                ViewPreference.is_default == 0,
+            )
+            .first()
+        )
+
+    def update_custom_view_record(
+        self,
+        db: Session,
+        *,
+        preference: ViewPreference,
+        actor_id: int,
+        name: str | None = None,
+        config: ViewPreferenceConfig | None = None,
+        sort_order: int | None = None,
+    ) -> ViewPreference:
+        if name is not None:
+            preference.name = name
+        if config is not None:
+            preference.config_json = config.model_dump_json()
+        if sort_order is not None:
+            preference.sort_order = sort_order
+        preference.updated_by = actor_id
+        db.commit()
+        db.refresh(preference)
+        return preference
 
     def update_custom_view(
         self,
@@ -308,16 +382,18 @@ class ViewPreferenceCRUD:
         )
         if not preference:
             return None
-        if name is not None:
-            preference.name = name
-        if config is not None:
-            preference.config_json = config.model_dump_json()
-        if sort_order is not None:
-            preference.sort_order = sort_order
-        preference.updated_by = actor_id
+        return self.update_custom_view_record(
+            db,
+            preference=preference,
+            actor_id=actor_id,
+            name=name,
+            config=config,
+            sort_order=sort_order,
+        )
+
+    def delete_custom_view_record(self, db: Session, *, preference: ViewPreference) -> None:
+        db.delete(preference)
         db.commit()
-        db.refresh(preference)
-        return preference
 
     def delete_custom_view(
         self,
@@ -337,8 +413,7 @@ class ViewPreferenceCRUD:
         )
         if not preference:
             return False
-        db.delete(preference)
-        db.commit()
+        self.delete_custom_view_record(db, preference=preference)
         return True
 
 

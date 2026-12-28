@@ -18,7 +18,6 @@ from app.models.user import User
 from app.models.user_role import UserRole
 from app.models.view_preference import ViewPreference
 
-
 TEST_TABLES = [
     User.__table__,
     Team.__table__,
@@ -32,7 +31,7 @@ TEST_TABLES = [
 
 
 @compiles(BigInteger, "sqlite")
-def _bigint_to_sqlite_int(element, compiler, **kw):  # noqa: ARG001
+def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
@@ -527,3 +526,388 @@ def test_customers_list_auto_seeds_warning_views_once_for_new_and_existing_users
     pref_resp = client.get("/api/v1/view-preferences/customers.list")
     assert pref_resp.status_code == 200
     assert pref_resp.json()["personal"] is None
+
+
+def _grant_permission(
+    db_session,
+    *,
+    user_id: int,
+    role_id: int,
+    permission_id: int,
+    code: str,
+    team_id: int = 1,
+) -> None:
+    if db_session.get(User, user_id) is None:
+        db_session.add(User(id=user_id, email=f"user{user_id}@example.com", name=f"成员{user_id}", status="active"))
+    if db_session.get(Team, team_id) is None:
+        db_session.add(Team(id=team_id, name=f"团队{team_id}", code=f"TEAM{team_id:03d}", owner_id=user_id))
+    db_session.add(UserTeam(user_id=user_id, team_id=team_id, current_team=True))
+    db_session.add(Role(id=role_id, team_id=team_id, name=f"角色{role_id}", template_key=f"tpl_{role_id}"))
+    db_session.add(UserRole(user_id=user_id, role_id=role_id, team_id=team_id))
+    if db_session.get(Permission, permission_id) is None:
+        parts = code.split(":")
+        db_session.add(Permission(
+            id=permission_id,
+            name=code,
+            code=code,
+            resource=parts[0],
+            action=parts[1] if len(parts) > 1 else "manage",
+        ))
+    db_session.add(RolePermission(role_id=role_id, permission_id=permission_id))
+    db_session.commit()
+
+
+def test_team_shared_custom_view_crud_allowed_for_view_team_manage_and_system_config(client, db_session):
+    _grant_permission(
+        db_session,
+        user_id=3,
+        role_id=3,
+        permission_id=2,
+        code="view:team:manage",
+    )
+
+    # User 3 with view:team:manage creates, updates, and deletes a team shared custom view
+    app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=3, status="active")
+    create_resp = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "  团队高优商机  ",
+            "scope": "team",
+            "config": {
+                "version": 1,
+                "columns": [{"key": "total_amount", "order": 0, "visible": True}],
+                "filters": [{"field": "status", "op": "in", "value": ["0"]}],
+                "sorts": [{"field": "total_amount", "direction": "desc"}],
+                "summaries": {"total_amount": "sum"},
+            },
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    team_view = create_resp.json()
+    assert team_view["name"] == "团队高优商机"
+    assert team_view["scope"] == "team"
+    assert team_view["user_id"] == 0
+    assert team_view["is_default"] is False
+    assert team_view["preference_key"] == f"custom:{team_view['id']}"
+    assert team_view["created_by"] == 3
+    assert team_view["config"]["summaries"] == {"total_amount": "sum"}
+
+    stored = db_session.get(ViewPreference, team_view["id"])
+    assert stored is not None
+    assert stored.scope == "team"
+    assert stored.user_id == 0
+    assert stored.is_default == 0
+    assert stored.preference_key == f"custom:{team_view['id']}"
+
+    # User 2 with system:config (Q2=A) can also create, update, and delete team shared custom views
+    app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=2, status="active")
+    create_by_admin = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "管理员共享视图",
+            "scope": "team",
+            "config": {"version": 1, "columns": [], "filters": [], "sorts": []},
+        },
+    )
+    assert create_by_admin.status_code == 201, create_by_admin.text
+    admin_view = create_by_admin.json()
+    assert admin_view["scope"] == "team"
+    assert admin_view["user_id"] == 0
+    assert admin_view["is_default"] is False
+    assert admin_view["preference_key"] == f"custom:{admin_view['id']}"
+
+    patch_resp = client.patch(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{team_view['id']}",
+        json={"name": "团队核心商机", "sort_order": 1},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["name"] == "团队核心商机"
+    assert patch_resp.json()["sort_order"] == 1
+    assert patch_resp.json()["updated_by"] == 2
+
+    delete_resp = client.delete(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{admin_view['id']}"
+    )
+    assert delete_resp.status_code == 204
+
+
+def test_regular_sales_user_blocked_from_team_views_but_can_manage_personal_views(client, db_session):
+    # Create a team view as admin (user 2) first
+    app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=2, status="active")
+    team_view = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "团队标准视图",
+            "scope": "team",
+            "config": {"version": 1, "columns": [], "filters": [], "sorts": []},
+        },
+    ).json()
+
+    # Switch to regular sales user (user 1, without view:team:manage or system:config)
+    app.dependency_overrides[deps.get_current_active_user] = lambda: SimpleNamespace(id=1, status="active")
+
+    post_team = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "试图建团队视图",
+            "scope": "team",
+            "config": {"version": 1, "columns": [], "filters": [], "sorts": []},
+        },
+    )
+    assert post_team.status_code == 403
+
+    patch_team = client.patch(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{team_view['id']}",
+        json={"name": "试图改团队视图"},
+    )
+    assert patch_team.status_code == 403
+
+    delete_team = client.delete(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{team_view['id']}"
+    )
+    assert delete_team.status_code == 403
+
+    # Regular sales user can still create, update, and delete their own personal custom views
+    personal_create = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "我的个人视图",
+            "scope": "personal",
+            "config": {"version": 1, "columns": [], "filters": [], "sorts": []},
+        },
+    )
+    assert personal_create.status_code == 201
+    personal_id = personal_create.json()["id"]
+
+    personal_patch = client.patch(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{personal_id}",
+        json={"name": "我的个人视图-已改"},
+    )
+    assert personal_patch.status_code == 200
+    assert personal_patch.json()["name"] == "我的个人视图-已改"
+
+    personal_delete = client.delete(
+        f"/api/v1/view-preferences/opportunities.list/custom-views/{personal_id}"
+    )
+    assert personal_delete.status_code == 204
+
+
+def test_list_custom_views_orders_team_and_personal_separately_and_isolates_teams_and_users(
+    client, db_session
+):
+    db_session.add(Team(id=2, name="其他团队", code="TEAM002", owner_id=2))
+    db_session.add_all([
+        # Current team (team 1) shared views with mixed sort_order (NULLs last, then ASC, then id ASC)
+        ViewPreference(
+            id=10, team_id=1, user_id=0, view_key="contracts.list", scope="team",
+            preference_key="custom:10", name="团队无序A", is_default=0, sort_order=None,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        ViewPreference(
+            id=11, team_id=1, user_id=0, view_key="contracts.list", scope="team",
+            preference_key="custom:11", name="团队序2", is_default=0, sort_order=2,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        ViewPreference(
+            id=12, team_id=1, user_id=0, view_key="contracts.list", scope="team",
+            preference_key="custom:12", name="团队序1", is_default=0, sort_order=1,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        ViewPreference(
+            id=13, team_id=1, user_id=0, view_key="contracts.list", scope="team",
+            preference_key="custom:13", name="团队无序B", is_default=0, sort_order=None,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        # Current user (user 1) personal views with negative/positive/NULL sort_order
+        ViewPreference(
+            id=20, team_id=1, user_id=1, view_key="contracts.list", scope="personal",
+            preference_key="custom:20", name="个人无序A", is_default=0, sort_order=None,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=1, updated_by=1,
+        ),
+        ViewPreference(
+            id=21, team_id=1, user_id=1, view_key="contracts.list", scope="personal",
+            preference_key="custom:21", name="个人置顶", is_default=0, sort_order=-10,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=1, updated_by=1,
+        ),
+        ViewPreference(
+            id=22, team_id=1, user_id=1, view_key="contracts.list", scope="personal",
+            preference_key="custom:22", name="个人序0", is_default=0, sort_order=0,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=1, updated_by=1,
+        ),
+        # Another user's personal view in team 1 -> MUST NOT leak
+        ViewPreference(
+            id=30, team_id=1, user_id=2, view_key="contracts.list", scope="personal",
+            preference_key="custom:30", name="他人个人视图", is_default=0, sort_order=0,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        # Another team's shared view -> MUST NOT leak
+        ViewPreference(
+            id=40, team_id=2, user_id=0, view_key="contracts.list", scope="team",
+            preference_key="custom:40", name="外团队共享视图", is_default=0, sort_order=0,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=2, updated_by=2,
+        ),
+        # Another team's personal view for user 1 -> MUST NOT leak
+        ViewPreference(
+            id=41, team_id=2, user_id=1, view_key="contracts.list", scope="personal",
+            preference_key="custom:41", name="外团队个人视图", is_default=0, sort_order=0,
+            config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+            created_by=1, updated_by=1,
+        ),
+    ])
+    db_session.commit()
+
+    response = client.get("/api/v1/view-preferences/contracts.list/custom-views")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [(item["scope"], item["name"]) for item in items] == [
+        ("team", "团队序1"),
+        ("team", "团队序2"),
+        ("team", "团队无序A"),
+        ("team", "团队无序B"),
+        ("personal", "个人置顶"),
+        ("personal", "个人序0"),
+        ("personal", "个人无序A"),
+    ]
+
+
+def test_rejects_patching_and_deleting_other_users_personal_custom_view_with_404(client, db_session):
+    db_session.add(ViewPreference(
+        id=101,
+        team_id=1,
+        user_id=2,
+        view_key="contracts.list",
+        scope="personal",
+        preference_key="custom:101",
+        name="用户2的个人视图",
+        is_default=0,
+        config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+        created_by=2,
+        updated_by=2,
+    ))
+    db_session.commit()
+
+    patch_resp = client.patch(
+        "/api/v1/view-preferences/contracts.list/custom-views/101",
+        json={"name": "越权修改"},
+    )
+    assert patch_resp.status_code == 404
+
+    delete_resp = client.delete(
+        "/api/v1/view-preferences/contracts.list/custom-views/101"
+    )
+    assert delete_resp.status_code == 404
+    assert db_session.get(ViewPreference, 101) is not None
+
+
+def test_config_summaries_round_trip_defaults_and_64_entry_limit(client, db_session):
+    all_metrics = {
+        "total_amount": "sum",
+        "unit_price": "avg",
+        "user_count": "max",
+        "win_probability": "min",
+        "expected_closing_date": "empty_count",
+        "customer_name": "filled_count",
+        "stage_name": "none",
+    }
+
+    # Round-trip all valid SummaryMetric values on PUT default preference
+    put_resp = client.put(
+        "/api/v1/view-preferences/opportunities.list",
+        json={
+            "scope": "personal",
+            "config": {"version": 1, "columns": [], "summaries": all_metrics},
+        },
+    )
+    assert put_resp.status_code == 200, put_resp.text
+    assert put_resp.json()["effective_config"]["summaries"] == all_metrics
+
+    # Round-trip on custom view create + list
+    create_resp = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "含汇总配置的视图",
+            "config": {"version": 1, "columns": [], "summaries": all_metrics},
+        },
+    )
+    assert create_resp.status_code == 201
+    assert create_resp.json()["config"]["summaries"] == all_metrics
+
+    # Backward-compatible default {} when omitted in payload and in legacy DB JSON
+    omitted_resp = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "省略summaries视图",
+            "config": {"version": 1, "columns": []},
+        },
+    )
+    assert omitted_resp.status_code == 201
+    assert omitted_resp.json()["config"]["summaries"] == {}
+
+    db_session.add(ViewPreference(
+        team_id=1,
+        user_id=1,
+        view_key="leads.list",
+        scope="personal",
+        preference_key="custom:legacy",
+        name="旧版JSON视图",
+        is_default=0,
+        config_json='{"version":1,"columns":[],"sorts":[],"filters":[]}',
+        created_by=1,
+        updated_by=1,
+    ))
+    db_session.commit()
+    legacy_list = client.get("/api/v1/view-preferences/leads.list/custom-views")
+    assert legacy_list.status_code == 200
+    assert legacy_list.json()["items"][0]["config"]["summaries"] == {}
+
+    # Exactly 64 entries accepted
+    resp_64 = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "64列上限",
+            "config": {
+                "version": 1,
+                "columns": [],
+                "summaries": {f"col_{i}": "sum" for i in range(64)},
+            },
+        },
+    )
+    assert resp_64.status_code == 201
+    assert len(resp_64.json()["config"]["summaries"]) == 64
+
+    # 65 entries rejected with 422
+    resp_65 = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "超64列上限",
+            "config": {
+                "version": 1,
+                "columns": [],
+                "summaries": {f"col_{i}": "sum" for i in range(65)},
+            },
+        },
+    )
+    assert resp_65.status_code == 422
+
+    # Invalid SummaryMetric rejected with 422
+    resp_invalid = client.post(
+        "/api/v1/view-preferences/opportunities.list/custom-views",
+        json={
+            "name": "非法汇总指标",
+            "config": {
+                "version": 1,
+                "columns": [],
+                "summaries": {"total_amount": "median"},
+            },
+        },
+    )
+    assert resp_invalid.status_code == 422

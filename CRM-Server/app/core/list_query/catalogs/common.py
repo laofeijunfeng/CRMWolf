@@ -191,7 +191,7 @@ def collaborators_predicate(
             continue
         text = str(value)
         if condition.op in {"contains", "not_contains"}:
-            name_clauses.append(User.name.ilike(f"%{text}%"))
+            name_clauses.append(User.name.ilike(f"%{escape_like_wildcards(text)}%", escape="\\"))
         else:
             name_clauses.append(User.name == text)
     if not name_clauses:
@@ -218,8 +218,8 @@ def keyword_predicate(*expressions):
         for value in values:
             if value is None or value == "":
                 continue
-            like = f"%{value}%"
-            match = or_(*[expression.ilike(like) for expression in expressions])
+            like = f"%{escape_like_wildcards(str(value))}%"
+            match = or_(*[expression.ilike(like, escape="\\") for expression in expressions])
             clauses.append(match)
         if not clauses:
             return None

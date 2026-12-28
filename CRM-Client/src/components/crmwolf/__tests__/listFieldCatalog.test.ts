@@ -20,8 +20,20 @@ describe('projectListFieldCatalog', () => {
 
     expect(projectListFieldCatalog(fields)).toEqual({
       columns: [
-        { key: 'owner', title: '负责人', width: '100px' },
-        { key: 'collaborators', title: '协作者', align: 'center', hideable: false, configurable: false }
+        {
+          key: 'owner',
+          title: '负责人',
+          width: '100px',
+          summary: { apiKey: 'owner_id', kind: 'enum', defaultMetric: 'none' }
+        },
+        {
+          key: 'collaborators',
+          title: '协作者',
+          align: 'center',
+          hideable: false,
+          configurable: false,
+          summary: { apiKey: 'collaborators', kind: 'text', defaultMetric: 'none' }
+        }
       ],
       filterFields: [
         { key: 'keyword', label: '关键字', type: 'text' },
@@ -117,7 +129,14 @@ describe('projectListFieldCatalog', () => {
     expect(projectListFieldCatalog([
       { key: 'license_status', label: '授权状态', type: 'enum', column: { width: '100px' } }
     ])).toEqual({
-      columns: [{ key: 'license_status', title: '授权状态', width: '100px' }],
+      columns: [
+        {
+          key: 'license_status',
+          title: '授权状态',
+          width: '100px',
+          summary: { apiKey: 'license_status', kind: 'enum', defaultMetric: 'none' }
+        }
+      ],
       filterFields: [{ key: 'license_status', label: '授权状态', type: 'enum' }],
       sortFields: [{ key: 'license_status', label: '授权状态', type: 'enum' }],
       exportFields: [{ fieldKey: 'license_status', key: 'license_status', label: '授权状态', source: 'column' }]
@@ -200,5 +219,76 @@ describe('projectListFieldCatalog', () => {
       [{ key: 'name', label: '名称', type: 'text', group: 'missing', column: true }],
       [{ key: 'basic', label: '基础', accent: 'neutral' }],
     )).toThrow('List field "name" references unknown group "missing"')
+  })
+
+  it('projects explicit summary config and suppresses summary when summary is false or column is non-business', () => {
+    const projected = projectListFieldCatalog([
+      {
+        key: 'total_amount',
+        label: '预计金额',
+        type: 'number',
+        column: { width: '130px', align: 'right' },
+        summary: {
+          apiKey: 'opportunity_amount',
+          kind: 'currency',
+          defaultMetric: 'sum',
+          warnWhenEmpty: true,
+        },
+      },
+      {
+        key: 'win_probability',
+        label: '赢单率',
+        type: 'number',
+        column: true,
+        summary: {
+          kind: 'percent',
+          defaultMetric: 'avg',
+        },
+      },
+      {
+        key: 'user_count',
+        label: '授权人数',
+        type: 'number',
+        column: true,
+        summary: {
+          defaultMetric: 'sum',
+          unit: '人',
+        },
+      },
+      {
+        key: 'notes',
+        label: '备注',
+        type: 'text',
+        column: true,
+        summary: false,
+      },
+      {
+        key: 'actions',
+        label: '操作',
+        role: 'action',
+        column: true,
+      },
+    ])
+
+    const byKey = Object.fromEntries(projected.columns.map((col) => [col.key, col]))
+    expect(byKey['total_amount']?.summary).toEqual({
+      apiKey: 'opportunity_amount',
+      kind: 'currency',
+      defaultMetric: 'sum',
+      warnWhenEmpty: true,
+    })
+    expect(byKey['win_probability']?.summary).toEqual({
+      apiKey: 'win_probability',
+      kind: 'percent',
+      defaultMetric: 'avg',
+    })
+    expect(byKey['user_count']?.summary).toEqual({
+      apiKey: 'user_count',
+      kind: 'number',
+      defaultMetric: 'sum',
+      unit: '人',
+    })
+    expect(byKey['notes']?.summary).toBeUndefined()
+    expect(byKey['actions']?.summary).toBeUndefined()
   })
 })
